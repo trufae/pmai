@@ -300,16 +300,12 @@ public actor AgentRuntime {
           throw ProviderContextLimitError(
             message: "Context reduction could not shrink the rejected request. Use smaller tool results or compact the chat.")
         }
-        if let window = contextWindow(
-          provider: turn.provider.descriptor.id, model: turn.request.model,
-          options: turn.request.options),
-          Self.contextTokens(turn.request)
-            >= Self.inputTokenBudget(window: window, options: turn.request.options),
+        if let inputBudget = turn.inputTokenBudget,
+          turn.estimatedInputTokens >= inputBudget,
           try await autocompact(
             &state,
-            requiredThreshold: Self.inputTokenBudget(window: window, options: turn.request.options)
-              * 3 / 4,
-            preparedTokens: Self.contextTokens(turn.request))
+            requiredThreshold: inputBudget * 3 / 4,
+            preparedTokens: turn.estimatedInputTokens)
         {
           continue
         }

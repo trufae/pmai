@@ -21,6 +21,7 @@ extension AgentRuntime {
     var modelRequest: ProviderRequest?
     var modelRequestTranscriptCount = 0
     var modelInputTokens: Int?
+    var contextCalibration: ContextCalibration?
     var contextUsage: ContextUsage?
     var contextUsageTranscriptCount = 0
     var contextWindowTokens: Int?

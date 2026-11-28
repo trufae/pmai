@@ -25,6 +25,12 @@ extension AgentRuntime {
     }
     let usage = call.usage(for: turn.request)
     state.modelInputTokens = providerResponse.usage?.inputTokens
+    if let reported = providerResponse.usage, !reported.isEstimated, reported.inputTokens > 0,
+      !managesToolLoop, !turn.deciding
+    {
+      state.contextCalibration = ContextCalibration(provider: turn.provider.descriptor.id,
+        request: turn.request, observed: reported.inputTokens)
+    }
     if var usage = providerResponse.contextUsage {
       if !managesToolLoop {
         usage.windowTokens = ContextUsage.effectiveWindow(

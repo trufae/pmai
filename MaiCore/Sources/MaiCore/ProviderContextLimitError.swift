@@ -46,6 +46,31 @@ public struct ProviderContextLimitError: LocalizedError, Sendable {
 }
 
 extension AgentRuntime {
+  struct ContextCalibration {
+    let provider: ProviderID
+    let request: ProviderRequest
+    let estimated: Int
+    let observed: Int
+
+    init(provider: ProviderID, request: ProviderRequest, observed: Int) {
+      self.provider = provider
+      estimated = AgentRuntime.contextTokens(request)
+      self.observed = observed
+      var framing = request
+      framing.messages = []
+      self.request = framing
+    }
+
+    func estimate(_ tokens: Int, for next: ProviderRequest, provider: ProviderID) -> Int? {
+      guard self.provider == provider, request.model == next.model, request.tools == next.tools,
+        request.toolChoice == next.toolChoice, request.responseFormat == next.responseFormat,
+        request.options == next.options, tokens >= estimated / 2, tokens / 2 <= estimated
+      else { return nil }
+      let (corrected, overflow) = tokens.addingReportingOverflow(observed - estimated)
+      return overflow ? Int.max : max(1, corrected)
+    }
+  }
+
   func refreshDeploymentWindow(for provider: any ChatProvider, model: String, options: GenerationOptions) async {
     let id = provider.descriptor.id
     let revision = providerRevisions[id]
@@ -90,8 +115,9 @@ extension AgentRuntime {
     return bytes / 3 + request.messages.count * 8 + 64
   }
 
-  static func inputTokenBudget(window: Int, options: GenerationOptions) -> Int {
+  static func inputTokenBudget(window: Int, options: GenerationOptions, calibrated: Bool = false) -> Int {
     let reply = max(1, options.maxOutputTokens ?? min(4_096, window / 4))
-    return max(1, window - min(window, reply) - min(1_024, window / 16))
+    let margin = calibrated ? min(128, window / 32) : min(1_024, window / 16)
+    return max(1, window - min(window, reply) - margin)
   }
 }

@@ -10,6 +10,8 @@ extension AgentRuntime {
     let deciding: Bool
     let textToolMode: ToolCallingMode?
     let toolBudgetExhausted: Bool
+    let estimatedInputTokens: Int
+    let inputTokenBudget: Int?
 
     var usesTextToolProtocol: Bool { textToolMode != nil && !toolBudgetExhausted }
   }
@@ -204,21 +206,37 @@ extension AgentRuntime {
       stream: usesTextToolProtocol ? false : inference.stream,
       sessionID: state.request.sessionID)
     await refreshDeploymentWindow(for: provider, model: inference.model, options: inference.options)
+    let calibration = state.contextCalibration
+    let estimatorProvider = inference.provider
+    let adaptive = state.request.context == .adaptive
+    func estimate(_ request: ProviderRequest) -> (tokens: Int, calibrated: Bool) {
+      let raw = Self.contextTokens(request)
+      if let tokens = calibration?.estimate(raw, for: request, provider: estimatorProvider) {
+        return (tokens, true)
+      }
+      return (raw, false)
+    }
+    func inputBudget(_ request: ProviderRequest, calibrated: Bool) -> Int? {
+      contextWindow(provider: estimatorProvider, model: request.model, options: request.options).map {
+        Self.inputTokenBudget(window: $0, options: request.options, calibrated: adaptive && calibrated)
+      }
+    }
     if !hurrying, state.request.context == .smart || state.request.context == .adaptive,
       !managesToolLoop, !deciding
     {
-      let adaptive = state.request.context == .adaptive
       let fallback = adaptive ? AgentSmartContext.adaptiveThresholdTokens : AgentSmartContext.thresholdTokens
+      let estimateBeforeReduction = estimate(providerRequest)
       if contextWindow(provider: inference.provider, model: inference.model, options: inference.options) == nil,
-        Self.contextTokens(providerRequest) >= fallback
+        estimateBeforeReduction.tokens >= fallback
       {
         try await discoverContextWindows(provider: inference.provider)
       }
       let window = contextWindow(
         provider: inference.provider, model: inference.model, options: inference.options)
-      let budget = window.map { Self.inputTokenBudget(window: $0, options: inference.options) }
+      let budget = inputBudget(providerRequest, calibrated: estimateBeforeReduction.calibrated)
       let threshold = max(1, min(state.adaptiveThreshold ?? Int.max, budget.map {
-        adaptive ? $0 - $0 / 10 : $0 * 3 / 4
+        if adaptive { return estimateBeforeReduction.calibrated ? $0 : $0 - $0 / 10 }
+        return $0 * 3 / 4
       } ?? fallback))
       var context = promptContext
       context.instructions = providerRequest.messages.filter(AgentPromptContext.isInstruction)
@@ -228,15 +246,18 @@ extension AgentRuntime {
         thresholdTokens: threshold, recentTokens: min(8_000, threshold / 4),
         request: providerRequest, preserveUserMessages: !adaptive,
         minimumNewEvidenceTokens: min(4_000, threshold / 8),
-        requiredAtTokens: state.rejectedContextTokens == nil ? budget : threshold)
+        requiredAtTokens: state.rejectedContextTokens == nil ? budget : threshold,
+        estimate: { estimate($0).tokens })
       var projected = providerRequest
       projected.messages = state.smartContext.messages(from: context)
-      let projectedTokens = Self.contextTokens(projected)
+      let projectedEstimate = estimate(projected)
+      let projectedTokens = projectedEstimate.tokens
       noteDiagnostic("context.decision", context: state.context, sessionID: state.request.sessionID,
         purpose: "working-context", operationID: reductionID, value: .object([
           "strategy": .string(state.request.context.rawValue),
           "reason": .string(state.smartContext.decisionReason),
           "estimatedInputTokens": .integer(projectedTokens),
+          "calibratedEstimate": .bool(projectedEstimate.calibrated),
           "window": window.map(JSONValue.integer) ?? .null,
           "inputBudget": budget.map(JSONValue.integer) ?? .null,
           "threshold": .integer(threshold),
@@ -254,7 +275,7 @@ extension AgentRuntime {
             state: &state, outputLimit: min(8_000, max(2_048, threshold / 8)),
             purpose: "working-context", operationID: reductionID,
             stopAfterRepeatedCutoffs: state.rejectedContextTokens == nil
-              && (budget.map { projectedTokens < $0 } ?? false))
+              && (inputBudget(projected, calibrated: projectedEstimate.calibrated).map { projectedTokens < $0 } ?? false))
           outcome = state.smartContext.store(brief, for: evidence.messages) ? "applied" : "unchanged"
         } catch let error where error is CancellationError || error is RunDeadlineExceeded || error is HurryRequested {
           throw error
@@ -273,7 +294,7 @@ extension AgentRuntime {
               "inputBudget": budget.map(JSONValue.integer) ?? .null,
               "threshold": .integer(threshold),
               "beforeTokens": .integer(evidence.inputTokens),
-              "afterTokens": .integer(Self.contextTokens(reduced)),
+              "afterTokens": .integer(estimate(reduced).tokens),
               "fixedTokens": .integer(Self.contextTokens(fixed)),
               "selectedMessages": .integer(evidence.messages.count),
               "selectedMessageIDs": .array(evidence.messages.map { .string($0.id) }),
@@ -300,18 +321,21 @@ extension AgentRuntime {
       var withReceipt = providerRequest
       result.content.append(.text(state.editReceipt.text(commands: records)))
       withReceipt.messages[index].content[part] = .toolResult(result)
-      let available = contextWindow(provider: inference.provider, model: inference.model, options: inference.options)
-        .map { Self.inputTokenBudget(window: $0, options: inference.options) }
-      if available.map({ Self.contextTokens(withReceipt) < $0 }) ?? true { providerRequest = withReceipt }
+      let receiptEstimate = estimate(withReceipt)
+      let available = inputBudget(withReceipt, calibrated: receiptEstimate.calibrated)
+      if available.map({ receiptEstimate.tokens < $0 }) ?? true { providerRequest = withReceipt }
     }
     // Do not race a final answer ahead of the broadcast's inbox delivery.
     state.hurryApplied = hurrying && state.transcript.contains {
       $0.role == .user && $0.text == Self.hurryPrompt
     }
+    let finalEstimate = estimate(providerRequest)
     return ModelTurn(
       provider: provider, request: providerRequest, retry: inference.retry,
       definitions: definitions, selectingTools: selectingTools, deciding: deciding,
-      textToolMode: textToolMode, toolBudgetExhausted: toolBudgetExhausted)
+      textToolMode: textToolMode, toolBudgetExhausted: toolBudgetExhausted,
+      estimatedInputTokens: finalEstimate.tokens,
+      inputTokenBudget: inputBudget(providerRequest, calibrated: finalEstimate.calibrated))
   }
 
   private func textToolPrompt(

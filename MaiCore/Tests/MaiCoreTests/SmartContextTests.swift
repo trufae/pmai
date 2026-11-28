@@ -138,6 +138,47 @@ func smartContextLargeHistory(mode: AgentContextMode) async throws {
   #expect(diagnostics.contains { $0.kind == "compaction.completed" && $0.operationID == summary.operationID })
 }
 
+@Test("Adaptive calibrates the next fit decision and retains exact fields and paths when reducing",
+  arguments: [false, true])
+func adaptiveCalibratesFitAndKeepsEvidence(requiresReduction: Bool) async throws {
+  let oldCall = ToolCall(id: "previous-file", name: "files_read",
+    arguments: .object(["path": .string("src/previous.c")]))
+  let call = ToolCall(id: "current-file", name: "files_read",
+    arguments: .object(["path": .string("src/current.c")]))
+  let primary = SmartContextProvider(id: "primary", responses: [
+    .init(message: .init(role: .assistant, content: [.toolCall(call)]), stopReason: .toolCall),
+    .init(message: .assistant("done")),
+  ], measuredInputAdjustment: requiresReduction ? 3_500 : 300)
+  let compact = SmartContextProvider(id: "compact", responses: [.init(message: .assistant("Short brief"))])
+  let runtime = try await smartRuntime(primary, compact)
+  try await runtime.register(tool: ClosureTool(definition: .init(name: "files_read",
+    description: "Read source", annotations: .init(readOnly: true, approval: .automatic))) { _, _ in
+      ToolOutput(text: String(repeating: "current data ", count: 235))
+    })
+  let contract = AgentMessage.user(#"Return exact JSON keys "review_scope" and "constructor", with "review_scope":"release-check"."#)
+  let oldEvidence = AgentMessage(role: .tool, content: [.toolResult(.init(callID: oldCall.id,
+    text: String(repeating: "previous data ", count: 1_275)))])
+  let result = try await runtime.run(.init(provider: "primary", model: "frontier",
+    messages: [contract, .init(role: .assistant, content: [.toolCall(oldCall)]), oldEvidence,
+      .assistant("Earlier review completed."), .user("The checkout changed. Refresh the review.")],
+    toolNames: ["files_read"], options: .init(maxOutputTokens: 1_000, contextWindowTokens: 10_000),
+    retry: .none, autocompact: .init(tokens: 0), context: .adaptive, sessionID: "calibrated-fit"))
+  #expect(result.response.text == "done")
+  let acting = try #require(await primary.requests.last)
+  let summaries = await compact.requests
+  #expect(summaries.count == (requiresReduction ? 1 : 0))
+  #expect(acting.messages.contains(contract))
+  #expect(acting.messages.contains(oldEvidence) == !requiresReduction)
+  if requiresReduction {
+    #expect(acting.messages.contains { $0.text.contains("Short brief") && $0.text.contains("src/previous.c") })
+  }
+  #expect(acting.messages.flatMap(\.toolResults).contains { $0.callID == call.id })
+  let decisions = runtime.diagnosticHistory.records(sessionID: "calibrated-fit")
+  #expect(decisions.contains { $0.kind == "context.decision"
+    && $0.value.objectValue?["calibratedEstimate"] == .bool(true)
+    && $0.value.objectValue?["inputBudget"] == .integer(8_872) })
+}
+
 @Test("Adaptive keeps medium histories intact when the context window is unknown")
 func adaptiveDefersCompactionDuringToolWork() async throws {
   let call = ToolCall(id: "read", name: "read", arguments: .object([:]))
@@ -622,13 +663,16 @@ private actor SmartContextProvider: ChatProvider {
   nonisolated let descriptor: ProviderDescriptor
   var responses: [ProviderResponse]
   let models: [ModelDescriptor]
+  let measuredInputAdjustment: Int?
   private(set) var requests: [ProviderRequest] = []
 
-  init(id: ProviderID, responses: [ProviderResponse], models: [ModelDescriptor] = []) {
+  init(id: ProviderID, responses: [ProviderResponse], models: [ModelDescriptor] = [],
+    measuredInputAdjustment: Int? = nil) {
     descriptor = ProviderDescriptor(
       id: id, displayName: id.rawValue, capabilities: [.nativeToolCalling])
     self.responses = responses
     self.models = models
+    self.measuredInputAdjustment = measuredInputAdjustment
   }
 
   func availableModels() async throws -> [ModelDescriptor] { models }
@@ -638,7 +682,11 @@ private actor SmartContextProvider: ChatProvider {
   {
     requests.append(request)
     guard !responses.isEmpty else { throw SmartFixtureError.unexpectedCall }
-    return responses.removeFirst()
+    var response = responses.removeFirst()
+    if let measuredInputAdjustment {
+      response.usage = .init(inputTokens: AgentRuntime.contextTokens(request) + measuredInputAdjustment, outputTokens: 10)
+    }
+    return response
   }
 }
 

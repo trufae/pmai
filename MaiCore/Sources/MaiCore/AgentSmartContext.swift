@@ -109,7 +109,8 @@ struct AgentSmartContext {
     thresholdTokens: Int = AgentSmartContext.thresholdTokens,
     recentTokens: Int = AgentSmartContext.recentTokens,
     request: ProviderRequest? = nil, preserveUserMessages: Bool = true,
-    minimumNewEvidenceTokens: Int = 0, requiredAtTokens: Int? = nil
+    minimumNewEvidenceTokens: Int = 0, requiredAtTokens: Int? = nil,
+    estimate: (ProviderRequest) -> Int = AgentRuntime.contextTokens
   ) -> (messages: [AgentMessage], inputTokens: Int)? {
     let latestTask = context.conversation.last { $0.role == .user }
     let ids = Set(summarized.map(\.id))
@@ -123,7 +124,7 @@ struct AgentSmartContext {
     }
     var projected = request
     projected?.messages = messages(from: context)
-    let tokens = projected.map(AgentRuntime.contextTokens)
+    let tokens = projected.map(estimate)
       ?? AgentAutocompaction.estimatedTokens(of: messages(from: context), lastUsage: nil)
     decisionReason = "below-threshold"
     guard tokens >= thresholdTokens else { return nil }
@@ -133,8 +134,14 @@ struct AgentSmartContext {
         activeTaskID: activeTaskID)
     else { return nil }
     let selected = Set(selection)
+    // Keep short recent user directives intact in adaptive mode. Explicit
+    // pins cover instructions older or larger than this working allowance.
+    let retainedUserIDs = Set(context.conversation.reversed().lazy
+      .filter { $0.role == .user && selected.contains($0.id) && $0.text.utf8.count <= 2_048 }
+      .prefix(2).map(\.id))
     let evidence = context.conversation.filter {
-      selected.contains($0.id) && (!preserveUserMessages || $0.role != .user)
+      selected.contains($0.id)
+        && ($0.role != .user || (!preserveUserMessages && !retainedUserIDs.contains($0.id)))
     }
     guard !evidence.isEmpty else { return nil }
     decisionReason = "unchanged-selection"
@@ -160,12 +167,50 @@ struct AgentSmartContext {
     let brief = brief.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !brief.isEmpty else { return false }
     let attachments = evidence.flatMap { $0.content.flatMap(AgentSmartContextPrompt.binaryAttachments) }
-    let replacement = AgentMessage(role: .user, content: [.text("Earlier task context:\n" + brief)] + attachments)
+    let paths = Self.recentReadPaths(in: evidence)
+    var reread = ""
+    if !paths.isEmpty {
+      let encoder = JSONEncoder()
+      encoder.outputFormatting = [.withoutEscapingSlashes]
+      if let data = try? encoder.encode(paths) {
+        reread = "\nPreviously read paths (reread if current contents matter): " + String(decoding: data, as: UTF8.self)
+      }
+    }
+    let replacement = AgentMessage(role: .user, content: [.text("Earlier task context:\n" + brief + reread)] + attachments)
     guard AgentTranscriptEditor.characterCount(of: replacement)
       < AgentTranscriptEditor.characterCount(of: evidence) else { return false }
     summarized = evidence
     summary = replacement
     return true
+  }
+
+  private static func recentReadPaths(in evidence: [AgentMessage]) -> [String] {
+    let readers: Set<String> = ["files_read", "files_read_range", "files_get_function"]
+    var reads: [String: [String]] = [:]
+    var paths: [String] = []
+    for message in evidence {
+      for call in message.toolCalls {
+        let envelope = call.name == ToolProxy.callName ? call.arguments.objectValue : nil
+        let name = envelope?["name"]?.stringValue ?? call.name
+        let args = (envelope?["arguments"] ?? call.arguments).objectValue
+        reads[call.id] = readers.contains(name)
+          ? ([args?["path"]].compactMap { $0?.stringValue }
+            + (args?["reads"]?.arrayValue ?? []).compactMap { $0.objectValue?["path"]?.stringValue })
+          : []
+      }
+      for result in message.toolResults where !result.isError {
+        guard let requested = reads.removeValue(forKey: result.callID), !requested.isEmpty else { continue }
+        let path = result.structuredContent?.objectValue?["path"]?.stringValue
+        paths += path.map { [$0] } ?? requested
+      }
+    }
+    var seen = Set<String>()
+    var recent: [String] = []
+    for path in paths.reversed() where path.utf8.count <= 256 && seen.insert(path).inserted {
+      recent.append(path)
+      if recent.count == 6 { break }
+    }
+    return recent.reversed()
   }
 
   func messages(from context: AgentPromptContext) -> [AgentMessage] {
