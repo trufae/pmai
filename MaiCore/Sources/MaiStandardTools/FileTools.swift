@@ -446,7 +446,7 @@ public struct MaiFileWorkspaceTool: AgentTool {
             required: true),
           ToolParameterDef(
             name: "line", type: "integer",
-            description: "Exact 1-based declaration line to disambiguate overloads.",
+            description: "1-based declaration line to disambiguate overloads. Omit for a unique name.",
             required: false),
         ],
         annotations: ToolAnnotations(
@@ -1297,7 +1297,8 @@ struct MaiFileWorkspace: Sendable {
       line: arguments["line"]?.intValue,
       text: source.text,
       file: file,
-      path: rawPath)
+      path: rawPath,
+      recoverLineMismatch: true)
     return functionOutput(match, data: source.data, path: rawPath)
   }
 
@@ -1978,13 +1979,17 @@ struct MaiFileWorkspace: Sendable {
     line: Int?,
     text: String,
     file: URL,
-    path: String
+    path: String,
+    recoverLineMismatch: Bool = false
   ) throws -> MaiSourceFunctionLocator.Match {
     var matches = MaiSourceFunctionLocator.matches(
       named: name,
       in: text,
       fileExtension: file.pathExtension)
-    if let line { matches = matches.filter { $0.declarationLine == line } }
+    if let line {
+      let atLine = matches.filter { $0.declarationLine == line }
+      if !recoverLineMismatch || !atLine.isEmpty { matches = atLine }
+    }
     guard !matches.isEmpty else {
       throw MaiFileWorkspaceError.functionNotFound(name, displayPath(path))
     }

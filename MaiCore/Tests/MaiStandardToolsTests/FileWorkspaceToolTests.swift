@@ -654,6 +654,29 @@ func fileWorkspaceFunctionToolsSupportPython() async throws {
   #expect(get.structuredContent?.objectValue?["endLine"] == .integer(5))
   #expect(get.text.contains("return f\"hi {name}\""))
   #expect(!get.text.contains("def untouched"))
+
+  let wrongLine = try await call(tool(tools, .getFunction), [
+    "path": .string("hello.py"), "name": .string("greet"), "line": .integer(300),
+  ])
+  #expect(!wrongLine.isError && wrongLine.text == get.text)
+  let revision = try #require(get.structuredContent?.objectValue?["revision"])
+  let rejected = try await call(tool(tools, .setFunction), [
+    "path": .string("hello.py"), "name": .string("greet"), "line": .integer(300),
+    "body": .string("    return 0\n"), "revision": revision,
+  ])
+  #expect(rejected.isError)
+  let url = root.appendingPathComponent("hello.py")
+  #expect(try String(contentsOf: url, encoding: .utf8) == source)
+
+  try Data("def greet():\n    return 1\n\ndef greet():\n    return 2\n".utf8).write(to: url)
+  let ambiguous = try await call(tool(tools, .getFunction), [
+    "path": .string("hello.py"), "name": .string("greet"), "line": .integer(300),
+  ])
+  #expect(ambiguous.isError && ambiguous.text.contains("1, 4"))
+  let disambiguated = try await call(tool(tools, .getFunction), [
+    "path": .string("hello.py"), "name": .string("greet"), "line": .integer(4),
+  ])
+  #expect(!disambiguated.isError && disambiguated.text.contains("return 2"))
 }
 
 @Test("Shared Files tools reject traversal and symlink escapes")
