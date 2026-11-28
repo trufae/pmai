@@ -177,8 +177,8 @@ public enum AgentSkillManager {
 
   private static func validateLocation(_ skill: AgentSkill) throws {
     guard
-      skill.directoryURL.deletingLastPathComponent().standardizedFileURL
-        == skill.rootURL.standardizedFileURL,
+      skill.directoryURL.deletingLastPathComponent().standardizedFileURL.path
+        == skill.rootURL.standardizedFileURL.path,
       (try? FileManager.default.destinationOfSymbolicLink(atPath: skill.directoryURL.path)) == nil,
       (try? FileManager.default.destinationOfSymbolicLink(atPath: skill.fileURL.path)) == nil
     else { throw AgentSkillManagerError.outsideRoot }
