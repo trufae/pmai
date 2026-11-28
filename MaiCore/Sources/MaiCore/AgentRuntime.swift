@@ -260,10 +260,12 @@ public actor AgentRuntime {
         state.request = currentRequest(state.request, for: pid)
         await budget.update(limits: state.request.limits)
         var concreteDefinitions = try visibleDefinitions(for: state.request, depth: depth)
-        var definitions = ToolProxy.definitions(
-          for: concreteDefinitions,
-          exposing: exposedTools(in: concreteDefinitions, request: state.request),
-          hiding: hiddenTools(for: state.request))
+        var definitions = state.request.usesToolProxy
+          ? ToolProxy.definitions(
+            for: concreteDefinitions,
+            exposing: exposedTools(in: concreteDefinitions, request: state.request),
+            hiding: hiddenTools(for: state.request))
+          : listedDefinitions(in: concreteDefinitions, request: state.request)
         if !hurriedRuns.contains(pid), state.goal?.isActive == true, toolsEnabled, state.request.toolCallingStrategy != .off {
           concreteDefinitions.append(Self.goalReviewDefinition)
           definitions.append(Self.goalReviewDefinition)

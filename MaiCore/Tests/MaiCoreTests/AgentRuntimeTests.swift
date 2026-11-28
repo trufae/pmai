@@ -323,6 +323,43 @@ func toolProxyNestedEnvelope() {
   #expect(inside.call?.argumentValues["path"] == .string("b.py"))
 }
 
+@Test("The provider menu follows the effective proxy policy even with a hidden host tool",
+  arguments: ["off", "enabled", "override"])
+func runtimeProxyMenuMatchesDispatch(mode: String) async throws {
+  let calls = mode == "off" ? [] : [
+    ToolCall(id: "discovery", name: ToolProxy.listName, arguments: .object([:])),
+    ToolCall(id: "read", name: ToolProxy.callName, arguments: .object(["name": .string("read")])),
+    ToolCall(id: "blocked", name: ToolProxy.callName, arguments: .object(["name": .string("unconfigured")])),
+  ]
+  let provider = ScriptedProvider(responses: calls.map {
+    .init(message: .init(role: .assistant, content: [.toolCall($0)]), stopReason: .toolCall)
+  } + [.init(message: .assistant("Done"), stopReason: .stop)])
+  let runtime = AgentRuntime()
+  try await runtime.register(provider)
+  try await runtime.register(tool: MaiProviderStatusTool { _, _, _ in nil })
+  for name in ["read", "unconfigured"] {
+    try await runtime.register(tool: ClosureTool(definition: .init(name: name,
+      description: name, annotations: .init(approval: .automatic))) { _, _ in
+        ToolOutput(text: "Read evidence")
+      })
+  }
+  let result = try await runtime.run(.init(provider: "scripted", model: "fixture",
+    messages: [.user("Inspect the evidence")], toolNames: ["read"], toolGroupNames: [],
+    useToolProxy: mode == "enabled", toolPolicy: .init(tools: mode == "override" ? ["read": .proxy] : [:]),
+    retry: .none))
+  let first = try #require(await provider.requests.first)
+  let names = Set(first.tools.map(\.name))
+  #expect(!names.contains(MaiProviderStatusTool.name))
+  if mode == "off" {
+    #expect(names == ["read"])
+  } else {
+    #expect(names == [ToolProxy.listName, ToolProxy.callName])
+    let results = result.transcript.flatMap(\.toolResults)
+    #expect(results.map(\.isError) == [false, false, true])
+    #expect(results.first { $0.callID == "read" }?.text == "Read evidence")
+  }
+}
+
 @Test("A call repeated past the identical-call guard withdraws the tools and forces an answer")
 func repeatedCallWithdrawsTools() async throws {
   let same = ProviderResponse(
