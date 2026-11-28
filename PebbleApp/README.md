@@ -11,20 +11,22 @@ Install Node.js and the [current Pebble SDK](https://developer.repebble.com/sdk/
 From the repository root, run:
 
 ```sh
-cd PebbleApp
-npm ci
-pebble build
+make pebble
 ```
 
-The package is `build/PebbleApp.pbw`. Install it using the Pebble mobile
-app's developer connection (`pebble install --cloudpebble`), or try the
-watch UI with `pebble install --emulator emery`.
+The package is `PebbleApp/build/PebbleApp.pbw`. From `PebbleApp`, install it
+using the Pebble mobile app's developer connection (`pebble install --cloudpebble`),
+or try the watch UI with `pebble install --emulator emery`.
 
 ## Pair and use
 
-1. Open **Settings → Pebble** in PocketMai for iOS or Kotlin Android and enable
-   the bridge. In the Pebble phone app, grant the PocketMai watch app its
-   **Local Network** permission.
+The watch sends AppMessage over Bluetooth to the Pebble mobile app. PebbleKit
+JS then sends HTTP requests to PocketMai at `127.0.0.1:21739` on the same phone.
+
+1. In PocketMai, enable the bridge. On iOS, open **Settings**, expand **Prompts**
+   under **Agent**, and tap **Pebble**. On Kotlin Android, open **Settings →
+   Pebble**. In the Pebble phone app, open the PocketMai watch app's page and
+   allow **Local Network**.
 2. In PocketMai's Pebble settings, tap **Pair a Watch**, then choose **Pair
    Phone** on the watch. Confirm that the six digits on both screens match
    before approving on the phone. To change watches, use **Forget Watch**.

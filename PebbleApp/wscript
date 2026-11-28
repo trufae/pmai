@@ -1,5 +1,18 @@
+from waflib.TaskGen import after_method, feature
+
+
 top = '.'
 out = 'build'
+
+
+@feature('bundle')
+@after_method('make_pbl_bundle')
+def track_bundle_appinfo(task_gen):
+    # Older SDKs package appinfo.json without tracking it as an input.
+    appinfo = task_gen.path.get_bld().make_node('appinfo.json')
+    for task in task_gen.tasks:
+        if type(task).__name__ == 'app_bundle' and appinfo not in task.dep_nodes:
+            task.dep_nodes.append(appinfo)
 
 
 def options(ctx):

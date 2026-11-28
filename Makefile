@@ -10,6 +10,7 @@ XCODE_PACKAGE_FLAGS ?= -skipPackagePluginValidation -skipPackageUpdates
 # build, test and run so they can reuse compilation outputs.
 XCODE_BUILD_FLAGS ?= -parallelizeTargets COMPILATION_CACHE_ENABLE_CACHING=YES COMPILER_INDEX_STORE_ENABLE=NO ENABLE_CODE_COVERAGE=NO
 SWIFT ?= swift
+PEBBLE ?= pebble
 # The shared lockfile also pins Apple-only packages; fetch only the active graph.
 SWIFT_BUILD_FLAGS ?= --disable-index-store --disable-prefetching
 # Keep installs incremental and unoptimized, without generating debug information.
@@ -37,7 +38,7 @@ MAC_INSTALL_DIR ?= $(HOME)/Applications
 BINDIR ?= $(HOME)/.local/bin
 
 .PHONY: all build test list run uninstall repl repl-build repl-install repl-uninstall repl-musl themeeditor plugin-fixture fmt clean check-shared-tooling aitest-build
-.PHONY: android android-test android-kotlin android-kotlin-release test-core test-unit test-cli
+.PHONY: android android-test android-kotlin android-kotlin-release pebble test-core test-unit test-cli
 .PHONY: mac mac-dmg mac-install mac-run
 .PHONY: gnome gnome-run
 GNOME_JOBS ?= 1
@@ -89,6 +90,9 @@ android-kotlin-release:
 
 android-test:
 	$(MAKE) -C PocketMaiAndroid test
+
+pebble:
+	cd PebbleApp && $(PEBBLE) build
 
 build:
 	xcodebuild -project $(PROJECT) -scheme $(SCHEME) -configuration $(CONFIG) -destination '$(DESTINATION)' -derivedDataPath $(DERIVED_DATA) $(XCODE_PACKAGE_FLAGS) $(XCODE_BUILD_FLAGS) $(XCODE_ARCH_FLAGS) CODE_SIGNING_ALLOWED=NO build
