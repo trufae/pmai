@@ -61,9 +61,9 @@ func fileWorkspaceToolsAllowApprovedExternalPaths() async throws {
     rootURL: root, additionalAllowedURLs: [external, exact]))
   let read = tool(tools, .read)
   let folderFile = try await call(read, ["path": .string(external.appendingPathComponent("inside.txt").path)])
-  #expect(folderFile.text == "folder access")
+  #expect(fileReadBody(folderFile) == "folder access")
   let exactFile = try await call(read, ["path": .string(exact.path)])
-  #expect(exactFile.text == "file access")
+  #expect(fileReadBody(exactFile) == "file access")
   let outside = try await call(read, ["path": .string(denied.path)])
   #expect(outside.isError)
   #expect(outside.text.contains("outside the configured workspace"))
@@ -99,7 +99,7 @@ func fileWorkspaceToolsManageFiles() async throws {
       "mode": .string("append"),
     ])
   let read = try await call(tool(tools, .read), ["path": .string("notes/todo.md")])
-  #expect(read.text == "one\ntwo")
+  #expect(fileReadBody(read) == "one\ntwo")
   #expect(read.structuredContent?.objectValue?["truncated"] == .bool(false))
 
   // JSON stays raw: a model editing a config file wants the bytes it will patch.
@@ -107,7 +107,7 @@ func fileWorkspaceToolsManageFiles() async throws {
     tool(tools, .write),
     ["path": .string("record.json"), "content": .string("{\"name\":\"Mai\"}")])
   let json = try await call(tool(tools, .read), ["path": .string("record.json")])
-  #expect(json.text == "{\"name\":\"Mai\"}")
+  #expect(fileReadBody(json) == "{\"name\":\"Mai\"}")
 
   // Word and PDF files are converted by the same read tool.
   let fixtures = URL(fileURLWithPath: #filePath)
@@ -808,7 +808,7 @@ func fileWorkspaceWriteRequiresOverwrite() async throws {
   #expect(refused.text.contains("files_patch"))
   #expect(refused.text.contains("mode"))
   let unchanged = try await call(tool(tools, .read), ["path": .string("main.c")])
-  #expect(unchanged.text == "int a;\n")
+  #expect(fileReadBody(unchanged) == "int a;\n")
 
   let appended = try await call(
     write,
@@ -820,7 +820,7 @@ func fileWorkspaceWriteRequiresOverwrite() async throws {
     ["path": .string("main.c"), "content": .string("int b;\n"), "mode": .string("overwrite")])
   #expect(!replaced.isError)
   let read = try await call(tool(tools, .read), ["path": .string("main.c")])
-  #expect(read.text == "int b;\n")
+  #expect(fileReadBody(read) == "int b;\n")
 
   try Data().write(to: root.appendingPathComponent("empty.txt"))
   let filledEmpty = try await call(
@@ -989,6 +989,29 @@ func fileWorkspaceReadContextBudget() async throws {
   #expect(small.structuredContent?.objectValue?["nextOffset"] == .integer(1024))
   let explicit = try await tool.call(arguments: .object(["path": .string("large.txt"), "max_bytes": .integer(20_000)]), context: context)
   #expect(fileReadBody(explicit).utf8.count == 20_000)
+}
+
+@Test("Only a complete plain-text read from zero carries a separate EOF receipt")
+func fileWorkspaceCompleteReadReceipt() async throws {
+  let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+  try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: root) }
+  let url = root.appendingPathComponent("source.txt")
+  let tool = MaiFileWorkspaceTool(operation: .read, configuration: .init(rootURL: root))
+  let marker = ContentPart.text("[Complete file. End of file reached.]")
+  for source in ["first\ncafé", "first\ncafé\n", ""] {
+    try Data(source.utf8).write(to: url)
+    let whole = try await call(tool, ["path": .string("source.txt"), "max_bytes": .integer(128)])
+    #expect(fileReadBody(whole).utf8.elementsEqual(source.utf8))
+    #expect(whole.content.last == marker)
+  }
+  try Data("first\nsecond\n".utf8).write(to: url)
+  let partial = try await call(tool, ["path": .string("source.txt"), "max_bytes": .integer(6)])
+  #expect(partial.text.contains("offset 6") && !partial.content.contains(marker))
+  let tail = try await call(tool, ["path": .string("source.txt"), "offset": .integer(6)])
+  #expect(fileReadBody(tail) == "second\n" && !tail.content.contains(marker))
+  let lines = try await call(tool, ["path": .string("source.txt"), "start_line": .integer(1)])
+  #expect(!lines.content.contains(marker))
 }
 
 @Test("Tiny UTF-8 file pages advance and invalid bytes do not discard a page suffix")
@@ -1263,7 +1286,7 @@ func fileWorkspaceGrepQueries() async throws {
   #expect(matches.compactMap { $0.objectValue?["line"]?.intValue } == [1, 2, 3])
 }
 
-private func fileReadBody(_ output: ToolOutput) -> String {
+func fileReadBody(_ output: ToolOutput) -> String {
   output.content.compactMap { part in
     if case .file(let file) = part { return file.text }
     return nil

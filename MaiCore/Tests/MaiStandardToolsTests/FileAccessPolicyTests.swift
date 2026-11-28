@@ -81,7 +81,7 @@ func filePathPolicyNativeAbsoluteOperations(forwardSlashes: Bool) async throws {
   #expect(!written.isError)
   #expect(try String(contentsOf: source, encoding: .utf8) == "native contents")
   let read = try await policyCall(fixture.tool(.read, policy: policy), ["path": path(source)])
-  #expect(read.text == "native contents")
+  #expect(fileReadBody(read) == "native contents")
   let renamed = try await policyCall(fixture.tool(.rename, policy: policy), [
     "path": path(source), "new_path": path(destination),
   ])
@@ -351,13 +351,13 @@ func filePathPolicyOutsideScope(forwardSlashes: Bool) async throws {
   let path = nativeAbsolutePath(file, forwardSlashes: forwardSlashes)
   for _ in 0..<2 {
     let output = try await policyCall(read, ["path": .string(path)])
-    #expect(output.text == "sensitive needle")
+    #expect(fileReadBody(output) == "sensitive needle")
   }
   #expect(await confirmations.urls == Array(repeating: file.standardizedFileURL.resolvingSymlinksInPath(), count: 2))
   policy.setOutside(.deny)
   #expect((try await policyCall(read, ["path": .string(path)])).isError)
   policy.set(.init(url: file, access: .allow, descendants: false))
-  #expect((try await policyCall(read, ["path": .string(path)])).text == "sensitive needle")
+  #expect(fileReadBody(try await policyCall(read, ["path": .string(path)])) == "sensitive needle")
   #expect(
     (try await policyCall(
       fixture.tool(.list, policy: policy), ["path": .string(nativeAbsolutePath(fixture.external, forwardSlashes: forwardSlashes))])).isError)

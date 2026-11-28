@@ -22,7 +22,7 @@ struct FileReadConversionTests {
         arguments["format"] = format.map(JSONValue.string)
         let output = try await call(read, arguments)
         #expect(!output.isError)
-        #expect(output.text == source)
+        #expect(fileReadBody(output) == source)
       }
 
       let arguments: [String: JSONValue] = [
@@ -94,7 +94,7 @@ struct FileReadConversionTests {
         try Data(source.utf8).write(to: root.appendingPathComponent(name))
         let output = try await call(read, ["path": .string(name), "format": .string("markdown")])
         #expect(!output.isError)
-        #expect(output.text == source)
+        #expect(fileReadBody(output) == source)
       }
       for format in [JSONValue.string("invalid"), .integer(1), .bool(true), .null] {
         let output = try await call(read, ["path": .string("notes.txt"), "format": format])

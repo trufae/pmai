@@ -1174,15 +1174,13 @@ struct MaiFileWorkspace: Sendable {
       metadata["characters"] = .integer(attachment.characterCount)
       metadata["conversion"] = attachment.note.map(JSONValue.string) ?? .null
     }
-    return ToolOutput(
-      content: [
-        .file(
-          FileContent(
-            name: content.name,
-            mimeType: content.mimeType,
-            text: window.text))
-      ],
-      structuredContent: .object(metadata))
+    var parts: [ContentPart] = [.file(FileContent(name: content.name, mimeType: content.mimeType, text: window.text))]
+    if attachment == nil, (arguments["offset"]?.intValue ?? 0) == 0,
+      window.offset == 0, window.nextOffset == data.count
+    {
+      parts.append(.text("[Complete file. End of file reached.]"))
+    }
+    return ToolOutput(content: parts, structuredContent: .object(metadata))
   }
 
   private func convertedDocument(
