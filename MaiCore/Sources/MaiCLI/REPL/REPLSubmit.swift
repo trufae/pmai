@@ -12,6 +12,7 @@ extension MaiCLI {
     approvalHandler: TerminalApprovalHandler,
     configuration: MaiConfiguration?,
     environment: [String: String],
+    pinPrompt: Bool = false,
     checkpoint: (AgentChat) throws -> Void = { _ in }
   ) async -> Bool {
     guard await preparePromptFileAccess(
@@ -21,7 +22,7 @@ extension MaiCLI {
     var content: [ContentPart] = [.text(text)]
     content.append(contentsOf: session.pendingContent)
     session.pendingContent.removeAll()
-    session.history.append(AgentMessage(role: .user, content: content))
+    session.history.append(AgentMessage(role: .user, content: content, isPinned: pinPrompt))
     session.refreshTitle(from: text)
     await terminal.resetResponse()
     do {

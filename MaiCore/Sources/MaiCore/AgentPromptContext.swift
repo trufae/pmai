@@ -65,6 +65,16 @@ struct AgentPromptContext {
     if let activeTaskID, let start = messages.firstIndex(where: { $0.id == activeTaskID }) {
       retained.formUnion(messages[start...].filter { $0.role == .user }.map(\.id))
     }
+    let pins = messages.indices.filter { messages[$0].isPinned }
+    if !pins.isEmpty {
+      let transcript = AgentTranscript(messages: messages)
+      for pin in pins {
+        // Keep both halves of a pinned tool exchange together.
+        for linked in transcript.linkedRemovalIndexes(for: pin) {
+          retained.insert(messages[linked].id)
+        }
+      }
+    }
     return retained
   }
 

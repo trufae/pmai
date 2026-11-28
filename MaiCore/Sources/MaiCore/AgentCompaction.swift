@@ -227,16 +227,8 @@ public enum AgentAutocompaction {
         tailStart = index
       }
     }
-    var protected = AgentPromptContext.protectedInstructionMessageIDs(
+    let protected = AgentPromptContext.protectedInstructionMessageIDs(
       in: messages, activeTaskID: activeTaskID)
-    // Keeping a pin also keeps its complete tool transaction. Otherwise a
-    // working brief can leave an orphan result or an unanswered call.
-    let transcript = AgentTranscript(messages: messages)
-    for index in messages.indices where messages[index].isPinned {
-      for linked in transcript.linkedRemovalIndexes(for: index) {
-        protected.insert(messages[linked].id)
-      }
-    }
     let candidates = messages[..<tailStart].enumerated().compactMap { index, message in
       index != latestUser && !AgentPromptContext.isInstruction(message)
         && !protected.contains(message.id) ? message : nil

@@ -77,6 +77,7 @@ struct CLIOptions {
   var readStdin = false
   var pluginPaths: [String] = []
   var initialPrompt: String?
+  var pinPrompt = false
   var printConfig = false
   var editConfig = false
   var update = false
@@ -160,6 +161,8 @@ struct CLIOptions {
         maxToolCalls = try Self.count(after: argument, in: arguments, index: &index)
       case "--no-tools":
         noTools = true
+      case "--pin-prompt":
+        pinPrompt = true
       case "--max-turns", "--max-model-turns":
         maxModelTurns = try Self.count(after: argument, in: arguments, index: &index)
       case "--max-subagents":
@@ -234,6 +237,9 @@ struct CLIOptions {
       self.modelOverride = selection.model
     }
     if !positional.isEmpty { initialPrompt = positional.joined(separator: " ") }
+    if pinPrompt, initialPrompt == nil || serve != nil {
+      throw CLIError.unknownOption("--pin-prompt requires a one-shot prompt")
+    }
     if readStdin, serve != nil { throw CLIError.stdinServesProtocol }
     if serve != nil {
       if worktree != nil { throw CLIError.replOnlyOption("--worktree") }

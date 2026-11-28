@@ -95,16 +95,18 @@ func smartContextLargeHistory(mode: AgentContextMode) async throws {
     name: "read", description: "Read code", annotations: .init(approval: .automatic))) { _, _ in
     ToolOutput(text: evidence)
   })
+  let constraint = AgentMessage(role: .user, content: [.text("Use the exact sign-off RELEASE-007.")],
+    isPinned: true)
   let original: [AgentMessage] = [
     .system("STATIC RULE"), .developer("DEVELOPER RULE"),
     .user("Earlier goal"), .assistant(String(repeating: "Earlier evidence.\n", count: 5_600)),
     .user("Find bugs; do not edit files"),
   ]
   let result = try await runtime.run(AgentRequest(
-    provider: "primary", model: "frontier", messages: original, toolNames: ["read"],
+    provider: "primary", model: "frontier", messages: [constraint] + original, toolNames: ["read"],
     retry: .none, autocompact: .init(tokens: 0), context: mode, sessionID: "large-history"))
   #expect(result.response.text == "Concrete finding")
-  #expect(Array(result.transcript.prefix(original.count)) == original)
+  #expect(Array(result.transcript.prefix(original.count + 1)) == [constraint] + original)
   let preparations = await compact.requests
   try #require(preparations.count == 1)
   #expect(preparations[0].model == "tiny" && preparations[0].tools.isEmpty && !preparations[0].stream)
@@ -115,6 +117,9 @@ func smartContextLargeHistory(mode: AgentContextMode) async throws {
   let requests = await primary.requests
   try #require(requests.count == 2)
   #expect(requests.allSatisfy { $0.messages.contains(original[4]) })
+  #expect(requests.allSatisfy { $0.messages.contains(constraint) })
+  #expect(AgentSmartContextPrompt.messages(brief: "A lossy summary", from: [constraint] + original)
+    .contains(constraint))
   if mode == .smart {
     #expect(requests.allSatisfy { $0.messages.contains(original[2]) })
   }

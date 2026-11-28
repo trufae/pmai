@@ -513,6 +513,7 @@ extension MaiCLI {
           approvalHandler: approvalHandler,
           configuration: configuration,
           environment: environment,
+          pinPrompt: options.pinPrompt,
           checkpoint: { chat in
             workspace.upsert(chat, selecting: true)
             try store.commit(&workspace)
