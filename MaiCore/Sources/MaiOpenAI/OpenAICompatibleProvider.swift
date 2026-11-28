@@ -1085,6 +1085,12 @@ public final class OpenAICompatibleProvider: ChatProvider, @unchecked Sendable {
         requestID: response?.value(forHTTPHeaderField: "x-request-id"),
         parameter: error["param"]?.stringValue)
     }
+    if error["code"]?.stringValue == "focus_budget_exceeded" {
+      let message = error["message"]?.stringValue ?? "The provider's focus budget was exceeded."
+      return ProviderPolicyError(
+        code: "focus_budget_exceeded", message: message, statusCode: response?.statusCode,
+        requestID: response?.value(forHTTPHeaderField: "x-request-id"), parameter: "focus_tokens")
+    }
     if error["code"]?.stringValue == "context_length_exceeded" {
       let message = error["message"]?.stringValue ?? "The model's context window is full."
       let diagnostic = OpenAICompatibleProviderError.providerFailure(message)

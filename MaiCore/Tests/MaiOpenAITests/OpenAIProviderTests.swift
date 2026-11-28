@@ -41,6 +41,35 @@ func openAIContextLimitError(stream: Bool) async throws {
   }
 }
 
+@Test("A focus-budget rejection reaches the runtime without retrying or shrinking the model window",
+  arguments: [false, true])
+func openAIFocusBudgetRejection(stream: Bool) async throws {
+  let host = "focus-budget-\(stream).example.test"
+  let recorder = URLRequestRecorder()
+  StubURLProtocol.install(forHost: host) { request in
+    recorder.record(request, body: try requestBodyData(request))
+    return try httpResponse(request, status: 400, contentType: "application/json",
+      body: #"{"error":{"code":"focus_budget_exceeded","message":"Requires 3103 input tokens with a focus budget of 3072 tokens.","focus_tokens":3072,"required_tokens":3103}}"#)
+  }
+  defer { StubURLProtocol.reset(host: host) }
+  let provider = OpenAICompatibleProvider(
+    configuration: .init(baseURL: URL(string: "https://\(host)/v1")!), session: stubSession())
+  let runtime = AgentRuntime()
+  try await runtime.register(provider)
+  do {
+    _ = try await runtime.run(.init(provider: provider.descriptor.id, model: "small", messages: [.user("go")],
+      options: .init(contextWindowTokens: 32_768), stream: stream,
+      retry: .init(attempts: 2, delaySeconds: 0), sessionID: host))
+    Issue.record("Expected the focus-budget error")
+  } catch let error as ProviderPolicyError {
+    #expect(error.code == "focus_budget_exceeded")
+    #expect(error.localizedDescription.contains("3103") && error.localizedDescription.contains("3072"))
+  }
+  #expect(runtime.diagnosticHistory.records(sessionID: host).filter { $0.kind == "model.request" }.count == 1)
+  #expect(await runtime.contextWindow(provider: provider.descriptor.id, model: "small",
+    options: .init(contextWindowTokens: 32_768)) == 32_768)
+}
+
 @Test("Native request schemas serialize in stable key order")
 func openAIStableSchemaOrder() throws {
   let provider = OpenAICompatibleProvider(
