@@ -1147,6 +1147,7 @@ extension MaiCLI {
         --max-tool-calls N  tool calls allowed per agent run (0 = unlimited, default)
         --no-tools          disable tool calling
         --pin-prompt        pin the one-shot user prompt in the saved chat
+        --outcome-json PATH write the one-shot run outcome to a JSON file
         --max-turns N       model turns allowed per agent run (0 = unlimited, default 110)
         --mcp               serve pmai as an MCP server on stdio (one prompt tool)
         --model [ID::]MODEL  override model, optionally on provider ID

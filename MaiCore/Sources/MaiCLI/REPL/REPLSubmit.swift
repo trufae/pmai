@@ -2,6 +2,16 @@ import Foundation
 import MaiCore
 
 extension MaiCLI {
+  enum OneShotSubmission {
+    case finished(AgentResult)
+    case notStarted, cancelled, error
+
+    var succeeded: Bool {
+      if case .finished = self { return true }
+      return false
+    }
+  }
+
   @MainActor static func submit(
     _ text: String,
     session: inout REPLSession,
@@ -14,11 +24,11 @@ extension MaiCLI {
     environment: [String: String],
     pinPrompt: Bool = false,
     checkpoint: (AgentChat) throws -> Void = { _ in }
-  ) async -> Bool {
+  ) async -> OneShotSubmission {
     guard await preparePromptFileAccess(
       for: text, runtime: runtime, configuration: configuration, environment: environment,
       promptFileAccess: promptFileAccess, approvalHandler: approvalHandler, terminal: terminal)
-    else { return false }
+    else { return .notStarted }
     var content: [ContentPart] = [.text(text)]
     content.append(contentsOf: session.pendingContent)
     session.pendingContent.removeAll()
@@ -66,14 +76,14 @@ extension MaiCLI {
           "⏸ \(interruption.summary) · send another message to continue, or raise \(interruption.settingKey)",
           tone: .warning)
       }
-      return true
+      return .finished(result)
     } catch {
       if error is CancellationError {
         await terminal.recoverAfterCancellation()
-        return false
+        return .cancelled
       }
       await terminal.recoverAfterError(error)
-      return false
+      return .error
     }
   }
 }

@@ -503,7 +503,8 @@ extension MaiCLI {
           configuration: configuration,
           catalogs: setup.catalogs,
           chatProcess: oneShotProcess)
-        let succeeded = await submit(
+        let previousMessageIDs = options.outcomePath == nil ? [] : Set(session.history.messages.map(\.id))
+        let submission = await submit(
           prompt,
           session: &session,
           runtime: runtime,
@@ -523,13 +524,17 @@ extension MaiCLI {
           configuration = changes.configuration
           settings.value = changes.configuration
         }
+        var outcomeMessages = options.outcomePath == nil ? [] : session.history.messages
         if let process = oneShotProcess {
           session.subagents = AgentProcessRecord.merging(
             saved: session.subagents,
             current: await runtime.conversationRecords(under: process))
-          if !succeeded {
+          if !submission.succeeded {
             let partial = await runtime.supervisor.transcript(process)
             if !partial.isEmpty {
+              if options.outcomePath != nil {
+                outcomeMessages = session.redactor?.unredact(partial) ?? partial
+              }
               session.history.replaceAll(
                 with: AgentTranscriptEditor.answeringUnansweredToolCalls(
                   in: session.redactor?.unredact(partial) ?? partial,
@@ -543,7 +548,12 @@ extension MaiCLI {
         workspace.upsert(session.chat, selecting: true)
         try store.commit(&workspace)
         await runtime.flushToolUsage()
-        if !succeeded { exit(1) }
+        if let path = options.outcomePath {
+          let outcome = submission.outcome(messages: outcomeMessages.filter { !previousMessageIDs.contains($0.id) },
+            process: oneShotProcess, diagnostics: session.diagnostics, commands: session.commands)
+          try Data((outcome.compactJSONString + "\n").utf8).write(to: URL(fileURLWithPath: path), options: .atomic)
+        }
+        if !submission.succeeded { exit(1) }
         return
       }
       await runREPL(

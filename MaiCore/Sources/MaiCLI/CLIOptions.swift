@@ -78,6 +78,7 @@ struct CLIOptions {
   var pluginPaths: [String] = []
   var initialPrompt: String?
   var pinPrompt = false
+  var outcomePath: String?
   var printConfig = false
   var editConfig = false
   var update = false
@@ -163,6 +164,8 @@ struct CLIOptions {
         noTools = true
       case "--pin-prompt":
         pinPrompt = true
+      case "--outcome-json":
+        outcomePath = try Self.value(after: argument, in: arguments, index: &index)
       case "--max-turns", "--max-model-turns":
         maxModelTurns = try Self.count(after: argument, in: arguments, index: &index)
       case "--max-subagents":
@@ -239,6 +242,9 @@ struct CLIOptions {
     if !positional.isEmpty { initialPrompt = positional.joined(separator: " ") }
     if pinPrompt, initialPrompt == nil || serve != nil {
       throw CLIError.unknownOption("--pin-prompt requires a one-shot prompt")
+    }
+    if outcomePath != nil, initialPrompt == nil || serve != nil {
+      throw CLIError.unknownOption("--outcome-json requires a one-shot prompt")
     }
     if readStdin, serve != nil { throw CLIError.stdinServesProtocol }
     if serve != nil {
