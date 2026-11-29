@@ -8,7 +8,8 @@ enum REPLVoiceControl: Sendable { case toggleCapture, send, discard }
 enum REPLEvent: Sendable {
   /// Buffered submissions may already have released the reader while a
   /// foreground command waited. Replaying them must not open a second prompt.
-  case line(String, heredoc: Bool, promptID: String?, pasted: IndexSet = [], inputReleased: Bool = false)
+  case line(String, heredoc: Bool, promptID: String?, pasted: IndexSet = [], inputReleased: Bool = false,
+    deferredEcho: Bool = false)
   case editInput(String, command: String? = nil, inputReleased: Bool = false)
   case foregroundFinished(UUID)
   case appQuestion(String, AsyncThrowingStream<String, any Error>.Continuation)
@@ -177,7 +178,10 @@ final class REPLInputReader: @unchecked Sendable {
         let line = editor.readLine(
           prompt: prompt.presentation.text, completions: prompt.completions,
           additionalCompletions: prompt.additionalCompletions, separator: prompt.separator,
-          acceptEmptyInput: false, tracksPromptUpdates: true)
+          acceptEmptyInput: false, tracksPromptUpdates: true,
+          defersMessageEcho: {
+            !$0.hasPrefix("<<") && (!$0.hasPrefix("/") || MaiCLI.isQueuePush($0))
+          })
       else {
         continuation.yield(.endOfFile)
         return
@@ -202,7 +206,9 @@ final class REPLInputReader: @unchecked Sendable {
         continue
       }
       guard promptID == nil, let delimiter = Self.heredocDelimiter(in: line) else {
-        continuation.yield(.line(line, heredoc: false, promptID: promptID, pasted: editor.submittedPasteBytes))
+        continuation.yield(.line(
+          line, heredoc: false, promptID: promptID, pasted: editor.submittedPasteBytes,
+          deferredEcho: editor.deferredMessageEcho))
         continue
       }
       var lines: [String] = []

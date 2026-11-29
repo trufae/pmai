@@ -154,6 +154,7 @@ struct TerminalOutputBuffer {
     var glyphs: Glyphs = []
     var cachedWidth = 0
     var rows: [Row] = []
+    var discarded = false
   }
 
   private struct ReplyBlock {
@@ -205,6 +206,7 @@ struct TerminalOutputBuffer {
   private var replyBlocks: [Int: ReplyBlock] = [:]
   private var userBlocks: [Int: (prompt: String, text: String, command: Bool)] = [:]
   private var retainedBlocks: [Int: TerminalOutputBuffer] = [:]
+  private var queuedBlocks: [String: Int] = [:]
   private var toolBlocks: [Int: TerminalToolBlock] = [:]
   private var toolGroupStarts: [Int: Int] = [:]
   private var toolGroupEnds: [Int: Int] = [:]
@@ -293,6 +295,7 @@ struct TerminalOutputBuffer {
     replyBlocks.removeAll()
     userBlocks.removeAll()
     retainedBlocks.removeAll()
+    queuedBlocks.removeAll()
     toolBlocks.removeAll()
     toolGroupStarts.removeAll()
     toolGroupEnds.removeAll()
@@ -486,6 +489,25 @@ struct TerminalOutputBuffer {
     return index
   }
 
+  mutating func appendQueuedMessage(_ message: AgentMessage, label: String) {
+    var preview = TerminalOutputBuffer()
+    preview.append("\(label): \(message.text)")
+    queuedBlocks[message.id] = retain(preview)
+  }
+
+  @discardableResult
+  mutating func discardQueuedMessages(where matches: (String) -> Bool) -> Bool {
+    let removed = queuedBlocks.keys.filter(matches)
+    for id in removed {
+      let index = queuedBlocks.removeValue(forKey: id)!
+      retainedBlocks[index] = nil
+      // Keep logical line numbers stable for scroll anchors and other blocks.
+      lines[index] = Line(discarded: true)
+      invalidateLine(index)
+    }
+    return !removed.isEmpty
+  }
+
   /// Classic terminals use the same layout as retained, resizable messages.
   static func userMessage(_ text: String, prompt: String = "", width: Int,
     colors: ConfiguredTerminalUI?, markdown: MarkdownTerminalRenderer? = nil) -> String
@@ -653,7 +675,7 @@ struct TerminalOutputBuffer {
   }
 
   private mutating func wrappedLine(_ index: Int, width: Int) -> [Row] {
-    guard !isExcluded(index) else { return [] }
+    guard !lines[index].discarded, !isExcluded(index) else { return [] }
     switch selection {
     case .all: break
     case .iconlog: return []  // Materialized as one logical line by updateView.

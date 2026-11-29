@@ -994,10 +994,37 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     }
   }
 
-  func writeUserMessage(_ text: String, prompt: String) {
+  func writeQueuedMessage(_ message: AgentMessage, label: String) {
+    lock.withLock {
+      transcript.appendQueuedMessage(message, label: label)
+      if active, ui.mode == .buffer { requestScrollDraw() }
+    }
+  }
+
+  func discardQueuedMessages(where matches: (String) -> Bool) {
+    lock.withLock {
+      if discardQueuedMessagesLocked(where: matches), active, ui.mode == .buffer {
+        requestScrollDraw()
+      }
+    }
+  }
+
+  private func discardQueuedMessagesLocked(where matches: (String) -> Bool) -> Bool {
+    var changed = false
+    for conversation in conversations.values {
+      if conversation.transcript.discardQueuedMessages(where: matches) { changed = true }
+    }
+    return changed
+  }
+
+  func writeUserMessage(_ text: String, prompt: String, queuedMessageID: String? = nil) {
     lock.withLock {
       refreshSize()
+      let removedPreview = queuedMessageID.map { id in
+        discardQueuedMessagesLocked { $0 == id }
+      } ?? false
       transcript.appendUserMessage(text, prompt: prompt)
+      if removedPreview, active, ui.mode == .buffer, !isOutputVisible { requestScrollDraw() }
       guard prepareOutputDrawing() else { return }
       if ui.mode == .buffer {
         requestScrollDraw()
@@ -1305,7 +1332,11 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     acceptInput(styled: styled, userMessage: text)
   }
 
-  private func acceptInput(styled: String, userMessage: String?) {
+  func clearSubmittedInput() {
+    acceptInput(styled: nil, userMessage: nil)
+  }
+
+  private func acceptInput(styled: String?, userMessage: String?) {
     lock.withLock {
       refreshSize()
       let previousCount = inputRows.count
@@ -1315,12 +1346,12 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       guard active else { return }
       if let userMessage {
         transcript.appendUserMessage(userMessage)
-      } else {
+      } else if let styled {
         transcript.append((outputEndedLine ? "" : "\n") + styled + "\n")
       }
       if ui.mode == .buffer {
         transcript.follow()
-        outputEndedLine = true
+        if styled != nil { outputEndedLine = true }
         if previousCount != 1 {
           redrawBuffer()
         } else {
@@ -1331,11 +1362,10 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
         }
         return
       }
-      var out = Self.restoreCursor
-      if !outputEndedLine { out += "\n" }
-      out += styled + "\n" + Self.saveCursor
-      write(out)
-      outputEndedLine = true
+      if let styled {
+        write(Self.restoreCursor + (outputEndedLine ? "" : "\n") + styled + "\n" + Self.saveCursor)
+        outputEndedLine = true
+      }
       if previousCount != 1 {
         resizeRegion(inputRows: previousCount + panelRows.count, to: 1 + panelRows.count)
         drawStatusRow()

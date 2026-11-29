@@ -675,8 +675,10 @@ extension MaiCLI {
       if loop.summary != nil { facts.append("summarizing · Ctrl+C to cancel") }
       let children = liveProcesses.filter { $0.depth > 0 }
       if !children.isEmpty { facts.append(AgentProcessCounts(children).summary) }
-      let queued = await runtime.supervisor.queuedMessages().count
-      if queued > 0 { facts.append("\(queued) queued") }
+      let queued = await runtime.supervisor.queuedMessages()
+      let queuedIDs = Set(queued.map(\.message.id))
+      screen?.discardQueuedMessages { !queuedIDs.contains($0) }
+      if !queued.isEmpty { facts.append("\(queued.count) queued") }
       if configuration?.ui.broadcast == true {
         facts.append("→ all active")
       } else if case .agent(let pid) = loop.focus {
@@ -1188,7 +1190,9 @@ extension MaiCLI {
       let held =
         ignoringQueue
         ? Set(await runtime.supervisor.queuedMessages(for: pid).map(\.id)) : []
-      var messages = await runtime.supervisor.drainInbox(pid, excluding: held)
+      let queued = await runtime.supervisor.drainInbox(pid, excluding: held)
+      await terminal.showQueuedMessages(queued, destination: "chat:\(session.id)")
+      var messages = queued
       messages.append(contentsOf: texts.map { AgentMessage.user($0) })
       guard !messages.isEmpty else { return }
       if !session.pendingContent.isEmpty {
@@ -1417,7 +1421,7 @@ extension MaiCLI {
         while let event = await eventIterator.next() {
           if case .foregroundFinished(let finished) = event, finished == id { break }
           switch event {
-          case .line(let raw, let heredoc, let promptID, let pasted, _):
+          case .line(let raw, let heredoc, let promptID, let pasted, _, let deferredEcho):
             loop.readerParked = true
             let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             if !heredoc, text == "/hurry" {
@@ -1430,12 +1434,14 @@ extension MaiCLI {
             } else if appSession, !heredoc, await answerAppModal(text) {
               await refreshStatus()
             } else if let question = appQuestion, !["/exit", "/quit"].contains(text) {
+              if deferredEcho { screen?.writeUserMessage(raw, prompt: "") }
               appQuestion = nil
               question.yield(raw)
               question.finish()
             } else {
               deferredEvents.append(.line(
-                raw, heredoc: heredoc, promptID: promptID, pasted: pasted, inputReleased: true))
+                raw, heredoc: heredoc, promptID: promptID, pasted: pasted, inputReleased: true,
+                deferredEcho: deferredEcho))
               if !heredoc, ["/exit", "/quit"].contains(text) {
                 interruptHandler.requestInterrupt()
               } else {
@@ -1598,7 +1604,14 @@ extension MaiCLI {
 
     /// Sends typed text where it belongs: to the chat as a new turn when it
     /// is idle, or into an inbox the running agent reads at its next turn.
-    func deliver(_ text: String, to target: REPLMessageTarget) async {
+    func deliver(_ text: String, to target: REPLMessageTarget, echo: String? = nil) async {
+      var pendingEcho = echo
+      func echoInput() {
+        guard let pending = pendingEcho else { return }
+        pendingEcho = nil
+        screen?.writeUserMessage(pending, prompt: "")
+      }
+      defer { echoInput() }
       if REPLRedirection.current != nil, target != .main || loop.activeTurn != nil {
         await terminal.note("Redirected prompts need an idle main chat; finish the current turn and use /jobs focus main.", tone: .error)
         return
@@ -1606,6 +1619,7 @@ extension MaiCLI {
       switch target {
       case .main:
         guard loop.activeTurn != nil else {
+          echoInput()
           let pid = await mainProcess()
           let count = await runtime.supervisor.queuedMessages(for: pid).count
           if count > 0 {
@@ -1620,17 +1634,21 @@ extension MaiCLI {
           return
         }
         let pid = await mainProcess()
-        await runtime.supervisor.post(.user(text), to: pid)
-        let waiting = await runtime.supervisor.queuedMessages(for: pid).count
-        await terminal.note(
-          "queued (\(waiting) waiting): it joins the conversation at the next model turn · /queue")
+        pendingEcho = nil
+        await terminal.queueUserMessage(text, to: pid, supervisor: runtime.supervisor, label: "queued")
+        if screen?.isBufferMode != true {
+          let waiting = await runtime.supervisor.queuedMessages(for: pid).count
+          await terminal.note(
+            "queued (\(waiting) waiting): it joins the conversation at the next model turn · /queue")
+        }
       case .agent(let pid):
         guard let info = await runtime.supervisor.info(pid) else {
           await terminal.note("No agent #\(pid.rawValue). /jobs tree lists the running ones.")
           return
         }
         if pid == chatProcessIDs[session.id] {
-          await deliver(text, to: .main)
+          pendingEcho = nil
+          await deliver(text, to: .main, echo: echo)
           return
         }
         guard info.externalSessionID == nil else {
@@ -1638,10 +1656,12 @@ extension MaiCLI {
           return
         }
         if pid == voicePID, loop.conversationTurns[pid] == nil {
+          echoInput()
           await startVoiceTurn(text)
           return
         }
         if info.depth > 0, info.state.isTerminal, loop.conversationTurns[pid] == nil {
+          echoInput()
           guard await preparePromptFileAccess(
             for: text, runtime: runtime, configuration: configuration,
             environment: ProcessInfo.processInfo.environment,
@@ -1653,36 +1673,42 @@ extension MaiCLI {
           }
           request.messages = AgentTranscriptEditor.answeringUnansweredToolCalls(
             in: request.messages, reason: "the previous run ended")
-          request.messages.append(contentsOf: await runtime.supervisor.drainInbox(pid))
+          let queued = await runtime.supervisor.drainInbox(pid)
+          await terminal.showQueuedMessages(queued, destination: "agent:\(pid.rawValue)")
+          request.messages.append(contentsOf: queued)
           request.messages.append(.user(text))
           await beginTurn(request, process: pid, kind: .conversation)
           return
         }
-        await runtime.supervisor.post(.user(text), to: pid)
-        let waiting = await runtime.supervisor.queuedMessages(for: pid).count
-        let when =
-          await runtime.supervisor.isPaused(pid)
-          ? "it is paused, so /jobs continue \(pid.rawValue) delivers it"
-          : "delivered at its next model turn"
-        await terminal.note(
-          "queued for agent#\(pid.rawValue) (\(info.agentID)) (\(waiting) waiting): \(when)"
-        )
+        pendingEcho = nil
+        let label = "queued for agent#\(pid.rawValue) (\(info.agentID))"
+        await terminal.queueUserMessage(text, to: pid, supervisor: runtime.supervisor, label: label)
+        if screen?.isBufferMode != true {
+          let waiting = await runtime.supervisor.queuedMessages(for: pid).count
+          let when =
+            await runtime.supervisor.isPaused(pid)
+            ? "it is paused, so /jobs continue \(pid.rawValue) delivers it"
+            : "delivered at its next model turn"
+          await terminal.note("\(label) (\(waiting) waiting): \(when)")
+        }
       }
       await refreshStatus()
     }
 
-    func deliver(_ text: String, to addresses: [REPLMessageAddress]) async {
+    func deliver(_ text: String, to addresses: [REPLMessageAddress], echo: String? = nil) async {
       do {
         let main = await mainProcess()
         let recipients = try await messageRecipients(
           addresses, main: main, supervisor: runtime.supervisor)
+        let echoPID = recipients.contains(where: { $0.pid == main }) ? main : recipients.first?.pid
         for info in recipients where info.pid != main {
-          await deliver(text, to: .agent(info.pid))
+          await deliver(text, to: .agent(info.pid), echo: echoPID == info.pid ? echo : nil)
         }
         if recipients.contains(where: { $0.pid == main }) {
-          await deliver(text, to: .main)
+          await deliver(text, to: .main, echo: echo)
         }
       } catch {
+        if let echo { screen?.writeUserMessage(echo, prompt: "") }
         await terminal.note(error.localizedDescription)
       }
     }
@@ -1977,6 +2003,7 @@ extension MaiCLI {
           } else if request.messages.contains(where: { $0.role != .system }) || !queued.isEmpty {
             request.messages = AgentTranscriptEditor.answeringUnansweredToolCalls(
               in: request.messages, reason: "the previous run ended")
+            await terminal.showQueuedMessages(queued, destination: "agent:\(pid.rawValue)")
             request.messages.append(contentsOf: queued)
             await beginTurn(request, process: pid, kind: .conversation)
           } else {
@@ -2135,7 +2162,8 @@ extension MaiCLI {
     func startVoiceTurn(_ text: String) async {
       guard voiceSession != nil, voiceChatID == session.id, let pid = voicePID else { return }
       guard loop.conversationTurns[pid] == nil else {
-        await runtime.supervisor.post(.user(text), to: pid)
+        await terminal.queueUserMessage(
+          text, to: pid, supervisor: runtime.supervisor, label: "queued for voice#\(pid.rawValue)")
         return
       }
       guard await loadSessionHistory() else { return }
@@ -2164,7 +2192,9 @@ extension MaiCLI {
       }
       request.messages.append(.system("Voice language: " + settings.languageIdentifier))
       request.messages += voiceHistory
-      request.messages.append(contentsOf: await runtime.supervisor.drainInbox(pid))
+      let queued = await runtime.supervisor.drainInbox(pid)
+      await terminal.showQueuedMessages(queued, destination: "agent:\(pid.rawValue)")
+      request.messages.append(contentsOf: queued)
       request.messages.append(.user(text))
       voiceContextCount = request.messages.count - voiceHistory.count - 1
       await terminal.voiceInput(text, pid: pid)
@@ -2371,16 +2401,28 @@ extension MaiCLI {
         if let message { await deliver(message, to: loop.focus) }
         await releaseIfIdle(workspace: workspace)
         return false
-      case .line(let raw, let isHeredoc, let promptID, _, let inputReleased):
+      case .line(let raw, let isHeredoc, let promptID, _, let inputReleased, let deferredEcho):
+        var echo = deferredEcho ? raw : nil
+        func takeEcho() -> String? {
+          defer { echo = nil }
+          return echo
+        }
+        func echoInput() {
+          if let echo = takeEcho() { screen?.writeUserMessage(echo, prompt: "") }
+        }
+        defer { echoInput() }
         var heredoc = isHeredoc
         if !loop.drainingThen && !inputReleased { loop.readerParked = true }
         var typed = heredoc ? raw : raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if !heredoc, typed.hasPrefix("@") {
           do {
             if let addressed = try addressedMessage(typed), addressed.body.hasPrefix("/") {
+              let pushesQueue = isQueuePush(addressed.body)
+              if !pushesQueue { echoInput() }
               let main = await mainProcess()
               let recipients = try await messageRecipients(
                 addressed.targets, main: main, supervisor: runtime.supervisor, allowFinished: true)
+              if pushesQueue { _ = takeEcho() }
               let fields = addressed.body.split(maxSplits: 1, whereSeparator: \.isWhitespace)
               if fields.first == "/hey" {
                 let addition = fields.count > 1
@@ -2424,6 +2466,7 @@ extension MaiCLI {
         }
         if let host = remoteShell, loop.modalPrompt(for: session.id) == nil, typed != "/quit",
           !typed.hasPrefix("/remote ") || typed == "/remote shell off" {
+          echoInput()
           if ["exit", "/exit", "/remote shell off"].contains(typed) {
             remoteShell = nil
             await terminal.line("Left remote shell \(host.name).")
@@ -2761,7 +2804,7 @@ extension MaiCLI {
         if !heredoc {
           do {
             if let addressed = try addressedMessage(text) {
-              await deliver(addressed.body, to: addressed.targets)
+              await deliver(addressed.body, to: addressed.targets, echo: takeEcho())
               await releaseIfIdle(workspace: workspace)
               return false
             }
@@ -2772,6 +2815,7 @@ extension MaiCLI {
           }
         }
         if !heredoc, text.hasPrefix("!") {
+          echoInput()
           if loop.hasTurns {
             await terminal.note("A turn is running; what it prints waits until the command ends.")
           }
@@ -3131,6 +3175,7 @@ extension MaiCLI {
             return false
           }
           if name == "/queue" {
+            _ = takeEcho()
             let main = await mainProcess()
             await handleQueueCommand(
               argument,
@@ -3709,11 +3754,14 @@ extension MaiCLI {
           if !commandWasInterrupted { await releaseIfIdle(workspace: workspace) }
           return false
         }
-        if !heredoc, text.hasPrefix("/") { return await handleSlashCommand() }
+        if !heredoc, text.hasPrefix("/") {
+          if !isQueuePush(text) { echoInput() }
+          return await handleSlashCommand()
+        }
         if configuration?.ui.broadcast == true {
-          await deliver(text, to: [.active])
+          await deliver(text, to: [.active], echo: takeEcho())
         } else {
-          await deliver(text, to: loop.focus)
+          await deliver(text, to: loop.focus, echo: takeEcho())
         }
         await releaseIfIdle(workspace: workspace)
 
@@ -4120,9 +4168,10 @@ extension MaiCLI {
         case .readerParked:
           loop.readerParked = true
           return
-        case .line(let raw, let heredoc, let promptID, let pasted, _):
+        case .line(let raw, let heredoc, let promptID, let pasted, _, let deferredEcho):
           deferredEvents.append(.line(
-            raw, heredoc: heredoc, promptID: promptID, pasted: pasted, inputReleased: true))
+            raw, heredoc: heredoc, promptID: promptID, pasted: pasted, inputReleased: true,
+            deferredEcho: deferredEcho))
           loop.readerParked = true
           return
         case .editInput(let draft, let command, _):
@@ -4148,13 +4197,13 @@ extension MaiCLI {
 
     func dispatchEvent(_ input: REPLEvent) async -> Bool {
       switch input {
-      case .line(_, _, _, _, inputReleased: true), .editInput(_, _, inputReleased: true): await parkReader()
+      case .line(_, _, _, _, inputReleased: true, _), .editInput(_, _, inputReleased: true): await parkReader()
       default: break
       }
       var event = input
       var redirection: REPLRedirection?
       switch event {
-      case .line(let raw, let heredoc, let promptID, let pasted, let inputReleased):
+      case .line(let raw, let heredoc, let promptID, let pasted, let inputReleased, _):
         let isCommand = raw.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("/")
         redirection = isCommand ? nil : loop.pendingQueueRedirection
         // A queued line's redirection belongs to its eventual execution.

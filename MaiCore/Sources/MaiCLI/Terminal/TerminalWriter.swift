@@ -379,7 +379,7 @@ actor TerminalWriter {
     case .userMessage(let context, let message) where context.depth == 0:
       finishReply()
       closeRootLine()
-      userMessage(message.text, prompt: "")
+      userMessage(message.text, prompt: "[from queue] ", queuedMessageID: message.id)
     case .transcriptEdited(let context, let report) where context.depth == 0:
       finishReply()
       closeRootLine()
@@ -487,9 +487,10 @@ actor TerminalWriter {
       toolStarted(call, context: context, updating: true)
     case .userMessage(let context, let message):
       guard let pid = context.pid else { return }
+      screen?.discardQueuedMessages { $0 == message.id }
       flushChildText(pid)
       guard subagentOutput != .none else { return }
-      childBlock(pid, "⇐ you: \(message.text)", color: .promptForeground)
+      childBlock(pid, "⇐ you [from queue]: \(message.text)", color: .promptForeground)
     case .transcriptEdited(let context, let report):
       guard let pid = context.pid else { return }
       flushChildText(pid)
@@ -615,6 +616,27 @@ actor TerminalWriter {
   }
 
   func prompt(_ value: String) { write(value) }
+
+  func queueUserMessage(_ text: String, to pid: AgentPID, supervisor: AgentSupervisor,
+    label: String) async
+  {
+    let message = AgentMessage.user(text)
+    // Register the preview before a running agent can drain the inbox.
+    screen?.writeQueuedMessage(message, label: label)
+    if await supervisor.post(message, to: pid) == nil {
+      screen?.discardQueuedMessages { $0 == message.id }
+    }
+  }
+
+  func showQueuedMessages(_ messages: [AgentMessage], destination: String? = nil) {
+    TerminalConversationScope.$id.withValue(destination) {
+      for message in messages where message.role == .user
+        && AgentProcessTools.deliveredChildPID(of: message) == nil
+      {
+        userMessage(message.text, prompt: "[from queue] ", queuedMessageID: message.id)
+      }
+    }
+  }
 
   /// Print a side question as one labelled block without resetting the
   /// main reply's streaming renderer or its delta bookkeeping.
@@ -1052,10 +1074,10 @@ actor TerminalWriter {
     emitStatus(styledLines(value, color: color, background: background, diff: diff).joined(separator: "\n"))
   }
 
-  private func userMessage(_ text: String, prompt: String = "you: ") {
+  private func userMessage(_ text: String, prompt: String = "you: ", queuedMessageID: String? = nil) {
     finishIconLine()
     if let screen, !capturesOutput, REPLRedirection.current == nil {
-      screen.writeUserMessage(text, prompt: prompt)
+      screen.writeUserMessage(text, prompt: prompt, queuedMessageID: queuedMessageID)
     } else if colorsStatus {
       emitStatus(TerminalOutputBuffer.userMessage(text, prompt: prompt,
         width: max(1, outputColumns - 1), colors: ui, markdown: markdownRenderer))

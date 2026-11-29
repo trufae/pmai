@@ -2,7 +2,7 @@
 """Exercise queue choices, cancellation and approval shutdown in a real REPL PTY."""
 import fcntl
 import json
-from smoke import project_storage, expect_pty, read_chat, run_repl
+from smoke import project_storage, expect_pty, read_chat, read_pty, run_repl
 import os
 from pathlib import Path
 import pty
@@ -23,6 +23,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 requests = queue.Queue()
 release = threading.Event()
 slow_done = threading.Event()
+CURSOR_MOVE = re.compile(r'\x1b\[(\d+);(\d+)H')
+CSI = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]')
 
 
 class Provider(BaseHTTPRequestHandler):
@@ -110,7 +112,7 @@ def main():
     server = ThreadingHTTPServer(('127.0.0.1', 0), Provider)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
-        for choice in sys.argv[2:] or ('continue', 'submit', 'ignore', 'clear', 'stop',
+        for choice in sys.argv[2:] or ('buffer', 'continue', 'submit', 'ignore', 'clear', 'stop',
                        'limit-extend', 'limit-yolo-tools', 'limit-yolo-turns',
                        'hey', 'hey-empty', 'hey-idle', 'hey-approval', 'hey-shell', 'hey-all', 'hey-target', 'hey-child', 'hey-background',
                        'hurry-shell', 'hurry-child', 'hurry-approval', 'hurry-model',
@@ -125,7 +127,8 @@ def main():
                 root = Path(directory)
                 config = root / 'config.json'
                 config.write_text(json.dumps({
-                    'version': 1, 'defaultAgent': 'smoke', 'ui': {'mode': 'classic'},
+                    'version': 1, 'defaultAgent': 'smoke',
+                    'ui': {'mode': 'buffer' if choice == 'buffer' else 'classic', 'scrollbar': 0},
                     'providers': [{'id': 'smoke', 'kind': 'openAICompatible',
                                    'baseURL': f'http://127.0.0.1:{server.server_port}/v1',
                                    'apiKey': 'smoke', 'timeout': 60}],
@@ -151,6 +154,8 @@ def main():
                        if not k.startswith(('PMAI_', 'MAI_', 'OPENAI_'))
                        and k.lower() not in ('http_proxy', 'https_proxy', 'all_proxy')}
                 env.update(TERM='xterm-256color', NO_PROXY='127.0.0.1,localhost')
+                if choice == 'buffer':
+                    env['NO_COLOR'] = '1'
                 process = subprocess.Popen(
                     [binary, '--config', str(config), '--home', str(root / 'home'),
                      '--no-stream', '--no-markdown'] + (['--tool-approval', 'yolo'] if choice.startswith(('shell-', 'limit-')) or choice in ('hey-shell', 'hurry-shell', 'hurry-child') else []), cwd=root, env=env,
@@ -164,6 +169,28 @@ def main():
 
                 def wait_for(text):
                     return expect_pty(master, process, output, text, 20)
+
+                def visible_output():
+                    text = output.decode(errors='replace')
+                    moves = list(CURSOR_MOVE.finditer(text))
+                    screen = {}
+                    for index, move in enumerate(moves):
+                        row, column = map(int, move.groups())
+                        end = moves[index + 1].start() if index + 1 < len(moves) else len(text)
+                        painted = text[move.end():end]
+                        if column == 1 and row < 39 and '\x1b[2K' in painted:
+                            screen[row] = CSI.sub('', painted).strip()
+                    return '\n'.join(screen.get(row, '') for row in range(1, 39))
+
+                def wait_visible(text):
+                    deadline = time.monotonic() + 20
+                    while True:
+                        visible = visible_output()
+                        if text in visible:
+                            return visible
+                        assert process.poll() is None, (process.returncode, visible)
+                        assert time.monotonic() < deadline, (text, visible)
+                        read_pty(master, output, .05)
 
                 def next_request(mailbox, timeout=20):
                     # A terminal keeps consuming output while a request starts.
@@ -561,7 +588,28 @@ def main():
                         continue
                     send('slow\n')
                     assert user_texts() == ['slow']
+                    if choice == 'buffer':
+                        send('/queue push discarded note\n')
+                        pending = wait_visible(': discarded note')
+                        assert pending.count('discarded note') == 1, pending
+                        send('/queue del\n')
+                        wait_visible('Dropped 1 queued message.')
                     send('queued note\n')
+                    if choice == 'buffer':
+                        pending = wait_visible('queued: queued note')
+                        assert 'queued: queued note' in pending.splitlines(), pending
+                        assert pending.count('queued note') == 1, pending
+                        assert 'discarded note' not in pending, pending
+                        release.set()
+                        assert user_texts() == ['slow', 'queued note']
+                        delivered = wait_visible('took ')
+                        assert delivered.count('queued note') == 1, delivered
+                        assert '[from queue] queued note' in delivered, delivered
+                        send('/exit\n')
+                        wait_for_exit()
+                        assert process.returncode == 0
+                        print('PASS buffer queue preview and delivery')
+                        continue
                     wait_for('queued (1 waiting)')
                     send('/stop\n' if choice == 'stop' else '\x03')
                     wait_for('still waiting:')

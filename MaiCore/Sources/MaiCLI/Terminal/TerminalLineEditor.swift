@@ -30,6 +30,7 @@ protocol LineEditorSurface: AnyObject {
   /// as a record and the area is free again.
   func acceptInput(styled: String)
   func acceptUserInput(text: String, styled: String)
+  func clearSubmittedInput()
   /// Ctrl+C threw the input away.
   func cancelInput()
   /// Clears the display while keeping the input and terminal layout.
@@ -67,6 +68,7 @@ extension LineEditorSurface {
   func acceptUserInput(text: String, styled: String) {
     acceptInput(styled: styled)
   }
+  func clearSubmittedInput() { acceptInput(styled: "") }
   func scrollOutput(wheel: Int, pages: Int) {}
   func scrollOutput(toEnd: Bool) {}
   var viewHasFocus: Bool { false }
@@ -257,6 +259,7 @@ final class TerminalLineEditor {
   private(set) var wasParked = false
   private(set) var wantsExternalEditor = false
   private(set) var submittedPromptID: String?
+  private(set) var deferredMessageEcho = false
   private(set) var submittedPasteBytes = IndexSet()
   private var historyPasteBytes: [String: IndexSet] = [:]
   private let promptLock = NSLock()
@@ -268,6 +271,7 @@ final class TerminalLineEditor {
   // Only the input thread touches the active prompt and saved chat draft.
   private var activePrompt = TerminalPrompt(text: "")
   private var tracksPromptUpdates = false
+  private var defersMessageEcho: ((String) -> Bool)?
   private var continuationPrompt: String?
   var onVoiceControl: (@Sendable (REPLVoiceControl) -> Void)?
   var onAgentSwitch: (@Sendable (REPLAgentSwitch) -> Void)?
@@ -337,14 +341,17 @@ final class TerminalLineEditor {
     rememberInput: Bool = true,
     acceptEmptyInput: Bool = true,
     tracksPromptUpdates: Bool = false,
-    continuationPrompt: String? = nil
+    continuationPrompt: String? = nil,
+    defersMessageEcho: ((String) -> Bool)? = nil
   ) -> String? {
     wasInterrupted = false
     wasParked = false
     wantsExternalEditor = false
     submittedPromptID = nil
+    deferredMessageEcho = false
     submittedPasteBytes = []
     self.tracksPromptUpdates = tracksPromptUpdates
+    self.defersMessageEcho = defersMessageEcho
     self.continuationPrompt = continuationPrompt
     defer { self.tracksPromptUpdates = false }
     activePrompt = tracksPromptUpdates ? promptLock.withLock {
@@ -1422,6 +1429,12 @@ final class TerminalLineEditor {
     let text = String(decoding: bytes, as: UTF8.self)
     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
     if !activePrompt.isModal, !trimmed.isEmpty {
+      if persistentSurface != nil, defersMessageEcho?(trimmed) == true {
+        // The REPL decides whether this submission starts a turn or queues.
+        deferredMessageEcho = true
+        surface?.clearSubmittedInput()
+        return
+      }
       let environment = ProcessInfo.processInfo.environment
       let colors = environment["NO_COLOR"] == nil && environment["TERM"] != "dumb"
       surface?.acceptUserInput(text: text,

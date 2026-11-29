@@ -20,6 +20,12 @@ struct REPLMessageError: LocalizedError {
 }
 
 extension MaiCLI {
+  static func isQueuePush(_ input: String) -> Bool {
+    let fields = input.split(maxSplits: 2, whereSeparator: \.isWhitespace)
+    return fields.count == 3 && fields[0] == "/queue"
+      && ["push", "add"].contains(fields[1].lowercased())
+  }
+
   /// Leading addresses accept `@3,4`, `@3 @4`, `@*`, `@@`, and bare `@`;
   /// bare `@` is treated as broadcast. Other @words stay in the body.
   static func addressedMessage(_ text: String) throws -> (
@@ -159,10 +165,12 @@ extension MaiCLI {
         let (targets, body) = try addressedMessage(rest) ?? ([defaultAddress], rest)
         let recipients = try await messageRecipients(targets, main: main, supervisor: supervisor)
         for info in recipients {
-          await supervisor.post(.user(body), to: info.pid)
+          let recipient = describe(info.pid, main: main, info: info)
+          await terminal.queueUserMessage(
+            body, to: info.pid, supervisor: supervisor, label: "queued for \(recipient)")
           let count = await supervisor.queuedMessages(for: info.pid).count
           await terminal.line(
-            "Queued for \(describe(info.pid, main: main, info: info)) (\(count) waiting). It goes out at the agent's next model turn; /continue submits the chat queue; a new message asks what to do."
+            "Queued for \(recipient) (\(count) waiting). It goes out at the agent's next model turn; /continue submits the chat queue; a new message asks what to do."
           )
         }
       } catch {

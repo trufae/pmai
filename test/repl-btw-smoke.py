@@ -126,7 +126,7 @@ def main():
                 wait('✓ btw took')
                 assert not gates['main'].is_set()
                 send('queued-main\n')
-                wait('queued (1 waiting)')
+                wait('queued: queued-main')
                 gates['first'].set()
                 wait('│ END-first')
                 wait('✓ btw took')
