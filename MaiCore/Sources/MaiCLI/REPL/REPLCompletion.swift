@@ -134,6 +134,7 @@ extension MaiCLI {
       "/path symlinks ask", "/path symlinks deny", "/path symlinks allow",
       "/path hidden ask", "/path hidden deny", "/path hidden allow",
       "/providers", "/models ", "/provider ", "/provider add ", "/provider del ", "/provider rename ",
+      "/scan", "/scan --help", "/help scan", "/provider scan ",
       "/provider edit", "/providers edit", "/edit provider",
       "/provider add acp opencode", "/provider add acp claude", "/provider add acp codex",
       "/provider add local-apple --kind apple",

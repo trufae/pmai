@@ -31,6 +31,10 @@ final class REPLModelCatalog: @unchecked Sendable {
     lock.withLock { models[provider]?.first(where: { $0.id == id }) }
   }
 
+  func modelIDs(for provider: ProviderID) -> Set<String> {
+    lock.withLock { Set(models[provider]?.map(\.id) ?? []) }
+  }
+
   func cancel() {
     lock.withLock {
       for task in pending.values { task.cancel() }

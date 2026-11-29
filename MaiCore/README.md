@@ -79,6 +79,20 @@ from `/models`. For a local OpenAI-compatible server that needs no API key:
 /model qwen3:8b
 ```
 
+Use `/scan` to discover servers on your local IPv4 subnet, or supply an address
+or range such as `/scan 192.168.1`, `/scan 192.168.1.*`, or `/scan 192.168.1.0/24`.
+It checks ports 11434, 8000, 8001, and 8002 for a `/v1/models` catalog that can
+be read without credentials. The table lists each endpoint's IP address, base
+URL, up to three models, and any server identification headers it sent. Use
+the base URL with `/provider add ID URL` to register the endpoint.
+
+If a saved local HTTP provider changes IP, run `/provider scan NAME` to find
+candidates on its configured port. Supply a range after `NAME` to choose the
+subnet. Select the endpoint you recognize with `/provider scan NAME --use IP`.
+pmai checks the catalog again, saves the new host, and reloads the connection
+with the provider's existing settings. The current chat picks up the repair
+immediately. Other saved chats may still use their own connection snapshots.
+
 These choices survive restarts and become the defaults for new chats and runs,
 even if the shell still exports older model/provider values. For a remote
 connection, use `--api-key KEY` or `--api-key-file /path/to/key` with

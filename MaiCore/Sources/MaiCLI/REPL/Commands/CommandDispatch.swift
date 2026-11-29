@@ -79,6 +79,10 @@ extension MaiCLI {
     if command.first == "/remote" {
       return "Only the person at the REPL can pair, connect, or serve remote hosts. /help remote describes the commands."
     }
+    if command.first == "/scan" || (command.first == "/provider" && command.count == 2
+      && (try? shellWords(command[1]))?.first?.lowercased() == "scan") {
+      return "Only the person at the REPL can start local provider discovery. /help scan describes the command."
+    }
     if command.first == "/projects" {
       return "Only the person at the REPL can switch or manage projects. /help projects describes the commands."
     }
@@ -209,6 +213,8 @@ extension MaiCLI {
         await terminal.line(voiceHelp)
       case "models", "/models":
         await terminal.line(REPLModelListOptions.usage)
+      case "scan", "/scan":
+        await terminal.line(scanHelp)
       case "keys", "/keys":
         await terminal.line(keysHelp)
       case "shell", "/shell":
@@ -392,14 +398,18 @@ extension MaiCLI {
         await terminal.line(
           "\(plugin.manifest.id) \(plugin.manifest.version) [\(capabilities)]\(origin)")
       }
+    case "/scan":
+      await handleScanCommand(argument, terminal: terminal)
     case "/models":
       if ["--help", "-h"].contains(argument) {
         await terminal.line(REPLModelListOptions.usage)
         return false
       }
+      var listingProvider = session.profile.provider
       do {
         let providers = Set(await runtime.availableProviders().map(\.id))
         let options = try REPLModelListOptions(argument, current: session.profile.provider, providers: providers)
+        listingProvider = options.provider
         let models = try await runtime.availableModels(provider: options.provider)
         services.modelCatalog.store(models, for: options.provider)
         let matches = options.filter.applying(to: models)
@@ -415,6 +425,10 @@ extension MaiCLI {
         }
       } catch {
         await terminal.line("error: \(error.localizedDescription)", to: .standardError)
+        if let hint = providerScanHint(error: error, providerID: listingProvider,
+          configuration: configuration, services: services) {
+          await terminal.line(hint, to: .standardError)
+        }
       }
     case "/voice":
       await terminal.line(voiceHelp)
@@ -510,10 +524,7 @@ extension MaiCLI {
         runtime: runtime,
         plugins: plugins,
         configuration: &configuration,
-        configurationPath: services.configurationPath,
-        providerBaseURLs: services.providerBaseURLs,
-        credentialsDirectory: services.themesDirectory.deletingLastPathComponent()
-          .appendingPathComponent("chatgpt"),
+        services: services,
         terminal: terminal)
     case "/baseurl":
       await handleBaseURLCommand(

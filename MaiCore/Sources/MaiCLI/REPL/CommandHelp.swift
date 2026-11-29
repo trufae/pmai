@@ -298,6 +298,7 @@ extension MaiCLI {
       /models local
       /model local::MODEL
 
+    /scan discovers OpenAI-compatible servers on your local network.
     Replace the example URL, YOUR_API_KEY, and MODEL with your settings.
     Use --api-key-file PATH to read a key from a file. Selections are saved.
     /providers lists connections; /provider del ID removes one after switching away.
@@ -380,6 +381,7 @@ extension MaiCLI {
     /remote                Serve, pair, or connect to remote hosts
     /reply [WIDTH]         Reply in $EDITOR with the last reply quoted
     /reset [SETTING]       Restore one default, or all defaults after confirmation
+    /scan [RANGE]          Discover local inference servers; /help scan
     /set [SETTING VALUE]   Show or change settings
     /skills                Manage or send skills
     /stats                 Show model usage and performance
@@ -589,6 +591,8 @@ extension MaiCLI {
     /provider login [ID]             Continue with ChatGPT in your browser
     /provider logout [ID]            Sign out and revoke this ChatGPT session
     /provider status [ID]            Show the ChatGPT account and usage link
+    /provider scan NAME [RANGE]       Find addresses for a saved local HTTP provider
+    /provider scan NAME --use IP      Verify and save the selected address
     /provider rename [OLD] NEW        Rename a connection and update configured agents
     /provider del ID                  Remove a connection; move task agents to this chat's provider/model
     /provider edit [ID]               Edit its connection settings (alias: /edit provider [ID])
@@ -612,6 +616,9 @@ extension MaiCLI {
     URL/key variables only fill missing settings; --base-url and --api-key explicitly
     override the selected connection for one invocation. PROVIDER::MODEL selects
     that connection and sends only MODEL, including in environment model variables.
+    If a local provider moves, /provider scan NAME checks its port and lists
+    endpoints that expose a readable model catalog. Known model matches appear
+    first. Choose one with /provider scan NAME --use IP to replace the saved host.
     A rename updates the active chat; other saved chats keep their own snapshots.
     To delete this chat's provider, /provider use OTHER first. Assigned task agents
     move to this chat's provider and model, keeping their other settings. Reassign

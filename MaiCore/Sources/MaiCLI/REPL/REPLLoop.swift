@@ -3892,6 +3892,11 @@ extension MaiCLI {
               else { await (turn?.output ?? terminal).recoverAfterError(error) }
             }
           }
+          if !cancelled, let turn,
+            let hint = providerScanHint(error: error, providerID: turn.request.provider,
+              configuration: configuration, services: services) {
+            await terminal.note(hint)
+          }
           // What the run did before it broke off is not thrown away: the
           // supervisor has its transcript, and /continue picks it up.
           if let turn, turn.chatID != nil, turn.restartPrompt == nil {

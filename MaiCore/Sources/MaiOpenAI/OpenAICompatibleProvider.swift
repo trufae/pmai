@@ -562,13 +562,21 @@ public final class OpenAICompatibleProvider: StoredChatCompletionProvider, @unch
   }
 
   private func endpointURL(_ endpoint: String) throws -> URL {
+    try Self.endpointURL(endpoint, baseURL: configuration.baseURL)
+  }
+
+  package static func modelCatalogURL(baseURL: URL) throws -> URL {
+    try endpointURL("models", baseURL: baseURL)
+  }
+
+  private static func endpointURL(_ endpoint: String, baseURL: URL) throws -> URL {
     guard
-      var components = URLComponents(url: configuration.baseURL, resolvingAgainstBaseURL: false),
+      var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false),
       let scheme = components.scheme?.lowercased(),
       ["http", "https"].contains(scheme),
       components.host?.isEmpty == false
     else {
-      throw OpenAICompatibleProviderError.invalidBaseURL(configuration.baseURL.absoluteString)
+      throw OpenAICompatibleProviderError.invalidBaseURL(baseURL.absoluteString)
     }
 
     var path = components.path
@@ -582,7 +590,7 @@ public final class OpenAICompatibleProvider: StoredChatCompletionProvider, @unch
     }
     if path == "/" { path = "" }
     if endpoint == "audio/speech", path.isEmpty,
-      OpenAISpeech.isDirectEndpoint(configuration.baseURL)
+      OpenAISpeech.isDirectEndpoint(baseURL)
     {
       path = "/v1"
     }
@@ -591,7 +599,7 @@ public final class OpenAICompatibleProvider: StoredChatCompletionProvider, @unch
     components.query = nil
     components.fragment = nil
     guard let url = components.url else {
-      throw OpenAICompatibleProviderError.invalidBaseURL(configuration.baseURL.absoluteString)
+      throw OpenAICompatibleProviderError.invalidBaseURL(baseURL.absoluteString)
     }
     return url
   }

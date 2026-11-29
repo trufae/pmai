@@ -7,6 +7,55 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
+from http.server import ThreadingHTTPServer
+from queue import SimpleQueue
+
+from smoke import JSONProvider, clean_environment, run_repl
+
+
+def check_provider_repair(binary, root):
+    requests = SimpleQueue()
+
+    class Provider(JSONProvider):
+        def do_GET(self):
+            requests.put((self.path, self.headers.get('Authorization')))
+            if self.path == '/proxy/v1/models':
+                self.respond({'data': [{'id': 'fixture-model'}]})
+            else:
+                self.respond({'error': 'Unknown route'}, 404)
+
+    with ThreadingHTTPServer(('127.0.0.1', 0), Provider) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            port = server.server_port
+            old_url = f'http://127.0.0.2:{port}/proxy/v1/'
+            new_url = f'http://127.0.0.1:{port}/proxy/v1/'
+            provider = {'id': 'moved', 'kind': 'openai', 'baseURL': old_url,
+                        'defaultModel': 'fixture-model', 'apiKey': 'local-fixture', 'timeout': 10}
+            config = root / 'repair.json'
+            config.write_text(json.dumps({'defaultAgent': 'main', 'providers': [provider],
+                                          'agents': [{'id': 'main', 'provider': 'moved', 'model': 'fixture-model'}],
+                                          'memory': {'enabled': False}}))
+            command = [binary, '--config', str(config), '--home', str(root / 'repair-home'),
+                       '--no-markdown', '--no-stream']
+            env = clean_environment()
+            output = run_repl(command, ['/provider scan moved 127.0.0.1/32'], cwd=root, env=env)
+            assert 'fixture-model' in output and '/provider scan moved --use IP' in output, output
+            assert json.loads(config.read_text())['providers'][0]['baseURL'] == old_url
+            assert requests.get_nowait() == ('/proxy/v1/models', None)
+
+            repair, models = run_repl(command, ['/provider scan moved --use 127.0.0.1', '/models moved'],
+                                      cwd=root, env=env, split=True)
+            assert 'saved and reloaded' in repair and '1 of 1 models' in models, (repair, models)
+            assert requests.get_nowait() == ('/proxy/v1/models', None)
+            assert requests.get_nowait() == ('/proxy/v1/models', 'Bearer local-fixture')
+            saved = json.loads(config.read_text())['providers'][0]
+            assert all(saved.get(key) == value for key, value in (provider | {'baseURL': new_url}).items()), saved
+        finally:
+            server.shutdown()
+            thread.join()
 
 
 def main():
@@ -15,6 +64,7 @@ def main():
                    if not key.startswith(('PMAI_', 'MAI_', 'OPENAI_', 'HF_'))}
     with tempfile.TemporaryDirectory(prefix='pmai-local-providers-') as directory:
         root = Path(directory)
+        check_provider_repair(binary, root)
         config = root / 'config.json'
         config.write_text(json.dumps({
             'defaultAgent': 'main',
@@ -115,7 +165,7 @@ def main():
              '/provider add legacy http://127.0.0.1:1/v1 --kind openAICompatible'])
         providers = {p['id']: p for p in json.loads(config.read_text())['providers']}
         assert providers['canonical']['kind'] == providers['legacy']['kind'] == 'openai'
-    print('PASS local providers: discovery, URL-free setup, defaults, credentials isolation, rename, and resume')
+        print('PASS local providers: address repair, discovery, URL-free setup, defaults, credentials isolation, rename, and resume')
 
 
 if __name__ == '__main__':

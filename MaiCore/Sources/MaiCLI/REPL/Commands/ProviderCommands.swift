@@ -58,9 +58,7 @@ extension MaiCLI {
     runtime: AgentRuntime,
     plugins: PluginRegistry,
     configuration: inout MaiConfiguration?,
-    configurationPath: String?,
-    providerBaseURLs: ProviderBaseURLStore,
-    credentialsDirectory: URL,
+    services: REPLServices,
     terminal: TerminalWriter
   ) async {
     let fields: [String]
@@ -69,6 +67,14 @@ extension MaiCLI {
       await terminal.line("error: \(error.localizedDescription)", to: .standardError)
       return
     }
+    if fields.first?.lowercased() == "scan" {
+      await handleProviderScanCommand(
+        Array(fields.dropFirst()), session: session, runtime: runtime, plugins: plugins,
+        configuration: &configuration, services: services, terminal: terminal)
+      return
+    }
+    let configurationPath = services.configurationPath
+    let providerBaseURLs = services.providerBaseURLs
     if let command = fields.first, ["login", "logout", "status"].contains(command) {
       let id = fields.count == 2 ? fields[1] : session.profile.provider.rawValue
       guard fields.count <= 2,
@@ -80,6 +86,8 @@ extension MaiCLI {
         )
         return
       }
+      let credentialsDirectory = services.themesDirectory.deletingLastPathComponent()
+        .appendingPathComponent("chatgpt")
       await chatGPTAccountCommand(
         command, provider: provider, directory: credentialsDirectory, terminal: terminal)
       return
