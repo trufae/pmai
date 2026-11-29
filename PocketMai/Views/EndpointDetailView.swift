@@ -897,7 +897,7 @@ private struct OllamaPortScanView: View {
         } header: {
           Text("Network")
         } footer: {
-          Text("Use x, *, a single host, or a final-octet range such as 192.168.1.20-40.")
+          Text("Use a subnet such as 192.168.1.0/24, a single host, x, *, or a range like 192.168.1.20-40.")
         }
 
         Section {

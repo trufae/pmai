@@ -108,6 +108,7 @@ let package = Package(
     .target(name: "CMaiTerminal"),
     .target(name: "CMaiWinHTTP", linkerSettings: [
       .linkedLibrary("winhttp", .when(platforms: [.windows])),
+      .linkedLibrary("iphlpapi", .when(platforms: [.windows])),
     ]),
     .target(name: "MaiCore", dependencies: ["CMaiWinHTTP"]),
     .target(name: "MaiVoice", dependencies: ["MaiCore", "MaiOpenAI"]),

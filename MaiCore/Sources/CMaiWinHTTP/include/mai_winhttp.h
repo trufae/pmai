@@ -31,4 +31,11 @@ void mai_winhttp_free(void *);
 // The pointer must never be used again, including from queued callbacks.
 void mai_winhttp_close(MaiWinHTTPRequest *);
 
+#ifdef _WIN32
+// Synchronously visit active non-loopback interfaces. Addresses are in IPv4
+// numeric order (first octet in the high bits). Lower priority is preferred.
+typedef void (*MaiWinIPv4Visitor)(void *context, uint32_t address, uint8_t prefix, int priority);
+void mai_win_visit_ipv4(void *context, MaiWinIPv4Visitor visit);
+#endif
+
 #endif
