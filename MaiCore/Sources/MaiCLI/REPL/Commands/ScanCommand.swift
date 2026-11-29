@@ -146,7 +146,7 @@ extension MaiCLI {
     guard let provider = configuration?.providers.first(where: { $0.id == id }),
       let host = providerScanURL(provider, effectiveURL: services.providerBaseURLs.url(for: id))?.host,
       !host.hasPrefix("127.") else { return nil }
-    let code: URLError.Code
+    let code: URLError.Code?
     if let transport = error as? ProviderTransportError {
       guard transport.statusCode == nil, transport.host == host else { return nil }
       code = .init(rawValue: transport.code)
@@ -154,7 +154,8 @@ extension MaiCLI {
       if let failedHost = network.failingURL?.host, failedHost != host { return nil }
       code = network.code
     } else { return nil }
-    guard [.cannotConnectToHost, .cannotFindHost, .networkConnectionLost, .notConnectedToInternet, .timedOut].contains(code)
+    guard let code,
+      [.cannotConnectToHost, .cannotFindHost, .networkConnectionLost, .notConnectedToInternet, .timedOut].contains(code)
     else { return nil }
     return "If this provider's local IP address changed, run \(providerScanCommand(for: id))."
   }
