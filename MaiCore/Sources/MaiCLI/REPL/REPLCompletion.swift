@@ -106,7 +106,7 @@ extension MaiCLI {
       "/theme color bgline rgb:024", "/theme color bgline none",
       "/theme color bgbubble rgb:123", "/theme color bgbubble none",
       "/theme color fgbubble none",
-      "/theme color fgprompt yellow", "/version", "/about", "/help about", "/last", "/skills",
+      "/theme color fgprompt yellow", "/version", "/about", "/help about", "/last", "/good", "/bad", "/skills",
       "/theme color fgcolor none", "/theme color bgcolor none", "/theme color bgprompt none",
       "/theme color fgtoolresult yellow", "/set use.", "/set use.agentsmd on",
       "/set use.agentsmd off",

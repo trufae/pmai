@@ -407,10 +407,10 @@ actor TerminalWriter {
       finishThinking()
       let responseText = redactor?.unredact(result.response.text) ?? result.response.text
       if wroteRootDelta && !progress {
-        finishReply()
+        finishReply(messageID: result.response.id)
       } else if result.interruption == nil {
         writeReply(responseText)
-        finishReply()
+        finishReply(messageID: result.response.id)
       }
       closeRootLine(force: true)
       if progress {
@@ -640,6 +640,10 @@ actor TerminalWriter {
     case nil: color = nil
     }
     status(value, color: color)
+  }
+
+  func showReplyRating(_ rating: MessageRating, messageID: String) -> Bool {
+    REPLRedirection.current == nil && screen?.showReplyRating(rating, messageID: messageID) == true
   }
 
   func reminderAlert(_ title: String, audible: Bool) {
@@ -915,7 +919,7 @@ actor TerminalWriter {
   // MARK: - Writing
 
   /// Writes what the markdown renderer still holds for the current reply.
-  private func finishReply() {
+  private func finishReply(messageID: String? = nil) {
     finishThinking()
     var output = ""
     if var renderer = markdownRenderer {
@@ -923,7 +927,7 @@ actor TerminalWriter {
       markdown = renderer
     }
     if let screen, REPLRedirection.current == nil {
-      screen.finishReply(rendered: output)
+      screen.finishReply(rendered: output, messageID: messageID)
     } else {
       write(output)
     }

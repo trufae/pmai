@@ -15,6 +15,7 @@ final class TerminalConversation {
   var historyLoader: (@Sendable (Bool) -> Void)?
   var thinkingBlock: Int?
   var replyBlock: Int?
+  var messageReplyBlocks: [String: Int] = [:]
   var auxiliaryReplyBlocks: [String: Int] = [:]
   var toolBlocks: [Int: Int] = [:]
   var thinkingText: String?
@@ -25,6 +26,7 @@ final class TerminalConversation {
     transcript.clear()
     thinkingBlock = nil
     replyBlock = nil
+    messageReplyBlocks.removeAll()
     auxiliaryReplyBlocks.removeAll()
     toolBlocks.removeAll()
     messageLines.removeAll()

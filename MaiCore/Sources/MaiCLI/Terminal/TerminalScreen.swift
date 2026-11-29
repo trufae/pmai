@@ -357,6 +357,8 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
             if !message.text.isEmpty {
               let block = transcript.appendReply(message.text)
               transcript.finishReply(block)
+              outputConversation.messageReplyBlocks[message.id] = block
+              if let rating = message.rating { transcript.setReplyRating(rating, at: block) }
             }
             for call in message.toolCalls {
               calls[call.id] = transcript.appendTool(call: call, result: nil)
@@ -1029,10 +1031,11 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     }
   }
 
-  func finishReply(rendered: String) {
+  func finishReply(rendered: String, messageID: String? = nil) {
     lock.withLock {
       guard let replyBlock else { return }
       transcript.finishReply(replyBlock)
+      if let messageID { outputConversation.messageReplyBlocks[messageID] = replyBlock }
       self.replyBlock = nil
       guard prepareOutputDrawing() else { return }
       if ui.mode == .buffer {
@@ -1042,6 +1045,16 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
         outputEndedLine = rendered.hasSuffix("\n")
       }
       if ui.mode != .buffer { placeCaret() }
+    }
+  }
+
+  func showReplyRating(_ rating: MessageRating, messageID: String) -> Bool {
+    lock.withLock {
+      guard let block = outputConversation.messageReplyBlocks[messageID] else { return false }
+      transcript.setReplyRating(rating, at: block)
+      guard ui.mode == .buffer else { return false }
+      if prepareOutputDrawing() { requestScrollDraw() }
+      return true
     }
   }
 

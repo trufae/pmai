@@ -325,6 +325,14 @@ extension MaiCLI {
     @PID /hey [TEXT] targets one agent; @* /hey [TEXT] targets all active agents.
     """
 
+  static let ratingHelp = """
+    /good [INDEX|MESSAGE_ID]  👍 Rate an assistant reply as good
+    /bad [INDEX|MESSAGE_ID]   👎 Rate an assistant reply as bad
+
+    Type 👍 or 👎 alone to rate the latest assistant reply.
+    Ratings are saved in the chat and sent to the provider for stored completions.
+    """
+
   static let replHelp: String = """
     /about                 Logo, version, and provider setup
     /agent                 Alias for /agents
@@ -356,6 +364,7 @@ extension MaiCLI {
     /model [FLAG] [MODEL]  Select chat or task models; /help model
     /models [PROVIDER] [FILTERS]  Browse models; /models --help
     /msg                   List, pin, edit, or delete messages in this chat
+    /good, /bad            Rate an assistant reply (👍, 👎)
     /nothink               Disable reasoning
     /path                  Show or change file access policies
     /plugins               List loaded plugins

@@ -2,6 +2,45 @@ import Foundation
 import MaiCore
 
 extension MaiCLI {
+  static func handleRatingCommand(
+    _ rating: MessageRating,
+    argument: String,
+    session: inout REPLSession,
+    runtime: AgentRuntime,
+    terminal: TerminalWriter
+  ) async {
+    let index = argument.isEmpty
+      ? session.history.messages.lastIndex(where: isRateableAnswer)
+      : chatIndex(argument, count: session.history.count)
+        ?? session.history.index(ofMessageID: argument)
+    guard let index, isRateableAnswer(session.history[index]) else {
+      await terminal.line(argument.isEmpty
+        ? "No completed assistant reply to rate."
+        : "Choose a completed assistant reply by its index or message ID.")
+      return
+    }
+    let message = session.history[index]
+    session.history.setMessageRating(rating, at: index)
+    session.touch()
+    let shown = await terminal.showReplyRating(rating, messageID: message.id)
+    let marker = shown ? "" : rating.emoji + " "
+    await terminal.line("\(marker)Rated assistant message \(index + 1) \(rating.rawValue).")
+    if let completion = message.storedCompletion {
+      do {
+        try await runtime.rateCompletion(completion, rating: rating)
+      } catch {
+        await terminal.line(
+          "Rating saved in chat. Provider update failed: \(error.localizedDescription)",
+          to: .standardError)
+      }
+    }
+  }
+
+  private static func isRateableAnswer(_ message: AgentMessage) -> Bool {
+    message.role == .assistant && message.toolCalls.isEmpty
+      && !message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+  }
+
   /// Message-level actions on the active transcript (/msg).
   static func handleMessageCommand(
     _ argument: String,
@@ -83,6 +122,7 @@ extension MaiCLI {
     case "last":
       if let message = session.history.messages.last(where: { $0.role == .assistant && !$0.text.isEmpty }) {
         await terminal.line(await terminal.render(message.text))
+        if let rating = message.rating { await terminal.line(rating.emoji) }
       } else {
         await terminal.line("No assistant response in the chat history.")
       }

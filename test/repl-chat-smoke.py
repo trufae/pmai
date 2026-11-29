@@ -128,6 +128,14 @@ path.write_text('Edited in editor: ' + path.read_text())
             assert 'Usage: /msg log [quiet|verbose|short]' in output, output
         assert messages() == fixture, messages()
 
+        good, bad, rated = run(['/good', '👎', '/msg log short'])
+        assert '👍 Rated assistant message 7 good.' in good, good
+        assert '👎 Rated assistant message 7 bad.' in bad, bad
+        assert 'Assistant 👎 (id: answer)' in rated, rated
+        assert messages() == fixture[:-1] + [fixture[-1] | {'rating': 'bad'}], messages()
+        assert 'Assistant 👎 (id: answer)' in run(['/msg list'])[0]
+        reset()
+
         run(['/msg log > quiet.txt', '/msg log verbose > verbose.txt'])
         for text in hidden:
             assert text not in (root / 'quiet.txt').read_text(), text

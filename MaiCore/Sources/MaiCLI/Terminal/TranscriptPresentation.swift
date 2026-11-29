@@ -29,7 +29,7 @@ extension MaiCLI {
         }
         guard !message.content.isEmpty else { continue }
       }
-      let role = message.role.rawValue.capitalized
+      let role = message.role.rawValue.capitalized + message.ratingMarker
       let pin = message.isPinned ? "📌 " : ""
       if short {
         lines.append(renderShortChatMessage(message, index: index))
@@ -64,7 +64,7 @@ extension MaiCLI {
   static func renderShortChatMessage(_ message: AgentMessage, index: Int) -> String {
     let text = TranscriptCopy.render(message)
     let preview = TranscriptCopy.firstParagraph(text.isEmpty ? message.content.map(renderCompactContent).joined(separator: "\n") : text)
-    return "[\(index + 1)] \(message.isPinned ? "📌 " : "")\(message.role.rawValue.capitalized) (id: \(message.id)): \(preview.isEmpty ? "[empty message]" : preview)"
+    return "[\(index + 1)] \(message.isPinned ? "📌 " : "")\(message.role.rawValue.capitalized)\(message.ratingMarker) (id: \(message.id)): \(preview.isEmpty ? "[empty message]" : preview)"
   }
 
   static func renderChatMessage(
@@ -75,7 +75,7 @@ extension MaiCLI {
   ) async -> String {
     let position = "\(index + 1)" + (count.map { "/\($0)" } ?? "")
     let heading = await terminal.paintHeading(
-      "## [\(position)] \(message.isPinned ? "📌 " : "")\(message.role.rawValue.capitalized) (id: \(message.id))")
+      "## [\(position)] \(message.isPinned ? "📌 " : "")\(message.role.rawValue.capitalized)\(message.ratingMarker) (id: \(message.id))")
     let renderer = await terminal.markdownRenderer
     let body = message.content.map { part in
       renderFullContent(part) { text in
@@ -160,4 +160,8 @@ extension MaiCLI {
     case .url(let url): url.absoluteString
     }
   }
+}
+
+extension AgentMessage {
+  var ratingMarker: String { rating.map { " " + $0.emoji } ?? "" }
 }

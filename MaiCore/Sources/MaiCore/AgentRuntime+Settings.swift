@@ -14,6 +14,18 @@ extension AgentRuntime {
 
   public func internetAccessPolicy() -> InternetAccessPolicy { internetAccess }
 
+  public func rateCompletion(_ completion: StoredChatCompletion, rating: MessageRating) async throws {
+    guard let provider = providers[completion.provider] as? any StoredChatCompletionProvider else {
+      throw StoredChatCompletionError.providerUnavailable
+    }
+    guard !internetAccess.isOffline
+      || ["localhost", "127.0.0.1", "[::1]", "::1"].contains(completion.endpoint.host?.lowercased() ?? "")
+    else {
+      throw InternetAccessError.offline
+    }
+    try await provider.rateCompletion(completion, rating: rating)
+  }
+
   /// A nameless worker inherits its parent's live settings. Named agents keep
   /// their own definition, including when that definition is edited mid-run.
   struct DerivedRun: Sendable {

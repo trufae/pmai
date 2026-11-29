@@ -29,6 +29,10 @@ public struct AgentTranscript: Codable, Equatable, Sendable {
     messages.append(message)
   }
 
+  public mutating func setMessageRating(_ rating: MessageRating, at index: Int) {
+    messages[index].rating = rating
+  }
+
   public mutating func replaceAll(with messages: [AgentMessage]) {
     self.messages = messages
   }
@@ -39,6 +43,8 @@ public struct AgentTranscript: Codable, Equatable, Sendable {
     let previous = messages[index]
     messages[index].replaceEditableText(with: text)
     messages[index].providerState = nil
+    messages[index].rating = nil
+    messages[index].storedCompletion = nil
     // A deliberate source edit supersedes a previously reduced version.
     messages[index].context?.replacement = nil
     return previous

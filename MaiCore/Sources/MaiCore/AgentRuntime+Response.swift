@@ -97,7 +97,9 @@ extension AgentRuntime {
       respond.name == AgentToolLoopPolicy.responseToolName
     {
       let content = respond.arguments.objectValue?["content"]?.coercedStringValue ?? ""
+      let completion = providerResponse.message.storedCompletion
       providerResponse.message = .assistant(content)
+      providerResponse.message.storedCompletion = completion
       providerResponse.stopReason = .stop
       if !content.isEmpty && !turn.selectingTools {
         await state.emit(.provider(state.context, .textDelta(content)))

@@ -1,3 +1,5 @@
+import Foundation
+
 /// The transport boundary between MaiCore's agent runtime and a model backend.
 ///
 /// Implementations translate the provider-neutral request and event types into
@@ -34,6 +36,24 @@ public protocol ChatProvider: Sendable {
     _ request: ProviderRequest,
     emit: @escaping ProviderEventHandler
   ) async throws -> ProviderResponse
+}
+
+public protocol StoredChatCompletionProvider: ChatProvider {
+  func rateCompletion(_ completion: StoredChatCompletion, rating: MessageRating) async throws
+}
+
+public enum StoredChatCompletionError: LocalizedError {
+  case providerUnavailable
+  case endpointChanged
+  case invalidID
+
+  public var errorDescription: String? {
+    switch self {
+    case .providerUnavailable: "The original provider is unavailable."
+    case .endpointChanged: "The original provider endpoint has changed."
+    case .invalidID: "The stored completion ID is invalid."
+    }
+  }
 }
 
 extension ChatProvider {

@@ -162,6 +162,7 @@ struct TerminalOutputBuffer {
     var renderer: MarkdownTerminalRenderer?
     var width = 0
     var finished = false
+    var rating: MessageRating?
 
     mutating func append(_ text: String) {
       source += text
@@ -183,6 +184,7 @@ struct TerminalOutputBuffer {
       output.configureColors(colors)
       output.append(renderer?.feed(source) ?? source)
       if finished { output.append(renderer?.flush() ?? "") }
+      if let rating { output.append("\n" + rating.emoji) }
     }
   }
 
@@ -518,6 +520,13 @@ struct TerminalOutputBuffer {
       reply.finished = true
       replyBlocks[block] = reply
     }
+    invalidateLine(block)
+  }
+
+  mutating func setReplyRating(_ rating: MessageRating, at block: Int) {
+    guard replyBlocks[block]?.rating != rating else { return }
+    replyBlocks[block]?.rating = rating
+    replyBlocks[block]?.width = 0
     invalidateLine(block)
   }
 

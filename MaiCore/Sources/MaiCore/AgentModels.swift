@@ -440,6 +440,26 @@ public enum ContentPart: Codable, Equatable, Sendable {
   }
 }
 
+public enum MessageRating: String, Codable, Sendable {
+  case good, bad
+
+  public var emoji: String { self == .good ? "👍" : "👎" }
+}
+
+public struct StoredChatCompletion: Codable, Equatable, Sendable {
+  public let id: String
+  public let provider: ProviderID
+  public let endpoint: URL
+  public let sessionID: String
+
+  public init(id: String, provider: ProviderID, endpoint: URL, sessionID: String) {
+    self.id = id
+    self.provider = provider
+    self.endpoint = endpoint
+    self.sessionID = sessionID
+  }
+}
+
 public struct AgentMessage: Codable, Equatable, PinnableMessage, Sendable {
   public var id: String
   public var role: AgentRole
@@ -449,6 +469,8 @@ public struct AgentMessage: Codable, Equatable, PinnableMessage, Sendable {
   /// Providers own their keys; hosts persist them with the message.
   public var providerState: [String: JSONValue]? = nil
   public var context: AgentMessageContext? = nil
+  public var rating: MessageRating? = nil
+  public var storedCompletion: StoredChatCompletion? = nil
 
   public init(
     id: String = UUID().uuidString,
@@ -462,7 +484,9 @@ public struct AgentMessage: Codable, Equatable, PinnableMessage, Sendable {
     self.isPinned = isPinned
   }
 
-  private enum CodingKeys: String, CodingKey { case id, role, content, providerState, isPinned, context }
+  private enum CodingKeys: String, CodingKey {
+    case id, role, content, providerState, isPinned, context, rating, storedCompletion
+  }
 
   public init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -471,6 +495,8 @@ public struct AgentMessage: Codable, Equatable, PinnableMessage, Sendable {
     content = try container.decode([ContentPart].self, forKey: .content)
     providerState = try container.decodeIfPresent([String: JSONValue].self, forKey: .providerState)
     context = try container.decodeIfPresent(AgentMessageContext.self, forKey: .context)
+    rating = try container.decodeIfPresent(MessageRating.self, forKey: .rating)
+    storedCompletion = try container.decodeIfPresent(StoredChatCompletion.self, forKey: .storedCompletion)
     isPinned = try container.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
   }
 
@@ -481,6 +507,8 @@ public struct AgentMessage: Codable, Equatable, PinnableMessage, Sendable {
     try container.encode(content, forKey: .content)
     try container.encodeIfPresent(providerState, forKey: .providerState)
     try container.encodeIfPresent(context, forKey: .context)
+    try container.encodeIfPresent(rating, forKey: .rating)
+    try container.encodeIfPresent(storedCompletion, forKey: .storedCompletion)
     if isPinned { try container.encode(true, forKey: .isPinned) }
   }
 

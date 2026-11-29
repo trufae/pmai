@@ -70,6 +70,9 @@ extension MaiCLI {
     if command.first == "/reminders" {
       return "Use the Reminders tool group to manage reminders from an agent."
     }
+    if command.first == "/good" || command.first == "/bad" {
+      return "Only the person at the REPL can rate assistant replies."
+    }
     if command.first == "/box" {
       return "Only the person at the REPL can manage project boxes."
     }
@@ -260,6 +263,8 @@ extension MaiCLI {
         await terminal.line(chatHelp)
       case "msg", "/msg":
         await terminal.line(msgHelp)
+      case "good", "/good", "bad", "/bad":
+        await terminal.line(ratingHelp)
       case "edit", "/edit":
         await terminal.line(editHelp)
       case "tools", "/tools":
@@ -479,6 +484,10 @@ extension MaiCLI {
         recapPrompt: configuration?.prompts?.recap,
         chatProcess: chatProcess,
         terminal: terminal)
+    case "/good", "/bad":
+      await handleRatingCommand(
+        parts[0] == "/good" ? .good : .bad, argument: argument,
+        session: &session, runtime: runtime, terminal: terminal)
     case "/msg":
       await handleMessageCommand(argument, session: &session, runtime: runtime, terminal: terminal)
     case "/edit":

@@ -5,7 +5,7 @@ import MaiCore
   import FoundationNetworking
 #endif
 
-public final class OpenAICompatibleProvider: ChatProvider, @unchecked Sendable {
+public final class OpenAICompatibleProvider: StoredChatCompletionProvider, @unchecked Sendable {
   public struct Configuration: Sendable {
     public var id: ProviderID
     public var displayName: String
@@ -76,9 +76,63 @@ public final class OpenAICompatibleProvider: ChatProvider, @unchecked Sendable {
       "transport": .string(configuration.httpTransport.resolved.rawValue),
       "timeoutSeconds": .number(urlRequest.timeoutInterval),
     ], activity: request.stream ? "waiting for HTTP response" : "waiting for buffered HTTP response")
+    let storageRequested = request.options.additional["store"]?.boolValue == true
+    let sessionID = request.sessionID ?? standaloneSessionID
     return request.stream
-      ? try await stream(urlRequest, resolver: resolver, emit: emit)
-      : try await completeOnce(urlRequest, resolver: resolver, emit: emit)
+      ? try await stream(
+        urlRequest, resolver: resolver, storageRequested: storageRequested, sessionID: sessionID,
+        emit: emit)
+      : try await completeOnce(
+        urlRequest, resolver: resolver, storageRequested: storageRequested, sessionID: sessionID,
+        emit: emit)
+  }
+
+  public func rateCompletion(_ completion: StoredChatCompletion, rating: MessageRating) async throws {
+    let endpoint = try endpointURL("chat/completions")
+    guard completion.endpoint == Self.completionEndpointIdentity(endpoint) else {
+      throw StoredChatCompletionError.endpointChanged
+    }
+    guard !completion.id.isEmpty, completion.id.utf8.allSatisfy({
+      (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0)
+        || $0 == 45 || $0 == 95
+    }) else { throw StoredChatCompletionError.invalidID }
+    var request = URLRequest(url: endpoint.appendingPathComponent(completion.id))
+    request.httpMethod = "POST"
+    request.timeoutInterval = min(10, max(1, configuration.requestTimeout))
+    applyHeaders(to: &request, sessionID: completion.sessionID)
+    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    request.httpBody = try JSONEncoder().encode(["metadata": ["rating": rating.rawValue]])
+    let (data, response) = try await session.providerData(for: request)
+    try validate(response: response, data: data)
+    let updated = try decodeRoot(data)
+    guard updated["id"]?.stringValue == completion.id,
+      updated["metadata"]?.objectValue?["rating"]?.stringValue == rating.rawValue
+    else {
+      throw OpenAICompatibleProviderError.invalidResponse(
+        "The provider did not confirm the completion rating.")
+    }
+  }
+
+  private static func completionEndpointIdentity(_ url: URL) -> URL? {
+    guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+    components.user = nil
+    components.password = nil
+    return components.url
+  }
+
+  private func withStoredCompletion(
+    _ result: ProviderResponse, request: URLRequest, response: URLResponse,
+    storageRequested: Bool, sessionID: String
+  ) -> ProviderResponse {
+    guard let id = result.completionID, let url = request.url,
+      let endpoint = Self.completionEndpointIdentity(url)
+    else { return result }
+    let learningTurn = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "X-Learn-Turn")
+    guard storageRequested || learningTurn.map({ "chatcmpl-\($0)" }) == id else { return result }
+    var result = result
+    result.message.storedCompletion = StoredChatCompletion(
+      id: id, provider: descriptor.id, endpoint: endpoint, sessionID: sessionID)
+    return result
   }
 
   public func availableModels() async throws -> [ModelDescriptor] {
@@ -545,12 +599,17 @@ public final class OpenAICompatibleProvider: ChatProvider, @unchecked Sendable {
   private func completeOnce(
     _ request: URLRequest,
     resolver: ToolNameResolver,
+    storageRequested: Bool,
+    sessionID: String,
     emit: @escaping ProviderEventHandler
   ) async throws -> ProviderResponse {
     let (data, response) = try await session.providerData(for: request)
     try validate(response: response, data: data)
-    return try await decodedResponse(
+    let result = try await decodedResponse(
       data, response: response as? HTTPURLResponse, resolver: resolver, emit: emit)
+    return withStoredCompletion(
+      result, request: request, response: response, storageRequested: storageRequested,
+      sessionID: sessionID)
   }
 
   private func decodedResponse(
@@ -601,6 +660,8 @@ public final class OpenAICompatibleProvider: ChatProvider, @unchecked Sendable {
   private func stream(
     _ request: URLRequest,
     resolver: ToolNameResolver,
+    storageRequested: Bool,
+    sessionID: String,
     emit: @escaping ProviderEventHandler
   ) async throws -> ProviderResponse {
     let delegate = ProviderRedirectDelegate(originalRequest: request)
@@ -629,7 +690,10 @@ public final class OpenAICompatibleProvider: ChatProvider, @unchecked Sendable {
     #endif
     return try await withTaskCancellationHandler {
       do {
-        return try await decodedStream(bytes, response: response, resolver: resolver, emit: emit)
+        let result = try await decodedStream(bytes, response: response, resolver: resolver, emit: emit)
+        return withStoredCompletion(
+          result, request: request, response: response, storageRequested: storageRequested,
+          sessionID: sessionID)
       } catch let error as URLError where error.code != .cancelled {
         throw transportError(error, statusCode: (response as? HTTPURLResponse)?.statusCode)
       }

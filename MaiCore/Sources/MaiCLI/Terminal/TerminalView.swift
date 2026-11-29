@@ -106,7 +106,7 @@ struct TerminalView {
         : pinned.map { index, message in
           let body = TranscriptCopy.render(message)
           return
-            "[\(index + 1)] 📌 \(message.role.rawValue):\n\(body.isEmpty ? "[empty message]" : body)"
+            "[\(index + 1)] 📌 \(message.role.rawValue)\(message.ratingMarker):\n\(body.isEmpty ? "[empty message]" : body)"
         }.joined(separator: "\n\n")
     } else {
       text =
@@ -114,7 +114,7 @@ struct TerminalView {
         ? "No conversation messages yet."
         : messages.map { message in
           let line = TranscriptCopy.render(message).components(separatedBy: .newlines).first ?? ""
-          return "\(message.role.rawValue): \(line.isEmpty ? "[empty message]" : line)"
+          return "\(message.role.rawValue)\(message.ratingMarker): \(line.isEmpty ? "[empty message]" : line)"
         }.joined(separator: "\n")
     }
     var output = TerminalOutputBuffer()

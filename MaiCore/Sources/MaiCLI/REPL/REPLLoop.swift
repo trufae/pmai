@@ -1948,11 +1948,12 @@ extension MaiCLI {
     func handleConversationCommand(_ name: String, argument: String) async -> Bool {
       guard case .agent(let pid) = loop.focus, let info = await runtime.supervisor.info(pid) else { return false }
       let action = argument.split(whereSeparator: \.isWhitespace).first?.lowercased() ?? ""
+      let rating = MessageRating(rawValue: String(name.dropFirst()))
       let messageActions: Set<String> = ["list", "log", "last", "edit", "del", "delete", "rm", "undo", "trim", "rewind", "pin", "pins", "pinlist", "unpin"]
-      guard name == "/copy" || name == "/last" || name == "/continue"
+      guard rating != nil || name == "/copy" || name == "/last" || name == "/continue"
         || (name == "/msg" && messageActions.contains(action))
         || (name == "/chat" && action == "clear") else { return false }
-      if info.externalSessionID != nil, name == "/continue"
+      if info.externalSessionID != nil, rating != nil || name == "/continue"
         || (name != "/copy" && name != "/last" && !["list", "log", "last", "pins", "pinlist"].contains(action)) {
         await terminal.note("ACP subagent conversations are read-only. Their parent controls new work.")
         return true
@@ -1989,6 +1990,23 @@ extension MaiCLI {
         let command = await runForeground(name) {
           await copyToClipboard(argument, session: copySession, terminal: terminal)
         }
+        if command.interrupted { await terminal.note("cancelled \(name)") }
+      } else if let rating {
+        guard info.state.isTerminal else {
+          await terminal.note("Wait for this agent's turn to finish before rating its reply.")
+          return true
+        }
+        let source = focused
+        let command = await runForeground(name) {
+          var rated = source
+          await handleRatingCommand(
+            rating, argument: argument, session: &rated, runtime: runtime, terminal: terminal)
+          return rated.history.messages
+        }
+        await runtime.supervisor.note(pid, transcript: command.value)
+        await recordSubagents()
+        workspace.upsert(session.chat, selecting: true)
+        await saveWorkspace(&workspace, store: store, terminal: terminal)
         if command.interrupted { await terminal.note("cancelled \(name)") }
       } else {
         let readOnly = name == "/last" || ["list", "log", "last", "pins", "pinlist"].contains(action)
@@ -2527,6 +2545,10 @@ extension MaiCLI {
           !heredoc && loop.chatChop == nil && typed.hasPrefix("$")
           ? ("/prompts " + typed.dropFirst()).trimmingCharacters(in: .whitespacesAndNewlines)
           : typed
+        if !heredoc, loop.chatChop == nil {
+          if text == "👍" { text = "/good" }
+          if text == "👎" { text = "/bad" }
+        }
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
           await releaseIfIdle(workspace: workspace)
           return false
@@ -3242,6 +3264,7 @@ extension MaiCLI {
               if lastMessage.role == .assistant {
                 await terminal.line("\n--- Last Response ---")
                 await terminal.line(lastMessage.text)
+                if let rating = lastMessage.rating { await terminal.line(rating.emoji) }
                 await terminal.line("---------------------\n")
               } else {
                 await terminal.line("The last message was not a response from the assistant.")
