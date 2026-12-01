@@ -818,16 +818,18 @@ struct TerminalOutputBuffer {
     let matches = highlightedGlyphs(in: lines[index].glyphs)
     for (offset, glyph) in lines[index].glyphs.enumerated() {
       let cells = glyph.width
+      // A wide character cannot be painted in a one-column viewport.
+      guard cells <= width else { continue }
       // Already clipped to this width: overflow can only be a glyph the source
       // text itself carried past the clip, so never spend a second screen row.
       if !clipsToWidth, used > 0, used + cells > width {
+        // Keep spaces at a soft boundary in the source for wider layouts.
+        if glyph.text == " " { continue }
         result.append(filled(row, used: used))
         row = Row(position: Position(line: index, glyph: offset), text: base)
         used = 0
         rowStyle = ""
       }
-      // A wide character cannot be painted in a one-column viewport.
-      guard cells <= width else { continue }
       let glyphStyle = glyph.style + (matches.contains(offset) ? Self.highlightStyle : "")
       if rowStyle != glyphStyle {
         let styled = TerminalThemeStyle.resolve(glyphStyle, ui: colors)

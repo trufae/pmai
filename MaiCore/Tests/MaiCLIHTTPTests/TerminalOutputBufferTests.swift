@@ -101,6 +101,19 @@ func terminalBufferUserMessageReflow() {
   #expect(buffer.visibleRows(width: 40, height: 10) == ["cleared"])
 }
 
+@Test("User bubbles omit spaces at soft wraps and keep explicit indentation")
+func terminalBufferUserMessageWrapSpaces() {
+  var buffer = TerminalOutputBuffer()
+  buffer.appendUserMessage("0123456789   next token   \n  indented")
+
+  let narrow = buffer.visibleRows(width: 14, height: 10)
+    .filter { $0.contains("│") }.map { String($0.dropFirst(2).dropLast(2)) }
+  #expect(narrow == ["0123456789", "next token", "  indented"])
+
+  let wide = buffer.visibleRows(width: 40, height: 10)
+  #expect(wide.contains { $0.contains("0123456789   next token") })
+}
+
 @Test("Slash commands keep the bubble fill but drop the edges and spacer row")
 func terminalBufferCommandUserMessage() {
   func plain(_ text: String) -> String {
