@@ -168,15 +168,16 @@ artifact bundle without downloading its Apple XCFramework. Native Apple builds
 fetch only the Apple artifact. `make repl-musl` and the Android build script set
 the cross-build environment automatically.
 
-Install a release build system-wide with `make repl-install`. The Linux
-release archives come in two flavours: `pmai-linux-<arch>.zip` links against
-glibc, libstdc++, libcurl, and libxml2, while `pmai-linux-<arch>-musl.zip` is
-fully static and runs on musl distributions such as Alpine and on glibc systems
-too old for the regular build. `www/install.sh` picks the static build on musl
-systems automatically; set `PMAI_LIBC=musl` to force it elsewhere. Build the
-static flavour locally with `make repl-musl` once the Swift Static Linux SDK
-matching the toolchain is installed. Native `--plugin` libraries cannot be
-loaded by the static build because static musl executables cannot `dlopen`.
+Install a release build system-wide with `make repl-install`. Linux has a
+single fully static release, published as both `pmai-linux-<arch>.zip` and
+`pmai-linux-<arch>-musl.zip`: the two names carry identical bytes. It runs on
+musl distributions such as Alpine and on every glibc distribution, and needs no
+libcurl, libstdc++, or libxml2 from the host. `www/install.sh` and `pmai -U`
+prefer the `-musl` name and fall back to the plain one, while older installs
+that still ask for `pmai-linux-<arch>.zip` keep updating normally. Build it
+locally with `make repl-musl` once the Swift Static Linux SDK matching the
+toolchain is installed. Native `--plugin` libraries cannot be loaded by the
+static build because static musl executables cannot `dlopen`.
 
 Run `pmai -U` or `pmai --update` to download and verify a release directly in
 Swift, showing the old and new versions without download progress noise. It

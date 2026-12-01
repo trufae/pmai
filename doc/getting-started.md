@@ -12,9 +12,9 @@ curl -fsSL https://raw.githubusercontent.com/trufae/pmai/main/www/install.sh | s
 
 No root needed. The installer selects the release for your platform, verifies its
 SHA-256 checksum, and chooses a writable install directory. Update with `pmai -U`.
-Linux releases include glibc and fully static musl builds; the installer detects
-musl automatically. See the [installer](../www/install.sh) for custom install paths
-and version selection.
+Linux releases are fully static builds that run on both glibc and musl
+distributions. See the [installer](../www/install.sh) for custom install paths and
+version selection.
 
 On **Windows** (PowerShell 5.1 or 7):
 

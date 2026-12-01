@@ -18,14 +18,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-24.04
-            name: Linux x64
-            target: linux-x64
-            runner_arch: x86_64
-          - os: ubuntu-24.04-arm
-            name: Linux arm64
-            target: linux-arm64
-            runner_arch: aarch64
           - os: macos-26-intel
             name: macOS x64
             target: macos-x64
@@ -38,10 +30,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Install Linux static-link dependencies
-        if: runner.os == 'Linux'
-        run: sudo bash .github/install-ubuntu-packages.sh libcurl4-openssl-dev
 
       - name: Set up Swift
         uses: SwiftyLab/setup-swift@d60245579ea3836a3f2fa65ebbe1e8891d577c76 # v1.14.2
@@ -58,7 +46,7 @@ jobs:
         id: build-cache
         uses: ./.github/actions/restore-swift-build
         with:
-          profile: ${{ runner.os == 'Linux' && 'linux-static-native-osize' || 'cli-release-native-osize' }}
+          profile: cli-release-native-osize
 
       - name: Build release CLI
         run: |
@@ -66,29 +54,12 @@ jobs:
           if [ "${{ matrix.target }}" = "macos-x64" ]; then
             export PMAI_NO_MLX=1
           fi
-          if [ "${{ runner.os }}" = "Linux" ]; then
-            # Select static Foundation modules during compilation as well as linking.
-            args+=(--static-swift-stdlib -Xswiftc -static-stdlib)
-          fi
           swift build "${args[@]}"
           bin_dir="$(swift build "${args[@]}" --show-bin-path)"
           python3 sys/build-mlx-metal.py --bin-dir "$bin_dir"
           cp "$bin_dir/pmai" pmai
           if [ -f "$bin_dir/mlx.metallib" ]; then cp "$bin_dir/mlx.metallib" .; fi
-          strip ${{ runner.os == 'Linux' && '-s' || '-x' }} pmai
-
-      - name: Verify no shared XML or ICU dependencies
-        if: runner.os == 'Linux'
-        run: |
-          ldd ./pmai
-          if ldd ./pmai | grep -Ei 'libxml2|libicu|not found'; then
-            echo "::error::pmai still depends on XML/ICU shared libraries or has missing dependencies"
-            exit 1
-          fi
-
-      - name: Exercise Linux release HTTP error handling
-        if: runner.os == 'Linux'
-        run: python3 test/linux-network-smoke.py ./pmai
+          strip -x pmai
 
       - name: Package CLI
         run: |
@@ -105,7 +76,7 @@ jobs:
           if-no-files-found: error
 
   musl-cli:
-    name: CLI (Linux musl ${{ matrix.name }})
+    name: CLI (Linux ${{ matrix.name }})
     env:
       PMAI_NO_MLX: "1"
       PMAI_FORWIROH_PLATFORM: native
@@ -117,10 +88,13 @@ jobs:
             name: x64
             arch: x86_64
             target: linux-x64-musl
+            # Pre-musl installs request the plain name; keep publishing it.
+            legacy: linux-x64
           - os: ubuntu-24.04-arm
             name: arm64
             arch: aarch64
             target: linux-arm64-musl
+            legacy: linux-arm64
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout
@@ -164,15 +138,23 @@ jobs:
 
       - name: Package CLI
         run: |
+          set -eu
           asset="pmai-${{ matrix.target }}.zip"
           zip -j "$asset" pmai
           unzip -l "$asset"
+          # glibc-era installs and their updater ask for pmai-linux-<arch>.zip,
+          # so publish the same bytes under both names for a smooth migration.
+          legacy="pmai-${{ matrix.legacy }}.zip"
+          cp "$asset" "$legacy"
+          unzip -l "$legacy"
 
       - name: Upload CLI artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: pmai-${{ matrix.target }}
-          path: pmai-${{ matrix.target }}.zip
+          name: pmai-linux-${{ matrix.name }}
+          path: |
+            pmai-${{ matrix.target }}.zip
+            pmai-${{ matrix.legacy }}.zip
           if-no-files-found: error
 
   windows-cli:

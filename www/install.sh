@@ -55,22 +55,9 @@ detect_platform() {
     die "Android releases currently support arm64 devices"
   fi
 
-  # The regular Linux build links against glibc. Musl distributions such as
-  # Alpine get the fully static build, which also runs on glibc systems too
-  # old for the regular one; PMAI_LIBC=musl or PMAI_LIBC=glibc forces either.
-  libc=""
-  if [ "$platform" = linux ]; then
-    case "${PMAI_LIBC:-}" in
-      musl) libc=musl ;;
-      glibc | gnu) ;;
-      "")
-        if [ -e "/lib/ld-musl-$machine.so.1" ] || ldd --version 2>&1 | grep -qi musl; then
-          libc=musl
-        fi
-        ;;
-      *) die "PMAI_LIBC must be musl or glibc" ;;
-    esac
-  fi
+  # Linux ships a single fully static build, so the musl and glibc flavours are
+  # now the same binary and there is no libc to detect. PMAI_LIBC is accepted
+  # and ignored so existing scripts keep working.
 }
 
 choose_install_dir() {
@@ -170,12 +157,13 @@ fi
 mkdir -p "$install_dir" || die "cannot create install directory: $install_dir"
 [ -w "$install_dir" ] || die "install directory is not writable: $install_dir"
 
-asset="pmai-$platform-$architecture${libc:+-$libc}.zip"
-if [ "$platform" = macos ]; then
-  asset_fallback="pmai-macos-universal.zip"
-else
-  asset_fallback=""
-fi
+asset="pmai-$platform-$architecture.zip"
+case "$platform" in
+  macos) asset_fallback="pmai-macos-universal.zip" ;;
+  # Releases that only carry the -musl spelling still install fine.
+  linux) asset_fallback="pmai-linux-$architecture-musl.zip" ;;
+  *) asset_fallback="" ;;
+esac
 
 temp_root=${TMPDIR:-/tmp}
 temp_dir=$(mktemp -d "$temp_root/pmai-install.XXXXXX") || die "could not create a temporary directory"
@@ -195,7 +183,7 @@ if ! curl -fsSL --retry 2 --connect-timeout 15 "$release_base/$asset" -o "$archi
   if [ -n "$asset_fallback" ]; then
     asset=$asset_fallback
     archive="$temp_dir/$asset"
-    say "trying universal macOS release"
+    say "trying fallback asset: $asset"
     curl -fsSL --retry 2 --connect-timeout 15 "$release_base/$asset" -o "$archive" ||
       die "no compatible release asset was found"
   else
@@ -252,7 +240,7 @@ else
 fi
 
 "$target" --help >/dev/null 2>&1 || die "pmai was installed but failed its startup check"
-say "installed $platform/$architecture${libc:+ ($libc)} version ${version#v} to $target"
+say "installed $platform/$architecture version ${version#v} to $target"
 
 if path_contains "$install_dir"; then
   say "ready — run: pmai"

@@ -109,7 +109,9 @@ plus Android arm64. Windows CLI builds are beta. `SHA256SUMS` covers the CLI
 archives, DMGs, IPA, and Android APK.
 The Mac app and DMG use ad hoc signatures; they are not Developer ID signed or
 notarized. See the [Mac build notes](mac-app.md) for local signing options.
-Static musl builds omit native plugin loading.
+Linux CLI builds are fully static musl executables, published under both
+`pmai-linux-<arch>.zip` and `pmai-linux-<arch>-musl.zip` so pre-musl installs
+keep updating; they omit native plugin loading.
 
 The website's [Android APK](https://trufae.github.io/pmai/downloads/PocketMai-Android.apk)
 is the Kotlin app's release APK from the latest successful main-branch build,

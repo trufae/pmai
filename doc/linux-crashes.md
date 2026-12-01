@@ -4,8 +4,9 @@ Linux x64 builds should run on baseline x86-64 CPUs, including the Intel
 Celeron N4120. Keep the default CPU target; `-Osize` optimizes for size without
 selecting the build host's instruction set. Do not add `-march=native`, AVX,
 or x86-64-v3 requirements to portable builds. The N4120 supports SSE4.2 but
-does not support AVX. Use the fully static `linux-x64-musl` asset on Alpine;
-the regular Linux asset still requires glibc and system libraries.
+does not support AVX. Linux has a single fully static asset, published as both
+`pmai-linux-x64.zip` and `pmai-linux-x64-musl.zip`; it needs no glibc or system
+libraries, so the same binary is used on Alpine and on glibc distributions.
 
 `Illegal instruction` / SIGILL alone does not identify a CPU mismatch.
 Swift also deliberately traps for failed preconditions, force unwraps,

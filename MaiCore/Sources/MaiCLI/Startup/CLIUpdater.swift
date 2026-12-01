@@ -163,6 +163,12 @@ public enum CLIUpdater {
       asset = "pmai-macos-universal.zip"
       print("pmai: trying universal macOS release")
       archive = try await download(base.appendingPathComponent(asset), session: session)
+    } catch Failure.http(404, _) where platform.hasPrefix("linux-") {
+      // Linux ships one static musl build; the plain linux-<arch> name is kept
+      // around for installs that predate the musl-only releases.
+      asset = "pmai-\(platform.replacingOccurrences(of: "-musl", with: "")).zip"
+      print("pmai: trying \(asset)")
+      archive = try await download(base.appendingPathComponent(asset), session: session)
     }
     let checksums = try await download(base.appendingPathComponent("SHA256SUMS"), session: session)
     let expected = String(decoding: checksums, as: UTF8.self).split(whereSeparator: \.isNewline)
@@ -440,16 +446,15 @@ public enum CLIUpdater {
     #elseif os(Windows)
       return "windows-\(architecture)"
     #elseif os(Linux)
-      #if canImport(Musl)
-        let defaultLibc = "musl"
-      #else
-        let defaultLibc = "glibc"
-      #endif
-      switch setting("PMAI_LIBC", in: environment) ?? defaultLibc {
-      case "musl": return "linux-\(architecture)-musl"
-      case "glibc", "gnu": return "linux-\(architecture)"
-      default: throw Failure.message("PMAI_LIBC must be musl or glibc")
+      // Every Linux release is the fully static musl build, so updates always
+      // take that asset regardless of the libc the running binary was built
+      // against. PMAI_LIBC is still validated but no longer changes the result.
+      if let libc = setting("PMAI_LIBC", in: environment), libc != "musl", libc != "glibc",
+        libc != "gnu"
+      {
+        throw Failure.message("PMAI_LIBC must be musl or glibc")
       }
+      return "linux-\(architecture)-musl"
     #else
       throw Failure.message("Automatic updates support macOS, Linux, and Android.")
     #endif

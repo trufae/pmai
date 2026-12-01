@@ -125,83 +125,6 @@ jobs:
         if: matrix.name == 'Linux x64' && inputs.terminal-stress
         run: python3 test/repl-subagent-load-smoke.py ./pmai
 
-  static-cli:
-    name: CLI (Linux static ${{ matrix.name }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-24.04
-            name: x64
-          - os: ubuntu-24.04-arm
-            name: arm64
-    runs-on: ${{ matrix.os }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Install static link dependencies
-        run: sudo bash .github/install-ubuntu-packages.sh libcurl4-openssl-dev
-
-      - name: Set up Swift
-        uses: SwiftyLab/setup-swift@d60245579ea3836a3f2fa65ebbe1e8891d577c76 # v1.14.2
-        with:
-          swift-version: swift-${{ env.SWIFT_VERSION }}-RELEASE
-          check-latest: true
-
-      - name: Show Swift version
-        run: swift --version
-
-      # Links the Swift runtime, Foundation and libdispatch into the
-      # executable so it runs on machines without a Swift toolchain. The
-      # result still depends on glibc, libstdc++ and libcurl. The musl-cli job
-      # below produces the fully static binary for Alpine and other musl distributions.
-      - name: Restore Swift build outputs
-        id: build-cache
-        uses: ./.github/actions/restore-swift-build
-        with:
-          profile: linux-static-native-osize
-
-      - name: Build static release CLI
-        run: |
-          # Swift Build also needs static modules while compiling so Foundation
-          # emits its CoreFoundation and networking autolink dependencies.
-          args=(--package-path MaiCore --disable-prefetching --build-system native --jobs 2 -c release -Xswiftc -Osize --static-swift-stdlib -Xswiftc -static-stdlib)
-          swift build "${args[@]}" --disable-index-store --product pmai
-          cp "$(swift build "${args[@]}" --show-bin-path)/pmai" pmai
-
-      - name: Verify no Swift runtime or XML dependencies
-        run: |
-          set -eu
-          bin=./pmai
-          file "$bin"
-          ldd "$bin"
-          if ldd "$bin" | grep -Ei 'libswift|libFoundation|libdispatch|libBlocksRuntime|libxml2|libicu|not found'; then
-            echo "::error::pmai still depends on Swift/XML shared libraries or has missing dependencies"
-            exit 1
-          fi
-          "$bin" --help
-
-      - name: Verify Ubuntu 26.04 compatibility
-        run: |
-          docker run --rm -v "$PWD:/work:ro" \
-            -v /etc/ssl/certs/ca-certificates.crt:/run/runner-ca-certificates.crt:ro ubuntu:26.04 sh -ec '
-            mkdir -p /etc/ssl/certs
-            cp /run/runner-ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
-            bash /work/.github/install-ubuntu-packages.sh libcurl4t64 libstdc++6 ca-certificates
-            /work/pmai --help
-          '
-
-      - name: Test document import and XML handling
-        run: python3 test/run-tests.py documents
-
-      - name: Save Swift build outputs
-        if: ${{ !cancelled() && github.ref == 'refs/heads/main' && steps.build-cache.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: MaiCore/.build
-          key: ${{ steps.build-cache.outputs.cache-primary-key }}
-
   musl-cli:
     name: CLI (Linux musl ${{ matrix.name }})
     env:
@@ -231,7 +154,9 @@ jobs:
           sdks: static-linux
 
       # Fully static: no glibc, libstdc++, libcurl or libxml2 dependency, so
-      # the same binary runs on Alpine and on every glibc distribution.
+      # the same binary runs on Alpine and on every glibc distribution. This is
+      # the only Linux release, so it also carries the document/XML and
+      # installer/updater coverage that the retired glibc build used to run.
       # Keep one optimized build to exercise the SDK/runtime without AVX.
       - name: Restore Swift build outputs
         id: build-cache
@@ -261,6 +186,9 @@ jobs:
 
       - name: Test paged web fetch over HTTP
         run: python3 test/web-fetch-smoke.py ./pmai
+
+      - name: Test document import and XML handling
+        run: python3 test/run-tests.py documents
 
       - name: Test native updater and session lifetime
         run: python3 test/update-smoke.py ./pmai
