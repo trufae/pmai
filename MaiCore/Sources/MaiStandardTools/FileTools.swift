@@ -684,7 +684,6 @@ struct MaiFileWorkspace: Sendable {
   private static let maximumListEntries = 500
   /// Matches returned by find and grep; a model that needs more narrows the query.
   static let searchLimit = 100
-  private static let maximumSearchEntries = 10_000
   private static let searchResourceKeys: Set<URLResourceKey> = [
     .fileSizeKey, .isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey,
   ]
@@ -698,8 +697,9 @@ struct MaiFileWorkspace: Sendable {
   let rootURL: URL
   let additionalDirectoryURLs: [URL]
   let additionalFileURLs: Set<URL>
+  private let searchEntryLimit: Int
 
-  init(configuration: MaiFileWorkspaceConfiguration) throws {
+  init(configuration: MaiFileWorkspaceConfiguration, searchEntryLimit: Int = 10_000) throws {
     let configuredRoot =
       configuration.followsProcessWorkingDirectory
       ? AgentExecutionScope.directory
@@ -714,6 +714,7 @@ struct MaiFileWorkspace: Sendable {
       throw MaiFileWorkspaceError.invalidRoot(configuredRoot.path)
     }
     self.configuration = configuration
+    self.searchEntryLimit = searchEntryLimit
     rootURL = configuredRoot.resolvingSymlinksInPath().standardizedFileURL
     var directories: [URL] = []
     var files = Set<URL>()
@@ -830,7 +831,7 @@ struct MaiFileWorkspace: Sendable {
     let visit: (URL, URLResourceValues, FileManager.DirectoryEnumerator?) throws -> Bool = {
       url, values, enumerator in
       scanned += 1
-      guard scanned <= Self.maximumSearchEntries else {
+      guard scanned <= searchEntryLimit else {
         hitScanLimit = true
         enumerator?.skipDescendants()
         return false
@@ -854,7 +855,7 @@ struct MaiFileWorkspace: Sendable {
     let searchMethod: String
     if let controlled = try await versionControlledEntries(
       at: directory, includeDirectories: true,
-      limit: Self.maximumSearchEntries + 1)
+      limit: searchEntryLimit + 1)
     {
       searchMethod = controlled.name
       hitScanLimit = controlled.truncated
@@ -888,7 +889,7 @@ struct MaiFileWorkspace: Sendable {
         .joined(separator: "\n")
     if hitScanLimit {
       if selected.isEmpty { text = "No matches found in the scanned portion." }
-      text += "\nSearch incomplete: stopped after \(Self.maximumSearchEntries) entries. Set path to a narrower folder, or use files_read/files_list directly for a known path."
+      text += "\nSearch incomplete: stopped after \(searchEntryLimit) entries. Set path to a narrower folder, or use files_read/files_list directly for a known path."
     } else if matches.count > selected.count {
       text += "\nTruncated: showing \(selected.count) of \(matches.count) matches. Narrow path, query, or filter."
     }
@@ -899,7 +900,7 @@ struct MaiFileWorkspace: Sendable {
     var structured: [String: JSONValue] = [
       "query": .string(query),
       "matches": .array(rows),
-      "scanned": .integer(min(scanned, Self.maximumSearchEntries)),
+      "scanned": .integer(min(scanned, searchEntryLimit)),
       "searchMethod": .string(searchMethod),
       "truncated": .bool(matches.count > selected.count || hitScanLimit),
     ]
@@ -1008,7 +1009,7 @@ struct MaiFileWorkspace: Sendable {
     var scannedFiles = 0
     var hitLimit = false
     let scanFile: (URL, URLResourceValues) throws -> Bool = { url, values in
-      guard rows.count < limit, scannedFiles < Self.maximumSearchEntries else {
+      guard rows.count < limit, scannedFiles < searchEntryLimit else {
         hitLimit = true
         return false
       }
@@ -1075,7 +1076,7 @@ struct MaiFileWorkspace: Sendable {
     if targetValues.isDirectory == true {
       if let controlled = try await versionControlledEntries(
         at: target, includeDirectories: false,
-        limit: Self.maximumSearchEntries + 1)
+        limit: searchEntryLimit + 1)
       {
         searchMethod = controlled.name
         if controlled.truncated { hitLimit = true }

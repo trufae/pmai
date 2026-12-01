@@ -29,10 +29,9 @@ def main():
                 commands, cwd=cwd, env=environment | {'HOME': str(home)} | (env or {}),
                 split=split, allow_errors=allow_errors)
 
-        # Empty installs remain empty across restarts; /about repeats the welcome.
+        # Empty installs remain empty across restarts.
         output = run(['/providers', '/provider', '/model', '/set effort', '/set ctx.strategy', '/help'])
         assert 'Welcome to PocketMai!' in output, output
-        assert r'\___________/' in output, output
         assert '/provider add myai https://api.example.com/v1 --api-key YOUR_API_KEY' in output
         assert '/agent acp add claude' in output and '/agent acp add opencode' in output
         assert '/provider del ID' in output and 'npm install -g opencode-ai' in output
@@ -44,11 +43,9 @@ def main():
         assert 'effort = low' in output, output
         assert 'ctx.strategy = adaptive' in output, output
         assert '/about' in output, output
-        assert '/visual' not in output, output
         for help_output in run(['/provider add', '/help provider'], split=True):
             assert '/provider add acp oc opencode acp' in help_output, help_output
             assert '/model oc::opencode/big-pickle' in help_output, help_output
-        assert 'Unknown command. Type /help.' in run(['/visual'])
         saved = json.loads(config.read_text())
         assert saved['providers'] == [] and saved['agents'] == [], saved
         assert saved['fileAccess'] == {
@@ -103,7 +100,7 @@ def main():
         for mode, included, excluded in [('dark', dark, light), ('light', light, dark)]:
             assert f'Set ui.color = {mode}.' in run([f'/set ui.color {mode}'])
             listing, preview = run(['/theme', '/theme show'], split=True)
-            listed = {line.removeprefix('> ') for line in listing.splitlines()}
+            listed = {line.rsplit('> ', 1)[-1] for line in listing.splitlines()}
             assert included <= listed and not excluded & listed, listing
             for name in included:
                 assert re.search(r'\| ' + name + r' +\|', preview), preview

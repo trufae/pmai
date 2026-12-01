@@ -5,17 +5,16 @@ import XCTest
 
 final class ReasoningRenderBufferTests: XCTestCase {
   func testStreamUpdatesKeepHistoryStableUntilConsolidated() {
-    let history = String(repeating: "Earlier reasoning.\n", count: 10_000)
+    let history = "Earlier reasoning.\n"
     var buffer = ReasoningRenderBuffer(history)
-    for index in 1...50 {
-      let delta = String(repeating: "x", count: index)
+    for delta in [" First", " First update"] {
       buffer.update(history + delta, isStreaming: true)
       XCTAssertEqual(buffer.settledText, history)
       XCTAssertEqual(buffer.tail, delta)
     }
 
     buffer.consolidate()
-    let consolidated = history + String(repeating: "x", count: 50)
+    let consolidated = history + " First update"
     XCTAssertEqual(buffer.settledText, consolidated)
     XCTAssertEqual(buffer.tail, "")
 

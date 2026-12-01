@@ -68,7 +68,8 @@ def main():
     server = ThreadingHTTPServer(('127.0.0.1', 0), Provider)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
-        for mode in ('named-blocking', 'derived-blocking', 'named-background', 'derived-background'):
+        # Exercise both CLI delivery paths. Core tests cover worker selection and recursion.
+        for mode in ('derived-blocking', 'named-background'):
             leaf_started.clear()
             release_leaf.clear()
             requests.clear()

@@ -103,13 +103,6 @@ final class ModelBrowserTests: XCTestCase {
       let searchFrame = search.convert(search.bounds, to: host.view)
       XCTAssertGreaterThan(searchFrame.minY, 600, "Search stays at the bottom of the browser")
       XCTAssertGreaterThan(searchFrame.width, width * 0.55)
-      let image = UIGraphicsImageRenderer(bounds: host.view.bounds).image { _ in
-        host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
-      }
-      let attachment = XCTAttachment(image: image)
-      attachment.name = "Model browser at \(Int(width))pt"
-      attachment.lifetime = .keepAlways
-      add(attachment)
     }
   }
 

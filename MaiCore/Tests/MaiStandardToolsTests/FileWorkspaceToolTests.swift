@@ -277,46 +277,37 @@ func fileWorkspaceSearchUsesCodingFriendlyDefaults() async throws {
   #expect(capped.structuredContent?.objectValue?["truncated"] == .bool(true))
 }
 
-@Test("Files find reports incomplete searches in its text, including empty results",
-  arguments: [101, 10_001])
-func fileWorkspaceFindReportsTruncation(entryCount: Int) async throws {
+@Test("Files find and grep distinguish incomplete searches from no matches")
+func fileWorkspaceFindReportsTruncation() async throws {
   let root = FileManager.default.temporaryDirectory
     .appendingPathComponent("mai-find-limits-\(UUID().uuidString)", isDirectory: true)
   try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
   defer { try? FileManager.default.removeItem(at: root) }
-  for index in 0..<entryCount {
+  for index in 0..<101 {
     try Data("report\n".utf8).write(to: root.appendingPathComponent("report-\(index).md"))
   }
-  let tools = MaiFileWorkspaceTool.makeTools(configuration: .init(rootURL: root))
-  let find = tool(tools, .find)
+  let configuration = MaiFileWorkspaceConfiguration(rootURL: root)
+  let find = MaiFileWorkspaceTool(operation: .find, configuration: configuration)
   let matches = try await call(find, ["query": .string("*.md")])
   #expect(!matches.isError)
   #expect(matches.structuredContent?.objectValue?["truncated"] == .bool(true))
-  if entryCount > 10_000 {
-    #expect(matches.text.contains("Search incomplete: stopped after 10000 entries"))
-    let missing = try await call(find, ["query": .string("absent.txt")])
-    #expect(missing.structuredContent?.objectValue?["matches"] == .array([]))
-    #expect(missing.structuredContent?.objectValue?["truncated"] == .bool(true))
-    #expect(missing.text.contains("No matches found in the scanned portion."))
-    #expect(missing.text.contains("Search incomplete:"))
-    #expect(!missing.text.contains("No files matched"))
-    let grep = try await call(tool(tools, .grep), ["query": .string("absent")])
-    #expect(grep.structuredContent?.objectValue?["matches"] == .array([]))
-    #expect(grep.structuredContent?.objectValue?["truncated"] == .bool(true))
-    #expect(grep.text.contains("Search incomplete:"))
-    #expect(grep.text.contains("0 matching lines"))
-    #expect(!grep.text.contains("100 matching lines"))
-  } else {
-    #expect(matches.text.contains("Truncated: showing 100 of 101 matches"))
-    let missing = try await call(find, ["query": .string("absent.txt")])
-    #expect(missing.structuredContent?.objectValue?["truncated"] == .bool(false))
-    #expect(missing.text.contains("No files matched"))
-    #expect(!missing.text.contains("Search incomplete:"))
-  }
-  // A known path remains directly readable even when discovery is truncated.
-  let read = try await call(tool(tools, .read), ["path": .string("report-0.md")])
-  #expect(!read.isError)
-  #expect(read.text.contains("report"))
+  #expect(matches.text.contains("Truncated: showing 100 of 101 matches"))
+  let missing = try await call(find, ["query": .string("absent.txt")])
+  #expect(missing.structuredContent?.objectValue?["truncated"] == .bool(false))
+  #expect(missing.text.contains("No files matched"))
+  #expect(!missing.text.contains("Search incomplete:"))
+
+  let workspace = try MaiFileWorkspace(configuration: configuration, searchEntryLimit: 2)
+  let partial = try await workspace.find(["query": .string("absent.txt")])
+  #expect(partial.structuredContent?.objectValue?["matches"] == .array([]))
+  #expect(partial.structuredContent?.objectValue?["truncated"] == .bool(true))
+  #expect(partial.text.contains("No matches found in the scanned portion."))
+  #expect(partial.text.contains("Search incomplete: stopped after 2 entries"))
+  #expect(!partial.text.contains("No files matched"))
+  let grep = try await workspace.grep(["query": .string("absent")])
+  #expect(grep.structuredContent?.objectValue?["matches"] == .array([]))
+  #expect(grep.structuredContent?.objectValue?["truncated"] == .bool(true))
+  #expect(grep.text.contains("Search incomplete: file discovery or scanning reached its limit after 2 files (0 matching lines)"))
 }
 
 @Test("Files grep preserves line numbers, Unicode matching, and trailing empty lines",

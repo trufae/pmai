@@ -67,13 +67,6 @@ final class NativeToolSettingsLayoutTests: XCTestCase {
         XCTAssertGreaterThan(frames[1].minY, frames[0].maxY)
         XCTAssertGreaterThan(frames[2].minY, frames[1].maxY)
       }
-      let screenshot = UIGraphicsImageRenderer(bounds: host.view.bounds).image { _ in
-        host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
-      }
-      let attachment = XCTAttachment(image: screenshot)
-      attachment.name = "Expanded tool settings at \(Int(width))pt"
-      attachment.lifetime = .keepAlways
-      add(attachment)
     }
   }
 }

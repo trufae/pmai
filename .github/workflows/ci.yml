@@ -32,8 +32,6 @@ jobs:
         include:
           - os: ubuntu-24.04
             name: Linux x64
-          - os: ubuntu-24.04-arm
-            name: Linux arm64
           - os: macos-latest
             name: macOS
     runs-on: ${{ matrix.os }}
@@ -87,43 +85,17 @@ jobs:
           path: MaiCore/.build
           key: ${{ steps.build-cache.outputs.cache-primary-key }}
 
-      - name: Test platform compatibility and CLI defaults
-        run: python3 test/run-tests.py platform --skip-build --binary ./pmai --jobs 2
-
-      - name: Test skills, tool policy and context
-        if: matrix.name == 'macOS'
+      - name: Test macOS update and HTTP integration
+        if: runner.os == 'macOS'
         run: |
-          python3 test/repl-skills-smoke.py ./pmai
-          python3 test/repl-tool-policy-smoke.py ./pmai
-          python3 test/repl-tool-context-smoke.py ./pmai
+          python3 test/update-smoke.py ./pmai
+          python3 test/openai-http-smoke.py ./pmai
+          python3 test/web-fetch-smoke.py ./pmai
 
-      - name: Test REPL suspend, resume and model discovery
-        if: matrix.name == 'Linux x64'
-        run: |
-          python3 test/repl-suspend-smoke.py ./pmai
-          python3 test/repl-models-smoke.py ./pmai
-
-      - name: Test CLI XDC apps
-        if: matrix.name == 'Linux x64'
-        run: python3 test/cli-xdc-smoke.py ./pmai
-
-      - name: Test CLI progress output separation
-        if: matrix.name == 'Linux x64'
-        run: python3 test/repl-progress-smoke.py ./pmai
-
-      - name: Test REPL queue choices
-        if: matrix.name == 'Linux x64'
-        run: |
-          python3 test/repl-queue-smoke.py ./pmai
-          python3 test/repl-then-smoke.py ./pmai
-
-      - name: Test recursive agents and REPL trees
-        if: matrix.name == 'Linux x64'
-        run: python3 test/repl-agents-smoke.py ./pmai
-
-      - name: Stress test concurrent agents in the terminal
-        if: matrix.name == 'Linux x64' && inputs.terminal-stress
-        run: python3 test/repl-subagent-load-smoke.py ./pmai
+      # Keep one native Linux build for the glibc source-build path.
+      - name: Test native Linux networking
+        if: runner.os == 'Linux'
+        run: python3 test/linux-network-smoke.py ./pmai
 
   musl-cli:
     name: CLI (Linux musl ${{ matrix.name }})
@@ -154,10 +126,7 @@ jobs:
           sdks: static-linux
 
       # Fully static: no glibc, libstdc++, libcurl or libxml2 dependency, so
-      # the same binary runs on Alpine and on every glibc distribution. This is
-      # the only Linux release, so it also carries the document/XML and
-      # installer/updater coverage that the retired glibc build used to run.
-      # Keep one optimized build to exercise the SDK/runtime without AVX.
+      # the same binary runs on Alpine and on every glibc distribution.
       - name: Restore Swift build outputs
         id: build-cache
         uses: ./.github/actions/restore-swift-build
@@ -184,14 +153,41 @@ jobs:
           file pmai | grep -q 'statically linked'
           ./pmai --help
 
-      - name: Test paged web fetch over HTTP
-        run: python3 test/web-fetch-smoke.py ./pmai
+      - name: Test platform compatibility and CLI defaults
+        if: matrix.arch == 'x86_64'
+        run: python3 test/run-tests.py platform --skip-build --binary ./pmai --jobs 2
 
-      - name: Test document import and XML handling
+      - name: Test document import and Linux XML handling
+        if: matrix.arch == 'x86_64'
         run: python3 test/run-tests.py documents
 
-      - name: Test native updater and session lifetime
-        run: python3 test/update-smoke.py ./pmai
+      - name: Test arm64 HTTP and updater compatibility
+        if: matrix.arch == 'aarch64'
+        run: |
+          python3 test/web-fetch-smoke.py ./pmai
+          python3 test/update-smoke.py ./pmai
+
+      - name: Test CLI skills, tool policy, context, XDC and progress output
+        if: matrix.arch == 'x86_64'
+        run: |
+          python3 test/repl-skills-smoke.py ./pmai
+          python3 test/repl-tool-policy-smoke.py ./pmai
+          python3 test/repl-tool-context-smoke.py ./pmai
+          python3 test/cli-xdc-smoke.py ./pmai
+          python3 test/repl-progress-smoke.py ./pmai
+
+      - name: Test REPL suspend, model discovery, queues and agents
+        if: matrix.arch == 'x86_64'
+        run: |
+          python3 test/repl-suspend-smoke.py ./pmai
+          python3 test/repl-models-smoke.py ./pmai
+          python3 test/repl-queue-smoke.py ./pmai
+          python3 test/repl-then-smoke.py ./pmai
+          python3 test/repl-agents-smoke.py ./pmai
+
+      - name: Stress test concurrent agents in the terminal
+        if: matrix.arch == 'x86_64' && inputs.terminal-stress
+        run: python3 test/repl-subagent-load-smoke.py ./pmai
 
       # Nehalem has SSE4.2 but no AVX, like the N4120's relevant ISA ceiling.
       # Test the linked SDK/runtime too, not just instructions emitted by pmai.
@@ -199,7 +195,7 @@ jobs:
         if: matrix.arch == 'x86_64'
         run: |
           sudo bash .github/install-ubuntu-packages.sh qemu-user
-          python3 test/linux-network-smoke.py qemu-x86_64 -cpu Nehalem ./pmai
+          python3 test/linux-network-smoke.py --isa-only qemu-x86_64 -cpu Nehalem ./pmai
 
   windows-cli:
     name: CLI (Windows ${{ matrix.arch }})

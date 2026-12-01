@@ -2,8 +2,9 @@
 """Exercise the release CLI's real HTTP stack, optionally under a CPU emulator.
 
 python3 test/linux-network-smoke.py /absolute/path/to/pmai
-python3 test/linux-network-smoke.py qemu-x86_64 -cpu Nehalem /absolute/path/to/pmai
+python3 test/linux-network-smoke.py --isa-only qemu-x86_64 -cpu Nehalem /absolute/path/to/pmai
 
+Pass --isa-only for representative requests and a shell tool round trip.
 Pass --tls before the command to use the local TLS fixture. The child must
 trust fixtures/provider-http-tls.pem; see doc/linux-crashes.md for an isolated
 Linux invocation that does not change the machine's trust store.
@@ -123,11 +124,18 @@ class Provider(BaseHTTPRequestHandler):
 
 def main():
     command = sys.argv[1:]
-    tls = bool(command and command[0] == "--tls")
-    if tls:
+    options = set()
+    while command and command[0] in ("--tls", "--isa-only"):
+        options.add(command[0])
         command = command[1:]
     if not command:
         raise SystemExit(__doc__)
+    tls = "--tls" in options
+    cases = ("ok", "tool-native") if "--isa-only" in options else (
+        "ok", "unauthorized", "disconnect", "malformed", "range", "overflow",
+        "negative", "fraction", "tool-text", "tool-xml", "tool-json", "tool-native",
+        "arguments-malformed", "arguments-array", "arguments-null",
+    )
     # Relative executable paths must survive the isolated working directory.
     command[-1] = str(Path(command[-1]).resolve())
     environment = {key: value for key, value in os.environ.items()
@@ -142,10 +150,7 @@ def main():
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         for stream in (False, True):
-            for case in ("ok", "unauthorized", "disconnect", "malformed", "range",
-                         "overflow", "negative", "fraction", "tool-text", "tool-xml",
-                         "tool-json", "tool-native", "arguments-malformed",
-                         "arguments-array", "arguments-null"):
+            for case in cases:
                 with tempfile.TemporaryDirectory(prefix="pmai-network-") as directory:
                     root = Path(directory)
                     (root / "sample.txt").write_text("one\ntwo\n")

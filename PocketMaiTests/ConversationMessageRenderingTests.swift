@@ -269,14 +269,6 @@ final class ConversationMessageRenderingTests: XCTestCase {
       let rightEdge = scroll.contentSize.width - scroll.bounds.width
       scroll.setContentOffset(CGPoint(x: rightEdge, y: 0), animated: false)
       XCTAssertEqual(scroll.contentOffset.x + scroll.bounds.width, scroll.contentSize.width, accuracy: 1)
-
-      let screenshot = UIGraphicsImageRenderer(bounds: host.view.bounds).image { _ in
-        host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
-      }
-      let attachment = XCTAttachment(image: screenshot)
-      attachment.name = "Balanced table at \(Int(width))pt, scrolled to the last column"
-      attachment.lifetime = .keepAlways
-      add(attachment)
     }
   }
 

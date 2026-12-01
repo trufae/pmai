@@ -9,7 +9,7 @@ import sys
 import time
 
 ROOT = Path(__file__).resolve().parent.parent
-SMOKE = '''box cli-xdc installer openai-http project-approval project-debug projects-repl provider-routing remote-repl forwiroh-remote repl-defaults
+SMOKE = '''box cli-xdc installer openai-http project-approval project-debug projects-repl provider-routing remote-repl repl-defaults
 repl-cd repl-chat repl-del repl-export repl-fork repl-goal repl-history repl-indexes repl-local-providers repl-outcome repl-progress repl-redact repl-resume repl-resume-routing
 repl-resume-state repl-reset repl-skills repl-small-context repl-smart-context repl-tool-context repl-tool-policy run-shell task-agents
 update vim web-fetch provider-http'''.split()
@@ -39,8 +39,9 @@ def main():
         parser.error('The external profile requires --tailcat and --ghostty')
     if args.profile in ('terminal', 'full', 'stress', 'external') and os.name == 'nt':
         parser.error('PTY suites require a POSIX host; use the platform profile on Windows')
-    # Every script has a suite; stress and external suites remain opt-in.
-    known = set(SMOKE + TERMINAL + STRESS + EXTERNAL + WINDOWS + ['acp-gateway', 'linux-network'])
+    # The Forwiroh relay integration is run directly because it needs network access.
+    known = set(SMOKE + TERMINAL + STRESS + EXTERNAL + WINDOWS
+                + ['acp-gateway', 'linux-network', 'forwiroh-remote'])
     found = {p.name.removesuffix('-smoke.py') for p in (ROOT / 'test').glob('*-smoke.py')}
     if found != known:
         parser.error(f'Update suite ownership: unlisted={found-known}, missing={known-found}')
