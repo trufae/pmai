@@ -200,7 +200,7 @@ os.execv(tool, [tool, *sys.argv[1:]])
 ''')
             tool.chmod(0o755)
 
-        def release(tag, valid_checksum=True, payload_version=None, startup_status=0):
+        def release(tag, valid_checksum=True, payload_version=None, startup_status=0, with_mlx=True):
             folder = releases / tag
             folder.mkdir()
             payload = ('#!/bin/sh\nif [ "$1" = --help ]; then exit ' + str(startup_status)
@@ -212,7 +212,7 @@ os.execv(tool, [tool, *sys.argv[1:]])
                 archive = folder / f'pmai-{platform}-{arch}.zip'
                 with zipfile.ZipFile(archive, 'w', compression=zipfile.ZIP_DEFLATED) as bundle:
                     bundle.writestr('pmai', payload)
-                    if platform == 'macos':
+                    if platform == 'macos' and with_mlx:
                         bundle.writestr('mlx.metallib', 'fixture shaders')
                     if platform == 'android':
                         bundle.writestr('libc++_shared.so', 'fixture runtime')
@@ -243,6 +243,8 @@ os.execv(tool, [tool, *sys.argv[1:]])
             env = {**environment, 'PMAI_INSTALL_DIR': str(installed)}
             assert 'installed ' in run(installer, env)
             assert subprocess.check_output([target, '--version'], text=True).strip() == '99.0.0'
+            if sys.platform == 'darwin':
+                assert (installed / 'mlx.metallib').read_text() == 'fixture shaders'
             original = target.read_bytes()
             assert run(installer, env) == 'pmai: 99.0.0 is up to date (No updates available)\n'
             assert not server.requests, server.requests
@@ -253,10 +255,19 @@ os.execv(tool, [tool, *sys.argv[1:]])
             assert not server.requests, server.requests
             pinned = root / 'pinned'
             env.update(PMAI_VERSION='v99.0.0', PMAI_INSTALL_DIR=str(pinned),
-                       PMAI_RELEASE_BASE=environment['SMOKE_RELEASES'] + '/v99.0.0',
+                       PMAI_RELEASE_BASE=(releases / 'v99.0.0').as_uri(),
                        SMOKE_LATEST_FAIL='1')
             assert 'installed ' in run(installer, env)
             assert (pinned / 'pmai').is_file()
+            if sys.platform == 'darwin':
+                release('v99.0.5', with_mlx=False)
+                portable = root / 'portable'
+                assert 'installed ' in run(installer, {
+                    **env, 'PMAI_VERSION': 'v99.0.5', 'PMAI_INSTALL_DIR': str(portable),
+                    'PMAI_RELEASE_BASE': (releases / 'v99.0.5').as_uri(),
+                })
+                assert (portable / 'pmai').is_file()
+                assert not (portable / 'mlx.metallib').exists()
             print('PASS fresh install, matching versions, PATH install and pinned release')
 
             shutil.copy2(binary, target)

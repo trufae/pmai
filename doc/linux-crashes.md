@@ -62,7 +62,7 @@ Run the release HTTP regressions (local mock server; no model credentials):
 ```sh
 python3 test/linux-network-smoke.py "$(swift build --package-path MaiCore -c release --show-bin-path)/pmai"
 # Fully static musl binary, SSE4.2 CPU model without AVX:
-python3 test/linux-network-smoke.py qemu-x86_64 -cpu Nehalem ./pmai
+python3 test/linux-network-smoke.py --isa-only qemu-x86_64 -cpu Nehalem ./pmai
 ```
 
 CI checks success, HTTP 401, disconnects, malformed responses, invalid token
@@ -71,9 +71,9 @@ Tool calls cover text, XML, JSON and native protocols, including real shell
 subprocesses, delayed pipe EOF after shell exit, and context-message lookup.
 Malformed and non-object native arguments are rejected; quoted boolean flags
 are normalized without discarding invalid values or unknown fields.
-The musl release also runs these paths under QEMU, exercising the linked Swift runtime and networking
-libraries. This is an ISA compatibility check, not a complete emulation or
-hardware certification of the N4120.
+CI runs the full matrix directly and repeats the successful HTTP and native tool
+cases under QEMU to exercise the linked runtime, networking and subprocess
+paths on a CPU without AVX. Release CI runs the full matrix under QEMU.
 
 For a remaining crash, retain the exact binary, Swift crash output and core
 dump. With an unstripped build, inspect `bt` and `x/i $pc` in gdb. `ud2`

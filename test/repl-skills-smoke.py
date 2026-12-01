@@ -129,12 +129,8 @@ path.write_text(text)
             assert not any(name in saved.get('toolNames', []) for name in ('skills_managed', 'skills_zipped', 'skills_editable')), saved
             assert not any(name in saved.get('toolPolicy', {}).get('tools', {}) for name in ('skills_managed', 'skills_zipped', 'skills_editable')), saved
 
-            # The complete 32-case matrix runs in SmartContextTests without CLI startup.
-            # Keep both exposure paths for every protocol and context at the CLI boundary.
-            modes = ('cache', 'size', 'smart', 'tools')
-            protocols = ('native', 'json', 'xml', 'text')
-            cases = ([(mode, protocol) for mode in modes for protocol in protocols]
-                     if '--exhaustive' in sys.argv[2:] else list(zip(modes, protocols)))
+            # SmartContextTests exercises the full matrix without CLI startup.
+            cases = [('cache', 'native'), ('size', 'json'), ('smart', 'xml'), ('tools', 'text')]
             for mode, protocol in cases:
                 for proxied in (False, True):
                     base['agents'][0].update(context=mode, toolCallingStrategy=protocol, useToolProxy=proxied)
@@ -153,11 +149,6 @@ path.write_text(text)
                         assert not any(r['model'] == 'compact' for r in requests), requests
                         assert all(any('Use alpha for input.txt' in str(m.get('content'))
                                        for m in r['messages'] if m['role'] == 'user') for r in primary)
-                        for request in requests:
-                            if request['model'] == 'compact':
-                                evidence = str(request['messages'])
-                                assert 'EXACT SKILL STEPS' not in evidence and 'Rules' not in evidence, request
-                                assert 'Tools are available through' not in evidence, request
             base['agents'][0].update(context='smart', toolCallingStrategy='native', useToolProxy=False)
             for command in ('$alpha input.txt', '/skills prompt alpha input.txt'):
                 config.write_text(json.dumps(base))

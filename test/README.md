@@ -42,15 +42,17 @@ The queue PTY smoke owns input, cancellation and approval shutdown in classic
 mode. It synchronizes on chat requests and queue decisions, without model
 catalog assumptions. Catalog loading and cancellation belong to the models
 and startup suites; pure queue ordering is covered by `AgentInboxTests`.
-The platform profile checks portable behavior. CI runs suspend/resume and model
-PTY checks once on Linux x64 instead of repeating them on every native and musl
-build. The 80-agent terminal stress test is opt-in via the CI workflow's
+The platform profile checks portable behavior. CI runs it and the shared CLI
+and PTY checks on the shipped Linux musl x64 binary. Linux musl arm64 checks
+startup, HTTP fetch and updating. macOS keeps its own updater and HTTP checks,
+and native Linux x64 still checks the glibc source build and networking.
+The 80-agent terminal stress test is opt-in via the CI workflow's
 `terminal-stress` input, or `python3 test/run-tests.py stress`. It is excluded
 from the `terminal` and `full` profiles.
 The tool-context smoke uses piped input and checks provider requests and saved
 history; `ToolResultContextTests` owns exact live context-size checks.
 
-The remaining two smoke scripts require external fixtures:
+Two smoke scripts require separately built fixtures:
 `python3 test/run-tests.py external --tailcat /path/to/tailcat --ghostty /path/to/ghostty-web`.
 Buffer scrolling has an opt-in, offline PTY benchmark:
 `python3 test/bench/terminal-scroll.py MaiCore/.build/debug/pmai --lines 200 --events 100`.
@@ -243,8 +245,11 @@ Native provider checks cover URL-free setup, defaults, persistence, renaming,
 and isolation from remote URL/key settings, without downloading model data:
 
     python3 test/repl-local-providers-smoke.py MaiCore/.build/debug/pmai
-    python3 test/installer-smoke.py
     swift test --package-path MaiCore --filter LocalProviderTests
+
+The installer and updater share one release fixture in
+`python3 test/update-smoke.py MaiCore/.build/debug/pmai`. On macOS it checks
+installation both with and without the MLX resource.
 
 The shared Swift tests also check tool-result preservation, model/hardware
 validation, and serialization of failing MLX loads. The iOS Apple conversation
@@ -280,12 +285,10 @@ of the model's summarization quality:
 
 The skill smoke checks eight representative protocol/context/proxy combinations.
 The runtime suite owns all 32 combinations of native, JSON, XML, and text calls,
-tool-proxy settings, and `cache`, `size`, `smart`, and `tools` modes. Add
-`--exhaustive` to the skill smoke to repeat that matrix through the CLI. It checks exact
-instructions in separate system sections and exact task arguments after later tool calls, `$NAME`,
+tool-proxy settings, and `cache`, `size`, `smart`, and `tools` modes. The CLI smoke
+checks exact instructions and task arguments after later tool calls, `$NAME`,
 `/skills prompt`, and disabling a single skill while keeping the others enabled.
-It also checks that smart-summary requests exclude static instructions, tool
-protocols, and skill bodies. Swift tests additionally cover tool proxies, long
+Swift tests additionally cover tool proxies, long
 skills, duplicate loads, preserved catalog schemas, automatic/manual compaction
 and context edits with mixed tool exchanges, legacy system-role summaries,
 failed loads, and invocation disabled by an edited file.
@@ -653,5 +656,5 @@ handoffs, evidence requirements, queued steering and turn limits.
 
 `python3 test/forwiroh-remote-smoke.py /path/to/pmai` checks device and ACP
 approval, service restrictions, remote chat, reconnect, and device revocation
-using the prebuilt Forwiroh SDK. It needs network access for device discovery
-and relay connections, but no model API. It is included in the smoke/full profiles.
+using the prebuilt Forwiroh SDK. Run it directly when network access for real
+device discovery and relay connections is available.

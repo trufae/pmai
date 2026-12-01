@@ -9,7 +9,7 @@ import sys
 import time
 
 ROOT = Path(__file__).resolve().parent.parent
-SMOKE = '''box cli-xdc installer openai-http project-approval project-debug projects-repl provider-routing remote-repl repl-defaults
+SMOKE = '''box cli-xdc openai-http project-approval project-debug projects-repl provider-routing remote-repl repl-defaults
 repl-cd repl-chat repl-del repl-export repl-fork repl-goal repl-history repl-indexes repl-local-providers repl-outcome repl-progress repl-redact repl-resume repl-resume-routing
 repl-resume-state repl-reset repl-skills repl-small-context repl-smart-context repl-tool-context repl-tool-policy run-shell task-agents
 update vim web-fetch provider-http'''.split()
@@ -78,9 +78,7 @@ def main():
                   full=SMOKE + TERMINAL + ['linux-network', 'acp-gateway'])
 
     def run(name):
-        command = [sys.executable, str(ROOT / 'test' / (name + '-smoke.py'))]
-        if name != 'installer':
-            command.append(str(binary))
+        command = [sys.executable, str(ROOT / 'test' / (name + '-smoke.py')), str(binary)]
         if name in EXTERNAL:
             command.append(str((args.tailcat if name == 'tailcat' else args.ghostty).resolve()))
         started = time.monotonic()
