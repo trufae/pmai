@@ -1435,6 +1435,19 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     acceptInput(styled: "^C")
   }
 
+  func dismissSelection() {
+    lock.withLock {
+      guard active, ui.mode == .buffer else { return }
+      refreshSize()
+      // The terminal owns Shift+mouse selection. Erase and repaint the
+      // visible cells while keeping the transcript and view scroll anchors.
+      writeFrame {
+        write("\u{1B}[2J")
+        redrawBuffer()
+      }
+    }
+  }
+
   func clearScreen() {
     clearScreen(clearOutput: false)
   }
@@ -2253,12 +2266,18 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
   private func drawScrollFrame() {
     // One write carries the viewport, footer and caret together, reducing
     // syscalls and preventing intermediate frames from reaching the terminal.
-    outputBatch = ""
-    TerminalConversationScope.$id.withValue(nil) {
-      drawOutputRows()
-      drawStatusRow()
-      placeCaret()
+    writeFrame {
+      TerminalConversationScope.$id.withValue(nil) {
+        drawOutputRows()
+        drawStatusRow()
+        placeCaret()
+      }
     }
+  }
+
+  private func writeFrame(_ draw: () -> Void) {
+    outputBatch = ""
+    draw()
     let frame = outputBatch!
     outputBatch = nil
     write(frame)

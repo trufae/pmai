@@ -35,6 +35,7 @@ protocol LineEditorSurface: AnyObject {
   func cancelInput()
   /// Clears the display while keeping the input and terminal layout.
   func clearScreen()
+  func dismissSelection()
   /// Scrolls by wheel events or pages; plain terminal surfaces ignore it.
   func scrollOutput(wheel: Int, pages: Int)
   /// Jumps to the beginning or end of the focused output frame.
@@ -65,6 +66,8 @@ protocol LineEditorSurface: AnyObject {
 }
 
 extension LineEditorSurface {
+  func dismissSelection() {}
+
   func acceptUserInput(text: String, styled: String) {
     acceptInput(styled: styled)
   }
@@ -247,7 +250,8 @@ final class TerminalLineEditor {
     case newline
     /// A bracketed paste, as sent.
     case paste([UInt8])
-    /// A lone Escape, or a sequence the editor has no use for.
+    case escape
+    /// A sequence the editor has no use for.
     case ignored
   }
 
@@ -569,6 +573,7 @@ final class TerminalLineEditor {
         surface?.scrollOutput(toEnd: toEnd)
         continue
       }
+      if case .escape = key { surface?.dismissSelection() }
       if var query = viewSearch {
         switch key {
         case .byte(13):
@@ -576,7 +581,7 @@ final class TerminalLineEditor {
           redraw(prompt: prompt, bytes: bytes, cursor: cursor)
           submittedPromptID = activePrompt.id
           return "/highlight " + String(decoding: query, as: UTF8.self)
-        case .byte(3), .byte(7), .ignored:
+        case .byte(3), .byte(7), .escape, .ignored:
           viewSearch = nil
           surface?.setViewSearching(false)
           redraw(prompt: prompt, bytes: bytes, cursor: cursor)
@@ -844,7 +849,7 @@ final class TerminalLineEditor {
         let end = nextCharacterEnd(in: bytes, after: cursor)
         remove(cursor..<end)
         redraw(prompt: prompt, bytes: bytes, cursor: cursor)
-      case .mouse, .ignored, .outputBoundary, .resize:
+      case .mouse, .escape, .ignored, .outputBoundary, .resize:
         continue
       }
     }
@@ -877,7 +882,7 @@ final class TerminalLineEditor {
   /// What follows an Escape byte: a CSI or SS3 sequence, Alt+Enter, or
   /// nothing within a moment, which is the Escape key on its own.
   private func readEscapeSequence() -> Key {
-    guard let next = readByte(timeoutMilliseconds: 50) else { return .ignored }
+    guard let next = readByte(timeoutMilliseconds: 50) else { return .escape }
     switch next {
     case 10, 13:
       return .newline
@@ -1019,7 +1024,7 @@ final class TerminalLineEditor {
     switch code {
     case 13, 57414:  // Enter, keypad Enter
       return held == 0 ? .byte(13) : .newline
-    case 27: return .ignored
+    case 27: return held == 0 ? .escape : .ignored
     case 9:
       if held == 1 { return .backTab }
       return held == 0 ? .byte(9) : .ignored
@@ -1146,6 +1151,7 @@ final class TerminalLineEditor {
     }
 
     while let key = readKey() {
+      if case .escape = key { surface?.dismissSelection() }
       let selection = reverseSearchSelection(state, original: original)
       switch key {
       case .refreshPrompt:
@@ -1220,7 +1226,7 @@ final class TerminalLineEditor {
           line: selection,
           historyIndex: state.matchIndex,
           cursor: previousCharacterStart(in: selection, before: selection.count))
-      case .right, .up, .down, .home, .end, .delete, .newline, .paste, .backTab, .switchAgent, .ignored:
+      case .right, .up, .down, .home, .end, .delete, .newline, .paste, .backTab, .switchAgent, .escape, .ignored:
         return .accepted(
           line: selection,
           historyIndex: state.matchIndex,

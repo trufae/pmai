@@ -470,6 +470,14 @@ def main(binary):
                 assert re.search(r'↑ \d+%', screen[rows - 2]), screen
                 assert 'draft last' in screen[rows], screen
 
+                # Escape repaints the selected cells without jumping to the
+                # bottom of the transcript or losing the multiline draft.
+                for escape in ('\x1b', '\x1b[27u'):
+                    send(escape)
+                    wait_for('draft last')
+                    assert output() == previous, screen
+                    assert 'draft first' in screen[rows - 1] and 'draft last' in screen[rows], screen
+
                 # The reserved last column is a two-color, proportional scrollbar.
                 track = range(2, rows - 2)
                 handles = [row for row in track if scrollbar.get(row) == '44']
