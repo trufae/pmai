@@ -419,11 +419,8 @@ def main(binary):
                         read_for(.05)
                 assert 'FOLLOWED_THOUGHT' in bottom(), screen
                 send('\x1b[62;6u')
-                deadline = time.monotonic() + 15
-                while 'PgDn to latest' in screen.get(rows - 1, '') or '/view tools' not in bottom():
-                    assert process.poll() is None, captured.decode(errors='replace')
-                    assert time.monotonic() < deadline, screen
-                    read_for(.05)
+                wait_until(lambda: not re.search(r'↑ \d+%', screen.get(rows - 1, ''))
+                           and '/view tools' in bottom())
                 send('/view thinking\r')
                 wait_for('── view: thinking')
                 assert 'FOLLOWED_THOUGHT' not in bottom(), screen

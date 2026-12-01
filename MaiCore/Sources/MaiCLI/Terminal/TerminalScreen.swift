@@ -2022,7 +2022,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       guard ui.mode == .buffer, !transcript.isFollowing else { return "" }
       let percent = transcript.scrollPercentage(
         width: paneContentWidth(inView: false), height: outputHeight)
-      return " ↑ \(percent)% · PgDn to latest · "
+      return " ↑ \(percent)% · "
     }
     let right = Self.truncated(timer, width: width)
     // Keep the activity indicator in the same cell when the scroll hint appears.

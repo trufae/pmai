@@ -422,7 +422,7 @@ def main(binary):
                 chunks.put(''.join(f'ROW{i:02d} content for scrolling\n' for i in range(70)))
                 wait_for('ROW69')
                 # Default scrolling uses the full width and reports position
-                # without a scrollbar. Returning to latest removes the hint.
+                # without a scrollbar. Returning to latest clears the percentage.
                 assert not scrollbar_spans, scrollbar_spans
                 send('\x1b[60;5u')
                 wait_for('↑ 0%')
@@ -430,7 +430,7 @@ def main(binary):
                 assert not scrollbar_spans, scrollbar_spans
                 send('\x1b[62;6u')
                 wait_for('ROW69')
-                assert 'PgDn to latest' not in screen[rows - 1], screen
+                assert not re.search(r'↑ \d+%', screen[rows - 1]), screen
                 # Keep coverage for users who explicitly enable the scrollbar.
                 send('/set ui.scrollbar 1\r')
                 wait_for('Set ui.scrollbar = 1.')
@@ -469,7 +469,7 @@ def main(binary):
                     send(end)
                     read_for()
                     assert 'ROW69' in '\n'.join(output()), screen
-                    assert 'PgDn to latest' not in screen[rows - 2], screen
+                    assert not re.search(r'↑ \d+%', screen[rows - 2]), screen
                     assert 'draft first' in screen[rows - 1] and 'draft last' in screen[rows], screen
                 # Releases and unrelated modifiers must not trigger a jump.
                 previous = output()
@@ -565,7 +565,7 @@ def main(binary):
                 # Kitty Page Down follows the same navigation path as CSI 6~.
                 send('\x1b[57355u' * 10)
                 wait_for('NEW OUTPUT WHILE SCROLLED')
-                assert 'PgDn to latest' not in screen[rows - 2], screen
+                assert not re.search(r'↑ \d+%', screen[rows - 2]), screen
                 send('\x1b[57354u')
                 read_for()
                 assert re.search(r'↑ \d+%', screen[rows - 2]), screen
