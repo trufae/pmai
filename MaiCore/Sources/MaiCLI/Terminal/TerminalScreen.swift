@@ -1780,7 +1780,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       transcript.configureExcluding(selection == .all ? nil : selection)
       transcript.configureHighlight(ui.highlight)
       width = paneContentWidth(inView: false)
-      return transcript.visibleRows(width: width, height: outputHeight)
+      return transcript.visibleRows(width: width, height: outputHeight).map(Self.eraseTrailingSpaces)
     }
     visible += Array(repeating: "", count: max(0, outputHeight - visible.count))
     if width < outputColumns {
@@ -1867,7 +1867,8 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     let headerRows = voiceHeader == nil ? 0 : 1
     let contentHeight = max(1, height - headerRows)
     var visible = height > headerRows
-      ? view?.buffer.visibleRows(width: width, height: contentHeight) ?? [] : []
+      ? view?.buffer.visibleRows(width: width, height: contentHeight).map(Self.eraseTrailingSpaces) ?? []
+      : []
     if let voiceHeader { visible.insert(voiceHeader, at: 0) }
     if visible.isEmpty { visible = [Self.truncated("No matching output yet.", width: width)] }
     visible += Array(repeating: "", count: max(0, height - visible.count))
@@ -1923,10 +1924,30 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
   }
 
   private func clearPaneRow(row: Int, column: Int, width: Int) -> String {
-    let origin = move(row: row, column: column)
     // Erase blank cells with the theme background too, including empty rows.
-    return origin + Self.reset + backgroundStyle + (isVerticalView && width < columns
-      ? String(repeating: " ", count: width) + origin : Self.clearLine)
+    let erase = isVerticalView && width < columns ? "\u{1B}[\(width)X" : Self.clearLine
+    return move(row: row, column: column) + Self.reset + backgroundStyle + erase
+  }
+
+  // Match space runs at the end of a row, ignoring its SGR styling.
+  private static let trailingSpaceRuns = try! NSRegularExpression(
+    pattern: #" ++(?=(?:\x1B\[[0-?]*[ -/]*m| )*\z)"#)
+
+  private static func eraseTrailingSpaces(_ text: String) -> String {
+    guard text.utf8.last == 32 || text.utf8.last == 109 else { return text }
+    let matches = trailingSpaceRuns.matches(in: text, range: NSRange(text.startIndex..., in: text))
+    guard !matches.isEmpty else { return text }
+    var result = ""
+    var start = text.startIndex
+    for (index, match) in matches.enumerated() {
+      guard let range = Range(match.range, in: text) else { continue }
+      let count = match.range.length
+      result += text[start..<range.lowerBound] + "\u{1B}[\(count)X"
+      // Move only when there is another differently styled run to erase.
+      if index + 1 < matches.count { result += "\u{1B}[\(count)C" }
+      start = range.upperBound
+    }
+    return result + text[start...]
   }
 
   private func drawPanelRows() {

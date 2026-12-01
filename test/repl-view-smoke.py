@@ -106,13 +106,14 @@ def main(binary):
                     if column == 1 and '\x1b[2K' in content:
                         scrollbar.pop(row, None)
                         scrollbar_spans.pop(row, None)
-                    match = re.search(r'\x1b\[([0-9;]+)m( +)\x1b\[0m', content)
+                    match = re.search(r'\x1b\[([0-9;]+)m(?:( +)|\x1b\[(\d+)X)\x1b\[0m', content)
+                    gutter = int(match[3] or len(match[2])) if match else 0
                     # A left gutter moves straight to its adjacent content.
                     if match and ((column > 1 and not CSI.sub('', content).strip()
                             and scrollbar_spans.get(row, (0, 0))[0] != 1) or (index + 1 < len(moves) and
-                            tuple(map(int, moves[index + 1].groups())) == (row, len(match[2]) + 1))):
+                            tuple(map(int, moves[index + 1].groups())) == (row, gutter + 1))):
                         scrollbar[row] = match[1]
-                        scrollbar_spans[row] = (column, len(match[2]))
+                        scrollbar_spans[row] = (column, gutter)
                     if column == 1 and '\x1b[2K' in content:
                         styled_screen[row] = content
                         screen[row] = CSI.sub('', content).replace('\x1b7', '').replace('\x1b8', '')
@@ -827,8 +828,8 @@ def main(binary):
                 # Left scrollbars stay within the right-hand view and keep a one-column gutter.
                 send('\t/set ui.scrollbar -1\r')
                 wait_for('Set ui.scrollbar = -1.')
-                painted = captured.decode(errors='replace')
-                assert re.search(r'\x1b\[2;36H\x1b\[[0-9;]+m \x1b\[0m\x1b\[2;37H', painted), painted
+                positions = [move.groups() for move in MOVE.finditer(captured.decode(errors='replace'))]
+                assert (('2', '36'), ('2', '37')) in zip(positions, positions[1:]), positions
                 send('\t')
                 read_for()
                 send(f'\x1b[<0;36;{rows-3}M\x1b[<0;36;{rows-3}m')

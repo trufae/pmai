@@ -31,11 +31,14 @@ struct TerminalScrollbar: Equatable {
 
   func cell(at row: Int, width: Int = 1, ui: ConfiguredTerminalUI? = nil) -> String {
     guard maximum > 0, width > 0 else { return "" }
-    // Background-colored spaces form solid blocks, including in the last column.
     let handle = thumb.contains(row)
-    let color = ui.flatMap {
+    if let color = ui.flatMap({
       TerminalLineEditor.backgroundColorCode(handle ? $0.selectionBackground : $0.backgroundLine)
-    } ?? (handle ? "7" : "2;7")
+    }) {
+      // A colored gutter can be painted without adding spaces to selections.
+      return "\u{1B}[\(color)m\u{1B}[\(width)X\u{1B}[0m"
+    }
+    let color = handle ? "7" : "2;7"
     return "\u{1B}[\(color)m"
       + String(repeating: " ", count: width) + "\u{1B}[0m"
   }

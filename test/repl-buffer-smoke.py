@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise transcript navigation, live output, reflow, and terminal cleanup in a PTY."""
+import codecs
 import fcntl
 import json
 import os
@@ -137,30 +138,41 @@ def main(binary):
             scrollbar_spans = {}
             captured = bytearray()
             keyboard = KittyKeyboard()
+            decoder = codecs.getincrementaldecoder('utf-8')()
+            pending_row = ''
 
             def read_for(seconds=.25):
+                nonlocal pending_row
                 data = bytearray()
                 read_pty(master, data, seconds)
                 captured.extend(data)
-                text = data.decode()
-                keyboard.feed(text)
+                chunk = decoder.decode(data)
+                keyboard.feed(chunk)
+                previous_length = len(pending_row)
+                text = pending_row + chunk
                 moves = list(MOVE.finditer(text))
+                # The next cursor movement ends this row segment. It may
+                # arrive in a different PTY read from the row's text.
+                pending_row = text[moves[-1].start():] if moves else text
                 for index, move in enumerate(moves):
                     row, column = map(int, move.groups())
-                    assert 1 <= row <= rows and 1 <= column <= columns, (row, column, rows, columns)
-                    end = moves[index + 1].start() if index + 1 < len(moves) else len(text)
-                    content = text[move.end():end]
+                    if move.end() > previous_length:
+                        assert 1 <= row <= rows and 1 <= column <= columns, (row, column, rows, columns)
+                    if index + 1 == len(moves):
+                        break
+                    content = text[move.end():moves[index + 1].start()]
                     if column == 1 and '\x1b[2K' in content:
                         scrollbar.pop(row, None)
                         scrollbar_spans.pop(row, None)
-                    match = re.search(r'\x1b\[([0-9;]+)m( +)\x1b\[0m', content)
+                    match = re.search(r'\x1b\[([0-9;]+)m(?:( +)|\x1b\[(\d+)X)\x1b\[0m', content)
+                    gutter = int(match[3] or len(match[2])) if match else 0
                     # A left gutter is followed by the content cursor on the
                     # same row; colored spaces inside a bubble are not gutters.
                     if match and ((column > 1 and not CSI.sub('', content).strip()
-                            and scrollbar_spans.get(row, (0, 0))[0] != 1) or (index + 1 < len(moves) and
-                            tuple(map(int, moves[index + 1].groups())) == (row, len(match[2]) + 1))):
+                            and scrollbar_spans.get(row, (0, 0))[0] != 1) or
+                            tuple(map(int, moves[index + 1].groups())) == (row, gutter + 1)):
                         scrollbar[row] = match[1]
-                        scrollbar_spans[row] = (column, len(match[2]))
+                        scrollbar_spans[row] = (column, gutter)
                     # The renderer clears and replaces each changed row in full.
                     if column == 1 and '\x1b[2K' in content:
                         styled_screen[row] = content
@@ -297,10 +309,11 @@ def main(binary):
                 chunks.put({'tool_calls': [{'index': 0, 'id': 'read-output', 'type': 'function',
                     'function': {'name': 'files_read', 'arguments': json.dumps({'path': tool_path})}}]})
                 chunks.put(None)
-                chunks.put('TOOL_ANSWER\n')
+                chunks.put('  TOOL_ANSWER  text  \x1b[34m   \x1b[0m\n')
                 chunks.put(None)
                 wait_for('✓ took')
                 assert 'TOOL_ROW' not in '\n'.join(output()), screen
+                assert '  TOOL_ANSWER  text' in output(), screen
                 for columns in (18, 80, 240, 40, 240, 80):
                     screen.clear()
                     fcntl.ioctl(master, termios.TIOCSWINSZ,
