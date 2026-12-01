@@ -8,7 +8,7 @@ let package = Package(
   dependencies: [
     .package(path: "../MaiCore"),
     .package(url: "https://github.com/swiftlang/swift-java.git",
-      revision: "8a86a20f9fead2663e704f28daa34373fe4d3907"),
+      revision: "704c19f53148da8824165b364fd66ca78771d435"),
     .package(url: "https://github.com/MillerTechnologyPeru/swift-android-native.git",
       revision: "ebf3feff1b2b9d57a7996e0fb1da1b4d6bb8c36d"),
   ],

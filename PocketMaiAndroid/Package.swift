@@ -44,6 +44,9 @@ let package = Package(
         ),
       ],
       linkerSettings: [
+        // SwiftPM also links build tools for the host, whose linker may lack -z.
+        .unsafeFlags(["-Xlinker", "-z", "-Xlinker", "max-page-size=16384"],
+          .when(platforms: [.android])),
         .linkedLibrary("ssl", .when(platforms: [.android])),
         .linkedLibrary("crypto", .when(platforms: [.android])),
         .linkedLibrary("z", .when(platforms: [.android])),

@@ -13,6 +13,7 @@ trap 'rmdir "$lock"' EXIT
 trap 'exit 130' INT TERM
 : "${ANDROID_NDK_HOME:?Install NDK 30 or set ANDROID_NDK_HOME}"
 : "${SWIFT_ANDROID_SDK_ROOT:?Install the Swift 6.4 Android SDK}"
+sh "$app_dir/../sys/prepare-android-swift-java.sh" "$SWIFT" "$app_dir"
 sdk_options=()
 if [ -n "${SWIFT_SDKS_PATH:-}" ]; then sdk_options=(--swift-sdks-path "$SWIFT_SDKS_PATH"); fi
 for abi in $abis; do

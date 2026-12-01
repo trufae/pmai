@@ -991,7 +991,7 @@
 			repositoryURL = "https://github.com/ml-explore/mlx-swift";
 			requirement = {
 				kind = upToNextMinorVersion;
-				minimumVersion = 0.31.6;
+				minimumVersion = 0.33.0;
 			};
 		};
 		A10000000000000000000022 /* XCRemoteSwiftPackageReference "mlx-swift-lm" */ = {
@@ -999,7 +999,7 @@
 			repositoryURL = "https://github.com/ml-explore/mlx-swift-lm";
 			requirement = {
 				kind = upToNextMajorVersion;
-				minimumVersion = 3.31.4;
+				minimumVersion = 3.33.0;
 			};
 		};
 		A10000000000000000000023 /* XCRemoteSwiftPackageReference "swift-hf-api-mlx" */ = {
@@ -1015,7 +1015,7 @@
 			repositoryURL = "https://github.com/DePasqualeOrg/swift-tokenizers-mlx";
 			requirement = {
 				kind = upToNextMajorVersion;
-				minimumVersion = 0.2.0;
+				minimumVersion = 0.3.0;
 			};
 		};
 		A10000000000000000000025 /* XCRemoteSwiftPackageReference "beautiful-mermaid-swift" */ = {
@@ -1031,7 +1031,7 @@
 			repositoryURL = "https://github.com/migueldeicaza/SwiftTerm";
 			requirement = {
 				kind = exactVersion;
-				version = 1.99.2;
+				version = 1.99.4;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */

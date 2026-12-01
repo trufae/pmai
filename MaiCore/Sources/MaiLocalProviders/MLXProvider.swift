@@ -79,7 +79,7 @@ public actor MLXProvider: ChatProvider {
         } else { effectiveDownloader = HubClient.default }
         loaded = try await LLMModelFactory.shared.loadContainer(
           from: effectiveDownloader, using: TokenizersLoader(), configuration: .init(id: modelID),
-          progressHandler: progressHandler)
+          progress: .download(progressHandler))
       }
       try Task.checkCancellation()
       loadedContextWindow = await loaded.perform { context in
@@ -243,6 +243,7 @@ public actor MLXProvider: ChatProvider {
             try Task.checkCancellation()
             switch event {
             case .chunk(let text): await emitParts(reasoning.append(text))
+            case .reasoning(let text): await emitParts(reasoning.appendReasoning(text))
             case .info(let info):
               usage = .init(inputTokens: info.promptTokenCount, outputTokens: info.generationTokenCount)
               await onGenerationInfo(info)
@@ -252,6 +253,8 @@ public actor MLXProvider: ChatProvider {
               let toolCall = MaiCore.ToolCall(
                 id: UUID().uuidString, name: call.function.name, arguments: arguments)
               toolCalls.append(.toolCall(toolCall))
+            case .rejectedToolCall(let rejection): throw RejectedToolCallError(rejection)
+            case .steering: break
             }
           }
           await emitParts(reasoning.flush())

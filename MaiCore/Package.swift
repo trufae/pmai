@@ -6,6 +6,11 @@ import Foundation
 // --filter only selects tests after SwiftPM has built every test target.
 let testProfile = Context.environment["PMAI_TEST_PROFILE"]
 let focusedTests = ["core", "chat", "documents", "voice", "mobile", "acp", "http"].contains(testProfile ?? "")
+#if os(macOS)
+  let includeMLX = !focusedTests && Context.environment["PMAI_NO_MLX"] == nil
+#else
+  let includeMLX = false
+#endif
 let xmlPackage = Package.Dependency.package(
   url: "https://github.com/compnerd/xylem", revision: "9881c95ce3a139f4ccfa584676201516c2a5751d")
 let cliDependencies: [Target.Dependency] = [
@@ -23,8 +28,10 @@ if Context.environment["PMAI_NO_MLX"] != nil || focusedTests {
   localProviderSwiftSettings.append(.define("PMAI_NO_MLX"))
 }
 var localProviderLinkerSettings: [LinkerSetting] = []
+// The MLX Hub client still requires Crypto 4.x.
+let cryptoMinimumVersion: Version = includeMLX ? "4.5.2" : "5.2.0"
 var packageDependencies: [Package.Dependency] = [
-  .package(url: "https://github.com/apple/swift-crypto", from: "4.5.2"),
+  .package(url: "https://github.com/apple/swift-crypto", cryptoMinimumVersion ..< "6.0.0"),
   .package(url: "https://github.com/apple/swift-nio", from: "2.81.0"),
   xmlPackage,
   .package(url: "https://github.com/fwcd/swift-qrcode-generator", from: "2.0.2"),
@@ -50,14 +57,14 @@ var packageDependencies: [Package.Dependency] = [
       if major >= 27 { localProviderSwiftSettings.append(.define("PMAI_FOUNDATION_MODELS_27")) }
     }
   }
-  if !focusedTests && Context.environment["PMAI_NO_MLX"] == nil {
+  if includeMLX {
     var mlxPlatforms: [Platform] = [.iOS]
     #if arch(arm64)
       mlxPlatforms.append(.macOS)
     #endif
     packageDependencies += [
-      .package(url: "https://github.com/ml-explore/mlx-swift", exact: "0.31.6"),
-      .package(url: "https://github.com/ml-explore/mlx-swift-lm", exact: "3.31.4"),
+      .package(url: "https://github.com/ml-explore/mlx-swift", exact: "0.33.0"),
+      .package(url: "https://github.com/ml-explore/mlx-swift-lm", exact: "3.33.0"),
       .package(url: "https://github.com/DePasqualeOrg/swift-hf-api-mlx", exact: "0.2.0"),
       .package(url: "https://github.com/DePasqualeOrg/swift-tokenizers-mlx", exact: "0.3.0"),
       // These adapters use the Swift APIs shipped by PocketMai, before the Rust API migration.

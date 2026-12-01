@@ -38,6 +38,8 @@ fi
 
 source "$app_dir/scripts/environment.sh"
 swift_command=$SWIFT
+# The Swift Java Gradle plugin also invokes swift by name.
+export PATH="$(dirname -- "$(command -v "$swift_command")"):$PATH"
 : "${ANDROID_HOME:?Android SDK not found; install it with Android Studio or set ANDROID_HOME}"
 : "${ANDROID_NDK_HOME:?Android NDK 30 not found; install it with Android Studio or set ANDROID_NDK_HOME}"
 
@@ -52,6 +54,7 @@ if ! mkdir "$lock_dir" 2>/dev/null; then
 fi
 trap 'rmdir "$lock_dir"' EXIT
 trap 'exit 130' INT TERM
+sh "$app_dir/../sys/prepare-android-swift-java.sh" "$swift_command" "$app_dir"
 # Locate the SDK's runtime libraries; builds may use a custom SDK directory.
 sdk_search=${SWIFT_SDKS_PATH:-}
 sdk_options=()
@@ -88,8 +91,7 @@ for abi in $abis; do
   triple="$architecture-unknown-linux-android28"
   args=(--package-path "$app_dir" --build-system native --disable-sandbox --disable-index-store --disable-prefetching
     --swift-sdk "$swift_sdk" --triple "$triple" -c "$configuration" "${sdk_options[@]}"
-    -Xlinker "-L$sdk_root/swift-resources/usr/lib/swift_static-$architecture/android"
-    -Xlinker -z -Xlinker max-page-size=16384)
+    -Xlinker "-L$sdk_root/swift-resources/usr/lib/swift_static-$architecture/android")
   "$swift_command" build "${args[@]}" --product SwiftAndroidApp
   bin_dir=$("$swift_command" build "${args[@]}" --show-bin-path)
   destination="$app_dir/app/src/main/jniLibs/$abi"
