@@ -61,7 +61,8 @@ def run():
             client.wait("Connected to workstation.")
             client.send("hello over forwiroh")
             client.wait("took ")
-            remote.wait_for(lambda: any("hello over forwiroh" in json.dumps(c) for c in remote.chats(project).values()), "remote prompt delivered")
+            remote.wait_for(lambda: any("hello over forwiroh" in json.dumps(c)
+                                       for c in remote.chats(project, home).values()), "remote prompt delivered")
             client.close()
             host = json.loads((client_home / "remotes/hosts.json").read_text())[0]
             agent_id = "remote." + host["id"].lower()
@@ -69,7 +70,8 @@ def run():
                 "--agent", agent_id, "--no-markdown", "one shot over forwiroh"], cwd=local,
                 env=remote.clean_environment(), capture_output=True, text=True, timeout=30)
             assert result.returncode == 0, result.stderr + result.stdout
-            remote.wait_for(lambda: any("one shot over forwiroh" in json.dumps(c) for c in remote.chats(project).values()), "one-shot prompt delivered")
+            remote.wait_for(lambda: any("one shot over forwiroh" in json.dumps(c)
+                                       for c in remote.chats(project, home).values()), "one-shot prompt delivered")
             client = remote.REPL(local, client_home, client_config, root / "reconnect.log")
             client.send("/remote connect workstation")
             client.wait("Connected to workstation.")

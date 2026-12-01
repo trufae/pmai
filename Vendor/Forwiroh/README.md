@@ -79,6 +79,9 @@ Typed methods cover invitations, pairing approval/rejection/cancellation, peers,
 policies, forwards, reverse forwards, SOCKS, VPN sessions and packets. `command`
 accepts a Sendable `[String: JSONValue]` for protocol extensions. Core errors throw
 `ForwirohError`; arrays and null responses retain their original JSON shape.
+Its optional `code` identifies command failures without parsing `message`.
+Older cores can omit codes, and unknown future code strings are preserved.
+See [command errors](control-api.md) for the response format and supported codes.
 
 ## Platform coverage
 
@@ -177,9 +180,10 @@ It uploads `Forwiroh-SwiftPM-windows-amd64` and `Forwiroh-SwiftPM-windows-arm64`
 Actions artifacts for individual builds. The full release ZIP combines both
 Windows libraries with the Apple, Linux, and Android variants.
 
-For pmai's Windows integration, unpack the complete package into
+For pmai's later Windows integration, unpack the complete package into
 `pmai/Vendor/Forwiroh`, or set `PMAI_FORWIROH_PATH` to the unpacked `Forwiroh`
-directory. Its `MaiACP` product dependency includes Windows.
+directory. Its `MaiACP` product dependency currently excludes Windows; add
+`.windows` to that platform condition when enabling the integration.
 
 `build-swift-core.sh` and `build-swift-core.ps1` write archives to
 `dist/libraries/<rust-target>/` (`forwiroh.lib` on Windows). Run the shell script

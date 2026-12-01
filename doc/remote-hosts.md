@@ -61,7 +61,7 @@ ordinary tool approvals and the remote host's permissions still apply.
 
 ## Transport dependency
 
-Forwiroh [0.1.6](https://github.com/trufae/forwiroh/releases/tag/v0.1.6) is supplied as a prebuilt SwiftPM dependency under `Vendor/Forwiroh`:
+Forwiroh [0.2.0](https://github.com/trufae/forwiroh/releases/tag/v0.2.0) is supplied as a prebuilt SwiftPM dependency under `Vendor/Forwiroh`:
 no Rust build or wrapper generation is needed. Its release binaries support
 macOS, iOS, Linux, Android and Windows (x64/ARM64). Linux glibc binaries require Ubuntu 24.04/glibc
 2.39 or newer; pmai's own Linux releases use the fully static musl variants. The source package requires
