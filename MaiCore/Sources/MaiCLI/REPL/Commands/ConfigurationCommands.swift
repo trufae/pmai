@@ -435,7 +435,7 @@ extension MaiCLI {
       return
     }
     guard parts.count == 2, let mode = AgentContextMode(rawValue: parts[1].lowercased()) else {
-      await terminal.line("Usage: /set \(parts[0]) <cache|size|smart|tools|adaptive>")
+      await terminal.line("Usage: /set \(parts[0]) <\(AgentContextMode.allCases.map(\.rawValue).joined(separator: "|"))>")
       return
     }
     session.profile.context = mode

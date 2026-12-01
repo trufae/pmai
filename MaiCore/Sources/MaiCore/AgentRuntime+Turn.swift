@@ -208,7 +208,8 @@ extension AgentRuntime {
     await refreshDeploymentWindow(for: provider, model: inference.model, options: inference.options)
     let calibration = state.contextCalibration
     let estimatorProvider = inference.provider
-    let adaptive = state.request.context == .adaptive
+    let strategy = state.request.context
+    let adaptive = strategy == .adaptive || strategy == .rolling
     func estimate(_ request: ProviderRequest) -> (tokens: Int, calibrated: Bool) {
       let raw = Self.contextTokens(request)
       if let tokens = calibration?.estimate(raw, for: request, provider: estimatorProvider) {
@@ -221,15 +222,23 @@ extension AgentRuntime {
         Self.inputTokenBudget(window: $0, options: request.options, calibrated: adaptive && calibrated)
       }
     }
-    if !hurrying, state.request.context == .smart || state.request.context == .adaptive,
+    if strategy.usesWorkingContext,
       !managesToolLoop, !deciding
     {
-      let fallback = adaptive ? AgentSmartContext.adaptiveThresholdTokens : AgentSmartContext.thresholdTokens
+      let fallback = strategy == .rolling ? 12_000
+        : (adaptive ? AgentSmartContext.adaptiveThresholdTokens : AgentSmartContext.thresholdTokens)
       let estimateBeforeReduction = estimate(providerRequest)
-      if contextWindow(provider: inference.provider, model: inference.model, options: inference.options) == nil,
+      let rolling = hurrying || state.contextTimeout != nil || strategy == .rolling
+        || (strategy == .adaptive && taskAgents.compact == nil && smartContextTemplate == nil)
+      if !hurrying, state.contextTimeout == nil,
+        contextWindow(provider: inference.provider, model: inference.model, options: inference.options) == nil,
         estimateBeforeReduction.tokens >= fallback
       {
-        try await discoverContextWindows(provider: inference.provider)
+        if rolling {
+          discoverContextWindowsInBackground(provider: inference.provider)
+        } else {
+          try await discoverContextWindows(provider: inference.provider)
+        }
       }
       let window = contextWindow(
         provider: inference.provider, model: inference.model, options: inference.options)
@@ -241,7 +250,7 @@ extension AgentRuntime {
       var context = promptContext
       context.instructions = providerRequest.messages.filter(AgentPromptContext.isInstruction)
       let reductionID = UUID()
-      let evidence = state.smartContext.pending(
+      let evidence = rolling ? nil : state.smartContext.pending(
         in: context, activeTaskID: state.activeTaskID,
         thresholdTokens: threshold, recentTokens: min(8_000, threshold / 4),
         request: providerRequest, preserveUserMessages: !adaptive,
@@ -249,13 +258,13 @@ extension AgentRuntime {
         requiredAtTokens: state.rejectedContextTokens == nil ? budget : threshold,
         estimate: { estimate($0).tokens })
       var projected = providerRequest
-      projected.messages = state.smartContext.messages(from: context)
-      let projectedEstimate = estimate(projected)
+      if !rolling { projected.messages = state.smartContext.messages(from: context) }
+      let projectedEstimate = rolling ? estimateBeforeReduction : estimate(projected)
       let projectedTokens = projectedEstimate.tokens
       noteDiagnostic("context.decision", context: state.context, sessionID: state.request.sessionID,
         purpose: "working-context", operationID: reductionID, value: .object([
           "strategy": .string(state.request.context.rawValue),
-          "reason": .string(state.smartContext.decisionReason),
+          "reason": .string(rolling ? "rolling" : state.smartContext.decisionReason),
           "estimatedInputTokens": .integer(projectedTokens),
           "calibratedEstimate": .bool(projectedEstimate.calibrated),
           "window": window.map(JSONValue.integer) ?? .null,
@@ -306,7 +315,37 @@ extension AgentRuntime {
             provider: inference.provider.rawValue, value: details)
         }
       }
-      providerRequest.messages = state.smartContext.messages(from: context)
+      if !rolling { projected.messages = state.smartContext.messages(from: context) }
+      let reducedTokens = evidence == nil ? projectedTokens : estimate(projected).tokens
+      let needsFallback = state.rejectedContextTokens.map {
+        reducedTokens >= threshold || Self.contextTokens(projected) >= $0
+      } ?? (budget.map { reducedTokens >= $0 } ?? false)
+      if (rolling && reducedTokens >= threshold) || needsFallback {
+        let target = min(threshold, (budget ?? Int.max) - 1)
+        let canRecall = !toolBudgetExhausted && routedDecision == nil && concreteDefinitions.contains {
+          $0.name == MaiContextTools.recallName
+        }
+        var attempts = [(max(1, target - target / 4), min(8_000, target / 4), false), (target, 0, false)]
+        if needsFallback, canRecall { attempts.append((target, 0, true)) }
+        for (limit, recent, boundResults) in attempts {
+          if let view = AgentRollingContext.project(
+            projected, context: context, activeTaskID: state.activeTaskID, target: limit,
+            recentTokens: recent, beforeTokens: reducedTokens, preserveUserMessages: !adaptive,
+            canRecall: canRecall, boundLargeResults: boundResults, estimate: { estimate($0).tokens })
+          {
+            projected.messages = view.messages
+            noteDiagnostic("context.rolling", context: state.context, sessionID: state.request.sessionID,
+              purpose: "working-context", value: .object([
+                "strategy": .string(strategy.rawValue),
+                "beforeTokens": .integer(reducedTokens), "afterTokens": .integer(view.tokens),
+                "excerptedMessages": .integer(view.omitted),
+                "clippedToolResults": .integer(view.clippedResults),
+              ]))
+            break
+          }
+        }
+      }
+      providerRequest = projected
     }
     RepeatedRead.project(state.repeatedReads, onto: &providerRequest.messages)
     if !selectingTools, !managesToolLoop, !state.editReceipt.isEmpty,

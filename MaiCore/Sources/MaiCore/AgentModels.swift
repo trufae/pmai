@@ -980,12 +980,18 @@ public struct AgentRetryPolicy: Codable, Equatable, Sendable {
 /// Context strategy. Cache mode preserves the retained prefix and can drop
 /// dispensable suffix messages. Size prunes earlier reads; smart, tools and
 /// adaptive (the default) build disposable summaries while retaining saved history.
-public enum AgentContextMode: String, Codable, Equatable, Sendable {
+/// Rolling builds a bounded working view without waiting for a model summary.
+public enum AgentContextMode: String, CaseIterable, Codable, Equatable, Sendable {
   case cache
   case size
   case smart
   case tools
   case adaptive
+  case rolling
+
+  var usesWorkingContext: Bool {
+    self == .smart || self == .adaptive || self == .rolling
+  }
 }
 
 public struct AgentAutocompact: Codable, Equatable, Sendable {

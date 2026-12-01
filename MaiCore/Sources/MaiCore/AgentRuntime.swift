@@ -297,6 +297,7 @@ public actor AgentRuntime {
         if let rejected = state.rejectedContextTokens,
           Self.contextTokens(turn.request) >= rejected
         {
+          if let timeout = state.contextTimeout { throw timeout.underlying }
           throw ProviderContextLimitError(
             message: "Context reduction could not shrink the rejected request. Use smaller tool results or compact the chat.")
         }

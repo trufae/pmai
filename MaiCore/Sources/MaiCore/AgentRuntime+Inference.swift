@@ -194,6 +194,7 @@ extension AgentRuntime {
     retriesEmptyReply: Bool = true,
     systemContext: Bool? = nil,
     hurryApplied: Bool = false,
+    reduceContextOnTimeout: Bool = false,
     purpose: String = "conversation",
     emit: @escaping AgentEventHandler,
     onEvent: @escaping ProviderEventHandler
@@ -334,6 +335,12 @@ extension AgentRuntime {
           }
           throw overflow
         }
+        if reduceContextOnTimeout, timing.observation.firstTokenAt == nil,
+          (error as? ProviderTransportError)?.code == NSURLErrorTimedOut
+            || (error as? URLError)?.code == .timedOut
+        {
+          throw ContextTransportTimeout(underlying: error)
+        }
         if let transport = error as? ProviderTransportError {
           if let lastTransportError, transport.repeats(lastTransportError) { throw error }
           lastTransportError = transport
@@ -404,6 +411,11 @@ extension AgentRuntime {
     let scope = AgentExecutionScope.current
     let redactor = ContentRedactor.current
     let toolCount = ProviderToolCount(used: state.toolCalls)
+    let recoverTimeout = state.request.context.usesWorkingContext
+      && state.contextRecoveryAttempts == 0 && !state.hurryApplied && !turn.deciding
+      && !turn.provider.descriptor.capabilities.contains(.managedToolLoop)
+      && turn.estimatedInputTokens >= max(2_048, min(12_000, (turn.inputTokenBudget ?? 16_000) / 2))
+      && state.workingMessages.contains { $0.role == .assistant || $0.role == .tool }
     do {
       let response = try await ProviderToolScope.$execute.withValue({ call in
         try await self.holdWhilePaused(pid)
@@ -434,6 +446,7 @@ extension AgentRuntime {
           context: context, pid: state.pid, retriesEmptyReply: !repairsEmptyReply,
           systemContext: state.request.systemContext,
           hurryApplied: state.hurryApplied,
+          reduceContextOnTimeout: recoverTimeout,
           purpose: turn.selectingTools ? "tool-selection" : "conversation", emit: emit
         ) { event in
           if turn.selectingTools {
@@ -470,12 +483,26 @@ extension AgentRuntime {
       state.toolCalls = await toolCount.used
       state.transcript += await toolCount.transcript
       state.rejectedContextTokens = nil
+      state.contextTimeout = nil
       state.contextRecoveryAttempts = 0
       return response
     } catch is HurryRequested {
       state.toolCalls = await toolCount.used
       state.transcript += await toolCount.transcript
       throw HurryRequested()
+    } catch let timeout as ContextTransportTimeout {
+      state.toolCalls = await toolCount.used
+      let tokens = Self.contextTokens(turn.request)
+      let threshold = max(1, tokens - tokens / 3)
+      state.contextRecoveryAttempts += 1
+      state.contextTimeout = timeout
+      state.adaptiveThreshold = min(state.adaptiveThreshold ?? Int.max, threshold)
+      state.rejectedContextTokens = tokens
+      noteDiagnostic("context.timeoutRecovery", context: state.context, sessionID: state.request.sessionID,
+        purpose: "working-context", value: .object([
+          "rejectedTokens": .integer(tokens), "threshold": .integer(threshold),
+        ]))
+      return nil
     } catch let error as ProviderContextLimitError {
       state.toolCalls = await toolCount.used
       guard state.contextRecoveryAttempts < 2 else { throw error }
@@ -487,11 +514,12 @@ extension AgentRuntime {
         window.map {
           Self.inputTokenBudget(window: $0, options: turn.request.options) * 3 / 4
         } ?? max(1, Self.contextTokens(turn.request) / 2)
-      if state.request.context == .smart || state.request.context == .adaptive,
+      if state.request.context.usesWorkingContext,
         !turn.provider.descriptor.capabilities.contains(.managedToolLoop), !turn.deciding
       {
         state.adaptiveThreshold = min(state.adaptiveThreshold ?? Int.max, threshold)
         state.rejectedContextTokens = Self.contextTokens(turn.request)
+        state.contextTimeout = nil
         state.smartContext = AgentSmartContext()
         return nil
       }
@@ -580,6 +608,11 @@ struct ProviderEmptyReply: ProviderEmptyResponseError {}
 /// Thrown inside a run when `limits.maxSeconds` passes; never leaves the
 /// runtime, which turns it into a paused result.
 struct RunDeadlineExceeded: Error {}
+
+/// A pre-output transport timeout that can be retried with less evidence.
+struct ContextTransportTimeout: Error {
+  let underlying: any Error
+}
 
 private actor ProviderToolCount {
   private(set) var used: Int

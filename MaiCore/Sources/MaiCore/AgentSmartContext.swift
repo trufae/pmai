@@ -27,14 +27,17 @@ public enum AgentSmartContextPrompt {
 
   static func transcript(of messages: [AgentMessage]) -> String {
     AgentPromptContext(messages: messages).conversation.map { message in
-      let parts = message.content.map { part in
-        if message.role == .assistant, case .text(let text) = part {
-          return MessageContentFilter.textWithoutReasoning(from: text)
-        }
-        return describe(part)
-      }
-      return "\(message.role.rawValue):\n" + parts.joined(separator: "\n")
+      "\(message.role.rawValue):\n" + evidenceText(message)
     }.joined(separator: "\n\n---\n\n")
+  }
+
+  static func evidenceText(_ message: AgentMessage) -> String {
+    message.content.map { part in
+      if message.role == .assistant, case .text(let text) = part {
+        return MessageContentFilter.textWithoutReasoning(from: text)
+      }
+      return describe(part)
+    }.joined(separator: "\n")
   }
 
   static func render(transcript: String, template: String? = nil) -> String {
@@ -49,7 +52,7 @@ public enum AgentSmartContextPrompt {
 
   /// Tool bodies and structured-only results travel whole; the model chooses
   /// what matters, including evidence beyond the compaction prompt's cutoff.
-  private static func describe(_ part: ContentPart) -> String {
+  static func describe(_ part: ContentPart) -> String {
     switch part {
     case .text(let text):
       return text

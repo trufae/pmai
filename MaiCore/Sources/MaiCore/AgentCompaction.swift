@@ -211,6 +211,14 @@ public enum AgentAutocompaction {
   public static func selection(
     in messages: [AgentMessage], preservingRecentTokens: Int = 8_000, activeTaskID: String? = nil
   ) -> [String]? {
+    selection(in: messages, preservingRecentTokens: preservingRecentTokens,
+      activeTaskID: activeTaskID, requireSubstantialSavings: true)
+  }
+
+  static func selection(
+    in messages: [AgentMessage], preservingRecentTokens: Int, activeTaskID: String?,
+    requireSubstantialSavings: Bool
+  ) -> [String]? {
     guard var tailStart = messages.lastIndex(where: { $0.role == .user || $0.role == .assistant })
     else { return nil }
     let latestUser = messages.lastIndex { $0.role == .user }
@@ -233,6 +241,7 @@ public enum AgentAutocompaction {
       index != latestUser && !AgentPromptContext.isInstruction(message)
         && !protected.contains(message.id) ? message : nil
     }
+    if !requireSubstantialSavings { return candidates.map(\.id) }
     guard candidates.count >= minimumMessages else { return nil }
     let total = AgentTranscriptEditor.characterCount(of: messages)
     let compactable = AgentTranscriptEditor.characterCount(of: Array(candidates))

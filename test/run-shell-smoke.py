@@ -84,6 +84,22 @@ def check_timeout_setting(binary, server, env):
             assert 'limits.runTimeoutSeconds = default' in output, output
             assert 'runTimeoutSeconds' not in json.loads(config.read_text())['agents'][0]['limits']
             print(f'PASS {"proxy" if proxy else "native"}: /set shell timeout execution and persistence')
+            if not proxy and os.name != 'nt':
+                requests.clear()
+                tool_call = {'id': 'context-sized-output', 'type': 'function', 'function': {
+                    'name': 'run_shell',
+                    'arguments': json.dumps({'script': "printf '%08000d\nCOMPLETE-LOG\n' 0"})}}
+                result = subprocess.run(command,
+                    input='/set ctx.window 4096\nRun the command\n/exit\n',
+                    cwd=root, env=dict(env, PWD=str(root), TMPDIR=str(root)),
+                    text=True, capture_output=True, timeout=30)
+                output = result.stdout + result.stderr
+                assert result.returncode == 0 and 'CHECK-COMPLETE' in output, output
+                body = next(m['content'] for m in requests[-1]['messages'] if m['role'] == 'tool')
+                saved_path = body.split('[full stdout saved to ', 1)[1].split(']', 1)[0]
+                assert 'COMPLETE-LOG' not in body, body
+                assert Path(saved_path).read_text() == '0' * 8000 + '\nCOMPLETE-LOG\n'
+                print('PASS small context shell spill keeps the full log available')
 
 
 def check_windows(binary):

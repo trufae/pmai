@@ -95,6 +95,20 @@ extension AgentRuntime {
   func discoverContextWindows(provider: ProviderID) async throws {
     guard catalogContextWindows[provider] == nil else { return }
     catalogContextWindows[provider] = [:]
+    try await loadContextWindows(provider: provider, revision: providerRevisions[provider])
+  }
+
+  func discoverContextWindowsInBackground(provider: ProviderID) {
+    guard catalogContextWindows[provider] == nil else { return }
+    catalogContextWindows[provider] = [:]
+    let revision = providerRevisions[provider]
+    Task { [weak self] in
+      try? await self?.loadContextWindows(provider: provider, revision: revision)
+    }
+  }
+
+  private func loadContextWindows(provider: ProviderID, revision: UUID?) async throws {
+    guard providerRevisions[provider] == revision else { return }
     do {
       _ = try await availableModels(provider: provider)
     } catch let error where error is CancellationError || error is RunDeadlineExceeded {

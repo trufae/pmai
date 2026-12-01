@@ -59,7 +59,7 @@ def main():
                           '/edit prompt smart', 'Fix the parser'])
             assert 'ctx.strategy = smart' in output, output
             assert 'ctx.strategy = smart\n' in output, output
-            assert '/set ctx.strategy <cache|size|smart|tools|adaptive>' in output, output
+            assert '/set ctx.strategy <cache|size|smart|tools|adaptive|rolling>' in output, output
             assert 'ctx.context' not in output and 'ctx.strategy alias' not in output, output
             assert 'Smart prompt saved' in output, output
             saved = json.loads(config.read_text())
@@ -115,11 +115,28 @@ def main():
             saved_config = config.read_bytes()
             output = run(['/set ctx.strategy invalid', '/set ctx.context smart',
                           '/set ctx.strategy'], resume=True)
-            assert 'Usage: /set ctx.strategy <cache|size|smart|tools|adaptive>' in output, output
+            assert 'Usage: /set ctx.strategy <cache|size|smart|tools|adaptive|rolling>' in output, output
             assert "Unknown setting 'ctx.context'." in output, output
             assert 'ctx.context' not in output.split('Available settings:', 1)[1], output
             assert 'ctx.strategy = cache' in output, output
             assert config.read_bytes() == saved_config, 'invalid settings changed the configuration'
+
+            old_history = json.loads(chat_file.read_text())['messages']
+            requests.clear()
+            commands = ['/set ctx.strategy rolling', '/set ctx.window 8192']
+            output = run([*commands, 'Keep the compatibility tests.'], resume=True)
+            assert 'error:' not in output, output
+            output = run(['Also retest the parser.'], resume=True)
+            assert 'error:' not in output, output
+            # A dedicated compact model is configured. Rolling can continue
+            # the saved chat twice without waiting for or paying for it.
+            assert [r['model'] for r in requests] == ['large', 'large'], requests
+            for body, latest in zip(requests, ('Keep the compatibility tests.', 'Also retest the parser.')):
+                texts = [m['content'] for m in body['messages']]
+                assert latest in texts and any('Earlier conversation evidence' in t for t in texts), texts
+                assert 'WORKING BRIEF' not in '\n'.join(texts), texts
+            retained = json.loads(chat_file.read_text())['messages']
+            assert retained[:len(old_history)] == old_history
     finally:
         server.shutdown()
         server.server_close()

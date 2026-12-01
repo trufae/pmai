@@ -1169,22 +1169,17 @@ Only needed reductions add compact-model calls; their usage counts toward
 statistics and token/time limits. If no compact model is assigned, the current
 model is used. A failed or empty brief keeps the evidence available and lets the
 run continue; that same reduction is not retried at every tool step.
-`ctx.strategy` accepts `cache`, `size`, `smart`, `tools`, and `adaptive`.
+`ctx.strategy` accepts `cache`, `size`, `smart`, `tools`, `adaptive`, and `rolling`.
 
-`/set ctx.strategy adaptive` uses the same machinery but can also summarize
-older user messages. It retains full evidence until the prepared request
-reaches 75% of its input budget. `/set ctx.window` supplies the model window;
-the budget reserves configured reply space and a safety margin. Runtime
-instructions and tool schemas count toward the trigger. Older complete
-exchanges become a reusable disposable brief; the newest exchange, current
-user instructions, pinned evidence, and active skills stay verbatim. Recent
-history gets a quarter of the trigger, capped at 8k tokens. Without a known
-window the trigger is 16k estimated tokens. Provider context errors can teach
-the runtime a smaller window and trigger reduction even with `ctx.compact=0`.
-An unchanged rejected request is not sent again. Managed tool-loop providers
-keep ownership of their own context. This does not guarantee that a huge new
-result or immutable instructions can fit. A failed brief retains the evidence.
-Saved history is untouched. `adaptive` is the default.
+`adaptive` is the default. Under pressure it uses bounded excerpts from older
+history, or a model brief if a compact model or custom smart prompt is configured.
+`/set ctx.strategy rolling` always uses excerpts and is useful for small or
+local models. Both keep the current task, pins and active instructions exact.
+The `context_recall` tool in the `context` group can search retained messages and
+retrieve exact pages on demand. `/set ctx.window` supplies a context cap,
+including room for the reply. Provider context errors can teach the runtime a
+smaller window even with `ctx.compact=0`. The full history stays in the chat.
+See [Context strategies](../doc/context.md).
 
 While a run is active, the status line reports cumulative `spent` tokens and
 `think` tokens when the provider reports them. Thinking is a subset of output,

@@ -270,14 +270,15 @@ public enum AgentTranscriptEditor {
 /// in a child agent.
 public enum MaiContextTools {
   public static let listName = "context_list"
+  public static let recallName = "context_recall"
   public static let removeName = "context_remove"
   public static let rewriteName = "context_rewrite"
   public static let compactName = "context_compact"
   public static let groupID = "context"
 
-  public static let toolNames = [listName, removeName, rewriteName, compactName]
+  public static let toolNames = [listName, recallName, removeName, rewriteName, compactName]
 
-  /// What `/tools` shows for the family: what it is for and how the four
+  /// What `/tools` shows for the family: what it is for and how the
   /// tools work together.
   public static let group = ToolGroupDefinition(
     id: groupID,
@@ -287,6 +288,7 @@ public enum MaiContextTools {
       "Let the agent manage its own conversation instead of carrying every detour to the end. "
       + "context_list numbers the messages with their roles, sizes, and a preview; context_remove drops "
       + "messages by number, range, \"last N\", or \"all\" (a tool call and its result always go together); "
+      + "context_recall searches retained conversation evidence or reads an exact page by message ID; "
       + "context_rewrite replaces one message's text, for example a long tool result cut to what matters; "
       + "context_compact folds a stretch into a summary the agent writes or, when it gives none, one the "
       + "runtime generates with the compaction prompt. Edits are queued and applied before the next model "
@@ -310,6 +312,17 @@ public enum MaiContextTools {
       description:
         "Show what this conversation holds: every message numbered, with its role, size, and a one-line preview, and the total size. Use it to decide what context_remove, context_rewrite, or context_compact should act on; their message numbers come from here.",
       parameters: [],
+      annotations: ToolAnnotations(
+        readOnly: true, idempotent: true, openWorld: false, approval: .automatic)),
+    ToolDefinition(
+      name: recallName,
+      description: "Search the current chat's retained user, assistant and tool evidence, or read a page by message ID. Use this to recover details omitted from the working context.",
+      parameters: [
+        ToolParameterDef(name: "query", type: "string", description: "Literal search text, case-insensitive. Returns up to five recent matches with message IDs and offsets.", required: false),
+        ToolParameterDef(name: "id", type: "string", description: "Exact message ID from search results or earlier context excerpts.", required: false),
+        ToolParameterDef(name: "offset", type: "integer", description: "Start at this character offset within the message evidence. Default: 0.", required: false),
+        ToolParameterDef(name: "limit", type: "integer", description: "Characters to read by ID, up to 2000. Default: 1000.", required: false),
+      ],
       annotations: ToolAnnotations(
         readOnly: true, idempotent: true, openWorld: false, approval: .automatic)),
     ToolDefinition(
@@ -381,8 +394,10 @@ public enum MaiContextTools {
     pid: AgentPID,
     supervisor: AgentSupervisor
   ) async -> ToolOutput {
+    let transcript = await supervisor.transcript(pid)
+    if name == recallName { return recall(arguments, in: transcript) }
     let activeTaskID = await supervisor.activeTaskStartID(pid)
-    let view = ContextView(messages: await supervisor.transcript(pid), activeTaskID: activeTaskID)
+    let view = ContextView(messages: transcript, activeTaskID: activeTaskID)
     switch name {
     case listName:
       return ToolOutput(text: view.listing)
@@ -451,6 +466,60 @@ public enum MaiContextTools {
     default:
       return error("unknown context tool '\(name)'.")
     }
+  }
+
+  private static func recall(_ arguments: [String: JSONValue], in transcript: [AgentMessage]) -> ToolOutput {
+    // Work on the active transcript, including evidence omitted by an
+    // automatic projection. Respect manual exclusions and context reset.
+    let history = AgentConversationContext.messages(from: transcript)
+    let recallCalls = recallCallIDs(in: history)
+    let evidence = history.lazy.compactMap { original -> AgentMessage? in
+      guard !AgentPromptContext.isInstruction(original) else { return nil }
+      var message = original
+      message.content.removeAll { part in
+        switch part {
+        case .toolCall(let call): recallCalls.contains(call.id)
+        case .toolResult(let result): recallCalls.contains(result.callID)
+        default: false
+        }
+      }
+      return message.content.isEmpty ? nil : message
+    }
+    if let id = arguments["id"]?.stringValue, !id.isEmpty {
+      guard let message = evidence.first(where: { $0.id == id }) else {
+        return error("No retained conversation evidence with message ID '\(id)'.")
+      }
+      let text = AgentSmartContextPrompt.evidenceText(message)
+      let offset = max(0, arguments["offset"]?.intValue ?? 0)
+      let limit = min(2_000, max(1, arguments["limit"]?.intValue ?? 1_000))
+      let start = text.index(text.startIndex, offsetBy: offset, limitedBy: text.endIndex)
+      guard let start else { return error("Offset is past the end of the message.") }
+      let end = text.index(start, offsetBy: limit, limitedBy: text.endIndex) ?? text.endIndex
+      let next = end < text.endIndex ? "\nNext offset: \(offset + limit)." : "\nEnd of message."
+      return ToolOutput(text: "\(message.role.rawValue) [\(id)] at offset \(offset):\n"
+        + text[start..<end] + next)
+    }
+    guard let query = arguments["query"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+      !query.isEmpty
+    else { return error("Supply an exact message ID or literal search text.") }
+    var matches: [String] = []
+    for message in evidence.reversed() {
+      let text = AgentSmartContextPrompt.evidenceText(message)
+      guard let match = text.range(of: query, options: [.caseInsensitive, .literal]) else { continue }
+      let start = text.index(match.lowerBound, offsetBy: -60, limitedBy: text.startIndex) ?? text.startIndex
+      let excerpt = text[start...].prefix(200)
+      let offset = text.distance(from: text.startIndex, to: start)
+      matches.append("\(message.role.rawValue) [\(message.id)] at offset \(offset): \(excerpt)")
+      if matches.count == 5 { break }
+    }
+    return ToolOutput(text: matches.isEmpty ? "No retained conversation evidence matched." : matches.joined(separator: "\n\n"))
+  }
+
+  static func recallCallIDs(in messages: [AgentMessage]) -> Set<String> {
+    Set(messages.lazy.flatMap(\.toolCalls).filter {
+      $0.name == recallName || ($0.name == ToolProxy.callName
+        && $0.arguments.objectValue?["name"]?.stringValue == recallName)
+    }.map(\.id))
   }
 
   private static func error(_ message: String) -> ToolOutput {

@@ -11,6 +11,7 @@ new agents, requests and REPL sessions, and for agent configurations that omit
 /set ctx.strategy size
 /set ctx.strategy tools
 /set ctx.strategy adaptive
+/set ctx.strategy rolling
 /reset ctx.strategy
 ```
 
@@ -26,7 +27,8 @@ model's reasoning effort and of the durable compaction threshold.
 | `cache` | Preserves the retained prefix. Can discard dispensable suffix messages without rewriting that prefix. No summary-model calls unless durable compaction is enabled separately. | Does not automatically discard substantive evidence. Context can keep growing. Cache hits depend on the provider and cached input still occupies the window. | Short sessions, exact replay, or workloads where provider cache reuse is particularly valuable. |
 | `size` | Replaces old file-read bodies with read-again references without a model call. Keeps current-task reads intact. | Rewrites older messages, reducing eligible cache reuse from that point. Does not bound one long task or remove large shell/search output, tool arguments or prose. Files may need rereading. | Many separate coding tasks with large reads from previous tasks. |
 | `tools` | Summarizes only large, already-consumed successful tool results. Keeps user/assistant prose and call arguments intact; saved results stay whole. | Can add frequent summary calls and change the cached prefix. Small results, errors, prose and arguments still accumulate. Summaries may omit exact values or code. | Tool output dominates and preserving conversation prose is important. |
-| `adaptive` (default) | Starts briefs later and waits for more evidence before rebuilding them. Retains the active task and recent exchanges exactly. | A brief may omit details from older user messages and tool results. | General coding and long mixed tool conversations, including growing user history. |
+| `adaptive` (default) | Keeps small requests whole and uses bounded excerpts under pressure. Uses a model brief when a compact model or custom smart prompt is configured. | Older evidence can need recall. Model briefs can add latency. | General coding and long mixed tool conversations. |
+| `rolling` | Always uses bounded excerpts when reducing context. Rebuilds the view from saved history after restart without model calls. | Excerpts can omit details and relationships between older events. | Small or local models, and interactive work where a separate summary call would delay the next reply. |
 
 ## Smart: preserve evidence until there is pressure
 
@@ -75,17 +77,45 @@ Original history remains stored; pin evidence that must stay exact in the
 model view. Summarization cannot guarantee perfect retention of older facts.
 
 Adaptive starts at 90% of the available input budget, or 32,000 estimated
-tokens when the window is unknown. It can include older user messages in a
-brief. Both smart and adaptive wait for `min(4000, trigger / 8)` new eligible
+tokens when the window is unknown. It can include older user messages in its
+working view. When using a model brief, smart and adaptive wait for
+`min(4000, trigger / 8)` new eligible
 tokens after an attempt before rebuilding a brief that remains over the soft
 trigger. This also applies after a failed or non-shrinking summary: one more
 small shell result must not repeatedly summarize the same history. At the
 input budget or after a provider context rejection, reduction can run immediately.
 
-Smart and adaptive use `/model -compact` and `prompts.smart` (`/edit smart`).
-Without a compact assignment they use the current model. Preparation calls
-count toward token/time limits and usage statistics. Their automatic brief
-reduction works even when durable compaction is disabled.
+Smart uses `/model -compact` and `prompts.smart` (`/edit smart`). Adaptive
+uses the same model brief when either is configured. Smart and adaptive with a
+custom prompt use the current model if there is no compact assignment.
+Preparation calls count toward token/time limits and usage statistics.
+
+## Rolling context and recall
+
+Rolling starts at the same share of a known window as adaptive. Its unknown-window
+trigger is 12,000 estimated tokens. Adaptive without a configured compact model
+or custom smart prompt uses the same excerpting path at its own trigger. In
+this path automatic window discovery can finish in the background. An
+explicit `/set ctx.window 8192` can give a small model a reliable budget from
+the first request.
+
+The working view retains the active request, instructions, pins, and the
+latest complete tool exchange. It includes a bounded selection of older
+excerpts, with space for earlier user requests as well as assistant and tool
+evidence. The full messages remain in the chat. The `context_recall` tool in
+the `context` group can look up literal search text and read exact pages by
+message ID. Pin instructions or evidence that must always be sent verbatim.
+
+If older excerpts alone cannot make the request fit, and recall is available,
+pmai can send the start and end of an oversized tool result with a reference
+to its saved text. Calls, result IDs, error flags and attachments are kept.
+Normal-sized results reach the model in full. Shell commands in automatic
+output mode respect the current output budget and spill excess to a file
+the model can read in pages.
+
+If a long request times out before any model output, pmai tries a smaller
+working view once before ordinary transport retries. The request must shrink
+for this retry to run. The run deadline and provider timeouts still apply.
 
 ## Cache: prefix preservation allows suffix removal
 
@@ -146,12 +176,10 @@ deletions. Older chats already compacted without originals cannot recover them.
 Durable compaction excerpts long tool results from both ends and includes
 structured output. File and resource attachments use a leading excerpt.
 
-Provider overflow errors can tighten smart/adaptive reduction and rebuild the
-brief. Recovery is bounded and does not resend an equally large rejected
-request. No strategy guarantees that an oversized current request, immutable
-instructions or one huge fresh tool result will fit. Prefer bounded tool output,
-file ranges and paging. A non-shrinking or impossible reduction can still end
-with a context error; it must not silently discard unread evidence.
+Provider overflow errors can tighten smart, adaptive and rolling reduction.
+Recovery requires a smaller request. An oversized current user request,
+immutable instructions, pinned evidence or an indivisible attachment can
+still exceed the window. File ranges and paging keep individual inputs small.
 
 ## Inspecting, resetting and editing context
 
@@ -173,7 +201,7 @@ The timeline includes:
   stop reasons, errors, cancellations, and retries.
 - Summary output, chunk splits, output-limit recovery, provider overflow
   recovery, and whether each summary operation completed or failed.
-- Smart/adaptive decisions to retain or reduce context, including the reason,
+- Smart, adaptive and rolling decisions to retain or reduce context, including the reason,
   window, budget, trigger, selected message IDs, before/after estimates, fixed
   instruction/schema overhead, and applied/unchanged/failed outcomes.
 - Run and tool lifecycle metadata and transcript edits, alongside the chat's
@@ -198,9 +226,9 @@ underlying capacity problem.
 `/chat context` lists the active messages and estimates their size before runtime
 instructions and tool schemas. `/export --context json context.json` exports that
 working transcript; `/export json history.json` keeps originals and alternatives.
-Smart/tool briefs are disposable per-run projections and are not inserted into
-this saved working-context transcript. Their calls and output are available in
-the debug diagnostic timeline.
+Smart, rolling and tool-result reductions are disposable projections.
+Their decisions, and model calls used for summaries, are available in the
+debug diagnostic timeline.
 
 `/chat context reset` excludes conversation messages while keeping configured
 instructions and saved history. `/chat context rebuild` restores original evidence

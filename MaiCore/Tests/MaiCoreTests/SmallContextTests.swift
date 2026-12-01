@@ -341,10 +341,13 @@ func workingContextWindow(window: Int, fixture: (AgentContextMode, Bool)) async 
   #expect(Array(result.transcript.prefix(messages.count)) == messages)
   #expect(await provider.rejections == 0)
   let requests = await provider.requests
-  #expect(requests.contains { !$0.stream } == (window == 8_192))
+  #expect(requests.contains { !$0.stream } == (window == 8_192 && mode == .smart))
   let chat = try #require(requests.last)
   #expect(chat.messages.contains(messages[0]) && chat.messages.contains(messages[3]))
   #expect(chat.messages.contains(messages[2]) == (window == 131_072))
+  if window == 8_192, mode == .adaptive {
+    #expect(chat.messages.contains { $0.text.contains("KEEP-1") })
+  }
 }
 
 @Test("Working context learns a rejected window even with durable compaction disabled",
@@ -368,6 +371,27 @@ func workingContextRecovery(mode: AgentContextMode) async throws {
   #expect(AgentRuntime.contextTokens(chats[1]) < AgentRuntime.contextTokens(chats[0]))
 }
 
+@Test("A pre-output timeout on a long request retries with less history")
+func smallerContextAfterTimeout() async throws {
+  let provider = SmallContextProvider(window: 16_384, timeoutFirstChat: true)
+  let runtime = AgentRuntime()
+  try await runtime.register(provider)
+  let latest = AgentMessage.user("Keep the API stable.")
+  let earlier = AgentMessage.assistant("KEEP-2 " + String(repeating: "evidence ", count: 2_500))
+  let messages: [AgentMessage] = [.user("Previous task"), earlier, latest]
+  let result = try await runtime.run(.init(provider: "small", model: "fixture", messages: messages,
+    options: .init(maxOutputTokens: 512, contextWindowTokens: 16_384),
+    retry: .init(attempts: 2, delaySeconds: 0), sessionID: "timeout-recovery"))
+  #expect(result.response.text == "done")
+  #expect(Array(result.transcript.prefix(messages.count)) == messages)
+  let chats = await provider.requests
+  try #require(chats.count == 2)
+  #expect(chats[0].messages.contains(earlier))
+  #expect(chats[1].messages.contains(latest))
+  #expect(!chats[1].messages.contains(earlier))
+  #expect(AgentRuntime.contextTokens(chats[1]) < AgentRuntime.contextTokens(chats[0]))
+}
+
 private struct KeepSmallContext: ApprovalHandler {
   func decide(_ request: ApprovalRequest) async throws -> ApprovalDecision {
     .deny(reason: "No tools needed")
@@ -385,12 +409,14 @@ private actor SmallContextProvider: ChatProvider {
   let minimumSummaryOutput: Int
   let maximumSummaryInputBytes: Int
   let advertisesWindow: Bool
+  let timeoutFirstChat: Bool
   private(set) var requests: [ProviderRequest] = []
   private(set) var rejections = 0
 
   init(
     window: Int, truncatesSummary: Bool = false, reasoningOnly: Bool = false,
-    minimumSummaryOutput: Int = 0, advertisesWindow: Bool = false, maximumSummaryInputBytes: Int = .max
+    minimumSummaryOutput: Int = 0, advertisesWindow: Bool = false, maximumSummaryInputBytes: Int = .max,
+    timeoutFirstChat: Bool = false
   ) {
     self.window = window
     self.truncatesSummary = truncatesSummary
@@ -398,6 +424,7 @@ private actor SmallContextProvider: ChatProvider {
     self.minimumSummaryOutput = minimumSummaryOutput
     self.maximumSummaryInputBytes = maximumSummaryInputBytes
     self.advertisesWindow = advertisesWindow
+    self.timeoutFirstChat = timeoutFirstChat
   }
 
   func availableModels() async throws -> [ModelDescriptor] {
@@ -408,6 +435,7 @@ private actor SmallContextProvider: ChatProvider {
     -> ProviderResponse
   {
     requests.append(request)
+    if timeoutFirstChat, requests.count == 1 { throw URLError(.timedOut) }
     let input = request.messages.map(\.text).joined(separator: "\n")
     let tokens = input.utf8.count / 4 + (request.options.maxOutputTokens ?? 512)
     if tokens > window {

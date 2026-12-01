@@ -29,6 +29,7 @@ extension AgentRuntime {
     var contextRecoveryAttempts = 0
     var adaptiveThreshold: Int?
     var rejectedContextTokens: Int?
+    var contextTimeout: ContextTransportTimeout?
     var modelTurns = 0
     var warnedToolPolicyProviders: Set<ProviderID> = []
     var toolCalls = 0

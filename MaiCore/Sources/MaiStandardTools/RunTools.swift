@@ -26,9 +26,8 @@ public struct MaiRunConfiguration: Equatable, Sendable {
   #endif
   public static let defaultTimeout: TimeInterval = 60
   public static let maximumTimeout: TimeInterval = 600
-  /// Bytes of stdout and of stderr kept per call. Everything kept enters the
-  /// conversation and is resent on every later turn; a test run fits in far
-  /// less, and a model that needs the rest can rerun with head, tail or grep.
+  /// Maximum inline bytes per output stream. Automatic capture may spill
+  /// sooner to fit the current model request.
   public static let defaultOutputLimit = 24_000
 
   public var shell: String
@@ -93,7 +92,7 @@ public struct MaiRunTool: AgentTool {
       let arguments = arguments.objectValue ?? [:]
       do {
         try Task.checkCancellation()
-        return try await execute(arguments, defaultTimeout: context.runTimeoutSeconds)
+        return try await execute(arguments, context: context)
       } catch is CancellationError {
         throw CancellationError()
       } catch {
@@ -123,7 +122,7 @@ public struct MaiRunTool: AgentTool {
     }
 
     private func execute(
-      _ arguments: [String: JSONValue], defaultTimeout: Int?
+      _ arguments: [String: JSONValue], context: ToolExecutionContext
     ) async throws -> ToolOutput {
       let interactive = arguments["interactive"]?.boolValue ?? false
       var environment = ProcessInfo.processInfo.environment
@@ -140,7 +139,7 @@ public struct MaiRunTool: AgentTool {
       let workingDirectory = try Self.workingDirectory(arguments["cwd"]?.stringValue)
       let launcher = try MaiHostProcess.resolve(
         configuration.shell, environment: environment, workingDirectory: workingDirectory)
-      let timeout = timeoutSeconds(arguments: arguments, agentDefault: defaultTimeout)
+      let timeout = timeoutSeconds(arguments: arguments, agentDefault: context.runTimeoutSeconds)
       let stdin = arguments["stdin"]?.stringValue
       let script = try Self.requiredText(arguments, key: "script", alias: "command")
       let outputMode = try Self.outputMode(arguments["output"]?.stringValue)
@@ -196,6 +195,9 @@ public struct MaiRunTool: AgentTool {
           for: outcome, timeout: timeout, workingDirectory: workingDirectory, interactive: true)
       }
 
+      let outputLimit = outputMode == .automatic
+        ? min(configuration.outputLimit, context.suggestedOutputBytes.map { max(256, $0 / 2) } ?? Int.max)
+        : configuration.outputLimit
       let outcome = try await MaiHostProcess.run(
         executable: executable,
         arguments: launchArguments,
@@ -203,7 +205,7 @@ public struct MaiRunTool: AgentTool {
         environment: environment,
         stdin: stdin.map { Data($0.utf8) },
         timeout: timeout,
-        outputLimit: configuration.outputLimit,
+        outputLimit: outputLimit,
         outputMode: outputMode, command: script,
         commandArguments: positional)
       return Self.output(for: outcome, timeout: timeout, workingDirectory: workingDirectory)

@@ -138,6 +138,43 @@ func smartContextLargeHistory(mode: AgentContextMode) async throws {
   #expect(diagnostics.contains { $0.kind == "compaction.completed" && $0.operationID == summary.operationID })
 }
 
+@Test("An oversized fresh result remains recoverable from the retained chat")
+func rollingContextRecallsOversizedResult() async throws {
+  let fetch = ToolCall(id: "get-output", name: "large_output", arguments: .object([:]))
+  let recall = ToolCall(id: "find-middle", name: MaiContextTools.recallName,
+    arguments: .object(["query": .string("CASE-MIDDLE")]))
+  let primary = SmartContextProvider(id: "primary", responses: [fetch, recall].map {
+    .init(message: .init(role: .assistant, content: [.toolCall($0)]), stopReason: .toolCall)
+  } + [.init(message: .assistant("Found the saved result."))])
+  let runtime = AgentRuntime()
+  try await runtime.register(primary)
+  try await runtime.register(tools: MaiContextTools.makeTools(supervisor: runtime.supervisor))
+  let bulk = String(repeating: "log line\n", count: 2_500)
+  let full = "LOG-START\n" + bulk + "CASE-MIDDLE: value = 913\n" + bulk + "LOG-END"
+  try await runtime.register(tool: ClosureTool(definition: .init(name: fetch.name,
+    description: "Return the log", annotations: .init(readOnly: true, approval: .automatic))) { _, _ in
+      ToolOutput(text: full)
+    })
+  let task = AgentMessage.user("Read the test log and identify the middle value.")
+  let result = try await runtime.run(.init(provider: "primary", model: "fixture", messages: [task],
+    toolNames: [fetch.name, recall.name], options: .init(maxOutputTokens: 512, contextWindowTokens: 6_144),
+    toolCallingStrategy: .native, retry: .none, context: .rolling))
+  #expect(result.response.text == "Found the saved result.")
+  let saved = try #require(result.transcript.first { $0.toolResults.contains { $0.callID == fetch.id } })
+  #expect(saved.toolResults.first?.text == full)
+  let requests = await primary.requests
+  try #require(requests.count == 3)
+  let excerpt = try #require(requests[1].messages.flatMap(\.toolResults).first { $0.callID == fetch.id })
+  #expect(excerpt.text.contains("LOG-START") && excerpt.text.contains("LOG-END"))
+  #expect(excerpt.text.contains("context_recall id \(saved.id)"))
+  #expect(!excerpt.text.contains("CASE-MIDDLE"))
+  #expect(requests[1].messages.contains { $0.toolCalls == [fetch] })
+  #expect(requests[2].messages.flatMap(\.toolResults).contains {
+    $0.callID == recall.id && $0.text.contains("CASE-MIDDLE: value = 913")
+  })
+  #expect(requests.allSatisfy { $0.messages.contains(task) && AgentRuntime.contextTokens($0) < 6_144 - 512 })
+}
+
 @Test("Adaptive calibrates the next fit decision and retains exact fields and paths when reducing",
   arguments: [false, true])
 func adaptiveCalibratesFitAndKeepsEvidence(requiresReduction: Bool) async throws {
