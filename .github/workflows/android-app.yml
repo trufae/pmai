@@ -40,6 +40,12 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
+          cache: ${{ matrix.app == 'PocketMaiKotlin' && 'gradle' || '' }}
+          cache-jdk: false
+          cache-dependency-path: |
+            PocketMaiKotlin/**/*.gradle.kts
+            PocketMaiKotlin/gradle.properties
+            PocketMaiKotlin/gradle/wrapper/gradle-wrapper.properties
       - name: Set up Android SDK
         uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
       - name: Install Android build tools and NDK 30
@@ -111,6 +117,8 @@ jobs:
       - name: Build release APK (arm64-v8a)
         env:
           ANDROID_ABIS: "arm64-v8a"
+          # Cold Kotlin builds can be rate limited at Maven Central.
+          PMAI_MAVEN_CENTRAL_URL: https://maven-central.storage-download.googleapis.com/maven2/
         run: make -C "${{ matrix.app }}" release
       - name: Name Android APK artifacts
         run: |

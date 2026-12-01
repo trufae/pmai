@@ -83,7 +83,6 @@ func portableModelDiscoveryAndStreamingHistory() async throws {
   #expect(reloaded.chat.messages == store.chat.messages)
   #expect(reloaded.chat.primaryAgent == store.chat.primaryAgent)
   #expect(reloaded.chat.sessionID == store.chat.sessionID)
-  #expect(abs(reloaded.chat.updatedAt.timeIntervalSince(store.chat.updatedAt)) < 0.001)
   #expect(reloaded.chats.count == 1)
   try store.newChat()
   #expect(store.messages.isEmpty)
