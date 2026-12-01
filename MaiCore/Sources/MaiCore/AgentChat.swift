@@ -104,6 +104,36 @@ public struct AgentChat: PagedStoredChat, Equatable {
     case goal, diagnostics
   }
 
+  /// Workspace rows use the saved identity and the tool names used by completion.
+  struct Listing: Decodable {
+    private struct Tools: Decodable {
+      var toolNames: Set<String>?
+      var toolGroupNames: Set<String>?
+    }
+
+    let chat: AgentChat
+    let inlineMessageCount: Int
+    let conversationCount: Int
+
+    init(from decoder: Decoder) throws {
+      let summary = try AgentChatSummary(from: decoder)
+      let container = try decoder.container(keyedBy: CodingKeys.self)
+      let tools = try container.decode(Tools.self, forKey: .primaryAgent)
+      let agent = AgentDefinition(
+        id: summary.agentID, instructions: "", provider: summary.provider, model: summary.model,
+        toolNames: tools.toolNames ?? [], toolGroupNames: tools.toolGroupNames ?? [])
+      chat = AgentChat(
+        id: summary.id, title: summary.title, primaryAgent: agent, messages: [],
+        createdAt: summary.createdAt, updatedAt: summary.updatedAt,
+        isArchived: summary.isArchived, isPinned: summary.isPinned,
+        sessionID: try container.decodeIfPresent(String.self, forKey: .sessionID)
+          ?? ChatSession.legacyID(for: summary.id))
+      inlineMessageCount = try container.nestedUnkeyedContainer(forKey: .messages).count
+        ?? summary.messageCount
+      conversationCount = summary.messageCount
+    }
+  }
+
   public init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     id = try container.decode(UUID.self, forKey: .id)

@@ -387,14 +387,7 @@ extension MaiCLI {
       await runtime.configureProjectInstructionDirectory(
         configuration?.use.agentsmd == .on ? AgentExecutionScope.directory : nil)
       await runtime.configurePlanning(configuration?.use.plan ?? true)
-      let selectedChat: AgentChat
-      if options.initialPrompt != nil, workspace.selectedChat?.historyWindow != nil {
-        selectedChat =
-          try store.loadChatHistory(id: workspace.selectedChat!.id) ?? workspace.selectedChat!
-      } else {
-        selectedChat = workspace.selectedChat!
-      }
-      var session = REPLSession(chat: selectedChat)
+      var session = REPLSession(chat: workspace.selectedChat!)
       if let configuration {
         session.runtimeConfiguration = AgentChatConfiguration(
           configuration: configuration, providerBaseURLs: setup.providerBaseURLs)

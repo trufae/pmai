@@ -71,6 +71,8 @@ public struct ChatHistoryWindow: Equatable, Sendable {
   public var totalCount: Int
   public var revision: UUID
   public var conversationCount: Int? = nil
+  /// Workspace entries defer loading the saved chat's settings and history.
+  public internal(set) var isMetadataOnly = false
   public var hasEarlier: Bool { range.lowerBound > 0 }
   public var hasLater: Bool { range.upperBound < totalCount }
 }

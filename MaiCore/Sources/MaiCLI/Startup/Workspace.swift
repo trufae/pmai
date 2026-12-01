@@ -121,6 +121,15 @@ extension MaiCLI {
     return tinted
   }
 
+  static func loadWorkspaceChat(
+    _ chat: AgentChat, from store: AgentChatStore, complete: Bool = false
+  ) throws -> AgentChat {
+    guard let window = chat.historyWindow, window.isMetadataOnly || complete else { return chat }
+    let loaded = try complete ? store.loadChatHistory(id: chat.id) : store.loadChatPage(id: chat.id)
+    guard let loaded else { throw CocoaError(.fileNoSuchFile) }
+    return loaded
+  }
+
   static func loadChatWorkspace(
     from store: AgentChatStore,
     initialProfile: SessionProfile,
@@ -146,6 +155,7 @@ extension MaiCLI {
       if let chat {
         // The chat snapshot owns its settings. Environment and configured
         // defaults seed new chats; only explicit flags change a resumed one.
+        let chat = try loadWorkspaceChat(chat, from: store, complete: options.initialPrompt != nil)
         var session = REPLSession(chat: chat)
         if let agentID = options.agentOverride,
           let agent = configuredAgents.first(where: { $0.id == agentID })
@@ -154,6 +164,11 @@ extension MaiCLI {
         }
         options.applyOverrides(to: &session.profile)
         if session.profile.instructions != chat.primaryAgent.instructions {
+          if chat.historyWindow != nil {
+            let profile = session.profile
+            session = REPLSession(chat: try loadWorkspaceChat(chat, from: store, complete: true))
+            session.profile = profile
+          }
           try applySystemInstructions(
             session.profile.instructions,
             replacing: chat.primaryAgent.instructions,

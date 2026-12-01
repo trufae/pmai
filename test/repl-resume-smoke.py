@@ -2,7 +2,7 @@
 """Check chat settings, launch precedence, and isolation without a model server."""
 import json
 from datetime import datetime
-from smoke import project_storage, clean_environment, run_repl
+from smoke import project_storage, clean_environment, read_chat, run_repl
 from pathlib import Path
 import sys
 import tempfile
@@ -169,8 +169,32 @@ def main():
         saved_agent = next(a for a in saved_config['agents'] if a['id'] == 'other')
         assert (saved_agent['provider'], saved_agent['model']) == ('hello', 'agent-model')
         assert saved_agent['options']['reasoningEffort'] == 'high', saved_agent
+
+        # Listing a legacy chat should leave it alone. Opening it can load
+        # older messages when an explicit instruction override needs them.
+        legacy_state = root / 'legacy'
+        legacy_state.mkdir()
+        legacy_path = legacy_state / retained_path.name
+        legacy_messages = [next(m for m in retained['messages'] if m['role'] == 'system')] + [
+            {'id': f'legacy-{i}', 'role': 'user', 'content': [{'text': {'_0': f'Legacy message {i}'}}]}
+            for i in range(65)
+        ]
+        legacy_bytes = json.dumps(retained | {'messages': legacy_messages}).encode()
+        legacy_path.write_bytes(legacy_bytes)
+        legacy_args = ['--state', str(legacy_state)]
+        output = run(['/chat list'], legacy_args)
+        assert 'retained' in output and '65 msg' in output, output
+        assert legacy_path.read_bytes() == legacy_bytes, 'listing migrated an unopened legacy chat'
+
+        output = run(['/chat info', '/msg log short'],
+                     [*legacy_args, '-r', 'retained', '--system', 'New legacy instructions.'])
+        assert '65 conversation, 66 total' in output and '(id: legacy-0)' in output, output
+        loaded_messages = read_chat(legacy_path)['messages']
+        assert loaded_messages[0]['content'] == [{'text': {'_0': 'New legacy instructions.'}}]
+        assert loaded_messages[1:] == legacy_messages[1:]
         print('PASS resume: saved settings, environment aliases, chat isolation, switching, '
-              'explicit flags, endpoints, saved defaults, one-shot continuation, and empty-store fallback')
+              'explicit flags, endpoints, saved defaults, one-shot continuation, legacy listing, '
+              'and empty-store fallback')
 
 
 if __name__ == '__main__':

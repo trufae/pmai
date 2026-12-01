@@ -43,10 +43,6 @@ public struct AgentChatSummary: ChatRecord, Decodable, Equatable, Sendable {
     var role: AgentRole
   }
 
-  private struct Ignored: Decodable {
-    init(from decoder: Decoder) throws {}
-  }
-
   /// Decodes the same layout as `AgentChat`, skipping message contents.
   public init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -55,16 +51,27 @@ public struct AgentChatSummary: ChatRecord, Decodable, Equatable, Sendable {
     let agent = try container.nestedContainer(keyedBy: AgentKeys.self, forKey: .primaryAgent)
     agentID = try agent.decode(String.self, forKey: .id)
     provider = try agent.decode(ProviderID.self, forKey: .provider)
-    model = try agent.decode(String.self, forKey: .model)
+    model = try agent.decodeIfPresent(String.self, forKey: .model) ?? ""
     createdAt = try container.decode(Date.self, forKey: .createdAt)
     updatedAt = try container.decode(Date.self, forKey: .updatedAt)
     isArchived = try container.decodeIfPresent(Bool.self, forKey: .isArchived) ?? false
     isPinned = try container.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
-    messageCount =
-      try container.decodeIfPresent(Int.self, forKey: .storedMessageCount)
-      ?? container.decode([RoleOnly].self, forKey: .messages).filter { $0.role != .system }.count
-    hasPendingContent =
-      !(try container.decodeIfPresent([Ignored].self, forKey: .pendingContent) ?? []).isEmpty
+    if let count = try container.decodeIfPresent(Int.self, forKey: .storedMessageCount) {
+      messageCount = count
+    } else {
+      var messages = try container.nestedUnkeyedContainer(forKey: .messages)
+      messageCount = 0
+      while !messages.isAtEnd {
+        if try messages.decode(RoleOnly.self).role != .system { messageCount += 1 }
+      }
+    }
+    hasPendingContent = if try container.contains(.pendingContent)
+      && !container.decodeNil(forKey: .pendingContent)
+    {
+      try !container.nestedUnkeyedContainer(forKey: .pendingContent).isAtEnd
+    } else {
+      false
+    }
   }
 
   public var displayTitle: String {
@@ -107,8 +114,8 @@ extension ChatFileStore where Chat == AgentChat {
       .sorted(by: AgentChatSummary.precedes)
   }
 
-  /// Loads every chat into a workspace that is already committed, so a later
-  /// `commit` writes only what the host changes.
+  /// Loads a committed workspace. Paged workspaces keep only listing entries
+  /// until the host requests a chat page or its complete history.
   public func loadWorkspace(
     selecting selectedChatID: UUID? = nil,
     paged: Bool = false,
@@ -118,7 +125,7 @@ extension ChatFileStore where Chat == AgentChat {
     if paged {
       for id in try chatIDs() {
         do {
-          if let chat = try loadChatPage(id: id, limit: 0), !chat.isDisposable {
+          if let chat = try loadChatListing(id: id), !chat.isDisposable {
             chats.append(chat)
           }
         } catch {
@@ -131,6 +138,22 @@ extension ChatFileStore where Chat == AgentChat {
     var workspace = AgentChatWorkspace(chats: chats, selectedChatID: selectedChatID)
     workspace.markCommitted()
     return workspace
+  }
+
+  private func loadChatListing(id: UUID) throws -> AgentChat? {
+    let url = fileURL(for: id)
+    return try ChatStorageAccess.withLock(at: url) {
+      guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+      let manifest = try ChatChunkManifest.read(at: url)
+      let data = try manifest?.metadata ?? Data(contentsOf: url, options: .mappedIfSafe)
+      let listing = try coding.makeDecoder().decode(AgentChat.Listing.self, from: data)
+      let count = manifest?.count ?? listing.inlineMessageCount
+      var chat = listing.chat
+      chat.historyWindow = .init(
+        range: count..<count, totalCount: count, revision: manifest?.revision ?? UUID(),
+        conversationCount: listing.conversationCount, isMetadataOnly: true)
+      return chat
+    }
   }
 
   /// Writes the chats the workspace changed, deletes the ones it removed or

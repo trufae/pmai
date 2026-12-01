@@ -14,6 +14,7 @@ import MaiCore
 extension MaiCLI {
   static func handleWorkspaceChatCommand(
     _ argument: String,
+    store: AgentChatStore,
     session: inout REPLSession,
     workspace: inout AgentChatWorkspace,
     chatTitles: inout [UUID: String],
@@ -22,7 +23,7 @@ extension MaiCLI {
     configuration: MaiConfiguration?,
     chatProcess: AgentPID? = nil,
     terminal: TerminalWriter
-  ) async {
+  ) async throws {
     let parts = argument.split(maxSplits: 2, whereSeparator: \Character.isWhitespace).map(
       String.init)
     guard let action = parts.first?.lowercased(), !action.isEmpty else {
@@ -81,8 +82,8 @@ extension MaiCLI {
         await terminal.line("Already in '\(chat.displayTitle)'.")
         return
       }
-      await switchSession(
-        to: chat, session: &session, workspace: &workspace,
+      try await switchSession(
+        to: chat, store: store, session: &session, workspace: &workspace,
         terminal: terminal)
     case "next", "previous", "prev":
       let ordered = chronologicalChats(workspace)
@@ -94,15 +95,16 @@ extension MaiCLI {
       }
       let offset = action == "next" ? 1 : -1
       let chat = ordered[(current + offset + ordered.count) % ordered.count]
-      await switchSession(
-        to: chat, session: &session, workspace: &workspace,
+      try await switchSession(
+        to: chat, store: store, session: &session, workspace: &workspace,
         terminal: terminal)
     case "info", "show":
       guard let chat = rest.isEmpty ? session.chat : resolveChat(rest, in: workspace) else {
         await terminal.line("Usage: /chat info [INDEX|ID|TITLE]")
         return
       }
-      await terminal.line(chatInfo(chat, workspace: workspace, selectedID: session.id))
+      await terminal.line(
+        try chatInfo(loadWorkspaceChat(chat, from: store), workspace: workspace, selectedID: session.id))
     case "session":
       switch rest.lowercased() {
       case "":
@@ -146,6 +148,9 @@ extension MaiCLI {
         await terminal.line("'\(chat.displayTitle)' is already \(pinned ? "pinned" : "unpinned").")
         return
       }
+      if chat.id != session.id {
+        chat = try loadWorkspaceChat(chat, from: store, complete: true)
+      }
       chat.isPinned = pinned
       chat.touch()
       if chat.id == session.id {
@@ -155,7 +160,7 @@ extension MaiCLI {
       workspace.upsert(chat)
       await terminal.line("\(pinned ? "📌 Pinned" : "Unpinned") '\(chat.displayTitle)'.")
     case "archive":
-      guard let chat = rest.isEmpty ? session.chat : resolveChat(rest, in: workspace) else {
+      guard var chat = rest.isEmpty ? session.chat : resolveChat(rest, in: workspace) else {
         await terminal.line("Usage: /chat archive [INDEX|ID|TITLE]")
         return
       }
@@ -168,7 +173,9 @@ extension MaiCLI {
         return
       }
       guard chat.id == session.id else {
-        workspace.setArchived(true, id: chat.id)
+        chat = try loadWorkspaceChat(chat, from: store, complete: true)
+        chat.setArchived(true)
+        workspace.upsert(chat)
         await terminal.line("Archived '\(chat.displayTitle)'.")
         return
       }
@@ -179,7 +186,7 @@ extension MaiCLI {
         chat: workspace.startNewChat(primaryAgent: session.profile.agentDefinition, keeping: openTabs))
       await terminal.line("Archived '\(chat.displayTitle)' and started a new chat.")
     case "unarchive", "restore":
-      guard let chat = rest.isEmpty ? session.chat : resolveChat(rest, in: workspace) else {
+      guard var chat = rest.isEmpty ? session.chat : resolveChat(rest, in: workspace) else {
         await terminal.line("Usage: /chat unarchive INDEX|ID|TITLE")
         return
       }
@@ -192,7 +199,9 @@ extension MaiCLI {
         session.touch()
         workspace.upsert(session.chat, selecting: true)
       } else {
-        workspace.setArchived(false, id: chat.id)
+        chat = try loadWorkspaceChat(chat, from: store, complete: true)
+        chat.setArchived(false)
+        workspace.upsert(chat)
       }
       await terminal.line("Restored '\(chat.displayTitle)' to the active chats.")
     case "del", "delete", "rm":
@@ -205,9 +214,16 @@ extension MaiCLI {
         await terminal.line("Usage: /chat del INDEX|ID|TITLE [...] (permanent; /chat archive keeps it)")
         return
       }
-      var deletedIDs: Set<UUID> = []
-      for chat in matches where deletedIDs.insert(chat.id).inserted {
-        _ = workspace.removeChat(id: chat.id)
+      let deletedIDs = Set(matches.map(\.id))
+      let next: AgentChat? = if deletedIDs.contains(session.id),
+        let candidate = workspace.orderedChats.first(where: { !deletedIDs.contains($0.id) })
+      {
+        try loadWorkspaceChat(candidate, from: store)
+      } else {
+        nil
+      }
+      for chat in matches {
+        guard workspace.removeChat(id: chat.id) != nil else { continue }
         if chat.id != session.id {
           await terminal.line("Deleted '\(chat.displayTitle)'.")
         }
@@ -216,8 +232,8 @@ extension MaiCLI {
         return
       }
       let title = session.chat.displayTitle
-      if let next = workspace.activeChats.first ?? workspace.orderedChats.first {
-        _ = workspace.selectChat(id: next.id)
+      if let next {
+        workspace.upsert(next, selecting: true)
         session = REPLSession(chat: next)
         await terminal.line("Deleted '\(title)'; switched to '\(session.title)'.")
       } else {
@@ -279,11 +295,13 @@ extension MaiCLI {
 
   static func switchSession(
     to chat: AgentChat,
+    store: AgentChatStore,
     session: inout REPLSession,
     workspace: inout AgentChatWorkspace,
     terminal: TerminalWriter
-  ) async {
-    _ = workspace.selectChat(id: chat.id)
+  ) async throws {
+    let chat = try loadWorkspaceChat(chat, from: store)
+    workspace.upsert(chat, selecting: true)
     session = REPLSession(chat: chat)
     let status = chat.isArchived ? ", archived" : ""
     await terminal.line(
@@ -395,7 +413,7 @@ extension MaiCLI {
       "ID:       \(chat.id.uuidString)",
       "Session:  \(chat.sessionID)",
       "Agent:    \(chat.primaryAgent.id) (\(chat.primaryAgent.provider) / \(chat.primaryAgent.model))",
-      "Messages: \(count) conversation, \(chat.messages.count) total",
+      "Messages: \(count) conversation, \(chat.historyWindow?.totalCount ?? chat.messages.count) total",
       "Started:  \(ChatDatePresentation.timestamp(chat.createdAt))",
       "Updated:  \(ChatDatePresentation.timestamp(chat.updatedAt)) (\(ChatDatePresentation.groupTitle(for: chat.updatedAt)))",
       "Status:   \(status)",

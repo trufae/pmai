@@ -279,22 +279,7 @@ extension MaiCLI {
     var catalogs = catalogs
     var project = project
     var store = store
-    var selectedChat = workspace.selectedChat!
-    if selectedChat.historyWindow != nil {
-      let initialStore = store
-      let id = selectedChat.id
-      do {
-        if let page = try await Task.detached(
-          priority: .userInitiated,
-          operation: {
-            try initialStore.loadChatPage(id: id)
-          }
-        ).value {
-          selectedChat = page
-        }
-      } catch { await terminal.line(error.localizedDescription, to: .standardError) }
-    }
-    var session = REPLSession(chat: selectedChat)
+    var session = REPLSession(chat: workspace.selectedChat!)
     await logDiagnosticConfiguration(
       session: session, configuration: configuration, runtime: runtime, services: services)
     let localProfile = session.profile
@@ -3465,7 +3450,8 @@ extension MaiCLI {
                 let chat = workspace.chats.first { $0.id == remoteReturnChatID }
                   ?? workspace.orderedChats.first { !$0.primaryAgent.provider.rawValue.hasPrefix("remote.") }
                 if let chat {
-                  await switchSession(to: chat, session: &session, workspace: &workspace, terminal: terminal)
+                  try await switchSession(
+                    to: chat, store: store, session: &session, workspace: &workspace, terminal: terminal)
                 } else {
                   let agent = configuration?.agents.first { $0.id == configuration?.defaultAgent }
                     ?? localProfile.agentDefinition
@@ -3774,9 +3760,9 @@ extension MaiCLI {
                 let target = try home.openProject(atWorkingDirectory: URL(fileURLWithPath: directory))
                 if target.id == project.id { await terminal.line("Already in '\(project.displayName)'."); break }
                 let nextStore = home.chatStore(for: target)
-                var nextWorkspace = try nextStore.loadWorkspace()
+                var nextWorkspace = try nextStore.loadWorkspace(paged: true)
                 if let chat = nextWorkspace.orderedChats.first(where: { !$0.isArchived }) ?? nextWorkspace.orderedChats.first {
-                  _ = nextWorkspace.selectChat(id: chat.id)
+                  nextWorkspace.upsert(try loadWorkspaceChat(chat, from: nextStore), selecting: true)
                 } else {
                   let agent = configuration?.agents.first { $0.id == configuration?.defaultAgent } ?? localProfile.agentDefinition
                   nextWorkspace.startNewChat(primaryAgent: agent)
@@ -3934,23 +3920,24 @@ extension MaiCLI {
             workspace.upsert(session.chat, selecting: true)
             let previousSession = session
             let previousWorkspace = workspace
-            if name == "/msg" {
-              await handleMessageCommand(
-                argument, session: &session, runtime: runtime, terminal: terminal)
-            } else {
-              await handleWorkspaceChatCommand(
-                argument,
-                session: &session,
-                workspace: &workspace,
-                chatTitles: &loop.chatTitles,
-                openTabs: Set(tabs),
-                runtime: runtime,
-                configuration: configuration,
-                chatProcess: chatProcessIDs[session.id],
-                terminal: terminal)
-              await refreshTerminalTitle()
-            }
             do {
+              if name == "/msg" {
+                await handleMessageCommand(
+                  argument, session: &session, runtime: runtime, terminal: terminal)
+              } else {
+                try await handleWorkspaceChatCommand(
+                  argument,
+                  store: store,
+                  session: &session,
+                  workspace: &workspace,
+                  chatTitles: &loop.chatTitles,
+                  openTabs: Set(tabs),
+                  runtime: runtime,
+                  configuration: configuration,
+                  chatProcess: chatProcessIDs[session.id],
+                  terminal: terminal)
+                await refreshTerminalTitle()
+              }
               try await restoreChatConfiguration(
                 previous: previousSession,
                 isNewChat: !previousWorkspace.chats.contains { $0.id == session.id })
