@@ -474,7 +474,7 @@ extension MaiCLI {
       Ctrl+W delete word · Ctrl+C or /stop interrupt the run · Ctrl+Z suspend
       Voice: Ctrl+Space records/sends · Ctrl+G discards
       Ctrl+N or Ctrl+T opens a new chat tab · Ctrl+D closes the current tab or exits on the last tab
-      Page Up/Down and the mouse wheel scroll the transcript in buffer mode
+      In buffer mode, click either pane to focus it. The mouse wheel scrolls the pane under the pointer.
       Tab on an empty prompt focuses /view; j/k scroll, J/K page, g/G top/bottom, Space layout, Enter fullscreen, / search, v/V resize, q closes
       Alt+1…9 selects an agent slot · Ctrl+Left/Right cycles agent conversations
       Extended keyboards also support Ctrl+1…9 and Ctrl+Tab/Ctrl+Shift+Tab

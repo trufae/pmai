@@ -49,7 +49,7 @@ protocol LineEditorSurface: AnyObject {
   func toggleViewFullscreen()
   func setViewSearching(_ searching: Bool)
   func closeView()
-  func handleMouse(_ event: TerminalMouseEvent) -> REPLTabSelection?
+  func handleMouse(_ event: TerminalMouseEvent, allowViewFocus: Bool) -> REPLTabSelection?
   /// Text that belongs with the output, such as completion candidates.
   func emit(_ text: String)
   /// The line drawn above a fresh prompt, or nothing.
@@ -83,7 +83,7 @@ extension LineEditorSurface {
   func toggleViewFullscreen() {}
   func setViewSearching(_ searching: Bool) {}
   func closeView() {}
-  func handleMouse(_ event: TerminalMouseEvent) -> REPLTabSelection? { nil }
+  func handleMouse(_ event: TerminalMouseEvent, allowViewFocus: Bool) -> REPLTabSelection? { nil }
   func pendingInput() -> [UInt8] { [] }
   /// Surfaces with no status row simply do not show the menu.
   func drawCompletionMenu(_ menu: CompletionMenu?) {}
@@ -606,9 +606,10 @@ final class TerminalLineEditor {
         case .paste(let text):
           query += normalizedPaste(text).filter { $0 >= 32 && $0 != 127 }
         case .mouse(let event):
-          if handleMouse(event) {
+          if handleMouse(event) || surface?.viewHasFocus != true {
             viewSearch = nil
             surface?.setViewSearching(false)
+            redraw(prompt: prompt, bytes: bytes, cursor: cursor)
           }
           continue
         default: continue
@@ -621,10 +622,12 @@ final class TerminalLineEditor {
       }
       if case .mouse(let event) = key {
         _ = handleMouse(event)
+        if case .press = event.action, surface?.viewHasFocus == true { dismissCompletion() }
         continue
       }
       if activePrompt.isModal { surface?.focusPrompt() }
-      if !activePrompt.isModal, case .byte(9) = key, bytes.isEmpty,
+      if !activePrompt.isModal, case .byte(9) = key,
+        bytes.isEmpty || surface?.viewHasFocus == true,
         surface?.toggleViewFocus() == true
       {
         dismissCompletion()
@@ -869,7 +872,8 @@ final class TerminalLineEditor {
   /// answer. Only the REPL reader can navigate chats.
   @discardableResult
   private func handleMouse(_ event: TerminalMouseEvent) -> Bool {
-    guard let selection = surface?.handleMouse(event), tracksPromptUpdates, let onTabSwitch else {
+    guard let selection = surface?.handleMouse(event, allowViewFocus: !activePrompt.isModal),
+      tracksPromptUpdates, let onTabSwitch else {
       return false
     }
     onTabSwitch(selection)
@@ -1231,7 +1235,7 @@ final class TerminalLineEditor {
       case .outputBoundary(let toEnd):
         surface?.scrollOutput(toEnd: toEnd)
       case .mouse(let event):
-        if handleMouse(event) { return .cancelled }
+        if handleMouse(event) || surface?.viewHasFocus == true { return .cancelled }
       case .switchTab(let selection):
         if tracksPromptUpdates { onTabSwitch?(selection) }
         return .cancelled

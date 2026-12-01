@@ -713,24 +713,24 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
 
   func toggleViewFocus() -> Bool {
     lock.withLock {
-      guard active, ui.mode == .buffer, view != nil, viewHeight > 0 else { return false }
-      view?.focused.toggle()
-      drawViewRows()
-      if isVerticalView { drawStatusLine() }
-      placeCaret()
+      guard active, let focused = view?.focused, viewHeight > 0 else { return false }
+      setViewFocus(!focused)
       return true
     }
   }
 
   func focusPrompt() {
-    lock.withLock {
-      guard view?.focused == true else { return }
-      view?.focused = false
-      guard active else { return }
-      drawViewRows()
-      if isVerticalView { drawStatusLine() }
-      placeCaret()
-    }
+    lock.withLock { setViewFocus(false) }
+  }
+
+  /// Called under the screen lock.
+  private func setViewFocus(_ focused: Bool) {
+    guard let previous = view?.focused, previous != focused else { return }
+    view?.focused = focused
+    guard active else { return }
+    drawViewRows()
+    if isVerticalView { drawStatusLine() }
+    placeCaret()
   }
 
   func scrollView(lines: Int) {
@@ -746,12 +746,12 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     }
   }
 
-  func handleMouse(_ event: TerminalMouseEvent) -> REPLTabSelection? {
+  func handleMouse(_ event: TerminalMouseEvent, allowViewFocus: Bool) -> REPLTabSelection? {
     if case .press = event.action { dismissSelection() }
     let (handled, selection) = handleTabMouse(event)
     if handled { return selection }
     if case .scroll(let direction, let horizontal) = event.action {
-      if !horizontal { scrollOutput(wheel: direction, pages: 0) }
+      if !horizontal { scrollOutput(wheel: direction, pages: 0, toEnd: nil, mouse: event) }
       return nil
     }
     var historyRequest: (loader: @Sendable (Bool) -> Void, earlier: Bool)?
@@ -774,17 +774,26 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
         }
         return
       }
-      let outputWidth = paneContentWidth(inView: false)
-      let contentColumn = outputColumn + (ui.scrollbar < 0 ? outputColumns - outputWidth : 0)
-      if case .press = event.action, outputHeight > 0,
-        event.column >= contentColumn,
-        event.column < contentColumn + outputWidth,
-        event.row >= outputOrigin, event.row < outputOrigin + outputHeight,
-        transcript.toggleToolGroup(row: event.row - outputOrigin)
-      {
-        drawOutputRows()
-        placeCaret()
-        return
+      if case .press = event.action {
+        let inOutput = isInOutput(event)
+        if allowViewFocus, viewHeight > 0 {
+          if isInView(event) {
+            setViewFocus(true)
+          } else if inOutput || (event.row >= firstInputRow && event.row <= rows && event.column <= columns) {
+            setViewFocus(false)
+          }
+        }
+        if inOutput {
+          let outputWidth = paneContentWidth(inView: false)
+          let contentColumn = outputColumn + (ui.scrollbar < 0 ? outputColumns - outputWidth : 0)
+          if (contentColumn..<(contentColumn + outputWidth)).contains(event.column),
+            transcript.toggleToolGroup(row: event.row - outputOrigin)
+          {
+            drawOutputRows()
+            placeCaret()
+            return
+          }
+        }
       }
       guard viewHeight > 0, view?.fullscreen != true else { draggingViewSeparator = false; return }
       switch event.action {
@@ -1484,9 +1493,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     if case .press = event.action {
       scrollbarDrag = nil
       let inView = isInView(event)
-      let inOutput = outputHeight > 0 && event.row >= outputOrigin && event.row < outputOrigin + outputHeight
-        && event.column >= outputColumn && event.column < outputColumn + outputColumns
-      guard inView || inOutput else { return false }
+      guard inView || isInOutput(event) else { return false }
       if inView { updateViewBuffer() }
       let width = paneContentWidth(inView: inView)
       let origin = inView ? viewColumn : outputColumn
@@ -1547,16 +1554,15 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     scrollOutput(wheel: 0, pages: 0, toEnd: toEnd)
   }
 
-  private func scrollOutput(wheel: Int, pages: Int, toEnd: Bool?) {
-    let loader: (@Sendable (Bool) -> Void)? = lock.withLock {
-      outputConversation.historyLoader
-    }
-    var loadEarlier: Bool?
+  private func scrollOutput(wheel: Int, pages: Int, toEnd: Bool?, mouse: TerminalMouseEvent? = nil) {
+    var historyRequest: (loader: @Sendable (Bool) -> Void, earlier: Bool)?
     lock.withLock {
       guard active, ui.mode == .buffer else { return }
       refreshSize()
+      let inView = viewHeight > 0 && (mouse.map { isInView($0) || view?.fullscreen == true }
+        ?? (view?.focused == true))
       let changed: Bool
-      if view?.focused == true, viewHeight > 0 {
+      if inView {
         updateViewBuffer()
         let height = viewContentHeight
         let width = paneContentWidth(inView: true)
@@ -1574,10 +1580,10 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
         }
       }
       let conversation = outputConversation
-      if view?.focused != true, let window = conversation.historyWindow {
+      if !inView, let window = conversation.historyWindow, let loader = conversation.historyLoader {
         let direction = toEnd.map { $0 ? 1 : -1 } ?? (wheel + pages)
-        if direction < 0, transcript.isAtBeginning, window.hasEarlier { loadEarlier = true }
-        if direction > 0, transcript.isFollowing, window.hasLater { loadEarlier = false }
+        if direction < 0, transcript.isAtBeginning, window.hasEarlier { historyRequest = (loader, true) }
+        if direction > 0, transcript.isFollowing, window.hasLater { historyRequest = (loader, false) }
       }
       if changed {
         if wheel != 0 && pages == 0 {
@@ -1587,7 +1593,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
         }
       }
     }
-    if let loadEarlier { loader?(loadEarlier) }
+    if let historyRequest { historyRequest.loader(historyRequest.earlier) }
   }
 
   func drawSeparator(styled: String?) {
@@ -1670,6 +1676,11 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
   private func isInView(_ event: TerminalMouseEvent) -> Bool {
     event.row >= contentOrigin && event.row < contentOrigin + viewHeight
       && event.column >= viewColumn && event.column < viewColumn + viewColumns
+  }
+
+  private func isInOutput(_ event: TerminalMouseEvent) -> Bool {
+    event.row >= outputOrigin && event.row < outputOrigin + outputHeight
+      && event.column >= outputColumn && event.column < outputColumn + outputColumns
   }
 
   private func paneContentWidth(inView: Bool) -> Int {
@@ -1884,7 +1895,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     let focused = view?.focused == true
     let focus = focused
       ? "view focused · Space layout · Enter fullscreen · / search · j/k scroll · J/K page · g/G top/bottom · v/V resize · q close · Tab prompt"
-      : "Tab on empty prompt to focus"
+      : "click to focus · Tab on empty prompt"
     let resizeHint = isVerticalView ? "" : " · drag to resize"
     let position = view!.buffer.isFollowing ? ""
       : " · \(view!.buffer.scrollPercentage(width: width, height: contentHeight))%"

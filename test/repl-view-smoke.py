@@ -140,6 +140,16 @@ def main(binary):
                 captured.clear()
                 os.write(master, text.encode())
 
+            def click(column, row):
+                return f'\x1b[<0;{column};{row}M\x1b[<0;{column};{row}m'
+
+            def wait_until(condition):
+                deadline = time.monotonic() + 15
+                while not condition():
+                    assert process.poll() is None, captured.decode(errors='replace')
+                    assert time.monotonic() < deadline, screen
+                    read_for(.05)
+
             def separator():
                 if '── view:' in screen.get(rows - 1, ''):
                     return rows - 1
@@ -262,7 +272,7 @@ def main(binary):
                 send('G')
                 wait_for('THOUGHT_39')
                 send('\t')
-                wait_for('Tab on empty prompt to focus')
+                wait_for('click to focus')
                 for mode in ('three', 'status', 'full'):
                     send(f'/set ui.thinking {mode}\r')
                     wait_for(f'Set ui.thinking = {mode}.')
@@ -290,8 +300,10 @@ def main(binary):
                         assert not scrollbar_spans, scrollbar_spans
                         watched = top()
                         send(f'\x1b[<0;{columns};2M\x1b[<32;{columns};{separator()-1}M\x1b[<0;{columns};{separator()-1}m')
-                        read_for()
+                        wait_for('view focused')
                         assert top() == watched, screen
+                        send(click(2, rows))
+                        wait_for('click to focus')
                 # Drag the view scrollbar without focusing it; the chat stays put.
                 conversation = bottom()
                 handles = [row for row in range(2, separator()) if scrollbar.get(row) == '44']
@@ -312,7 +324,7 @@ def main(binary):
                 send(f'\x1b[<0;{columns};{rows-3}M\x1b[<0;{columns};{rows-3}m')
                 read_for()
                 original_top, original_bottom = top(), bottom()
-                send('\t')
+                send(click(2, 2))
                 wait_for('view focused')
                 assert '\x1b[44;97;1m' in styled_screen[separator()], styled_screen
                 assert len(screen[separator()]) == columns, screen[separator()]
@@ -364,15 +376,20 @@ def main(binary):
                 send('\x06')
                 wait_for('LIVE_THOUGHT')
                 assert top() == latest and bottom() == original_bottom, screen
-                send('\x1b[<64;2;2M')
-                read_for()
-                assert top() != latest and bottom() == original_bottom, screen
-                send('\x1b[<65;2;2M')
-                wait_for('LIVE_THOUGHT')
-                send('\t')
-                wait_for('Tab on empty prompt')
+                # The wheel follows the pointer while keyboard focus stays put.
+                send(f'\x1b[<64;2;{separator()+1}M')
+                wait_until(lambda: bottom() != original_bottom)
+                assert top() == latest and not cursor_visible, screen
+                send(click(2, separator() + 1))
+                wait_for('click to focus')
                 assert cursor_visible
                 assert '\x1b[48;2;0;34;68m' in styled_screen[separator()], styled_screen
+                conversation = bottom()
+                send('\x1b[<64;2;2M')
+                wait_until(lambda: top() != latest)
+                assert bottom() == conversation and cursor_visible, screen
+                send('\x1b[<65;2;2M')
+                wait_until(lambda: top() == latest)
                 send('\x1b[6~' * 20)  # Resume following the conversation after its scrollbar tests.
                 read_for()
                 chunks.put('STREAM_ANSWER\n')
@@ -448,7 +465,7 @@ def main(binary):
                 assert separator() == 6, screen
                 send('\x1b[<0;10;2M\x1b[<32;10;9M\x1b[<0;10;9m')
                 read_for()
-                assert separator() == 6, screen  # Presses outside the separator are ignored.
+                assert separator() == 6, screen  # Only presses on the separator start a resize.
                 send('\x1b[<2;10;6M\x1b[<34;10;9M\x1b[<2;10;9m')
                 read_for()
                 assert separator() == 6, screen  # Only the left button starts a resize.
@@ -802,10 +819,15 @@ def main(binary):
                 assert {(rows - 2, 1), (rows - 2, view_column)} <= positions, positions
                 # Both vertical panes and their divider use the full background,
                 # even where a short row leaves blank cells beside its text.
-                send('\t/theme color bgcolor #123456\r')
+                send(click(2, 2) + '/theme color bgco')
+                wait_for('/theme color bgco')
+                send(click(view_column + 1, 2) + '/discardquery')
+                wait_for('/discardquery')
+                assert 'view focused' in screen[rows - 1], screen
+                send(click(2, rows) + 'lor #123456\r')
                 wait_for('Set theme color bgcolor = #123456.')
                 assert '── view: message log' in screen[rows - 1][view_column - 1:], screen
-                assert 'view focused' not in screen[rows - 1], screen
+                assert 'view focused' not in screen[rows - 1] and cursor_visible, screen
                 painted = captured.decode(errors='replace')
                 background = '\x1b[0m\x1b[48;2;18;52;86m'
                 assert f'\x1b[2;1H{background}' in painted, painted
@@ -836,8 +858,6 @@ def main(binary):
                 wait_for('PAGED_129')
                 send('\x1b[<0;36;2M\x1b[<0;36;2m')
                 wait_for('PAGED_000')
-                assert all(int(move[2]) >= 35 for move in MOVE.finditer(captured.decode(errors='replace'))
-                           if 2 <= int(move[1]) < rows - 2), captured
                 send('\t/set ui.scrollbar 1\r')
                 wait_for('Set ui.scrollbar = 1.')
                 send('\t')
