@@ -82,7 +82,7 @@ def main():
             # but truncates transcript lines when narrowing the screen.
             transcript = ''.join(state['history'] + state['screen'][:-2])
             assert message in transcript, ('transcript was truncated', state)
-            assert state['screen'][-1].startswith('#1> '), state
+            assert state['screen'][-1].startswith(f'{root.name}> '), state
             assert state['wraps'], 'normal transcript reflow must remain enabled'
 
         try:

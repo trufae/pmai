@@ -60,6 +60,7 @@ def main(binary):
     try:
         with tempfile.TemporaryDirectory(prefix='pmai-conversations-') as directory:
             root = Path(directory)
+            prompt = f'{root.name}> '
             config = root / 'config.json'
             config.write_text(json.dumps({
                 'defaultAgent': 'main',
@@ -129,7 +130,8 @@ def main(binary):
                 send(f'\x1b[<0;{column};1M\x1b[<0;{column};1m')
 
             try:
-                wait_for('> ')
+                wait_until(lambda: prompt in screen.get(26, '') and 'mock::fixture' in screen.get(25, ''))
+                assert root.name not in screen[25], screen
                 send('/chat rename Tab parent\r')
                 wait_for('Chat renamed')
                 send('ROOT_REQUEST\r')
@@ -232,7 +234,7 @@ def main(binary):
                 os.close(master_old)
                 captured.clear()
                 screen.clear()
-                wait_for('#1>')
+                wait_for(prompt)
                 send('/subagents 2\r')
                 wait_for('Messages go to agent#2')
                 send('RESUMED_CHILD\r')
@@ -268,7 +270,7 @@ def main(binary):
                 os.close(master_old)
                 captured.clear()
                 screen.clear()
-                wait_until(lambda: 'New chat' in screen.get(1, '') and '> ' in screen.get(26, ''))
+                wait_until(lambda: 'New chat' in screen.get(1, '') and prompt in screen.get(26, ''))
                 send('/tab new Beta\r')
                 wait_until(lambda: '2 Beta' in screen.get(1, ''))
                 send('/tab prev\r/chat rename Alpha\r')
@@ -296,7 +298,9 @@ def main(binary):
                 send('unsent alpha')
                 wait_until(lambda: 'unsent alpha' in screen.get(26, ''))
                 click_tab('Beta')
-                wait_until(lambda: '#2>' in screen.get(26, '') and 'unsent alpha' not in screen[26])
+                wait_until(lambda: prompt in screen.get(26, '') and 'unsent alpha' not in screen[26])
+                send('/tab list\r')
+                wait_for('2. * ● Beta')
                 send('\x1b[27;5;49~')  # Ctrl+1 using xterm's modifyOtherKeys.
                 wait_until(lambda: 'unsent alpha' in screen.get(26, ''))
                 send('\x7f' * len('unsent alpha') + '/tab list\r')
@@ -320,15 +324,14 @@ def main(binary):
                 click_tab('‹')
                 wait_until(lambda: '1 Alpha' in screen.get(1, ''))
                 click_tab('Alpha')
-                wait_until(lambda: '#1>' in screen.get(26, ''))
                 send('\x1b[51;5u/tab list\r')
                 wait_for('3. * A longer third tab')
-                send('/tab next\r')
-                wait_until(lambda: '#1>' in screen.get(26, ''))
-                send('/tab prev\r')
-                wait_until(lambda: '3 A longer third tab' in screen.get(1, '') and '#1>' not in screen[26])
-                send('/tab use 1\r')
-                wait_until(lambda: '#1>' in screen.get(26, ''))
+                send('/tab next\r/tab list\r')
+                wait_for('1. * Alpha')
+                send('/tab prev\r/tab list\r')
+                wait_for('3. * A longer third tab')
+                send('/tab use 1\r/tab list\r')
+                wait_for('1. * Alpha')
                 send('/tab close\r')
                 wait_until(lambda: '1 A longer second tab' in screen.get(1, ''))
                 send('/tab close 2\r/tab close\r')

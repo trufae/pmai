@@ -75,7 +75,7 @@ def main():
                     return requests.get_nowait()
 
                 try:
-                    wait('> ')
+                    wait(f'{root.name}> ')
                     prompt_seconds = time.monotonic() - started
                     # Empty submissions must leave the prompt usable.
                     send('\n\n/version\n')
@@ -118,6 +118,9 @@ def main():
                     wait('Nothing to cancel.')
                     read_pty(master, output, .2)
                     assert requests.empty(), 'Explicit voice listing was fetched again for completion'
+                    (root / 'second repo').mkdir()
+                    send('/cd second repo\n')
+                    wait('second repo> ')
                     send('/exit\n')
                     deadline = time.monotonic() + 8
                     while process.poll() is None:

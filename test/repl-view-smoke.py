@@ -710,7 +710,7 @@ def main(binary):
                 os.close(slave)
                 captured.clear()
                 screen.clear()
-                wait_for('#1>')
+                wait_for(f'{root.name}> ')
                 send('/view pins\r')
                 wait_for('── view: pinned messages')
                 assert 'READ_ANSWER' in top(), screen

@@ -933,7 +933,7 @@ extension MaiCLI {
       let warnings = UsageWarnings.messages(context: usage, quota: quota, threshold: threshold)
       let warning = warnings.isEmpty ? "" : " · ⚠ " + warnings.joined(separator: " · ")
       return (
-        "\(activityMarker)\(strip) \(currentDirectoryName()) \(promptIdentity(identitySession, contextSize: liveContext, includeContext: loop.focus == .main || liveContext != nil, contextWindow: window))\(detail)\(warning)",
+        "\(activityMarker)\(strip) \(promptIdentity(identitySession, contextSize: liveContext, includeContext: loop.focus == .main || liveContext != nil, contextWindow: window))\(detail)\(warning)",
         running
       )
     }
@@ -946,13 +946,9 @@ extension MaiCLI {
       } else if configuration?.ui.broadcast == true {
         prompt = "@*> "
       } else if case .agent(let pid) = loop.focus {
-        // The prompt names the process a line goes to: a focused child, or the
-        // chat's own once it has run, so its pid is at hand for /jobs commands.
-        prompt = "#\(pid.rawValue)> "
-      } else if let pid = chatProcessIDs[session.id] {
         prompt = "#\(pid.rawValue)> "
       } else {
-        prompt = "> "
+        prompt = "\(visibleUITitle(currentDirectoryName()))> "
       }
       let title = loop.chatTitles[session.id] ?? ""
       let conversationID: String

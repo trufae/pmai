@@ -142,7 +142,7 @@ def main():
                 os.write(master, b'/msg log|less\r')
                 wait('(END)')
                 os.write(master, b'q')
-                wait('#1> ')
+                wait(f'{root.name}> ')
                 submit(b'/version > after-pager.txt')
                 assert (root / 'after-pager.txt').read_text() == version
             submit(paste('/msg last > pasted.txt'))

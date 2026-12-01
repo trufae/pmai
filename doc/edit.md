@@ -43,7 +43,8 @@ Alt+Enter or Ctrl+J also work when a terminal cannot distinguish Shift+Enter.
 `/set ui.line multi` (the default) wraps long typed or pasted text across rows
 without inserting extra newlines. `/set ui.line single` keeps one scrolling
 row and shows the current logical line in the prompt, such as `[2/3]>`.
-The prompt is `> `, or a short recipient marker such as `#1> ` or `@*> `.
+The main chat prompt shows the current directory name, such as `radare2> `.
+A focused agent or broadcast uses a recipient marker such as `#2> ` or `@*> `.
 Multiline input uses a left-aligned `> ` on continuation rows.
 `/theme color bgprompt COLOR` fills the entire input area, including empty space.
 Both settings work with `ui.mode classic` and `ui.mode buffer`. Up/Down walk

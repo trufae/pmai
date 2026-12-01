@@ -5,7 +5,6 @@ import json
 import os
 from pathlib import Path
 import pty
-import re
 import select
 import shlex
 import shutil
@@ -16,13 +15,13 @@ import tempfile
 import termios
 import time
 
-PROMPT = re.compile(rb'(?:#[0-9]+)?> ')
-
 
 def main():
     binary = str(Path(sys.argv[1]).resolve())
     with tempfile.TemporaryDirectory(prefix='pmai-suspend-') as directory:
-        root = Path(directory)
+        root = Path(directory) / 'repo'
+        root.mkdir()
+        prompt = f'{root.name}> '
         config = root / 'config.json'
         config.write_text(json.dumps({
             'version': 1, 'defaultAgent': 'smoke',
@@ -71,13 +70,13 @@ elif action == 'fail':
             os.write(master, data)
 
         def wait_for(text):
-            needle = re.compile(re.escape(text.encode())) if isinstance(text, str) else text
+            needle = text.encode()
             deadline = time.monotonic() + 15
-            while (match := needle.search(output)) is None:
+            while (index := output.find(needle)) < 0:
                 assert time.monotonic() < deadline, (text, output.decode(errors='replace'))
                 if select.select([master], [], [], .1)[0]:
                     output.extend(os.read(master, 65536))
-            end = match.end()
+            end = index + len(needle)
             captured = bytes(output[:end])
             del output[:end]
             return captured
@@ -124,7 +123,7 @@ elif action == 'fail':
             command = shlex.join([binary, '--config', str(config), '--home',
                                   str(root / 'home'), '--no-stream', '--no-markdown'])
             send(command.encode() + b'\n')
-            wait_for(PROMPT)
+            wait_for(prompt)
             job_pid = os.tcgetpgrp(master)
             assert job_pid != pid, 'pmai must have its own foreground process group'
 
@@ -224,7 +223,7 @@ elif action == 'fail':
                 fcntl.ioctl(master, termios.TIOCSWINSZ,
                             struct.pack('HHHH', 32 + cycle, 90 + cycle, 0, 0))
                 send(b'fg\n')
-                wait_for(PROMPT)
+                wait_for(prompt)
                 raw = termios.tcgetattr(master)
                 assert not raw[3] & (termios.ICANON | termios.ECHO | termios.ISIG), raw
                 assert not raw[0] & (termios.ICRNL | termios.IXON), raw
@@ -377,9 +376,9 @@ elif action == 'fail':
                 send(f'/set ui.mode {mode}\r'.encode())
                 wait_for(f'Set ui.mode = {mode}')
                 if mode == 'buffer':
-                    wait_for(PROMPT)
+                    wait_for(prompt)
                     send(b"!printf 'QUICK\\137TTY\\137OUTPUT\\n'\r")
-                    quick = wait_for('QUICK_TTY_OUTPUT') + wait_for(PROMPT)
+                    quick = wait_for('QUICK_TTY_OUTPUT') + wait_for(prompt)
                     assert b'\x1b[?1049l' not in quick and b'\x1b[?1049h' not in quick, quick
                 send(b'!kill -STOP $$; echo SHELL_RESUMED\r')
                 wait_for('Stopped')
@@ -388,7 +387,7 @@ elif action == 'fail':
                 send(b'fg\n')
                 wait_for('SHELL_RESUMED\r\n')
                 wait_for_foreground()
-                wait_for(PROMPT)
+                wait_for(prompt)
                 send(b'!echo SLEEP_READY; exec sleep 30\r')
                 wait_for('SLEEP_READY\r\n')
                 send(b'\x03')
@@ -403,7 +402,7 @@ elif action == 'fail':
             send(b'fg\n')
             wait_for('PIPE_RESUMED\r\n')
             wait_for_foreground()
-            wait_for(PROMPT)
+            wait_for(prompt)
             print('PASS: buffered slash-command pipe stop/resume', flush=True)
             if shutil.which('vim'):
                 ready = root / 'shell-vim-ready'
@@ -414,7 +413,7 @@ elif action == 'fail':
                 suspend_vim_twice(ready)
                 send(b':wq\r')
                 wait_for('\x1b[?1049h')
-                wait_for(PROMPT)
+                wait_for(prompt)
                 assert (root / 'shell-notes.txt').read_text() == 'SHELL_VIM_EDIT\n'
                 print('PASS: buffer shell handoff preserves real Vim editing')
             if shutil.which('less'):
@@ -424,14 +423,14 @@ elif action == 'fail':
                 send(b'!cat pager.txt | less\r')
                 wait_for('PAGER_ROW_0')
                 send(b'q')
-                wait_for(PROMPT)
+                wait_for(prompt)
                 send(b'/provider\r')
                 wait_for('Current provider: other')
                 print('PASS: buffer shell pipeline gives less a controlling tty and returns stdin to the REPL')
                 send(b'/version | less\r')
                 wait_for('(END)')
                 send(b'q')
-                wait_for(PROMPT)
+                wait_for(prompt)
                 print('PASS: buffered slash-command pipe hands off to less', flush=True)
             send(b'/set ui.mode classic\r')
             wait_for('Set ui.mode = classic')
