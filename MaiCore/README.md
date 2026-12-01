@@ -328,9 +328,9 @@ switches the agent to that prompt and then sends `TEXT`. User prompts are
 reusable messages kept under `prompts.user`: `/prompts add NAME TEXT`,
 `/prompts edit NAME` (or `/edit user NAME`), `/prompts show NAME`, and
 `/prompts del NAME` manage them, and one named like a builtin prompt — `goal`,
-`newapp`, `tldr`, `followup`, `qa`, shared with the iOS app — replaces it. `/prompt`
-shows the active agent's system prompt and `/prompt NAME` points that agent at
-another one.
+`newapp`, `tldr`, `followup`, `qa`, `verdict`, shared with the iOS app — replaces it.
+`/prompt` shows the active agent's system prompt and `/prompt NAME` points that
+agent at another one.
 `/prompt add NAME TEXT` creates a prompt from one line, `/prompt edit [NAME]`
 edits or creates one in `$EDITOR`, `/prompt show NAME` prints one, and
 `/prompt del NAME` drops an unused one. Agents store the association in

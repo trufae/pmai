@@ -107,7 +107,7 @@ public struct UserPrompt: Identifiable, Codable, Equatable, Sendable {
 
   /// The prompts every host offers without configuration. A user prompt
   /// with the same command name takes precedence.
-  public static let builtins = [goal, newApp, tldr, followUp, qa]
+  public static let builtins = [goal, newApp, tldr, followUp, qa, verdict]
 
   public static let goal = UserPrompt(
     id: UUID(uuidString: "3E95C9C9-9E2D-4E3F-A7A8-4AD40A69D0B1")!,
@@ -169,6 +169,12 @@ public struct UserPrompt: Identifiable, Codable, Equatable, Sendable {
 
       Output only an unnumbered Markdown bullet list of exactly 10 lines. Each line must contain one short question followed by exactly one emoji: 🟢 for yes, 🔴 for no. Use the format "- Short question? 🟢" or "- Short question? 🔴". No written yes/no, explanations, headings, introduction, conclusion, or other emojis. Make each question specific enough that a red answer shows what still needs attention.
       """
+  )
+
+  public static let verdict = UserPrompt(
+    id: UUID(uuidString: "D144C0FF-4B9A-4F9E-8050-1180396F58CB")!,
+    name: "verdict",
+    text: "are the unstaged changes (or last commit or the commits in this branch) better or worse? falser or slower? smelly or shiny? buggy or clean? show a table with emojis and short bullet points"
   )
 }
 
