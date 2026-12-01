@@ -269,8 +269,33 @@ public struct AgentChat: PagedStoredChat, Equatable {
     var chat = self
     chat.id = UUID()
     chat.sessionID = ChatSession.newID()
-    chat.commands = commands.map { $0.copied(to: chat.sessionID) }
-    chat.diagnostics = diagnostics.map { $0.copied(to: chat.sessionID) }
+    chat.historyChanges = ChatHistoryChanges()
+    // Both chats can be open in the same supervisor. Each copy needs its own
+    // run identities while keeping the tree and its historical records linked.
+    let runIDs = Dictionary(subagents.map { ($0.runID, UUID()) }, uniquingKeysWith: { first, _ in first })
+    for index in chat.subagents.indices {
+      let runID = chat.subagents[index].runID
+      chat.subagents[index].runID = runIDs[runID] ?? runID
+      chat.subagents[index].conversationID = nil
+      chat.subagents[index].parentRunID = chat.subagents[index].parentRunID.flatMap { runIDs[$0] }
+      chat.subagents[index].conversationRequest?.sessionID = chat.sessionID
+    }
+    func remap(_ context: AgentEventContext) -> AgentEventContext {
+      var copy = context
+      copy.runID = runIDs[context.runID] ?? context.runID
+      copy.parentRunID = context.parentRunID.map { runIDs[$0] ?? $0 }
+      return copy
+    }
+    chat.commands = commands.map {
+      var record = $0.copied(to: chat.sessionID)
+      record.run = remap(record.run)
+      return record
+    }
+    chat.diagnostics = diagnostics.map {
+      var record = $0.copied(to: chat.sessionID)
+      record.context = remap(record.context)
+      return record
+    }
     let title = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     chat.title = title.isEmpty ? "\(displayTitle) (fork)" : title
     chat.createdAt = date

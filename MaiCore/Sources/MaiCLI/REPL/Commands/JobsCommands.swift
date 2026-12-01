@@ -233,6 +233,6 @@ extension MaiCLI {
     also support Ctrl+1…9 and Ctrl+Tab/Ctrl+Shift+Tab. Terminals may reserve keys.
     The status strip uses one cell per agent: the selected slot number, ● running,
     . idle, ‖ paused, ! needing attention. Slots follow PID order; clearing jobs
-    removes their slots. /chat fork still creates a separate saved chat.
+    removes their slots. /tab fork copies the whole chat into a new tab.
     """
 }

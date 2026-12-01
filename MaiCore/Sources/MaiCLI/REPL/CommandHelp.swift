@@ -723,6 +723,7 @@ extension MaiCLI {
 
   static let tabHelp: String = """
     /tab new [TITLE]      Open a fresh conversation in a new tab
+    /tab fork [TITLE]     Copy the current chat's history into a new tab
     /tab next|prev        Switch tabs in order, wrapping at either end
     /tab use NUMBER       Switch to an open tab by its number
     /tab close [NUMBER]   Close the current or numbered tab and keep its chat
@@ -733,6 +734,7 @@ extension MaiCLI {
     Scroll over the strip or click ‹ and › to reveal more tabs.
     Ctrl+N or Ctrl+T opens a new tab. Ctrl+D closes the current tab or exits on the last tab.
     Ctrl+1 through Ctrl+9 switch tabs on terminals that report those keys.
+    /tab fork keeps both chats open. Each chat can continue independently.
     A running reply finishes in its own chat, even after its tab closes.
     /tab close opens a fresh conversation when it closes the last tab.
     """
@@ -742,7 +744,7 @@ extension MaiCLI {
       /chat list [active|archived|all]  Pinned first, then by start date, oldest first; archived last
       /chat new [TITLE]             Start a fresh chat using the current agent
       /chat new --agent ID [TITLE]  Start a fresh chat using a configured agent
-      /chat fork [TITLE]           Clone the current chat and continue in the copy
+      /chat fork [TITLE]           Copy the current chat and switch this tab to the copy
       /chat use INDEX|ID|TITLE      Switch to a chat by list index, ID prefix, or title
       /chat next|previous|prev      Cycle newer or older through chats (wraps around)
       /chat info [INDEX|ID|TITLE]   Show a chat's agent, session, size, and timestamps

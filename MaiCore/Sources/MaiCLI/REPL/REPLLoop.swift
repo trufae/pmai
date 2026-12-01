@@ -709,10 +709,14 @@ extension MaiCLI {
     func newChatTab(title: String = "") async {
       await recordSubagents()
       workspace.upsert(session.chat, selecting: true)
-      let previous = session
       let chat = workspace.startNewChat(
         primaryAgent: session.profile.agentDefinition, title: title.isEmpty ? nil : title,
         keeping: Set(tabs))
+      openChatTab(chat)
+    }
+
+    func openChatTab(_ chat: AgentChat) {
+      let previous = session
       session = REPLSession(chat: chat)
       session.runtimeConfiguration = previous.runtimeConfiguration
       tabs.append(chat.id)
@@ -737,6 +741,16 @@ extension MaiCLI {
       switch selection {
       case .new:
         await newChatTab(title: title)
+      case .fork:
+        guard await loadSessionHistory() else { return }
+        await recordSubagents()
+        let source = session.chat
+        let chat = source.forked(title: title)
+        workspace.upsert(source)
+        workspace.upsert(chat, selecting: true)
+        openChatTab(chat)
+        await restoreSavedSubagents()
+        await saveWorkspace(&workspace, store: store, terminal: terminal, keepingTabs: tabs)
       case .close:
         if let index = tabs.firstIndex(of: session.id) { await closeChatTab(at: index) }
         return
@@ -785,6 +799,8 @@ extension MaiCLI {
       switch action {
       case "new":
         await switchChatTab(.new, title: rest)
+      case "fork":
+        await switchChatTab(.fork, title: rest)
       case "title":
         let title = visibleUITitle(rest)
         guard !title.isEmpty else {

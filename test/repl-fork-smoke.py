@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import sys
 import tempfile
-from smoke import project_storage, clean_environment, run_repl
+from smoke import project_storage, clean_environment, read_chat, run_repl
 
 
 def main():
@@ -30,10 +30,15 @@ def main():
 
         def chat_file(title):
             return next(path for path in (project_storage(root / 'home', root) / 'chats').glob('*.json')
-                        if json.loads(path.read_text())['title'] == title)
+                        if read_chat(path)['title'] == title)
 
         def chat(title):
-            return json.loads(chat_file(title).read_text())
+            snapshot = read_chat(chat_file(title))
+            # Swift encodes these sets as arrays in arbitrary order.
+            for agent in [snapshot['primaryAgent'], *snapshot['runtimeConfiguration']['agents']]:
+                for key in ('toolNames', 'toolGroupNames', 'subagentNames'):
+                    agent[key].sort()
+            return snapshot
 
         run(['/chat rename Original', 'Shared history.'])
         notes = root / 'notes.txt'
@@ -78,6 +83,21 @@ def main():
         assert chat('Original')['isArchived']
         assert not chat('From archive')['isArchived']
         assert chat('From archive')['messages'] == archived['messages']
+
+        # A tab can show a page of a saved chat. Forking must copy the whole history.
+        paged = chat('From archive')
+        pair = paged['messages'][1:3]
+        paged['messages'] = paged['messages'][:1] + [
+            message | {'id': f'fork-fixture-{index}-{message["role"]}'}
+            for index in range(32) for message in pair
+        ]
+        chat_file('From archive').write_text(json.dumps(paged))
+        output = run(['/tab fork', '/tab list', '/help tab'], ['-r', 'From archive'])
+        assert '1. From archive\n2. * From archive (fork)' in output, output
+        assert '/tab fork [TITLE]' in output, output
+        tab_fork = chat('From archive (fork)')
+        assert tab_fork['id'] != paged['id'] and tab_fork['sessionID'] != paged['sessionID']
+        assert tab_fork['messages'] == chat('From archive')['messages'] == paged['messages']
 
         # An empty fork is explicitly kept and can be resumed.
         run(['/chat fork'])

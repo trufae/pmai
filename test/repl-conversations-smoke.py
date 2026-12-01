@@ -253,9 +253,31 @@ def main(binary):
                 wait_for('Edited message 2.')
                 send('EDITED_CHILD_FOLLOWUP\r')
                 wait_for('✓ took')
-                assert users(requests[-1])[0] == 'Edited shared history', requests[-1]
+                original_child_users = users(requests[-1])
+                assert original_child_users[0] == 'Edited shared history', requests[-1]
                 current = json.loads(saved.read_text())
                 assert current['messages'][1]['content'][0]['text']['_0'] == 'ROOT_REQUEST', current
+
+                # The fork opens beside the original with its main and child histories.
+                send('/tab fork Tab branch\r')
+                wait_until(lambda: '1 Tab parent' in screen.get(1, '') and '2 Tab branch' in screen[1])
+                send('FORKED_TAB_REQUEST\r')
+                wait_for('✓ took')
+                assert users(requests[-1]) == ['ROOT_REQUEST', 'FORKED_TAB_REQUEST'], requests[-1]
+                assert any(m['role'] == 'assistant' and 'ANSWER_ROOT_REQUEST' in m['content']
+                           for m in requests[-1]['messages']), requests[-1]
+                send('/subagents next\r')
+                wait_until(lambda: re.match(r'#\d+> ', screen.get(26, '')))
+                send('FORKED_TAB_CHILD\r')
+                wait_for('✓ took')
+                assert users(requests[-1]) == original_child_users + ['FORKED_TAB_CHILD'], requests[-1]
+                send('/tab prev\r')
+                wait_until(lambda: prompt in screen.get(26, ''))
+                send('/subagents next\r')
+                wait_until(lambda: re.match(r'#\d+> ', screen.get(26, '')))
+                send('ORIGINAL_TAB_CHILD\r')
+                wait_for('✓ took')
+                assert users(requests[-1]) == original_child_users + ['ORIGINAL_TAB_CHILD'], requests[-1]
                 send('/exit\r')
                 deadline = time.monotonic() + 10
                 while process.poll() is None:

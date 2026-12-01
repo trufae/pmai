@@ -4,6 +4,7 @@ enum REPLTabSelection: Sendable {
   case slot(Int)
   case chat(UUID)
   case new
+  case fork
   case close
 }
 

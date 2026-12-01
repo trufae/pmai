@@ -632,8 +632,9 @@ fit. `/help view` lists the selectors and controls.
 to it. `/fork --empty [TITLE]` keeps the settings and system instructions but
 starts with fresh history. Neither command calls a model until you send a
 message. Fork from the parent again to create independent siblings, or fork
-from a child to create a nested conversation. `/chat fork` continues to create
-a separate saved chat.
+from a child to create a nested conversation. `/tab fork` copies the current
+tab's chat into a new tab. `/chat fork` copies the chat and opens the copy in the
+current tab.
 
 `/subagents` lists numbered slots, PIDs, titles, and states. Use
 `/subagents PID`, `/subagents main`, or `/jobs focus PID` to select a thread;

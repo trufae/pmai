@@ -661,11 +661,13 @@ numbers: `-1` is the last entry, `-2` the second-to-last. Chat indexes follow
 selects the final chat in that list. `/projects open -1` selects the final project
 in `/projects`. Zero and positions beyond either end are invalid.
 Switching chats shows when the conversation started and how many messages it contains.
-`/chat fork [TITLE]` copies the current conversation and switches to the copy,
-preserving messages, attachments, agent settings, and saved subagent history.
-The fork is an active chat with fresh chat and provider session IDs; its default
-title is the original title followed by `(fork)`. Later messages and edits stay
-in the selected copy, and `/chat use` returns to the original.
+`/tab fork [TITLE]` opens a copy of the current chat in a new tab and keeps the
+original tab open. `/chat fork [TITLE]` switches the current tab to the copy.
+Both copy the chat's full history, attachments, agent settings, and saved subagents.
+The fork gets fresh chat and provider session IDs. Its default title is the
+original title followed by `(fork)`. Later messages and edits stay
+in the selected chat. Use `/tab prev` or `/tab use NUMBER` to return to an open
+tab, or `/chat use` to find the original among saved chats.
 `/chat info` shows when a chat started and was last updated, `/chat archive`
 moves a chat out of the active list (archiving the current chat starts a new
 one), `/chat unarchive` brings it back, `/chat del INDEX|ID|TITLE` permanently
