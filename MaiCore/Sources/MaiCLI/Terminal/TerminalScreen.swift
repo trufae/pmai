@@ -747,6 +747,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
   }
 
   func handleMouse(_ event: TerminalMouseEvent) -> REPLTabSelection? {
+    if case .press = event.action { dismissSelection() }
     let (handled, selection) = handleTabMouse(event)
     if handled { return selection }
     if case .scroll(let direction, let horizontal) = event.action {

@@ -980,9 +980,10 @@ in the buffer after returning to the prompt; interactive commands still receive
 the terminal. The setting persists; `/set ui.mode classic` restores the
 terminal scrollback behavior. Buffer mode restores the shell's screen
 and mouse handling on exit and during terminal handoffs. Hold Shift to select
-text using your terminal's normal mouse selection. Press Esc to dismiss the
-selection while keeping your scroll position and draft. Saved conversations remain
-available separately through `/msg log` and the project's `.pmai/chats` files.
+text using your terminal's normal mouse selection. Press Esc or left-click to
+dismiss the selection while keeping your scroll position and draft. Saved
+conversations remain available separately through `/msg log` and the project's
+`.pmai/chats` files.
 
 `/msg log short` lists the first paragraph of every message with its original
 number and message ID; 📌 marks pinned messages. `/msg pin NUMBER` pins any message, including

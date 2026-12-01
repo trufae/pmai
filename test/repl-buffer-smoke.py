@@ -483,10 +483,10 @@ def main(binary):
                 assert re.search(r'↑ \d+%', screen[rows - 2]), screen
                 assert 'draft last' in screen[rows], screen
 
-                # Escape repaints the selected cells without jumping to the
-                # bottom of the transcript or losing the multiline draft.
-                for escape in ('\x1b', '\x1b[27u'):
-                    send(escape)
+                # Escape and a transcript click repaint the selected cells
+                # while preserving the visible transcript and multiline draft.
+                for dismiss in ('\x1b', '\x1b[27u', '\x1b[<0;10;5M\x1b[<0;10;5m'):
+                    send(dismiss)
                     wait_for('draft last')
                     assert output() == previous, screen
                     assert 'draft first' in screen[rows - 1] and 'draft last' in screen[rows], screen
