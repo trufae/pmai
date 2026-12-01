@@ -23,7 +23,7 @@ outputs:
 runs:
   using: composite
   steps:
-    - name: Fingerprint Swift and platform SDKs
+    - name: Fingerprint the build environment
       id: toolchain
       shell: python
       run: |
@@ -39,6 +39,10 @@ runs:
                          for sdk in ('macosx', 'iphoneos', 'iphonesimulator')]
         identity = b''.join(subprocess.check_output(command) for command in commands)
         print(identity.decode())
+        if sys.platform == 'win32':
+            # SwiftPM stores absolute artifact paths. Runners can switch workspace drives.
+            workspace = os.path.normcase(os.path.realpath(os.environ['GITHUB_WORKSPACE']))
+            identity += b'\0' + workspace.encode()
         with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
             output.write('id=' + hashlib.sha256(identity).hexdigest() + '\n')
 
