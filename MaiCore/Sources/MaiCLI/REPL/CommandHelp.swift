@@ -727,6 +727,7 @@ extension MaiCLI {
     /tab use NUMBER       Switch to an open tab by its number
     /tab close [NUMBER]   Close the current or numbered tab and keep its chat
     /tab list             List open tabs and mark the active tab
+    /tab title TEXT|none  Set or clear the current tab's temporary title
 
     Buffer mode shows tabs on row 1. Click a tab to switch or + to open one.
     Scroll over the strip or click ‹ and › to reveal more tabs.

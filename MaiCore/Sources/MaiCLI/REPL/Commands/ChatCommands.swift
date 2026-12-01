@@ -126,7 +126,6 @@ extension MaiCLI {
       }
       let title = ["none", "off"].contains(rest.lowercased()) ? "" : visibleUITitle(rest)
       chatTitles[session.id] = title.isEmpty ? nil : title
-      await terminal.configureTerminalTitle(title)
       await terminal.line(title.isEmpty ? "Chat title cleared." : "Chat title set to '\(title)'.")
     case "rename":
       guard !rest.isEmpty else {

@@ -112,6 +112,7 @@ extension MaiCLI {
     var chatRewind: REPLChatRewind?
     /// Prompt/tab labels belong to this running REPL, never to saved configuration or chats.
     var chatTitles: [UUID: String] = [:]
+    var tabTitles: [UUID: String] = [:]
     var resetID: UUID?
     /// True while the input thread waits for the loop before reading again.
     var readerParked = true
@@ -537,6 +538,10 @@ extension MaiCLI {
 
     var messageViewHistory: (id: UUID, updatedAt: Date, messages: [AgentMessage])?
 
+    func tabTitleOverride(for id: UUID) -> String? {
+      loop.tabTitles[id] ?? loop.chatTitles[id]
+    }
+
     func tabBar() -> [TerminalChatTabs.Tab] {
       tabs.compactMap { id in
         let title: String
@@ -548,7 +553,7 @@ extension MaiCLI {
         let marker = if modalPrompt(for: id) != nil { "! " }
           else if loop.turns.contains(where: { $0.ownerChatID == id }) || loop.summary?.chatID == id { "● " }
           else { "" }
-        return TerminalChatTabs.Tab(id: id, title: loop.chatTitles[id] ?? title, marker: marker)
+        return TerminalChatTabs.Tab(id: id, title: tabTitleOverride(for: id) ?? title, marker: marker)
       }
     }
 
@@ -560,6 +565,7 @@ extension MaiCLI {
       if voiceChatID != nil, voiceChatID != session.id { await stopVoice() }
       if visibleChatID != session.id {
         if !tabs.contains(session.id) {
+          loop.tabTitles[visibleChatID] = nil
           if let index = tabs.firstIndex(of: visibleChatID) { tabs[index] = session.id }
           else { tabs.append(session.id) }
         }
@@ -744,7 +750,8 @@ extension MaiCLI {
       if session.id != previousID { await refreshChatIdentity() }
       screen?.focusPrompt()
       if screen?.isBufferMode != true {
-        await terminal.line("Tab \((tabs.firstIndex(of: session.id) ?? 0) + 1): \(session.chat.displayTitle)")
+        let title = loop.tabTitles[session.id] ?? session.chat.displayTitle
+        await terminal.line("Tab \((tabs.firstIndex(of: session.id) ?? 0) + 1): \(title)")
       }
       await refreshStatus()
     }
@@ -756,6 +763,17 @@ extension MaiCLI {
       switch action {
       case "new":
         await switchChatTab(.new, title: rest)
+      case "title":
+        let title = visibleUITitle(rest)
+        guard !title.isEmpty else {
+          await terminal.line("Usage: /tab title TEXT|none")
+          return
+        }
+        let clear = title.lowercased() == "none"
+        loop.tabTitles[session.id] = clear ? nil : title
+        await refreshTerminalTitle()
+        screen?.setChatTabs(tabBar(), selected: session.id)
+        await terminal.line(clear ? "Tab title cleared." : "Tab title set to '\(title)'.")
       case "list" where rest.isEmpty:
         await terminal.line(tabBar().enumerated().map { index, tab in
           "\(index + 1). \(tab.id == session.id ? "* " : "")\(tab.marker)\(tab.title)"
@@ -785,6 +803,7 @@ extension MaiCLI {
           else { await selectChatTab(tabs[index == tabs.count - 1 ? index - 1 : index + 1]) }
         }
         tabs.remove(at: index)
+        loop.tabTitles[closed] = nil
         pendingThen[closed] = nil
         pendingAliases[closed] = nil
         restoreInterruptTarget()
@@ -808,8 +827,12 @@ extension MaiCLI {
     func refreshChatIdentity() async {
       session.redactor = await runtime.contentRedactor(sessionID: session.sessionID)
       await terminal.configureRedactor(session.redactor)
-      await terminal.configureTerminalTitle(loop.chatTitles[session.id] ?? "")
+      await refreshTerminalTitle()
       services.memory.focus(project: project, chatID: session.id)
+    }
+
+    func refreshTerminalTitle() async {
+      await terminal.configureTerminalTitle(tabTitleOverride(for: session.id) ?? "")
     }
 
     func refreshTerminalSettings() async {
@@ -3896,6 +3919,7 @@ extension MaiCLI {
                 configuration: configuration,
                 chatProcess: chatProcessIDs[session.id],
                 terminal: terminal)
+              await refreshTerminalTitle()
             }
             do {
               try await restoreChatConfiguration(

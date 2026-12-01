@@ -275,6 +275,8 @@ def main(binary):
                 wait_until(lambda: '2 Beta' in screen.get(1, ''))
                 send('/tab prev\r/chat rename Alpha\r')
                 wait_until(lambda: '1 Alpha' in screen.get(1, ''))
+                send('/tab title Parser review\r')
+                wait_until(lambda: '1 Parser review' in screen.get(1, ''))
                 send('TAB_FIRST\r')
                 wait_for('PARTIAL_TAB_FIRST')
                 send('/tab next\rTAB_SECOND\r')
@@ -292,11 +294,12 @@ def main(binary):
                 wait_until(lambda: saved_reply('Alpha', 'ANSWER_TAB_FIRST'))
                 assert 'ANSWER_TAB_FIRST' not in output(), screen
                 send('\x1b[49;5u')  # Ctrl+1 using kitty's keyboard protocol.
-                wait_until(lambda: 'ANSWER_TAB_FIRST' in output())
+                wait_until(lambda: 'ANSWER_TAB_FIRST' in output() and '1 Parser review' in screen.get(1, ''))
                 send('\x03')
                 wait_for('Nothing to cancel.')
                 send('unsent alpha')
                 wait_until(lambda: 'unsent alpha' in screen.get(26, ''))
+                assert '[Parser review]' not in screen[26], screen
                 click_tab('Beta')
                 wait_until(lambda: prompt in screen.get(26, '') and 'unsent alpha' not in screen[26])
                 send('/tab list\r')
@@ -304,7 +307,9 @@ def main(binary):
                 send('\x1b[27;5;49~')  # Ctrl+1 using xterm's modifyOtherKeys.
                 wait_until(lambda: 'unsent alpha' in screen.get(26, ''))
                 send('\x7f' * len('unsent alpha') + '/tab list\r')
-                wait_for('1. * Alpha')
+                wait_for('1. * Parser review')
+                send('/tab title none\r')
+                wait_until(lambda: '1 Alpha' in screen.get(1, ''))
                 send('/tab close 2\r')
                 wait_for('Closed tab 2.')
                 held_tabs['TAB_SECOND'].set()

@@ -965,6 +965,8 @@ the normal preview. This only changes terminal display, not what the model recei
 terminal/tab title; `/chat title` shows it and `/chat title none` clears it.
 Labels stay with their chat when switching within the running REPL, and disappear
 when it exits. They are never saved to configuration or chat files.
+`/tab title TEXT` overrides the current tab's title for as long as it is open.
+`/tab title none` restores its usual title.
 Use `/chat rename TITLE` to change the saved chat name.
 `ui.mode` defaults to `buffer`, a full-screen output buffer. Page Up/Page Down
 (Re Pág/Av Pág) and the mouse wheel scroll the session transcript while the
