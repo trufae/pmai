@@ -271,9 +271,13 @@ def main(binary):
                 captured.clear()
                 screen.clear()
                 wait_until(lambda: 'New chat' in screen.get(1, '') and prompt in screen.get(26, ''))
-                send('/tab new Beta\r')
+                send('unsent first tab\x0e')  # Ctrl+N opens a fresh tab without submitting the draft.
+                wait_until(lambda: '2 New chat' in screen.get(1, '') and 'unsent first tab' not in screen[26])
+                send('/chat rename Beta\r')
                 wait_until(lambda: '2 Beta' in screen.get(1, ''))
-                send('/tab prev\r/chat rename Alpha\r')
+                send('/tab prev\r')
+                wait_until(lambda: 'unsent first tab' in screen[26])
+                send('\x7f' * len('unsent first tab') + '/chat rename Alpha\r')
                 wait_until(lambda: '1 Alpha' in screen.get(1, ''))
                 send('/tab title Parser review\r')
                 wait_until(lambda: '1 Parser review' in screen.get(1, ''))
@@ -337,11 +341,16 @@ def main(binary):
                 wait_for('3. * A longer third tab')
                 send('/tab use 1\r/tab list\r')
                 wait_for('1. * Alpha')
-                send('/tab close\r')
+                send('unsent in closed tab\x04')  # Ctrl+D closes the selected tab even with a draft.
+                wait_for('Closed tab 1.')
                 wait_until(lambda: '1 A longer second tab' in screen.get(1, ''))
                 send('/tab close 2\r/tab close\r')
                 wait_until(lambda: '1 New chat' in screen.get(1, ''))
-                send('/exit\r')
+                send('\x1b[116;5u')  # Ctrl+T using kitty's keyboard protocol.
+                wait_until(lambda: '2 New chat' in screen.get(1, ''))
+                send('\x04')
+                wait_for('Closed tab 2.')
+                send('\x04')  # Ctrl+D on the last tab exits the REPL.
                 deadline = time.monotonic() + 15
                 while process.poll() is None:
                     assert time.monotonic() < deadline, screen

@@ -3,7 +3,7 @@ import MaiCore
 
 /// What the REPL loop reacts to. Lines come from the input thread; the rest
 /// from turns ending, tools asking for approval, and the process table.
-enum REPLVoiceControl: Sendable { case toggleCapture, send, discard }
+enum REPLVoiceControl: Sendable { case toggleCapture, discard }
 
 enum REPLEvent: Sendable {
   /// Buffered submissions may already have released the reader while a

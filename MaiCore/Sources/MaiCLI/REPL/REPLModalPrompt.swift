@@ -9,6 +9,7 @@ struct TerminalPrompt: Equatable, Sendable {
   var id: String? = nil
   var choices: [String] = []
   var submitOnChoice = false
+  var hasMultipleTabs = false
 
   var isModal: Bool { id != nil }
 }

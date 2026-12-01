@@ -5,7 +5,7 @@ extension MaiCLI {
     /voice realtime         Listen; silence ends the turn (default)
     /voice walkie-talkie    Record; /voice send ends each turn
     /voice record|resume    Begin recording the next turn
-    /voice send             Finish transcription and send (Ctrl+T)
+    /voice send             Finish transcription and send
     /voice discard          Discard capture/transcript and pause (Ctrl+G)
     Ctrl+Space              Start recording, or send the current recording
     /voice pause            Mute capture and stop speech
@@ -466,14 +466,14 @@ extension MaiCLI {
       Ctrl+X Ctrl+E edits the current draft in your editor, then asks before sending
       Tab selects the next completion · Shift+Tab selects the previous completion
       File arguments complete paths; a directory's trailing / lets you keep browsing
-      Up/Down or Ctrl+P/N move between lines, then history · Ctrl+R reverse search
+      Up/Down move between lines, then history · Ctrl+P also moves up · Ctrl+R reverse search
       Ctrl+A/E or Home/End beginning/end of the line
       Ctrl+B/F page up/down in the focused frame, like Page Up/Down
       Ctrl+< / Ctrl+Shift+> jump to the beginning/end of the focused frame (extended keyboards)
       Ctrl+L clear the screen, keeping the input
       Ctrl+W delete word · Ctrl+C or /stop interrupt the run · Ctrl+Z suspend
-      Voice: Ctrl+T transcribes/sends · Ctrl+G discards · Ctrl+Space records/sends
-      Ctrl+D exits when the input is empty
+      Voice: Ctrl+Space records/sends · Ctrl+G discards
+      Ctrl+N or Ctrl+T opens a new chat tab · Ctrl+D closes the current tab or exits on the last tab
       Page Up/Down and the mouse wheel scroll the transcript in buffer mode
       Tab on an empty prompt focuses /view; j/k scroll, J/K page, g/G top/bottom, Space layout, Enter fullscreen, / search, v/V resize, q closes
       Alt+1…9 selects an agent slot · Ctrl+Left/Right cycles agent conversations
@@ -731,9 +731,10 @@ extension MaiCLI {
 
     Buffer mode shows tabs on row 1. Click a tab to switch or + to open one.
     Scroll over the strip or click ‹ and › to reveal more tabs.
+    Ctrl+N or Ctrl+T opens a new tab. Ctrl+D closes the current tab or exits on the last tab.
     Ctrl+1 through Ctrl+9 switch tabs on terminals that report those keys.
     A running reply finishes in its own chat, even after its tab closes.
-    Closing the last tab opens a fresh conversation.
+    /tab close opens a fresh conversation when it closes the last tab.
     """
 
   static let chatHelp: String = """

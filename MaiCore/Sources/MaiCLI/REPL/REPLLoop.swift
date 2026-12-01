@@ -737,6 +737,9 @@ extension MaiCLI {
       switch selection {
       case .new:
         await newChatTab(title: title)
+      case .close:
+        if let index = tabs.firstIndex(of: session.id) { await closeChatTab(at: index) }
+        return
       case .slot(let number):
         guard number > 0, number <= tabs.count else {
           await terminal.note("No tab \(number). Use /tab list to see open tabs.")
@@ -754,6 +757,25 @@ extension MaiCLI {
         await terminal.line("Tab \((tabs.firstIndex(of: session.id) ?? 0) + 1): \(title)")
       }
       await refreshStatus()
+    }
+
+    func closeChatTab(at index: Int) async {
+      let closed = tabs[index]
+      if closed == session.id {
+        if tabs.count == 1 { await newChatTab() }
+        else { await selectChatTab(tabs[index == tabs.count - 1 ? index - 1 : index + 1]) }
+        await refreshChatIdentity()
+      }
+      tabs.remove(at: index)
+      loop.tabTitles[closed] = nil
+      pendingThen[closed] = nil
+      pendingAliases[closed] = nil
+      restoreInterruptTarget()
+      await saveWorkspace(&workspace, store: store, terminal: terminal, keepingTabs: tabs)
+      await refreshStatus()
+      screen?.focusPrompt()
+      await terminal.line("Closed tab \(index + 1).")
+      if modalPrompt(for: closed) != nil { await notifyClosedTab(closed) }
     }
 
     func handleTabCommand(_ argument: String) async {
@@ -797,20 +819,7 @@ extension MaiCLI {
           $0 > 0 && $0 <= tabs.count ? $0 - 1 : nil
         }
         guard let index else { await terminal.line("Usage: /tab close [NUMBER]"); return }
-        let closed = tabs[index]
-        if closed == session.id {
-          if tabs.count == 1 { await newChatTab() }
-          else { await selectChatTab(tabs[index == tabs.count - 1 ? index - 1 : index + 1]) }
-        }
-        tabs.remove(at: index)
-        loop.tabTitles[closed] = nil
-        pendingThen[closed] = nil
-        pendingAliases[closed] = nil
-        restoreInterruptTarget()
-        await saveWorkspace(&workspace, store: store, terminal: terminal, keepingTabs: tabs)
-        await refreshStatus()
-        await terminal.line("Closed tab \(index + 1).")
-        if modalPrompt(for: closed) != nil { await notifyClosedTab(closed) }
+        await closeChatTab(at: index)
       default:
         await terminal.line(tabHelp)
       }
@@ -962,7 +971,11 @@ extension MaiCLI {
     }
 
     func inputPrompt() -> TerminalPrompt {
-      if let modal = modalPrompt(for: session.id) { return modal.input }
+      if let modal = modalPrompt(for: session.id) {
+        var prompt = modal.input
+        prompt.hasMultipleTabs = tabs.count > 1
+        return prompt
+      }
       let prompt: String
       if let remoteShell {
         prompt = "\(remoteShell.name)> "
@@ -977,7 +990,8 @@ extension MaiCLI {
       let conversationID: String
       if case .agent(let pid) = loop.focus { conversationID = "agent:\(pid.rawValue)" }
       else { conversationID = "chat:\(session.id)" }
-      return TerminalPrompt(text: title.isEmpty ? prompt : "[\(title)] \(prompt)", conversationID: conversationID)
+      return TerminalPrompt(text: title.isEmpty ? prompt : "[\(title)] \(prompt)",
+        conversationID: conversationID, hasMultipleTabs: tabs.count > 1)
     }
 
     func refreshStatus() async {
@@ -2572,7 +2586,7 @@ extension MaiCLI {
         voiceSession = await VoiceSession(settings: settings, input: input, output: output,
           changed: { continuation.yield(.voiceStatus(id, $0)) },
           submit: { continuation.yield(.voiceTranscript(id, $0, $1)) })
-        await terminal.note("Voice agent#\(pid.rawValue) · \(settings.mode.rawValue). Ctrl+T sends · Ctrl+G discards · Ctrl+Space records/sends. /voice off stops voice; /subagents \(pid.rawValue) opens its text conversation.")
+        await terminal.note("Voice agent#\(pid.rawValue) · \(settings.mode.rawValue). Ctrl+Space records/sends · Ctrl+G discards. /voice off stops voice; /subagents \(pid.rawValue) opens its text conversation.")
         await voiceSession?.start()
       } catch { await terminal.line("voice: \(error.localizedDescription)", to: .standardError) }
     }
@@ -2587,7 +2601,6 @@ extension MaiCLI {
       case .voiceControl(let control):
         if let voiceSession {
           switch control {
-          case .send: await voiceSession.send()
           case .discard: await handleVoice("discard")
           case .toggleCapture:
             if await voiceSession.state == .listening { await voiceSession.send() }
@@ -4103,7 +4116,7 @@ extension MaiCLI {
         } else if let index = loop.compactionIndex(for: promptChatScope) {
           loop.compactions.remove(at: index).reply.resume(with: .cancelRun)
         } else if screen != nil {
-          await terminal.note("Nothing to cancel. /exit or Ctrl+D quits.")
+          await terminal.note("Nothing to cancel. /exit quits. Ctrl+D closes the current tab.")
         }
         await refreshStatus()
         await releaseIfIdle(workspace: workspace)

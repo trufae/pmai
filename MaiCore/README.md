@@ -1117,7 +1117,9 @@ tables whose cells keep their bold, code, and link styling and wrap to the
 terminal width. `--no-markdown` or `ui.markdown off` prints replies verbatim,
 output that is not a terminal stays verbatim unless `--markdown` is given, and
 `NO_COLOR` keeps the structure without colors.
-Up/Down or `Ctrl+P`/`Ctrl+N` move through input history. `Ctrl+R` starts an
+Up/Down move between input lines and through history. `Ctrl+P` also moves up.
+`Ctrl+N` and `Ctrl+T` open a new chat tab. `Ctrl+D` closes the current tab or
+exits pmai when only one tab is open. `Ctrl+R` starts an
 incremental reverse search; type to narrow it, press `Ctrl+R` again for an older
 match, Return to submit it, or `Ctrl+G` to restore the original input. `Ctrl+A`
 and `Ctrl+E` move to the beginning and end; `Ctrl+B` and `Ctrl+F` scroll a page
@@ -2211,11 +2213,11 @@ including the model's `default` voice when no voice catalog is supplied.
 
 `/voice` toggles a separate voice agent while the text prompt stays available.
 `/voice realtime` sends each utterance after `voice.silenceSeconds` of silence;
-`/voice walkie-talkie` records until Ctrl+T or `/voice send`, which finishes
+`/voice walkie-talkie` records until Ctrl+Space or `/voice send` finishes
 transcription and sends the utterance. Ctrl+G or `/voice discard` drops the current
-recording and partial transcript without sending, then pauses voice. Both keys
-preserve your typed draft. Ctrl+Space starts another recording (or sends the
-current one), and interrupts the voice reply to let you speak. `/voice pause`
+recording and partial transcript without sending, then pauses voice. Ctrl+Space
+and Ctrl+G preserve your typed draft. Ctrl+Space also starts another recording
+or interrupts the voice reply to let you speak. `/voice pause`
 mutes capture and playback; `/voice off` stops the voice agent. A dedicated status
 row shows recording, level, partial native transcription, thinking, speech, pause,
 and errors. Capture pauses during playback to avoid transcribing the speakers.

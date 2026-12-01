@@ -4,6 +4,7 @@ enum REPLTabSelection: Sendable {
   case slot(Int)
   case chat(UUID)
   case new
+  case close
 }
 
 /// One row on the alternate screen. Its hit targets use terminal cell widths.

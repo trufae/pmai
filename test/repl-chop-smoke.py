@@ -25,11 +25,9 @@ def main():
             'defaultAgent': 'main', 'providers': [{'id': 'hello', 'kind': 'hello'}],
             'agents': [{'id': 'main', 'provider': 'hello', 'model': 'hello'}],
             'memory': {'enabled': False}, 'use': {'plan': False},
-            'ui': {'fginfo': 'cyan'},
         }))
         history = root / 'history.json'
         env = clean_environment()
-        env.pop('NO_COLOR', None)
         editor = root / 'editor.py'
         editor.write_text('''from pathlib import Path
 import sys
@@ -164,8 +162,8 @@ path.write_text(path.read_text() + ' edited')
         try:
             wait('> ')
             shown = open_chop()
-            assert '\x1b[1;36m## [8/8] Assistant' in shown, repr(shown)
-            assert '\x1b[1mLast answer\x1b[0m' in shown, repr(shown)
+            assert '## [8/8] Assistant (id: last)' in shown, repr(shown)
+            assert 'Last answer' in shown and '**Last answer**' not in shown, repr(shown)
             for invalid in ('not a choice', '$invalid', '@main invalid', '!invalid'):
                 send(invalid + '\r')
                 wait('Choose n (next)')

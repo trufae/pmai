@@ -245,6 +245,7 @@ final class TerminalLineEditor {
     case backTab
     case switchAgent(REPLAgentSwitch)
     case switchTab(REPLTabSelection)
+    case exitREPL
     case mouse(TerminalMouseEvent)
     /// Shift+Enter or Alt+Enter: a line break inside the input.
     case newline
@@ -529,6 +530,12 @@ final class TerminalLineEditor {
     var viewSearch: [UInt8]?
     var editorPrefix = false
     while let key = readKey() {
+      if case .exitREPL = key {
+        if viewSearch != nil { surface?.setViewSearching(false) }
+        dismissCompletion()
+        surface?.acceptInput(styled: "")
+        return nil
+      }
       if case .resize = key {
         if let viewSearch {
           redraw(prompt: "/", bytes: viewSearch, cursor: viewSearch.count)
@@ -733,8 +740,6 @@ final class TerminalLineEditor {
           surface?.scrollOutput(wheel: 0, pages: 1)
         case 7:  // Ctrl+G discards voice capture, preserving the typed draft.
           if tracksPromptUpdates, !activePrompt.isModal { onVoiceControl?(.discard) }
-        case 20:  // Ctrl+T finishes transcription and sends the voice turn.
-          if tracksPromptUpdates, !activePrompt.isModal { onVoiceControl?(.send) }
         case 9:  // Tab
           completeInput()
         case 10:  // Ctrl+J: a line break, for terminals that send Enter for Shift+Enter
@@ -849,7 +854,7 @@ final class TerminalLineEditor {
         let end = nextCharacterEnd(in: bytes, after: cursor)
         remove(cursor..<end)
         redraw(prompt: prompt, bytes: bytes, cursor: cursor)
-      case .mouse, .escape, .ignored, .outputBoundary, .resize:
+      case .mouse, .escape, .ignored, .outputBoundary, .resize, .exitREPL:
         continue
       }
     }
@@ -876,7 +881,16 @@ final class TerminalLineEditor {
       if hasPromptUpdate { return .refreshPrompt }
       return hasSizeChange ? .resize : nil
     }
-    return byte == 27 ? readEscapeSequence() : .byte(byte)
+    let key = byte == 27 ? readEscapeSequence() : .byte(byte)
+    guard tracksPromptUpdates, onTabSwitch != nil, continuationPrompt == nil else { return key }
+    switch key {
+    case .byte(14), .byte(20):  // Ctrl+N, Ctrl+T
+      return .switchTab(.new)
+    case .byte(4):  // Ctrl+D
+      return activePrompt.hasMultipleTabs ? .switchTab(.close) : .exitREPL
+    default:
+      return key
+    }
   }
 
   /// What follows an Escape byte: a CSI or SS3 sequence, Alt+Enter, or
@@ -1221,6 +1235,8 @@ final class TerminalLineEditor {
       case .switchTab(let selection):
         if tracksPromptUpdates { onTabSwitch?(selection) }
         return .cancelled
+      case .exitREPL:
+        return .endOfFile
       case .left:  // Any other key accepts the match for editing.
         return .accepted(
           line: selection,

@@ -172,7 +172,7 @@ def main():
                 os.write(master, b'\x00')
                 wait('walkie-talkie · listening')
                 read_pty(master, output, .25)
-                os.write(master, b'\x14')  # Ctrl+T finalizes transcription and sends.
+                os.write(master, b'\x00')  # Ctrl+Space finalizes transcription and sends.
 
                 # Empty recognition keeps listening and preserves the typed draft.
                 wait('walkie-talkie · transcribing')
@@ -181,7 +181,7 @@ def main():
                 assert requests.empty(), 'Empty recognition started an agent turn'
                 assert (root / 'count').read_text() == '1'
                 read_pty(master, output, .25)
-                os.write(master, b'\x14')
+                os.write(master, b'\x00')
 
                 first = request('voice-one', voice=True)
                 assert sum(str(m['content']).count('CUSTOM_VOICE_INSTRUCTIONS') for m in first['messages']) == 1, first
@@ -207,7 +207,7 @@ def main():
                 os.write(master, b'\x00')
                 wait('walkie-talkie · listening')
                 read_pty(master, output, .25)
-                os.write(master, b'\x1b[116;5u')  # Extended-keyboard Ctrl+T.
+                os.write(master, b'\x1b[32;5u')  # Extended-keyboard Ctrl+Space.
                 second = request('voice-two', voice=True)
                 assert any(m['role'] == 'system' and 'UPDATED_VOICE_INSTRUCTIONS' in str(m['content']) for m in second['messages']), second
                 assert not any('CUSTOM_VOICE_INSTRUCTIONS' in str(m['content']) for m in second['messages']), second
@@ -229,7 +229,7 @@ def main():
                 send('/voice off\n/set ui.mode classic\n/voice walkie-talkie\n')
                 wait('walkie-talkie · listening')
                 read_pty(master, output, .25)
-                os.write(master, b'\x14')
+                send('/voice send\n')
                 request('voice-two', voice=True)
                 wait('voice_agents')
                 wait('test.voice [')
