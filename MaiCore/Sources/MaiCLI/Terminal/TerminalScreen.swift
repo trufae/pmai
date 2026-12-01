@@ -83,6 +83,8 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
   private var conversations: [String: TerminalConversation] = [:]
   private var archivedConversations: Set<String> = []
   private var selectedConversation = "initial"
+  private var chatTabs = TerminalChatTabs()
+  private var drawnTabCells: [TerminalChatTabs.Cell] = []
   private var processConversations: [AgentPID: String] = [:]
   private var markdownTemplate: MarkdownTerminalRenderer?
   private var outputConversation: TerminalConversation {
@@ -273,6 +275,21 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
 
   func bindConversation(_ id: String, to pid: AgentPID) {
     lock.withLock { processConversations[pid] = id }
+  }
+
+  func setChatTabs(_ tabs: [TerminalChatTabs.Tab], selected: UUID) {
+    lock.withLock {
+      guard tabs != chatTabs.tabs || selected != chatTabs.selected else { return }
+      let previousOrigin = contentOrigin
+      chatTabs.update(tabs, selected: selected)
+      guard active, ui.mode == .buffer else { return }
+      if previousOrigin != contentOrigin {
+        redrawBuffer()
+      } else {
+        drawChatTabs()
+        placeCaret()
+      }
+    }
   }
 
   func activateConversation(_ id: String) {
@@ -636,7 +653,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
         view?.preferredWidth = width
       } else {
         let height = TerminalView.height(
-          availableRows: regionBottom, preferredHeight: viewHeight + lines)
+          availableRows: contentHeight, preferredHeight: viewHeight + lines)
         view?.preferredHeight = height
       }
       redrawBuffer()
@@ -729,7 +746,13 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     }
   }
 
-  func handleMouse(_ event: TerminalMouseEvent) {
+  func handleMouse(_ event: TerminalMouseEvent) -> REPLTabSelection? {
+    let (handled, selection) = handleTabMouse(event)
+    if handled { return selection }
+    if case .scroll(let direction, let horizontal) = event.action {
+      if !horizontal { scrollOutput(wheel: direction, pages: 0) }
+      return nil
+    }
     var historyRequest: (loader: @Sendable (Bool) -> Void, earlier: Bool)?
     lock.withLock {
       guard active, ui.mode == .buffer else { return }
@@ -767,23 +790,56 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       case .press:
         draggingViewSeparator = isVerticalView
           ? event.column == viewColumn - 1 && event.row <= regionBottom
-          : event.row == viewHeight + 1 && event.column <= columns
+          : event.row == contentOrigin + viewHeight && event.column <= columns
         return
       case .drag:
         guard draggingViewSeparator else { return }
       case .release:
         guard draggingViewSeparator else { return }
         draggingViewSeparator = false
+      case .scroll:
+        return
       }
       if isVerticalView {
         view?.preferredWidth = max(1, min(columns - 2, columns - event.column))
       } else {
         view?.preferredHeight = TerminalView.height(
-          availableRows: regionBottom, preferredHeight: event.row - 1)
+          availableRows: contentHeight, preferredHeight: event.row - contentOrigin)
       }
       redrawBuffer()
     }
     if let historyRequest { historyRequest.loader(historyRequest.earlier) }
+    return nil
+  }
+
+  private func handleTabMouse(_ event: TerminalMouseEvent) -> (Bool, REPLTabSelection?) {
+    lock.withLock {
+      guard active, contentOrigin == 2, event.row == 1 else { return (false, nil) }
+      let action: TerminalChatTabs.Action?
+      switch event.action {
+      case .scroll(let direction, _):
+        action = .scroll(direction)
+      case .press:
+        draggingViewSeparator = false
+        scrollbarDrag = nil
+        var column = 1
+        action = drawnTabCells.first { cell in
+          let start = column
+          column += Self.displayWidth(cell.text)
+          return (start..<column).contains(event.column)
+        }?.action
+      case .release, .drag: return (false, nil)
+      }
+      switch action {
+      case .select(let target): return (true, target)
+      case .scroll(let direction):
+        chatTabs.scroll(direction)
+        drawChatTabs()
+        placeCaret()
+      case nil: break
+      }
+      return (true, nil)
+    }
   }
 
   /// Enters raw mode, reserves the bottom rows, and draws them. Call before the
@@ -1425,7 +1481,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       guard event.column >= barColumn, event.column < barColumn + paneWidth - width else { return false }
       draggingViewSeparator = false
       let height = inView ? viewContentHeight : outputHeight
-      let row = event.row - (inView ? 1 + viewHeaderRows : outputOrigin)
+      let row = event.row - (inView ? contentOrigin + viewHeaderRows : outputOrigin)
       guard row >= 0 else { return false }
       let bar = TerminalConversationScope.$id.withValue(nil) {
         inView
@@ -1443,6 +1499,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     case .drag, .release:
       if event.row == drag.row { return true }
     case .press: break
+    case .scroll: return false
     }
     scrollbarDrag?.row = event.row
     let height = drag.view ? viewContentHeight : outputHeight
@@ -1453,7 +1510,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       return true
     }
     TerminalConversationScope.$id.withValue(nil) {
-      let row = event.row - (drag.view ? 1 + viewHeaderRows : outputOrigin)
+      let row = event.row - (drag.view ? contentOrigin + viewHeaderRows : outputOrigin)
       if drag.view {
         let bar = view!.buffer.scrollbar(width: width, height: height)
         view?.buffer.scroll(to: bar.offset(at: row, grab: drag.grab), width: width, height: height)
@@ -1567,15 +1624,18 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
 
   private var regionBottom: Int { max(1, rows - reservedRows) }
 
+  private var contentOrigin: Int { ui.mode == .buffer && rows >= 3 && !chatTabs.tabs.isEmpty ? 2 : 1 }
+  private var contentHeight: Int { max(0, regionBottom - contentOrigin + 1) }
+
   private var isVerticalView: Bool {
-    view?.vertical == true && view?.fullscreen != true && columns >= 3 && regionBottom >= 3
+    view?.vertical == true && view?.fullscreen != true && columns >= 3 && contentHeight >= 3
   }
 
   private var viewHeight: Int {
     guard ui.mode == .buffer, let view else { return 0 }
-    if view.fullscreen { return max(0, regionBottom - 1) }
-    if isVerticalView { return regionBottom }
-    return TerminalView.height(availableRows: regionBottom, preferredHeight: view.preferredHeight)
+    if view.fullscreen { return max(0, contentHeight - 1) }
+    if isVerticalView { return contentHeight }
+    return TerminalView.height(availableRows: contentHeight, preferredHeight: view.preferredHeight)
   }
 
   private var viewHeaderRows: Int { view?.source == .voice ? 1 : 0 }
@@ -1587,14 +1647,14 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
   private var viewColumn: Int { isVerticalView ? outputColumns + 2 : 1 }
   private var outputColumn: Int { 1 }
   private var outputColumns: Int { isVerticalView ? columns - viewColumns - 1 : columns }
-  private var outputOrigin: Int { viewHeight > 0 && !isVerticalView ? viewHeight + 2 : 1 }
+  private var outputOrigin: Int { contentOrigin + (viewHeight > 0 && !isVerticalView ? viewHeight + 1 : 0) }
   private var outputHeight: Int {
     if view?.fullscreen == true, viewHeight > 0 { return 0 }
     return max(0, regionBottom - outputOrigin + 1)
   }
 
   private func isInView(_ event: TerminalMouseEvent) -> Bool {
-    event.row >= 1 && event.row <= viewHeight
+    event.row >= contentOrigin && event.row < contentOrigin + viewHeight
       && event.column >= viewColumn && event.column < viewColumn + viewColumns
   }
 
@@ -1666,10 +1726,33 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     paintedPanelRows = []
     paintedStatusKey = nil
     write("\u{1B}[1;\(regionBottom)r")
+    drawChatTabs()
     drawOutputRows()
     drawStatusRow()
     drawInputRows()
     placeCaret()
+  }
+
+  private func drawChatTabs() {
+    guard contentOrigin == 2 else { drawnTabCells = []; return }
+    let width = max(0, columns - 1)
+    drawnTabCells = chatTabs.layout(width: width)
+    let background = bufferColorsEnabled
+      ? TerminalLineEditor.backgroundColorCode(ui.backgroundLine) : nil
+    let foreground = bufferColorsEnabled
+      ? TerminalLineEditor.foregroundColorCode(ui.foreground) : nil
+    let selection = bufferColorsEnabled ? [
+      TerminalLineEditor.backgroundColorCode(ui.selectionBackground),
+      TerminalLineEditor.foregroundColorCode(ui.selectionForeground),
+    ].compactMap { $0 } : []
+    let inactive = [background, foreground].compactMap { $0 }
+    let base = inactive.isEmpty ? "" : "\u{1B}[\(inactive.joined(separator: ";"))m"
+    let highlight = selection.isEmpty ? "\u{1B}[1;7m"
+      : "\u{1B}[1;\(selection.joined(separator: ";"))m"
+    let line = drawnTabCells.map { cell in
+      (cell.selected ? highlight : base) + cell.text + Self.reset
+    }.joined()
+    writeFixedRows(move(row: 1, column: 1) + Self.reset + base + Self.clearLine + line)
   }
 
   private func drawOutputRows() {
@@ -1779,7 +1862,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       let bar = view!.buffer.scrollbar(width: width, height: contentHeight)
       visible = visible.enumerated().map { index, text in
         if index < headerRows { return text }
-        return paneRow(text, row: index + 1, index: index - headerRows, column: viewColumn,
+        return paneRow(text, row: contentOrigin + index, index: index - headerRows, column: viewColumn,
           columns: viewColumns, width: width, bar: bar)
       }
     }
@@ -1806,11 +1889,11 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       let separator = index == height
       let paneWidth = separator ? separatorWidth : viewColumns
       let column = separator && !isVerticalView ? 1 : viewColumn
-      let row = separator && isVerticalView ? statusRow : index + 1
+      let row = separator && isVerticalView ? statusRow : contentOrigin + index
       out += clearPaneRow(row: row, column: column, width: paneWidth) + text + Self.reset
     }
     if isVerticalView && paintedViewRows.isEmpty {
-      for row in 1...height {
+      for row in contentOrigin..<(contentOrigin + height) {
         out += move(row: row, column: viewColumn - 1) + Self.reset + backgroundStyle + "│"
       }
       out += move(row: statusRow, column: viewColumn - 1) + Self.reset + backgroundStyle + "│"

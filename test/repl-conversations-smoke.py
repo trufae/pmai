@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise agent tabs, isolated history, drafts, background output, and resume."""
+"""Exercise chat tabs and agent conversations in the buffer-mode REPL."""
 import fcntl
 import json
 import os
@@ -15,13 +15,14 @@ import threading
 import time
 from http.server import ThreadingHTTPServer
 
-from smoke import project_storage, clean_environment, JSONProvider, read_pty
+from smoke import project_storage, clean_environment, JSONProvider, read_chat, read_pty
 
 CSI = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]')
 MOVE = re.compile(r'\x1b\[(\d+);(\d+)H')
 requests = []
 background_started = threading.Event()
 release_background = threading.Event()
+held_tabs = {name: threading.Event() for name in ('TAB_FIRST', 'TAB_SECOND')}
 
 
 class Provider(JSONProvider):
@@ -39,7 +40,13 @@ class Provider(JSONProvider):
         answer = f'ANSWER_{latest}\n'
         if latest == 'ROOT_REQUEST':
             answer = ''.join(f'ROOT_ROW_{i}\n' for i in range(45)) + answer
-        for chunk in (answer[:len(answer)//2], answer[len(answer)//2:]):
+        if latest in held_tabs:
+            parts = (f'PARTIAL_{latest} ', answer)
+        else:
+            parts = (answer[:len(answer)//2], answer[len(answer)//2:])
+        for index, chunk in enumerate(parts):
+            if index == 1 and latest in held_tabs:
+                assert held_tabs[latest].wait(20), latest
             event = {'choices': [{'index': 0, 'delta': {'content': chunk}, 'finish_reason': None}]}
             self.wfile.write(('data: ' + json.dumps(event) + '\n\n').encode())
             self.wfile.flush()
@@ -66,10 +73,10 @@ def main(binary):
             }))
             env = clean_environment() | {'TERM': 'xterm-256color', 'NO_PROXY': '127.0.0.1,localhost'}
 
-            def launch(extra=()):
+            def launch(extra=(), home=root / 'home', columns=140):
                 master, slave = pty.openpty()
-                fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 26, 140, 0, 0))
-                process = subprocess.Popen([binary, '--config', str(config), '--home', str(root / 'home'),
+                fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 26, columns, 0, 0))
+                process = subprocess.Popen([binary, '--config', str(config), '--home', str(home),
                     '--no-markdown', *extra], cwd=root, env=env, stdin=slave, stdout=slave, stderr=slave,
                     start_new_session=True)
                 os.close(slave)
@@ -109,6 +116,17 @@ def main(binary):
 
             def users(request):
                 return [m['content'] for m in request['messages'] if m['role'] == 'user']
+
+            def wait_until(predicate):
+                deadline = time.monotonic() + 15
+                while not predicate():
+                    assert process.poll() is None, captured.decode(errors='replace')
+                    assert time.monotonic() < deadline, screen
+                    read_for(.05)
+
+            def click_tab(label):
+                column = screen[1].index(label) + 1
+                send(f'\x1b[<0;{column};1M\x1b[<0;{column};1m')
 
             try:
                 wait_for('> ')
@@ -150,11 +168,11 @@ def main(binary):
                 assert users(requests[-1]) == ['CHILD_TWO_REQUEST'], requests[-1]
                 system = requests[-1]['messages'][0]
                 assert system['role'] == 'system', system
-                assert system['content'].split('\n\n<execution_context>', 1)[0] == 'SYSTEM_FOR_FORKS', system
+                assert system['content'].split('\n\n', 1)[0] == 'SYSTEM_FOR_FORKS', system
                 # Drafts (including paste boundaries and cursor position) belong to a tab.
                 send('\x1b[200~two draft\x1b[201~\x1b[D')
                 read_for()
-                send('\x1b[50;5u')  # Ctrl+2, kitty protocol
+                send('\x1b[50;3u')  # Alt+2, kitty protocol
                 read_for()
                 assert 'two draft' not in screen[26], screen
                 send('one draft')
@@ -243,8 +261,89 @@ def main(binary):
                     read_for(.05)
                 print('PASS conversations: isolated forks, empty history, tab keys, per-agent drafts and scroll, '
                       'background streaming, continued children, nested parents, job focus, and durable resume')
+
+                tab_home = root / 'tab-home'
+                master_old = master
+                master, process = launch(home=tab_home, columns=57)
+                os.close(master_old)
+                captured.clear()
+                screen.clear()
+                wait_until(lambda: 'New chat' in screen.get(1, '') and '> ' in screen.get(26, ''))
+                send('/tab new Beta\r')
+                wait_until(lambda: '2 Beta' in screen.get(1, ''))
+                send('/tab prev\r/chat rename Alpha\r')
+                wait_until(lambda: '1 Alpha' in screen.get(1, ''))
+                send('TAB_FIRST\r')
+                wait_for('PARTIAL_TAB_FIRST')
+                send('/tab next\rTAB_SECOND\r')
+                wait_for('PARTIAL_TAB_SECOND')
+                assert users(requests[-2]) == ['TAB_FIRST'], requests[-2]
+                assert users(requests[-1]) == ['TAB_SECOND'], requests[-1]
+
+                def saved_reply(title, answer):
+                    chats = project_storage(tab_home, root) / 'chats'
+                    return any(chat['title'] == title and answer in json.dumps(chat['messages'])
+                               for chat in map(read_chat, chats.glob('*.json')))
+
+                # Both requests reached the provider before either was released.
+                held_tabs['TAB_FIRST'].set()
+                wait_until(lambda: saved_reply('Alpha', 'ANSWER_TAB_FIRST'))
+                assert 'ANSWER_TAB_FIRST' not in output(), screen
+                send('\x1b[49;5u')  # Ctrl+1 using kitty's keyboard protocol.
+                wait_until(lambda: 'ANSWER_TAB_FIRST' in output())
+                send('\x03')
+                wait_for('Nothing to cancel.')
+                send('unsent alpha')
+                wait_until(lambda: 'unsent alpha' in screen.get(26, ''))
+                click_tab('Beta')
+                wait_until(lambda: '#2>' in screen.get(26, '') and 'unsent alpha' not in screen[26])
+                send('\x1b[27;5;49~')  # Ctrl+1 using xterm's modifyOtherKeys.
+                wait_until(lambda: 'unsent alpha' in screen.get(26, ''))
+                send('\x7f' * len('unsent alpha') + '/tab list\r')
+                wait_for('1. * Alpha')
+                send('/tab close 2\r')
+                wait_for('Closed tab 2.')
+                held_tabs['TAB_SECOND'].set()
+                wait_until(lambda: saved_reply('Beta', 'ANSWER_TAB_SECOND'))
+                assert 'ANSWER_TAB_SECOND' not in output(), screen
+                assert 'Beta' not in screen[1], screen
+
+                click_tab('+')
+                wait_until(lambda: '2 New chat' in screen.get(1, ''))
+                send('/chat rename A longer second tab\r/tab new A longer third tab\r')
+                wait_until(lambda: '3 A longer third tab' in screen.get(1, ''))
+                assert '‹' in screen[1], screen
+                send('\x1b[<64;10;1M')
+                wait_until(lambda: '1 Alpha' in screen.get(1, '') and '›' in screen[1])
+                click_tab('›')
+                wait_until(lambda: '3 A longer third tab' in screen.get(1, ''))
+                click_tab('‹')
+                wait_until(lambda: '1 Alpha' in screen.get(1, ''))
+                click_tab('Alpha')
+                wait_until(lambda: '#1>' in screen.get(26, ''))
+                send('\x1b[51;5u/tab list\r')
+                wait_for('3. * A longer third tab')
+                send('/tab next\r')
+                wait_until(lambda: '#1>' in screen.get(26, ''))
+                send('/tab prev\r')
+                wait_until(lambda: '3 A longer third tab' in screen.get(1, '') and '#1>' not in screen[26])
+                send('/tab use 1\r')
+                wait_until(lambda: '#1>' in screen.get(26, ''))
+                send('/tab close\r')
+                wait_until(lambda: '1 A longer second tab' in screen.get(1, ''))
+                send('/tab close 2\r/tab close\r')
+                wait_until(lambda: '1 New chat' in screen.get(1, ''))
+                send('/exit\r')
+                deadline = time.monotonic() + 15
+                while process.poll() is None:
+                    assert time.monotonic() < deadline, screen
+                    read_for(.05)
+                assert process.returncode == 0
+                print('PASS chat tabs: concurrent isolated streams, saved closed chats, drafts, commands, mouse and keys')
             finally:
                 release_background.set()
+                for release in held_tabs.values():
+                    release.set()
                 if process.poll() is None:
                     process.kill()
                     process.wait()

@@ -1,87 +1,100 @@
 import Foundation
 import MaiCore
 
-#if canImport(Android)
-  import Android
-#elseif canImport(Musl)
-  import Musl
-#elseif canImport(Glibc)
-  import Glibc
-#elseif canImport(Darwin)
-  import Darwin
-#endif
-
 extension MaiCLI {
-  /// What a command may change under a running turn, taken before it runs
-  /// so the person can be told how the change and the run meet.
-  /// What a pmai command run from a tool changed, waiting for the REPL loop to
-  /// adopt it.
   struct PmaiToolChanges {
-    var profile: SessionProfile
+    var profile: SessionProfile?
     var configuration: MaiConfiguration?
-    var catalogs: [MCPServerCatalog]
+    var configurationChanged: Bool
+    var catalogs: [MCPServerCatalog]?
+
+    func apply(
+      to session: inout REPLSession, configuration: inout MaiConfiguration?,
+      catalogs: inout [MCPServerCatalog]
+    ) {
+      if let profile { session.profile = profile }
+      if configurationChanged { configuration = self.configuration }
+      if let updated = self.catalogs { catalogs = updated }
+    }
   }
 
-  /// The state one slash command may change, in the one place the REPL loop
-  /// and the `pmai_run` tool both go through.
-  ///
-  /// The loop keeps its own copies for the length of a turn and hands them here
-  /// before the turn starts; a command the model runs leaves what it changed
-  /// behind and the loop adopts it when the turn ends. Without the hand-off a
-  /// command run from a tool would save its change to the configuration file
-  /// and the loop's next command would write its older copy straight back over
-  /// it. Only the profile comes back with the change: the transcript and the
-  /// queued attachments belong to the run in flight.
+  /// Profile changes from a model belong to its own chat. Provider
+  /// configuration and MCP catalogs are shared across the terminal.
   final class PmaiCommandBridge: @unchecked Sendable {
+    struct State {
+      var session: REPLSession
+      var configuration: MaiConfiguration?
+      var catalogs: [MCPServerCatalog]
+      var chatProcess: AgentPID?
+    }
+
     private let lock = NSLock()
-    private var session: REPLSession?
+    private var sessions: [UUID: (REPLSession, AgentPID?)] = [:]
+    private var latestChat: UUID?
     private var configuration: MaiConfiguration?
     private var catalogs: [MCPServerCatalog] = []
-    private var chatProcess: AgentPID?
-    private var changes: PmaiToolChanges?
+    private var profiles: [UUID: SessionProfile] = [:]
+    private var configurationChanged = false
+    private var catalogsChanged = false
 
-    /// The state a command starts from, or nil when no loop has handed any
-    /// over yet.
-    func begin() -> (
+    func begin() -> State? {
+      lock.withLock {
+        let id = REPLChatScope.id ?? sessions.first {
+          $0.value.0.sessionID == AgentExecutionScope.current?.sessionID
+        }?.key ?? latestChat
+        guard let id, let (savedSession, process) = sessions[id] else { return nil }
+        var session = savedSession
+        if let profile = profiles[id] { session.profile = profile }
+        return State(session: session, configuration: configuration, catalogs: catalogs, chatProcess: process)
+      }
+    }
+
+    func finish(
+      from original: State, session: REPLSession, configuration: MaiConfiguration?,
+      catalogs: [MCPServerCatalog]
+    ) {
+      lock.withLock {
+        let id = original.session.id
+        if original.session.profile.agentDefinition != session.profile.agentDefinition {
+          profiles[id] = session.profile
+          if var existing = sessions[id]?.0 {
+            existing.profile = session.profile
+            sessions[id]?.0 = existing
+          }
+        }
+        if configuration != original.configuration {
+          self.configuration = configuration
+          configurationChanged = true
+        }
+        if catalogs != original.catalogs {
+          self.catalogs = catalogs
+          catalogsChanged = true
+        }
+      }
+    }
+
+    func sync(
       session: REPLSession, configuration: MaiConfiguration?, catalogs: [MCPServerCatalog],
       chatProcess: AgentPID?
-    )? {
-      lock.withLock {
-        guard let session else { return nil }
-        return (session, configuration, catalogs, chatProcess)
-      }
-    }
-
-    /// Keeps what the command changed for the loop's next `takeChanges`.
-    func finish(
-      session: REPLSession, configuration: MaiConfiguration?, catalogs: [MCPServerCatalog]
     ) {
       lock.withLock {
-        changes = PmaiToolChanges(
-          profile: session.profile, configuration: configuration, catalogs: catalogs)
+        sessions[session.id] = (session, chatProcess)
+        latestChat = session.id
+        if !configurationChanged { self.configuration = configuration }
+        if !catalogsChanged { self.catalogs = catalogs }
       }
     }
 
-    /// The loop hands over the state a command should start from.
-    func sync(
-      session: REPLSession,
-      configuration: MaiConfiguration?,
-      catalogs: [MCPServerCatalog],
-      chatProcess: AgentPID?
-    ) {
+    func takeChanges(for id: UUID) -> PmaiToolChanges? {
       lock.withLock {
-        self.session = session
-        self.configuration = configuration
-        self.catalogs = catalogs
-        self.chatProcess = chatProcess
-      }
-    }
-
-    /// What the last command changed, handed over once.
-    func takeChanges() -> PmaiToolChanges? {
-      lock.withLock {
-        defer { changes = nil }
-        return changes
+        let profile = profiles.removeValue(forKey: id)
+        guard profile != nil || configurationChanged || catalogsChanged else { return nil }
+        defer {
+          configurationChanged = false
+          catalogsChanged = false
+        }
+        return PmaiToolChanges(profile: profile, configuration: configuration,
+          configurationChanged: configurationChanged, catalogs: catalogsChanged ? catalogs : nil)
       }
     }
   }

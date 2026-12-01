@@ -276,7 +276,32 @@ actor TerminalWriter {
     markdown?.reset()
   }
 
-  func consume(_ event: AgentEvent) async {
+  func chatOutput(redactor: ContentRedactor?) async -> TerminalWriter {
+    let output = TerminalWriter(progress: progress)
+    await output.configureConversation(screen: screen, ui: ui, markdown: markdown, redactor: redactor)
+    return output
+  }
+
+  func consumeChat(_ event: AgentEvent, output: TerminalWriter, redactor: ContentRedactor?) async {
+    let context = event.terminalContext
+    switch event {
+    case .childStarted, .childQueued, .childFinished:
+      await consume(event, redactor: redactor)
+      return
+    default: break
+    }
+    guard context.depth == 0 else {
+      await consume(event, redactor: redactor)
+      return
+    }
+    let destination = screen?.conversationID(for: context)
+    if case .started = event, let destination { screen?.activateConversation(destination) }
+    await output.consumeConversation(
+      event, destination: destination, screen: screen, ui: ui, markdown: markdown, redactor: redactor)
+  }
+
+  func consume(_ event: AgentEvent, redactor: ContentRedactor? = nil) async {
+    let redactor = redactor ?? self.redactor
     let context = event.terminalContext
     let destination = screen?.conversationID(for: context)
     if let voiceProcess, context.pid == voiceProcess, context.depth > 0, screen?.isBufferMode != true {
@@ -320,6 +345,20 @@ actor TerminalWriter {
     ui: ConfiguredTerminalUI, markdown: MarkdownTerminalRenderer?, redactor: ContentRedactor?,
     replyOwner: String? = nil
   ) {
+    configureConversation(screen: screen, ui: ui, markdown: markdown, redactor: redactor)
+    self.replyOwner = replyOwner
+    TerminalConversationScope.$id.withValue(destination) {
+      TerminalConversationScope.$replyOwner.withValue(replyOwner) {
+        if case .started = event { resetResponse() }
+        consumeEvent(event)
+      }
+    }
+  }
+
+  private func configureConversation(
+    screen: TerminalScreen?, ui: ConfiguredTerminalUI, markdown: MarkdownTerminalRenderer?,
+    redactor: ContentRedactor?
+  ) {
     if !conversationConfigured {
       self.markdown = markdown.map { MarkdownTerminalRenderer(theme: $0.theme, options: $0.options) }
       conversationConfigured = true
@@ -328,16 +367,9 @@ actor TerminalWriter {
     self.ui = ui
     if let theme = markdown?.theme { self.markdown?.theme = theme }
     self.redactor = redactor
-    self.replyOwner = replyOwner
     tools = ui.tools
     thinkingDisplay = ui.thinking
     subagentOutput = ui.subagentOutput
-    TerminalConversationScope.$id.withValue(destination) {
-      TerminalConversationScope.$replyOwner.withValue(replyOwner) {
-        if case .started = event { resetResponse() }
-        consumeEvent(event)
-      }
-    }
   }
 
   private func consumeEvent(_ event: AgentEvent) {

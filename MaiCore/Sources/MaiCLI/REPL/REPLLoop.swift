@@ -34,6 +34,7 @@ extension MaiCLI {
     let pid: AgentPID
     let kind: REPLTurnKind
     let chatID: UUID?
+    let ownerChatID: UUID
     let sent: [AgentMessage]
     let request: AgentRequest
     let redactor: ContentRedactor?
@@ -86,7 +87,9 @@ extension MaiCLI {
   }
 
   private struct REPLLoop {
-    var activeTurn: REPLTurn?
+    typealias Approval = (request: ApprovalRequest, reply: REPLApprovalReply, chatID: UUID?)
+    typealias Compaction = (request: AutocompactionRequest, reply: REPLCompactionReply, chatID: UUID?)
+    var chatTurns: [AgentPID: REPLTurn] = [:]
     var btwTurns: [AgentPID: REPLTurn] = [:]
     var conversationTurns: [AgentPID: REPLTurn] = [:]
     var restarting: Set<AgentPID> = []
@@ -95,15 +98,13 @@ extension MaiCLI {
     var commandTarget: AgentPID?
     var summary: REPLSummary?
     var foregroundCommand: String?
-    var thenLines: [String] = []
-    var aliasLines: [REPLAliasLine] = []
     var runningAlias = false
     var drainingThen = false
     var focus: REPLMessageTarget = .main
     var recoveredInputs = REPLRecoveredInput()
-    var approvals: [(request: ApprovalRequest, reply: REPLApprovalReply)] = []
-    var editingApproval: (request: ApprovalRequest, reply: REPLApprovalReply)?
-    var compactions: [(request: AutocompactionRequest, reply: REPLCompactionReply)] = []
+    var approvals: [Approval] = []
+    var editingApproval: Approval?
+    var compactions: [Compaction] = []
     var limitDecisions: [UUID: REPLLimitDecision] = [:]
     var pendingQueueMessage: String?
     var pendingQueueRedirection: REPLRedirection?
@@ -118,49 +119,66 @@ extension MaiCLI {
     var exiting = false
 
     var hasTurns: Bool {
-      activeTurn != nil || !btwTurns.isEmpty || !conversationTurns.isEmpty || summary != nil
+      !chatTurns.isEmpty || !btwTurns.isEmpty || !conversationTurns.isEmpty || summary != nil
         || !restarting.isEmpty || !restarts.isEmpty
     }
 
     func turn(for pid: AgentPID) -> REPLTurn? {
-      activeTurn?.pid == pid ? activeTurn : btwTurns[pid] ?? conversationTurns[pid]
+      chatTurns[pid] ?? btwTurns[pid] ?? conversationTurns[pid]
     }
 
     mutating func update(_ turn: REPLTurn) {
-      if turn.kind == .chat { activeTurn = turn }
+      if turn.kind == .chat { chatTurns[turn.pid] = turn }
       else if turn.kind == .btw { btwTurns[turn.pid] = turn }
       else { conversationTurns[turn.pid] = turn }
     }
 
-    func modalPrompt(for chatID: UUID) -> REPLModalPrompt? {
-      if let rewind = chatRewind { return .rewind(id: rewind.id, hasPins: rewind.hasPins) }
-      if let resetID { return .reset(id: resetID) }
-      if let chop = chatChop {
-        return .chop(id: "\(chop.interrupt.rawValue)-\(chop.messageID)")
+    func approvalIndex(for chatID: UUID?) -> Int? {
+      approvals.firstIndex { chatID == nil || $0.chatID == nil || $0.chatID == chatID }
+    }
+
+    func compactionIndex(for chatID: UUID?) -> Int? {
+      compactions.firstIndex { chatID == nil || $0.chatID == nil || $0.chatID == chatID }
+    }
+
+    func modalPrompt(for chatID: UUID, selected: Bool, scoped: Bool) -> REPLModalPrompt? {
+      if selected {
+        if let rewind = chatRewind { return .rewind(id: rewind.id, hasPins: rewind.hasPins) }
+        if let resetID { return .reset(id: resetID) }
+        if let chop = chatChop {
+          return .chop(id: "\(chop.interrupt.rawValue)-\(chop.messageID)")
+        }
+        if pendingQueueMessage != nil { return .queue }
+        if let editing = editingApproval {
+          return .approval(editing.request, id: editing.reply.id, editing: true)
+        }
       }
-      if pendingQueueMessage != nil { return .queue }
-      if let editing = editingApproval {
-        return .approval(editing.request, id: editing.reply.id, editing: true)
-      }
-      if let waiting = approvals.first {
+      if let index = approvalIndex(for: scoped ? chatID : nil),
+        selected || approvals[index].chatID == chatID
+      {
+        let waiting = approvals[index]
         return .approval(waiting.request, id: waiting.reply.id, editing: false)
       }
-      if let waiting = compactions.first {
+      if let index = compactionIndex(for: scoped ? chatID : nil),
+        selected || compactions[index].chatID == chatID
+      {
+        let waiting = compactions[index]
         return .compaction(waiting.request, id: waiting.reply.id)
       }
       if let decision = limitDecisions[chatID] { return .limit(decision.reason, id: decision.id) }
       return nil
     }
 
-    /// Ctrl+C belongs to the most recently started run still in flight.
-    var interruptTurn: REPLTurn? {
-      (Array(btwTurns.values) + Array(conversationTurns.values) + [activeTurn].compactMap { $0 })
-        .max { $0.interrupt.rawValue < $1.interrupt.rawValue }
+    var turns: [REPLTurn] {
+      Array(chatTurns.values) + Array(btwTurns.values) + Array(conversationTurns.values)
     }
 
-    var interruptOperation: (id: REPLInterruptID, cancel: @Sendable () -> Void)? {
-      let turn = interruptTurn
-      if let summary, summary.interrupt.rawValue > (turn?.interrupt.rawValue ?? 0) {
+    func interruptOperation(for chatID: UUID?) -> (id: REPLInterruptID, cancel: @Sendable () -> Void)? {
+      let turn = turns.filter { chatID == nil || $0.ownerChatID == chatID }
+        .max { $0.interrupt.rawValue < $1.interrupt.rawValue }
+      if let summary, chatID == nil || summary.chatID == chatID,
+        summary.interrupt.rawValue > (turn?.interrupt.rawValue ?? 0)
+      {
         return (summary.interrupt, { summary.task.cancel() })
       }
       if let turn { return (turn.interrupt, { turn.task.cancel() }) }
@@ -170,10 +188,8 @@ extension MaiCLI {
     mutating func beginExit() {
       exiting = true
       restarts.removeAll()
-      activeTurn?.task.cancel()
       summary?.task.cancel()
-      for turn in btwTurns.values { turn.task.cancel() }
-      for turn in conversationTurns.values { turn.task.cancel() }
+      for turn in turns { turn.task.cancel() }
       cancelApprovals { _ in true }
       for pending in compactions { pending.reply.fail(CancellationError()) }
       compactions.removeAll()
@@ -289,22 +305,33 @@ extension MaiCLI {
     /// Hands the loop's state to `pmai_run`, so a command the model runs
     /// starts from the same session, configuration and MCP catalogs the next
     /// typed command will see.
-    func shareStateWithPmaiTools() {
+    func shareStateWithPmaiTools(for chatID: UUID? = nil) {
+      let id = chatID ?? session.id
+      guard let owner = id == session.id ? session : workspace.chats.first(where: { $0.id == id }).map(REPLSession.init)
+      else { return }
       pmaiBridge.sync(
-        session: session,
+        session: owner,
         configuration: configuration,
         catalogs: catalogs,
-        chatProcess: chatProcessIDs[session.id])
+        chatProcess: chatProcessIDs[id])
     }
     /// Takes back what a command the model ran changed, so the loop keeps it
     /// instead of writing its own older copy over the saved file. A theme the
     /// tool applied repaints here, since the command's own terminal was a
     /// collector rather than the screen.
-    func adoptPmaiToolChanges() async {
-      guard let changes = pmaiBridge.takeChanges() else { return }
-      session.profile = changes.profile
-      configuration = changes.configuration
-      catalogs = changes.catalogs
+    func adoptPmaiToolChanges(for chatID: UUID? = nil) async {
+      let id = chatID ?? session.id
+      guard let changes = pmaiBridge.takeChanges(for: id) else { return }
+      if id == session.id {
+        changes.apply(to: &session, configuration: &configuration, catalogs: &catalogs)
+      } else {
+        if let profile = changes.profile, var chat = workspace.chats.first(where: { $0.id == id }) {
+          chat.assignPrimaryAgent(profile.agentDefinition, resettingTranscript: false)
+          workspace.upsert(chat)
+        }
+        if changes.configurationChanged { configuration = changes.configuration }
+        if let updated = changes.catalogs { catalogs = updated }
+      }
       await terminal.configureColors(configuration?.ui ?? .init())
     }
     let reminderAlerts = Task {
@@ -417,8 +444,60 @@ extension MaiCLI {
     }
     var activityWasInterrupted = false
     var visibleChatID = session.id
+    var tabs = [session.id]
+    var usesChatTabs = false
+    var promptChatScope: UUID? { usesChatTabs ? session.id : nil }
+    var pendingThen: [UUID?: [String]] = [:]
+    var pendingAliases: [UUID?: [REPLAliasLine]] = [:]
+    var thenLines: [String] {
+      get { pendingThen[promptChatScope, default: []] }
+      set { pendingThen[promptChatScope] = newValue }
+    }
+    var aliasLines: [REPLAliasLine] {
+      get { pendingAliases[promptChatScope, default: []] }
+      set { pendingAliases[promptChatScope] = newValue }
+    }
+    var registeredInterrupt: REPLInterruptID?
+    // A selected tab can have a different live run from the tab we just left.
+    var activeTurn: REPLTurn? { chatProcessIDs[session.id].flatMap { loop.chatTurns[$0] } }
+    var interruptOperation: (id: REPLInterruptID, cancel: @Sendable () -> Void)? {
+      loop.interruptOperation(for: usesChatTabs ? session.id : nil)
+    }
+
+    func restoreInterruptTarget() {
+      if let registered = registeredInterrupt { interruptHandler.suspend(registered) }
+      let operation = interruptOperation
+      registeredInterrupt = operation?.id
+      if let operation { interruptHandler.restore(operation.id, cancellation: operation.cancel) }
+      if let chop = loop.chatChop { interruptHandler.restore(chop.interrupt) {} }
+      if let rewind = loop.chatRewind { interruptHandler.restore(rewind.interrupt) {} }
+    }
     var agentHistoryWindows: [AgentPID: ChatHistoryWindow] = [:]
+
+    func modalPrompt(for chatID: UUID) -> REPLModalPrompt? {
+      loop.modalPrompt(for: chatID, selected: chatID == session.id, scoped: usesChatTabs)
+    }
+
+    func chatOwningProcess(_ pid: AgentPID?) async -> UUID? {
+      guard let pid else { return nil }
+      if let owner = loop.turn(for: pid)?.ownerChatID { return owner }
+      let tree = await runtime.supervisor.tree()
+      var process = tree.info(pid)
+      while let parent = process?.parent {
+        if let owner = loop.turn(for: parent)?.ownerChatID { return owner }
+        process = tree.info(parent)
+      }
+      return chatProcessIDs.first(where: { $0.value == process?.pid })?.key
+    }
     if screen != nil {
+      let switchTab: @Sendable (REPLTabSelection) -> Void = { selection in
+        let handled = DispatchSemaphore(value: 0)
+        if case .terminated = continuation.yield(.switchTab(selection, reply: { handled.signal() })) {
+          return
+        }
+        handled.wait()
+      }
+      editor.onTabSwitch = switchTab
       editor.onAgentSwitch = { selection in
         let handled = DispatchSemaphore(value: 0)
         if case .terminated = continuation.yield(.switchAgent(selection, reply: { handled.signal() })) {
@@ -458,6 +537,21 @@ extension MaiCLI {
 
     var messageViewHistory: (id: UUID, updatedAt: Date, messages: [AgentMessage])?
 
+    func tabBar() -> [TerminalChatTabs.Tab] {
+      tabs.compactMap { id in
+        let title: String
+        if id == session.id {
+          title = AgentChat.isPlaceholderTitle(session.title) ? AgentChat.placeholderTitle : session.title
+        } else if let chat = workspace.chats.first(where: { $0.id == id }) {
+          title = chat.displayTitle
+        } else { return nil }
+        let marker = if modalPrompt(for: id) != nil { "! " }
+          else if loop.turns.contains(where: { $0.ownerChatID == id }) || loop.summary?.chatID == id { "● " }
+          else { "" }
+        return TerminalChatTabs.Tab(id: id, title: loop.chatTitles[id] ?? title, marker: marker)
+      }
+    }
+
     func refreshConversation() async {
       if voiceSession != nil, await runtime.internetAccessPolicy().isOffline,
         configuration?.voice.input == "openai" || configuration?.voice.output == "openai" {
@@ -465,15 +559,23 @@ extension MaiCLI {
       }
       if voiceChatID != nil, voiceChatID != session.id { await stopVoice() }
       if visibleChatID != session.id {
+        if !tabs.contains(session.id) {
+          if let index = tabs.firstIndex(of: visibleChatID) { tabs[index] = session.id }
+          else { tabs.append(session.id) }
+        }
         visibleChatID = session.id
         loop.focus = .main
+        activityWasInterrupted = false
+        restoreInterruptTarget()
       }
+      let availableChats = Set(workspace.chats.map(\.id))
+      tabs.removeAll { $0 != session.id && !availableChats.contains($0) }
       if case .agent(let pid) = loop.focus, await runtime.supervisor.info(pid) == nil {
         loop.focus = .main
       }
       if session.historyWindow == nil, session.history.count > 64,
         session.historyChanges.isCommitted(count: session.history.count),
-        loop.activeTurn?.chatID != session.id,
+        activeTurn?.chatID != session.id,
         loop.summary?.chatID != session.id,
         loop.conversationTurns.values.allSatisfy({ $0.chatID != session.id })
       {
@@ -495,6 +597,7 @@ extension MaiCLI {
         }
       }
       guard let screen else { return }
+      screen.setChatTabs(tabBar(), selected: session.id)
       if !screen.viewNeedsMessages || session.historyWindow == nil { messageViewHistory = nil }
       if let window = session.historyWindow, window.range.isEmpty {
         let currentStore = store
@@ -540,7 +643,7 @@ extension MaiCLI {
         if case .agent(let pid) = loop.focus {
           let transcript = await runtime.supervisor.transcript(pid)
           messages = session.redactor?.unredact(transcript) ?? transcript
-        } else if let turn = loop.activeTurn, turn.chatID == session.id {
+        } else if let turn = activeTurn, turn.chatID == session.id {
           let transcript = await runtime.supervisor.transcript(turn.pid)
           messages = mergedTranscript(
             current: session.history.messages, sent: turn.sent,
@@ -573,7 +676,7 @@ extension MaiCLI {
           if await runtime.supervisor.info(pid)?.state.isTerminal == true {
             screen.updateViewPrompt(await runtime.supervisor.transcript(pid))
           }
-        } else if loop.activeTurn?.chatID != session.id {
+        } else if activeTurn?.chatID != session.id {
           screen.updateViewPrompt(session.history.messages)
         }
       }
@@ -582,6 +685,131 @@ extension MaiCLI {
     func conversationTabs() async -> [AgentProcessInfo] {
       guard let root = chatProcessIDs[session.id] else { return [] }
       return await runtime.supervisor.tree().subtree(of: root).filter { !$0.isArchived }.sorted { $0.pid < $1.pid }
+    }
+
+    func selectChatTab(_ id: UUID) async {
+      guard id != session.id else { return }
+      await recordSubagents()
+      workspace.upsert(session.chat, selecting: true)
+      guard let chat = workspace.chats.first(where: { $0.id == id }) else { return }
+      let previous = session
+      session = REPLSession(chat: chat)
+      restoreChatFileAccess(previous: previous)
+      session.runtimeConfiguration = previous.runtimeConfiguration
+      workspace.upsert(session.chat, selecting: true)
+      await restoreSavedSubagents()
+    }
+
+    func newChatTab(title: String = "") async {
+      await recordSubagents()
+      workspace.upsert(session.chat, selecting: true)
+      let previous = session
+      let chat = workspace.startNewChat(
+        primaryAgent: session.profile.agentDefinition, title: title.isEmpty ? nil : title,
+        keeping: Set(tabs))
+      session = REPLSession(chat: chat)
+      session.runtimeConfiguration = previous.runtimeConfiguration
+      tabs.append(chat.id)
+      if !usesChatTabs {
+        pendingThen[previous.id] = pendingThen.removeValue(forKey: nil)
+        pendingAliases[previous.id] = pendingAliases.removeValue(forKey: nil)
+      }
+      usesChatTabs = true
+    }
+
+    func canChangeTab() -> Bool {
+      loop.chatChop == nil && loop.chatRewind == nil && loop.resetID == nil
+        && loop.pendingQueueMessage == nil && loop.editingApproval == nil && remoteShell == nil
+    }
+
+    func switchChatTab(_ selection: REPLTabSelection, title: String = "") async {
+      guard canChangeTab() else {
+        await terminal.note("Finish the current prompt or leave the remote shell before switching tabs.")
+        return
+      }
+      let previousID = session.id
+      switch selection {
+      case .new:
+        await newChatTab(title: title)
+      case .slot(let number):
+        guard number > 0, number <= tabs.count else {
+          await terminal.note("No tab \(number). Use /tab list to see open tabs.")
+          return
+        }
+        await selectChatTab(tabs[number - 1])
+      case .chat(let id):
+        guard tabs.contains(id) else { return }
+        await selectChatTab(id)
+      }
+      if session.id != previousID { await refreshChatIdentity() }
+      screen?.focusPrompt()
+      if screen?.isBufferMode != true {
+        await terminal.line("Tab \((tabs.firstIndex(of: session.id) ?? 0) + 1): \(session.chat.displayTitle)")
+      }
+      await refreshStatus()
+    }
+
+    func handleTabCommand(_ argument: String) async {
+      let fields = argument.split(maxSplits: 1, whereSeparator: \.isWhitespace)
+      let action = fields.first?.lowercased() ?? "list"
+      let rest = fields.count == 2 ? fields[1].trimmingCharacters(in: .whitespaces) : ""
+      switch action {
+      case "new":
+        await switchChatTab(.new, title: rest)
+      case "list" where rest.isEmpty:
+        await terminal.line(tabBar().enumerated().map { index, tab in
+          "\(index + 1). \(tab.id == session.id ? "* " : "")\(tab.marker)\(tab.title)"
+        }.joined(separator: "\n"))
+      case "use":
+        if let number = Int(rest) { await switchChatTab(.slot(number)) }
+        else { await terminal.line("Usage: /tab use NUMBER") }
+      case "next", "prev", "previous":
+        guard rest.isEmpty, let index = tabs.firstIndex(of: session.id) else {
+          await terminal.line("Usage: /tab next|prev")
+          return
+        }
+        let offset = action == "next" ? 1 : -1
+        await switchChatTab(.chat(tabs[(index + offset + tabs.count) % tabs.count]))
+      case "close":
+        guard canChangeTab() else {
+          await terminal.note("Finish the current prompt or leave the remote shell before closing a tab.")
+          return
+        }
+        let index = rest.isEmpty ? tabs.firstIndex(of: session.id) : Int(rest).flatMap {
+          $0 > 0 && $0 <= tabs.count ? $0 - 1 : nil
+        }
+        guard let index else { await terminal.line("Usage: /tab close [NUMBER]"); return }
+        let closed = tabs[index]
+        if closed == session.id {
+          if tabs.count == 1 { await newChatTab() }
+          else { await selectChatTab(tabs[index == tabs.count - 1 ? index - 1 : index + 1]) }
+        }
+        tabs.remove(at: index)
+        pendingThen[closed] = nil
+        pendingAliases[closed] = nil
+        restoreInterruptTarget()
+        await saveWorkspace(&workspace, store: store, terminal: terminal, keepingTabs: tabs)
+        await refreshStatus()
+        await terminal.line("Closed tab \(index + 1).")
+        if modalPrompt(for: closed) != nil { await notifyClosedTab(closed) }
+      default:
+        await terminal.line(tabHelp)
+      }
+    }
+
+    func notifyClosedTab(_ id: UUID) async {
+      guard usesChatTabs, !tabs.contains(id),
+        let chat = workspace.chats.first(where: { $0.id == id })
+      else { return }
+      await terminal.note(
+        "'\(chat.displayTitle)' is waiting for input. Open it with /chat use \(id.uuidString.prefix(8)).")
+    }
+
+    func refreshChatIdentity() async {
+      session.redactor = await runtime.contentRedactor(sessionID: session.sessionID)
+      await terminal.configureRedactor(session.redactor)
+      await terminal.configureTerminalTitle(loop.chatTitles[session.id] ?? "")
+      services.memory.focus(project: project, chatID: session.id)
     }
 
     func refreshTerminalSettings() async {
@@ -593,11 +821,8 @@ extension MaiCLI {
       await terminal.configureTools(ui.tools)
       await terminal.configureColors(ui)
       await terminal.configureSubagentOutput(ui.subagentOutput)
-      session.redactor = await runtime.contentRedactor(sessionID: session.sessionID)
-      await terminal.configureRedactor(session.redactor)
-      await terminal.configureTerminalTitle(loop.chatTitles[session.id] ?? "")
+      await refreshChatIdentity()
       configureEditor(ui.editor)
-      services.memory.focus(project: project, chatID: session.id)
       services.todo.focus(project: project)
       await runtime.configureMemory(services.memory.promptSection)
       let directory = AgentExecutionScope.directory.standardizedFileURL
@@ -626,7 +851,7 @@ extension MaiCLI {
     }
 
     func statusLine() async -> (text: String, animating: Bool) {
-      if let modal = loop.modalPrompt(for: session.id) {
+      if let modal = modalPrompt(for: session.id) {
         return (modal.status, false)
       }
       var facts: [String] = []
@@ -647,14 +872,14 @@ extension MaiCLI {
           identitySession.profile.model = info.model ?? "unknown"
           identitySession.profile.options.reasoningEffort = info.reasoningEffort ?? "unknown"
         }
-      } else if let turn = loop.activeTurn, turn.chatID == session.id {
+      } else if let turn = activeTurn, turn.chatID == session.id {
         liveContext = await runtime.supervisor.info(turn.pid)?.contextSize
       }
       let liveProcesses = await runtime.supervisor.liveProcesses()
       let counts = AgentProcessCounts(liveProcesses)
       let running = loop.foregroundCommand != nil || loop.summary != nil || (!activityWasInterrupted && counts.running > 0)
       let activityMarker = running ? "●" : "○"
-      let activityPID: AgentPID? = if case .agent(let pid) = loop.focus { pid } else { loop.activeTurn?.pid }
+      let activityPID: AgentPID? = if case .agent(let pid) = loop.focus { pid } else { activeTurn?.pid }
       if let activityPID, let process = await runtime.supervisor.info(activityPID), !process.state.isTerminal {
         if process.pauseRequested || process.state == .paused { facts.append("paused") }
         else if process.state.isWaiting || process.state == .queued { facts.append(process.state.shortLabel) }
@@ -714,7 +939,7 @@ extension MaiCLI {
     }
 
     func inputPrompt() -> TerminalPrompt {
-      if let modal = loop.modalPrompt(for: session.id) { return modal.input }
+      if let modal = modalPrompt(for: session.id) { return modal.input }
       let prompt: String
       if let remoteShell {
         prompt = "\(remoteShell.name)> "
@@ -743,9 +968,9 @@ extension MaiCLI {
       let status = await statusLine()
       reader.update(inputPrompt())
       screen.setStatus(
-        status.text, animating: status.animating, attention: loop.modalPrompt(for: session.id) != nil,
-        question: loop.modalPrompt(for: session.id)?.question,
-        waiting: status.animating || loop.activeTurn != nil || loop.foregroundCommand != nil)
+        status.text, animating: status.animating, attention: modalPrompt(for: session.id) != nil,
+        question: modalPrompt(for: session.id)?.question,
+        waiting: status.animating || activeTurn != nil || loop.foregroundCommand != nil)
     }
 
     /// Lets the input thread read the next line. Settings that the editor
@@ -765,9 +990,9 @@ extension MaiCLI {
       }
       let status = await statusLine()
       screen?.setStatus(
-        status.text, animating: status.animating, attention: loop.modalPrompt(for: session.id) != nil,
-        question: loop.modalPrompt(for: session.id)?.question,
-        waiting: status.animating || loop.activeTurn != nil || loop.foregroundCommand != nil)
+        status.text, animating: status.animating, attention: modalPrompt(for: session.id) != nil,
+        question: modalPrompt(for: session.id)?.question,
+        waiting: status.animating || activeTurn != nil || loop.foregroundCommand != nil)
       if screen?.viewNeedsHistory == true {
         screen?.updateViewHistory((try? REPLHistoryCommand.run("", editor: editor)) ?? "No input history.")
       }
@@ -910,13 +1135,17 @@ extension MaiCLI {
       }
     }
 
+    func restoreChatFileAccess(previous: REPLSession) {
+      fileAccessLogs[previous.id] = previous.fileAccessLog
+      if let log = fileAccessLogs[session.id] { session.fileAccessLog = log }
+      else { fileAccessLogs[session.id] = session.fileAccessLog }
+    }
+
     // Provider and task registries are shared by running agents. Build all
     // providers before changing them, and leave a failed switch on its old chat.
     func restoreChatConfiguration(previous: REPLSession, isNewChat: Bool) async throws {
       guard previous.id != session.id else { return }
-      fileAccessLogs[previous.id] = previous.fileAccessLog
-      if let log = fileAccessLogs[session.id] { session.fileAccessLog = log }
-      else { fileAccessLogs[session.id] = session.fileAccessLog }
+      restoreChatFileAccess(previous: previous)
       if isNewChat {
         session.runtimeConfiguration = previous.runtimeConfiguration
         return
@@ -996,26 +1225,32 @@ extension MaiCLI {
 
     func beginTurn(
       _ request: AgentRequest, process pid: AgentPID, kind: REPLTurnKind, chatID: UUID? = nil,
-      notifyParent: Bool = false
+      ownerChatID: UUID? = nil, notifyParent: Bool = false
     ) async {
       let chatID = kind == .chat ? (chatID ?? session.id) : nil
+      let ownerChatID = chatID ?? ownerChatID ?? session.id
+      let redactor = await runtime.contentRedactor(sessionID: request.sessionID ?? session.sessionID)
       await logDiagnosticConfiguration(
         session: session, configuration: configuration, runtime: runtime, services: services)
       if let chatID { loop.limitDecisions.removeValue(forKey: chatID) }
       let redirection = REPLRedirection.current
       if let chatID { screen?.bindConversation("chat:\(chatID)", to: pid) }
-      shareStateWithPmaiTools()
+      shareStateWithPmaiTools(for: ownerChatID)
       if chatID == session.id {
         await recordSubagents()
         session.touch()
         workspace.upsert(session.chat, selecting: true)
-        await saveWorkspace(&workspace, store: store, terminal: terminal)
+        await saveWorkspace(&workspace, store: store, terminal: terminal, keepingTabs: tabs)
       }
-      let output = redirection != nil ? TerminalWriter(progress: terminal.progress)
-        : kind == .btw ? TerminalWriter(capturesOutput: true) : terminal
+      let separateChatOutput = kind == .chat && screen != nil && redirection == nil
+      let output: TerminalWriter
+      if separateChatOutput { output = await terminal.chatOutput(redactor: redactor) }
+      else if redirection != nil { output = TerminalWriter(progress: terminal.progress) }
+      else if kind == .btw { output = TerminalWriter(capturesOutput: true) }
+      else { output = terminal }
       if kind == .btw || redirection != nil {
         let ui = configuration?.ui ?? .init()
-        await output.configureRedactor(session.redactor)
+        await output.configureRedactor(redactor)
         await output.configureThinking(ui.thinking)
         await output.configureTools(ui.tools)
         await output.configureSubagentOutput(ui.subagentOutput)
@@ -1025,16 +1260,17 @@ extension MaiCLI {
         }
       }
       if kind != .conversation && kind != .voice { await output.resetResponse() }
-      let fileAccessLog = session.fileAccessLog
+      let fileAccessLog = fileAccessLogs[ownerChatID] ?? session.fileAccessLog
       let voiceSink = pid == voicePID ? voiceSession : nil
       await voiceSink?.beginReply()
       let task = Task {
         try await withTaskCancellationHandler {
-          try await FileAccessLog.$current.withValue(fileAccessLog) {
-            try await runtime.run(request, process: pid, deliverToParent: notifyParent) { event in
-              await output.consume(event)
-              if event.terminalContext.pid == pid {
-                await voiceSink?.consume(event)
+          try await REPLChatScope.$id.withValue(ownerChatID) {
+            try await FileAccessLog.$current.withValue(fileAccessLog) {
+              try await runtime.run(request, process: pid, deliverToParent: notifyParent) { event in
+                if separateChatOutput { await terminal.consumeChat(event, output: output, redactor: redactor) }
+                else { await output.consume(event, redactor: redactor) }
+                if event.terminalContext.pid == pid { await voiceSink?.consume(event) }
               }
             }
           }
@@ -1043,10 +1279,11 @@ extension MaiCLI {
         }
       }
       let interrupt = interruptHandler.activate { task.cancel() }
+      registeredInterrupt = interrupt
       activityWasInterrupted = false
       let turn = REPLTurn(
         task: task, interrupt: interrupt, started: ContinuousClock.now, pid: pid, kind: kind,
-        chatID: chatID, sent: request.messages, request: request, redactor: session.redactor,
+        chatID: chatID, ownerChatID: ownerChatID, sent: request.messages, request: request, redactor: redactor,
         output: output, redirection: redirection, notifyParent: notifyParent
       )
       if kind == .btw {
@@ -1055,10 +1292,9 @@ extension MaiCLI {
         loop.conversationTurns[pid] = turn
         await runtime.supervisor.attach(task, to: pid)
       } else {
-        loop.activeTurn = turn
+        loop.chatTurns[pid] = turn
       }
-      if let chop = loop.chatChop { interruptHandler.restore(chop.interrupt) {} }
-      if let rewind = loop.chatRewind { interruptHandler.restore(rewind.interrupt) {} }
+      restoreInterruptTarget()
       Task {
         let outcome: Result<AgentResult, any Error>
         do {
@@ -1086,9 +1322,11 @@ extension MaiCLI {
           let request = await runtime.conversationRequest(for: pid)
         {
           let interrupt = interruptHandler.activate { task.cancel() }
+          registeredInterrupt = interrupt
           let turn = REPLTurn(
             task: task, interrupt: interrupt, started: .now, pid: pid, kind: .conversation,
-            chatID: nil, sent: request.messages, request: request, redactor: session.redactor,
+            chatID: nil, ownerChatID: await chatOwningProcess(pid) ?? session.id,
+            sent: request.messages, request: request, redactor: session.redactor,
             output: terminal, redirection: nil, notifyParent: true)
           loop.update(turn)
           Task { continuation.yield(.turnFinished(pid, await task.result)) }
@@ -1107,9 +1345,11 @@ extension MaiCLI {
           let request = await runtime.conversationRequest(for: pid)
         {
           let interrupt = interruptHandler.activate { task.cancel() }
+          registeredInterrupt = interrupt
           loop.update(REPLTurn(
             task: task, interrupt: interrupt, started: .now, pid: pid, kind: .conversation,
-            chatID: nil, sent: request.messages, request: request, redactor: session.redactor,
+            chatID: nil, ownerChatID: await chatOwningProcess(pid) ?? session.id,
+            sent: request.messages, request: request, redactor: session.redactor,
             output: terminal, redirection: nil, notifyParent: true))
           Task { continuation.yield(.turnFinished(pid, await task.result)) }
         }
@@ -1135,6 +1375,7 @@ extension MaiCLI {
         loop.cancelApprovals { $0.run.pid.map(stopped.contains) ?? false }
       }
       if !targets.isEmpty { activityWasInterrupted = true }
+      restoreInterruptTarget()
       for pid in idle { await deliver(addition, to: .agent(pid)) }
       await refreshStatus()
     }
@@ -1165,7 +1406,7 @@ extension MaiCLI {
             terminal: terminal) else { return }
           await beginTurn(
             restart.request, process: turn.pid, kind: turn.kind, chatID: turn.chatID,
-            notifyParent: turn.notifyParent)
+            ownerChatID: turn.ownerChatID, notifyParent: turn.notifyParent)
         }
       }
     }
@@ -1320,7 +1561,7 @@ extension MaiCLI {
     /// the command hands the tty to — an editor, a shell — keeps its own
     /// Ctrl+C instead of ending the run.
     func withTurnInterruptSetAside(_ body: () async -> Void) async {
-      let operation = loop.interruptOperation
+      let operation = interruptOperation
       if let operation { interruptHandler.suspend(operation.id) }
       let shield = interruptHandler.activate(reports: false) {}
       await body()
@@ -1329,7 +1570,8 @@ extension MaiCLI {
     }
 
     func answerCompaction(_ text: String) async -> Bool {
-      guard let waiting = loop.compactions.first else { return false }
+      guard let index = loop.compactionIndex(for: promptChatScope) else { return false }
+      let waiting = loop.compactions[index]
       var decision: AutocompactionDecision?
       switch text.lowercased() {
       case "y", "yes", "compact", "s", "summarize": decision = .compact
@@ -1360,7 +1602,7 @@ extension MaiCLI {
         }
       }
       if let decision {
-        loop.compactions.removeFirst()
+        loop.compactions.remove(at: index)
         if decision == .clearChat {
           await terminal.line("Conversation cleared. Continuing with your latest message.")
         }
@@ -1382,8 +1624,13 @@ extension MaiCLI {
       } else if await services.approvalHandler.permitsUnattendedApproval(request) {
         reply.resume(with: .approve(arguments: request.call.arguments))
       } else {
-        loop.approvals.append((request, reply))
-        await terminal.approvalRequest(request)
+        let chatID = await chatOwningProcess(request.run.pid)
+        loop.approvals.append((request, reply, chatID))
+        let destination = usesChatTabs ? chatID.map { "chat:\($0)" } : nil
+        await TerminalConversationScope.$id.withValue(destination) {
+          await terminal.approvalRequest(request)
+        }
+        if let chatID { await notifyClosedTab(chatID) }
       }
       await refreshStatus()
     }
@@ -1403,7 +1650,7 @@ extension MaiCLI {
       appSession: Bool = false,
       operation: @escaping @Sendable () async -> Value
     ) async -> (value: Value, interrupted: Bool) {
-      let previous = loop.interruptOperation
+      let previous = interruptOperation
       if let previous { interruptHandler.suspend(previous.id) }
       let readsInput = screen != nil && resumeInput
       let id = UUID()
@@ -1472,12 +1719,15 @@ extension MaiCLI {
             deferredEvents.append(.switchAgent(selection, reply: {}))
             reply()
             await terminal.note("Agent switch queued until \(name) finishes.")
+          case .switchTab(_, let reply):
+            reply()
+            await terminal.note("Switch tabs after \(name) finishes.")
           case .approval(let request, let reply) where appSession:
             await receiveApproval(request, reply)
           case .approvalFinished(let reply) where appSession:
             await removeApproval(reply)
           case .compaction(let request, let reply) where appSession:
-            loop.compactions.append((request, reply))
+            loop.compactions.append((request, reply, nil))
             await terminal.line("App context limit. Choose y to summarize, n to keep context, or c to stop.")
             await refreshStatus()
           case .compactionFinished(let reply) where appSession:
@@ -1553,7 +1803,7 @@ extension MaiCLI {
     /// run. Chat edits are merged when its reply lands; operational settings
     /// are pushed into the live request and observed at its next safe boundary.
     func noteTurnEffects(since before: REPLCommandSnapshot) async {
-      guard let turn = loop.activeTurn else { return }
+      guard let turn = chatProcessIDs[before.chatID].flatMap({ loop.chatTurns[$0] }) else { return }
       if session.id != before.chatID {
         guard turn.chatID == before.chatID else { return }
         if workspace.chats.contains(where: { $0.id == before.chatID }) {
@@ -1612,13 +1862,13 @@ extension MaiCLI {
         screen?.writeUserMessage(pending, prompt: "")
       }
       defer { echoInput() }
-      if REPLRedirection.current != nil, target != .main || loop.activeTurn != nil {
+      if REPLRedirection.current != nil, target != .main || activeTurn != nil {
         await terminal.note("Redirected prompts need an idle main chat; finish the current turn and use /jobs focus main.", tone: .error)
         return
       }
       switch target {
       case .main:
-        guard loop.activeTurn != nil else {
+        guard activeTurn != nil else {
           echoInput()
           let pid = await mainProcess()
           let count = await runtime.supervisor.queuedMessages(for: pid).count
@@ -1717,7 +1967,7 @@ extension MaiCLI {
       guard let chop = loop.chatChop else { return }
       loop.chatChop = nil
       _ = interruptHandler.deactivate(chop.interrupt)
-      if let operation = loop.interruptOperation {
+      if let operation = interruptOperation {
         interruptHandler.restore(operation.id, cancellation: operation.cancel)
       }
       await terminal.note("Chat chop closed.")
@@ -1727,7 +1977,7 @@ extension MaiCLI {
       guard let rewind = loop.chatRewind else { return }
       loop.chatRewind = nil
       _ = interruptHandler.deactivate(rewind.interrupt)
-      if let operation = loop.interruptOperation {
+      if let operation = interruptOperation {
         interruptHandler.restore(operation.id, cancellation: operation.cancel)
       }
       if cancelled { await terminal.note("Rewind cancelled.") }
@@ -1791,7 +2041,7 @@ extension MaiCLI {
         session.touch()
         await recordSubagents()
         workspace.upsert(session.chat, selecting: true)
-        await saveWorkspace(&workspace, store: store, terminal: terminal)
+        await saveWorkspace(&workspace, store: store, terminal: terminal, keepingTabs: tabs)
         await noteTurnEffects(since: before)
       }
       if session.history.isEmpty {
@@ -1821,14 +2071,15 @@ extension MaiCLI {
         }
         return true
       }
-      guard let waiting = loop.approvals.first else { return false }
+      guard let index = loop.approvalIndex(for: promptChatScope) else { return false }
+      let waiting = loop.approvals[index]
       if text.hasPrefix("/") { return false }
       if waiting.request.runLimitSummary != nil {
         guard let choice = ACP.RunLimitChoice(rawValue: text.lowercased()) else {
           await terminal.note(REPLModalPrompt.remoteRunLimitHelp, tone: .warning)
           return true
         }
-        loop.approvals.removeFirst()
+        loop.approvals.remove(at: index)
         waiting.reply.resume(with: .approve(arguments: .string(choice.rawValue)))
         return true
       }
@@ -1864,7 +2115,7 @@ extension MaiCLI {
         waiting.reply.resume(with: .deny(reason: "Denied by user."))
         await terminal.note("denied \(tool)")
       case "e" where tool != "files_path_access", "edit" where tool != "files_path_access":
-        loop.approvals.removeFirst()
+        loop.approvals.remove(at: index)
         loop.editingApproval = waiting
         await terminal.note("Type the replacement JSON arguments for \(tool):")
         return true
@@ -1877,7 +2128,7 @@ extension MaiCLI {
           "Answer \(prompt.input.choices.joined(separator: "/")) for \(tool). Slash commands remain available.", tone: .warning)
         return true
       }
-      loop.approvals.removeFirst()
+      loop.approvals.remove(at: index)
       await releasePendingApprovalsIfUnattended()
       return true
     }
@@ -1892,7 +2143,7 @@ extension MaiCLI {
         editing.reply.resume(with: .approve(arguments: editing.request.call.arguments))
         loop.editingApproval = nil
       }
-      var pending: [(request: ApprovalRequest, reply: REPLApprovalReply)] = []
+      var pending: [REPLLoop.Approval] = []
       for approval in loop.approvals {
         if await services.approvalHandler.permitsUnattendedApproval(approval.request) {
           pending.append(approval)
@@ -2033,7 +2284,7 @@ extension MaiCLI {
         await runtime.supervisor.note(pid, transcript: command.value)
         await recordSubagents()
         workspace.upsert(session.chat, selecting: true)
-        await saveWorkspace(&workspace, store: store, terminal: terminal)
+        await saveWorkspace(&workspace, store: store, terminal: terminal, keepingTabs: tabs)
         if command.interrupted { await terminal.note("cancelled \(name)") }
       } else {
         let readOnly = name == "/last" || ["list", "log", "last", "pins", "pinlist"].contains(action)
@@ -2055,7 +2306,7 @@ extension MaiCLI {
           await runtime.supervisor.note(pid, transcript: focused.history.messages)
           await recordSubagents()
           workspace.upsert(session.chat, selecting: true)
-          await saveWorkspace(&workspace, store: store, terminal: terminal)
+          await saveWorkspace(&workspace, store: store, terminal: terminal, keepingTabs: tabs)
         }
       }
       return true
@@ -2124,12 +2375,12 @@ extension MaiCLI {
       } else {
         parent = await mainProcess()
         request = chatRequest()
-        if loop.activeTurn?.chatID == session.id,
+        if activeTurn?.chatID == session.id,
           let snapshot = await runtime.conversationRequest(for: parent), !snapshot.messages.isEmpty
         {
           request = snapshot
         }
-        if loop.activeTurn == nil { await runtime.supervisor.complete(parent) }
+        if activeTurn == nil { await runtime.supervisor.complete(parent) }
       }
       if empty { request.messages = request.messages.filter { $0.role == .system } }
       else {
@@ -2143,7 +2394,7 @@ extension MaiCLI {
       await terminal.line("Forked agent#\(parent.rawValue) into agent#\(pid.rawValue) (\(title)) and switched to it.")
       await recordSubagents()
       workspace.upsert(session.chat, selecting: true)
-      await saveWorkspace(&workspace, store: store, terminal: terminal)
+      await saveWorkspace(&workspace, store: store, terminal: terminal, keepingTabs: tabs)
     }
 
     func stopVoice() async {
@@ -2168,7 +2419,7 @@ extension MaiCLI {
       }
       guard await loadSessionHistory() else { return }
       var request = chatRequest()
-      if let parent = chatProcessIDs[session.id], loop.activeTurn?.pid == parent,
+      if let parent = chatProcessIDs[session.id], activeTurn?.pid == parent,
         let snapshot = await runtime.conversationRequest(for: parent) { request.messages = snapshot.messages }
       request.messages = AgentTranscriptEditor.answeringUnansweredToolCalls(
         in: request.messages, reason: "voice snapshot while the text conversation continues")
@@ -2375,9 +2626,13 @@ extension MaiCLI {
             await refreshConversation()
           }
         } catch { await terminal.line(error.localizedDescription, to: .standardError) }
+      case .switchTab(let selection, let reply):
+        defer { reply() }
+        guard !loop.exiting else { return false }
+        await switchChatTab(selection)
       case .switchAgent(let selection, let reply):
         defer { reply() }
-        guard loop.modalPrompt(for: session.id) == nil, !loop.exiting else { return false }
+        guard modalPrompt(for: session.id) == nil, !loop.exiting else { return false }
         await switchAgent(selection)
       case .appQuestion(_, let reply):
         reply.finish(throwing: CancellationError())
@@ -2388,7 +2643,7 @@ extension MaiCLI {
         loop.readerParked = true
       case .editInput(let draft, let command, _):
         loop.readerParked = true
-        guard loop.modalPrompt(for: session.id) == nil else {
+        guard modalPrompt(for: session.id) == nil else {
           editor.recoverInput(draft)
           await terminal.note("Finish the current question before editing a message. Your draft is kept.")
           await releaseIfIdle(workspace: workspace)
@@ -2458,13 +2713,20 @@ extension MaiCLI {
             return false
           }
         }
-        if !typed.hasPrefix("/"), promptID != loop.modalPrompt(for: session.id)?.input.id {
+        if !typed.hasPrefix("/"), promptID != modalPrompt(for: session.id)?.input.id {
           loop.recoveredInputs.keep(raw, promptID: promptID)
           await terminal.note("The prompt changed before submission. Input kept as recovery item \(loop.recoveredInputs.entries.count); /recover lists it for review.", tone: .warning)
           await releaseIfIdle(workspace: workspace)
           return false
         }
-        if let host = remoteShell, loop.modalPrompt(for: session.id) == nil, typed != "/quit",
+        let tabCommand = typed.split(maxSplits: 1, whereSeparator: \.isWhitespace)
+        if !heredoc, tabCommand.first == "/tab" {
+          echoInput()
+          await handleTabCommand(tabCommand.count == 2 ? String(tabCommand[1]) : "")
+          await releaseIfIdle(workspace: workspace)
+          return false
+        }
+        if let host = remoteShell, modalPrompt(for: session.id) == nil, typed != "/quit",
           !typed.hasPrefix("/remote ") || typed == "/remote shell off" {
           echoInput()
           if ["exit", "/exit", "/remote shell off"].contains(typed) {
@@ -2486,7 +2748,7 @@ extension MaiCLI {
             loop.recoveredInputs.clear()
             await terminal.note("Recovered inputs cleared.")
           } else if let number = Int(argument) {
-            if loop.modalPrompt(for: session.id) != nil {
+            if modalPrompt(for: session.id) != nil {
               await terminal.note("Finish or cancel the current prompt before restoring a draft. Your input is still kept.")
             } else if let text = loop.recoveredInputs.take(number) {
               editor.recoverInput(text)
@@ -2511,11 +2773,11 @@ extension MaiCLI {
               return false
             }
             if let lines = try aliases.expand(typed) {
-              loop.aliasLines.append(contentsOf: lines.enumerated().map {
+              aliasLines.append(contentsOf: lines.enumerated().map {
                 REPLAliasLine(text: $0.element, focus: loop.focus, target: loop.commandTarget,
                   startsInvocation: $0.offset == 0)
               })
-              if loop.modalPrompt(for: session.id) != nil {
+              if modalPrompt(for: session.id) != nil {
                 await terminal.note("Alias queued until the current prompt is resolved.")
               }
               await releaseIfIdle(workspace: workspace)
@@ -2562,7 +2824,7 @@ extension MaiCLI {
               await stopVoice()
               await recordSubagents()
               workspace.upsert(session.chat, selecting: true)
-              await saveWorkspace(&workspace, store: store, terminal: terminal)
+              await saveWorkspace(&workspace, store: store, terminal: terminal, keepingTabs: tabs)
               await noteTurnEffects(since: before)
               shareStateWithPmaiTools()
             }
@@ -2644,7 +2906,7 @@ extension MaiCLI {
           return false
         }
         if !heredoc, text == "/stop" {
-          loop.aliasLines.removeAll()
+          aliasLines.removeAll()
           if let pid = loop.commandTarget {
             if var turn = loop.turn(for: pid) {
               turn.restartPrompt = nil
@@ -2667,20 +2929,20 @@ extension MaiCLI {
           if fields.first == "/then" {
             if fields.count > 1 {
               if loop.runningAlias {
-                loop.aliasLines.append(REPLAliasLine(text: String(fields[1]), focus: loop.focus, target: loop.commandTarget))
+                aliasLines.append(REPLAliasLine(text: String(fields[1]), focus: loop.focus, target: loop.commandTarget))
               } else {
-                loop.thenLines.append(String(fields[1]))
-                await terminal.note("then: queued (\(loop.thenLines.count) waiting)")
+                thenLines.append(String(fields[1]))
+                await terminal.note("then: queued (\(thenLines.count) waiting)")
               }
             } else {
-              await terminal.line(loop.thenLines.isEmpty ? "No /then actions queued."
-                : loop.thenLines.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n"))
+              await terminal.line(thenLines.isEmpty ? "No /then actions queued."
+                : thenLines.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n"))
             }
             await releaseIfIdle(workspace: workspace)
             return false
           }
           if fields.first == "/unthen" {
-            loop.thenLines.removeAll()
+            thenLines.removeAll()
             await terminal.note("Cleared /then queue.")
             await releaseIfIdle(workspace: workspace)
             return false
@@ -2703,7 +2965,7 @@ extension MaiCLI {
           await releaseIfIdle(workspace: workspace)
           return false
         }
-        if !heredoc, case .limit(let reason, _)? = loop.modalPrompt(for: session.id) {
+        if !heredoc, case .limit(let reason, _)? = modalPrompt(for: session.id) {
           let fields = text.lowercased().split(whereSeparator: \.isWhitespace)
           switch fields.first {
           case "extend", "e", "continue", "/continue", "yolo":
@@ -3143,8 +3405,8 @@ extension MaiCLI {
                   await recordSubagents()
                   workspace.upsert(session.chat, selecting: true)
                   if !session.profile.provider.rawValue.hasPrefix("remote.") { remoteReturnChatID = session.id }
-                  session = REPLSession(chat: workspace.startNewChat(primaryAgent: agent))
-                  await saveWorkspace(&workspace, store: store, terminal: terminal)
+                  session = REPLSession(chat: workspace.startNewChat(primaryAgent: agent, keeping: Set(tabs)))
+                  await saveWorkspace(&workspace, store: store, terminal: terminal, keepingTabs: tabs)
                   await terminal.line("Connected to \(host.name). Messages run on that host; /remote disconnect returns to your local chat.")
                 }
               case "disconnect":
@@ -3159,10 +3421,10 @@ extension MaiCLI {
                 } else {
                   let agent = configuration?.agents.first { $0.id == configuration?.defaultAgent }
                     ?? localProfile.agentDefinition
-                  session = REPLSession(chat: workspace.startNewChat(primaryAgent: agent))
+                  session = REPLSession(chat: workspace.startNewChat(primaryAgent: agent, keeping: Set(tabs)))
                 }
                 remoteReturnChatID = nil
-                await saveWorkspace(&workspace, store: store, terminal: terminal)
+                await saveWorkspace(&workspace, store: store, terminal: terminal, keepingTabs: tabs)
                 await terminal.line("Using your local chat.")
               case "help": await terminal.line(remoteHelp)
               default: throw JSONRPCError.invalidParams("Unknown /remote command. /help remote lists commands.")
@@ -3216,7 +3478,7 @@ extension MaiCLI {
             let dropped = await dropForgottenSubagents()
             if dropped > 0 {
               workspace.upsert(session.chat, selecting: true)
-              await saveWorkspace(&workspace, store: store, terminal: terminal)
+              await saveWorkspace(&workspace, store: store, terminal: terminal, keepingTabs: tabs)
             }
             let summary =
               switch (cleared.count, dropped) {
@@ -3240,7 +3502,7 @@ extension MaiCLI {
             return true
           }
           if name == "/continue" {
-            if loop.activeTurn != nil {
+            if activeTurn != nil {
               await terminal.note("A turn is already running; Ctrl+C cancels it.")
             } else {
               await continueTurn()
@@ -3262,7 +3524,7 @@ extension MaiCLI {
                   await terminal.note("Switch to /subagents main to manage this chat's goal.")
                   return false
                 }
-                guard loop.activeTurn == nil, loop.turn(for: pid) == nil else {
+                guard activeTurn == nil, loop.turn(for: pid) == nil else {
                   await terminal.note("A turn is running. Use /stop before replacing, resuming or clearing its goal.")
                   return false
                 }
@@ -3271,7 +3533,7 @@ extension MaiCLI {
                   session.goal = nil
                   session.touch()
                   workspace.upsert(session.chat, selecting: true)
-                  await saveWorkspace(&workspace, store: store, terminal: terminal)
+                  await saveWorkspace(&workspace, store: store, terminal: terminal, keepingTabs: tabs)
                   await terminal.line("Goal cleared.")
                 case .start(let goal):
                   var request = chatRequest()
@@ -3353,7 +3615,7 @@ extension MaiCLI {
                 terminal: terminal)
               session.touch()
               workspace.upsert(session.chat, selecting: true)
-              await saveWorkspace(&workspace, store: store, terminal: terminal)
+              await saveWorkspace(&workspace, store: store, terminal: terminal, keepingTabs: tabs)
               await noteTurnEffects(since: before)
               if let message { await deliver(message, to: loop.focus) }
             }
@@ -3414,7 +3676,7 @@ extension MaiCLI {
           #if os(macOS) || os(Linux)
           if name == "/box" {
             do {
-              guard loop.activeTurn == nil, await runtime.supervisor.liveProcesses().isEmpty else {
+              guard activeTurn == nil, await runtime.supervisor.liveProcesses().isEmpty else {
                 throw ProjectBoxes.Failure("Stop running agents before managing boxes.")
               }
               let fields = try shellWords(argument)
@@ -3446,7 +3708,7 @@ extension MaiCLI {
                 await terminal.line(projectListing(index, home: home, currentID: project.id, now: Date()))
               case "open":
                 guard arguments.count == 1 else { throw JSONRPCError.invalidParams("Usage: /projects open INDEX|NAME|PATH") }
-                guard loop.activeTurn == nil, await runtime.supervisor.liveProcesses().isEmpty else {
+                guard activeTurn == nil, await runtime.supervisor.liveProcesses().isEmpty else {
                   throw JSONRPCError.invalidParams("Stop running agents before switching projects.")
                 }
                 let selector = arguments[0]
@@ -3561,13 +3823,16 @@ extension MaiCLI {
             let compactPrompt = configuration?.prompts?.compact
             let recapPrompt = configuration?.prompts?.recap
             let redirection = REPLRedirection.current
+            let destination = usesChatTabs ? "chat:\(source.id)" : nil
             let task = Task {
               var result = source
               await withTaskCancellationHandler {
-                await handleChatCommand(
-                  argument, session: &result, runtime: runtime,
-                  compactPrompt: compactPrompt, recapPrompt: recapPrompt,
-                  terminal: terminal, announceCompaction: false)
+                await TerminalConversationScope.$id.withValue(destination) {
+                  await handleChatCommand(
+                    argument, session: &result, runtime: runtime,
+                    compactPrompt: compactPrompt, recapPrompt: recapPrompt,
+                    terminal: terminal, announceCompaction: false)
+                }
               } onCancel: {
                 redirection?.cancel()
               }
@@ -3575,6 +3840,7 @@ extension MaiCLI {
                 id, result.history.messages == source.history.messages ? nil : result.history.messages))
             }
             let interrupt = interruptHandler.activate { task.cancel() }
+            registeredInterrupt = interrupt
             loop.summary = REPLSummary(
               id: id, task: task, interrupt: interrupt, chatID: source.id,
               sent: source.history.messages, pendingContent: source.pendingContent,
@@ -3629,6 +3895,7 @@ extension MaiCLI {
                 session: &session,
                 workspace: &workspace,
                 chatTitles: &loop.chatTitles,
+                openTabs: Set(tabs),
                 runtime: runtime,
                 configuration: configuration,
                 chatProcess: chatProcessIDs[session.id],
@@ -3646,7 +3913,7 @@ extension MaiCLI {
             await recordSubagents()
             await restoreSavedSubagents()
             workspace.upsert(session.chat, selecting: true)
-            await saveWorkspace(&workspace, store: store, terminal: terminal)
+            await saveWorkspace(&workspace, store: store, terminal: terminal, keepingTabs: tabs)
             await noteTurnEffects(since: before)
             await releaseIfIdle(workspace: workspace)
             return false
@@ -3664,12 +3931,12 @@ extension MaiCLI {
                 configuration: &configuration,
                 catalogs: &catalogs,
                 services: services,
-                selectImportedChat: loop.activeTurn == nil,
+                selectImportedChat: activeTurn == nil,
                 terminal: terminal)
             }
             await restoreSavedSubagents()
             workspace.upsert(session.chat, selecting: true)
-            await saveWorkspace(&workspace, store: store, terminal: terminal)
+            await saveWorkspace(&workspace, store: store, terminal: terminal, keepingTabs: tabs)
             await noteTurnEffects(since: before)
             await releaseIfIdle(workspace: workspace)
             return false
@@ -3738,7 +4005,7 @@ extension MaiCLI {
           await releasePendingApprovalsIfUnattended()
           session.touch()
           workspace.upsert(session.chat, selecting: true)
-          await saveWorkspace(&workspace, store: store, terminal: terminal)
+          await saveWorkspace(&workspace, store: store, terminal: terminal, keepingTabs: tabs)
           await restoreSavedSubagents()
           await noteTurnEffects(since: before)
           await refreshStatus()
@@ -3766,7 +4033,7 @@ extension MaiCLI {
         await releaseIfIdle(workspace: workspace)
 
       case .interrupt(let cancelledOperation, let endedInput):
-        loop.aliasLines.removeAll()
+        aliasLines.removeAll()
         if endedInput { loop.readerParked = true }
         if let rewind = loop.chatRewind, cancelledOperation == rewind.interrupt {
           await closeChatRewind()
@@ -3775,8 +4042,7 @@ extension MaiCLI {
           return false
         }
         if let cancelledOperation,
-          var turn = ([loop.activeTurn].compactMap { $0 } + Array(loop.btwTurns.values)
-            + Array(loop.conversationTurns.values)).first(where: { $0.interrupt == cancelledOperation })
+          var turn = loop.turns.first(where: { $0.interrupt == cancelledOperation })
         {
           turn.restartPrompt = nil
           loop.update(turn)
@@ -3797,12 +4063,12 @@ extension MaiCLI {
         // Reflect Ctrl+C immediately, rather than waiting for a provider or
         // tool cancellation to make its way through the supervisor.
         activityWasInterrupted = !loop.btwTurns.isEmpty ? false
-          : cancelledOperation == loop.activeTurn?.interrupt
+          : cancelledOperation == activeTurn?.interrupt
         if loop.pendingQueueMessage != nil {
           loop.pendingQueueMessage = nil
           loop.pendingQueueRedirection = nil
           await terminal.note("New message cancelled; the queue is unchanged.")
-        } else if case .limit? = loop.modalPrompt(for: session.id) {
+        } else if case .limit? = modalPrompt(for: session.id) {
           loop.limitDecisions.removeValue(forKey: session.id)
           await terminal.note("Stopped here. The work is saved; /continue resumes it.")
         } else if cancelledOperation != nil {
@@ -3812,12 +4078,10 @@ extension MaiCLI {
         } else if loop.editingApproval != nil {
           loop.editingApproval?.reply.resume(with: .deny(reason: "Edit cancelled."))
           loop.editingApproval = nil
-        } else if let waiting = loop.approvals.first {
-          loop.approvals.removeFirst()
-          waiting.reply.fail(CancellationError())
-        } else if let waiting = loop.compactions.first {
-          loop.compactions.removeFirst()
-          waiting.reply.resume(with: .cancelRun)
+        } else if let index = loop.approvalIndex(for: promptChatScope) {
+          loop.approvals.remove(at: index).reply.fail(CancellationError())
+        } else if let index = loop.compactionIndex(for: promptChatScope) {
+          loop.compactions.remove(at: index).reply.resume(with: .cancelRun)
         } else if screen != nil {
           await terminal.note("Nothing to cancel. /exit or Ctrl+D quits.")
         }
@@ -3838,11 +4102,7 @@ extension MaiCLI {
         guard let summary = loop.summary, summary.id == id else { return false }
         loop.summary = nil
         let interrupted = interruptHandler.deactivate(summary.interrupt)
-        if let operation = loop.interruptOperation {
-          interruptHandler.restore(operation.id, cancellation: operation.cancel)
-        }
-        if let chop = loop.chatChop { interruptHandler.restore(chop.interrupt) {} }
-        if let rewind = loop.chatRewind { interruptHandler.restore(rewind.interrupt) {} }
+        restoreInterruptTarget()
         if interrupted {
           await terminal.note("cancelled /chat")
         } else if let messages {
@@ -3860,7 +4120,7 @@ extension MaiCLI {
               chat.touch()
               workspace.upsert(chat)
             }
-            await saveWorkspace(&workspace, store: store, terminal: terminal)
+            await saveWorkspace(&workspace, store: store, terminal: terminal, keepingTabs: tabs)
             await terminal.line("Conversation compacted into a summary.")
           } else {
             await terminal.note("The chat changed while compacting; history was kept. Run /chat compact again.")
@@ -3873,14 +4133,10 @@ extension MaiCLI {
       case .turnFinished(let pid, let outcome):
         // A pmai_run call may have changed the session's profile, the
         // configuration or the MCP servers while the turn was running.
-        await adoptPmaiToolChanges()
-        let turn: REPLTurn?
-        if loop.activeTurn?.pid == pid {
-          turn = loop.activeTurn
-          loop.activeTurn = nil
-        } else {
-          turn = loop.btwTurns.removeValue(forKey: pid) ?? loop.conversationTurns.removeValue(forKey: pid)
-        }
+        let turn = loop.chatTurns.removeValue(forKey: pid)
+          ?? loop.btwTurns.removeValue(forKey: pid)
+          ?? loop.conversationTurns.removeValue(forKey: pid)
+        await adoptPmaiToolChanges(for: turn?.ownerChatID)
         if pid == voicePID {
           switch outcome {
           case .success(let result):
@@ -3901,11 +4157,7 @@ extension MaiCLI {
         }
         let wasInterrupted = turn.map { interruptHandler.deactivate($0.interrupt) } ?? false
         loop.restarting.remove(pid)
-        if let remaining = loop.interruptOperation {
-          interruptHandler.restore(remaining.id, cancellation: remaining.cancel)
-        }
-        if let chop = loop.chatChop { interruptHandler.restore(chop.interrupt) {} }
-        if let rewind = loop.chatRewind { interruptHandler.restore(rewind.interrupt) {} }
+        restoreInterruptTarget()
         var succeeded = false
         var modelStats: ModelCallStats?
         var paused: AgentRunInterruption?
@@ -3943,7 +4195,8 @@ extension MaiCLI {
           if !cancelled, let turn,
             let hint = providerScanHint(error: error, providerID: turn.request.provider,
               configuration: configuration, services: services) {
-            await terminal.note(hint)
+            let destination = usesChatTabs ? "chat:\(turn.ownerChatID)" : nil
+            await TerminalConversationScope.$id.withValue(destination) { await terminal.note(hint) }
           }
           // What the run did before it broke off is not thrown away: the
           // supervisor has its transcript, and /continue picks it up.
@@ -3996,7 +4249,10 @@ extension MaiCLI {
         }
         if let turn {
           if turn.kind == .btw, turn.redirection == nil {
-            await terminal.btwResponse(await turn.output.drainCaptured(), pid: turn.pid)
+            let destination = usesChatTabs ? "chat:\(turn.ownerChatID)" : nil
+            await TerminalConversationScope.$id.withValue(destination) {
+              await terminal.btwResponse(await turn.output.drainCaptured(), pid: turn.pid)
+            }
           }
           let prefix = turn.kind == .btw ? "btw " : ""
           var took = "\(prefix)took \(elapsedDescription(since: turn.started))"
@@ -4013,8 +4269,8 @@ extension MaiCLI {
           } else if !settled {
             took += " · its chat was closed; /jobs log \(turn.pid.rawValue) shows the reply"
           }
-          let destination = turn.chatID.map { "chat:\($0)" }
-            ?? (turn.kind == .conversation ? "agent:\(turn.pid.rawValue)" : nil)
+          let destination = turn.kind == .conversation ? "agent:\(turn.pid.rawValue)"
+            : (turn.kind == .chat || usesChatTabs ? "chat:\(turn.ownerChatID)" : nil)
           await TerminalConversationScope.$id.withValue(destination) {
             if let paused {
               await terminal.note("⏸ \(took) · \(paused.summary)", tone: .warning)
@@ -4032,7 +4288,7 @@ extension MaiCLI {
             session.touch()
             workspace.upsert(session.chat, selecting: true)
           }
-          await saveWorkspace(&workspace, store: store, terminal: terminal)
+          await saveWorkspace(&workspace, store: store, terminal: terminal, keepingTabs: tabs)
         }
         if loop.exiting {
           if loop.hasTurns { return false }
@@ -4052,12 +4308,7 @@ extension MaiCLI {
           return false
         }
         if let turn, turn.kind == .chat {
-          let waiting: Int
-          if let pid = chatProcessIDs[session.id] {
-            waiting = await runtime.supervisor.queuedMessages(for: pid).count
-          } else {
-            waiting = 0
-          }
+          let waiting = await runtime.supervisor.queuedMessages(for: turn.pid).count
           // Entries deliberately ignored, or arriving after the last model
           // turn, stay queued until the person chooses to submit them.
           if let paused, settled, let chatID = turn.chatID {
@@ -4065,9 +4316,11 @@ extension MaiCLI {
             loop.limitDecisions[chatID] = decision
             if atPrompt {
               await terminal.line(REPLModalPrompt.limit(paused, id: decision.id).question ?? "")
+            } else {
+              await notifyClosedTab(chatID)
             }
           }
-          if waiting > 0 {
+          if atPrompt, waiting > 0 {
             await terminal.note(
               "\(waiting) queued message\(waiting == 1 ? "" : "s") still waiting: /queue shows them; /continue submits them; a new message asks what to do."
             )
@@ -4077,10 +4330,9 @@ extension MaiCLI {
             )
           }
           if let elsewhere {
-            let left = await runtime.supervisor.queuedMessages(for: turn.pid).count
-            if left > 0 {
+            if waiting > 0 {
               await terminal.note(
-                "\(left) queued message\(left == 1 ? "" : "s") wait in '\(elsewhere)'; /continue there submits them; a new message asks what to do."
+                "\(waiting) queued message\(waiting == 1 ? "" : "s") wait in '\(elsewhere)'; /continue there submits them; a new message asks what to do."
               )
             } else if paused != nil || kept > 0 {
               await terminal.note(
@@ -4101,18 +4353,22 @@ extension MaiCLI {
         if loop.exiting {
           reply.fail(CancellationError())
         } else {
-          loop.compactions.append((request, reply))
-          await refreshStatus()
-          await terminal.note(
-            "Context limit for \(request.run.agentID): about \(request.estimatedTokens) tokens (threshold \(request.threshold)).",
-            tone: .warning)
-          if let pruning = request.pruning {
-            await terminal.line("Pruning preview: \(pruning.summary). Keeps the start and end of each output; the middle is dropped.")
+          let chatID = await chatOwningProcess(request.run.pid)
+          loop.compactions.append((request, reply, chatID))
+          let destination = usesChatTabs ? chatID.map { "chat:\($0)" } : nil
+          await TerminalConversationScope.$id.withValue(destination) {
+            await terminal.note(
+              "Context limit for \(request.run.agentID): about \(request.estimatedTokens) tokens (threshold \(request.threshold)).",
+              tone: .warning)
+            if let pruning = request.pruning {
+              await terminal.line("Pruning preview: \(pruning.summary). Keeps the start and end of each output; the middle is dropped.")
+            }
+            await terminal.line(
+              (request.pruning == nil ? "" : "[p] prune old tool output · ")
+                + "[y] summarize older context · [n] keep context this response · [m] change model · [x] clear chat and continue · [c] stop\n/model, /model -chat, and /model -compact remain available before deciding."
+            )
           }
-          await terminal.line(
-            (request.pruning == nil ? "" : "[p] prune old tool output · ")
-              + "[y] summarize older context · [n] keep context this response · [m] change model · [x] clear chat and continue · [c] stop\n/model, /model -chat, and /model -compact remain available before deciding."
-          )
+          if let chatID { await notifyClosedTab(chatID) }
         }
         await refreshStatus()
         await releaseIfIdle(workspace: workspace)
@@ -4150,7 +4406,7 @@ extension MaiCLI {
           let changedChats = Set(chatProcessIDs.compactMap { roots.contains($0.value) ? $0.key : nil })
           await recordSubagents(only: changedChats)
           workspace.upsert(session.chat, selecting: true)
-          await saveWorkspace(&workspace, store: store, terminal: terminal, background: true)
+          await saveWorkspace(&workspace, store: store, terminal: terminal, background: true, keepingTabs: tabs)
         }
         await refreshStatus()
       }
@@ -4189,6 +4445,8 @@ extension MaiCLI {
         case .switchAgent(let selection, let reply):
           deferredEvents.append(.switchAgent(selection, reply: {}))
           reply()
+        case .switchTab(_, let reply):
+          reply()
         default:
           deferredEvents.append(event)
         }
@@ -4208,7 +4466,7 @@ extension MaiCLI {
         redirection = isCommand ? nil : loop.pendingQueueRedirection
         // A queued line's redirection belongs to its eventual execution.
         let command = raw.split(whereSeparator: \Character.isWhitespace).first
-        let shellInput = remoteShell != nil && loop.modalPrompt(for: session.id) == nil && command != "/remote"
+        let shellInput = remoteShell != nil && modalPrompt(for: session.id) == nil && command != "/remote" && command != "/tab"
         let aliasInput = command == "/alias"
           || (command.map { (try? aliases.load()[String($0.dropFirst())]) != nil } ?? false)
         if !heredoc, isCommand, command != "/then", command != "/hey", !aliasInput, !shellInput {
@@ -4234,8 +4492,7 @@ extension MaiCLI {
           }
         }
       case .turnFinished(let pid, _):
-        redirection = loop.activeTurn?.pid == pid
-          ? loop.activeTurn?.redirection : (loop.btwTurns[pid] ?? loop.conversationTurns[pid])?.redirection
+        redirection = loop.turn(for: pid)?.redirection
       case .summaryFinished:
         redirection = loop.summary?.redirection
       case .interrupt, .endOfFile:
@@ -4247,9 +4504,7 @@ extension MaiCLI {
       }
       if let redirection,
         loop.summary?.redirection !== redirection,
-        loop.activeTurn?.redirection !== redirection,
-        !loop.btwTurns.values.contains(where: { $0.redirection === redirection }),
-        !loop.conversationTurns.values.contains(where: { $0.redirection === redirection }),
+        !loop.turns.contains(where: { $0.redirection === redirection }),
         loop.pendingQueueRedirection !== redirection || exits
       {
         _ = await runForeground("redirection", resumeInput: false) { [inputGate = editor.inputGate] in
@@ -4270,12 +4525,12 @@ extension MaiCLI {
       // Turns must have settled their transcripts, and background children
       // must also have finished, before the next line reaches the dispatcher.
       loop.drainingThen = true
-      while !loop.exiting, deferredEvents.isEmpty, loop.modalPrompt(for: session.id) == nil,
-        (!loop.aliasLines.isEmpty || !loop.thenLines.isEmpty)
+      while !loop.exiting, deferredEvents.isEmpty, modalPrompt(for: session.id) == nil,
+        (!aliasLines.isEmpty || !thenLines.isEmpty)
       {
         // The first alias action behaves like typed input (including /stop
         // during a turn). Subsequent actions wait for the preceding work.
-        if loop.aliasLines.first?.startsInvocation != true {
+        if aliasLines.first?.startsInvocation != true {
           guard !loop.hasTurns, await runtime.supervisor.liveProcesses().allSatisfy({
             // Chat roots may have been allocated by /queue before their first
             // turn. With no REPL turn in flight, these are idle placeholders.
@@ -4286,12 +4541,12 @@ extension MaiCLI {
         let focus = loop.focus
         let target = loop.commandTarget
         var restoreTarget = false
-        if !loop.aliasLines.isEmpty {
-          let action = loop.aliasLines.removeFirst()
+        if !aliasLines.isEmpty {
+          let action = aliasLines.removeFirst()
           line = action.text
           do { try aliases.validateExecution(line) }
           catch {
-            loop.aliasLines.removeAll()
+            aliasLines.removeAll()
             await terminal.note("alias: \(error.localizedDescription)", tone: .error)
             break
           }
@@ -4302,7 +4557,7 @@ extension MaiCLI {
           }
           loop.runningAlias = true
         } else {
-          line = loop.thenLines.removeFirst()
+          line = thenLines.removeFirst()
           await terminal.note("then: \(line)")
         }
         let shouldExit = await dispatchEvent(.line(line, heredoc: false, promptID: nil))

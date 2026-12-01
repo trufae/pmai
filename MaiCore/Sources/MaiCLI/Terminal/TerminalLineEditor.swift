@@ -48,7 +48,7 @@ protocol LineEditorSurface: AnyObject {
   func toggleViewFullscreen()
   func setViewSearching(_ searching: Bool)
   func closeView()
-  func handleMouse(_ event: TerminalMouseEvent)
+  func handleMouse(_ event: TerminalMouseEvent) -> REPLTabSelection?
   /// Text that belongs with the output, such as completion candidates.
   func emit(_ text: String)
   /// The line drawn above a fresh prompt, or nothing.
@@ -80,7 +80,7 @@ extension LineEditorSurface {
   func toggleViewFullscreen() {}
   func setViewSearching(_ searching: Bool) {}
   func closeView() {}
-  func handleMouse(_ event: TerminalMouseEvent) {}
+  func handleMouse(_ event: TerminalMouseEvent) -> REPLTabSelection? { nil }
   func pendingInput() -> [UInt8] { [] }
   /// Surfaces with no status row simply do not show the menu.
   func drawCompletionMenu(_ menu: CompletionMenu?) {}
@@ -241,7 +241,7 @@ final class TerminalLineEditor {
     case outputBoundary(toEnd: Bool)
     case backTab
     case switchAgent(REPLAgentSwitch)
-    case wheel(Int)
+    case switchTab(REPLTabSelection)
     case mouse(TerminalMouseEvent)
     /// Shift+Enter or Alt+Enter: a line break inside the input.
     case newline
@@ -274,6 +274,7 @@ final class TerminalLineEditor {
   private var defersMessageEcho: ((String) -> Bool)?
   private var continuationPrompt: String?
   var onVoiceControl: (@Sendable (REPLVoiceControl) -> Void)?
+  var onTabSwitch: (@Sendable (REPLTabSelection) -> Void)?
   var onAgentSwitch: (@Sendable (REPLAgentSwitch) -> Void)?
   private var conversationDrafts: [String: (bytes: [UInt8], cursor: Int, pasted: IndexSet)] = [:]
   /// A surface that owns the tty for the whole session. While one is
@@ -580,7 +581,7 @@ final class TerminalLineEditor {
           surface?.setViewSearching(false)
           redraw(prompt: prompt, bytes: bytes, cursor: cursor)
           continue
-        case .refreshPrompt, .switchAgent:
+        case .refreshPrompt, .switchAgent, .switchTab:
           viewSearch = nil
           surface?.setViewSearching(false)
           redraw(prompt: prompt, bytes: bytes, cursor: cursor)
@@ -592,8 +593,12 @@ final class TerminalLineEditor {
         case .text(let text): query += text
         case .paste(let text):
           query += normalizedPaste(text).filter { $0 >= 32 && $0 != 127 }
-        case .wheel(let direction): surface?.scrollOutput(wheel: direction, pages: 0)
-        case .mouse(let event): surface?.handleMouse(event)
+        case .mouse(let event):
+          if handleMouse(event) {
+            viewSearch = nil
+            surface?.setViewSearching(false)
+          }
+          continue
         default: continue
         }
         if viewSearch != nil {
@@ -603,7 +608,7 @@ final class TerminalLineEditor {
         }
       }
       if case .mouse(let event) = key {
-        surface?.handleMouse(event)
+        _ = handleMouse(event)
         continue
       }
       if activePrompt.isModal { surface?.focusPrompt() }
@@ -633,8 +638,7 @@ final class TerminalLineEditor {
         case .byte(118): surface?.resizeView(lines: 1); continue  // v: divider down
         case .byte(86): surface?.resizeView(lines: -1); continue  // V: divider up
         case .byte(113): surface?.closeView(); continue
-        case .wheel(let direction): surface?.scrollOutput(wheel: direction, pages: 0); continue
-        case .refreshPrompt, .switchAgent: break
+        case .refreshPrompt, .switchAgent, .switchTab: break
         case .byte(3), .byte(4), .byte(12), .byte(26): surface?.focusPrompt()
         default: continue  // The view is read-only; typing and pastes cannot edit the prompt.
         }
@@ -797,6 +801,10 @@ final class TerminalLineEditor {
           guard byte >= 32 else { continue }
           insert(readCharacter(startingWith: byte))
         }
+      case .switchTab(let selection):
+        guard tracksPromptUpdates, let onTabSwitch else { surface?.bell(); continue }
+        dismissCompletion()
+        onTabSwitch(selection)
       case .switchAgent(let selection):
         guard tracksPromptUpdates, !activePrompt.isModal, let onAgentSwitch else {
           surface?.bell()
@@ -819,8 +827,6 @@ final class TerminalLineEditor {
         surface?.scrollOutput(wheel: 0, pages: -1)
       case .pageDown:
         surface?.scrollOutput(wheel: 0, pages: 1)
-      case .wheel(let direction):
-        surface?.scrollOutput(wheel: direction, pages: 0)
       case .left:
         cursor = previousCharacterStart(in: bytes, before: cursor)
         redraw(prompt: prompt, bytes: bytes, cursor: cursor)
@@ -848,6 +854,17 @@ final class TerminalLineEditor {
   }
 
   // MARK: - Keys
+
+  /// Standalone prompts may scroll the screen while the REPL waits for their
+  /// answer. Only the REPL reader can navigate chats.
+  @discardableResult
+  private func handleMouse(_ event: TerminalMouseEvent) -> Bool {
+    guard let selection = surface?.handleMouse(event), tracksPromptUpdates, let onTabSwitch else {
+      return false
+    }
+    onTabSwitch(selection)
+    return true
+  }
 
   private func readKey() -> Key? {
     guard let byte = readByte(interruptForPrompt: true) else {
@@ -948,8 +965,10 @@ final class TerminalLineEditor {
   private func mouseKey(button: Int, column: Int, row: Int, released: Bool) -> Key {
     guard button >= 0, column > 0, row > 0 else { return .ignored }
     switch button & 0xC3 {
-    case 64: return released ? .ignored : .wheel(-1)
-    case 65: return released ? .ignored : .wheel(1)
+    case 64...67:
+      let wheel = button & 0xC3
+      let action = TerminalMouseEvent.Action.scroll(wheel % 2 == 0 ? -1 : 1, horizontal: wheel >= 66)
+      return released ? .ignored : .mouse(TerminalMouseEvent(action: action, column: column, row: row))
     case 0:
       let action: TerminalMouseEvent.Action = released ? .release : (button & 32 != 0 ? .drag : .press)
       return .mouse(TerminalMouseEvent(action: action, column: column, row: row))
@@ -987,8 +1006,9 @@ final class TerminalLineEditor {
       if character == 60 || (shift && shifted == nil && code == 44) { return .outputBoundary(toEnd: false) }
       if character == 62 || (shift && shifted == nil && code == 46) { return .outputBoundary(toEnd: true) }
     }
-    if (held == 4 || held == 2), (49...57).contains(code) {
-      return .switchAgent(.slot(code - 48))
+    if (49...57).contains(code) {
+      if held == 4 { return .switchTab(.slot(code - 48)) }
+      if held == 2 { return .switchAgent(.slot(code - 48)) }
     }
     if held == 4 {
       if code == 32 { return .byte(0) }
@@ -1190,10 +1210,11 @@ final class TerminalLineEditor {
         surface?.scrollOutput(wheel: 0, pages: 1)
       case .outputBoundary(let toEnd):
         surface?.scrollOutput(toEnd: toEnd)
-      case .wheel(let direction):
-        surface?.scrollOutput(wheel: direction, pages: 0)
       case .mouse(let event):
-        surface?.handleMouse(event)
+        if handleMouse(event) { return .cancelled }
+      case .switchTab(let selection):
+        if tracksPromptUpdates { onTabSwitch?(selection) }
+        return .cancelled
       case .left:  // Any other key accepts the match for editing.
         return .accepted(
           line: selection,

@@ -30,6 +30,7 @@ enum REPLEvent: Sendable {
   case voiceStatus(UUID, String?)
   case historyPage(Bool)
   case switchAgent(REPLAgentSwitch, reply: @Sendable () -> Void)
+  case switchTab(REPLTabSelection, reply: @Sendable () -> Void)
 }
 
 /// Progress is a wake-up, not a queue of workspace saves. Keep completion

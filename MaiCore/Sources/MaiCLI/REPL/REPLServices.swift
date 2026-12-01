@@ -205,7 +205,8 @@ final class MemoryState: @unchecked Sendable {
         reachable += chats(of: other)
       }
     }
-    return reachable.filter { $0.id != currentChatID }
+    let owner = REPLChatScope.id ?? currentChatID
+    return reachable.filter { $0.id != owner }
       .sorted { $0.updatedAt > $1.updatedAt }
   }
 

@@ -343,6 +343,7 @@ extension MaiCLI {
     /btw PROMPT            Ask a side question in a fresh context
     /cd PATH               Change working directory
     /chat                  List, switch, fork, archive, or delete chats
+    /tab                   Open or switch between conversation tabs
     /clear                 Clear the screen
     /continue              Resume an interrupted task
     /copy [N] [PATH]       Copy replies to the clipboard or a file
@@ -718,6 +719,20 @@ extension MaiCLI {
     /voice on starts it again with the stock settings.
     Providers, credentials, chats, custom prompts, other agents, and tool selections
     are preserved. Settings are saved and apply to the running agent's next call.
+    """
+
+  static let tabHelp: String = """
+    /tab new [TITLE]      Open a fresh conversation in a new tab
+    /tab next|prev        Switch tabs in order, wrapping at either end
+    /tab use NUMBER       Switch to an open tab by its number
+    /tab close [NUMBER]   Close the current or numbered tab and keep its chat
+    /tab list             List open tabs and mark the active tab
+
+    Buffer mode shows tabs on row 1. Click a tab to switch or + to open one.
+    Scroll over the strip or click ‹ and › to reveal more tabs.
+    Ctrl+1 through Ctrl+9 switch tabs on terminals that report those keys.
+    A running reply finishes in its own chat, even after its tab closes.
+    Closing the last tab opens a fresh conversation.
     """
 
   static let chatHelp: String = """

@@ -184,7 +184,7 @@ def main(binary):
                 os.write(master, text.encode())
 
             def output():
-                return tuple(screen.get(row, '') for row in range(1, rows - 2))
+                return tuple(screen.get(row, '') for row in range(2, rows - 2))
 
             try:
                 wait_for('> ')
@@ -227,17 +227,17 @@ def main(binary):
                 background = '\x1b[48;2;18;52;86m'
                 cleared = '\x1b[0m' + background + '\x1b[2K'
                 assert all(styled_screen[row].startswith(cleared)
-                           for row in range(1, rows - 1)), styled_screen
+                           for row in range(2, rows - 1)), styled_screen
                 assert styled_screen[rows].startswith(cleared), styled_screen[rows]
                 send("!printf 'THEME_SHORT\\n\\n'\r")
                 wait_for('THEME_SHORT')
                 assert any('THEME_SHORT' in screen.get(row, '') and
                            styled_screen[row].startswith(cleared)
-                           for row in range(1, rows - 1)), styled_screen
+                           for row in range(2, rows - 1)), styled_screen
                 send('/theme color bgcolor none\r')
                 wait_for('Set theme color bgcolor = none.')
                 assert all(styled_screen[row].startswith('\x1b[0m\x1b[2K')
-                           for row in range(1, rows - 1)), styled_screen
+                           for row in range(2, rows - 1)), styled_screen
                 send('/set ui.mode classic\r')
                 wait_for('\x1b[?1049l')
                 send('/clear\r')
@@ -445,7 +445,7 @@ def main(binary):
                 ):
                     send(start)
                     read_for()
-                    assert scrollbar[1] == '44', scrollbar
+                    assert scrollbar[2] == '44', scrollbar
                     assert 'ROW69' not in '\n'.join(output()), screen
                     assert '↑ 0%' in screen[rows - 2], screen
                     assert 'draft first' in screen[rows - 1] and 'draft last' in screen[rows], screen
@@ -471,7 +471,7 @@ def main(binary):
                 assert 'draft last' in screen[rows], screen
 
                 # The reserved last column is a two-color, proportional scrollbar.
-                track = range(1, rows - 2)
+                track = range(2, rows - 2)
                 handles = [row for row in track if scrollbar.get(row) == '44']
                 assert 0 < len(handles) < len(track), scrollbar
                 assert all(scrollbar.get(row) in ('44', '48;2;0;34;68') for row in track), scrollbar
@@ -484,15 +484,15 @@ def main(binary):
                 assert output() == previous, screen  # Releasing in place must not jump either.
                 send(f'\x1b[<0;{columns};{grab}M')
                 read_for()
-                send(f'\x1b[<32;{columns - 5};1M\x1b[<0;{columns - 5};1m')
+                send(f'\x1b[<32;{columns - 5};2M\x1b[<0;{columns - 5};2m')
                 read_for()
-                assert output() != previous and scrollbar[1] == '44', screen
+                assert output() != previous and scrollbar[2] == '44', screen
                 assert 'draft last' in screen[rows], screen
                 # Clicking below the handle resumes following at the bottom.
                 send(f'\x1b[<0;{columns};{rows - 3}M\x1b[<0;{columns};{rows - 3}m')
                 read_for()
                 assert 'ROW69' in '\n'.join(output()), screen
-                send(f'\x1b[<32;{columns};1M')  # Released drags are ignored.
+                send(f'\x1b[<32;{columns};2M')  # Released drags are ignored.
                 read_for()
                 assert 'ROW69' in '\n'.join(output()), screen
                 send('\x1b[5~')
@@ -536,7 +536,7 @@ def main(binary):
                                 struct.pack('HHHH', rows, columns, 0, 0))
                     os.kill(process.pid, signal.SIGWINCH)
                     deadline = time.monotonic() + 12
-                    while 'ROW' not in screen.get(1, '') or 'draft last' not in screen.get(rows, ''):
+                    while 'ROW' not in screen.get(2, '') or 'draft last' not in screen.get(rows, ''):
                         assert process.poll() is None and time.monotonic() < deadline, screen
                         read_for(.05)
                 assert output() == previous, (previous, output())
@@ -586,18 +586,18 @@ def main(binary):
                         start = 1 if width < 0 else columns - width + 1
                         end = start + abs(width) - 1
                         assert all(scrollbar_spans.get(row) == (start, abs(width))
-                                   for row in range(1, rows - 1)), scrollbar_spans
+                                   for row in range(2, rows - 1)), scrollbar_spans
                         # Both edges of a wider scrollbar respond to clicks.
-                        send(f'\x1b[<0;{start};1M\x1b[<0;{start};1m')
+                        send(f'\x1b[<0;{start};2M\x1b[<0;{start};2m')
                         read_for()
-                        assert scrollbar[1] == '44', scrollbar
+                        assert scrollbar[2] == '44', scrollbar
                         send(f'\x1b[<0;{end};{rows-2}M\x1b[<0;{end};{rows-2}m')
                         read_for()
                         assert f'Set ui.scrollbar = {width}.' in '\n'.join(output()), screen
                     else:
                         assert not scrollbar_spans, scrollbar_spans
                         previous = output()
-                        send(f'\x1b[<0;{columns};1M\x1b[<32;{columns};{rows-2}M\x1b[<0;{columns};{rows-2}m')
+                        send(f'\x1b[<0;{columns};2M\x1b[<32;{columns};{rows-2}M\x1b[<0;{columns};{rows-2}m')
                         read_for()
                         assert output() == previous, screen
                 for invalid in ('nope', '1.5', '99999999999999999999'):

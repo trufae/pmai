@@ -519,10 +519,12 @@ extension MaiCLI {
             workspace.upsert(chat, selecting: true)
             try store.commit(&workspace)
           })
-        if let changes = pmaiBridge.takeChanges() {
-          session.profile = changes.profile
-          configuration = changes.configuration
-          settings.value = changes.configuration
+        if let changes = pmaiBridge.takeChanges(for: session.id) {
+          if let profile = changes.profile { session.profile = profile }
+          if changes.configurationChanged {
+            configuration = changes.configuration
+            settings.value = configuration
+          }
         }
         var outcomeMessages = options.outcomePath == nil ? [] : session.history.messages
         if let process = oneShotProcess {

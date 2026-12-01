@@ -17,6 +17,7 @@ extension MaiCLI {
     session: inout REPLSession,
     workspace: inout AgentChatWorkspace,
     chatTitles: inout [UUID: String],
+    openTabs: Set<UUID> = [],
     runtime: AgentRuntime,
     configuration: MaiConfiguration?,
     chatProcess: AgentPID? = nil,
@@ -61,7 +62,8 @@ extension MaiCLI {
       }
       let chat = workspace.startNewChat(
         primaryAgent: profile.agentDefinition,
-        title: title.isEmpty ? nil : title)
+        title: title.isEmpty ? nil : title,
+        keeping: openTabs)
       session = REPLSession(chat: chat)
       await terminal.line("Started chat '\(chat.displayTitle)' with agent \(profile.agentID).")
     case "fork":
@@ -175,7 +177,7 @@ extension MaiCLI {
       session.touch()
       workspace.upsert(session.chat, selecting: true)
       session = REPLSession(
-        chat: workspace.startNewChat(primaryAgent: session.profile.agentDefinition))
+        chat: workspace.startNewChat(primaryAgent: session.profile.agentDefinition, keeping: openTabs))
       await terminal.line("Archived '\(chat.displayTitle)' and started a new chat.")
     case "unarchive", "restore":
       guard let chat = rest.isEmpty ? session.chat : resolveChat(rest, in: workspace) else {
@@ -221,7 +223,7 @@ extension MaiCLI {
         await terminal.line("Deleted '\(title)'; switched to '\(session.title)'.")
       } else {
         session = REPLSession(
-          chat: workspace.startNewChat(primaryAgent: session.profile.agentDefinition))
+          chat: workspace.startNewChat(primaryAgent: session.profile.agentDefinition, keeping: openTabs))
         await terminal.line("Deleted '\(title)'; started a new chat.")
       }
     case "files":

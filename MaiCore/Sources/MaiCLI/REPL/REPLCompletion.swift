@@ -187,6 +187,7 @@ extension MaiCLI {
       "/attach clear", "/copy", "/help copy", "/reply", "/help reply",
       "/clear", "/chat list",
       "/chat list active", "/chat list archived", "/chat list all", "/chat new ", "/chat fork",
+      "/tab", "/tab new", "/tab next", "/tab prev", "/tab close", "/tab use ", "/tab list",
       "/chat use ", "/chat next", "/chat previous", "/chat info", "/chat session",
       "/chat session new", "/chat title", "/chat title ", "/chat title none", "/chat rename ",
       "/chat pin", "/chat pin ", "/chat unpin", "/chat unpin ",

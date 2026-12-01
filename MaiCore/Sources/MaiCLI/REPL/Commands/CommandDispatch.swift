@@ -34,10 +34,8 @@ extension MaiCLI {
     var catalogs = catalogs
     // A command the model ran before this one changed the state the loop was
     // holding; take it back before running a typed command off the same base.
-    if let changes = pmaiBridge?.takeChanges() {
-      session.profile = changes.profile
-      configuration = changes.configuration
-      catalogs = changes.catalogs
+    if let changes = pmaiBridge?.takeChanges(for: session.id) {
+      changes.apply(to: &session, configuration: &configuration, catalogs: &catalogs)
     }
     let exits = await handleCommand(
       input,
@@ -128,7 +126,7 @@ extension MaiCLI {
       services: services,
       chatProcess: state.chatProcess,
       terminal: terminal)
-    bridge.finish(session: session, configuration: configuration, catalogs: catalogs)
+    bridge.finish(from: state, session: session, configuration: configuration, catalogs: catalogs)
     let output = await terminal.drainCaptured()
       .trimmingCharacters(in: .whitespacesAndNewlines)
     // A command that ends the session ends the person's prompt, not this one:
@@ -267,6 +265,8 @@ extension MaiCLI {
         await terminal.line(projectHelp)
       case "chat", "/chat":
         await terminal.line(chatHelp)
+      case "tab", "/tab":
+        await terminal.line(tabHelp)
       case "msg", "/msg":
         await terminal.line(msgHelp)
       case "good", "/good", "bad", "/bad":

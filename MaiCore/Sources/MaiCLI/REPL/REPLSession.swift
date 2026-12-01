@@ -1,6 +1,10 @@
 import Foundation
 import MaiCore
 
+enum REPLChatScope {
+  @TaskLocal static var id: UUID?
+}
+
 struct REPLSession: Sendable {
   var id: UUID
   /// The session the chat presents to providers; see `ChatSession`.

@@ -175,9 +175,11 @@ extension MaiCLI {
     _ workspace: inout AgentChatWorkspace,
     store: AgentChatStore,
     terminal: TerminalWriter,
-    closing: Bool = false, background: Bool = false
+    closing: Bool = false, background: Bool = false, keepingTabs: [UUID] = []
   ) async {
-    workspace.removeDisposableChats(keeping: closing ? nil : workspace.selectedChatID)
+    var kept = Set(keepingTabs)
+    if let id = workspace.selectedChatID { kept.insert(id) }
+    workspace.removeDisposableChats(keeping: closing ? [] : kept)
     let write = await REPLWorkspaceWriter.shared.enqueue(
       workspace, store: store, supervisor: await terminal.checkpointSupervisor())
     if background {

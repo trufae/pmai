@@ -433,20 +433,21 @@ public struct AgentChatWorkspace: Codable, Equatable, Sendable {
     return removed
   }
 
-  /// Creates and selects a fresh placeholder chat, dropping every other
-  /// placeholder so only one empty chat exists at a time.
+  /// Creates and selects a fresh chat, dropping untouched placeholders
+  /// except those the host is keeping open.
   @discardableResult
   public mutating func startNewChat(
     primaryAgent: AgentDefinition,
     title: String? = nil,
-    at date: Date = Date()
+    at date: Date = Date(),
+    keeping keptIDs: Set<UUID> = []
   ) -> AgentChat {
     let chat = AgentChat(
       title: title ?? AgentChat.placeholderTitle,
       primaryAgent: primaryAgent,
       createdAt: date,
       updatedAt: date)
-    removeDisposableChats()
+    removeDisposableChats(keeping: keptIDs)
     upsert(chat, selecting: true)
     return chat
   }
@@ -454,7 +455,12 @@ public struct AgentChatWorkspace: Codable, Equatable, Sendable {
   /// Removes untouched placeholder chats, optionally sparing one of them.
   @discardableResult
   public mutating func removeDisposableChats(keeping keptID: UUID? = nil) -> [AgentChat] {
-    let disposable = chats.filter { $0.isDisposable && $0.id != keptID }
+    removeDisposableChats(keeping: Set([keptID].compactMap { $0 }))
+  }
+
+  @discardableResult
+  public mutating func removeDisposableChats(keeping keptIDs: Set<UUID>) -> [AgentChat] {
+    let disposable = chats.filter { $0.isDisposable && !keptIDs.contains($0.id) }
     for chat in disposable { removeChat(id: chat.id) }
     return disposable
   }

@@ -145,7 +145,7 @@ def main(binary):
                 return next(row for row in range(1, rows) if '── view:' in screen.get(row, ''))
 
             def top():
-                return '\n'.join(screen.get(row, '') for row in range(1, separator()))
+                return '\n'.join(screen.get(row, '') for row in range(2, separator()))
 
             def bottom():
                 return '\n'.join(screen.get(row, '') for row in range(separator() + 1, rows - 2))
@@ -276,10 +276,10 @@ def main(binary):
                         start = 1 if width < 0 else columns - width + 1
                         end = start + abs(width) - 1
                         assert all(scrollbar_spans.get(row) == (start, abs(width))
-                                   for row in range(1, separator())), scrollbar_spans
+                                   for row in range(2, separator())), scrollbar_spans
                         if abs(width) == 2:
                             conversation = bottom()
-                            send(f'\x1b[<0;{start};1M\x1b[<0;{start};1m')
+                            send(f'\x1b[<0;{start};2M\x1b[<0;{start};2m')
                             read_for()
                             assert top().startswith('THOUGHT_00\n') and bottom() == conversation, screen
                             send(f'\x1b[<0;{end};{separator()-1}M\x1b[<0;{end};{separator()-1}m')
@@ -288,19 +288,19 @@ def main(binary):
                     else:
                         assert not scrollbar_spans, scrollbar_spans
                         watched = top()
-                        send(f'\x1b[<0;{columns};1M\x1b[<32;{columns};{separator()-1}M\x1b[<0;{columns};{separator()-1}m')
+                        send(f'\x1b[<0;{columns};2M\x1b[<32;{columns};{separator()-1}M\x1b[<0;{columns};{separator()-1}m')
                         read_for()
                         assert top() == watched, screen
                 # Drag the view scrollbar without focusing it; the chat stays put.
                 conversation = bottom()
-                handles = [row for row in range(1, separator()) if scrollbar.get(row) == '44']
-                assert 0 < len(handles) < separator() - 1, scrollbar
+                handles = [row for row in range(2, separator()) if scrollbar.get(row) == '44']
+                assert 0 < len(handles) < separator() - 2, scrollbar
                 grab = handles[-1]
-                send(f'\x1b[<0;{columns};{grab}M\x1b[<32;{columns};1M\x1b[<0;{columns};1m')
+                send(f'\x1b[<0;{columns};{grab}M\x1b[<32;{columns};2M\x1b[<0;{columns};2m')
                 read_for()
                 assert top().startswith('THOUGHT_00\n') and bottom() == conversation, screen
                 assert 'view focused' not in screen[separator()], screen
-                send(f'\x1b[<0;{columns};1M\x1b[<32;{columns};{separator()-1}M\x1b[<0;{columns};{separator()-1}m')
+                send(f'\x1b[<0;{columns};2M\x1b[<32;{columns};{separator()-1}M\x1b[<0;{columns};{separator()-1}m')
                 read_for()
                 assert 'THOUGHT_39' in top() and bottom() == conversation, screen
                 # Dragging the lower pane leaves the view at its own position.
@@ -454,7 +454,7 @@ def main(binary):
                 drag_separator(10, legacy=True)
                 assert separator() == 10 and screen[rows] == draft, screen
                 drag_separator(1)
-                assert separator() == 2 and screen[rows] == draft, screen
+                assert separator() == 3 and screen[rows] == draft, screen
                 drag_separator(rows)
                 assert separator() == rows - 3 and screen[rows] == draft, screen
                 drag_separator(12)
@@ -476,7 +476,7 @@ def main(binary):
                 assert separator() == rows - 3, screen
                 send('V' * rows)
                 read_for()
-                assert separator() == 2, screen
+                assert separator() == 3, screen
                 send('\t')
                 wait_for('Tab on empty prompt')
                 drag_separator(12)
@@ -516,8 +516,8 @@ def main(binary):
                 wait_for('── view: git diff')
                 wait_for('+NEW_LINE')
                 assert '-OLD_LINE' in top() and '+NEW_LINE' in top(), screen
-                added_row = next(row for row in range(1, separator()) if '+NEW_LINE' in screen.get(row, ''))
-                removed_row = next(row for row in range(1, separator()) if '-OLD_LINE' in screen.get(row, ''))
+                added_row = next(row for row in range(2, separator()) if '+NEW_LINE' in screen.get(row, ''))
+                removed_row = next(row for row in range(2, separator()) if '-OLD_LINE' in screen.get(row, ''))
                 assert '\x1b[38;2;217;247;227m' in styled_screen[added_row], styled_screen[added_row]
                 assert '\x1b[48;2;22;58;36m' in styled_screen[added_row], styled_screen[added_row]
                 assert '\x1b[38;2;255;217;221m' in styled_screen[removed_row], styled_screen[removed_row]
@@ -548,7 +548,7 @@ def main(binary):
                 send('/view files_read\r')
                 wait_for('── view: tool files_read')
                 assert 'No matching output yet.' in top(), screen
-                assert not any(row in scrollbar_spans for row in range(1, separator())), scrollbar_spans
+                assert not any(row in scrollbar_spans for row in range(2, separator())), scrollbar_spans
                 send('READ_REQUEST\r')
                 tool('files_read', {'path': 'file.txt'})
                 chunks.put('READ_ANSWER\n')
@@ -788,7 +788,7 @@ def main(binary):
                 assert '│'.encode() in captured, captured
                 view_column = columns - (columns - 1) // 2 + 1
                 painted = captured.decode(errors='replace')
-                assert re.search(rf'\x1b\[1;{view_column}H[^H]*user: .*PAGED_000', painted), painted
+                assert re.search(rf'\x1b\[2;{view_column}H[^H]*user: .*PAGED_000', painted), painted
                 assert separator() == rows - 1, screen
                 footer = screen[rows - 1]
                 assert footer[:view_column - 2].strip(), footer
@@ -807,9 +807,9 @@ def main(binary):
                 assert 'view focused' not in screen[rows - 1], screen
                 painted = captured.decode(errors='replace')
                 background = '\x1b[0m\x1b[48;2;18;52;86m'
-                assert f'\x1b[1;1H{background}' in painted, painted
-                assert f'\x1b[1;{view_column}H{background}' in painted, painted
-                assert f'\x1b[1;{view_column - 1}H{background}│' in painted, painted
+                assert f'\x1b[2;1H{background}' in painted, painted
+                assert f'\x1b[2;{view_column}H{background}' in painted, painted
+                assert f'\x1b[2;{view_column - 1}H{background}│' in painted, painted
                 send('/theme color bgcolor none\r')
                 wait_for('Set theme color bgcolor = none.')
                 send('\t')
@@ -818,25 +818,25 @@ def main(binary):
                 divider = view_column - 1
                 send(f'\x1b[<0;{divider};4M\x1b[<32;35;4M\x1b[<0;35;4m')
                 read_for()
-                assert '\x1b[1;36H' in captured.decode(errors='replace'), captured
+                assert '\x1b[2;36H' in captured.decode(errors='replace'), captured
                 send('v')
                 read_for()
-                assert '\x1b[1;35H' in captured.decode(errors='replace'), captured
+                assert '\x1b[2;35H' in captured.decode(errors='replace'), captured
                 send('V')
                 read_for()
                 # Left scrollbars stay within the right-hand view and keep a one-column gutter.
                 send('\t/set ui.scrollbar -1\r')
                 wait_for('Set ui.scrollbar = -1.')
                 painted = captured.decode(errors='replace')
-                assert re.search(r'\x1b\[1;36H\x1b\[[0-9;]+m \x1b\[0m\x1b\[1;37H', painted), painted
+                assert re.search(r'\x1b\[2;36H\x1b\[[0-9;]+m \x1b\[0m\x1b\[2;37H', painted), painted
                 send('\t')
                 read_for()
                 send(f'\x1b[<0;36;{rows-3}M\x1b[<0;36;{rows-3}m')
                 wait_for('PAGED_129')
-                send('\x1b[<0;36;1M\x1b[<0;36;1m')
+                send('\x1b[<0;36;2M\x1b[<0;36;2m')
                 wait_for('PAGED_000')
                 assert all(int(move[2]) >= 35 for move in MOVE.finditer(captured.decode(errors='replace'))
-                           if int(move[1]) < rows - 2), captured
+                           if 2 <= int(move[1]) < rows - 2), captured
                 send('\t/set ui.scrollbar 1\r')
                 wait_for('Set ui.scrollbar = 1.')
                 send('\t')
