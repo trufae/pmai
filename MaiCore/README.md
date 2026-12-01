@@ -1169,7 +1169,7 @@ Only needed reductions add compact-model calls; their usage counts toward
 statistics and token/time limits. If no compact model is assigned, the current
 model is used. A failed or empty brief keeps the evidence available and lets the
 run continue; that same reduction is not retried at every tool step.
-`ctx.strategy` accepts `cache`, `size`, `smart`, `tools`, `adaptive`, and `rolling`.
+`ctx.strategy` accepts `cache`, `size`, `smart`, `tools`, `adaptive`, `rolling`, and `inline`.
 
 `adaptive` is the default. Under pressure it uses bounded excerpts from older
 history, or a model brief if a compact model or custom smart prompt is configured.
@@ -1180,6 +1180,11 @@ retrieve exact pages on demand. `/set ctx.window` supplies a context cap,
 including room for the reply. Provider context errors can teach the runtime a
 smaller window even with `ctx.compact=0`. The full history stays in the chat.
 See [Context strategies](../doc/context.md).
+
+`/set ctx.strategy inline` asks the acting model to put a short
+`<SUMMARY>…</SUMMARY>` block before its final answer. The next request receives
+that summary alongside new input, instructions, and pinned evidence. The
+visible reply and full chat history stay available.
 
 While a run is active, the status line reports cumulative `spent` tokens and
 `think` tokens when the provider reports them. Thinking is a subset of output,

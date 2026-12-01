@@ -662,7 +662,7 @@ extension MaiCLI {
       /set ctx.compact <off|N|Nk>  Prompt to prune tool output or summarize older context at ~N tokens
       /set ctx.recent <auto|N|Nk>  Recent tokens kept verbatim when summarizing (auto: up to 8k)
       /set ctx.window <auto|N|Nk>  Model context size including reply space (e.g. 32768)
-      /set ctx.strategy <cache|size|smart|tools|adaptive|rolling>  Choose the working context strategy
+      /set ctx.strategy <cache|size|smart|tools|adaptive|rolling|inline>  Choose the working context strategy
       /set export.                 List document export settings
       /set export.tools BOOL       Include tool calls and results in documents (default off)
       /set export.thinking BOOL    Include thinking blocks in documents (default off)

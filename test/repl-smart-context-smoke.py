@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check smart context routing, prompt editing, and retained history over local HTTP."""
 import json
-from smoke import project_storage, JSONProvider, clean_environment, run_repl
+from smoke import project_storage, JSONProvider, clean_environment, read_chat, run_repl
 from pathlib import Path
 import sys
 import tempfile
@@ -21,6 +21,10 @@ class Provider(JSONProvider):
         requests.append(body)
         answer = ('WORKING BRIEF' if body['model'] == 'tiny'
                   else 'MAIN ANSWER: reviewed the parser and preserved its public API.')
+        if any('start your response with <SUMMARY>' in m.get('content', '') for m in body['messages']):
+            continuation = body['messages'][-1]['content'].endswith('Continue the inline task.')
+            step = 'TWO' if continuation else 'ONE'
+            answer = f'<SUMMARY>PRIVATE-NOTES-{step}</SUMMARY>\nINLINE-ANSWER-{step}'
         self.respond({'choices': [{'message': {'role': 'assistant', 'content': answer},
                                    'finish_reason': 'stop'}]})
 
@@ -59,7 +63,7 @@ def main():
                           '/edit prompt smart', 'Fix the parser'])
             assert 'ctx.strategy = smart' in output, output
             assert 'ctx.strategy = smart\n' in output, output
-            assert '/set ctx.strategy <cache|size|smart|tools|adaptive|rolling>' in output, output
+            assert '/set ctx.strategy <cache|size|smart|tools|adaptive|rolling|inline>' in output, output
             assert 'ctx.context' not in output and 'ctx.strategy alias' not in output, output
             assert 'Smart prompt saved' in output, output
             saved = json.loads(config.read_text())
@@ -115,7 +119,7 @@ def main():
             saved_config = config.read_bytes()
             output = run(['/set ctx.strategy invalid', '/set ctx.context smart',
                           '/set ctx.strategy'], resume=True)
-            assert 'Usage: /set ctx.strategy <cache|size|smart|tools|adaptive|rolling>' in output, output
+            assert 'Usage: /set ctx.strategy <cache|size|smart|tools|adaptive|rolling|inline>' in output, output
             assert "Unknown setting 'ctx.context'." in output, output
             assert 'ctx.context' not in output.split('Available settings:', 1)[1], output
             assert 'ctx.strategy = cache' in output, output
@@ -137,6 +141,26 @@ def main():
                 assert 'WORKING BRIEF' not in '\n'.join(texts), texts
             retained = json.loads(chat_file.read_text())['messages']
             assert retained[:len(old_history)] == old_history
+
+            requests.clear()
+            output = run(['/set ctx.strategy inline', 'Start the inline task.'], resume=True)
+            assert 'INLINE-ANSWER-ONE' in output and 'PRIVATE-NOTES-ONE' not in output, output
+            output = run(['Continue the inline task.'], resume=True)
+            assert 'INLINE-ANSWER-TWO' in output and 'PRIVATE-NOTES-TWO' not in output, output
+            assert [r['model'] for r in requests] == ['large', 'large'], requests
+            active = [m['content'] for m in requests[1]['messages'] if m['role'] != 'system']
+            assert active == [
+                'Conversation so far (assistant summary):\n\nPRIVATE-NOTES-ONE\n\n'
+                'Continue the inline task.'
+            ], active
+            history = read_chat(chat_file)['messages']
+            assert [m['content'] for m in history[-4:] if m['role'] == 'assistant'] == [
+                [{'text': {'_0': 'INLINE-ANSWER-ONE'}}],
+                [{'text': {'_0': 'INLINE-ANSWER-TWO'}}],
+            ], history[-4:]
+            run(['/chat context rebuild', '/export --context json rebuilt-inline.json'], resume=True)
+            rebuilt = json.loads((root / 'rebuilt-inline.json').read_text())['chat']['messages']
+            assert [m['content'] for m in rebuilt] == [m['content'] for m in history]
     finally:
         server.shutdown()
         server.server_close()

@@ -455,7 +455,7 @@ extension AgentRuntime {
             default: break
             }
           }
-          if turn.usesTextToolProtocol, case .textDelta = event { return }
+          if turn.usesTextToolProtocol || turn.requestsInlineSummary, case .textDelta = event { return }
           switch event {
           case .contextUsage(var usage):
             if !turn.provider.descriptor.capabilities.contains(.managedToolLoop) {

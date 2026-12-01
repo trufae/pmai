@@ -988,9 +988,10 @@ public enum AgentContextMode: String, CaseIterable, Codable, Equatable, Sendable
   case tools
   case adaptive
   case rolling
+  case inline
 
   var usesWorkingContext: Bool {
-    self == .smart || self == .adaptive || self == .rolling
+    self == .smart || self == .adaptive || self == .rolling || self == .inline
   }
 }
 

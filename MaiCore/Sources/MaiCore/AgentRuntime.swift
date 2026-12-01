@@ -318,7 +318,7 @@ public actor AgentRuntime {
         // A discarded preflight request or a context rejection never used
         // the routed tool decision. Consume it only after a provider reply.
         state.pendingDecision = nil
-        guard let response = try await interpretResponse(call, turn: turn, state: &state)
+        guard let (response, inlineSummary) = try await interpretResponse(call, turn: turn, state: &state)
         else { continue }
         let calls = response.message.toolCalls.filter { !$0.name.isEmpty }
         if !calls.isEmpty {
@@ -350,6 +350,10 @@ public actor AgentRuntime {
           state.request.toolCallingStrategy != .off {
           state.goalNeedsReview = true
           continue
+        }
+        if let inlineSummary, currentRequest(state.request, for: pid).context == .inline {
+          state.transcript = AgentInlineSummary.checkpoint(
+            inlineSummary, at: response.message.id, in: state.transcript)
         }
         return await finishRun(state, response: response)
       } catch is HurryRequested {

@@ -175,6 +175,51 @@ func rollingContextRecallsOversizedResult() async throws {
   #expect(requests.allSatisfy { $0.messages.contains(task) && AgentRuntime.contextTokens($0) < 6_144 - 512 })
 }
 
+@Test("Inline summaries replace the model's history while keeping the visible conversation")
+func inlineSummaryCheckpoint() async throws {
+  let first = AgentMessage.user("Ask about the original constraint.")
+  let next = AgentMessage.user("Continue from that result.")
+  let system = AgentMessage.system("Use precise identifiers.")
+  let pinned = AgentMessage(role: .user, content: [.text("Pin this exact requirement.")], isPinned: true)
+  let reply = AgentMessage(role: .assistant, content: [
+    .text("<SUM"), .text("MARY>Keep ticket A-17 open.</SUM"), .text("MARY>\nTicket checked.")
+  ])
+  let provider = SmartContextProvider(id: "primary", responses: [
+    .init(message: reply, stopReason: .stop),
+    .init(message: .assistant("<SUMMARY>Truncated private notes"), stopReason: .length),
+  ])
+  let runtime = AgentRuntime()
+  try await runtime.register(provider)
+  let events = InlineReplyEvents()
+  var request = AgentRequest(provider: "primary", messages: [system, pinned, first], retry: .none,
+    context: .inline)
+  let initial = try await runtime.run(request, emit: { await events.record($0) })
+  #expect(initial.response.text == "Ticket checked.")
+  #expect(await events.text == "Ticket checked.")
+  #expect(initial.transcript.map(\.text) == [system.text, pinned.text, first.text, "Ticket checked."])
+  let stored = try JSONDecoder().decode([AgentMessage].self, from: JSONEncoder().encode(initial.transcript))
+  #expect(AgentConversationContext.rebuilt(stored).map(\.text) == initial.transcript.map(\.text))
+  let reduced = AgentConversationContext.messages(from: stored)
+  #expect(reduced.count == 3 && reduced.last?.text.contains("Keep ticket A-17 open.") == true)
+
+  request.messages = stored + [next]
+  let resumed = try await runtime.run(request, emit: { await events.record($0) })
+  let requests = await provider.requests
+  try #require(requests.count == 2)
+  #expect(requests[1].messages.filter { $0.role != .system } == Array(reduced.dropFirst()) + [next])
+  #expect(!requests[1].messages.contains { $0.text.contains(first.text) || $0.text.contains("Ticket checked.") })
+  #expect(await events.text == "Ticket checked.")
+  #expect(AgentConversationContext.messages(from: resumed.transcript).prefix(reduced.count + 1)
+    .elementsEqual(reduced + [next]))
+}
+
+private actor InlineReplyEvents {
+  private(set) var text = ""
+  func record(_ event: AgentEvent) {
+    if case .provider(_, .textDelta(let delta)) = event { text += delta }
+  }
+}
+
 @Test("Adaptive calibrates the next fit decision and retains exact fields and paths when reducing",
   arguments: [false, true])
 func adaptiveCalibratesFitAndKeepsEvidence(requiresReduction: Bool) async throws {
@@ -720,6 +765,11 @@ private actor SmartContextProvider: ChatProvider {
     requests.append(request)
     guard !responses.isEmpty else { throw SmartFixtureError.unexpectedCall }
     var response = responses.removeFirst()
+    if request.stream {
+      for part in response.message.content {
+        if case .text(let text) = part { await emit(.textDelta(text)) }
+      }
+    }
     if let measuredInputAdjustment {
       response.usage = .init(inputTokens: AgentRuntime.contextTokens(request) + measuredInputAdjustment, outputTokens: 10)
     }

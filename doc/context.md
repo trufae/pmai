@@ -12,6 +12,7 @@ new agents, requests and REPL sessions, and for agent configurations that omit
 /set ctx.strategy tools
 /set ctx.strategy adaptive
 /set ctx.strategy rolling
+/set ctx.strategy inline
 /reset ctx.strategy
 ```
 
@@ -29,6 +30,7 @@ model's reasoning effort and of the durable compaction threshold.
 | `tools` | Summarizes only large, already-consumed successful tool results. Keeps user/assistant prose and call arguments intact; saved results stay whole. | Can add frequent summary calls and change the cached prefix. Small results, errors, prose and arguments still accumulate. Summaries may omit exact values or code. | Tool output dominates and preserving conversation prose is important. |
 | `adaptive` (default) | Keeps small requests whole and uses bounded excerpts under pressure. Uses a model brief when a compact model or custom smart prompt is configured. | Older evidence can need recall. Model briefs can add latency. | General coding and long mixed tool conversations. |
 | `rolling` | Always uses bounded excerpts when reducing context. Rebuilds the view from saved history after restart without model calls. | Excerpts can omit details and relationships between older events. | Small or local models, and interactive work where a separate summary call would delay the next reply. |
+| `inline` | Asks the acting model for a running summary in the same response as the answer. | The summary uses reply tokens and may lose older details. The answer's text is buffered while the reply is checked. | Keeping the next request as small as possible with a model that reliably follows the summary format. |
 
 ## Smart: preserve evidence until there is pressure
 
@@ -116,6 +118,28 @@ the model can read in pages.
 If a long request times out before any model output, pmai tries a smaller
 working view once before ordinary transport retries. The request must shrink
 for this retry to run. The run deadline and provider timeouts still apply.
+
+## Inline summaries
+
+`/set ctx.strategy inline` asks the acting model to start its final reply
+with `<SUMMARY>…</SUMMARY>`, followed by its answer. The summary should
+carry forward relevant facts, instructions, and outcomes from the prior
+summary and the completed exchange. Tool calls in progress use the full
+current exchange. This strategy uses the same model response for the
+summary and answer.
+
+Pmai hides the leading summary block from the visible answer. After a
+completed reply, a valid summary replaces the unpinned conversation in
+the working context. The next request sends that summary, the new user
+message, configured instructions, and pinned evidence. Restarting pmai
+restores the same summary. Use `/chat context rebuild` to return the full
+saved transcript to the working context.
+
+Pmai keeps the existing context when a response has a missing, empty,
+oversized, or incomplete summary. If the context grows before a valid
+summary arrives, pmai can reduce it using the rolling excerpt strategy.
+Inline blocks apply to plain-text replies from providers whose conversation
+pmai manages.
 
 ## Cache: prefix preservation allows suffix removal
 

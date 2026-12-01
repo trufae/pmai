@@ -3,8 +3,12 @@ import Foundation
 extension AgentRuntime {
   func interpretResponse(
     _ call: ProviderCall, turn: ModelTurn, state: inout RunState
-  ) async throws -> ProviderResponse? {
+  ) async throws -> (response: ProviderResponse, inlineSummary: String?)? {
     var providerResponse = call.response
+    var inlineSummary: String?
+    if turn.requestsInlineSummary {
+      inlineSummary = AgentInlineSummary.extract(from: &providerResponse.message)
+    }
     let managesToolLoop = turn.provider.descriptor.capabilities.contains(.managedToolLoop)
     if state.request.toolCallingStrategy == .off {
       providerResponse.message.content.removeAll {
@@ -100,7 +104,10 @@ extension AgentRuntime {
       providerResponse.message = .assistant(content)
       providerResponse.message.storedCompletion = completion
       providerResponse.stopReason = .stop
-      if !content.isEmpty && !turn.selectingTools {
+      if turn.requestsInlineSummary {
+        inlineSummary = AgentInlineSummary.extract(from: &providerResponse.message)
+      }
+      if !content.isEmpty && !turn.selectingTools && !turn.requestsInlineSummary {
         await state.emit(.provider(state.context, .textDelta(content)))
       }
     }
@@ -122,8 +129,11 @@ extension AgentRuntime {
       case .final(let text):
         if text != providerResponse.message.text {
           providerResponse.message = replacingText(in: providerResponse.message, with: text)
+          if turn.requestsInlineSummary {
+            inlineSummary = AgentInlineSummary.extract(from: &providerResponse.message) ?? inlineSummary
+          }
         }
-        if !text.isEmpty && !turn.selectingTools {
+        if !text.isEmpty && !turn.selectingTools && !turn.requestsInlineSummary {
           await state.emit(.provider(state.context, .textDelta(text)))
         }
       case .repair(let feedback):
@@ -158,11 +168,23 @@ extension AgentRuntime {
       state.usingPrimary = true
       return nil
     }
+    if turn.requestsInlineSummary {
+      let text = AgentInlineSummary.textParts(in: providerResponse.message).joined(separator: "\n")
+      if !text.isEmpty { await state.emit(.provider(state.context, .textDelta(text))) }
+      if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        || !providerResponse.message.toolCalls.isEmpty
+        || (providerResponse.stopReason != .stop && providerResponse.stopReason != .unknown)
+        || call.response.stopReason == .length || call.response.stopReason == .contentFilter
+        || call.response.stopReason == .cancelled
+      {
+        inlineSummary = nil
+      }
+    }
     state.transcript.append(providerResponse.message)
     await supervisor.note(
       state.pid, transcript: state.transcript,
       contextSize: state.contextSize)
-    return providerResponse
+    return (providerResponse, inlineSummary)
   }
 
   private func toolCall(_ call: ParsedToolCall) -> ToolCall {

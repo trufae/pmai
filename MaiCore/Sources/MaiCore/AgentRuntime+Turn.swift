@@ -10,6 +10,7 @@ extension AgentRuntime {
     let deciding: Bool
     let textToolMode: ToolCallingMode?
     let toolBudgetExhausted: Bool
+    let requestsInlineSummary: Bool
     let estimatedInputTokens: Int
     let inputTokenBudget: Int?
 
@@ -195,6 +196,10 @@ extension AgentRuntime {
     } else if !definitions.isEmpty && !deciding {
       insertSystem(AgentToolLoopPolicy.nativeToolInstructions, into: &providerMessages)
     }
+    let strategy = state.request.context
+    let inlineSummary = strategy == .inline && !hurrying && !selectingTools
+      && !managesToolLoop && !deciding && inference.responseFormat == .text
+    if inlineSummary { insertSystem(AgentInlineSummary.instructions, into: &providerMessages) }
     let offersTools = !usesTextToolProtocol && !toolBudgetExhausted
     var providerRequest = ProviderRequest(
       model: inference.model,
@@ -208,8 +213,7 @@ extension AgentRuntime {
     await refreshDeploymentWindow(for: provider, model: inference.model, options: inference.options)
     let calibration = state.contextCalibration
     let estimatorProvider = inference.provider
-    let strategy = state.request.context
-    let adaptive = strategy == .adaptive || strategy == .rolling
+    let adaptive = strategy == .adaptive || strategy == .rolling || strategy == .inline
     func estimate(_ request: ProviderRequest) -> (tokens: Int, calibrated: Bool) {
       let raw = Self.contextTokens(request)
       if let tokens = calibration?.estimate(raw, for: request, provider: estimatorProvider) {
@@ -225,10 +229,10 @@ extension AgentRuntime {
     if strategy.usesWorkingContext,
       !managesToolLoop, !deciding
     {
-      let fallback = strategy == .rolling ? 12_000
+      let fallback = strategy == .rolling || strategy == .inline ? 12_000
         : (adaptive ? AgentSmartContext.adaptiveThresholdTokens : AgentSmartContext.thresholdTokens)
       let estimateBeforeReduction = estimate(providerRequest)
-      let rolling = hurrying || state.contextTimeout != nil || strategy == .rolling
+      let rolling = hurrying || state.contextTimeout != nil || strategy == .rolling || strategy == .inline
         || (strategy == .adaptive && taskAgents.compact == nil && smartContextTemplate == nil)
       if !hurrying, state.contextTimeout == nil,
         contextWindow(provider: inference.provider, model: inference.model, options: inference.options) == nil,
@@ -373,6 +377,7 @@ extension AgentRuntime {
       provider: provider, request: providerRequest, retry: inference.retry,
       definitions: definitions, selectingTools: selectingTools, deciding: deciding,
       textToolMode: textToolMode, toolBudgetExhausted: toolBudgetExhausted,
+      requestsInlineSummary: inlineSummary,
       estimatedInputTokens: finalEstimate.tokens,
       inputTokenBudget: inputBudget(providerRequest, calibrated: finalEstimate.calibrated))
   }
