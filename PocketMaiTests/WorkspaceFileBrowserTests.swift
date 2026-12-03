@@ -22,7 +22,7 @@ final class WorkspaceFileBrowserTests: XCTestCase {
       store: store, storeObservation: AppStoreViewObservation(scope: .chat),
       hosts: HostNavigationStore(remotes: RemoteAgentStore(file: storage.appendingPathComponent("hosts.json"))),
       locationOverride: .local(.custom(rootURL: folder, displayName: "Project")),
-      page: .constant(.files), isVisible: true, onClose: {}, onInsertPath: { _ in }, onInsertReviewPrompt: { _ in })
+      page: .constant(.files), isVisible: true, onClose: {}, onInsertPath: { _ in }, onInsertText: { _ in })
     let host = UIHostingController(rootView: panel.frame(width: width))
     let window = UIWindow(windowScene: scene)
     window.frame = CGRect(x: 0, y: 0, width: width, height: 780)

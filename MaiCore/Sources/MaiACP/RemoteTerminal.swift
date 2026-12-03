@@ -149,7 +149,8 @@ public final class RemotePTY: @unchecked Sendable {
     let size = max(16 * 1024, sysconf(Int32(_SC_GETPW_R_SIZE_MAX)))
     var buffer = [CChar](repeating: 0, count: size)
     return buffer.withUnsafeMutableBufferPointer { bytes in
-      guard getpwuid_r(geteuid(), &entry, bytes.baseAddress, bytes.count, &result) == 0,
+      guard let baseAddress = bytes.baseAddress,
+        getpwuid_r(geteuid(), &entry, baseAddress, bytes.count, &result) == 0,
         result != nil, let shell = entry.pw_shell else { return nil }
       return String(cString: shell)
     }
