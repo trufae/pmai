@@ -82,6 +82,16 @@ func agentChatFork() {
     .toolCall(ToolCall(id: "read-1", name: "files_read", arguments: .object([:]))),
   ])
   call.providerState = ["opaque": .string("replay state")]
+  let worker = AgentProcessRecord(
+    process: AgentProcessInfo(
+      pid: 2, parent: 1, runID: UUID(), agentID: "worker", state: .completed,
+      depth: 1, startedAt: base, finishedAt: base + 1),
+    messages: [.assistant("Worker findings")])
+  let child = AgentProcessRecord(
+    process: AgentProcessInfo(
+      pid: 3, parent: 2, runID: UUID(), agentID: "child", state: .completed,
+      depth: 2, startedAt: base, finishedAt: base + 1),
+    messages: [.assistant("Child findings")], parentRunID: worker.runID)
   let source = AgentChat(
     title: "Work", primaryAgent: chatAgent,
     messages: [
@@ -91,11 +101,7 @@ func agentChatFork() {
       AgentMessage(role: .tool, content: [.toolResult(ToolResult(callID: "read-1", text: "Read"))]),
     ],
     pendingContent: [attachment], createdAt: base, updatedAt: base + 1, isArchived: true,
-    subagents: [AgentProcessRecord(
-      process: AgentProcessInfo(
-        pid: 2, parent: 1, runID: UUID(), agentID: "worker", state: .completed,
-        depth: 1, startedAt: base, finishedAt: base + 1),
-      messages: [.assistant("Worker findings")])],
+    subagents: [worker, child],
     runtimeConfiguration: AgentChatConfiguration(configuration: MaiConfiguration(agents: [chatAgent])))
   var fork = source.forked(at: base + 2)
   #expect(fork.id != source.id)
@@ -106,7 +112,11 @@ func agentChatFork() {
   #expect(fork.primaryAgent == source.primaryAgent)
   #expect(fork.messages == source.messages)
   #expect(fork.pendingContent == source.pendingContent)
-  #expect(fork.subagents == source.subagents)
+  #expect(fork.subagents.map(\.messages) == source.subagents.map(\.messages))
+  #expect(fork.subagents.map(\.state) == [.completed, .completed])
+  #expect(Set(fork.subagents.map(\.runID)).isDisjoint(with: source.subagents.map(\.runID)))
+  #expect(fork.subagents.last?.parentRunID == fork.subagents.first?.runID)
+  #expect(source.subagents.last?.parentRunID == worker.runID)
   #expect(fork.runtimeConfiguration == source.runtimeConfiguration)
   fork.messages[1].content = [.text("Changed in the fork")]
   fork.pendingContent.removeAll()
