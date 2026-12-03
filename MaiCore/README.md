@@ -149,8 +149,9 @@ for gated models. You can also select an absolute local model directory with
 weights. Remote URL and API-key overrides do not apply to these native providers;
 MLX authentication can instead be set on its own provider with `/edit provider ID`.
 
-`make repl-build` and `make repl-install` compile and package the MLX Metal shaders
-as `mlx.metallib` beside `pmai`, so inference works from any directory. When building
+On Apple silicon, `make repl-build` and `make repl-install` download Xcode's
+Metal Toolchain if it is missing and compile the MLX shaders as `mlx.metallib`
+beside `pmai`, so inference works from any directory. When building
 with plain SwiftPM, also run `python3 sys/build-mlx-metal.py --bin-dir PATH`, using
 the path from `swift build --package-path MaiCore --show-bin-path`. Xcode handles
 the iOS Metal resources. `PMAI_NO_MLX=1` builds the CLI without MLX dependencies;

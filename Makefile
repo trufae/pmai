@@ -38,6 +38,7 @@ MAC_INSTALL_DIR ?= $(HOME)/Applications
 BINDIR ?= $(HOME)/.local/bin
 
 .PHONY: all build test list run uninstall repl repl-build repl-install repl-uninstall repl-musl themeeditor plugin-fixture fmt clean check-shared-tooling aitest-build
+.PHONY: repl-metal-toolchain
 .PHONY: android android-test android-kotlin android-kotlin-release pebble test-core test-unit test-cli
 .PHONY: mac mac-dmg mac-install mac-run
 .PHONY: gnome gnome-run
@@ -168,11 +169,14 @@ repl:
 themeeditor:
 	$(SWIFT) run --package-path sys/theme-editor $(SWIFT_BUILD_FLAGS) ThemeEditor $(ARGS)
 
-repl-build:
+repl-metal-toolchain:
+	@python3 sys/build-mlx-metal.py --ensure-toolchain
+
+repl-build: repl-metal-toolchain
 	$(SWIFT) build --package-path MaiCore $(SWIFT_BUILD_FLAGS) --product pmai
 	python3 sys/build-mlx-metal.py --bin-dir "$$($(SWIFT) build --package-path MaiCore $(SWIFT_BUILD_FLAGS) --show-bin-path)"
 
-repl-install:
+repl-install: repl-metal-toolchain
 	$(SWIFT) build --package-path MaiCore $(REPL_INSTALL_FLAGS) --product pmai
 	@set -e; \
 		bin_dir="$$($(SWIFT) build --package-path MaiCore $(REPL_INSTALL_FLAGS) --show-bin-path)"; \

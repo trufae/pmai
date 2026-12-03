@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the MLX Metal resource omitted by command-line SwiftPM builds."""
+"""Prepare the Metal toolchain or build the MLX shader library."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
@@ -10,12 +10,35 @@ import subprocess
 import sys
 
 
+def ensure_metal_toolchain():
+    # xcrun can find the Metal wrapper even when the toolchain behind it is missing.
+    command = ['xcrun', '--sdk', 'macosx', 'metal', '--version']
+    probe = subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    if probe.returncode == 0:
+        return
+    error = probe.stderr.strip()
+    if 'missing metal toolchain' not in error.lower() and '-downloadcomponent metaltoolchain' not in error.lower():
+        raise SystemExit(error or 'Could not run the Metal compiler.')
+
+    print('Downloading the Xcode Metal Toolchain for MLX...', flush=True)
+    result = subprocess.run(['xcodebuild', '-downloadComponent', 'MetalToolchain'])
+    if result.returncode == 0:
+        result = subprocess.run(command, stdout=subprocess.DEVNULL)
+    if result.returncode != 0:
+        raise SystemExit(result.returncode)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--package-path', default='MaiCore')
-    parser.add_argument('--bin-dir', required=True)
+    action = parser.add_mutually_exclusive_group(required=True)
+    action.add_argument('--bin-dir', help='Write mlx.metallib beside the CLI binary.')
+    action.add_argument('--ensure-toolchain', action='store_true', help='Install the Metal Toolchain if missing.')
     args = parser.parse_args()
     if sys.platform != 'darwin' or platform.machine() != 'arm64' or 'PMAI_NO_MLX' in os.environ:
+        return
+    if args.ensure_toolchain:
+        ensure_metal_toolchain()
         return
     package = Path(args.package_path).resolve()
     sources = package / '.build/checkouts/mlx-swift/Source/Cmlx/mlx-generated/metal'
