@@ -622,7 +622,7 @@ final class TerminalLineEditor {
       }
       if case .mouse(let event) = key {
         _ = handleMouse(event)
-        if case .press = event.action, surface?.viewHasFocus == true { dismissCompletion() }
+        if surface?.viewHasFocus == true { dismissCompletion() }
         continue
       }
       if activePrompt.isModal { surface?.focusPrompt() }

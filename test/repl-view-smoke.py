@@ -215,6 +215,10 @@ def main(binary):
                 send('\r')
                 wait_for('── view: project todo')
                 assert 'No todos.' in top(), screen
+                send(click(30, separator()))
+                wait_until(lambda: 'view focused' in screen[separator()] and not cursor_visible)
+                send(click(2, rows - 1))
+                wait_until(lambda: 'click to focus' in screen[separator()] and cursor_visible)
                 send('/todo add REMOVED_WORD\x17KEPT_WORD\r')
                 wait_for('Todo list saved')
                 assert 'KEPT_WORD' in top() and 'REMOVED_WORD' not in top(), screen
@@ -818,10 +822,10 @@ def main(binary):
                 # even where a short row leaves blank cells beside its text.
                 send(click(2, 2) + '/theme color bgco')
                 wait_for('/theme color bgco')
-                send(click(view_column + 1, 2) + '/discardquery')
+                send(click(view_column + 1, rows - 1) + '/discardquery')
                 wait_for('/discardquery')
                 assert 'view focused' in screen[rows - 1], screen
-                send(click(2, rows) + 'lor #123456\r')
+                send(click(2, rows - 1) + 'lor #123456\r')
                 wait_for('Set theme color bgcolor = #123456.')
                 assert '── view: message log' in screen[rows - 1][view_column - 1:], screen
                 assert 'view focused' not in screen[rows - 1] and cursor_visible, screen

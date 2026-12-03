@@ -173,7 +173,11 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
   private var viewPromptOperation: (@Sendable (String) async throws -> String)?
   private var viewPromptReply: (conversation: String, id: String, text: String)?
   private var viewSearching = false
-  private var draggingViewSeparator = false
+  private enum ViewSeparatorDrag {
+    case pressed(column: Int, row: Int)
+    case dragging
+  }
+  private var viewSeparatorDrag: ViewSeparatorDrag?
   private var scrollbarDrag: (view: Bool, grab: Int, row: Int)?
   private var paintedViewRows: [String] = []
   private var active = false
@@ -231,7 +235,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
         viewJobsOperation = nil
         viewPromptOperation = nil
         viewPromptReply = nil
-        draggingViewSeparator = false
+        viewSeparatorDrag = nil
         scrollbarDrag = nil
       }
       for conversation in conversations.values {
@@ -605,7 +609,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
           fullscreen: previous?.fullscreen ?? false, markdown: markdownTemplate)
       }
       evictArchivedConversations()
-      draggingViewSeparator = false
+      viewSeparatorDrag = nil
       scrollbarDrag = nil
       clampInputRows()
       guard active else { return }
@@ -671,7 +675,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     lock.withLock {
       guard view != nil else { return }
       view?.vertical.toggle()
-      draggingViewSeparator = false
+      viewSeparatorDrag = nil
       scrollbarDrag = nil
       redrawBuffer()
     }
@@ -681,7 +685,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     lock.withLock {
       guard view != nil else { return }
       view?.fullscreen.toggle()
-      draggingViewSeparator = false
+      viewSeparatorDrag = nil
       scrollbarDrag = nil
       redrawBuffer()
     }
@@ -777,9 +781,11 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       if case .press = event.action {
         let inOutput = isInOutput(event)
         if allowViewFocus, viewHeight > 0 {
-          if isInView(event) {
+          if isInView(event) || ((isVerticalView || view?.fullscreen == true) && isInViewFooter(event)) {
             setViewFocus(true)
-          } else if inOutput || (event.row >= firstInputRow && event.row <= rows && event.column <= columns) {
+          } else if inOutput || (event.row == statusRow && event.column <= statusColumns)
+            || (event.row >= firstInputRow && event.row <= rows && event.column <= columns)
+          {
             setViewFocus(false)
           }
         }
@@ -795,18 +801,26 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
           }
         }
       }
-      guard viewHeight > 0, view?.fullscreen != true else { draggingViewSeparator = false; return }
+      guard viewHeight > 0, view?.fullscreen != true else { viewSeparatorDrag = nil; return }
       switch event.action {
       case .press:
-        draggingViewSeparator = isVerticalView
+        let onSeparator = isVerticalView
           ? event.column == viewColumn - 1 && event.row <= regionBottom
-          : event.row == contentOrigin + viewHeight && event.column <= columns
+          : isInViewFooter(event)
+        viewSeparatorDrag = onSeparator ? .pressed(column: event.column, row: event.row) : nil
         return
       case .drag:
-        guard draggingViewSeparator else { return }
+        guard viewSeparatorDrag != nil else { return }
+        viewSeparatorDrag = .dragging
       case .release:
-        guard draggingViewSeparator else { return }
-        draggingViewSeparator = false
+        guard let drag = viewSeparatorDrag else { return }
+        viewSeparatorDrag = nil
+        // The horizontal footer also serves as the divider. A click focuses
+        // the view once the button is released without dragging.
+        if case .pressed(let column, let row) = drag, event.column == column, event.row == row {
+          if allowViewFocus, !isVerticalView, isInViewFooter(event) { setViewFocus(true) }
+          return
+        }
       case .scroll:
         return
       }
@@ -830,7 +844,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       case .scroll(let direction, _):
         action = .scroll(direction)
       case .press:
-        draggingViewSeparator = false
+        viewSeparatorDrag = nil
         scrollbarDrag = nil
         var column = 1
         action = drawnTabCells.first { cell in
@@ -977,7 +991,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     guard active else { return }
     scrollDrawScheduled = false
     scrollDrawGeneration &+= 1
-    draggingViewSeparator = false
+    viewSeparatorDrag = nil
     scrollbarDrag = nil
     refreshSize()
     setCursorHidden(false)
@@ -1500,7 +1514,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       let paneWidth = inView ? viewColumns : outputColumns
       let barColumn = origin + (ui.scrollbar < 0 ? 0 : width)
       guard event.column >= barColumn, event.column < barColumn + paneWidth - width else { return false }
-      draggingViewSeparator = false
+      viewSeparatorDrag = nil
       let height = inView ? viewContentHeight : outputHeight
       let row = event.row - (inView ? contentOrigin + viewHeaderRows : outputOrigin)
       guard row >= 0 else { return false }
@@ -1665,6 +1679,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     isVerticalView ? max(1, min(columns - 2, view?.preferredWidth ?? (columns - 1) / 2)) : columns
   }
   private var viewColumn: Int { isVerticalView ? outputColumns + 2 : 1 }
+  private var viewFooterRow: Int { isVerticalView ? statusRow : contentOrigin + viewHeight }
   private var outputColumn: Int { 1 }
   private var outputColumns: Int { isVerticalView ? columns - viewColumns - 1 : columns }
   private var outputOrigin: Int { contentOrigin + (viewHeight > 0 && !isVerticalView ? viewHeight + 1 : 0) }
@@ -1676,6 +1691,10 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
   private func isInView(_ event: TerminalMouseEvent) -> Bool {
     event.row >= contentOrigin && event.row < contentOrigin + viewHeight
       && event.column >= viewColumn && event.column < viewColumn + viewColumns
+  }
+
+  private func isInViewFooter(_ event: TerminalMouseEvent) -> Bool {
+    event.row == viewFooterRow && (viewColumn..<(viewColumn + viewColumns)).contains(event.column)
   }
 
   private func isInOutput(_ event: TerminalMouseEvent) -> Bool {
@@ -1869,7 +1888,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
 
   private func drawViewRows() {
     let height = viewHeight
-    guard height > 0 else { view?.focused = false; draggingViewSeparator = false; return }
+    guard height > 0 else { view?.focused = false; viewSeparatorDrag = nil; return }
     updateViewBuffer()
     view?.buffer.configureColors(scrollbarColors)
     view?.buffer.configureHighlight(ui.highlight)
@@ -1915,7 +1934,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       let separator = index == height
       let paneWidth = separator ? separatorWidth : viewColumns
       let column = separator && !isVerticalView ? 1 : viewColumn
-      let row = separator && isVerticalView ? statusRow : contentOrigin + index
+      let row = separator ? viewFooterRow : contentOrigin + index
       out += clearPaneRow(row: row, column: column, width: paneWidth) + text + Self.reset
     }
     if isVerticalView && paintedViewRows.isEmpty {
