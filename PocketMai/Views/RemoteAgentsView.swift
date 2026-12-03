@@ -184,6 +184,10 @@ struct RemoteAgentConnectionView: View {
     backend == .openCode ? .openCode : connectionProtocol == .local ? .webSocketACP : .pocketMai
   }
 
+  private var showsRepairInstructions: Bool {
+    initialHost?.url.scheme == "forwiroh" || repairHostID != nil
+  }
+
   private var hostIPAddress: String? {
     guard let url = URL(string: address.trimmingCharacters(in: .whitespacesAndNewlines)),
       backend == .openCode || connectionProtocol == .local else { return nil }
@@ -216,14 +220,14 @@ struct RemoteAgentConnectionView: View {
             Text(hostType == .pocketMai ? "In the pmai REPL, run:" : "On your computer, run:")
             Text(hostType == .openCode ? "opencode pair --remote" : hostType == .webSocketACP
               ? "pmai acp-gateway --host 0.0.0.0 --cwd \"$PWD\" --url ws://HOST_IP:19283/acp -- pmai --acp --acp-root \"$PWD\""
-              : initialHost?.url.scheme == "forwiroh" ? "/remote qr" : "/remote serve")
+              : showsRepairInstructions ? "/remote qr" : "/remote serve")
               .font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
             Text(
               hostType == .openCode ? "Scan the QR, choose a name, then tap Add."
                 : hostType == .webSocketACP
                 ? "Replace HOST_IP with your computer’s LAN address, run this command in the project folder, then scan its QR. Other ACP agents can also be exposed through the gateway."
-                : initialHost?.url.scheme == "forwiroh"
-                ? "Scan a fresh QR to repair this connection. Save, then approve any requests with /remote accept on your computer."
+                : showsRepairInstructions
+                ? "Scan a fresh QR, tap Repair, then approve any requests with /remote accept on your computer."
                 : "Scan the QR and add the host. Approve the device and chat requests with /remote accept on your computer."
             )
           }
@@ -269,7 +273,7 @@ struct RemoteAgentConnectionView: View {
         } footer: {
           Text("Permit the native remote tool in local conversations to access this host’s files and run programs. Tool approvals still apply.")
         }
-        if let initialHost {
+        if let initialHost, repairHostID == nil {
           Section {
             Button("Delete Host", systemImage: "trash", role: .destructive) { deleting = initialHost }
               .disabled(importing)
@@ -287,12 +291,12 @@ struct RemoteAgentConnectionView: View {
         .disabled(importing || !DataScannerViewController.isSupported)
         .padding(16)
       }
-      .navigationTitle(initialHost == nil ? "Add Host" : "Edit Host")
+      .navigationTitle(repairHostID != nil ? "Repair Host" : initialHost == nil ? "Add Host" : "Edit Host")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
         ToolbarItem(placement: .confirmationAction) {
-          Button(initialHost == nil ? "Add" : "Save") { save() }
+          Button(repairHostID != nil ? "Repair" : initialHost == nil ? "Add" : "Save") { save() }
             .disabled(
               importing || address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -492,20 +496,15 @@ struct RemoteAgentConnectionView: View {
     }
     do {
       let profile = try ACPRemoteConnection.parse(text)
-      let existing = initialHost ?? RemoteAgentStore.shared.connections.first { $0.url == profile.url }
-      let repair = profile.connectionProtocol == .forwiroh && profile.forwirohInvitation != nil
-      if repair, let initialHost, initialHost.url.scheme == "forwiroh", initialHost.url != profile.url {
-        throw JSONRPCError.invalidParams("This QR belongs to a different Forwiroh host. Add it as a new host.")
-      }
-      let savedHost = repair && existing?.url == profile.url ? existing : nil
+      let savedHost = try RemoteAgentStore.shared.forwirohRepairTarget(for: profile, editing: initialHost)
       repairHostID = savedHost?.id
       repairDevicePaired = false
       backend = .acp
-      name = initialHost?.name ?? savedHost?.name ?? profile.name
+      name = savedHost?.name ?? initialHost?.name ?? profile.name
       address = profile.url.absoluteString
       token = profile.token
       cwd = savedHost?.cwd ?? profile.cwd
-      if initialHost == nil, let savedHost {
+      if let savedHost, savedHost.id != initialHost?.id {
         accentColor = savedHost.accentColor ?? accentColor
         agentAccess = savedHost.agentAccess == true
       }
@@ -541,9 +540,10 @@ struct RemoteAgentConnectionView: View {
         connectionProtocol: connectionProtocol)
       profile.requiresApproval = requiresApproval
       profile.forwirohInvitation = connectionProtocol == .forwiroh ? forwirohInvitation : nil
-      if profile.forwirohInvitation != nil,
-        let host = RemoteAgentStore.shared.host(repairHostID), host.url == url
-      {
+      if let repairHostID {
+        guard let host = RemoteAgentStore.shared.host(repairHostID), host.url == url,
+          profile.forwirohInvitation != nil
+        else { throw JSONRPCError.invalidParams("Scan a fresh pairing QR for this host.") }
         try repair(profile, host: host)
       } else {
         try save(profile, replacing: initialHost?.id)

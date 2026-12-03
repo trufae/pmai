@@ -233,8 +233,11 @@ final class RemoteAgentStore {
     let existing = connections.firstIndex {
       hostID != nil ? $0.id == hostID : $0.url == url
     }
-    if let existing,
-      connections.contains(where: { $0.url == url && $0.id != connections[existing].id })
+    guard hostID == nil || existing != nil else {
+      throw JSONRPCError.invalidParams("This host changed while editing. Open it and try again.")
+    }
+    if let existing, connections[existing].url != url,
+      connections.contains(where: { $0.url == url })
     {
       throw JSONRPCError.invalidParams("A host with this gateway URL already exists.")
     }
@@ -308,6 +311,18 @@ final class RemoteAgentStore {
     if status == errSecItemNotFound { return nil }
     try check(status)
     return (result as? Data).flatMap { String(data: $0, encoding: .utf8) }
+  }
+
+  func forwirohRepairTarget(
+    for profile: ACPRemoteConnection, editing host: RemoteAgentBookmark?
+  ) throws -> RemoteAgentBookmark? {
+    guard profile.connectionProtocol == .forwiroh, profile.forwirohInvitation != nil else { return nil }
+    if let current = self.host(host?.id), current.url == profile.url { return current }
+    if let matching = connections.first(where: { $0.url == profile.url }) { return matching }
+    if let host, host.url.scheme == "forwiroh", host.url != profile.url {
+      throw JSONRPCError.invalidParams("This QR belongs to a different Forwiroh host. Add it as a new host.")
+    }
+    return nil
   }
 
   func authorizeForwirohRepair(

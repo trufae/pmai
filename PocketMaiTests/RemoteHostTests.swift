@@ -200,6 +200,36 @@ final class RemoteHostTests: XCTestCase {
     }
   }
 
+  func testForwirohQRRepairsMatchingBookmarkWhenEditingAnotherHost() throws {
+    let url = try XCTUnwrap(URL(string: "forwiroh://\(String(repeating: "a", count: 64))/acp"))
+    let chat = RemoteAgentConversation(cwd: "/work", title: "Saved chat")
+    let existing = RemoteAgentBookmark(name: "Workstation", url: url, cwd: "/work",
+      conversations: [chat], connectionProtocol: .forwiroh)
+    let oldGateway = RemoteAgentBookmark(name: "Old gateway",
+      url: try XCTUnwrap(URL(string: "wss://host.example/acp")), cwd: "/old")
+    var profile = try ACPRemoteConnection(name: "Workstation", url: url,
+      token: "invitation-token", cwd: "/work", connectionProtocol: .forwiroh)
+    profile.requiresApproval = true
+    profile.forwirohInvitation = "forwiroh://pair?data=example"
+    let scanned = try ACPRemoteConnection.parse(profile.uri())
+    try withStore([oldGateway, existing]) { store, file in
+      defer { store.remove(existing.id) }
+      let repair = try XCTUnwrap(store.forwirohRepairTarget(for: scanned, editing: oldGateway))
+      XCTAssertEqual(repair.id, existing.id)
+      var approved = scanned
+      approved.requiresApproval = false
+      approved.forwirohInvitation = nil
+      approved.token = "approved-token"
+      XCTAssertThrowsError(try store.add(approved, replacing: oldGateway.id))
+      XCTAssertEqual(try store.add(approved, replacing: repair.id), existing.id)
+
+      let reloaded = RemoteAgentStore(file: file)
+      XCTAssertEqual(reloaded.host(oldGateway.id)?.url, oldGateway.url)
+      XCTAssertEqual(reloaded.host(existing.id)?.conversations?.map(\.id), [chat.id])
+      XCTAssertEqual(try reloaded.token(for: existing.id), "approved-token")
+    }
+  }
+
   func testSidebarFilteringMatchesNamesPathsAndMessageContentsInPlace() {
     XCTAssertTrue(SidebarSearch.matches("  cAFE  ", in: ["Café project", "/work/one"]))
     XCTAssertTrue(SidebarSearch.matches("/work/one", in: ["Project", "/work/one"]))
