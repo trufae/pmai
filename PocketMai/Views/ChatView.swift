@@ -700,12 +700,6 @@ struct ChatView: View {
       conversation: remoteChat?.presentation,
       coordinator: exportCoordinator)
     Divider()
-    Menu("Workspace", systemImage: "sidebar.right") {
-      ForEach(ChatWorkspacePage.available(isRemote: remoteChat != nil)) { page in
-        Button(page.title, systemImage: page.icon) { onShowWorkspace(page) }
-      }
-    }
-    Divider()
     Toggle(isOn: $keepAwake) { Label("Keep Awake", systemImage: "sun.max") }
     Button("Chat Settings", systemImage: "slider.horizontal.3", action: showChatSettings)
     if let remoteChat {
