@@ -33,13 +33,35 @@ commands on paired pmai or OpenCode hosts. `/remote shell HOST` sends typed
 commands directly to that host until `exit`. See `/help remote` for pairing and
 path examples.
 
+## Workspace drawer on iOS
+
+Tap the Workspace button or swipe horizontally from the right side of the
+chat to reveal the drawer behind it. The picker at the top switches between
+views. The swipe at the left edge still opens conversation history.
+
+- **Files** starts in the chat's working folder. Tap a file to preview it,
+  then choose **Edit** for writable text files. A write-enabled pmai host can
+  also accept uploads and create folders. If a file changed while you were
+  editing it, copy your draft and reopen the latest version. OpenCode file
+  browsing is read-only in the drawer.
+- **Changes** lists the current branch and uncommitted changes. Tap a file to
+  read its diff, with separate staged and working-tree views when both exist.
+  Refresh to see changes made since the list opened. This uses the Git and
+  shell access available in the remote workspace.
+- **Subagents** shows the child agents attached to the chat. Tap one to read
+  its transcript. **Terminal** opens in the same working folder.
+
+Touch and hold a file or folder to copy its path or insert it into the current
+message draft. On local chats, **Files** shows the associated folder and
+**Attachments** shows the files and images shared in that conversation.
+
 ## Persistent iOS terminals
 
 PocketMai's iOS terminal uses SwiftTerm with a persistent Unix PTY on updated
 pmai hosts, including Forwiroh connections. It supports interactive programs
 such as Vim, pinch font sizing, a keyboard control bar, and separate terminal
-sessions selected through the `…` menu. Done detaches the panel; Close Terminal
-ends that shell. Sessions reconnect after an app restart or network loss while
+sessions selected through the `…` menu. Closing the workspace drawer detaches
+the terminal. Close Terminal ends that shell. Sessions reconnect after an app restart or network loss while
 the host's pmai server stays running.
 Use `/set limits.terminalTimeout 3m20s` (or `1h20m`, or plain seconds) on the host
 to expire terminals with no input or output; `0` (the default) keeps them until explicitly closed.

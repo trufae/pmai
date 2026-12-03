@@ -308,6 +308,40 @@ final class RemoteMessageActionTests: XCTestCase {
     }
   }
 
+  func testWorkspaceInspectsAChildAgentWithoutReplacingTheParentTranscript() async throws {
+    try await withChat { chat, _, fixture, _ in
+      let original = chat.messages
+      let agents = try await chat.workspaceAgents()
+      XCTAssertEqual(agents.map(\.name), ["Review tests"])
+      let agent = try XCTUnwrap(agents.first)
+      XCTAssertEqual(agent.state, .completed)
+      let transcript = try await chat.workspaceAgentTranscript(agent)
+      XCTAssertEqual(transcript.map(\.text), ["Check tests", "All tests passed"])
+      XCTAssertEqual(chat.messages, original)
+      XCTAssertTrue(fixture.prompts.isEmpty)
+    }
+  }
+
+  func testWorkspaceLoadsAChangedFileAndItsDiffFromTheRemoteFolder() async throws {
+    let fixture = RemoteActionEndpoint()
+    let host = "changes-\(UUID().uuidString.lowercased()).example"
+    RemoteActionURLProtocol.install(fixture, host: host)
+    defer { RemoteActionURLProtocol.remove(host: host) }
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.protocolClasses = [RemoteActionURLProtocol.self]
+    let profile = try OpenCodeConnection(
+      url: XCTUnwrap(URL(string: "https://\(host)")), token: "test", cwd: "/work")
+    let connection = WorkspaceConnection.openCode(
+      try OpenCodeWorkspace(connection: profile, configuration: configuration))
+    let changes = try await WorkspaceChanges.list(on: connection)
+    XCTAssertEqual(changes.branch, "main")
+    XCTAssertEqual(changes.files.map(\.path), ["Source.swift"])
+    let file = try XCTUnwrap(changes.files.first)
+    let patch = try await WorkspaceChanges.patch(file, version: .workingTree, root: "/work", on: connection)
+    XCTAssertTrue(patch.contains("-let value = 1\n+let value = 2"))
+    await connection.close()
+  }
+
   func testFailedRewindDoesNotTrimCachedHistoryOrSendAPrompt() async throws {
     try await withChat { chat, store, fixture, _ in
       fixture.rejectRewind()
@@ -574,6 +608,7 @@ private final class RemoteActionEndpoint: @unchecked Sendable {
   private var failConnections = false
   private var model = "original"
   private var recordedCatalogRequests = 0
+  private var shellOutput = ""
   var catalogRequests: Int { lock.withLock { recordedCatalogRequests } }
   func changeModelExternally(_ value: String) { lock.withLock { model = value } }
   var boundaries: [String] { lock.withLock { recordedBoundaries } }
@@ -612,9 +647,40 @@ private final class RemoteActionEndpoint: @unchecked Sendable {
         }
         result = .array([.object(["canonical": .string("/work")])])
       case ("GET", "/api/session"):
-        result = .object(["data": .array([
+        let parent = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?
+          .queryItems?.first(where: { $0.name == "parentID" })?.value
+        let session: JSONValue = if parent == "ses_test" {
+          .object(["id": .string("ses_child"), "parentID": .string("ses_test"),
+            "title": .string("Review tests"), "outcome": .string("succeeded")])
+        } else {
           .object(["id": .string("ses_test"), "location": .object(["directory": .string("/work")])])
+        }
+        result = .object(["data": .array([session])])
+      case ("GET", "/api/session/ses_child/message"):
+        result = .object(["data": .array([
+          .object(["id": .string("msg_child_task"), "type": .string("user"), "text": .string("Check tests")]),
+          .object(["id": .string("msg_child_reply"), "type": .string("assistant"), "content": .array([
+            .object(["type": .string("text"), "text": .string("All tests passed")])
+          ])])
         ])])
+      case ("POST", "/api/shell"):
+        XCTAssertEqual(input?["cwd"]?.stringValue, "/work")
+        let command = try XCTUnwrap(input?["command"]?.stringValue)
+        if command.contains("status --porcelain=v1") {
+          shellOutput = "\0## main\0 M Source.swift\0"
+        } else if command.contains(":(literal)Source.swift") {
+          shellOutput = "@@ -1 +1 @@\n-let value = 1\n+let value = 2"
+        } else {
+          throw URLError(.unsupportedURL)
+        }
+        result = .object(["data": .object(["id": .string("review-shell")])])
+      case ("GET", "/api/shell/review-shell"):
+        result = .object(["data": .object(["status": .string("exited"), "exit": .integer(0)])])
+      case ("GET", "/api/shell/review-shell/output"):
+        let size = JSONValue.integer(shellOutput.utf8.count)
+        result = .object(["data": .object(["output": .string(shellOutput), "cursor": size, "size": size])])
+      case ("DELETE", "/api/shell/review-shell"):
+        result = .null
       case ("GET", "/api/session/active"):
         result = .object(["data": .object([:])])
       case ("GET", "/api/session/ses_test"):

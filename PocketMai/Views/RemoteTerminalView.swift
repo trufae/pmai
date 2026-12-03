@@ -363,23 +363,29 @@ struct RemoteTerminalView: View {
   @Environment(\.dismiss) private var dismiss
   @Environment(\.scenePhase) private var scenePhase
   let location: RemoteTerminalLocation
+  let embedded: Bool
+  let isVisible: Bool
   @StateObject private var deck: RemoteTerminalDeck
   @AppStorage("terminal.fontSize") private var fontSize = 14.0
   @State private var pinchBase: Double?
   @State private var keyboardVisible = false
   private var active: RemoteTerminalController? { deck.tabs.first { $0.id == deck.selected } }
 
-  init(location: RemoteTerminalLocation) {
+  init(location: RemoteTerminalLocation, embedded: Bool = false, isVisible: Bool = true) {
     self.location = location
+    self.embedded = embedded
+    self.isVisible = isVisible
     _deck = StateObject(wrappedValue: RemoteTerminalDeck(location: location))
   }
 
   var body: some View {
     VStack(spacing: 0) {
       HStack(spacing: 12) {
-        Button("Done") { dismiss() }
-        Spacer(minLength: 0)
-        Text(location.title).font(.caption).lineLimit(1)
+        if !embedded {
+          Button("Done") { dismiss() }
+          Spacer(minLength: 0)
+          Text(location.title).font(.caption).lineLimit(1)
+        }
         Spacer(minLength: 0)
         Menu("Terminal", systemImage: "ellipsis.circle") {
           Picker("Session", selection: $deck.selected) {
@@ -424,7 +430,7 @@ struct RemoteTerminalView: View {
     }
     .background(.black).foregroundStyle(.white)
     .buttonStyle(.plain)
-    .interactiveDismissDisabled()
+    .interactiveDismissDisabled(!embedded)
     .presentationDetents([.large])
     .presentationDragIndicator(.hidden)
     .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in keyboardVisible = true }
@@ -434,6 +440,9 @@ struct RemoteTerminalView: View {
     }
     .onChange(of: appStore.settings.isOffline) { _, offline in
       for tab in deck.tabs { if offline { tab.close() } else { tab.reconnect(offline: false) } }
+    }
+    .onChange(of: isVisible) { _, visible in
+      if !visible { _ = active?.view?.resignFirstResponder() }
     }
     .onDisappear { for tab in deck.tabs { tab.close() } }
   }

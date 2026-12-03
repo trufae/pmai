@@ -44,6 +44,7 @@ struct SubagentProcessesSheet: View {
   let store: AppStore
   @ObservedObject var storeObservation: AppStoreViewObservation
   let conversationID: UUID?
+  var embedded = false
   @Environment(\.dismiss) private var dismiss
   @State private var showArchived = false
   @State private var search = ""
@@ -144,8 +145,10 @@ struct SubagentProcessesSheet: View {
       .navigationTitle("Agents")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
-        ToolbarItem(placement: .cancellationAction) {
-          Button("Done") { dismiss() }
+        if !embedded {
+          ToolbarItem(placement: .cancellationAction) {
+            Button("Done") { dismiss() }
+          }
         }
         ToolbarItem(placement: .primaryAction) {
           Menu {

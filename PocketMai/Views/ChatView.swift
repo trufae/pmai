@@ -104,7 +104,6 @@ struct ChatView: View {
   @State private var streamingScrollTask: Task<Void, Never>?
   @State private var pendingScrollToMessageID: UUID?
   @State private var showingWebXDCOptions = false
-  @State private var showingSubagents = false
   @State private var chatSearch = ChatSearchState()
   @State private var messageFontPinchSession = MessageFontPinchSession()
   @State private var messageRenderWindow = ConversationMessageRenderWindow()
@@ -136,8 +135,7 @@ struct ChatView: View {
   let onNewChat: () -> Void
   var onRemoteChatReady: (RemoteAgentChat) -> Void = { _ in }
   var onShowRemoteFolders: () -> Void = {}
-  var onBrowseFiles: () -> Void = {}
-  var onShowRemoteTerminal: (RemoteAgentBookmark, String) -> Void = { _, _ in }
+  var onShowWorkspace: (ChatWorkspacePage) -> Void = { _ in }
 
   var body: some View {
     chatViewWithAlerts
@@ -202,7 +200,7 @@ struct ChatView: View {
 
   @ViewBuilder
   private var chatKeyboardShortcuts: some View {
-    if chatKeyboardActive, !showingProviderModelSheet, !showingSubagents,
+    if chatKeyboardActive, !showingProviderModelSheet,
       !showingRenameAlert, !isLoadingConversation {
       KeyboardAction(title: "Chat Settings", key: ",", modifiers: [.command, .shift],
         action: showChatSettings)
@@ -397,12 +395,6 @@ struct ChatView: View {
           ConversationModelSettingsView().environmentObject(store)
         }
       }
-      .sheet(isPresented: $showingSubagents) {
-        SubagentProcessesSheet(
-          store: store,
-          storeObservation: storeObservation,
-          conversationID: currentConversation?.id)
-      }
       .modifier(ConversationExportPresentations(coordinator: exportCoordinator))
   }
 
@@ -410,11 +402,14 @@ struct ChatView: View {
     chatLayout
       .overlay(alignment: .topTrailing) {
         if usesCompactLandscapeLayout {
-          FloatingActionIcon(
-            systemImage: "square.and.pencil", accessibilityLabel: "New Chat", compact: true,
-            action: onNewChat
-          )
-          .disabled(!canStartNewChat)
+          HStack(spacing: 8) {
+            workspaceButton
+            FloatingActionIcon(
+              systemImage: "square.and.pencil", accessibilityLabel: "New Chat", compact: true,
+              action: onNewChat
+            )
+            .disabled(!canStartNewChat)
+          }
           .padding(8)
           .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
         }
@@ -483,6 +478,7 @@ struct ChatView: View {
               systemImage: "safari", accessibilityLabel: "Reopen browser", compact: true
             ) { store.reopenBrowserSession() }
           }
+          workspaceButton
           FloatingActionIcon(
             systemImage: "square.and.pencil", accessibilityLabel: "New Chat", compact: true,
             action: onNewChat
@@ -502,6 +498,12 @@ struct ChatView: View {
     .allowsHitTesting(showsChatHeader)
     .accessibilityHidden(!showsChatHeader)
     .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: showsChatHeader)
+  }
+
+  private var workspaceButton: some View {
+    FloatingActionIcon(
+      systemImage: "sidebar.right", accessibilityLabel: "Show Workspace", compact: true
+    ) { onShowWorkspace(.files) }
   }
 
   // Size classes follow rotation without mistaking a portrait keyboard for landscape.
@@ -578,7 +580,7 @@ struct ChatView: View {
       }
       if !currentSubagents.isEmpty {
         SubagentsBar(processes: currentSubagents) {
-          showingSubagents = true
+          onShowWorkspace(.agents)
         }
       }
       if !currentBTWQuestions.isEmpty {
@@ -708,14 +710,10 @@ struct ChatView: View {
       conversation: remoteChat?.presentation,
       coordinator: exportCoordinator)
     Divider()
-    Button("Files…", systemImage: "folder", action: onBrowseFiles)
-    if let remoteChat {
-      Button("Terminal…", systemImage: "terminal") {
-        onShowRemoteTerminal(remoteChat.bookmark, remoteChat.conversation.cwd)
+    Menu("Workspace", systemImage: "sidebar.right") {
+      ForEach(ChatWorkspacePage.available(isRemote: remoteChat != nil)) { page in
+        Button(page.title, systemImage: page.icon) { onShowWorkspace(page) }
       }
-      .disabled(
-        remoteChat.bookmark.requiresApproval == true
-          || store.settings.isOffline)
     }
     Divider()
     Toggle(isOn: $keepAwake) { Label("Keep Awake", systemImage: "sun.max") }
@@ -2539,10 +2537,8 @@ struct ChatView: View {
   @ViewBuilder
   private func remoteWorkspaceButtons(hosts: HostNavigationStore, chat: RemoteAgentChat) -> some View {
     Group {
-      Button("Browse Files", systemImage: "folder", action: onBrowseFiles)
-      Button("Terminal", systemImage: "terminal") {
-        onShowRemoteTerminal(hosts.selectedHost ?? chat.bookmark, chat.conversation.cwd)
-      }
+      Button("Browse Files", systemImage: "folder") { onShowWorkspace(.files) }
+      Button("Terminal", systemImage: "terminal") { onShowWorkspace(.terminal) }
     }
     .disabled(chat.conversation.cwd.isEmpty)
   }
@@ -2688,6 +2684,7 @@ struct ChatView: View {
         isKeyboardVisible: keyboardOverlap > 0,
         isCollapsed: isComposerCollapsed,
         onExpand: { landscapeComposerExpanded = true },
+        onBrowseRemoteFiles: { onShowWorkspace(.files) },
         queuedMessagePendingEdit: $queuedMessagePendingEdit,
         liveVoiceSession: liveVoiceSession
       )

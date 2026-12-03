@@ -1,0 +1,384 @@
+import MaiACP
+import MaiCore
+import SwiftUI
+import UIKit
+
+enum ChatWorkspacePage: String, Identifiable {
+  case files, changes, agents, terminal, attachments
+
+  var id: Self { self }
+
+  static func available(isRemote: Bool) -> [Self] {
+    isRemote ? [.files, .changes, .agents, .terminal] : [.files, .attachments, .agents]
+  }
+
+  var title: String {
+    switch self {
+    case .files: "Files"
+    case .changes: "Changes"
+    case .agents: "Subagents"
+    case .terminal: "Terminal"
+    case .attachments: "Attachments"
+    }
+  }
+
+  var icon: String {
+    switch self {
+    case .files: "folder"
+    case .changes: "arrow.triangle.branch"
+    case .agents: "person.2"
+    case .terminal: "terminal"
+    case .attachments: "paperclip"
+    }
+  }
+}
+
+struct ChatWorkspacePanel: View {
+  let store: AppStore
+  @ObservedObject var storeObservation: AppStoreViewObservation
+  let hosts: HostNavigationStore
+  let locationOverride: FileBrowserLocation?
+  @Binding var page: ChatWorkspacePage
+  let isVisible: Bool
+  let onClose: () -> Void
+  let onInsertPath: (String) -> Void
+  @State private var visitedPages: Set<ChatWorkspacePage> = []
+
+  private var isRemote: Bool { hosts.selectedHost != nil }
+  private var pages: [ChatWorkspacePage] { ChatWorkspacePage.available(isRemote: isRemote) }
+  private var currentPage: ChatWorkspacePage { pages.contains(page) ? page : .files }
+  private var location: FileBrowserLocation? {
+    if let locationOverride { return locationOverride }
+    if let host = hosts.selectedHost {
+      return .remote(host, cwd: hosts.selectedConversation?.cwd ?? hosts.selectedFolderID ?? host.cwd)
+    }
+    let conversation = store.currentConversation ?? Conversation()
+    return (try? FileWorkspaceTool.context(for: conversation, settings: store.settings)).map {
+      .local($0.context)
+    }
+  }
+
+  var body: some View {
+    VStack(spacing: 0) {
+      HStack(spacing: 12) {
+        Menu {
+          Picker("Workspace View", selection: $page) {
+            ForEach(pages) { choice in
+              Label(choice.title, systemImage: choice.icon).tag(choice)
+            }
+          }
+        } label: {
+          VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+              Image(systemName: currentPage.icon)
+                .foregroundStyle(Color.accentColor)
+              Text(currentPage.title).foregroundStyle(.primary)
+              Image(systemName: "chevron.up.chevron.down")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.secondary)
+            }
+            .font(.headline)
+            if let location {
+              Text(location.title)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            }
+          }
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .contentShape(Rectangle())
+        }
+        .accessibilityLabel("Workspace View")
+        .accessibilityValue(currentPage.title)
+        Button(action: onClose) {
+          Image(systemName: "xmark")
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .frame(width: 44, height: 44)
+            .background(.secondary.opacity(0.1), in: Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Close Workspace")
+      }
+      .padding(.horizontal, 16)
+      .padding(.vertical, 8)
+      Divider()
+      if isVisible {
+        ZStack {
+          ForEach(pages.filter { $0 == currentPage || keepsMounted($0) }) { choice in
+            content(for: choice)
+              .opacity(choice == currentPage ? 1 : 0)
+              .allowsHitTesting(choice == currentPage)
+              .accessibilityHidden(choice != currentPage)
+          }
+        }
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+      } else {
+        Color.clear.frame(maxHeight: .infinity)
+      }
+    }
+    .background(Color(uiColor: .systemBackground).ignoresSafeArea())
+    .onChange(of: isRemote, initial: true) { _, _ in
+      if !pages.contains(page) { page = .files }
+    }
+    .onChange(of: currentPage, initial: true) { _, newPage in visitedPages.insert(newPage) }
+  }
+
+  private func keepsMounted(_ page: ChatWorkspacePage) -> Bool {
+    (page == .files || page == .terminal) && visitedPages.contains(page)
+  }
+
+  @ViewBuilder private func content(for page: ChatWorkspacePage) -> some View {
+    switch page {
+    case .files:
+      if let location, !location.root.isEmpty {
+        FileBrowserView(location: location, onInsertPath: onInsertPath)
+          .id(location.id)
+          .environmentObject(store)
+      } else {
+        ContentUnavailableView("Workspace Unavailable", systemImage: "folder",
+          description: Text("Choose a working folder to browse its files."))
+      }
+    case .changes:
+      if let location, location.isRemote, !location.root.isEmpty {
+        WorkspaceChangesView(location: location, isOffline: store.settings.isOffline, onInsertPath: onInsertPath)
+          .id(location.id)
+      } else {
+        ContentUnavailableView("No Workspace Selected", systemImage: "arrow.triangle.branch")
+      }
+    case .agents:
+      if isRemote {
+        if let chat = hosts.activeChat, chat.conversation.id == hosts.selectedConversationID {
+          RemoteWorkspaceAgentsView(chat: chat, isOffline: store.settings.isOffline)
+            .id(chat.conversation.id)
+        } else {
+          ContentUnavailableView("No Conversation Selected", systemImage: "person.2")
+        }
+      } else {
+        SubagentProcessesSheet(
+          store: store, storeObservation: storeObservation, conversationID: store.selectedConversationID,
+          embedded: true)
+      }
+    case .terminal:
+      if case .remote(let host, let cwd) = location, !cwd.isEmpty {
+        if host.requiresApproval == true {
+          ContentUnavailableView("Approval Required", systemImage: "lock",
+            description: Text("Approve this device on the host to open its terminal."))
+        } else {
+          RemoteTerminalView(location: .init(host: host, cwd: cwd), embedded: true,
+            isVisible: currentPage == .terminal)
+            .id(location?.id)
+            .environmentObject(store)
+        }
+      } else {
+        ContentUnavailableView("No Workspace Selected", systemImage: "terminal")
+      }
+    case .attachments:
+      WorkspaceAttachmentsView(store: store, conversationID: store.selectedConversationID)
+    }
+  }
+}
+
+struct ChatWorkspaceDrag {
+  let panelWidth: CGFloat
+
+  static func panelWidth(for chatWidth: CGFloat) -> CGFloat {
+    min(500, max(0, chatWidth - 28))
+  }
+
+  static func canBegin(startX: CGFloat, chatWidth: CGFloat, velocity: CGPoint) -> Bool {
+    // Keep the leading third available to the chat history gesture.
+    chatWidth > 0 && startX > chatWidth / 3 && abs(velocity.x) > abs(velocity.y) * 1.15
+  }
+
+  func offset(translation: CGFloat, direction: CGFloat) -> CGFloat {
+    min(panelWidth, max(0, translation * direction))
+  }
+
+  func opens(translation: CGFloat, velocity: CGFloat, direction: CGFloat) -> Bool {
+    offset(translation: translation + velocity * 0.18, direction: direction) > panelWidth * 0.4
+  }
+}
+
+struct ChatWorkspacePan: UIGestureRecognizerRepresentable {
+  let isEnabled: Bool
+  let width: CGFloat
+  let onChanged: (CGFloat) -> Void
+  let onEnded: (Bool) -> Void
+
+  func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+
+  func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+    let pan = UIPanGestureRecognizer()
+    pan.delegate = context.coordinator
+    pan.maximumNumberOfTouches = 1
+    pan.isEnabled = isEnabled
+    return pan
+  }
+
+  func updateUIGestureRecognizer(_ pan: UIPanGestureRecognizer, context: Context) {
+    pan.isEnabled = isEnabled
+  }
+
+  func handleUIGestureRecognizerAction(_ pan: UIPanGestureRecognizer, context: Context) {
+    let direction = context.coordinator.direction
+    let drag = ChatWorkspaceDrag(panelWidth: width)
+    let reference = pan.view?.window
+    let translation = pan.translation(in: reference).x
+    switch pan.state {
+    case .changed:
+      onChanged(drag.offset(translation: translation, direction: direction))
+    case .ended:
+      onEnded(drag.opens(translation: translation, velocity: pan.velocity(in: reference).x, direction: direction))
+    case .cancelled, .failed:
+      onEnded(false)
+    default: break
+    }
+  }
+
+  final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+    var direction: CGFloat = -1
+
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+      guard let pan = gestureRecognizer as? UIPanGestureRecognizer, let view = pan.view else { return false }
+      let velocity = pan.velocity(in: view)
+      let startX = pan.location(in: view).x - pan.translation(in: view).x
+      guard ChatWorkspaceDrag.canBegin(startX: startX, chatWidth: view.bounds.width, velocity: velocity) else {
+        return false
+      }
+      direction = velocity.x > 0 ? 1 : -1
+      return true
+    }
+
+    func gestureRecognizer(
+      _ gestureRecognizer: UIGestureRecognizer,
+      shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
+    ) -> Bool {
+      (other.view as? UIScrollView)?.panGestureRecognizer === other
+    }
+  }
+}
+
+private struct WorkspaceAttachmentsView: View {
+  let store: AppStore
+  let conversationID: UUID?
+  @State private var attachments: [ChatAttachment] = []
+  @State private var isLoading = true
+  @State private var error: String?
+  @State private var selection: ChatAttachment?
+
+  private struct Revision: Equatable {
+    let id: UUID?
+    let updatedAt: Date?
+  }
+
+  var body: some View {
+    Group {
+      if isLoading {
+        ProgressView("Loading attachments…")
+      } else if let error {
+        ContentUnavailableView("Could Not Load Attachments", systemImage: "paperclip", description: Text(error))
+      } else if attachments.isEmpty {
+        ContentUnavailableView("No Attachments", systemImage: "paperclip",
+          description: Text("Files and images shared in this chat appear here."))
+      } else {
+        List(attachments) { attachment in
+          Button {
+            selection = attachment
+          } label: {
+            WorkspaceAttachmentRow(attachment: attachment)
+          }
+          .contextMenu {
+            Button("Copy Filename", systemImage: "doc.on.doc") {
+              UIPasteboard.general.string = attachment.filename
+            }
+            if let text = attachment.text {
+              Button("Copy Contents", systemImage: "text.document") { UIPasteboard.general.string = text }
+            }
+          }
+        }
+        .listStyle(.plain)
+      }
+    }
+    .task(id: Revision(id: conversationID, updatedAt: store.currentConversation?.updatedAt)) {
+      await loadAttachments()
+    }
+    .sheet(item: $selection) { attachment in
+      WorkspaceAttachmentPreview(attachment: attachment, appearance: store.settings.appearance)
+    }
+  }
+
+  private func loadAttachments() async {
+    guard let conversationID else { attachments = []; isLoading = false; return }
+    defer { if !Task.isCancelled { isLoading = false } }
+    do {
+      let chat = try await store.conversationPreview(id: conversationID)
+      try Task.checkCancellation()
+      var seen = Set<UUID>()
+      attachments = chat.messages.reversed().flatMap(\.attachments).filter { seen.insert($0.id).inserted }
+      error = nil
+    } catch is CancellationError {
+    } catch {
+      self.error = error.localizedDescription
+    }
+  }
+}
+
+private struct WorkspaceAttachmentRow: View {
+  let attachment: ChatAttachment
+
+  var body: some View {
+    HStack(spacing: 12) {
+      if attachment.kind == .image {
+        AttachmentImageThumbnail(attachment: attachment, side: 38, cornerRadius: 8)
+      } else {
+        Image(systemName: "doc.text")
+          .foregroundStyle(Color.accentColor)
+          .frame(width: 38, height: 38)
+      }
+      VStack(alignment: .leading, spacing: 3) {
+        Text(attachment.displayName).foregroundStyle(.primary)
+        Text(attachment.mimeType).font(.caption).foregroundStyle(.secondary)
+      }
+      Spacer()
+      Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+    }
+    .padding(.vertical, 3)
+  }
+}
+
+private struct WorkspaceAttachmentPreview: View {
+  let attachment: ChatAttachment
+  let appearance: AppearanceSettings
+  @Environment(\.dismiss) private var dismiss
+  @State private var image: UIImage?
+  @State private var loaded = false
+
+  var body: some View {
+    if let text = attachment.text {
+      MessageTextSelectionSheet(
+        title: attachment.displayName, text: text, appearance: appearance,
+        initialFontSize: appearance.fontSize, initialLineSpacing: appearance.lineSpacing,
+        fontFamily: appearance.fontFamily(for: .user))
+    } else {
+      NavigationStack {
+        Group {
+          if let image {
+            Image(uiImage: image).resizable().scaledToFit()
+          } else if loaded {
+            ContentUnavailableView("Preview Unavailable", systemImage: "photo")
+          } else {
+            ProgressView()
+          }
+        }
+        .navigationTitle(attachment.displayName)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar { Button("Done") { dismiss() } }
+        .task {
+          image = await AttachmentImageLoader.shared.image(for: attachment, maxPixelDimension: 4_096)
+          loaded = true
+        }
+      }
+    }
+  }
+}

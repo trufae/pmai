@@ -51,6 +51,7 @@ struct BrowserFile: Identifiable {
   let originalPath: String
   let size: Int
   let isPartial: Bool
+  var version: String? = nil
 
   static func textContent(_ data: Data, isPartial: Bool = false) -> String? {
     guard !data.contains(0) else { return nil }
@@ -169,16 +170,18 @@ final class WorkspaceFileBrowser: ObservableObject {
     }
     guard writeEnabled else { throw WorkspaceFileError("This workspace is read only.") }
     guard !file.isPartial else { throw WorkspaceFileError("Partial previews cannot be edited.") }
-    guard preview?.id == file.id else {
+    guard let preview, preview.id == file.id, let version = preview.version else {
       throw WorkspaceFileError("Open the file again to edit it.")
     }
     isBusy = true
     status = "Saving \(file.url.lastPathComponent)…"
     let task = Task {
-      let url = file.url
-      try await Self.disk { try Data(text.utf8).write(to: url, options: .atomic) }
-      try Task.checkCancellation()
-      try await self.uploadFile(file.url, destination: file.originalPath, overwrite: true)
+      let connection = try await self.activeConnection()
+      let revision = try await connection.write(
+        file.originalPath, data: Data(text.utf8), expectedVersion: version)
+      if self.preview?.id == file.id {
+        self.preview?.version = revision
+      }
       try? await self.load(self.path)
     }
     saveOperation = task
@@ -331,7 +334,7 @@ final class WorkspaceFileBrowser: ObservableObject {
     } while offset < size
     completed = true
     return BrowserFile(
-      url: destination, originalPath: entry.path, size: size, isPartial: offset < size)
+      url: destination, originalPath: entry.path, size: size, isPartial: offset < size, version: version)
   }
 
   private func uploadFile(_ url: URL, destination: String? = nil, overwrite: Bool) async throws {

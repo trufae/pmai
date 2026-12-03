@@ -9,11 +9,13 @@ struct FileBrowserView: View {
   @EnvironmentObject private var appStore: AppStore
   @State var location: FileBrowserLocation
   var onSelectRemoteFolder: ((String) -> Void)? = nil
+  var onInsertPath: ((String) -> Void)? = nil
 
   var body: some View {
     NavigationStack {
       FileBrowserDirectoryView(
-        location: location, store: appStore, onSelectRemoteFolder: onSelectRemoteFolder
+        location: location, store: appStore, onSelectRemoteFolder: onSelectRemoteFolder,
+        onInsertPath: onInsertPath
       ) { url in
         location = .local(.custom(rootURL: url, displayName: url.lastPathComponent))
       }
@@ -27,6 +29,7 @@ private struct FileBrowserDirectoryView: View {
   @Environment(\.dismiss) private var dismiss
   @StateObject private var browser: WorkspaceFileBrowser
   private let onSelectRemoteFolder: ((String) -> Void)?
+  private let onInsertPath: ((String) -> Void)?
   private let onChooseFolder: (URL) -> Void
   @State private var search = ""
   @State private var showingFolderPicker = false
@@ -40,6 +43,7 @@ private struct FileBrowserDirectoryView: View {
   @State private var pendingDownload: WorkspaceFileEntry?
 
   init(location: FileBrowserLocation, store: AppStore, onSelectRemoteFolder: ((String) -> Void)?,
+    onInsertPath: ((String) -> Void)?,
     onChooseFolder: @escaping (URL) -> Void
   ) {
     _browser = StateObject(
@@ -47,6 +51,7 @@ private struct FileBrowserDirectoryView: View {
         location: location, browsingFolders: onSelectRemoteFolder != nil,
         isOffline: { store.settings.isOffline }))
     self.onSelectRemoteFolder = onSelectRemoteFolder
+    self.onInsertPath = onInsertPath
     self.onChooseFolder = onChooseFolder
   }
 
@@ -55,6 +60,7 @@ private struct FileBrowserDirectoryView: View {
       .task { browser.browse() }
       .onDisappear { browser.close() }
       .onChange(of: browser.showHidden) { _, _ in browser.browse() }
+      .onChange(of: browser.path) { _, _ in search = "" }
       .onChange(of: appStore.settings.isOffline) { _, offline in
         if offline && browser.location.isRemote { browser.cancel() }
       }
@@ -63,20 +69,41 @@ private struct FileBrowserDirectoryView: View {
   private var screen: some View {
     VStack(spacing: 0) {
       VStack(alignment: .leading, spacing: 4) {
-        HStack {
-          Text(browser.location.title).font(.subheadline.weight(.semibold))
-          if !browser.browsingFolders && !browser.writeEnabled {
-            Text("Read Only").font(.caption).foregroundStyle(.secondary)
+        if onInsertPath == nil {
+          HStack {
+            Text(browser.location.title).font(.subheadline.weight(.semibold))
+            readOnlyStatus
           }
-        }
-        HStack(spacing: 12) {
-          Button("Up", systemImage: "arrow.up", action: browser.goUp)
-            .labelStyle(.titleAndIcon)
-            .buttonStyle(.bordered)
-            .accessibilityLabel("Parent Folder")
-            .disabled(!browser.canGoUp)
-          Text(browser.path).font(.caption.monospaced()).foregroundStyle(.secondary)
-            .textSelection(.enabled).lineLimit(3)
+          HStack(spacing: 12) {
+            parentFolderButton
+            Text(browser.path).font(.caption.monospaced()).foregroundStyle(.secondary)
+              .textSelection(.enabled).lineLimit(3)
+              .frame(maxWidth: .infinity, alignment: .leading)
+          }
+        } else {
+          if browser.path != browser.root {
+            HStack(spacing: 10) {
+              parentFolderButton
+              Text(folderTrail).font(.subheadline.monospaced()).foregroundStyle(.secondary)
+                .lineLimit(1).truncationMode(.middle)
+            }
+          }
+          HStack(spacing: 10) {
+            HStack(spacing: 8) {
+              Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+              TextField("Filter this folder", text: $search)
+                .textInputAutocapitalization(.never).autocorrectionDisabled()
+              if !search.isEmpty {
+                Button("Clear Filter", systemImage: "xmark.circle.fill") { search = "" }
+                  .labelStyle(.iconOnly)
+              }
+            }
+            .padding(9)
+            .background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 10))
+            fileActions.labelStyle(.iconOnly)
+              .frame(minWidth: 44, minHeight: 44)
+          }
+          readOnlyStatus
         }
         if let status = browser.status {
           HStack {
@@ -124,6 +151,9 @@ private struct FileBrowserDirectoryView: View {
             Button("Copy Path", systemImage: "doc.on.doc") {
               UIPasteboard.general.string = entry.path
             }
+            if let onInsertPath {
+              Button("Insert Path in Chat", systemImage: "text.append") { onInsertPath(entry.path) }
+            }
             Button(
               entry.isDirectory ? "Open Folder" : "Preview",
               systemImage: entry.isDirectory ? "folder" : "eye"
@@ -140,6 +170,10 @@ private struct FileBrowserDirectoryView: View {
           Button(browser.browsingFolders ? "Load More Folders" : "Load More Files") {
             browser.browse(append: true)
           }.disabled(browser.isBusy)
+        } else if !search.isEmpty && !browser.entries.contains(where: {
+          $0.name.localizedCaseInsensitiveContains(search)
+        }) {
+          ContentUnavailableView.search(text: search)
         } else if browser.entries.isEmpty && !browser.isBusy && browser.error == nil {
           ContentUnavailableView(browser.browsingFolders ? "No Subfolders" : "Empty Folder",
             systemImage: "folder")
@@ -154,34 +188,16 @@ private struct FileBrowserDirectoryView: View {
     }
     .navigationTitle(browser.browsingFolders ? "Choose Remote Folder" : "Files")
     .navigationBarTitleDisplayMode(.inline)
-    .searchable(text: $search, prompt: browser.browsingFolders ? "Filter folders" : "Filter files")
+    .modifier(FileBrowserSearchBar(
+      isEmbedded: onInsertPath != nil, search: $search, browsingFolders: browser.browsingFolders))
     .toolbar {
-      ToolbarItem(placement: .cancellationAction) {
-        Button(browser.browsingFolders ? "Cancel" : "Done") { dismiss() }
-      }
-      ToolbarItem(placement: .topBarTrailing) {
-        Menu(browser.browsingFolders ? "Folder Actions" : "File Actions", systemImage: "ellipsis.circle") {
-          Button("Copy Folder Path", systemImage: "doc.on.doc") {
-            UIPasteboard.general.string = browser.path
-          }
-          Button("Refresh", systemImage: "arrow.clockwise") { browser.browse() }
-          Toggle(browser.browsingFolders ? "Show Hidden Folders" : "Show Hidden Files",
-            isOn: $browser.showHidden)
-          Divider()
-          if browser.browsingFolders {
-            Button("Go to Folder…", systemImage: "folder") {
-              remotePath = browser.path
-              showingRemotePath = true
-            }
-          } else {
-            Button("Choose Local Folder…", systemImage: "folder.badge.gearshape") {
-              showingFolderPicker = true
-            }
-          }
+      if onInsertPath == nil {
+        ToolbarItem(placement: .cancellationAction) {
+          Button(browser.browsingFolders ? "Cancel" : "Done") { dismiss() }
         }
-        .disabled(browser.isBusy)
+        ToolbarItem(placement: .topBarTrailing) { fileActions }
+        ToolbarItem(placement: .bottomBar) { Spacer() }
       }
-      ToolbarItem(placement: .bottomBar) { Spacer() }
       if let onSelectRemoteFolder {
         ToolbarItem(placement: .bottomBar) {
           Button("Start Chat") {
@@ -190,20 +206,82 @@ private struct FileBrowserDirectoryView: View {
           }
           .disabled(!browser.hasLoaded || browser.isBusy || appStore.settings.isOffline)
         }
-      } else {
+      } else if onInsertPath == nil {
         ToolbarItem(placement: .bottomBar) {
-          Button("New Folder", systemImage: "folder.badge.plus") {
-            folderName = ""
-            showingNewFolder = true
-          }
-          .disabled(browser.isBusy || !browser.writeEnabled)
+          newFolderButton
         }
         ToolbarItem(placement: .bottomBar) {
-          Button("Upload Files", systemImage: "arrow.up.doc") { showingUploadPicker = true }
-            .disabled(browser.isBusy || !browser.writeEnabled)
+          uploadButton
         }
       }
     }
+  }
+
+  private var folderTrail: String {
+    let prefix = browser.root.hasSuffix("/") ? browser.root : browser.root + "/"
+    return browser.path.hasPrefix(prefix) ? String(browser.path.dropFirst(prefix.count)) : browser.path
+  }
+
+  private var parentFolderButton: some View {
+    Button(action: browser.goUp) {
+      if onInsertPath == nil {
+        Label("Up", systemImage: "arrow.up")
+      } else {
+        Image(systemName: "arrow.up")
+      }
+    }
+    .buttonStyle(.bordered)
+    .accessibilityLabel("Parent Folder")
+    .disabled(!browser.canGoUp)
+  }
+
+  @ViewBuilder private var readOnlyStatus: some View {
+    if !browser.browsingFolders && !browser.writeEnabled {
+      Text("Read Only").font(.caption).foregroundStyle(.secondary)
+    }
+  }
+
+  private var fileActions: some View {
+    Menu(browser.browsingFolders ? "Folder Actions" : "File Actions", systemImage: "ellipsis.circle") {
+      Button("Copy Folder Path", systemImage: "doc.on.doc") { UIPasteboard.general.string = browser.path }
+      if let onInsertPath {
+        Button("Insert Folder Path in Chat", systemImage: "text.append") { onInsertPath(browser.path) }
+      }
+      Button("Refresh", systemImage: "arrow.clockwise") { browser.browse() }
+      Toggle(browser.browsingFolders ? "Show Hidden Folders" : "Show Hidden Files",
+        isOn: $browser.showHidden)
+      Divider()
+      if browser.browsingFolders {
+        Button("Go to Folder…", systemImage: "folder") {
+          remotePath = browser.path
+          showingRemotePath = true
+        }
+      } else {
+        if onInsertPath != nil {
+          newFolderButton
+          uploadButton
+        }
+        if !browser.location.isRemote {
+          Button("Choose Local Folder…", systemImage: "folder.badge.gearshape") {
+            showingFolderPicker = true
+          }
+        }
+      }
+    }
+    .disabled(browser.isBusy)
+  }
+
+  private var newFolderButton: some View {
+    Button("New Folder", systemImage: "folder.badge.plus") {
+      folderName = ""
+      showingNewFolder = true
+    }
+    .disabled(browser.isBusy || !browser.writeEnabled)
+  }
+
+  private var uploadButton: some View {
+    Button("Upload Files", systemImage: "arrow.up.doc") { showingUploadPicker = true }
+      .disabled(browser.isBusy || !browser.writeEnabled)
   }
 
   private var presentations: some View {
@@ -285,6 +363,20 @@ private struct FileBrowserDirectoryView: View {
   }
 }
 
+private struct FileBrowserSearchBar: ViewModifier {
+  let isEmbedded: Bool
+  @Binding var search: String
+  let browsingFolders: Bool
+
+  func body(content: Content) -> some View {
+    if isEmbedded {
+      content.toolbar(.hidden, for: .navigationBar)
+    } else {
+      content.searchable(text: $search, prompt: browsingFolders ? "Filter folders" : "Filter files")
+    }
+  }
+}
+
 private struct FileBrowserParentSwipe: UIGestureRecognizerRepresentable {
   let isEnabled: Bool
   let onSwipe: @MainActor () -> Void
@@ -325,6 +417,7 @@ private struct FileBrowserPreview: View {
   @Environment(\.dismiss) private var dismiss
   @State private var content: Content?
   @State private var loadError: String?
+  @State private var editing = false
 
   private enum Content {
     case text(String)
@@ -343,11 +436,12 @@ private struct FileBrowserPreview: View {
           appearance: appearance,
           initialFontSize: appearance.fontSize,
           initialLineSpacing: appearance.lineSpacing,
-          fontFamily: appearance.fontFamily(for: .user),
-          isEditable: browser.writeEnabled && !file.isPartial,
-          initiallyShowingPreview: ["md", "markdown", "mdown"].contains(
+          fontFamily: .monospaced,
+          isEditable: editing,
+          initiallyShowingPreview: !editing && ["md", "markdown", "mdown"].contains(
             file.url.pathExtension.lowercased()),
           onSave: { text in try await browser.update(file, text: text) })
+          .id(editing)
       case .image(let image, let data):
         MessageImageFullscreenView(image: image, imageData: data)
       default:
@@ -378,23 +472,29 @@ private struct FileBrowserPreview: View {
       }
     }
     .safeAreaInset(edge: .bottom, spacing: 0) {
-      VStack(alignment: .leading, spacing: 12) {
-        if file.isPartial {
-          Text(
-            "Showing the beginning of this \(ByteCountFormatter.string(fromByteCount: Int64(file.size), countStyle: .file)) file. Download it for the full contents."
-          )
-          .font(.callout).foregroundStyle(.secondary)
-        }
-        HStack {
-          Button("Copy Path", systemImage: "doc.on.doc") {
-            UIPasteboard.general.string = file.originalPath
+      if !editing {
+        VStack(alignment: .leading, spacing: 12) {
+          if file.isPartial {
+            Text(
+              "Showing the beginning of this \(ByteCountFormatter.string(fromByteCount: Int64(file.size), countStyle: .file)) file. Download it for the full contents."
+            )
+            .font(.callout).foregroundStyle(.secondary)
           }
-          Spacer()
-          Button("Download", systemImage: "arrow.down.doc", action: onDownload)
+          HStack {
+            Button("Copy Path", systemImage: "doc.on.doc") {
+              UIPasteboard.general.string = file.originalPath
+            }
+            Spacer()
+            Button("Download", systemImage: "arrow.down.doc", action: onDownload)
+            if case .text = content, browser.writeEnabled, !file.isPartial {
+              Button("Edit", systemImage: "square.and.pencil") { editing = true }
+                .buttonStyle(.borderedProminent)
+            }
+          }
         }
+        .disabled(browser.isBusy)
+        .padding().background(.bar)
       }
-      .disabled(browser.isBusy)
-      .padding().background(.bar)
     }
     .task(id: file.id) { await loadContent() }
   }

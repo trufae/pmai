@@ -48,4 +48,22 @@ final class HistoryPanelDragTests: XCTestCase {
     XCTAssertEqual(drag.targetDepth(translation: -30, velocity: 0), 2)
     XCTAssertEqual(drag.targetDepth(translation: -30, velocity: -1000), 1)
   }
+
+  func testChatWorkspaceSwipeLeavesTheHistoryEdgeAndVerticalScrollingAvailable() {
+    let width: CGFloat = 390
+    let panelWidth = ChatWorkspaceDrag.panelWidth(for: width)
+    let drag = ChatWorkspaceDrag(panelWidth: panelWidth)
+    XCTAssertFalse(ChatWorkspaceDrag.canBegin(
+      startX: 45, chatWidth: width, velocity: CGPoint(x: 700, y: 0)))
+    XCTAssertFalse(ChatWorkspaceDrag.canBegin(
+      startX: 300, chatWidth: width, velocity: CGPoint(x: 30, y: 700)))
+    for direction: CGFloat in [-1, 1] {
+      XCTAssertTrue(ChatWorkspaceDrag.canBegin(
+        startX: 300, chatWidth: width, velocity: CGPoint(x: direction * 700, y: 0)))
+      XCTAssertEqual(drag.offset(translation: direction * 500, direction: direction), panelWidth)
+      XCTAssertTrue(drag.opens(translation: direction * 200, velocity: 0, direction: direction))
+      XCTAssertFalse(drag.opens(translation: direction * 30, velocity: 0, direction: direction))
+    }
+    XCTAssertGreaterThan(width - panelWidth, 0)
+  }
 }

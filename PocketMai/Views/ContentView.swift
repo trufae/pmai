@@ -14,9 +14,14 @@ struct ContentView: View {
   @StateObject private var sidebarStoreObservation = AppStoreViewObservation(scope: .sidebar)
   @StateObject private var settingsStoreObservation = AppStoreViewObservation(scope: .settings)
   @State private var showingSettings = false
-  @State private var fileBrowserLocation: FileBrowserLocation?
+  @State private var workspacePage: ChatWorkspacePage = .files
+  @State private var workspaceLocationOverride: FileBrowserLocation?
+  @State private var showingWorkspace = false
+  @State private var workspaceIsMounted = false
+  @State private var workspaceContentIsActive = false
+  @State private var workspaceDragOffset: CGFloat = 0
+  @State private var workspaceTransitionGeneration = 0
   @State private var remoteFolderPickerHost: RemoteAgentBookmark?
-  @State private var remoteTerminalLocation: RemoteTerminalLocation?
   @State private var showingHistory = false
   @State private var isHistoryPanelMounted = false
   @State private var showingFolders = false
@@ -58,6 +63,8 @@ struct ContentView: View {
       let hostsVisible = layout.pinsSidebar ? drawerDepth == 3 : panelOffset > panelWidth * 2
       let foldersVisible = layout.pinsSidebar ? drawerDepth == 2 : panelOffset > panelWidth
       let historyVisible = layout.pinsSidebar ? drawerDepth == 1 : panelOffset > 0
+      let workspaceWidth = ChatWorkspaceDrag.panelWidth(for: layout.chatWidth)
+      let workspaceOffset = min(max((showingWorkspace ? workspaceWidth : 0) + workspaceDragOffset, 0), workspaceWidth)
 
       ZStack(alignment: .leading) {
         if isHostsPanelMounted {
@@ -168,6 +175,19 @@ struct ContentView: View {
           .zIndex(1)
         }
 
+        if workspaceIsMounted {
+          workspacePanel
+            .frame(width: workspaceWidth)
+            .frame(maxHeight: .infinity)
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .padding(.trailing, layout.pinsSidebar ? 8 : 0)
+            .padding(.vertical, layout.pinsSidebar ? 8 : 0)
+            .ignoresSafeArea(.container, edges: .horizontal)
+            .allowsHitTesting(showingWorkspace)
+            .accessibilityHidden(!showingWorkspace)
+            .zIndex(1.5)
+        }
+
         ZStack {
           ChatScreenBackground()
 
@@ -203,13 +223,12 @@ struct ContentView: View {
                 },
                 onRemoteChatReady: { hosts.activeChat = $0 },
                 onShowRemoteFolders: { setDrawerDepth(2, animation: historyPanelAnimation) },
-                onBrowseFiles: { browseFiles() },
-                onShowRemoteTerminal: { host, cwd in showRemoteTerminal(host: host, cwd: cwd) }
+                onShowWorkspace: { showWorkspace($0) }
               )
             }
             .equatable()
             .environment(\.chatKeyboardActive, keyboardShortcutsEnabled && !keyboardNavigation
-              && (layout.pinsSidebar || !showingHistory))
+              && !showingWorkspace && (layout.pinsSidebar || !showingHistory))
             .id(
               hosts.selectedHost.map {
                 "\($0.id):\($0.url):\($0.revision?.uuidString ?? ""):\(hosts.selectedConversationID?.uuidString ?? "")"
@@ -220,7 +239,21 @@ struct ContentView: View {
         .ignoresSafeArea(.container, edges: .horizontal)
         .frame(width: layout.chatWidth)
         .frame(maxHeight: .infinity)
-        .allowsHitTesting(layout.pinsSidebar || panelOffset == 0)
+        .allowsHitTesting(!showingWorkspace && (layout.pinsSidebar || panelOffset == 0))
+        .accessibilityHidden(showingWorkspace)
+        .gesture(ChatWorkspacePan(
+          isEnabled: !showingWorkspace && panelOffset <= (layout.pinsSidebar ? panelWidth : 0)
+            && keyboardShortcutsEnabled,
+          width: workspaceWidth, onChanged: { offset in
+            if offset > 0, !workspaceIsMounted {
+              workspaceTransitionGeneration += 1
+              workspaceLocationOverride = nil
+              workspaceIsMounted = true
+            }
+            workspaceDragOffset = offset
+          }, onEnded: { open in
+            setWorkspaceVisible(open)
+          }))
         .overlay {
           // Keep one scrim across interrupted swipes instead of inserting/removing fades.
           Color.black.opacity(layout.pinsSidebar ? 0 : Double(revealProgress) * 0.25)
@@ -232,7 +265,7 @@ struct ContentView: View {
         }
         .mask {
           RoundedRectangle(
-            cornerRadius: layout.pinsSidebar ? 24 : (panelOffset > 0 ? 28 : 0),
+            cornerRadius: layout.pinsSidebar ? 24 : (panelOffset > 0 || workspaceOffset > 0 ? 28 : 0),
             style: .continuous)
             .ignoresSafeArea(.container, edges: layout.pinsSidebar ? [] : .all)
         }
@@ -248,14 +281,25 @@ struct ContentView: View {
         .padding(.trailing, layout.pinsSidebar ? 8 : 0)
         // Move the opaque background, mask, and native scroll views as one surface.
         .geometryGroup()
-        .offset(x: layout.pinsSidebar ? 0 : panelOffset)
+        .offset(x: (layout.pinsSidebar ? 0 : panelOffset) - workspaceOffset)
+        .overlay(alignment: .leading) {
+          if showingWorkspace {
+            Color.black.opacity(0.24)
+              .frame(width: max(0, layout.chatWidth - workspaceWidth))
+              .ignoresSafeArea(.container, edges: .vertical)
+              .padding(.leading, layout.sidebarInset)
+              .onTapGesture { setWorkspaceVisible(false) }
+              .accessibilityHidden(true)
+          }
+        }
         .zIndex(2)
       }
       .background(Color(uiColor: .systemGroupedBackground))
       .background { keyboardShortcuts(in: layout, depth: drawerDepth) }
       .background {
         HistoryPanelPanBridge(
-          isEnabled: !layout.pinsSidebar && !showingSettings && store.activeToolCallApprovalRequest == nil
+          isEnabled: !showingWorkspace && workspaceDragOffset == 0
+            && !layout.pinsSidebar && !showingSettings && store.activeToolCallApprovalRequest == nil
             && store.activeAutocompactionApprovalRequest == nil
             && store.activeRunLimitRequest == nil
             && store.activeLongRunningOperationTimeoutRequest == nil,
@@ -290,16 +334,10 @@ struct ContentView: View {
       SettingsView(store: store, storeObservation: settingsStoreObservation)
         .environmentObject(store)
     }
-    .sheet(item: $fileBrowserLocation) { location in
-      FileBrowserView(location: location).environmentObject(store)
-    }
     .sheet(item: $remoteFolderPickerHost) { host in
       FileBrowserView(location: .remote(host, cwd: host.cwd), onSelectRemoteFolder: { cwd in
         selectRemoteFolder(cwd, on: host)
       }).environmentObject(store)
-    }
-    .fullScreenCover(item: $remoteTerminalLocation) { location in
-      RemoteTerminalView(location: location).environmentObject(store)
     }
     .sheet(item: pendingConversationImportFileBinding) { file in
       NavigationStack {
@@ -432,8 +470,7 @@ struct ContentView: View {
   }
 
   private var keyboardShortcutsEnabled: Bool {
-    !showingSettings && fileBrowserLocation == nil && remoteFolderPickerHost == nil
-      && remoteTerminalLocation == nil && store.pendingConversationImportFiles.isEmpty
+    !showingSettings && remoteFolderPickerHost == nil && store.pendingConversationImportFiles.isEmpty
       && !store.showingWebXDCApps && store.commandOutput == nil
       && store.activeToolCallApprovalRequest == nil
       && store.activeAutocompactionApprovalRequest == nil && store.activeRunLimitRequest == nil
@@ -445,7 +482,16 @@ struct ContentView: View {
     if keyboardShortcutsEnabled {
       KeyboardAction(title: "Settings", key: ",") { showingSettings = true }
       KeyboardAction(title: "Focus Message", key: "l") {
+        setWorkspaceVisible(false)
         closeHistoryPanel { store.requestComposerFocus() }
+      }
+      KeyboardAction(title: "Toggle Workspace", key: "e", modifiers: [.command, .control]) {
+        if showingWorkspace { setWorkspaceVisible(false) } else { showWorkspace(workspacePage) }
+      }
+      if showingWorkspace {
+        KeyboardAction(title: "Close Workspace", key: .escape, modifiers: []) {
+          setWorkspaceVisible(false)
+        }
       }
       KeyboardAction(title: "New Chat", key: "n") {
         if hosts.selectedHost == nil { newLocalConversation() } else { newRemoteConversation() }
@@ -600,14 +646,16 @@ struct ContentView: View {
 
   private func browseFiles(folderID: String? = nil, cwd: String? = nil) {
     do {
+      let location: FileBrowserLocation
       if let host = hosts.selectedHost {
-        fileBrowserLocation = .remote(host, cwd: cwd ?? hosts.selectedFolderID ?? host.cwd)
+        location = .remote(host, cwd: cwd ?? hosts.selectedFolderID ?? host.cwd)
       } else {
         var conversation = store.currentConversation ?? Conversation()
         if let folderID { conversation.folderID = folderID; conversation.workingFolder = nil }
         let resolved = try FileWorkspaceTool.context(for: conversation, settings: store.settings)
-        fileBrowserLocation = .local(resolved.context)
+        location = .local(resolved.context)
       }
+      showWorkspace(.files, location: location)
     } catch { store.errorMessage = error.localizedDescription }
   }
 
@@ -621,7 +669,50 @@ struct ContentView: View {
       store.errorMessage = "Turn off Airplane Mode in Settings to open a remote terminal."
       return
     }
-    remoteTerminalLocation = .init(host: host, cwd: cwd ?? hosts.selectedFolderID ?? host.cwd)
+    showWorkspace(.terminal, location: .remote(host, cwd: cwd ?? hosts.selectedFolderID ?? host.cwd))
+  }
+
+  private var workspacePanel: some View {
+    ChatWorkspacePanel(
+      store: store, storeObservation: chatStoreObservation, hosts: hosts,
+      locationOverride: workspaceLocationOverride, page: $workspacePage,
+      isVisible: workspaceContentIsActive,
+      onClose: { setWorkspaceVisible(false) },
+      onInsertPath: { path in
+        let id = hosts.selectedHost == nil ? store.selectedConversationID : hosts.selectedConversationID
+        guard let id else { return }
+        setWorkspaceVisible(false) { store.insertWorkspacePath(path, in: id) }
+      })
+  }
+
+  private func showWorkspace(_ page: ChatWorkspacePage, location: FileBrowserLocation? = nil) {
+    workspacePage = page
+    workspaceLocationOverride = location
+    closeHistoryPanel()
+    setWorkspaceVisible(true)
+  }
+
+  private func setWorkspaceVisible(_ visible: Bool, completion: (() -> Void)? = nil) {
+    guard visible || workspaceIsMounted else { completion?(); return }
+    workspaceTransitionGeneration += 1
+    let generation = workspaceTransitionGeneration
+    if visible {
+      workspaceIsMounted = true
+      workspaceContentIsActive = true
+      UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    }
+    withAnimation(historyPanelAnimation, completionCriteria: .removed) {
+      showingWorkspace = visible
+      workspaceDragOffset = 0
+    } completion: {
+      guard generation == workspaceTransitionGeneration else { return }
+      if !visible {
+        workspaceIsMounted = false
+        workspaceContentIsActive = false
+        workspaceLocationOverride = nil
+      }
+      completion?()
+    }
   }
 
   private func toggleHistoryPanel(in layout: AdaptiveChatLayout) {
@@ -643,6 +734,7 @@ struct ContentView: View {
     completion: (() -> Void)? = nil
   ) {
     let depth = min(max(requestedDepth, 0), 3)
+    if depth > 0 && showingWorkspace { setWorkspaceVisible(false) }
     let restoreFocus = depth == 0 && keyboardNavigation
     if depth == 0 { keyboardNavigation = false }
     drawerTransitionGeneration += 1

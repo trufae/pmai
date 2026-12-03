@@ -221,6 +221,7 @@ struct ComposerDraftReplacement: Equatable, Sendable {
   let id = UUID()
   let conversationID: UUID
   let text: String
+  var appends = false
 }
 
 @MainActor
@@ -5577,6 +5578,15 @@ final class AppStore: ObservableObject {
     composerDraftReplacement = ComposerDraftReplacement(
       conversationID: conversationID,
       text: text)
+    requestComposerFocus()
+  }
+
+  func insertWorkspacePath(_ path: String, in conversationID: UUID) {
+    let longestTicks = path.split(whereSeparator: { $0 != "`" }).map(\.count).max() ?? 0
+    let fence = String(repeating: "`", count: longestTicks + 1)
+    let padding = path.first == "`" || path.last == "`" || path.first == " " || path.last == " " ? " " : ""
+    composerDraftReplacement = ComposerDraftReplacement(
+      conversationID: conversationID, text: "\(fence)\(padding)\(path)\(padding)\(fence)", appends: true)
     requestComposerFocus()
   }
 

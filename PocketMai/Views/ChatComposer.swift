@@ -32,12 +32,12 @@ struct ChatComposer: View {
   let isKeyboardVisible: Bool
   let isCollapsed: Bool
   let onExpand: () -> Void
+  let onBrowseRemoteFiles: () -> Void
   @Binding var queuedMessagePendingEdit: QueuedChatMessage?
   @ObservedObject var liveVoiceSession: LiveVoiceSession
   @FocusState private var composerFocused: Bool
   @State private var showingToolMenu = false
   @State private var showingToolPicker = false
-  @State private var remoteWorkingFolder: FileBrowserLocation?
   @State private var showingTextFileImporter = false
   @State private var showingWorkingFolderMenu = false
   @State private var showingWorkingFolderImporter = false
@@ -325,12 +325,11 @@ struct ChatComposer: View {
       }
     }
     .onChange(of: store.composerFocusRequestID) { _, _ in
-      guard !liveVoiceSession.isActive else { return }
       if let replacement = store.composerDraftReplacement,
         replacement.conversationID == conversationID
       {
         applyComposerDraftReplacement(replacement)
-      } else {
+      } else if !liveVoiceSession.isActive {
         composerFocused = true
       }
     }
@@ -1033,16 +1032,23 @@ struct ChatComposer: View {
       // the native text field, otherwise it keeps displaying its cached text
       // until the user types.
       await Task.yield()
-      guard !liveVoiceSession.isActive,
+      guard (replacement.appends || !liveVoiceSession.isActive),
+        conversationID == replacement.conversationID,
         conversationID == (remoteChat?.conversation.id ?? store.currentConversation?.id),
         store.composerDraftReplacement?.id == replacement.id
       else {
         return
       }
       composerFocused = false
-      draftText = replacement.text
+      if replacement.appends, !draftText.isEmpty {
+        let separator = draftText.last?.isWhitespace == true ? "" : "\n"
+        draftText += separator + replacement.text
+      } else {
+        draftText = replacement.text
+      }
+      persistDraftTextNow()
       promptAutocompleteSuppressedCommand = nil
-      focusComposerAfterTextFieldRefresh = true
+      focusComposerAfterTextFieldRefresh = !liveVoiceSession.isActive
       composerTextFieldRefreshID = replacement.id
       store.consumeComposerDraftReplacement(replacement.id)
     }
@@ -1134,9 +1140,6 @@ struct ChatComposer: View {
       ToolPickerPopover(remoteChat: remoteChat)
         .environmentObject(store)
         .presentationCompactAdaptation(.popover)
-    }
-    .sheet(item: $remoteWorkingFolder) { location in
-      FileBrowserView(location: location).environmentObject(store)
     }
     .popover(
       isPresented: $showingWorkingFolderMenu, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom
@@ -1313,8 +1316,8 @@ struct ChatComposer: View {
 
   private func openWorkingFolderMenu() {
     showingToolMenu = false
-    if let remoteChat {
-      remoteWorkingFolder = .remote(remoteChat.bookmark, cwd: remoteChat.conversation.cwd)
+    if remoteChat != nil {
+      onBrowseRemoteFiles()
     } else {
       showingWorkingFolderMenu = true
     }

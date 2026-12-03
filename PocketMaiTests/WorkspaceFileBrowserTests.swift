@@ -1,11 +1,62 @@
 import Foundation
 import MaiStandardTools
+import SwiftUI
+import UIKit
 import XCTest
 
 @testable import PocketMai
 
 @MainActor
 final class WorkspaceFileBrowserTests: XCTestCase {
+  func testPhoneWidthWorkspaceShowsItsFileFilterInsideThePanel() async throws {
+    let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+    let previousWindow = scene.keyWindow
+    let storage = FileManager.default.temporaryDirectory.appendingPathComponent("workspace-layout-\(UUID())")
+    let folder = storage.appendingPathComponent("Project")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    try Data("Some text".utf8).write(to: folder.appendingPathComponent("Notes.md"))
+    defer { try? FileManager.default.removeItem(at: storage) }
+    let store = AppStore(persistence: PersistenceStore(localBaseURL: storage), monitorNetwork: false)
+    let width: CGFloat = 340
+    let panel = ChatWorkspacePanel(
+      store: store, storeObservation: AppStoreViewObservation(scope: .chat),
+      hosts: HostNavigationStore(remotes: RemoteAgentStore(file: storage.appendingPathComponent("hosts.json"))),
+      locationOverride: .local(.custom(rootURL: folder, displayName: "Project")),
+      page: .constant(.files), isVisible: true, onClose: {}, onInsertPath: { _ in })
+    let host = UIHostingController(rootView: panel.frame(width: width))
+    let window = UIWindow(windowScene: scene)
+    window.frame = CGRect(x: 0, y: 0, width: width, height: 780)
+    window.rootViewController = host
+    window.makeKeyAndVisible()
+    defer {
+      window.isHidden = true
+      previousWindow?.makeKeyAndVisible()
+    }
+
+    func filter(in view: UIView) -> UITextField? {
+      if let field = view as? UITextField { return field }
+      return view.subviews.lazy.compactMap { filter(in: $0) }.first
+    }
+
+    let deadline = ContinuousClock.now + .seconds(5)
+    while filter(in: host.view) == nil, ContinuousClock.now < deadline {
+      host.view.layoutIfNeeded()
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    let field = try XCTUnwrap(filter(in: host.view))
+    let frame = field.convert(field.bounds, to: host.view)
+    XCTAssertGreaterThan(frame.width, width / 2)
+    XCTAssertLessThanOrEqual(frame.maxX, host.view.bounds.maxX)
+
+    let screenshot = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+      window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+    }
+    let attachment = XCTAttachment(image: screenshot)
+    attachment.name = "iOS workspace files"
+    attachment.lifetime = .keepAlways
+    add(attachment)
+  }
+
   func testTextPreviewAndEditingSaveCompleteContentsToOriginalPath() async throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(
       "browser-edit-\(UUID())")
@@ -40,7 +91,7 @@ final class WorkspaceFileBrowserTests: XCTestCase {
     XCTAssertEqual(try Data(contentsOf: url), Data())
   }
 
-  func testFailedSaveCanBeRetriedAndClosedPreviewCannotBeSaved() async throws {
+  func testChangedFileIsPreservedUntilReopenedAndClosedPreviewCannotBeSaved() async throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(
       "browser-retry-\(UUID())")
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -55,26 +106,63 @@ final class WorkspaceFileBrowserTests: XCTestCase {
     browser.open(try XCTUnwrap(browser.entries.first))
     await browser.operation?.value
     let file = try XCTUnwrap(browser.preview)
-    try FileManager.default.removeItem(at: url)
-    try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
+    try Data("Changed on the host".utf8).write(to: url)
     do {
       try await browser.update(file, text: "Draft")
-      XCTFail("Saving over a directory must fail")
+      XCTFail("Saving a stale preview must fail")
     } catch {
       XCTAssertNotNil(browser.preview)
       XCTAssertFalse(browser.isBusy)
       XCTAssertNil(browser.status)
+      XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "Changed on the host")
     }
-    try FileManager.default.removeItem(at: url)
-    try await browser.update(file, text: "Retry ✓")
+    browser.clearPreview()
+    browser.open(try XCTUnwrap(browser.entries.first))
+    await browser.operation?.value
+    let current = try XCTUnwrap(browser.preview)
+    try await browser.update(current, text: "Retry ✓")
     XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "Retry ✓")
     browser.clearPreview()
     do {
-      try await browser.update(file, text: "Stale")
+      try await browser.update(current, text: "Stale")
       XCTFail("A closed preview must not be saved")
     } catch {
       XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "Retry ✓")
     }
+  }
+
+  func testConditionalUploadDoesNotReplaceAFileChangedMidTransfer() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("browser-race-\(UUID())")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let file = root.appendingPathComponent("tool.sh")
+    try Data("Original".utf8).write(to: file)
+    let files = MaiWorkspaceFiles(configuration: .init(rootURL: root))
+    let chunk = try await files.request(.init(.read, path: file.path, limit: 1)).chunk
+    let version = try XCTUnwrap(chunk?.version)
+    let response = try await files.request(
+      .init(.uploadBegin, path: file.path, overwrite: true, version: version))
+    let transfer = try XCTUnwrap(response.transferID)
+    let draft = Data("My changes".utf8)
+    _ = try await files.request(.init(.uploadChunk, transferID: transfer, data: draft))
+    try Data("Agent wrote this".utf8).write(to: file)
+    do {
+      _ = try await files.request(.init(.uploadFinish, offset: draft.count, transferID: transfer))
+      XCTFail("The in-flight upload must fail after the file changes")
+    } catch {
+      XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "Agent wrote this")
+    }
+    await files.close()
+  }
+
+  func testWorkspaceChangesKeepsStagedAndWorkingCopiesAndScopesPathsToTheFolder() throws {
+    let snapshot = try WorkspaceChanges.parse(
+      "nested/\0## main...origin/main\0MM nested/both.swift\0?? nested/space and\nnewline.txt\0 D elsewhere.txt\0M nested/cut")
+    XCTAssertEqual(snapshot.branch, "main...origin/main")
+    XCTAssertEqual(snapshot.files.map(\.path), ["both.swift", "space and\nnewline.txt"])
+    XCTAssertEqual(snapshot.files.first?.versions, [.workingTree, .staged])
+    XCTAssertEqual(snapshot.files.last?.status, "Untracked")
+    XCTAssertTrue(snapshot.isPartial)
   }
 
   func testPreviewTextRejectsBinaryData() {

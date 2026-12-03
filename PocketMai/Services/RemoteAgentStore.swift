@@ -773,6 +773,28 @@ final class RemoteAgentChat {
 
   var supportsFork: Bool { bookmark.backend != .openCode }
 
+  func workspaceAgents() async throws -> [RemoteWorkspaceAgent] {
+    guard !isOffline() else { throw InternetAccessError.offline }
+    if let acp = client as? ACPClient {
+      return try await acp.sessionAgents().map(RemoteWorkspaceAgent.pmai)
+    }
+    if let openCode = client as? OpenCodeClient {
+      return try await openCode.childSessions().map(RemoteWorkspaceAgent.openCode)
+    }
+    return []
+  }
+
+  func workspaceAgentTranscript(_ agent: RemoteWorkspaceAgent) async throws -> [ACPConversationMessage] {
+    switch agent {
+    case .pmai(let record):
+      return ACPConversationTranscript.saved(record.messages)
+    case .openCode(let info):
+      guard !isOffline() else { throw InternetAccessError.offline }
+      guard let openCode = client as? OpenCodeClient else { throw JSONRPCTransportError.closed }
+      return try await openCode.childTranscript(info.id)
+    }
+  }
+
   var canSend: Bool { connected && !busy && !isOffline() }
 
   var providerModelLabel: String {
