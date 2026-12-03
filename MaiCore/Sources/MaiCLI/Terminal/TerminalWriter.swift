@@ -22,6 +22,7 @@ import MaiMarkdown
 /// prefixed with the child's pid (`agent#3`), so two children working at once
 /// stay readable and the prefix says who said what.
 actor TerminalWriter {
+  private let showsThinking: Bool
   private var thinkingDisplay: ThinkingDisplay = .status
   private var thinkingPreview = ThinkingPreview()
   private var thinkingActive = false
@@ -98,9 +99,10 @@ actor TerminalWriter {
     }
   }
 
-  init(capturesOutput: Bool = false, progress: Bool = false) {
+  init(capturesOutput: Bool = false, progress: Bool = false, showsThinking: Bool = true) {
     self.capturesOutput = capturesOutput
     self.progress = progress && !capturesOutput
+    self.showsThinking = showsThinking
     let environment = ProcessInfo.processInfo.environment
     let noColor = environment["NO_COLOR"] != nil || environment["TERM"] == "dumb"
     colorsStatus = !capturesOutput && isatty(STDERR_FILENO) != 0 && !noColor
@@ -277,7 +279,7 @@ actor TerminalWriter {
   }
 
   func chatOutput(redactor: ContentRedactor?) async -> TerminalWriter {
-    let output = TerminalWriter(progress: progress)
+    let output = TerminalWriter(progress: progress, showsThinking: showsThinking)
     await output.configureConversation(screen: screen, ui: ui, markdown: markdown, redactor: redactor)
     return output
   }
@@ -305,7 +307,7 @@ actor TerminalWriter {
     let context = event.terminalContext
     let destination = screen?.conversationID(for: context)
     if let voiceProcess, context.pid == voiceProcess, context.depth > 0, screen?.isBufferMode != true {
-      if voiceOutput == nil { voiceOutput = TerminalWriter(progress: progress) }
+      if voiceOutput == nil { voiceOutput = TerminalWriter(progress: progress, showsThinking: showsThinking) }
       await voiceOutput?.consumeConversation(
         event.terminalForegroundEvent, destination: nil, screen: screen,
         ui: ui, markdown: markdown, redactor: redactor)
@@ -323,14 +325,14 @@ actor TerminalWriter {
       let writer: TerminalWriter
       if let existing = conversationWriters[pid] { writer = existing }
       else {
-        writer = TerminalWriter(progress: progress)
+        writer = TerminalWriter(progress: progress, showsThinking: showsThinking)
         conversationWriters[pid] = writer
       }
       await writer.consumeConversation(
         event.terminalForegroundEvent, destination: destination, screen: screen,
         ui: ui, markdown: markdown, redactor: redactor)
       if let voiceProcess, context.pid == voiceProcess, let echo = screen.voiceOutputDestination {
-        if voiceOutput == nil { voiceOutput = TerminalWriter(progress: progress) }
+        if voiceOutput == nil { voiceOutput = TerminalWriter(progress: progress, showsThinking: showsThinking) }
         await voiceOutput?.consumeConversation(
           event.terminalForegroundEvent, destination: echo, screen: screen,
           ui: ui, markdown: markdown, redactor: redactor, replyOwner: "voice:\(voiceProcess.rawValue)")
@@ -489,7 +491,7 @@ actor TerminalWriter {
       if let tokens = childTokens[pid], tokens > 0 { facts.append(ModelUsageFormat.tokens(tokens)) }
       childBlock(pid, "· " + facts.joined(separator: " · "))
     case .provider(let context, .reasoningDelta(let text)):
-      guard let pid = context.pid, subagentOutput == .all else { return }
+      guard showsThinking, let pid = context.pid, subagentOutput == .all else { return }
       if childReasoning[pid] == nil { flushChildText(pid) }
       childReasoning[pid, default: ""] += text
       if thinkingDisplay != .full && screen == nil {
@@ -1003,7 +1005,7 @@ actor TerminalWriter {
   }
 
   private func showThinking(_ delta: String) {
-    guard replyOwner == nil else { return }
+    guard showsThinking, replyOwner == nil else { return }
     if !thinkingActive {
       finishReply()
       closeRootLine()
