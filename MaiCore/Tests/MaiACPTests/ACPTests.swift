@@ -949,6 +949,12 @@ func acpWorkspaceDiscovery() async throws {
   let created = try await client.request(
     "session/new", params: .object(["cwd": .string(emptyURL.path)]), timeout: 5)
   let newID = try #require(created.objectValue?["sessionId"]?.stringValue)
+  let abandoned = try await client.request(
+    "session/new", params: .object(["cwd": .string(emptyURL.path)]), timeout: 5)
+  let abandonedID = try #require(abandoned.objectValue?["sessionId"]?.stringValue)
+  let emptyFolderParams: JSONValue = .object(["cwd": .string(emptyURL.path)])
+  let beforePrompt = try await client.request(ACP.Method.sessionList, params: emptyFolderParams, timeout: 5)
+  #expect(beforePrompt.objectValue?["sessions"]?.arrayValue == [])
   let emptyProject = try #require(try home.loadProject(atWorkingDirectory: emptyURL))
   let emptyFork = try await client.request(ACP.Method.sessionManage, params: .object([
     "sessionId": .string(newID), "cwd": .string(emptyURL.path), "action": .string("fork"),
@@ -968,6 +974,11 @@ func acpWorkspaceDiscovery() async throws {
   #expect(newChat.title == "New remote work")
   #expect(newChat.sessionID == newID)
   #expect(newChat.messages.contains { $0.role == .user && $0.text == "New remote work" })
+  let afterPrompt = try await client.request(ACP.Method.sessionList, params: emptyFolderParams, timeout: 5)
+  let listedIDs = try #require(afterPrompt.objectValue?["sessions"]?.arrayValue)
+    .compactMap { $0.objectValue?["sessionId"]?.stringValue }
+  #expect(Set(listedIDs) == [newID, emptyForkID.uuidString.lowercased()])
+  #expect(!listedIDs.contains(abandonedID))
   let management: [String: JSONValue] = [
     "sessionId": .string(newID), "cwd": .string(emptyURL.path),
   ]

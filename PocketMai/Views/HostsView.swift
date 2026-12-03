@@ -318,7 +318,8 @@ struct RemoteConversationsView: View, Equatable {
           ConversationSummaryActionsModifier(
             store: appStore,
             conversation: summary,
-            isEnabled: true, exportCoordinator: exportCoordinator,
+            isEnabled: !chat.isDisposable || chat.sessionID != nil || summary.isPinned,
+            exportCoordinator: exportCoordinator,
             onSelectForBatch: nil, allowsLocalActions: false,
             exportConversation: {
               selected ? hosts.activeChat?.presentation ?? chat.presentation : chat.presentation

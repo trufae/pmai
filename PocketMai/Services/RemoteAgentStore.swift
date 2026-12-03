@@ -87,6 +87,12 @@ struct RemoteAgentConversation: Codable, Identifiable, Equatable, Sendable {
   var systemPrompt: SystemPrompt?
   var unsentMessages: [RemoteUnsentMessage]?
 
+  var isDisposable: Bool {
+    AgentChat.isDisposable(
+      title: title, hasConversation: !messages.isEmpty || unsentMessages?.isEmpty == false,
+      isBusy: false, isKept: false)
+  }
+
   private var displayMessages: some BidirectionalCollection<ChatMessage> {
     let createdAt = createdAt ?? updatedAt
     let pending = (unsentMessages ?? []).map(\.displayMessage)
@@ -109,6 +115,17 @@ struct RemoteAgentConversation: Codable, Identifiable, Equatable, Sendable {
     result.updatedAt = self.updatedAt
     result.messages = Array(displayMessages)
     return result
+  }
+}
+
+private extension ACPWorkspaceSnapshot {
+  var historySessions: [ACPSessionInfo] {
+    guard canOrganizeSessions == true else { return sessions }
+    // Older pmai hosts listed bare reconnect checkpoints alongside project chats.
+    // Project listings include pin and archive metadata even when both are false.
+    return sessions.filter {
+      $0.isPinned != nil || $0.isArchived != nil || !AgentChat.isPlaceholderTitle($0.title)
+    }
   }
 }
 
@@ -339,6 +356,8 @@ final class RemoteAgentStore {
       guard chats[chatIndex] != conversation else { return }
       chats[chatIndex] = conversation
     } else {
+      guard !conversation.isDisposable || conversation.sessionID != nil
+        || conversation.systemPrompt != nil else { return }
       chats.append(conversation)
     }
     connections[index].conversations = chats
@@ -364,7 +383,7 @@ final class RemoteAgentStore {
     var sessionIndices = Dictionary(chats.enumerated().compactMap { index, chat in
       chat.sessionID.map { ($0, index) }
     }, uniquingKeysWith: { first, _ in first })
-    for session in snapshot.sessions {
+    for session in snapshot.historySessions {
       if let chatIndex = sessionIndices[session.sessionID] {
         if (chats[chatIndex].messages.isEmpty
           || (session.updatedAt ?? .distantPast) >= chats[chatIndex].updatedAt
@@ -498,9 +517,19 @@ final class RemoteAgentStore {
     do { try save() } catch { self.error = error.localizedDescription }
   }
 
-  func conversations(for host: RemoteAgentBookmark) -> [RemoteAgentConversation] {
+  func conversations(
+    for host: RemoteAgentBookmark, including selected: RemoteAgentConversation? = nil
+  ) -> [RemoteAgentConversation] {
     let pins = Set(host.pinnedConversationIDs ?? [])
-    return (host.conversations ?? []).sorted {
+    let listed = Set(host.workspace?.historySessions.map(\.sessionID) ?? [])
+    var chats = (host.conversations ?? []).filter { chat in
+      !chat.isDisposable || pins.contains(chat.id)
+        || chat.sessionID.map { listed.contains($0) } == true
+    }
+    if let selected, !chats.contains(where: { $0.id == selected.id }) {
+      chats.append(selected)
+    }
+    return chats.sorted {
       if pins.contains($0.id) != pins.contains($1.id) { return pins.contains($0.id) }
       if $0.updatedAt != $1.updatedAt { return $0.updatedAt > $1.updatedAt }
       return $0.id.uuidString < $1.id.uuidString
@@ -520,13 +549,6 @@ final class RemoteAgentStore {
     }
     connections[index].pinnedConversationIDs = pins.isEmpty ? nil : pins
     do { try save() } catch { self.error = error.localizedDescription }
-  }
-
-  @discardableResult
-  func newConversation(hostID: UUID, cwd: String) -> RemoteAgentConversation {
-    let conversation = RemoteAgentConversation(cwd: cwd)
-    update(hostID, conversation: conversation)
-    return conversation
   }
 
   private func migrateConnections() {

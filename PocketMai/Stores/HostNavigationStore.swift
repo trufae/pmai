@@ -168,7 +168,8 @@ final class HostNavigationStore {
   }
   var conversations: [RemoteAgentConversation] {
     guard let host = selectedHost else { return [] }
-    return remotes.conversations(for: host).filter { $0.cwd == selectedFolderID }
+    return remotes.conversations(for: host, including: selectedConversation)
+      .filter { $0.cwd == selectedFolderID }
   }
   var selectedConversation: RemoteAgentConversation? {
     guard let host = selectedHost else { return nil }
@@ -213,8 +214,9 @@ final class HostNavigationStore {
   }
 
   var recentConversations: [RemoteAgentConversation] {
-    Array((selectedHost?.conversations ?? [])
-      .filter { $0.id != selectedConversationID && ($0.sessionID != nil || !$0.messages.isEmpty) }
+    guard let host = selectedHost else { return [] }
+    return Array(remotes.conversations(for: host)
+      .filter { $0.id != selectedConversationID }
       .sorted { $0.updatedAt > $1.updatedAt }
       .prefix(ConversationSummary.recentCacheLimit).reversed())
   }

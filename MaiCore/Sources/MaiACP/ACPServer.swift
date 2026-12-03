@@ -26,6 +26,17 @@ public actor ACPServer {
     var providerSessionID: String?
     var indexed: Bool?
     var subagents: [AgentProcessRecord]?
+
+    var displayTitle: String {
+      title ?? transcript.first(where: { $0.role == .user })
+        .flatMap { AgentChat.derivedTitle(from: $0.text) } ?? AgentChat.placeholderTitle
+    }
+
+    var isDisposable: Bool {
+      AgentChat.isDisposable(
+        title: displayTitle, hasConversation: transcript.contains { $0.role != .system },
+        isBusy: promptInFlight == true, isKept: false)
+    }
   }
 
   private struct Session {
@@ -504,11 +515,14 @@ public actor ACPServer {
         at: sessionDirectory, includingPropertiesForKeys: nil)
     {
       for file in files where file.pathExtension == "json" {
+        // A newly opened session has a checkpoint for session/load even before
+        // it has any history to show in session/list.
         guard let data = try? Data(contentsOf: file),
           let saved = try? JSONDecoder().decode(SavedSession.self, from: data),
           let uuid = UUID(uuidString: saved.id), uuid.uuidString.lowercased() == saved.id,
           file.lastPathComponent == saved.id + ".json",
-          saved.agentID == agent.id, included(saved.workingDirectory.path)
+          saved.agentID == agent.id, included(saved.workingDirectory.path),
+          !saved.isDisposable
         else { continue }
         if workspace != nil {
           if saved.indexed == true {
@@ -530,12 +544,10 @@ public actor ACPServer {
             withExtendedLifetime(migrationLease) {}
           }
         }
-        let title =
-          saved.title ?? saved.transcript.first(where: { $0.role == .user })
-          .flatMap { AgentChat.derivedTitle(from: $0.text) } ?? AgentChat.placeholderTitle
         let info = ACPSessionInfo(
           sessionID: saved.id, cwd: saved.workingDirectory.path,
-          title: title, updatedAt: saved.updatedAt)
+          title: saved.displayTitle, updatedAt: saved.updatedAt,
+          isPinned: false, isArchived: false)
         if byID[saved.id] == nil { byID[saved.id] = info }
       }
     }
@@ -571,14 +583,14 @@ public actor ACPServer {
 
   private func save(_ session: SavedSession) async throws {
     var checkpoint = session
-    checkpoint.title = session.title ?? session.transcript.first(where: { $0.role == .user })
-      .flatMap { AgentChat.derivedTitle(from: $0.text) } ?? AgentChat.placeholderTitle
+    let title = session.displayTitle
+    checkpoint.title = title
     if let workspace {
       try await workspace.save(
         .init(
           info: .init(
             sessionID: session.id, cwd: session.workingDirectory.path,
-            title: checkpoint.title ?? AgentChat.placeholderTitle, updatedAt: session.updatedAt),
+            title: title, updatedAt: session.updatedAt),
           agent: session.definition ?? agent, transcript: session.transcript,
           createdAt: session.createdAt ?? Date(),
           providerSessionID: session.providerSessionID ?? session.id, subagents: checkpoint.subagents))

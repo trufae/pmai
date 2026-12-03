@@ -19,7 +19,8 @@ final class RemoteHostTests: XCTestCase {
       XCTAssertNotEqual(store.host(id)?.agentAccess, true)
       try store.setAgentAccess(true, for: id)
       XCTAssertTrue(store.folders(for: try XCTUnwrap(store.host(id))).isEmpty)
-      let chat = store.newConversation(hostID: id, cwd: "/work")
+      let chat = RemoteAgentConversation(cwd: "/work", title: "Work chat")
+      store.update(id, conversation: chat)
       store.toggleFolderPin(hostID: id, cwd: "/work")
       store.toggleConversationPin(hostID: id, conversationID: chat.id)
       let replacement = try OpenCodeConnection(
@@ -60,6 +61,8 @@ final class RemoteHostTests: XCTestCase {
       let unused = try XCTUnwrap(hosts.newConversation())
       XCTAssertNotEqual(unused.id, draft.id)
       XCTAssertTrue(RemoteAgentChat(bookmark: original, conversation: unused, store: store).canSubmit)
+      RemoteAgentChat(bookmark: original, conversation: draft, store: store).disconnect()
+      XCTAssertEqual(hosts.conversations.map(\.id), [unused.id])
       XCTAssertTrue(store.host(original.id)?.conversations?.isEmpty == true)
 
       var started = unused
@@ -74,6 +77,40 @@ final class RemoteHostTests: XCTestCase {
     }
   }
 
+  func testRemoteHistoryShowsOnlyTheSelectedEmptyDraft() throws {
+    let abandoned = RemoteAgentConversation(cwd: "/work")
+    let checkpoint = RemoteAgentConversation(cwd: "/work", sessionID: "empty")
+    let unsent = RemoteAgentConversation(cwd: "/work", unsentMessages: [
+      .init(message: .init(role: "user", text: "Send me later")),
+    ])
+    let original = RemoteAgentBookmark(
+      name: "Worker", url: try XCTUnwrap(URL(string: "wss://worker.example/acp")), cwd: "/work",
+      conversations: [abandoned, checkpoint, unsent])
+    try withStore([original]) { store, file in
+      var snapshot = ACPWorkspaceSnapshot(sessions: [
+        .init(sessionID: "empty", cwd: "/work", title: AgentChat.placeholderTitle),
+        .init(sessionID: "older-empty", cwd: "/work", title: AgentChat.placeholderTitle),
+        .init(sessionID: "active-history", cwd: "/work", title: AgentChat.placeholderTitle,
+          isPinned: false, isArchived: false),
+      ])
+      snapshot.canOrganizeSessions = true
+      store.updateWorkspace(original.id, snapshot: snapshot)
+
+      let reloaded = RemoteAgentStore(file: file)
+      let hosts = HostNavigationStore(remotes: reloaded)
+      hosts.selectHost(original.id, isOffline: true)
+      let draft = try XCTUnwrap(hosts.selectedConversation)
+      let existing = try XCTUnwrap(hosts.conversations.first { $0.sessionID == "active-history" })
+      XCTAssertEqual(Set(hosts.conversations.map(\.id)), [draft.id, unsent.id, existing.id])
+      XCTAssertEqual(Set(hosts.recentConversations.map(\.id)), [unsent.id, existing.id])
+
+      hosts.selectConversation(existing.id)
+      XCTAssertEqual(Set(hosts.conversations.map(\.id)), [unsent.id, existing.id])
+      let next = try XCTUnwrap(hosts.newConversation())
+      XCTAssertEqual(Set(hosts.conversations.map(\.id)), [next.id, unsent.id, existing.id])
+    }
+  }
+
   func testRemoteLandingRecentsStayOnHostAndOpenTheirOwnFolder() throws {
     let chats = (1...4).map { index in
       RemoteAgentConversation(
@@ -85,7 +122,8 @@ final class RemoteHostTests: XCTestCase {
       conversations: chats + [RemoteAgentConversation(cwd: "/work")])
     let second = RemoteAgentBookmark(
       name: "Second", url: try XCTUnwrap(URL(string: "https://second.example")), cwd: "/other",
-      conversations: [.init(cwd: "/other", sessionID: "other-session")], backend: .openCode)
+      conversations: [.init(cwd: "/other", sessionID: "other-session", title: "Other chat")],
+      backend: .openCode)
     try withStore([first, second]) { store, _ in
       let hosts = HostNavigationStore(remotes: store)
       hosts.selectHost(first.id, isOffline: true)
@@ -162,12 +200,12 @@ final class RemoteHostTests: XCTestCase {
 
   func testRemoteConversationPinsPersistOfflineAndStayIsolatedBetweenHostsAndFolders() throws {
     let oldest = RemoteAgentConversation(
-      cwd: "/work", sessionID: "oldest", updatedAt: Date(timeIntervalSince1970: 100))
+      cwd: "/work", sessionID: "oldest", title: "Oldest", updatedAt: Date(timeIntervalSince1970: 100))
     let newer = RemoteAgentConversation(
-      cwd: "/work", sessionID: "newer", updatedAt: Date(timeIntervalSince1970: 200))
+      cwd: "/work", sessionID: "newer", title: "Newer", updatedAt: Date(timeIntervalSince1970: 200))
     let newest = RemoteAgentConversation(
-      cwd: "/work", updatedAt: Date(timeIntervalSince1970: 300))
-    let elsewhere = RemoteAgentConversation(cwd: "/other")
+      cwd: "/work", title: "Newest", updatedAt: Date(timeIntervalSince1970: 300))
+    let elsewhere = RemoteAgentConversation(cwd: "/other", title: "Elsewhere")
     let first = RemoteAgentBookmark(
       name: "ACP", url: try XCTUnwrap(URL(string: "wss://first.example/acp")), cwd: "/work",
       conversations: [oldest, newer, newest, elsewhere])
@@ -196,7 +234,8 @@ final class RemoteHostTests: XCTestCase {
         store.host(first.id)?.pinnedConversationIDs, [oldest.id, newer.id, elsewhere.id])
 
       hosts.selectFolder("/other")
-      XCTAssertEqual(hosts.conversations.map(\.id), [elsewhere.id])
+      let folderDraft = try XCTUnwrap(hosts.selectedConversation)
+      XCTAssertEqual(Set(hosts.conversations.map(\.id)), [elsewhere.id, folderDraft.id])
       hosts.selectHost(second.id, isOffline: true)
       XCTAssertFalse(hosts.isConversationPinned(oldest.id))
       hosts.toggleConversationPin(newest.id)
@@ -207,6 +246,7 @@ final class RemoteHostTests: XCTestCase {
       XCTAssertEqual(restored.host(second.id)?.pinnedConversationIDs, [newest.id])
       let navigation = HostNavigationStore(remotes: restored)
       navigation.selectHost(first.id, isOffline: true)
+      navigation.selectConversation(newest.id)
       XCTAssertEqual(navigation.conversations.map(\.id), [newer.id, oldest.id, newest.id])
       navigation.toggleConversationPin(oldest.id)
       navigation.toggleConversationPin(elsewhere.id)
@@ -354,8 +394,9 @@ final class RemoteHostTests: XCTestCase {
       store.addFolder(hostID: first.id, cwd: "/work/new")
       hosts.selectFolder("/work/new")
       XCTAssertEqual(hosts.folders.map(\.cwd), ["/work", "/work/new"])
-      XCTAssertEqual(hosts.selectedConversation?.cwd, "/work/new")
-      XCTAssertTrue(hosts.conversations.isEmpty)
+      let draft = try XCTUnwrap(hosts.selectedConversation)
+      XCTAssertEqual(draft.cwd, "/work/new")
+      XCTAssertEqual(hosts.conversations.map(\.id), [draft.id])
 
       store.addFolder(hostID: first.id, cwd: "/work/new")
       // Discovery can still be serving the inventory from before the first chat.
@@ -599,7 +640,8 @@ final class RemoteHostTests: XCTestCase {
       XCTAssertEqual(Set(store.folders(for: host).map(\.cwd)), Set(["/work/one", "/work/two"]))
       XCTAssertEqual(
         Set(store.conversations(for: host).compactMap(\.sessionID)), Set(["one", "two"]))
-      let newChat = store.newConversation(hostID: host.id, cwd: "/work/one")
+      let newChat = RemoteAgentConversation(cwd: "/work/one", title: "New conversation")
+      store.update(host.id, conversation: newChat)
       let reloaded = RemoteAgentStore(file: file)
       let reloadedHost = try XCTUnwrap(reloaded.connections.first)
       XCTAssertEqual(reloadedHost.pinnedConversationIDs, [first.id, second.id])
