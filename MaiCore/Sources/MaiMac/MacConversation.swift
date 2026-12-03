@@ -114,6 +114,37 @@ final class MacConversation: Identifiable {
     }
   }
 
+  func connectFork(prompt: String, attachments: [MacAttachment]) {
+    draft = prompt
+    self.attachments = attachments
+    connect()
+    guard !prompt.isEmpty || !attachments.isEmpty, let operation else { return }
+    Task {
+      await operation.value
+      guard canSend, draft == prompt, self.attachments.map(\.id) == attachments.map(\.id) else { return }
+      draft = ""
+      self.attachments = []
+      submit(prompt, attachments: attachments, restoreDraft: true, literal: true)
+    }
+  }
+
+  func fork(prompt: String, open: @escaping (ACPSessionInfo, String, [MacAttachment]) -> Void) {
+    guard canSend, let client, let sessionID else { return }
+    let submittedDraft = draft
+    let submittedAttachments = attachments
+    perform {
+      guard let result = try await client.manageSession(sessionID, cwd: self.cwd, action: .fork, title: nil),
+        result.sessionID != sessionID else {
+        throw JSONRPCError.invalidParams("The host did not return a new conversation.")
+      }
+      guard !self.closing, !Task.isCancelled else { return }
+      if self.draft == submittedDraft { self.draft = "" }
+      let submittedIDs = Set(submittedAttachments.map(\.id))
+      self.attachments.removeAll { submittedIDs.contains($0.id) }
+      open(result, prompt, submittedAttachments)
+    }
+  }
+
   func send() {
     do {
       if let output = try aliases.handle(draft) {
@@ -142,16 +173,17 @@ final class MacConversation: Identifiable {
   }
 
   private func submit(_ text: String, attachments submittedAttachments: [MacAttachment] = [],
-    restoreDraft: Bool = false, completion: ((Result<String, Error>) -> Void)? = nil) {
+    restoreDraft: Bool = false, literal: Bool = false,
+    completion: ((Result<String, Error>) -> Void)? = nil) {
     guard connected, !busy, !closing, let client else { return }
     let expansion: [String]?
     do {
-      if let output = try aliases.handle(text) {
+      if !literal, let output = try aliases.handle(text) {
         messages.append(.init(role: "assistant", text: output))
         completion?(.success(output))
         return
       }
-      expansion = try aliases.expand(text)
+      expansion = literal ? nil : try aliases.expand(text)
     } catch {
       self.error = error.localizedDescription
       if restoreDraft { draft = text; attachments = submittedAttachments + attachments }
@@ -167,25 +199,27 @@ final class MacConversation: Identifiable {
         for line in expansion ?? [text] {
           try Task.checkCancellation()
           if self.submissionCancelled || self.closing { break }
-          if expansion != nil { try self.aliases.validateExecution(line) }
-          if let output = try self.aliases.handle(line) {
-            self.messages.append(.init(role: "assistant", text: output))
-            continue
-          }
-          if self.voice.handleCommand(line, in: self, submitting: true) {
-            await self.voice.finishCommand()
-            if let error = self.voice.error { throw JSONRPCError.invalidParams(error) }
-            continue
-          }
-          if try await self.runInputCommand(line, client: client) { continue }
           var request = RemotePromptRequest(text: line)
-          if let command = PromptSlashCommand.parse(line), let entry = self.prompts.entry(named: command.command),
-            entry.kind != .system {
-            request = .init(text: entry.invocation != nil || entry.skillID != nil ? command.remainder
-              : entry.message(arguments: command.remainder) ?? line, command: entry.invocation, skillID: entry.skillID)
-          } else if line.hasPrefix("/"), let command = PromptSlashCommand.parse(line),
-            CommandAliasStore.builtinNames.contains(command.command) {
-            throw JSONRPCError.invalidParams("/\(command.command) is not available in this Mac conversation.")
+          if !literal {
+            if expansion != nil { try self.aliases.validateExecution(line) }
+            if let output = try self.aliases.handle(line) {
+              self.messages.append(.init(role: "assistant", text: output))
+              continue
+            }
+            if self.voice.handleCommand(line, in: self, submitting: true) {
+              await self.voice.finishCommand()
+              if let error = self.voice.error { throw JSONRPCError.invalidParams(error) }
+              continue
+            }
+            if try await self.runInputCommand(line, client: client) { continue }
+            if let command = PromptSlashCommand.parse(line) {
+              if let entry = self.prompts.entry(named: command.command), entry.kind != .system {
+                request = .init(text: entry.invocation != nil || entry.skillID != nil ? command.remainder
+                  : entry.message(arguments: command.remainder) ?? line, command: entry.invocation, skillID: entry.skillID)
+              } else if line.hasPrefix("/"), CommandAliasStore.builtinNames.contains(command.command) {
+                throw JSONRPCError.invalidParams("/\(command.command) is not available in this Mac conversation.")
+              }
+            }
           }
           let attached = remainingAttachments
           request.attachments = attached.map(\.content)

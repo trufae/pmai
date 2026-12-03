@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 
 struct MacWorkspaceView: View {
   @Bindable var workspace: MacWorkspace
+  let openFork: (MacConversation, ACPSessionInfo, String, [MacAttachment]) -> Void
   @State private var columns = NavigationSplitViewVisibility.all
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.openWindow) private var openWindow
@@ -17,7 +18,9 @@ struct MacWorkspaceView: View {
     } detail: {
       Group {
         if let conversation = workspace.selected {
-          MacChatView(conversation: conversation).id(conversation.id)
+          MacChatView(conversation: conversation) { info, prompt, attachments in
+            openFork(conversation, info, prompt, attachments)
+          }.id(conversation.id)
         } else {
           MacWelcomeView(workspace: workspace)
         }
@@ -85,6 +88,7 @@ struct MacChatView: View {
   }
 
   @Bindable var conversation: MacConversation
+  var openFork: ((ACPSessionInfo, String, [MacAttachment]) -> Void)? = nil
   @State private var showApps = false
   @State private var followsBottom = true
   @State private var firstVisibleRunID: UUID?
@@ -333,7 +337,7 @@ struct MacChatView: View {
         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
         .disabled(conversation.importingAttachments)
         .help("Start a webxdc app or attach files").accessibilityLabel("Add attachments or apps")
-        MacComposer(text: $conversation.draft, prompts: conversation.prompts, aliases: conversation.aliases) { conversation.send(); followsBottom = true }
+        MacComposer(text: $conversation.draft, prompts: conversation.prompts, aliases: conversation.aliases, submit: send)
           .id(conversation.id)
           .zIndex(1)
           .overlay(alignment: .topLeading) {
@@ -348,7 +352,7 @@ struct MacChatView: View {
             Button(action: conversation.stop) { Label("Stop", systemImage: "stop.fill") }
               .help("Stop response (⌘.)")
           } else {
-            Button { conversation.send(); followsBottom = true } label: { Label("Send", systemImage: "arrow.up") }
+            Button(action: send) { Label("Send", systemImage: "arrow.up") }
               .keyboardShortcut(.return, modifiers: .command)
               .disabled(!conversation.canSend)
               .help("Return sends. Shift-Return adds a new line.")
@@ -365,6 +369,15 @@ struct MacChatView: View {
     .frame(maxWidth: 860)
     .padding(.horizontal, 28).padding(.top, 10).padding(.bottom, 14)
     .frame(maxWidth: .infinity)
+  }
+
+  private func send() {
+    if let openFork, let prompt = PromptSlashCommand.argument(for: "fork", in: conversation.draft) {
+      conversation.fork(prompt: prompt, open: openFork)
+    } else {
+      conversation.send()
+      followsBottom = true
+    }
   }
 
   private func chooseAttachments(images: Bool = false, folders: Bool = false) {

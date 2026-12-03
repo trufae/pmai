@@ -95,11 +95,16 @@ struct MacWorkspaceContent: View {
   let launch: MacWindowLaunch
   let requestID: UUID?
   @Environment(\.appearsActive) private var appearsActive
+  @Environment(\.openWindow) private var openWindow
   private var appearance = MacAppearance()
   private var workspace: MacWorkspace { launch.workspace }
 
   var body: some View {
-    MacWorkspaceView(workspace: workspace)
+    MacWorkspaceView(workspace: workspace) { conversation, info, prompt, attachments in
+      tabs.openFork(info, from: conversation, in: workspace, prompt: prompt, attachments: attachments) {
+        openWindow(id: "workspace", value: $0)
+      }
+    }
       .background {
         MacWindowTabBridge(tabs: tabs, launch: launch, requestID: requestID,
           title: workspace.selected?.title ?? "pmai")

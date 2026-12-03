@@ -2681,6 +2681,7 @@ struct ChatView: View {
       ChatComposer(
         store: store,
         remoteChat: remoteChat,
+        remoteHosts: remoteHosts,
         placeholder: "Ask anything… / commands, $ prompts & skills",
         conversationID: currentConversation?.id,
         isResponding: currentChatIsResponding,

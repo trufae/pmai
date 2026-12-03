@@ -467,6 +467,15 @@ public struct AgentProcessRecord: Codable, Equatable, Sendable, Identifiable {
 
   public var id: UUID { conversationID ?? runID }
 
+  public func forked(runIDs: [UUID: UUID], sessionID: String) -> Self {
+    var copy = self
+    copy.runID = runIDs[runID] ?? runID
+    copy.conversationID = nil
+    copy.parentRunID = parentRunID.flatMap { runIDs[$0] }
+    copy.conversationRequest?.sessionID = sessionID
+    return copy
+  }
+
   public init(process: AgentProcessInfo, messages: [AgentMessage], parentRunID: UUID? = nil) {
     isArchived = process.isArchived
     externalSessionID = process.externalSessionID

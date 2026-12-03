@@ -342,6 +342,8 @@ final class AppStore: ObservableObject {
     in conversationID: UUID
   ) -> Bool {
     if handleLocalChatCommand(rawPrompt) { return true }
+    // Forks go through send() so they can load the full source history.
+    guard PromptSlashCommand.argument(for: "fork", in: rawPrompt) == nil else { return false }
     if handleThenCommand(rawPrompt, attachments: attachments, in: conversationID) { return true }
     if let question = BTWQuestion.prompt(in: rawPrompt) {
       return startBTW(question, in: conversationID)
@@ -2486,6 +2488,13 @@ final class AppStore: ObservableObject {
       return false
     }
     if !carPlay, !literalPrompt, promptShortcutSelection == nil {
+      if let prompt = PromptSlashCommand.argument(for: "fork", in: rawPrompt),
+        let source = conversation(withID: conversationID)
+      {
+        return await forkConversation(
+          source, prompt: prompt, voiceRecordingFilename: voiceRecordingFilename,
+          attachments: attachments)
+      }
       if handleThenCommand(rawPrompt, attachments: attachments, in: conversationID) { return true }
       if let question = BTWQuestion.prompt(in: rawPrompt) {
         return startBTW(question, in: conversationID)
@@ -2529,6 +2538,51 @@ final class AppStore: ObservableObject {
       mode: .append,
       voiceRecordingFilename: voiceRecordingFilename,
       attachments: attachments, carPlay: carPlay)
+    return true
+  }
+
+  private func forkConversation(
+    _ source: Conversation, prompt: String, voiceRecordingFilename: String?,
+    attachments: [ChatAttachment]
+  ) async -> Bool {
+    let hasPrompt = !prompt.isEmpty || !attachments.isEmpty
+    let now = Date()
+    var fork = source
+    fork.id = UUID()
+    fork.sessionID = ChatSession.newID()
+    fork.title = AgentChat.derivedTitle(from: prompt) ?? "\(source.displayTitle) (fork)"
+    fork.createdAt = now
+    fork.updatedAt = now
+    fork.historyChanges = ChatHistoryChanges()
+    fork.lastContextSignature = nil
+    fork.isPinned = false
+    fork.isUnread = false
+    if fork.isArchived { fork.isArchived = false }
+    let runIDs = Dictionary(source.subagents.map { ($0.runID, UUID()) }, uniquingKeysWith: { first, _ in first })
+    fork.subagents = source.subagents.map { $0.forked(runIDs: runIDs, sessionID: fork.sessionID) }
+    if hasPrompt {
+      _ = normalizeUnavailableAppleProviderIfNeeded(in: &fork)
+      if let message = ChatProviderRouter.preflightMessage(conversation: fork, settings: settings) {
+        errorMessage = message
+        return false
+      }
+    }
+
+    errorMessage = nil
+    conversationSelectionGeneration += 1
+    conversations.insert(fork, at: 0)
+    sortConversations()
+    setSelectedConversationID(fork.id)
+    selectedConversationIDs.removeAll()
+    selectConversationFolder(fork.folderID)
+    if hasPrompt {
+      composeUserTurn(
+        prompt: prompt, conversationID: fork.id, mode: .append,
+        voiceRecordingFilename: voiceRecordingFilename, attachments: attachments)
+    } else {
+      saveConversations()
+    }
+    await restoreAgentProcessRecordsIfNeeded(for: fork)
     return true
   }
 

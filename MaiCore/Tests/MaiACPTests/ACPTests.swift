@@ -949,13 +949,20 @@ func acpWorkspaceDiscovery() async throws {
   let created = try await client.request(
     "session/new", params: .object(["cwd": .string(emptyURL.path)]), timeout: 5)
   let newID = try #require(created.objectValue?["sessionId"]?.stringValue)
+  let emptyProject = try #require(try home.loadProject(atWorkingDirectory: emptyURL))
+  let emptyFork = try await client.request(ACP.Method.sessionManage, params: .object([
+    "sessionId": .string(newID), "cwd": .string(emptyURL.path), "action": .string("fork"),
+  ]), timeout: 5)
+  let emptyForkID = try #require(emptyFork.objectValue?["sessionId"]?.stringValue.flatMap(UUID.init(uuidString:)))
+  let emptyCopy = try #require(try home.chatStore(for: emptyProject).loadChat(id: emptyForkID))
+  #expect(emptyCopy.title == "New chat (fork)" && !emptyCopy.hasConversation)
+  #expect(emptyCopy.sessionID != newID)
   _ = try await client.request(
     "session/prompt",
     params: .object([
       "sessionId": .string(newID),
       "prompt": .array([ACP.ContentBlock.text("New remote work").json]),
     ]), timeout: 5)
-  let emptyProject = try #require(try home.loadProject(atWorkingDirectory: emptyURL))
   let uuid = try #require(UUID(uuidString: newID))
   let newChat = try #require(try home.chatStore(for: emptyProject).loadChat(id: uuid))
   #expect(newChat.title == "New remote work")

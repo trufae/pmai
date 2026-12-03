@@ -38,6 +38,7 @@ final class MacPromptCompletion {
     let management: [PromptCatalog.Entry] = prefix == "/" ? [
       .init(kind: .builtin, name: "alias", commandName: "alias", text: "List, show, or save a global alias"),
       .init(kind: .builtin, name: "unalias", commandName: "unalias", text: "Unregister a global alias"),
+      .init(kind: .builtin, name: "fork", commandName: "fork", text: "Copy this chat into a new tab and optionally send a message"),
     ] : []
     matches = (management + aliasEntries + catalog.entries).filter { entry in
       let name = PromptSlashCommand.normalized(entry.commandName)
@@ -95,7 +96,7 @@ private struct MacPromptCompletionRow: View {
           HStack {
             Text(prefix + entry.commandName).font(.callout.weight(.medium))
             Spacer(minLength: 8)
-            Text(isAlias ? "alias" : (["alias", "unalias"].contains(entry.commandName) ? "command" : entry.kind.label))
+            Text(isAlias ? "alias" : (["alias", "unalias", "fork"].contains(entry.commandName) ? "command" : entry.kind.label))
               .font(.caption).foregroundStyle(.secondary)
           }
           Text(entry.summary).font(.caption).foregroundStyle(.secondary)

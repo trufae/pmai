@@ -25,6 +25,7 @@ struct ChatComposer: View {
   @Environment(\.scenePhase) private var scenePhase
   let store: AppStore
   let remoteChat: RemoteAgentChat?
+  let remoteHosts: HostNavigationStore?
   let placeholder: String
   let conversationID: UUID?
   let isResponding: Bool
@@ -69,7 +70,7 @@ struct ChatComposer: View {
   @State private var draftPersistenceTask: Task<Void, Never>?
 
   private var inputSession: ChatInputSession {
-    ChatInputSession(store: store, remoteChat: remoteChat)
+    ChatInputSession(store: store, remoteChat: remoteChat, remoteHosts: remoteHosts)
   }
 
   private var hasDraftText: Bool {
@@ -80,6 +81,7 @@ struct ChatComposer: View {
     (!isResponding || isImmediateCommand || remoteChat?.canSubmit == true)
       && (hasDraftText || !pendingAttachments.isEmpty)
       && inputSession.canSubmit
+      && !(isForkCommand && remoteChat?.busy == true)
   }
 
   private var isVersionCommand: Bool {
@@ -90,8 +92,12 @@ struct ChatComposer: View {
     remoteChat == nil && BTWQuestion.prompt(in: draftText) != nil
   }
 
+  private var isForkCommand: Bool {
+    PromptSlashCommand.argument(for: "fork", in: draftText) != nil
+  }
+
   private var isImmediateCommand: Bool {
-    isBTW || isVersionCommand || (remoteChat == nil && AppStore.isThenCommand(draftText))
+    isBTW || isVersionCommand || isForkCommand || (remoteChat == nil && AppStore.isThenCommand(draftText))
   }
 
   private var canQueueDraft: Bool {
@@ -143,6 +149,9 @@ struct ChatComposer: View {
         systemImage: entry.kind == .skill ? "sparkles" : entry.kind == .system ? "text.bubble" : "text.quote",
         prefix: "$")
     }
+    let fork = PromptShortcutMenuOption(
+      commandName: "fork", displayName: "Fork conversation",
+      detail: "Copy this chat and optionally send a message", systemImage: "arrow.triangle.branch")
     let commands = [
       PromptShortcutMenuOption(
         commandName: "btw", displayName: "Side question",
@@ -150,13 +159,19 @@ struct ChatComposer: View {
       PromptShortcutMenuOption(
         commandName: "version", displayName: "App version",
         detail: "Version and build", systemImage: "info.circle"),
+      fork,
       PromptShortcutMenuOption(commandName: "then", displayName: "Queue action",
         detail: "Runs after all tasks finish; no arguments lists the queue", systemImage: "text.badge.plus"),
       PromptShortcutMenuOption(commandName: "unthen", displayName: "Clear queued actions",
         detail: "Drops all pending /then lines", systemImage: "trash"),
     ]
-    let options = draftText.hasPrefix("$") || remoteChat != nil
-      ? namedOptions : commands + namedOptions
+    let options = if draftText.hasPrefix("$") {
+      namedOptions
+    } else if let remoteChat {
+      (remoteChat.supportsFork ? [fork] : []) + namedOptions
+    } else {
+      commands + namedOptions
+    }
     guard let fragment = PromptSlashCommand.fragment(in: draftText),
       !fragment.isEmpty
     else {
@@ -726,6 +741,7 @@ struct ChatComposer: View {
 
   private var trailingActionHelp: String {
     if isVersionCommand { return "Show app version" }
+    if isForkCommand && canSubmitDraft { return "Fork conversation" }
     if isImmediateCommand && canSubmitDraft { return isBTW ? "Ask a side question now" : "Manage queued actions" }
     if isResponding, remoteChat != nil, canSubmitDraft { return "Send to running agent" }
     if isResponding {

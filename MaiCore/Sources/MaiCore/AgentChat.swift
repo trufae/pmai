@@ -303,13 +303,7 @@ public struct AgentChat: PagedStoredChat, Equatable {
     // Both chats can be open in the same supervisor. Each copy needs its own
     // run identities while keeping the tree and its historical records linked.
     let runIDs = Dictionary(subagents.map { ($0.runID, UUID()) }, uniquingKeysWith: { first, _ in first })
-    for index in chat.subagents.indices {
-      let runID = chat.subagents[index].runID
-      chat.subagents[index].runID = runIDs[runID] ?? runID
-      chat.subagents[index].conversationID = nil
-      chat.subagents[index].parentRunID = chat.subagents[index].parentRunID.flatMap { runIDs[$0] }
-      chat.subagents[index].conversationRequest?.sessionID = chat.sessionID
-    }
+    chat.subagents = subagents.map { $0.forked(runIDs: runIDs, sessionID: chat.sessionID) }
     func remap(_ context: AgentEventContext) -> AgentEventContext {
       var copy = context
       copy.runID = runIDs[context.runID] ?? context.runID

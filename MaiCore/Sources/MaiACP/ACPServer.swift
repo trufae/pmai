@@ -668,6 +668,27 @@ public actor ACPServer {
     }
     if action != .rename && action != .delete {
       guard let workspace else { throw JSONRPCError.methodNotFound(ACP.Method.sessionManage) }
+      // The workspace omits untouched placeholders, but ACP can still fork an open one.
+      if action == .fork, let chatID = UUID(uuidString: id),
+        AgentChat.isDisposable(
+          title: saved.title ?? AgentChat.placeholderTitle,
+          hasConversation: saved.transcript.contains { $0.role != .system },
+          isBusy: false, isKept: false),
+        try await workspace.load(sessionID: id, cwd: saved.workingDirectory.path) == nil
+      {
+        let fork = AgentChat(
+          id: chatID, title: saved.title ?? AgentChat.placeholderTitle,
+          primaryAgent: saved.definition ?? agent,
+          messages: saved.transcript, subagents: saved.subagents ?? []
+        ).forked()
+        let info = ACPSessionInfo(
+          sessionID: fork.id.uuidString.lowercased(), cwd: saved.workingDirectory.path,
+          title: fork.displayTitle, updatedAt: fork.updatedAt)
+        try await workspace.save(.init(
+          info: info, agent: fork.primaryAgent, transcript: fork.messages, createdAt: fork.createdAt,
+          providerSessionID: fork.sessionID, subagents: fork.subagents))
+        return info.json
+      }
       return try await workspace.organize(sessionID: id, cwd: saved.workingDirectory.path, action: action).json
     }
     if action == .delete {

@@ -1,4 +1,5 @@
 import AppKit
+import MaiACP
 import Observation
 import SwiftUI
 
@@ -42,6 +43,16 @@ final class MacWindowTabs: NSObject {
     let workspace = MacWorkspace(backend: backend, inheriting: parent.flatMap {
       windows[ObjectIdentifier($0)]?.workspace
     })
+    open(workspace, beside: parent, openWindow: openWindow)
+  }
+
+  func openFork(_ info: ACPSessionInfo, from conversation: MacConversation, in source: MacWorkspace,
+    prompt: String, attachments: [MacAttachment], openWindow: (UUID) -> Void) {
+    let workspace = MacWorkspace(backend: source.backend, inheriting: source)
+    workspace.hostID = conversation.hostID
+    workspace.cwd = info.cwd
+    workspace.open(info, forkPrompt: prompt, attachments: attachments)
+    let parent = windows.values.first { $0.workspace === source }?.window
     open(workspace, beside: parent, openWindow: openWindow)
   }
 

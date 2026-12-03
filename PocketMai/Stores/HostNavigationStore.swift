@@ -270,6 +270,24 @@ final class HostNavigationStore {
     initialPrompt = (draft.id, prompt)
   }
 
+  func forkConversation(from source: RemoteAgentChat, prompt: String, attachments: [ChatAttachment])
+    async -> Bool
+  {
+    let sourceID = source.conversation.id
+    let hostID = source.bookmark.id
+    guard sourceID == selectedConversationID, hostID == selectedHostID,
+      let fork = await source.fork() else { return false }
+    guard sourceID == selectedConversationID, hostID == selectedHostID else { return true }
+    let text = [prompt, PromptComposer.attachmentPromptText(from: attachments)]
+      .filter { !$0.isEmpty }.joined(separator: "\n\n")
+    if !text.isEmpty {
+      let message = [fork.systemPrompt?.text ?? "", text].filter { !$0.isEmpty }.joined(separator: "\n\n")
+      initialPrompt = (fork.id, message)
+    }
+    selectConversation(fork.id)
+    return true
+  }
+
   func takeInitialPrompt(for conversationID: UUID) -> String? {
     guard let initialPrompt, initialPrompt.conversationID == conversationID else { return nil }
     self.initialPrompt = nil

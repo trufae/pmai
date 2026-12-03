@@ -162,7 +162,10 @@ public struct AgentHomeACPWorkspace: ACPWorkspaceRepository {
       guard !chat.isDisposable else { throw JSONRPCError.invalidParams("This conversation is empty; there is nothing to archive") }
       chat.isArchived = true
     case .restore: chat.isArchived = false
-    case .fork: chat = chat.forked()
+    case .fork:
+      chat = chat.forked()
+      chat.messages = AgentTranscriptEditor.answeringUnansweredToolCalls(
+        in: chat.messages, reason: "forked before the tool finished")
     case .rename, .delete, .move: throw JSONRPCError.invalidParams("Use conversation management to rename, delete or move")
     }
     chat.touch()

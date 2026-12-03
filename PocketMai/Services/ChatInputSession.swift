@@ -7,6 +7,7 @@ struct ChatInputSession {
   let store: AppStore
   var remoteChat: RemoteAgentChat?
   var conversationID: UUID?
+  var remoteHosts: HostNavigationStore?
 
   var conversation: Conversation? {
     if let conversationID { return store.conversation(withID: conversationID) }
@@ -71,6 +72,10 @@ struct ChatInputSession {
     promptShortcutSelection: PromptShortcutSelection? = nil
   ) async -> Bool {
     if let remoteChat {
+      if let message = PromptSlashCommand.argument(for: "fork", in: prompt) {
+        return await remoteHosts?.forkConversation(
+          from: remoteChat, prompt: message, attachments: attachments) ?? false
+      }
       guard canSubmit else { return false }
       var text = prompt
       var invocation: String?

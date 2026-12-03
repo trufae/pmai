@@ -218,6 +218,14 @@ public enum PromptSlashCommand {
     return ParsedPromptSlashCommand(command: command, remainder: remainder)
   }
 
+  /// Matches an app command while leaving dollar-prefixed prompt names available.
+  public static func argument(for name: String, in input: String) -> String? {
+    guard input.first(where: { !$0.isWhitespace }) == "/",
+      let parsed = parse(input), parsed.command.lowercased() == name
+    else { return nil }
+    return parsed.remainder
+  }
+
   /// The name being typed, for completion.
   public static func fragment(in input: String) -> String? {
     guard let parsed = parse(input) else { return nil }

@@ -80,6 +80,7 @@ final class MacWorkspace {
   func restore() async {
     guard !restored else { return }
     restored = true
+    if selected != nil { return }
     // A new tab inherits a loaded location; its folders and sessions are shared.
     // Avoid a disk scan or a separate remote connection just to show them again.
     if inheritedLocation, !cwd.isEmpty, hostID == nil || host != nil,
@@ -173,7 +174,7 @@ final class MacWorkspace {
     } catch { self.error = error.localizedDescription }
   }
 
-  func open(_ info: ACPSessionInfo? = nil) {
+  func open(_ info: ACPSessionInfo? = nil, forkPrompt: String? = nil, attachments: [MacAttachment] = []) {
     guard !busy, !cwd.isEmpty, hostID == nil || host != nil else { return }
     sidebarSection = .conversations
     showArchived = info?.isArchived == true
@@ -200,7 +201,11 @@ final class MacWorkspace {
       }
       conversations.append(conversation)
       selectedID = conversation.id
-      conversation.connect()
+      if let forkPrompt {
+        conversation.connectFork(prompt: forkPrompt, attachments: attachments)
+      } else {
+        conversation.connect()
+      }
     } catch { self.error = error.localizedDescription }
   }
 

@@ -771,6 +771,8 @@ final class RemoteAgentChat {
       || store.host(bookmark.id)?.workspace?.canManageSessions == true
   }
 
+  var supportsFork: Bool { bookmark.backend != .openCode }
+
   var canSend: Bool { connected && !busy && !isOffline() }
 
   var providerModelLabel: String {
@@ -1049,6 +1051,39 @@ final class RemoteAgentChat {
       deleted = true
       disconnect()
       store.deleteConversation(conversation.id, hostID: bookmark.id)
+    }
+  }
+
+  func fork() async -> RemoteAgentConversation? {
+    guard supportsFork else {
+      error = "This host does not support forking conversations."
+      return nil
+    }
+    guard canSubmit, !busy else { return nil }
+    if !connected {
+      connect()
+      await operation?.value
+    }
+    guard !Task.isCancelled, connected, !busy, let client, let sessionID else { return nil }
+    let attempt = generation
+    busy = true
+    error = nil
+    defer { if generation == attempt { busy = false } }
+    do {
+      guard let result = try await client.manageSession(
+        sessionID, cwd: conversation.cwd, action: .fork, title: nil),
+        result.sessionID != sessionID else {
+        throw JSONRPCError.invalidParams("The host did not return a new conversation.")
+      }
+      let copy = RemoteAgentConversation(
+        id: UUID(uuidString: result.sessionID) ?? UUID(), cwd: result.cwd,
+        sessionID: result.sessionID, title: result.title, updatedAt: result.updatedAt ?? Date(),
+        messages: messages, systemPrompt: conversation.systemPrompt)
+      store.update(bookmark.id, conversation: copy, inBackground: true)
+      return copy
+    } catch {
+      if generation == attempt, !Task.isCancelled { self.error = error.localizedDescription }
+      return nil
     }
   }
 
