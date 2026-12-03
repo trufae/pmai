@@ -996,6 +996,13 @@ applies the selected model to the chat and its tasks. `/model -chat` shows the
 current assignments. Switching primary agents follows the same behavior as
 `/agent use ID` and can clear the current conversation.
 
+`/fork MESSAGE` copies the current tab's chat into a new tab and sends the
+message there. The new tab is named from the message. `/tab fork TITLE` creates
+a titled copy without sending a message. `/sessions` opens a clickable sidebar
+with the current chat, its subagent tree, and live process states. Use
+`/sessions pick` to switch with the keyboard picker, or `/sessions off` to close
+the sidebar. `/agents` lists saved agent definitions.
+
 `/msg log short` lists the first paragraph of every message with its original
 number and message ID; 📌 marks pinned messages. `/msg pin NUMBER` pins any message, including
 instructions and tool messages; negative numbers count from the end. A full

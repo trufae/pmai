@@ -351,7 +351,7 @@ extension MaiCLI {
     /edit TARGET           Edit input, prompts, skills, agents, or settings
     /exit                  Exit the REPL
     /export FORMAT [PATH]  Export this chat or a portable archive
-    /fork [--empty] [TITLE] Fork into a child conversation and switch to it
+    /fork [MESSAGE]        Copy this chat into a new tab and send MESSAGE there
     /goal TASK             Work toward a goal through delegation and review
     /help [COMMAND]        List commands or show detailed help
     /help keys             Keyboard shortcuts
@@ -388,7 +388,8 @@ extension MaiCLI {
     /stats                 Show model usage and performance
     /stop                  Interrupt the current turn
     /hurry                 Interrupt programs; finish all agents without more tools
-    /subagents [PID|main]  Pick or switch agent conversations; /subagents list lists them
+    /sessions [ACTION]    Show the clickable session tree; /sessions pick opens the picker
+    /subagents [PID|main]  Pick or switch agent conversations; /subagents fork creates a child
     /theme                 List, apply, or customize terminal themes
     /then [LINE]           Queue a prompt or command until all tasks finish; no args lists it
     /todo                  Show or edit the project's todo list

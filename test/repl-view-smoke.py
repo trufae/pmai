@@ -593,7 +593,7 @@ def main(binary):
                 assert 'No pinned messages.' in top(), screen
                 send('/msg pin\r')
                 wait_for('Pinned')
-                send('/fork View child\r')
+                send('/subagents fork View child\r')
                 wait_for('and switched to it.')
                 send('/view main\r')
                 wait_for('── view: main')
@@ -657,7 +657,7 @@ def main(binary):
                 send('/view agents\r')
                 wait_for('── view: agent conversations')
                 assert 'CHILD_BACKGROUND' in top() and '── chat:' not in top(), screen
-                send('/fork View second\r')
+                send('/subagents fork View second\r')
                 wait_for('and switched to it.')
                 send('/clear\r')
                 send('SECOND_REQUEST\r')

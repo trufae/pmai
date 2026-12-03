@@ -589,6 +589,7 @@ extension MaiCLI {
       }
       guard let screen else { return }
       screen.setChatTabs(tabBar(), selected: session.id)
+      if screen.viewShowsSessions { screen.updateViewSessions(await sessionTree()) }
       if !screen.viewNeedsMessages || session.historyWindow == nil { messageViewHistory = nil }
       if let window = session.historyWindow, window.range.isEmpty {
         let currentStore = store
@@ -678,6 +679,13 @@ extension MaiCLI {
       return await runtime.supervisor.tree().subtree(of: root).filter { !$0.isArchived }.sorted { $0.pid < $1.pid }
     }
 
+    func sessionTree() async -> TerminalSessionTree {
+      let focusedPID: AgentPID? = if case .agent(let pid) = loop.focus { pid } else { nil }
+      let title = AgentChat.isPlaceholderTitle(session.title) ? AgentChat.placeholderTitle : session.title
+      return TerminalSessionTree(chatID: session.id, title: title,
+        processes: await conversationTabs(), focusedPID: focusedPID)
+    }
+
     func selectChatTab(_ id: UUID) async {
       guard id != session.id else { return }
       await recordSubagents()
@@ -750,7 +758,17 @@ extension MaiCLI {
         guard await loadSessionHistory() else { return }
         await recordSubagents()
         let source = session.chat
-        let chat = source.forked(title: title)
+        var chat = source.forked(title: title)
+        if let turn = activeTurn, let lastSent = turn.sent.last {
+          let transcript = await runtime.supervisor.transcript(turn.pid)
+          // A prompt can arrive while the supervisor still holds the previous turn's transcript.
+          if AgentConversationContext.messages(from: transcript).contains(where: { $0.id == lastSent.id }) {
+            chat.messages = mergedTranscript(current: source.messages, sent: turn.sent,
+              result: turn.redactor?.unredact(transcript) ?? transcript)
+          }
+        }
+        chat.messages = AgentTranscriptEditor.answeringUnansweredToolCalls(
+          in: chat.messages, reason: "forked before the tool finished")
         workspace.upsert(source)
         workspace.upsert(chat, selecting: true)
         openChatTab(chat)
@@ -2377,6 +2395,13 @@ extension MaiCLI {
 
     func switchAgent(_ selection: REPLAgentSwitch) async {
       let tabs = await conversationTabs()
+      if case .session(let chatID, let pid) = selection {
+        guard chatID == session.id, pid == nil || tabs.contains(where: { $0.pid == pid }) else { return }
+        loop.focus = pid.map { .agent($0) } ?? .main
+        screen?.focusPrompt()
+        await refreshStatus()
+        return
+      }
       guard !tabs.isEmpty else { return }
       let current: AgentPID? = if case .agent(let pid) = loop.focus { pid } else { chatProcessIDs[session.id] }
       let index = tabs.firstIndex { $0.pid == current } ?? 0
@@ -2390,6 +2415,8 @@ extension MaiCLI {
         target = tabs[(index + tabs.count - 1) % tabs.count].pid
       case .parent:
         target = tabs[index].parent ?? tabs.first?.pid
+      case .session:
+        return
       }
       guard let target else { return }
       loop.focus = target == chatProcessIDs[session.id] ? .main : .agent(target)
@@ -2398,51 +2425,62 @@ extension MaiCLI {
 
     func handleSubagents(_ argument: String) async {
       let value = argument.trimmingCharacters(in: .whitespacesAndNewlines)
-      if value.isEmpty, canShowPicker {
-        let root = chatProcessIDs[session.id]
-        let current: AgentPID? = if case .agent(let pid) = loop.focus { pid } else { root }
-        let processes = await conversationTabs()
-        func selector(_ pid: AgentPID?) -> String {
-          guard let pid, pid != root else { return "main" }
-          return String(pid.rawValue)
-        }
-        let items = processes.map { info in
-          let title = info.parent == nil ? session.title : info.displayName
-          return (selector(info.pid), "#\(info.pid.rawValue) \(info.agentID) · \(title) · \(info.state.shortLabel)")
-        }
-        if let target = await pick("Select an agent conversation",
-          items: items.isEmpty ? [("main", "Main chat")] : items, current: selector(current)) {
-          await handleFocus(target)
-        }
+      let fields = value.split(maxSplits: 1, whereSeparator: \.isWhitespace)
+      if fields.first?.lowercased() == "fork" {
+        await forkSubagent(fields.count == 2 ? String(fields[1]) : "")
         return
       }
       switch value.lowercased() {
+      case "" where canShowPicker:
+        await pickSession()
       case "next": await switchAgent(.next)
       case "previous", "prev": await switchAgent(.previous)
       case "parent": await switchAgent(.parent)
       case "main", "0": await handleFocus("main")
       case "", "list":
-        let tabs = await conversationTabs()
-        let selected: AgentPID? = if case .agent(let pid) = loop.focus { pid } else { chatProcessIDs[session.id] }
-        var lines = ["Agent conversations:"]
-        if tabs.isEmpty { lines.append("  1. main (current chat)") }
-        for (index, info) in tabs.enumerated() {
-          let marker = info.pid == selected ? "*" : " "
-          let title = info.parent == nil ? session.title : info.displayName
-          lines.append("\(marker) \(index + 1). #\(info.pid.rawValue) \(info.agentID) [\(info.state.shortLabel)] \(title)")
-        }
-        lines.append("/subagents PID|main|parent|next|prev switches; /fork [--empty] [TITLE] branches here.")
-        lines.append("Alt+1…9 selects a slot; Ctrl+Left/Right cycles. Ctrl+1…9 works with extended keyboard protocols.")
-        lines.append("Status: selected slot number · running ● · idle . · paused ‖ · attention !")
-        await terminal.line(lines.joined(separator: "\n"))
+        let tree = await sessionTree()
+        await terminal.line("Agent conversations:\n" + tree.text + "\n/sessions PID or /sessions main switches conversations.")
       default:
         await handleFocus(value)
       }
     }
 
-    func forkConversation(_ argument: String) async {
+    func pickSession() async {
+      let tree = await sessionTree()
+      if let row = await pick("Select an agent conversation",
+        items: tree.rows.map { ($0, $0.label) }, current: tree.rows.first(where: \.focused)) {
+        await handleFocus(row.pid.map { String($0.rawValue) } ?? "main")
+      }
+    }
+
+    func handleSessions(_ argument: String) async {
+      switch argument.lowercased() {
+      case "" where screen?.isBufferMode == true && REPLRedirection.current == nil:
+        if screen?.viewShowsSessions != true { screen?.setView(.sessions, title: "sessions") }
+      case "off":
+        if screen?.viewShowsSessions == true { screen?.closeView() }
+      case "pick" where canShowPicker:
+        await pickSession()
+      case "", "list", "pick":
+        await handleSubagents("list")
+      case "help":
+        await terminal.line(conversationsHelp)
+      default:
+        await handleSubagents(argument)
+      }
+    }
+
+    func forkChat(_ message: String) async {
+      let chatID = session.id
+      await switchChatTab(.fork, title: AgentChat.derivedTitle(from: message) ?? "")
+      guard chatID != session.id else { return }
+      await terminal.note("Forked chat into a new tab.")
+      if !message.isEmpty { await deliver(message, to: .main, echo: message) }
+    }
+
+    func forkSubagent(_ argument: String) async {
       var title = argument.trimmingCharacters(in: .whitespacesAndNewlines)
-      let empty = title == "--empty" || title.hasPrefix("--empty ")
+      let empty = title.split(maxSplits: 1, whereSeparator: \.isWhitespace).first == "--empty"
       if empty { title = String(title.dropFirst(7)).trimmingCharacters(in: .whitespacesAndNewlines) }
       let parent: AgentPID
       var request: AgentRequest
@@ -2454,6 +2492,7 @@ extension MaiCLI {
         }
         request = snapshot
       } else {
+        guard await loadSessionHistory() else { return }
         parent = await mainProcess()
         request = chatRequest()
         if activeTurn?.chatID == session.id,
@@ -2472,7 +2511,7 @@ extension MaiCLI {
       guard let pid = await runtime.forkConversation(request, parent: parent, title: title) else { return }
       loop.focus = .agent(pid)
       await refreshConversation()
-      await terminal.line("Forked agent#\(parent.rawValue) into agent#\(pid.rawValue) (\(title)) and switched to it.")
+      await terminal.line("Forked agent#\(parent.rawValue) into agent#\(pid.rawValue) (\(title)) and switched to it. /sessions shows the tree.")
       await recordSubagents()
       workspace.upsert(session.chat, selecting: true)
       await saveWorkspace(&workspace, store: store, terminal: terminal, keepingTabs: tabs)
@@ -2941,7 +2980,7 @@ extension MaiCLI {
         let commandFields = text.split(whereSeparator: \Character.isWhitespace).map(String.init)
         let metadataCommands = [
           "/help", "/history", "/version", "/about", "/then", "/unthen", "/stop", "/hurry", "/view", "/highlight",
-          "/projects", "/project", "/box", "/remote", "/shell", "/exit", "/quit",
+          "/projects", "/project", "/box", "/remote", "/shell", "/exit", "/quit", "/fork", "/sessions", "/subagents",
         ]
         let chatNavigation =
           commandFields.first == "/chat"
@@ -3601,9 +3640,14 @@ extension MaiCLI {
             await releaseIfIdle(workspace: workspace)
             return false
           }
-          if name == "/fork" || name == "/subagents" {
-            if name == "/fork" { await forkConversation(argument) }
-            else { await handleSubagents(argument) }
+          if ["/fork", "/subagents", "/sessions"].contains(name) {
+            if name == "/sessions" { await handleSessions(argument) }
+            else if name == "/subagents" { await handleSubagents(argument) }
+            else if argument.split(maxSplits: 1, whereSeparator: \.isWhitespace).first == "--empty" {
+              await forkSubagent(argument)
+            } else {
+              await forkChat(argument)
+            }
             await refreshStatus()
             await releaseIfIdle(workspace: workspace)
             return false
@@ -4619,7 +4663,7 @@ extension MaiCLI {
         let shellInput = remoteShell != nil && modalPrompt(for: session.id) == nil && command != "/remote" && command != "/tab"
         let aliasInput = command == "/alias"
           || (command.map { (try? aliases.load()[String($0.dropFirst())]) != nil } ?? false)
-        if !heredoc, isCommand, command != "/then", command != "/hey", !aliasInput, !shellInput {
+        if !heredoc, isCommand, command != "/then", command != "/hey", command != "/fork", !aliasInput, !shellInput {
           do {
             if let syntax = try REPLRedirectSyntax.parse(raw, pasted: pasted) {
               switch syntax.destination {

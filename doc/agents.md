@@ -628,16 +628,18 @@ when it contains text. `/view off` closes the split. Switching to classic
 mode also closes it. On very short terminals the view hides until both panes
 fit. `/help view` lists the selectors and controls.
 
-`/fork [TITLE]` copies the selected conversation into an idle child and switches
-to it. `/fork --empty [TITLE]` keeps the settings and system instructions but
-starts with fresh history. Neither command calls a model until you send a
-message. Fork from the parent again to create independent siblings, or fork
-from a child to create a nested conversation. `/tab fork` copies the current
-tab's chat into a new tab. `/chat fork` copies the chat and opens the copy in the
-current tab.
+`/fork MESSAGE` copies the current tab's chat into a new tab and sends the
+message there. `/fork` opens the copy ready for your next message.
+`/tab fork TITLE` names the copy, and `/chat fork` opens the copy in the same tab.
+To create an idle child, use `/subagents fork [--empty] [TITLE]`. The `--empty`
+option starts it with just the settings and system instructions. Run this
+command from a child to create a nested session.
 
-`/subagents` lists numbered slots, PIDs, titles, and states. Use
-`/subagents PID`, `/subagents main`, or `/jobs focus PID` to select a thread;
+`/sessions` opens the clickable sidebar for the current tab in buffer mode.
+The tree shows process states and marks the session receiving input. Use
+`/sessions off` to close it or `/sessions pick` to switch with the keyboard
+picker. `/sessions list` prints the tree. `/sessions PID`, `/sessions main`,
+and `/jobs focus PID` also select a thread.
 `/subagents parent`, `next`, and `prev` navigate the tree. Finished agents remain
 selected, and sending another message starts another turn with their existing
 history. `/copy`, `/last`, `/continue`, and transcript actions such as
@@ -646,10 +648,9 @@ require that agent's turn to have finished. Chat management commands such as
 `/chat use` still select a saved chat.
 
 Alt+1 through Alt+9 select slots, and Ctrl+Left/Right cycle through them without
-submitting the draft. Extended keyboard protocols also support Ctrl+1 through
-Ctrl+9 and Ctrl+Tab/Ctrl+Shift+Tab. Ctrl+number is ambiguous in traditional
-terminal input, and terminals may reserve shortcuts; slash commands remain
-available. Slots follow PID order and change when `/jobs clear` removes jobs.
+submitting the draft. Extended keyboard protocols also support
+Ctrl+Tab/Ctrl+Shift+Tab for sessions and Ctrl+1 through Ctrl+9 for chat tabs.
+Session slots follow PID order and change when `/jobs clear` removes jobs.
 
 The status strip uses one cell per agent: the selected slot number, `●` for a
 running agent, `.` for an idle or finished agent, `‖` for a paused agent, and
@@ -698,8 +699,9 @@ can start a new turn when selected.
 /jobs clear                   forget finished processes, and drop the ones saved with
                               this chat; the tree keeps only running ones
 /jobs focus [PID|main]        switch input and the buffer to a conversation
-/subagents [PID|main|parent|next|prev]  list or switch conversations
-/fork [--empty] [TITLE]      fork into an idle child conversation and switch to it
+/sessions [list|pick|off|PID|main]  browse or switch sessions in the current tab
+/subagents fork [--empty] [TITLE]   fork into an idle child and switch to it
+/fork [MESSAGE]               copy the current tab's chat and send a message there
 @PID TEXT                     one message to one process, focus unchanged
 @2,3 TEXT or @2 @3 TEXT       one copy of the same message to each process
 @* TEXT                       one copy to every active process in this session

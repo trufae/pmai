@@ -1137,6 +1137,10 @@ struct TerminalOutputBuffer {
     return rows.map(\.text)
   }
 
+  func visibleLine(at row: Int) -> Int? {
+    visiblePositions.indices.contains(row) ? visiblePositions[row].line : nil
+  }
+
   private mutating func visibleLayout(width: Int, height: Int) -> [Row] {
     let width = max(1, width)
     let height = max(1, height)

@@ -97,7 +97,7 @@ def main(binary):
                     row, column = map(int, move.groups())
                     end = moves[index + 1].start() if index + 1 < len(moves) else len(text)
                     content = text[move.end():end]
-                    if column == 1 and '\x1b[2K' in content:
+                    if column == 1 and ('\x1b[2K' in content or re.search(r'\x1b\[\d+X', content)):
                         screen[row] = CSI.sub('', content).replace('\x1b7', '').replace('\x1b8', '')
 
             def wait_for(text):
@@ -140,7 +140,7 @@ def main(binary):
                 read_for()
                 scroll_position = output()
                 assert 'ROOT_ROW_0' not in scroll_position and 'ROOT_ROW_' in scroll_position
-                send('/fork First child\r')
+                send('/subagents fork First child\r')
                 wait_for('and switched to it.')
                 send('CHILD_ONE_REQUEST\r')
                 wait_for('✓ took')
@@ -198,18 +198,21 @@ def main(binary):
                     assert time.monotonic() < deadline
                     read_for(.05)
                 send('\x1b1')
-                read_for()
+                wait_until(lambda: prompt in screen.get(26, ''))
+                send('/sessions\r')
+                wait_for('[running] #2 First child')
+                pane = captured.decode(errors='replace')
+                moves = list(MOVE.finditer(pane))
+                child_row, child_column = next(
+                    tuple(map(int, move.groups())) for move, following in zip(moves, moves[1:])
+                    if int(move[2]) > 1 and '[running] #2 First child' in pane[move.end():following.start()]
+                )
                 release_background.set()
-                deadline = time.monotonic() + 10
-                while '[1..]' not in screen.get(25, ''):
-                    assert time.monotonic() < deadline, screen
-                    read_for(.05)
+                wait_for('[done] #2 First child')
                 assert 'ANSWER_BACKGROUND_REQUEST' not in output(), screen
-                send('\x1b2')
-                read_for()
-                assert 'ANSWER_BACKGROUND_REQUEST' in output(), screen
-                assert '#2>' in screen[26], screen
-                send('/fork Nested child\r')
+                send(f'\x1b[<0;{child_column};{child_row}M\x1b[<0;{child_column};{child_row}m')
+                wait_until(lambda: '#2>' in screen.get(26, '') and 'ANSWER_BACKGROUND_REQUEST' in output())
+                send('/sessions off\r/subagents fork Nested child\r')
                 wait_for('and switched to it.')
                 send('/subagents parent\r')
                 read_for()
@@ -219,7 +222,7 @@ def main(binary):
                 send('/subagents list\r')
                 wait_for('Agent conversations:')
                 assert 'First child' in output() and 'Second child' in output(), screen
-                send('/subagents\r')
+                send('/sessions pick\r')
                 wait_for('Select an agent conversation')
                 send('j\r')
                 wait_until(lambda: '#2>' in screen.get(26, ''))
@@ -262,12 +265,11 @@ def main(binary):
                 current = json.loads(saved.read_text())
                 assert current['messages'][1]['content'][0]['text']['_0'] == 'ROOT_REQUEST', current
 
-                # The fork opens beside the original with its main and child histories.
-                send('/tab fork Tab branch\r')
-                wait_until(lambda: '1 Tab parent' in screen.get(1, '') and '2 Tab branch' in screen[1])
-                send('FORKED_TAB_REQUEST\r')
+                # The message goes to the fork immediately alongside the copied chat history.
+                send('/fork FORKED_TAB_REQUEST detail\r')
                 wait_for('✓ took')
-                assert users(requests[-1]) == ['ROOT_REQUEST', 'FORKED_TAB_REQUEST'], requests[-1]
+                wait_until(lambda: '1 Tab parent' in screen.get(1, '') and '2 FORKED_TAB_REQUEST detail' in screen[1])
+                assert users(requests[-1]) == ['ROOT_REQUEST', 'FORKED_TAB_REQUEST detail'], requests[-1]
                 assert any(m['role'] == 'assistant' and 'ANSWER_ROOT_REQUEST' in m['content']
                            for m in requests[-1]['messages']), requests[-1]
                 send('/subagents next\r')

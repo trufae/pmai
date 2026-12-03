@@ -221,18 +221,25 @@ extension MaiCLI {
     """
 
   static let conversationsHelp = """
-    /subagents                    List conversations with their tab slots and PIDs
-    /subagents PID|main           Switch to a conversation (also /jobs focus PID)
+    /fork [MESSAGE]               Copy this tab's chat into a new tab and send MESSAGE there
+    /tab fork [TITLE]             Copy this tab's chat without sending a message
+    /sessions                     Open the session tree sidebar in buffer mode
+    /sessions off                 Close the sidebar
+    /sessions list                Print the current tab's tree and process states
+    /sessions pick                Choose a session using the keyboard picker
+    /sessions PID|main            Switch to a conversation (also /jobs focus PID)
+    /subagents                    Open the keyboard picker in buffer mode
     /subagents parent|next|prev    Navigate the conversation tree
-    /fork [TITLE]                 Copy this conversation into an idle child and switch
-    /fork --empty [TITLE]         Start a child with the same settings and fresh history
+    /subagents fork [--empty] [TITLE]  Fork the focused conversation as an idle child
 
-    Buffer mode replaces the whole conversation and retains each thread's scroll
-    position and input draft. Other agents continue running in the background.
-    Alt+1…9 selects a slot; Ctrl+Left/Right cycles. Extended keyboard protocols
-    also support Ctrl+1…9 and Ctrl+Tab/Ctrl+Shift+Tab. Terminals may reserve keys.
+    Tabs hold chats. The sidebar shows the selected chat and its subagents in
+    their parent-child order. Click a session row to switch the transcript and
+    prompt while keeping each session's scroll position and draft. /agents lists
+    saved agent definitions and /jobs lists processes across chats.
+    Alt+1…9 selects a session slot; Ctrl+Left/Right cycles. Extended keyboard
+    protocols also support Ctrl+Tab/Ctrl+Shift+Tab. Terminals may reserve keys.
     The status strip uses one cell per agent: the selected slot number, ● running,
     . idle, ‖ paused, ! needing attention. Slots follow PID order; clearing jobs
-    removes their slots. /tab fork copies the whole chat into a new tab.
+    removes their slots.
     """
 }

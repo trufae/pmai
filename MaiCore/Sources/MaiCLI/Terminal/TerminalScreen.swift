@@ -606,9 +606,11 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       aggregateOrder = []
       let previous = view
       view = source.map {
-        TerminalView(source: $0, title: label, preferredHeight: previous?.preferredHeight,
-          preferredWidth: previous?.preferredWidth, vertical: previous?.vertical ?? false,
-          fullscreen: previous?.fullscreen ?? false, markdown: markdownTemplate)
+        let sessions = $0 == .sessions
+        return TerminalView(source: $0, title: label, preferredHeight: previous?.preferredHeight,
+          preferredWidth: sessions ? min(36, columns / 2) : previous?.preferredWidth,
+          vertical: sessions || previous?.vertical == true,
+          fullscreen: !sessions && previous?.fullscreen == true, markdown: markdownTemplate)
       }
       evictArchivedConversations()
       viewSeparatorDrag = nil
@@ -618,6 +620,18 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       refreshSize()
       write(mouseTracking)
       redrawBuffer()
+    }
+  }
+
+  var viewShowsSessions: Bool { lock.withLock { view?.source == .sessions } }
+
+  func updateViewSessions(_ tree: TerminalSessionTree) {
+    lock.withLock {
+      guard view?.source == .sessions, view?.sessions != tree else { return }
+      if view?.sessions?.chatID != tree.chatID { view?.buffer.restoreAnchor(line: 0, glyph: 0) }
+      view?.sessions = tree
+      view?.updateText(tree.text)
+      if active { drawViewRows(); placeCaret() }
     }
   }
 
@@ -632,6 +646,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       guard ui.mode == .buffer, let source = view?.source else { return }
       let ids: [String]
       switch source {
+      case .sessions: return
       case .conversations:
         ids = conversations.keys.filter { $0 != "initial" && $0 != selectedConversation }
       case .conversation(let id): ids = [id]
@@ -752,15 +767,16 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     }
   }
 
-  func handleMouse(_ event: TerminalMouseEvent, allowViewFocus: Bool) -> REPLTabSelection? {
+  func handleMouse(_ event: TerminalMouseEvent, allowViewFocus: Bool) -> TerminalMouseSelection? {
     if case .press = event.action { dismissSelection() }
     let (handled, selection) = handleTabMouse(event)
-    if handled { return selection }
+    if handled { return selection.map(TerminalMouseSelection.tab) }
     if case .scroll(let direction, let horizontal) = event.action {
       if !horizontal { scrollOutput(wheel: direction, pages: 0, toEnd: nil, mouse: event) }
       return nil
     }
     var historyRequest: (loader: @Sendable (Bool) -> Void, earlier: Bool)?
+    var sessionSelection: REPLAgentSwitch?
     lock.withLock {
       guard active, ui.mode == .buffer else { return }
       refreshSize()
@@ -781,6 +797,13 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
         return
       }
       if case .press = event.action {
+        if allowViewFocus, isInView(event), let sessions = view?.sessions,
+          let index = view?.buffer.visibleLine(at: event.row - contentOrigin),
+          sessions.rows.indices.contains(index) {
+          setViewFocus(false)
+          sessionSelection = .session(chatID: sessions.chatID, pid: sessions.rows[index].pid)
+          return
+        }
         let inOutput = isInOutput(event)
         if allowViewFocus, viewHeight > 0 {
           if isInView(event) || ((isVerticalView || view?.fullscreen == true) && isInViewFooter(event)) {
@@ -835,7 +858,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       redrawBuffer()
     }
     if let historyRequest { historyRequest.loader(historyRequest.earlier) }
-    return nil
+    return sessionSelection.map(TerminalMouseSelection.agent)
   }
 
   private func handleTabMouse(_ event: TerminalMouseEvent) -> (Bool, REPLTabSelection?) {
@@ -1938,7 +1961,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
 
   private func updateViewBuffer() {
     guard let source = view?.source else { return }
-    if view?.needsMessages == true || source == .todo || source == .jobs || source == .history || source == .diffs || source == .prompt { return }
+    if view?.needsMessages == true || source == .todo || source == .jobs || source == .history || source == .diffs || source == .prompt || source == .sessions { return }
     if source == .conversations {
       let ids = Set(conversations.keys.filter { $0 != "initial" && $0 != selectedConversation })
       if aggregateOrder.contains(where: { !ids.contains($0) }) {
@@ -2000,7 +2023,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     let focused = view?.focused == true
     let focus = focused
       ? "view focused · Space layout · Enter fullscreen · / search · j/k scroll · J/K page · g/G top/bottom · v/V resize · q close · Tab prompt"
-      : "click to focus · Tab on empty prompt"
+      : (view?.source == .sessions ? "click to switch" : "click to focus · Tab on empty prompt")
     let resizeHint = isVerticalView ? "" : " · drag to resize"
     let position = view!.buffer.isFollowing ? ""
       : " · \(view!.buffer.scrollPercentage(width: width, height: contentHeight))%"

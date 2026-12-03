@@ -49,7 +49,7 @@ protocol LineEditorSurface: AnyObject {
   func toggleViewFullscreen()
   func setViewSearching(_ searching: Bool)
   func closeView()
-  func handleMouse(_ event: TerminalMouseEvent, allowViewFocus: Bool) -> REPLTabSelection?
+  func handleMouse(_ event: TerminalMouseEvent, allowViewFocus: Bool) -> TerminalMouseSelection?
   /// Text that belongs with the output, such as completion candidates.
   func emit(_ text: String)
   /// The line drawn above a fresh prompt, or nothing.
@@ -83,7 +83,7 @@ extension LineEditorSurface {
   func toggleViewFullscreen() {}
   func setViewSearching(_ searching: Bool) {}
   func closeView() {}
-  func handleMouse(_ event: TerminalMouseEvent, allowViewFocus: Bool) -> REPLTabSelection? { nil }
+  func handleMouse(_ event: TerminalMouseEvent, allowViewFocus: Bool) -> TerminalMouseSelection? { nil }
   func pendingInput() -> [UInt8] { [] }
   /// Surfaces with no status row simply do not show the menu.
   func drawCompletionMenu(_ menu: CompletionMenu?) {}
@@ -900,14 +900,17 @@ final class TerminalLineEditor {
   // MARK: - Keys
 
   /// Standalone prompts may scroll the screen while the REPL waits for their
-  /// answer. Only the REPL reader can navigate chats.
+  /// answer. Only the REPL reader can navigate chats and agent sessions.
   @discardableResult
   private func handleMouse(_ event: TerminalMouseEvent) -> Bool {
     guard let selection = surface?.handleMouse(event, allowViewFocus: !activePrompt.isModal),
-      tracksPromptUpdates, let onTabSwitch else {
+      tracksPromptUpdates else {
       return false
     }
-    onTabSwitch(selection)
+    switch selection {
+    case .tab(let tab): onTabSwitch?(tab)
+    case .agent(let agent): onAgentSwitch?(agent)
+    }
     return true
   }
 

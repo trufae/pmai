@@ -243,7 +243,7 @@ extension MaiCLI {
         await terminal.line(promptHelp)
       case "agents", "agent", "/agents", "/agent":
         await terminal.line(agentsHelp)
-      case "subagents", "fork", "/subagents", "/fork":
+      case "subagents", "sessions", "fork", "/subagents", "/sessions", "/fork":
         await terminal.line(conversationsHelp)
       case "jobs", "job", "/jobs", "/job":
         await terminal.line(jobsHelp)

@@ -37,6 +37,7 @@ final class TerminalConversation {
 enum REPLAgentSwitch: Sendable {
   case slot(Int)
   case next, previous, parent
+  case session(chatID: UUID, pid: AgentPID?)
 }
 
 extension AgentEvent {

@@ -7,6 +7,7 @@ enum TerminalViewSource: Equatable {
   case current
   case conversation(String)
   case conversations
+  case sessions
   case thinking
   case voice
   case pins
@@ -42,6 +43,53 @@ struct TerminalMouseEvent {
   var row: Int
 }
 
+enum TerminalMouseSelection {
+  case tab(REPLTabSelection)
+  case agent(REPLAgentSwitch)
+}
+
+/// A session tree belongs to one chat tab. Each displayed logical row has a stable focus target.
+struct TerminalSessionTree: Equatable {
+  struct Row: Equatable {
+    let pid: AgentPID?
+    let label: String
+    let focused: Bool
+  }
+
+  let chatID: UUID
+  let rows: [Row]
+
+  init(chatID: UUID, title: String, processes: [AgentProcessInfo], focusedPID: AgentPID?) {
+    self.chatID = chatID
+    func plain(_ value: String) -> String {
+      value.components(separatedBy: .controlCharacters).joined(separator: " ")
+        .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+    let main = "Main · \(plain(title))"
+    var targets: [(pid: AgentPID?, focused: Bool)] = []
+    let labels = AgentProcessTree(processes).lines { process in
+      let pid = process.depth == 0 ? nil : process.pid
+      let focused = pid == focusedPID
+      targets.append((pid, focused))
+      let state = switch process.state {
+      case .running: "running"
+      case .completed where pid == nil: "idle"
+      default: process.state.shortLabel
+      }
+      let name = pid.map {
+        "#\($0.rawValue) \(plain(process.displayName))" + (process.externalSessionID == nil ? "" : " (ACP)")
+      } ?? main
+      return "\(focused ? "›" : " ") [\(state)] \(name)"
+    }
+    let mainFocused = focusedPID == nil
+    let mainRow = Row(pid: nil, label: "\(mainFocused ? "›" : " ") [idle] \(main)", focused: mainFocused)
+    let fallback = targets.contains(where: { $0.pid == nil }) ? [] : [mainRow]
+    rows = fallback + zip(targets, labels).map { Row(pid: $0.0.pid, label: $0.1, focused: $0.0.focused) }
+  }
+
+  var text: String { rows.map(\.label).joined(separator: "\n") }
+}
+
 /// Input focus is separate from agent focus: inspecting a view never redirects messages.
 struct TerminalView {
   var source: TerminalViewSource
@@ -56,12 +104,14 @@ struct TerminalView {
   var messages: [AgentMessage]?
   var todoText: String?
   var text: String?
+  var sessions: TerminalSessionTree?
 
   /// Snapshots are independent of the conversation transcript.
   mutating func updateText(_ text: String) {
     guard self.text != text else { return }
     self.text = text
-    let anchor = source == .diffs || source == .jobs ? buffer.viewportAnchor : buffer.readingAnchor
+    let anchor = source == .diffs || source == .jobs || source == .sessions
+      ? buffer.viewportAnchor : buffer.readingAnchor
     var output = TerminalOutputBuffer()
     if source == .prompt {
       output.configureMarkdown(markdown)
@@ -78,7 +128,7 @@ struct TerminalView {
       output.append(text)
     }
     buffer.updateView(from: output, selection: .all)
-    if source == .diffs || source == .jobs || source == .prompt {
+    if source == .diffs || source == .jobs || source == .prompt || source == .sessions {
       buffer.restoreAnchor(line: anchor?.line ?? 0, glyph: anchor?.glyph ?? 0)
     }
   }
