@@ -25,6 +25,7 @@ public enum ACP {
     /// or changing a chat session. This is used by PocketMai's remote terminal.
     public static let sessionRunTool = "_pmai/session/run_tool"
     public static let workspaceFiles = "_pmai/workspace/files"
+    public static let workspaceTodos = "_pmai/workspace/todos"
     public static let workspaceTerminal = "_pmai/workspace/terminal"
     public static let workspacePrompts = "_pmai/workspace/prompts"
     /// How much of each provider limit the host has left, and when it resets.

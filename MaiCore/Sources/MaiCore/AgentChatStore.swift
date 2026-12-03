@@ -343,6 +343,19 @@ public struct AgentHome: Sendable {
     storageDirectory(for: project).appendingPathComponent(AgentTodoList.filename)
   }
 
+  /// Resolve the same list for an ACP workspace even when the worker was
+  /// launched from another project.
+  public func todoURL(atWorkingDirectory directory: URL, createProject: Bool) throws -> URL? {
+    if let project = try loadProject(atWorkingDirectory: directory) { return todoURL(for: project) }
+    let local = directory.appendingPathComponent(Self.directoryName, isDirectory: true)
+    var isDirectory: ObjCBool = false
+    if FileManager.default.fileExists(atPath: local.path, isDirectory: &isDirectory), isDirectory.boolValue {
+      return local.appendingPathComponent(AgentTodoList.filename)
+    }
+    guard createProject else { return nil }
+    return todoURL(for: try openProject(atWorkingDirectory: directory))
+  }
+
   /// The project's own skills, beside its chats; they shadow the home's.
   public func skillsURL(for project: AgentProject) -> URL {
     storageDirectory(for: project).appendingPathComponent(

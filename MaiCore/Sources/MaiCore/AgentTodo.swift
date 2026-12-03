@@ -78,7 +78,9 @@ public struct AgentTodoList: Codable, Equatable, Sendable {
 
   /// Reads the list file, answering an empty list when there is none.
   public static func load(from url: URL) throws -> AgentTodoList {
-    guard let text = try? String(contentsOf: url, encoding: .utf8) else { return AgentTodoList() }
+    let text: String
+    do { text = try String(contentsOf: url, encoding: .utf8) }
+    catch let error as CocoaError where error.code == .fileReadNoSuchFile { return AgentTodoList() }
     let modified =
       (try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date)
       ?? nil
@@ -89,12 +91,29 @@ public struct AgentTodoList: Codable, Equatable, Sendable {
   /// project leaves nothing behind.
   public func save(to url: URL) throws {
     guard !isEmpty else {
-      try? FileManager.default.removeItem(at: url)
+      do { try FileManager.default.removeItem(at: url) }
+      catch let error as CocoaError where error.code == .fileNoSuchFile {}
       return
     }
     try FileManager.default.createDirectory(
       at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
     try Data((markdown + "\n").utf8).write(to: url, options: .atomic)
+  }
+
+  /// Terminal commands, agent tools and paired clients can edit the same file.
+  public static func updateFile<Result: Sendable>(
+    at url: URL, _ edit: @Sendable (inout AgentTodoList) throws -> Result
+  ) async throws -> Result {
+    try FileManager.default.createDirectory(
+      at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    let lock = try await MaiFileLock.acquire(url: url.appendingPathExtension("lock"))
+    return try withExtendedLifetime(lock) {
+      var list = try load(from: url)
+      let before = list
+      let result = try edit(&list)
+      if list != before { try list.save(to: url) }
+      return result
+    }
   }
 
   // MARK: Reading
@@ -247,11 +266,20 @@ public enum MaiTodoTools {
   /// so every call reads the file afresh and writes it back when it changed.
   /// `url` answers nil while no list is available, such as before a project
   /// is open.
-  public static func makeTools(url: @escaping @Sendable () -> URL?) -> [any AgentTool] {
-    let file = TodoFile(url: url)
-    return definitions.map { definition in
+  public static func makeTools(url: @escaping @Sendable () throws -> URL?) -> [any AgentTool] {
+    definitions.map { definition in
       ClosureTool(definition: definition) { arguments, _ in
-        let text = try await file.perform(name: definition.name, arguments: arguments)
+        guard let url = try url() else {
+          return ToolOutput(text: "Error: no project is open, so there is no todo list.", isError: true)
+        }
+        let text: String
+        if definition.name == listName {
+          text = try AgentTodoList.load(from: url).listing
+        } else {
+          text = try await AgentTodoList.updateFile(at: url) { list in
+            execute(name: definition.name, arguments: arguments.objectValue ?? [:], list: &list)
+          }
+        }
         return ToolOutput(text: text, isError: text.hasPrefix("Error:"))
       }
     }
@@ -345,27 +373,5 @@ public enum MaiTodoTools {
       trimmed = trimmed.dropFirst(4)
     }
     return trimmed.trimmingCharacters(in: .whitespaces)
-  }
-}
-
-/// Serializes the read-modify-write of one list file, so two tool calls
-/// landing together cannot lose each other's change.
-private actor TodoFile {
-  private let url: @Sendable () -> URL?
-
-  init(url: @escaping @Sendable () -> URL?) {
-    self.url = url
-  }
-
-  func perform(name: String, arguments: JSONValue) throws -> String {
-    guard let url = url() else {
-      return "Error: no project is open, so there is no todo list."
-    }
-    var list = try AgentTodoList.load(from: url)
-    let before = list
-    let text = MaiTodoTools.execute(
-      name: name, arguments: arguments.objectValue ?? [:], list: &list)
-    if list != before { try list.save(to: url) }
-    return text
   }
 }

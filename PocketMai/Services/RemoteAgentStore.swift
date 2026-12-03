@@ -895,6 +895,12 @@ final class RemoteAgentChat {
     return []
   }
 
+  func workspaceTodos(_ request: ACPWorkspaceTodoRequest) async throws -> ACPWorkspaceTodos {
+    guard !isOffline() else { throw InternetAccessError.offline }
+    guard connected, let client = client as? ACPClient else { throw JSONRPCTransportError.closed }
+    return try await client.workspaceTodos(cwd: conversation.cwd, request: request, inChat: true)
+  }
+
   func workspaceAgentTranscript(_ agent: RemoteWorkspaceAgent) async throws -> [ACPConversationMessage] {
     switch agent {
     case .pmai(let record):

@@ -49,6 +49,13 @@ public enum WorkspaceConnection: Sendable {
     }
   }
 
+  public func todos(_ request: ACPWorkspaceTodoRequest) async throws -> ACPWorkspaceTodos {
+    guard case .remote(let client, let cwd) = self else {
+      throw WorkspaceFileError("This host does not share a pmai todo list")
+    }
+    return try await client.workspaceTodos(cwd: cwd, request: request)
+  }
+
   /// The picker can change the browse scope. ACP still authorizes each scope on the host.
   public func listFolders(path: String, scope: String, offset: Int, showHidden: Bool)
     async throws -> WorkspaceFileListing

@@ -4,12 +4,13 @@ import SwiftUI
 import UIKit
 
 enum ChatWorkspacePage: String, Identifiable {
-  case files, changes, unstaged, untracked, agents, terminal, attachments
+  case files, changes, unstaged, untracked, agents, terminal, attachments, todos
 
   var id: Self { self }
 
   static func available(isRemote: Bool) -> [Self] {
-    isRemote ? [.files, .changes, .unstaged, .untracked, .agents, .terminal] : [.files, .unstaged, .attachments, .agents]
+    isRemote ? [.files, .changes, .unstaged, .untracked, .agents, .todos, .terminal]
+      : [.files, .unstaged, .attachments, .agents, .todos]
   }
 
   var title: String {
@@ -21,6 +22,7 @@ enum ChatWorkspacePage: String, Identifiable {
     case .agents: "Subagents"
     case .terminal: "Terminal"
     case .attachments: "Attachments"
+    case .todos: "Todos"
     }
   }
 
@@ -33,6 +35,7 @@ enum ChatWorkspacePage: String, Identifiable {
     case .agents: "person.2"
     case .terminal: "terminal"
     case .attachments: "paperclip"
+    case .todos: "checklist"
     }
   }
 }
@@ -46,7 +49,7 @@ struct ChatWorkspacePanel: View {
   let isVisible: Bool
   let onClose: () -> Void
   let onInsertPath: (String) -> Void
-  let onInsertReviewPrompt: (String) -> Void
+  let onInsertText: (String) -> Void
   @State private var fileNavigation: FileBrowserNavigation?
   @State private var visitedPages: Set<ChatWorkspacePage> = []
 
@@ -84,8 +87,8 @@ struct ChatWorkspacePanel: View {
                 .foregroundStyle(.secondary)
             }
             .font(.headline)
-            if let location {
-              Text(location.title)
+            if let subtitle = currentPage == .todos && !isRemote ? "Local chats" : location?.title {
+              Text(subtitle)
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
@@ -172,7 +175,7 @@ struct ChatWorkspacePanel: View {
           remoteLocation: location?.isRemote == true && location?.root.isEmpty == false ? location : nil,
           isOffline: store.settings.isOffline,
           earlierMessages: isRemote ? nil : { try await store.conversationPreview(id: conversation.id).messages },
-          appearance: store.settings.appearance, onReview: onInsertReviewPrompt)
+          appearance: store.settings.appearance, onReview: onInsertText)
           .id(conversation.id)
           .id(location?.id)
       } else {
@@ -215,6 +218,26 @@ struct ChatWorkspacePanel: View {
       }
     case .attachments:
       WorkspaceAttachmentsView(store: store, conversationID: store.selectedConversationID)
+    case .todos:
+      if isRemote {
+        if case .remote(let host, let cwd) = location, !cwd.isEmpty {
+          let chat = hosts.activeChat.flatMap {
+            $0.conversation.id == hosts.selectedConversationID && $0.conversation.cwd == cwd ? $0 : nil
+          }
+          WorkspaceTodosView(
+            store: store, storeObservation: storeObservation,
+            remote: .init(host: host, cwd: cwd, chat: chat),
+            canInsert: hosts.selectedConversationID != nil, onInsert: onInsertText)
+            .id(location?.id)
+            .id(hosts.selectedConversationID)
+        } else {
+          ContentUnavailableView("No Workspace Selected", systemImage: page.icon)
+        }
+      } else {
+        WorkspaceTodosView(
+          store: store, storeObservation: storeObservation, remote: nil,
+          canInsert: store.selectedConversationID != nil, onInsert: onInsertText)
+      }
     }
   }
 

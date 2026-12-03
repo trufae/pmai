@@ -142,7 +142,7 @@ public actor RemoteHosting {
         }), origin: "built-in")
         try await MaiCLI.registerTools(in: runtime, plugins: plugins, configuration: configuration, environment: environment)
         try await MaiCLI.registerMemoryTools(in: runtime, state: MemoryState(home: home))
-        try await MaiCLI.registerTodoTools(in: runtime, state: TodoState(home: home))
+        try await MaiCLI.registerTodoTools(in: runtime) { [home] in home.todoURL(for: project) }
         try await MaiCLI.registerSkillTools(in: runtime, state: SkillState(home: home))
         try await runtime.register(tools: MaiContextTools.makeTools(supervisor: runtime.supervisor))
         let hosts = ACPRemoteHostStore(directory: home.rootURL.appendingPathComponent("remotes"))

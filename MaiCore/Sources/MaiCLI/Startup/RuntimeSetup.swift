@@ -221,9 +221,9 @@ extension MaiCLI {
   /// against the known tool names, so an agent may list them like any other.
   static func registerTodoTools(
     in runtime: AgentRuntime,
-    state: TodoState
+    url: @escaping @Sendable () throws -> URL?
   ) async throws {
-    for tool in MaiTodoTools.makeTools(url: { state.url }) {
+    for tool in MaiTodoTools.makeTools(url: url) {
       try await runtime.register(tool: tool)
     }
   }

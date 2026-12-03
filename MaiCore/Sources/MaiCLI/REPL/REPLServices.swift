@@ -80,11 +80,6 @@ final class TodoState: @unchecked Sendable {
   var current: AgentTodoList {
     url.flatMap { try? AgentTodoList.load(from: $0) } ?? AgentTodoList()
   }
-
-  func save(_ list: AgentTodoList) throws {
-    guard let url else { throw CLIError.noProject }
-    try list.save(to: url)
-  }
 }
 
 /// Where skills are read from: the project's storage `skills` folder, then the

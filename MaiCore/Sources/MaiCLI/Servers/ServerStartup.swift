@@ -111,6 +111,7 @@ extension MaiCLI {
           ? options.acpPaths.map { URL(fileURLWithPath: AgentHome.expandUserPath($0), isDirectory: true) } : nil,
         workspace: AgentHomeACPWorkspace(home: home, stateOverride: stateOverride),
         fileConfiguration: files,
+        todoHome: home,
         profileDocument: options.tailcatGateway == nil
           ? try ConfigurationDocument(url: URL(fileURLWithPath: configurationPath),
             initialData: (configuration ?? MaiConfiguration()).encoded()) : nil,

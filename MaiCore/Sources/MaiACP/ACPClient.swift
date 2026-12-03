@@ -97,6 +97,7 @@ public actor ACPClient {
   private var supportsLoad = false
   private var supportsList = false
   private var supportsFiles = false
+  private var supportsTodos = false
   private var supportsTerminal = false
   private var supportsPrompts = false
   private var commandCatalog = PromptCatalog(builtins: [])
@@ -359,6 +360,20 @@ public actor ACPClient {
       ACP.Method.workspaceFiles,
       params: .object(["cwd": .string(cwd), "request": body]), timeout: 120)
     return try JSONDecoder().decode(WorkspaceFileResponse.self, from: JSONEncoder().encode(result))
+  }
+
+  public func workspaceTodos(
+    cwd: String, request: ACPWorkspaceTodoRequest, inChat: Bool = false
+  ) async throws -> ACPWorkspaceTodos {
+    let peer = try await connectedPeer()
+    guard supportsTodos else {
+      throw JSONRPCError.invalidParams("Update the remote pmai host to manage its todos")
+    }
+    let body = try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(request))
+    var fields: [String: JSONValue] = ["cwd": .string(cwd), "request": body]
+    if inChat, sessionLoaded, let sessionID { fields["sessionId"] = .string(sessionID) }
+    let result = try await peer.request(ACP.Method.workspaceTodos, params: .object(fields), timeout: 30)
+    return try JSONDecoder().decode(ACPWorkspaceTodos.self, from: JSONEncoder().encode(result))
   }
 
   /// Runs one enabled host tool without opening an ACP chat session. The
@@ -914,6 +929,7 @@ public actor ACPClient {
       supportsPromptImages = initialized.objectValue?["agentCapabilities"]?.objectValue?["promptCapabilities"]?
         .objectValue?["image"]?.boolValue == true
       supportsFiles = pmaiCapabilities?["workspaceFiles"]?.intValue == 1
+      supportsTodos = pmaiCapabilities?["workspaceTodos"]?.intValue == 1
       supportsTerminal = pmaiCapabilities?["workspaceTerminal"]?.intValue == 1
       supportsPrompts = pmaiCapabilities?["workspacePrompts"]?.intValue == 1
       supportsPermissionEditing = pmaiCapabilities?["permissionEditing"]?.intValue == 1

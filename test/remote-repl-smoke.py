@@ -80,6 +80,55 @@ def chats(directory, home):
             for file in (project_storage(home, directory) / "chats").glob("*.json")}
 
 
+def workspace_todos(port, token, startup, workspace):
+    """The sidebar and ACP tools edit the same project's list safely."""
+    client = WS(port, token)
+    method = "_pmai/workspace/todos"
+    try:
+        initialized, _ = client.rpc("initialize", {"protocolVersion": 1})
+        assert initialized["agentCapabilities"]["_meta"]["pmai"]["workspaceTodos"] == 1
+        chat, _ = client.rpc("session/new", {"cwd": str(workspace)})
+        session_id = chat["sessionId"]
+
+        def todos(action="list", **fields):
+            return client.rpc(method, {"cwd": str(workspace), "sessionId": session_id,
+                "request": dict(action=action, **fields)})[0]
+
+        client.rpc("session/prompt", {"sessionId": session_id,
+            "prompt": [{"type": "text", "text": "record a workspace todo"}]})
+        first = todos()
+        assert [item["title"] for item in first["items"]] == ["From agent tool"], first
+        original, _ = client.rpc(method, {"cwd": str(startup), "request": {"action": "list"}})
+        assert original["items"] == [], original
+
+        second = todos("add", title="From sidebar")
+        try:
+            todos("delete", index=0, revision=first["revision"])
+        except AssertionError as error:
+            assert "todo list changed" in str(error), error
+        else:
+            raise AssertionError("A stale sidebar action changed a newer todo list")
+        done = todos("setDone", index=0, isDone=True, revision=second["revision"])
+        assert done["items"][0]["isDone"]
+        pending = todos("setDone", index=0, isDone=False, revision=done["revision"])
+        assert not pending["items"][0]["isDone"]
+        final = todos("delete", index=1, revision=pending["revision"])
+        assert [item["title"] for item in final["items"]] == ["From agent tool"]
+        assert todos("delete", index=0, revision=final["revision"])["items"] == []
+        assert todos()["items"] == []
+
+        client.rpc("session/set_config_option", {"sessionId": session_id, "configId": "tools.enabled", "value": False})
+        try:
+            todos()
+        except AssertionError as error:
+            assert "Enable the Todo tools for this chat" in str(error), error
+        else:
+            raise AssertionError("The sidebar opened a todo list for a chat with tools disabled")
+    finally:
+        client.close()
+    print("Remote todos share the agent's project list and honor stale edits and tool settings: passed", flush=True)
+
+
 def live_repl_chat():
     """A phone reconnects at a limit and continues the terminal's own transcript."""
     started, release = threading.Event(), threading.Event()
@@ -92,6 +141,9 @@ def live_repl_chat():
             request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             if any(message["role"] == "tool" for message in request["messages"]):
                 message = {"role": "assistant", "content": "continued on the original REPL"}
+            elif any(row.get("content") == "record a workspace todo" for row in request["messages"]):
+                message = {"role": "assistant", "tool_calls": [{"id": "todo-1", "type": "function",
+                    "function": {"name": "todo_add", "arguments": json.dumps({"title": "From agent tool"})}}]}
             else:
                 started.set()
                 assert release.wait(25), "phone never attached"
@@ -115,7 +167,7 @@ def live_repl_chat():
             "defaultAgent": "main", "providers": [{"id": "mock", "kind": "openAICompatible",
                 "baseURL": f"http://127.0.0.1:{provider.server_port}/v1", "apiKey": "test"}],
             "agents": [{"id": "main", "provider": "mock", "model": "mock", "stream": False,
-                "limits": {"maxModelTurns": 1}, "toolNames": ["run_shell"]}],
+                "limits": {"maxModelTurns": 1}, "toolNames": ["run_shell", "todo_add", "todo_list", "todo_done"]}],
             "toolSources": [{"id": "standard", "kind": "standard-tools", "options": {"tools": ["run_shell"]}}],
             "approvals": {"mode": "yolo"}, "memory": {"enabled": False}, "use": {"plan": False},
         }))
@@ -179,6 +231,9 @@ def live_repl_chat():
             assert saved["id"].lower() == chat_id
             assert saved["primaryAgent"]["limits"]["maxModelTurns"] == 2, saved
             assert len(chats(root, home)) == 1
+            workspace = root / "todo-workspace"
+            workspace.mkdir()
+            workspace_todos(port, approved, root, workspace)
         finally:
             release.set()
             if phone is not None:

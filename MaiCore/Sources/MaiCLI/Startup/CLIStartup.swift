@@ -279,7 +279,13 @@ extension MaiCLI {
         }
       }
       try await runtime.register(tools: remoteTools.tools())
-      try await registerTodoTools(in: runtime, state: todoState)
+      if options.serve == .acp {
+        try await registerTodoTools(in: runtime) {
+          try home.todoURL(atWorkingDirectory: AgentExecutionScope.directory, createProject: true)
+        }
+      } else {
+        try await registerTodoTools(in: runtime) { todoState.url }
+      }
       try await runtime.register(tools: MaiContextTools.makeTools(supervisor: runtime.supervisor))
       try await registerSkillTools(in: runtime, state: skillState)
       startup.mark("tools and skills registered")

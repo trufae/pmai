@@ -14,66 +14,61 @@ extension MaiCLI {
       String.init)
     let action = fields.first?.lowercased() ?? ""
     let rest = fields.count > 1 ? fields[1].trimmingCharacters(in: .whitespacesAndNewlines) : ""
-    var list = todo.current
-
     switch action {
     case "", "show", "list":
-      await terminal.line(await terminal.renderTodoList(list))
+      await terminal.line(await terminal.renderTodoList(todo.current))
 
-    case "add":
+    case "add", "done", "check":
+      let adding = action == "add"
       guard !rest.isEmpty else {
-        await terminal.line("Usage: /todo add TEXT")
+        await terminal.line(adding ? "Usage: /todo add TEXT" : "Usage: /todo done NUMBER|TEXT")
         return
       }
-      await terminal.line(
-        MaiTodoTools.execute(
-          name: MaiTodoTools.addName, arguments: ["title": .string(rest)], list: &list))
-      await storeTodo(list, in: todo, terminal: terminal)
-
-    case "done", "check":
-      guard !rest.isEmpty else {
-        await terminal.line("Usage: /todo done NUMBER|TEXT")
-        return
+      await updateTodo(in: todo, terminal: terminal) { list in
+        let text = MaiTodoTools.execute(
+          name: adding ? MaiTodoTools.addName : MaiTodoTools.doneName,
+          arguments: [adding ? "title" : "task": .string(rest)], list: &list)
+        return (text, .saved)
       }
-      await terminal.line(
-        MaiTodoTools.execute(
-          name: MaiTodoTools.doneName, arguments: ["task": .string(rest)], list: &list))
-      await storeTodo(list, in: todo, terminal: terminal)
 
     case "del":
       guard !rest.isEmpty else {
         await terminal.line("Usage: /todo del NUMBER|TEXT")
         return
       }
-      guard let index = list.index(matching: rest) else {
-        await terminal.line(
-          list.isEmpty
-            ? "The todo list is empty."
-            : "No todo matched '\(rest)'.\n\(await terminal.renderTodoList(list))")
-        return
+      await updateTodo(in: todo, terminal: terminal) { list in
+        guard let index = list.index(matching: rest), let removed = list.remove(at: index) else {
+          return list.isEmpty ? ("The todo list is empty.", .none) : ("No todo matched '\(rest)'.", .list)
+        }
+        return ("Removed: \(removed.title)", .listAndSaved)
       }
-      guard let removed = list.remove(at: index) else { return }
-      await terminal.line("Removed: \(removed.title)\n\(await terminal.renderTodoList(list))")
-      await storeTodo(list, in: todo, terminal: terminal)
 
     case "sweep":
-      let removed = list.removeCompleted()
-      guard removed > 0 else {
-        await terminal.line("No completed todo items.")
-        return
+      await updateTodo(in: todo, terminal: terminal) { list in
+        let removed = list.removeCompleted()
+        guard removed > 0 else { return ("No completed todo items.", .none) }
+        return ("Removed \(removed) completed todo item\(removed == 1 ? "" : "s").", .saved)
       }
-      await terminal.line("Removed \(removed) completed todo item\(removed == 1 ? "" : "s").")
-      await storeTodo(list, in: todo, terminal: terminal)
 
     case "edit":
+      let before = todo.current.markdown
       guard
         let edited = await editTemporaryText(
-          list.markdown, suffix: AgentTodoList.filename, terminal: terminal)
+          before, suffix: AgentTodoList.filename, terminal: terminal)
       else { return }
-      await storeTodo(AgentTodoList(markdown: edited), in: todo, terminal: terminal)
+      await updateTodo(in: todo, terminal: terminal) { list in
+        guard list.markdown == before else {
+          return ("The todo list changed while the editor was open. Reopen /todo edit to review it.", .none)
+        }
+        list = AgentTodoList(markdown: edited)
+        return (nil, .saved)
+      }
 
     case "clear":
-      await storeTodo(AgentTodoList(), in: todo, terminal: terminal)
+      await updateTodo(in: todo, terminal: terminal) { list in
+        list.removeAll()
+        return (nil, .saved)
+      }
 
     case "path":
       await terminal.line(todo.url?.path ?? AgentTodoList.filename)
@@ -83,18 +78,27 @@ extension MaiCLI {
     }
   }
 
-  private static func storeTodo(
-    _ list: AgentTodoList,
+  private enum TodoOutput: Sendable { case none, list, saved, listAndSaved }
+
+  private static func updateTodo(
     in todo: TodoState,
-    terminal: TerminalWriter
+    terminal: TerminalWriter,
+    _ edit: @Sendable (inout AgentTodoList) -> (String?, TodoOutput)
   ) async {
     do {
-      try todo.save(list)
-      await terminal.line(
-        list.isEmpty
-          ? "Todo list cleared."
-          : "Todo list saved to \(todo.url?.path ?? AgentTodoList.filename) (\(list.pendingCount) pending, \(list.doneCount) done)."
-      )
+      guard let url = todo.url else { throw CLIError.noProject }
+      let (message, output, list) = try await AgentTodoList.updateFile(at: url) { list in
+        let (message, output) = edit(&list)
+        return (message, output, list)
+      }
+      if let message { await terminal.line(message) }
+      if output == .list || output == .listAndSaved {
+        await terminal.line(await terminal.renderTodoList(list))
+      }
+      if output == .saved || output == .listAndSaved {
+        await terminal.line(list.isEmpty ? "Todo list cleared."
+          : "Todo list saved to \(url.path) (\(list.pendingCount) pending, \(list.doneCount) done).")
+      }
     } catch {
       await terminal.line("error: \(error.localizedDescription)", to: .standardError)
     }

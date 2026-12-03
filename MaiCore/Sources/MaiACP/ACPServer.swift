@@ -76,6 +76,7 @@ public actor ACPServer {
   private let workspaceRoots: [URL]?
   private let workspace: (any ACPWorkspaceRepository)?
   private let fileConfiguration: MaiFileWorkspaceConfiguration?
+  private let todoHome: AgentHome?
   private let promptCatalog: @Sendable (URL) -> PromptCatalog
   private let authorize: @Sendable () throws -> Void
   private let localREPL: (@Sendable (String, JSONValue) async throws -> JSONValue)?
@@ -97,6 +98,7 @@ public actor ACPServer {
     sessionDirectory: URL? = nil, workspaceRoot: URL? = nil, workspaceRoots: [URL]? = nil,
     workspace: (any ACPWorkspaceRepository)? = nil,
     fileConfiguration: MaiFileWorkspaceConfiguration? = nil,
+    todoHome: AgentHome? = nil,
     profileDocument: ConfigurationDocument? = nil,
     promptCatalog: @escaping @Sendable (URL) -> PromptCatalog = { _ in PromptCatalog() },
     authorize: @escaping @Sendable () throws -> Void = {},
@@ -115,6 +117,7 @@ public actor ACPServer {
     }
     self.workspace = workspace
     self.fileConfiguration = fileConfiguration
+    self.todoHome = todoHome
     self.promptCatalog = promptCatalog
     self.authorize = authorize
     self.localREPL = localREPL
@@ -218,6 +221,8 @@ public actor ACPServer {
       return try await runTool(params: params)
     case ACP.Method.workspaceFiles:
       return try await workspaceFiles(params: params)
+    case ACP.Method.workspaceTodos:
+      return try await workspaceTodos(params: params)
     case ACP.Method.workspaceTerminal:
       return try await workspaceTerminal(params: params)
     case ACP.Method.workspacePrompts:
@@ -277,6 +282,7 @@ public actor ACPServer {
       "agentCapabilities": .object([
         "_meta": .object(["pmai": .object([
           "workspaceFiles": .integer(1), "permissionEditing": .integer(1), "yolo": .integer(1),
+          "workspaceTodos": .integer(todoHome == nil ? 0 : 1),
           "workspacePrompts": .integer(1),
           "workspaceTerminal": .integer(Self.hasPTY ? 1 : 0),
           "historyRewind": .integer(1), "injection": .integer(1), "agents": .integer(1),
@@ -450,6 +456,51 @@ public actor ACPServer {
     }
     let response = try await files.request(request)
     return try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(response))
+  }
+
+  private func workspaceTodos(params: JSONValue?) async throws -> JSONValue {
+    guard let todoHome else { throw JSONRPCError.methodNotFound(ACP.Method.workspaceTodos) }
+    let cwd = try directory(params: params)
+    guard let fields = params?.objectValue, let body = fields["request"] else {
+      throw JSONRPCError.invalidParams("A todo request is required")
+    }
+    let request = try JSONDecoder().decode(ACPWorkspaceTodoRequest.self, from: JSONEncoder().encode(body))
+    var definition = agent
+    if let id = fields["sessionId"]?.stringValue {
+      if let saved = sessions[id]?.saved, saved.workingDirectory == cwd {
+        guard saved.toolsEnabled != false else {
+          throw JSONRPCError.invalidParams("Enable the Todo tools for this chat to use its list")
+        }
+        definition = saved.definition ?? agent
+      } else if localChats[id] != cwd {
+        throw JSONRPCError.invalidParams("The chat is not open in this workspace")
+      }
+    }
+    guard try await runtime.isToolEnabled(MaiTodoTools.listName, for: definition) else {
+      throw JSONRPCError.invalidParams("Enable todo_list on the host to browse its todos")
+    }
+    let canAdd = try await runtime.isToolEnabled(MaiTodoTools.addName, for: definition)
+    let canEdit = try await runtime.isToolEnabled(MaiTodoTools.doneName, for: definition)
+    try authorize()
+    guard connected else { throw JSONRPCTransportError.closed }
+    let list: AgentTodoList
+    if request.action == .list {
+      list = try todoHome.todoURL(atWorkingDirectory: cwd, createProject: false)
+        .map(AgentTodoList.load(from:)) ?? .init()
+    } else {
+      guard request.action == .add ? canAdd : canEdit else {
+        throw JSONRPCError.invalidParams("The requested Todo action is disabled on this host")
+      }
+      guard let url = try todoHome.todoURL(atWorkingDirectory: cwd, createProject: request.action == .add) else {
+        throw JSONRPCError.invalidParams("This workspace has no todo list")
+      }
+      list = try await AgentTodoList.updateFile(at: url) { list in
+        try request.apply(to: &list)
+        return list
+      }
+    }
+    let snapshot = ACPWorkspaceTodos(list: list, canAdd: canAdd, canEdit: canEdit)
+    return try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(snapshot))
   }
 
   /// Executes the terminal's one explicit `run_shell` call. It deliberately
