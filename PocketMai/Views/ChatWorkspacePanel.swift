@@ -4,12 +4,12 @@ import SwiftUI
 import UIKit
 
 enum ChatWorkspacePage: String, Identifiable {
-  case files, changes, unstaged, agents, terminal, attachments
+  case files, changes, unstaged, untracked, agents, terminal, attachments
 
   var id: Self { self }
 
   static func available(isRemote: Bool) -> [Self] {
-    isRemote ? [.files, .changes, .unstaged, .agents, .terminal] : [.files, .unstaged, .attachments, .agents]
+    isRemote ? [.files, .changes, .unstaged, .untracked, .agents, .terminal] : [.files, .unstaged, .attachments, .agents]
   }
 
   var title: String {
@@ -17,6 +17,7 @@ enum ChatWorkspacePage: String, Identifiable {
     case .files: "Files"
     case .changes: "Changes"
     case .unstaged: "Unstaged"
+    case .untracked: "Untracked Files"
     case .agents: "Subagents"
     case .terminal: "Terminal"
     case .attachments: "Attachments"
@@ -28,6 +29,7 @@ enum ChatWorkspacePage: String, Identifiable {
     case .files: "folder"
     case .changes: "arrow.triangle.branch"
     case .unstaged: "text.badge.checkmark"
+    case .untracked: "doc.badge.plus"
     case .agents: "person.2"
     case .terminal: "terminal"
     case .attachments: "paperclip"
@@ -154,11 +156,8 @@ struct ChatWorkspacePanel: View {
     case .changes:
       if let location, location.isRemote, !location.root.isEmpty {
         WorkspaceChangesView(
-          location: location, isOffline: store.settings.isOffline, onInsertPath: onInsertPath
-        ) { navigation in
-          fileNavigation = navigation
-          self.page = .files
-        }
+          location: location, isOffline: store.settings.isOffline, onInsertPath: onInsertPath,
+          onShowInFiles: showInFiles)
         .id(location.id)
       } else {
         ContentUnavailableView("No Workspace Selected", systemImage: "arrow.triangle.branch")
@@ -178,6 +177,14 @@ struct ChatWorkspacePanel: View {
           .id(location?.id)
       } else {
         ContentUnavailableView("No Conversation Selected", systemImage: "text.badge.checkmark")
+      }
+    case .untracked:
+      if let location, location.isRemote, !location.root.isEmpty {
+        WorkspaceUntrackedFilesView(
+          location: location, isOffline: store.settings.isOffline, onShowInFiles: showInFiles)
+          .id(location.id)
+      } else {
+        ContentUnavailableView("No Workspace Selected", systemImage: page.icon)
       }
     case .agents:
       if isRemote {
@@ -209,6 +216,11 @@ struct ChatWorkspacePanel: View {
     case .attachments:
       WorkspaceAttachmentsView(store: store, conversationID: store.selectedConversationID)
     }
+  }
+
+  private func showInFiles(_ navigation: FileBrowserNavigation) {
+    fileNavigation = navigation
+    page = .files
   }
 }
 

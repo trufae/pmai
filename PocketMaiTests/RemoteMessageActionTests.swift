@@ -322,7 +322,7 @@ final class RemoteMessageActionTests: XCTestCase {
     }
   }
 
-  func testWorkspaceLoadsAChangedFileAndItsDiffFromTheRemoteFolder() async throws {
+  func testWorkspaceLoadsChangedAndUntrackedFilesFromTheRemoteFolder() async throws {
     let fixture = RemoteActionEndpoint()
     let host = "changes-\(UUID().uuidString.lowercased()).example"
     RemoteActionURLProtocol.install(fixture, host: host)
@@ -337,6 +337,8 @@ final class RemoteMessageActionTests: XCTestCase {
     XCTAssertEqual(changes.root, "/work")
     XCTAssertEqual(changes.files.map(\.path), ["Source.swift"])
     XCTAssertTrue(changes.patch.contains("-let value = 1\n+let value = 2\n let other = 3\n"))
+    let untracked = try await WorkspaceUntrackedFiles.load(on: connection)
+    XCTAssertEqual(untracked, [".draft notes.md", "nested/new\nfile.swift"])
     let drafts = try await WorkspaceReviewDraft.onHost(connection)
     let draft = try XCTUnwrap(drafts.first)
     XCTAssertEqual(draft.target.url.absoluteString, "https://gitlab.example/team/repo/-/merge_requests/8")
@@ -670,6 +672,8 @@ private final class RemoteActionEndpoint: @unchecked Sendable {
         let command = try XCTUnwrap(input?["command"]?.stringValue)
         if command.contains("gsadv review-drafts") {
           shellOutput = #"[{"url":"https://gitlab.example/team/repo/-/merge_requests/8","body":"Cover the empty result.","updated":1800000000000}]"#
+        } else if command.contains(" ls-files ") {
+          shellOutput = ".draft notes.md\0nested/new\nfile.swift\0"
         } else {
           guard command.contains(" diff "), command.contains("--unified="), !command.contains("--cached")
           else { throw URLError(.unsupportedURL) }

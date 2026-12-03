@@ -194,6 +194,17 @@ struct WorkspaceChanges {
   }
 }
 
+enum WorkspaceUntrackedFiles {
+  static func load(on connection: WorkspaceConnection) async throws -> [String] {
+    let data = try await WorkspaceCommandOutput.read(
+      "git --no-pager --no-optional-locks ls-files --others --exclude-standard -z", on: connection)
+    guard data.isEmpty || data.last == 0 else {
+      throw WorkspaceFileError("The host returned an incomplete list of untracked files.")
+    }
+    return data.split(separator: 0).compactMap { String(bytes: $0, encoding: .utf8) }
+  }
+}
+
 enum WorkspaceCommandOutput {
   static func read(_ command: String, on connection: WorkspaceConnection) async throws -> Data {
     if case .remote = connection { return try await readACP(command, on: connection) }
