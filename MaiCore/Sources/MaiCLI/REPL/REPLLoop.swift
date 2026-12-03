@@ -3542,11 +3542,30 @@ extension MaiCLI {
                   try await openRemoteShell(host, mode: arguments.count == 2 ? arguments[1] : "auto")
                 }
               case "pending":
-                let waiting = try await remoteServer.pendingClients()
+                let waiting = try await remoteServer.pendingRequests().map { request in
+                  let transport = request.id.hasPrefix("fw-") ? "Forwiroh" : "ACP"
+                  return "\(request.id) · \(request.name) (\(transport))"
+                }
                 await terminal.line(waiting.isEmpty ? "No pairing requests are waiting." : waiting.joined(separator: "\n"))
               case "accept", "reject":
                 guard arguments.count <= 1 else { throw JSONRPCError.invalidParams("Usage: /remote \(action) [CODE]") }
-                await terminal.line(try remoteServer.resolvePairing(arguments.first, allow: action == "accept"))
+                let allow = action == "accept"
+                var code = arguments.first
+                if code == nil, canShowPicker {
+                  let requests = try await remoteServer.pendingRequests()
+                  guard !requests.isEmpty else {
+                    await terminal.line("No pairing requests are waiting.")
+                    break
+                  }
+                  let title = allow ? "Accept a pairing request" : "Reject a pairing request"
+                  let items = requests.map { request in
+                    let source = request.source.isEmpty ? "" : " from \(request.source)"
+                    return (value: request.id, label: "\(request.kind) · \(request.name)\(source) · \(request.id)")
+                  }
+                  code = await pick(title, items: items)
+                  guard code != nil else { break }
+                }
+                await terminal.line(try remoteServer.resolvePairing(code, allow: allow))
               case "clients":
                 for client in try await remoteServer.forwirohClients() { await terminal.line(client) }
                 for client in try await remoteServer.pairingStore.clients() {

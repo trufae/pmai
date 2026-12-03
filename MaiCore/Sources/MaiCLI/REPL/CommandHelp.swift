@@ -166,7 +166,7 @@ extension MaiCLI {
     /remote shell HOST [auto|live|cmd]  Open a live shell or command/result prompt
     /remote shell off      Leave remote shell mode
     /remote pending        List clients waiting for your approval
-    /remote accept [CODE]  Accept a pairing request; omit CODE when only one is waiting
+    /remote accept [CODE]  Accept a pairing request
     /remote reject [CODE]  Reject a pairing request
     /remote clients        List accepted clients
     /remote del ID         Revoke an accepted client's access
@@ -201,6 +201,9 @@ extension MaiCLI {
     Other /remote serve protocols keep this REPL usable too. Forwiroh is the
     default and keeps the ACP listener on loopback. New devices need Forwiroh
     approval followed by ACP chat approval with /remote accept.
+    In buffer mode, omit CODE to choose a request with ↑/↓ and Enter.
+    Esc closes the picker. In classic mode or with piped input, supply a code
+    from /remote pending or omit it when only one request is waiting.
     Port 19283, the current agent, and current directory are selected automatically.
     All projects in ~/.pmai/projects.json and their saved chats are shared by default.
     Use --path PATH ... to restrict folders or --port PORT to change the port.

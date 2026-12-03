@@ -450,17 +450,11 @@ actor RemoteREPLServer {
 
   func snapshot() async throws -> RemoteHostingSnapshot {
     let attempt = generation
-    var requests = pending.sorted { $0.key < $1.key }.map {
-      RemoteHostingRequest(id: $0.key, name: $0.value.name, kind: "Chat access", source: $0.value.source)
-    }
+    let requests = try await pendingRequests()
     var clients = try pairingStore.clients().map {
       RemoteHostingClient(id: $0.id, name: $0.name, kind: "Chat access", connections: connections.count(token: $0.token))
     }
     if let forwiroh {
-      requests += try await forwiroh.pending().map {
-        RemoteHostingRequest(id: "fw-" + $0.id, name: $0.name, kind: "Forwiroh device", source: "")
-      }
-      guard attempt == generation else { throw CancellationError() }
       clients += try await forwiroh.peers().map {
         RemoteHostingClient(id: "fw-" + $0.id, name: $0.name, kind: "Forwiroh device", connections: $0.connected ? 1 : 0)
       }
@@ -498,12 +492,16 @@ actor RemoteREPLServer {
     pending.removeValue(forKey: code)?.reply.resume(throwing: CancellationError())
   }
 
-  func pendingClients() async throws -> [String] {
-    var result = pending.sorted { $0.key < $1.key }.map { "\($0.key) · \($0.value.name) (ACP)" }
-    if let forwiroh {
-      result += try await forwiroh.pending().map { "fw-\($0.id) · \($0.name) (Forwiroh)" }
+  func pendingRequests() async throws -> [RemoteHostingRequest] {
+    let attempt = generation
+    let devices = try await forwiroh?.pending() ?? []
+    guard attempt == generation else { throw CancellationError() }
+    let requests = pending.sorted { $0.key < $1.key }.map {
+      RemoteHostingRequest(id: $0.key, name: $0.value.name, kind: "Chat access", source: $0.value.source)
     }
-    return result
+    return requests + devices.map {
+      RemoteHostingRequest(id: "fw-" + $0.id, name: $0.name, kind: "Forwiroh device", source: "")
+    }
   }
 
   func resolvePairing(_ code: String?, allow: Bool) async throws -> String {

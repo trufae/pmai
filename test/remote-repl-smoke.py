@@ -80,6 +80,83 @@ def chats(directory, home):
             for file in (project_storage(home, directory) / "chats").glob("*.json")}
 
 
+def pairing_picker(root, config):
+    home = root / "picker-home"
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    master, slave = pty.openpty()
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 100, 0, 0))
+    process = subprocess.Popen([PMAI, "--home", str(home), "--config", str(config), "--no-markdown"],
+        cwd=root, env=dict(clean_environment(), TERM="xterm-256color"), stdin=slave, stdout=slave, stderr=slave)
+    os.close(slave)
+    output = bytearray()
+    clients = []
+
+    def send(text):
+        os.write(master, text.encode())
+
+    def wait(text):
+        return expect_pty(master, process, output, text, 30)
+
+    try:
+        wait("> ")
+        send(f"/remote serve --protocol local --loopback --port {port}\r")
+        wait("Connection profile:")
+        uri = (home / "remote-server/connection.txt").read_text().strip()
+        token = json.loads(base64.urlsafe_b64decode(uri.split("/")[-1]))["token"]
+        for name in ("Picker Alpha", "Picker Beta"):
+            client = WS(port, token)
+            clients.append(client)
+            client.send({"jsonrpc": "2.0", "id": 1, "method": "_pmai/pair",
+                         "params": {"clientID": name, "name": name}})
+            wait(f"{name} from")
+
+        send("/remote accept\r")
+        wait("Accept a pairing request")
+        send("/Picker Beta")
+        wait("Filter / Picker Beta")
+        wait("› Chat access · Picker Beta")
+        wait("Esc cancel")
+        send("\x1b")
+        wait("> ")
+        assert not (home / "remote-server/clients.json").exists(), "cancelling the picker approved a client"
+
+        send("/remote reject\r")
+        wait("Reject a pairing request")
+        send("/Picker Beta")
+        wait("Filter / Picker Beta")
+        wait("› Chat access · Picker Beta")
+        send("\r")
+        wait("Rejected Picker Beta.")
+        _, reply = clients[1].receive()
+        assert "The server rejected pairing" in json.loads(reply)["error"]["message"]
+        clients[1].close()
+
+        send("/remote accept\r")
+        wait("Accept a pairing request")
+        wait("› Chat access · Picker Alpha")
+        send("\r")
+        wait("Accepted Picker Alpha.")
+        _, reply = clients[0].receive()
+        assert json.loads(reply)["result"]["token"] != token
+        clients[0].close()
+        send("/quit\r")
+        deadline = time.monotonic() + 30
+        while process.poll() is None:
+            assert time.monotonic() < deadline, output.decode(errors="replace")
+            read_pty(master, output, .05)
+        assert process.returncode == 0
+    finally:
+        for client in clients:
+            client.close()
+        if process.poll() is None:
+            process.kill()
+        process.wait()
+        os.close(master)
+    print("Buffer pairing picker cancels, rejects, and approves the selected request: passed", flush=True)
+
+
 def live_shells(root, home, config, host_root):
     """Stateful shells, host interrupts, resize, and returning ownership to the REPL."""
     before = set(chats(root, home))
@@ -282,9 +359,10 @@ def run():
                                 "toolNames": ["run_shell"]}],
                     "toolSources": [{"id": "standard", "kind": "standard-tools",
                                      "options": {"tools": ["run_shell"]}}],
-                    "approvals": {"mode": "yolo"},
+                    "approvals": {"mode": "yolo"}, "ui": {"mode": "buffer"},
                     "use": {"plan": False}}
         config.write_text(json.dumps(settings))
+        pairing_picker(root, config)
         for index, path in enumerate(projects):
             result = subprocess.run([PMAI, "--home", str(home), "--config", str(config),
                 "--no-markdown", "seed-" + str(index)], cwd=path, env=clean_environment(),
