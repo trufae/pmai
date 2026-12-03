@@ -75,6 +75,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
   private var caretRow = 0
   private var caretColumn = 0
   private var cursorHidden = false
+  private var picker: TerminalListPicker?
   private var outputEndedLine: Bool {
     get { outputConversation.outputEndedLine }
     set { outputConversation.outputEndedLine = newValue }
@@ -230,6 +231,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       self.ui = ui
       if ui.scrollbar != previousUI.scrollbar { scrollbarDrag = nil }
       if ui.mode != .buffer {
+        picker = nil
         view = nil
         stopViewTask()
         viewJobsOperation = nil
@@ -1651,6 +1653,85 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     }
   }
 
+  func showPicker(_ picker: TerminalListPicker) -> Bool {
+    lock.withLock {
+      guard active, ui.mode == .buffer, !picker.labels.isEmpty else { return false }
+      refreshSize()
+      self.picker = picker
+      placeCaret()
+      drawPicker()
+      return true
+    }
+  }
+
+  func movePicker(by offset: Int) {
+    lock.withLock {
+      refreshSize()
+      let previous = picker?.selected
+      picker?.move(by: offset)
+      if picker?.selected != previous { drawPicker() }
+    }
+  }
+
+  func closePicker() -> Int? {
+    lock.withLock {
+      guard let picker else { return nil }
+      self.picker = nil
+      if active, ui.mode == .buffer { redrawBuffer() }
+      return picker.selected
+    }
+  }
+
+  private func drawPicker() {
+    guard var picker else { return }
+    let verticalMargin = min(3, max(0, (rows - 5) / 2))
+    let horizontalMargin = min(3, max(0, (columns - 16) / 2))
+    let height = rows - verticalMargin * 2
+    let width = columns - horizontalMargin * 2
+    let column = horizontalMargin + 1
+    let bordered = width >= 3
+    let innerWidth = bordered ? width - 2 : width
+    let background = ui.backgroundLine.isEmpty ? ui.inputBackground : ui.backgroundLine
+    let base = bufferColorsEnabled ? [
+      TerminalLineEditor.backgroundColorCode(background),
+      TerminalLineEditor.foregroundColorCode(ui.foreground),
+    ].compactMap { $0 } : []
+    let selection = bufferColorsEnabled ? [
+      TerminalLineEditor.backgroundColorCode(ui.selectionBackground),
+      TerminalLineEditor.foregroundColorCode(ui.selectionForeground),
+    ].compactMap { $0 } : []
+    let style = base.isEmpty ? Self.reset : Self.reset + "\u{1B}[\(base.joined(separator: ";"))m"
+    let highlight = selection.isEmpty ? "\u{1B}[7m" : "\u{1B}[\(selection.joined(separator: ";"))m"
+
+    func fill(_ text: String, with cell: String) -> String {
+      let clipped = Self.truncated(text, width: innerWidth)
+      return clipped + String(repeating: cell, count: innerWidth - Self.displayWidth(clipped))
+    }
+    func edge(_ text: String, left: String, right: String) -> String {
+      let line = fill(" \(text) ", with: bordered ? "─" : " ")
+      return bordered ? left + line + right : line
+    }
+
+    let visible = picker.visibleItems(height: height - 2)
+    self.picker = picker
+    var frame = move(row: verticalMargin + 1, column: column) + style
+      + edge(picker.title, left: "╭", right: "╮")
+    for row in 0..<(height - 2) {
+      let index = visible.lowerBound + row
+      let selected = index == picker.selected
+      let label = visible.contains(index) ? (selected ? " › " : "   ") + picker.labels[index] : ""
+      frame += move(row: verticalMargin + row + 2, column: column)
+      if bordered { frame += "│" }
+      frame += (selected ? highlight : "") + fill(label, with: " ") + style
+      if bordered { frame += "│" }
+    }
+    let count = picker.labels.count
+    let position = visible.count < count ? " · \(picker.selected + 1)/\(count)" : ""
+    frame += move(row: rows - verticalMargin, column: column)
+      + edge("↑/k ↓/j · Enter select · Esc cancel\(position)", left: "╰", right: "╯") + Self.reset
+    writeFixedRows(frame, showingPicker: true)
+  }
+
   // MARK: - Drawing
 
   /// The pinned question or thinking preview, status row, and input rows.
@@ -1765,6 +1846,9 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
   }
 
   private func redrawBuffer() {
+    // Repaint the full buffer on resize, including the margins around the picker.
+    let overlay = picker
+    picker = nil
     paintedOutputRows = []
     paintedViewRows = []
     paintedPanelRows = []
@@ -1774,7 +1858,9 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     drawOutputRows()
     drawStatusRow()
     drawInputRows()
+    picker = overlay
     placeCaret()
+    drawPicker()
   }
 
   private func drawChatTabs() {
@@ -2247,7 +2333,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
   }
 
   private func placeCaret() {
-    let hidden = view?.focused == true && !viewSearching && viewHeight > 0
+    let hidden = picker != nil || (view?.focused == true && !viewSearching && viewHeight > 0)
     setCursorHidden(hidden)
     guard !hidden else { return }
     write(
@@ -2265,8 +2351,9 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
   /// A resize can still happen between measuring and writing. Fixed rows must
   /// never wrap into the transcript or scroll the prompt, even in that window.
   /// Scrolling output keeps normal autowrap.
-  private func writeFixedRows(_ text: String) {
-    guard !text.isEmpty else { return }
+  private func writeFixedRows(_ text: String, showingPicker: Bool = false) {
+    // The full redraw on dismissal brings all buffered updates into view.
+    guard !text.isEmpty, picker == nil || showingPicker else { return }
     // Hide the cursor before moving into the footer and put it back before
     // showing it, all in one write. Never borrow the saved output cursor.
     let caret = move(row: min(rows, firstInputRow + caretRow),
@@ -2403,7 +2490,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     resizeSource = source
   }
 
-  private func resizedIfNeeded() {
+  func resizedIfNeeded() {
     lock.withLock { refreshSize() }
   }
 

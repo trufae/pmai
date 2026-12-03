@@ -516,12 +516,13 @@ extension MaiCLI {
         terminal: terminal)
 
     case "use":
-      guard words.count == 2 else {
+      let fields = argument.split(maxSplits: 1, whereSeparator: \.isWhitespace)
+      guard fields.count == 2 else {
         await terminal.line("Usage: /agent use ID")
         return
       }
       await selectAgent(
-        words[1], session: &session, configuration: configuration, terminal: terminal)
+        String(fields[1]), session: &session, configuration: configuration, terminal: terminal)
 
     default:
       await selectAgent(

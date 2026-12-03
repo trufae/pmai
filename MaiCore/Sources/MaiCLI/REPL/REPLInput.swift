@@ -133,6 +133,8 @@ final class REPLInputReader: @unchecked Sendable {
   private let gate = DispatchSemaphore(value: 0)
   private let lock = NSLock()
   private var next = Prompt(presentation: TerminalPrompt(text: "> "), completions: [], separator: nil)
+  private var nextPicker: (TerminalListPicker, TerminalScreen, CheckedContinuation<Int?, Never>)?
+  private var pickerCancelled = false
   private var stopped = false
 
   init(
@@ -170,11 +172,39 @@ final class REPLInputReader: @unchecked Sendable {
     gate.signal()
   }
 
-  private func run() {
+  /// A picker borrows one read from the parked input thread and leaves the line prompt parked.
+  func pick(_ picker: TerminalListPicker, screen: TerminalScreen, interrupts: TerminalInterruptHandler) async -> Int? {
+    lock.withLock { pickerCancelled = false }
+    let registration = interrupts.activate(reports: false) { [self] in
+      lock.withLock { pickerCancelled = true }
+    }
+    let selection = await withCheckedContinuation { reply in
+      lock.withLock { nextPicker = (picker, screen, reply) }
+      gate.signal()
+    }
+    return interrupts.deactivate(registration) ? nil : selection
+  }
+
+  private func waitForPrompt() -> Prompt? {
     while true {
       gate.wait()
-      let (prompt, done) = lock.withLock { (next, stopped) }
-      if done { return }
+      let (prompt, picker, done) = lock.withLock {
+        defer { nextPicker = nil }
+        return (next, nextPicker, stopped)
+      }
+      if let (picker, screen, reply) = picker {
+        let selection = editor.readPicker(picker, on: screen) { [self] in
+          lock.withLock { pickerCancelled || stopped }
+        }
+        reply.resume(returning: selection)
+      }
+      if done { return nil }
+      if picker == nil { return prompt }
+    }
+  }
+
+  private func run() {
+    while let prompt = waitForPrompt() {
       guard
         let line = editor.readLine(
           prompt: prompt.presentation.text, completions: prompt.completions,
@@ -224,24 +254,21 @@ final class REPLInputReader: @unchecked Sendable {
         if editor.wasInterrupted {
           interrupt()
           if editor.submittedPromptID != nil {
-            gate.wait()
-            if lock.withLock({ stopped }) { return }
+            guard waitForPrompt() != nil else { return }
             continue
           }
           break
         }
         if editor.wasParked {
           continuation.yield(.readerParked)
-          gate.wait()
-          if lock.withLock({ stopped }) { return }
+          guard waitForPrompt() != nil else { return }
           continue
         }
         if let promptID = editor.submittedPromptID {
           // Answer the modal through the event loop, retaining the heredoc
           // and its current line until the normal prompt resumes.
           continuation.yield(.line(more, heredoc: false, promptID: promptID, pasted: editor.submittedPasteBytes))
-          gate.wait()
-          if lock.withLock({ stopped }) { return }
+          guard waitForPrompt() != nil else { return }
           continue
         }
         if more == delimiter {

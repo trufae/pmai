@@ -291,6 +291,7 @@ final class TerminalLineEditor {
   /// The first of the input's lines shown when there are more than fit.
   private var viewTop = 0
   private var drawnSize = (columns: 0, rows: 0)
+  private var pickerCancelled: (() -> Bool)?
   /// Bytes read ahead of the editor, consumed before the terminal is read.
   private var typeahead: [UInt8] = []
   /// The rotation Tab is walking, and the full matches it came from, kept
@@ -337,6 +338,36 @@ final class TerminalLineEditor {
       defer { pendingPrompt = nil }
       return pendingPrompt
     }
+  }
+
+  /// The REPL input thread runs this between lines, with the buffer still owning the tty.
+  func readPicker(_ picker: TerminalListPicker, on screen: TerminalScreen, cancelled: @escaping () -> Bool) -> Int? {
+    guard !cancelled(), screen.showPicker(picker) else { return nil }
+    surface = screen
+    pickerCancelled = cancelled
+    var confirmed = false
+    defer {
+      pickerCancelled = nil
+      surface = nil
+      if !confirmed { _ = screen.closePicker() }
+    }
+    drawnSize = (Self.terminalColumns(), Self.terminalRows())
+    while let key = readKey(), !cancelled() {
+      switch key {
+      case .up, .byte(107), .text([107]): screen.movePicker(by: -1)
+      case .down, .byte(106), .text([106]): screen.movePicker(by: 1)
+      case .byte(13), .byte(10):
+        confirmed = true
+        return screen.closePicker()
+      case .escape, .byte(3): return nil
+      case .byte(26): screen.suspendProcess()
+      case .resize:
+        drawnSize = (Self.terminalColumns(), Self.terminalRows())
+        screen.resizedIfNeeded()
+      default: break
+      }
+    }
+    return nil
   }
 
   func readLine(
@@ -1694,7 +1725,7 @@ final class TerminalLineEditor {
 
   private func readByte(timeoutMilliseconds: Int32? = nil, interruptForPrompt: Bool = false) -> UInt8? {
     let deadline = timeoutMilliseconds.map { Date().addingTimeInterval(Double($0) / 1000) }
-    while true {
+    while pickerCancelled?() != true {
       if interruptForPrompt && (hasPromptUpdate || hasSizeChange) { return nil }
       let result: (byte: UInt8?, done: Bool) = inputGate.read {
         if interruptForPrompt && (hasPromptUpdate || hasSizeChange) { return (nil, true) }
@@ -1715,6 +1746,7 @@ final class TerminalLineEditor {
       }
       if result.done { return result.byte }
     }
+    return nil
   }
 
   // MARK: - Lines

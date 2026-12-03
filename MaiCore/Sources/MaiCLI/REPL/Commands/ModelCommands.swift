@@ -10,6 +10,14 @@ extension MaiCLI {
     var words = argument.split(whereSeparator: \Character.isWhitespace).map(String.init)
     let chatOnly = words.first == "-chat"
     if chatOnly { words.removeFirst() }
+    let selector = chatOnly ? argument.dropFirst("-chat".count).trimmingCharacters(in: .whitespaces) : argument
+    if selector.hasPrefix("'") || selector.hasPrefix("\"") {
+      do { words = try shellWords(selector) }
+      catch {
+        await terminal.line("error: \(error.localizedDescription)", to: .standardError)
+        return
+      }
+    }
     guard let first = words.first else {
       let selection = session.profile.provider.rawValue.isEmpty
         ? "no model selected" : "\(session.profile.provider)::\(session.profile.model)"

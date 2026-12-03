@@ -57,6 +57,12 @@ def main(binary):
     chunks = queue.Queue()
 
     class Provider(JSONProvider):
+        def do_GET(self):
+            if self.path == '/v1/models':
+                self.respond({'data': [{'id': 'fixture'}, {'id': 'fixture alt'}]})
+            else:
+                self.respond({}, 404)
+
         def do_POST(self):
             self.rfile.read(int(self.headers['Content-Length']))
             self.send_response(200)
@@ -82,8 +88,12 @@ def main(binary):
             config = root / 'config.json'
             config.write_text(json.dumps({
                 'defaultAgent': 'main',
-                'providers': [{'id': 'mock', 'kind': 'openAICompatible',
-                               'baseURL': f'http://127.0.0.1:{server.server_port}/v1'}],
+                'providers': [
+                    {'id': 'mock', 'kind': 'openAICompatible',
+                     'baseURL': f'http://127.0.0.1:{server.server_port}/v1'},
+                    {'id': 'mock-alt', 'kind': 'openAICompatible', 'defaultModel': 'backup',
+                     'baseURL': f'http://127.0.0.1:{server.server_port}/v1'},
+                ],
                 'toolSources': [{'id': 'standard', 'kind': 'standard-tools',
                                  'options': {'tools': ['files_read']}}],
                 'agents': [{'id': 'main', 'provider': 'mock', 'model': 'fixture',
@@ -663,7 +673,7 @@ def main(binary):
                 wait_for('Set ui.markdown = on.')
                 send('/clear\r')
                 wait_for('\x1b[2J')
-                send('/model\r')
+                send('/model -chat\r')
                 wait_for('Current models')
                 wait_for('Changes are saved.')
                 wide = '\n'.join(output())
@@ -691,7 +701,7 @@ def main(binary):
                 send('command-during-stream\r')
                 chunks.put('BEFORE_COMMAND\n')
                 wait_for('BEFORE_COMMAND')
-                send('/model\r')
+                send('/model -chat\r')
                 wait_for('Changes are saved.')
                 chunks.put('AFTER_COMMAND\n')
                 chunks.put(None)
@@ -699,6 +709,26 @@ def main(binary):
                 visible = '\n'.join(output())
                 assert visible.index('BEFORE_COMMAND') < visible.index('Current models'), screen
                 assert visible.index('Current models') < visible.index('AFTER_COMMAND'), screen
+                # Navigation owns the keys until selection or cancellation. The
+                # model ID is preserved even when the catalog contains spaces.
+                send('/model\r')
+                wait_for('Select a model for chat and tasks')
+                send('j')
+                wait_for('› fixture alt')
+                send('\x1b')
+                wait_for('> ')
+                assert json.loads(config.read_text())['agents'][0]['model'] == 'fixture'
+                send('/model\r')
+                wait_for('Select a model for chat and tasks')
+                send('\x1b[B\r')
+                wait_for('Model: mock::fixture alt')
+                assert json.loads(config.read_text())['agents'][0]['model'] == 'fixture alt'
+                send('/provider\r')
+                wait_for('Select a provider')
+                send('jk\x1b[B\r')
+                wait_for('Provider: mock-alt')
+                agent = json.loads(config.read_text())['agents'][0]
+                assert agent['provider'] == 'mock-alt' and agent['model'] == 'backup', agent
                 # A light status bar must use the theme's dark foreground,
                 # rather than the terminal's default (often white) text.
                 send('/set ui.color light\r')

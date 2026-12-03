@@ -388,7 +388,7 @@ extension MaiCLI {
     /stats                 Show model usage and performance
     /stop                  Interrupt the current turn
     /hurry                 Interrupt programs; finish all agents without more tools
-    /subagents [PID|main]  List or switch agent conversations
+    /subagents [PID|main]  Pick or switch agent conversations; /subagents list lists them
     /theme                 List, apply, or customize terminal themes
     /then [LINE]           Queue a prompt or command until all tasks finish; no args lists it
     /todo                  Show or edit the project's todo list
@@ -446,8 +446,9 @@ extension MaiCLI {
   static let modelHelp: String = """
     Change models:
 
+    - `/model` — Pick a model for chat and all tasks in buffer mode
     - `/model MODEL` — Chat and all tasks
-    - `/model -chat MODEL` — Chat only; keep task assignments
+    - `/model -chat [MODEL]` — Set the chat model or show current assignments
     - `/model -compact [NAME]` — Compaction
     - `/model -tool [NAME]` — Tool decisions
     - `/model -approval [NAME]` — Smart approval
@@ -559,7 +560,7 @@ extension MaiCLI {
     """
 
   static let providerHelp: String = """
-    /provider                         Show the current connection
+    /provider                         Pick a provider in buffer mode or show the current connection in classic mode
     /providers                        List providers, local availability, and effective URLs
     /provider [use] ID                Save this agent's provider and default for new chats
     /provider add ID URL [--api-key KEY | --api-key-file PATH] [--model MODEL] [--kind systemone]
@@ -722,6 +723,7 @@ extension MaiCLI {
     """
 
   static let tabHelp: String = """
+    /tab                  Pick an open tab in buffer mode
     /tab new [TITLE]      Open a fresh conversation in a new tab
     /tab fork [TITLE]     Copy the current chat's history into a new tab
     /tab next|prev        Switch tabs in order, wrapping at either end
@@ -741,6 +743,7 @@ extension MaiCLI {
 
   static let chatHelp: String = """
     Chat list commands (messages inside the current chat: /msg):
+      /chat                         Pick a saved chat in buffer mode
       /chat list [active|archived|all]  Pinned first, then by start date, oldest first; archived last
       /chat new [TITLE]             Start a fresh chat using the current agent
       /chat new --agent ID [TITLE]  Start a fresh chat using a configured agent
@@ -1072,6 +1075,7 @@ extension MaiCLI {
     provider, model, system prompt, tools, and limits — that you switch between.
     /jobs manages the processes started from these definitions.
 
+      /agent                     Pick a primary agent in buffer mode
       /agents                    List ACP, local pmai, and task definitions alphabetically
       /agents list               Same as /agents
       /agents use ID             Switch this chat to a definition

@@ -989,6 +989,13 @@ dismiss the selection while keeping your scroll position and draft. Saved
 conversations remain available separately through `/msg log` and the project's
 `.pmai/chats` files.
 
+In buffer mode, `/provider`, `/model`, `/agent`, `/chat`, `/tab`, and `/subagents`
+open selection dialogs. Move with `j` and `k` or the arrow keys, press Enter to
+select, or press Esc to cancel. `/model` lists the current provider's models and
+applies the selected model to the chat and its tasks. `/model -chat` shows the
+current assignments. Switching primary agents follows the same behavior as
+`/agent use ID` and can clear the current conversation.
+
 `/msg log short` lists the first paragraph of every message with its original
 number and message ID; 📌 marks pinned messages. `/msg pin NUMBER` pins any message, including
 instructions and tool messages; negative numbers count from the end. A full

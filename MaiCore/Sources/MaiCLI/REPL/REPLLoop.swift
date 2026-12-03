@@ -717,6 +717,26 @@ extension MaiCLI {
         && loop.pendingQueueMessage == nil && loop.editingApproval == nil && remoteShell == nil
     }
 
+    var canShowPicker: Bool {
+      screen?.isBufferMode == true && !loop.drainingThen && REPLRedirection.current == nil
+    }
+
+    func pick<Value: Equatable>(
+      _ title: String, items: [(value: Value, label: String)], current: Value? = nil
+    ) async -> Value? {
+      guard let screen, loop.readerParked, !loop.readerEnded else { return nil }
+      guard !items.isEmpty else {
+        await terminal.note("No choices available.")
+        return nil
+      }
+      let picker = TerminalListPicker(title: title, labels: items.map(\.label),
+        selected: items.firstIndex { $0.value == current } ?? 0)
+      let previous = interruptOperation
+      let selected = await reader.pick(picker, screen: screen, interrupts: interruptHandler)
+      if let previous { interruptHandler.restore(previous.id, cancellation: previous.cancel) }
+      return selected.map { items[$0].value }
+    }
+
     func switchChatTab(_ selection: REPLTabSelection, title: String = "") async {
       guard canChangeTab() else {
         await terminal.note("Finish the current prompt or leave the remote shell before switching tabs.")
@@ -779,6 +799,15 @@ extension MaiCLI {
 
     func handleTabCommand(_ argument: String) async {
       let fields = argument.split(maxSplits: 1, whereSeparator: \.isWhitespace)
+      if fields.isEmpty, canShowPicker, canChangeTab() {
+        let items = tabBar().enumerated().map { index, tab in
+          (tab.id, "\(index + 1). \(tab.marker)\(tab.title)")
+        }
+        if let id = await pick("Select a tab", items: items, current: session.id) {
+          await switchChatTab(.chat(id))
+        }
+        return
+      }
       let action = fields.first?.lowercased() ?? "list"
       let rest = fields.count == 2 ? fields[1].trimmingCharacters(in: .whitespaces) : ""
       switch action {
@@ -2369,6 +2398,24 @@ extension MaiCLI {
 
     func handleSubagents(_ argument: String) async {
       let value = argument.trimmingCharacters(in: .whitespacesAndNewlines)
+      if value.isEmpty, canShowPicker {
+        let root = chatProcessIDs[session.id]
+        let current: AgentPID? = if case .agent(let pid) = loop.focus { pid } else { root }
+        let processes = await conversationTabs()
+        func selector(_ pid: AgentPID?) -> String {
+          guard let pid, pid != root else { return "main" }
+          return String(pid.rawValue)
+        }
+        let items = processes.map { info in
+          let title = info.parent == nil ? session.title : info.displayName
+          return (selector(info.pid), "#\(info.pid.rawValue) \(info.agentID) · \(title) · \(info.state.shortLabel)")
+        }
+        if let target = await pick("Select an agent conversation",
+          items: items.isEmpty ? [("main", "Main chat")] : items, current: selector(current)) {
+          await handleFocus(target)
+        }
+        return
+      }
       switch value.lowercased() {
       case "next": await switchAgent(.next)
       case "previous", "prev": await switchAgent(.previous)
@@ -2898,10 +2945,10 @@ extension MaiCLI {
         ]
         let chatNavigation =
           commandFields.first == "/chat"
-          && [
+          && (commandFields.count == 1 && canShowPicker || [
             "list", "chats", "ls", "use", "switch", "open", "next", "previous", "prev", "info",
             "new", "del", "delete", "rm",
-          ].contains(commandFields.dropFirst().first ?? "")
+          ].contains(commandFields.dropFirst().first ?? ""))
         if session.historyWindow != nil, !metadataCommands.contains(commandFields.first ?? ""),
           !chatNavigation
         {
@@ -3123,9 +3170,77 @@ extension MaiCLI {
         func handleSlashCommand() async -> Bool {
           let command = text.split(maxSplits: 1, whereSeparator: \Character.isWhitespace)
           let name = String(command[0])
-          let argument =
+          var argument =
             command.count > 1
             ? command[1].trimmingCharacters(in: .whitespacesAndNewlines) : ""
+          let commandText: String
+          if argument.isEmpty, canShowPicker, ["/model", "/provider", "/agent", "/chat"].contains(name) {
+            let selected: String?
+            switch name {
+            case "/model":
+              let provider = session.profile.provider
+              let config = configuration
+              let discovery = await runForeground("/model") {
+                do {
+                  let models = try await runtime.availableModels(provider: provider)
+                  guard !Task.isCancelled else { return nil as [ModelDescriptor]? }
+                  services.modelCatalog.store(models, for: provider)
+                  if models.isEmpty { await terminal.note("Provider '\(provider)' returned no models.") }
+                  return models
+                } catch {
+                  if !Task.isCancelled {
+                    await terminal.line("error: \(error.localizedDescription)", to: .standardError)
+                    if let hint = providerScanHint(error: error, providerID: provider,
+                      configuration: config, services: services) {
+                      await terminal.line(hint, to: .standardError)
+                    }
+                  }
+                  return nil
+                }
+              }
+              if discovery.interrupted { return false }
+              if let models = discovery.value, !models.isEmpty {
+                await parkReader()
+                let items = models.map { model in
+                  (model.id, model.displayName == model.id ? model.id : "\(model.id) · \(model.displayName)")
+                }
+                selected = await pick("Select a model for chat and tasks · \(provider)",
+                  items: items, current: session.profile.model).map { shellQuote("\(provider)::\($0)") }
+              } else {
+                selected = nil
+              }
+            case "/provider":
+              let items = await runtime.availableProviders().map { provider in
+                (provider.id, provider.displayName == provider.id.rawValue
+                  ? provider.id.rawValue : "\(provider.id) · \(provider.displayName)")
+              }
+              selected = await pick("Select a provider", items: items, current: session.profile.provider)
+                .map { "use " + shellQuote($0.rawValue) }
+            case "/agent":
+              let items = (configuration?.agents ?? []).filter(\.isEnabled).sorted {
+                $0.id.localizedStandardCompare($1.id) == .orderedAscending
+              }.map { ($0.id, "\($0.id) · \($0.provider)::\($0.model)") }
+              let id = await pick("Select a primary agent · switching can clear this chat",
+                items: items, current: session.profile.agentID)
+              selected = id == session.profile.agentID ? nil : id.map { "use \($0)" }
+            default:
+              let items = workspace.orderedChats.map { chat in
+                let marker = chat.isArchived ? " · archived" : (chat.isPinned ? " · pinned" : "")
+                let title = chat.id == session.id ? session.chat.displayTitle : chat.displayTitle
+                return (chat.id, "\(title) · \(chat.primaryAgent.id)\(marker)")
+              }
+              selected = await pick("Select a chat", items: items, current: session.id)
+                .map { "use \($0.uuidString)" }
+            }
+            guard let selected else {
+              await releaseIfIdle(workspace: workspace)
+              return false
+            }
+            argument = selected
+            commandText = "\(name) \(argument)"
+          } else {
+            commandText = text
+          }
           if name == "/app" {
             do {
               let fields = try shellWords(argument)
@@ -3986,7 +4101,7 @@ extension MaiCLI {
           if editsInTerminal {
             await withTurnInterruptSetAside {
               exits = await handleCommand(
-                text,
+                commandText,
                 session: &session,
                 runtime: runtime,
                 plugins: plugins,
@@ -4007,7 +4122,6 @@ extension MaiCLI {
               name == "/vdb" || name == "/theme" || name == "/reset" || name == "/highlight" || name == "/set"
               && argument.split(whereSeparator: \.isWhitespace).first?.lowercased()
                 .hasPrefix("ui.") == true
-            let commandText = text
             let command = await runForeground(name, resumeInput: !changesInput) {
               await runCommand(
                 commandText,

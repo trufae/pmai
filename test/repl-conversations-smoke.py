@@ -216,9 +216,13 @@ def main(binary):
                 assert '#2>' in screen[26], screen
                 send('/jobs focus main\r')
                 wait_for('Messages go to this chat again.')
-                send('/subagents\r')
+                send('/subagents list\r')
                 wait_for('Agent conversations:')
                 assert 'First child' in output() and 'Second child' in output(), screen
+                send('/subagents\r')
+                wait_for('Select an agent conversation')
+                send('j\r')
+                wait_until(lambda: '#2>' in screen.get(26, ''))
                 send('/exit\r')
                 deadline = time.monotonic() + 10
                 while process.poll() is None:
@@ -297,7 +301,9 @@ def main(binary):
                 wait_until(lambda: '2 New chat' in screen.get(1, '') and 'unsent first tab' not in screen[26])
                 send('/chat rename Beta\r')
                 wait_until(lambda: '2 Beta' in screen.get(1, ''))
-                send('/tab prev\r')
+                send('/tab\r')
+                wait_for('Select a tab')
+                send('k\r')
                 wait_until(lambda: 'unsent first tab' in screen[26])
                 send('\x7f' * len('unsent first tab') + '/chat rename Alpha\r')
                 wait_until(lambda: '1 Alpha' in screen.get(1, ''))
