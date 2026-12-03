@@ -9,6 +9,7 @@ struct RemoteToolPermissionView: View {
   @State private var editedRawInput: JSONValue?
   @State private var showingEditor = false
   @State private var showingYoloConfirmation = false
+  @State private var customLimit = ""
 
   private var rawInput: JSONValue? { editedRawInput ?? permission.rawInput }
   private var allowOnce: RemoteAgentPermission.Option? {
@@ -92,7 +93,7 @@ struct RemoteToolPermissionView: View {
     .padding(.vertical, 8)
   }
 
-  private var runLimitActions: some View {
+  @ViewBuilder private var runLimitActions: some View {
     ForEach(permission.options) { option in
       Button {
         onAnswer(option.id, nil)
@@ -101,6 +102,19 @@ struct RemoteToolPermissionView: View {
       }
       .buttonStyle(.bordered)
       .controlSize(.large)
+    }
+    if permission.localPromptID != nil {
+      HStack {
+        TextField("Custom limit", text: $customLimit)
+          .keyboardType(.numberPad)
+          .textFieldStyle(.roundedBorder)
+        Button("Set & Continue") { onAnswer("extend \(customLimit)", nil) }
+          .buttonStyle(.bordered)
+          .disabled((Int(customLimit) ?? 0) <= 0)
+      }
+      Text("Changing this limit also saves it on the host.")
+        .font(.footnote)
+        .foregroundStyle(.secondary)
     }
   }
 

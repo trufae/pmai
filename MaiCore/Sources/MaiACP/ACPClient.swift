@@ -24,6 +24,7 @@ public actor ACPClient {
     public var webSocketURL: URL?
     public var bearerToken: String?
     public var resumeID: String?
+    public var followsLocalREPL = false
     public var sessionID: String?
     public var forwirohInvitation: String?
     public var mcpServers: [JSONValue] = []
@@ -626,6 +627,14 @@ public actor ACPClient {
 
   public func injectionSupported() async -> Bool { supportsInjection }
 
+  public func sendLocalREPLInput(_ text: String, promptID: String? = nil) async throws {
+    guard let peer, let sessionID, sessionLoaded else { throw JSONRPCTransportError.closed }
+    _ = try await peer.request(ACP.Method.localREPLInput, params: .object([
+      "sessionId": .string(sessionID), "text": .string(text),
+      "promptId": promptID.map(JSONValue.string) ?? .null,
+    ]), timeout: 30)
+  }
+
   public func inject(_ text: String) async throws {
     guard supportsInjection, let peer, let sessionID, sessionLoaded else {
       throw JSONRPCError.invalidParams("This host does not support message injection")
@@ -874,6 +883,7 @@ public actor ACPClient {
         params: .object([
           "_meta": .object(["pmai": .object([
             "resumeId": configuration.resumeID.map(JSONValue.string) ?? .null,
+            "localREPL": .bool(configuration.followsLocalREPL),
           ])]),
           "protocolVersion": .integer(ACP.protocolVersion),
           "clientInfo": .object([

@@ -32,6 +32,7 @@ public enum ACP {
     public static let providerStatus = "_pmai/status"
     public static let sessionPrompt = "session/prompt"
     public static let sessionCancel = "session/cancel"
+    public static let localREPLInput = "_pmai/session/repl_input"
     public static let sessionSetConfigOption = "session/set_config_option"
     public static let sessionUpdate = "session/update"
     public static let requestPermission = "session/request_permission"
@@ -46,7 +47,7 @@ public enum ACP {
       params?.objectValue?["_meta"]?.objectValue?["pmai"]?.objectValue?["runLimit"]?.stringValue
     }
 
-    var permissionOption: JSONValue {
+    public var permissionOption: JSONValue {
       let name: String
       switch self {
       case .extend: name = "Double limit & continue"

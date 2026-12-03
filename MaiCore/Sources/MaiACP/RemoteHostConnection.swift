@@ -48,6 +48,7 @@ public struct RemoteHostConnection: Codable, Sendable {
   }
 
   public func makeSession(cwd: String? = nil, sessionID: String? = nil, resumeID: String? = nil,
+    followsLocalREPL: Bool = false,
     configuration: URLSessionConfiguration = .ephemeral,
     onUpdate: (@Sendable (JSONValue) async -> Void)? = nil,
     onPermission: (@Sendable (JSONValue) async throws -> String?)? = nil,
@@ -65,7 +66,9 @@ public struct RemoteHostConnection: Codable, Sendable {
         sessionID: sessionID, configuration: configuration,
         onUpdate: onUpdate, onPermission: permission, onDisconnect: onDisconnect)
     }
-    return ACPClient(configuration: try acpConfiguration(cwd: cwd ?? self.cwd, sessionID: sessionID, resumeID: resumeID),
+    var config = try acpConfiguration(cwd: cwd ?? self.cwd, sessionID: sessionID, resumeID: resumeID)
+    config.followsLocalREPL = followsLocalREPL
+    return ACPClient(configuration: config,
       onUpdate: onUpdate, onPermission: onPermission,
       onPermissionResponse: onPermissionResponse, onDisconnect: onDisconnect,
       onConnectionFailure: onConnectionFailure)

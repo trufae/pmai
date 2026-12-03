@@ -33,6 +33,7 @@ struct ChatComposer: View {
   let isCollapsed: Bool
   let onExpand: () -> Void
   let onBrowseRemoteFiles: () -> Void
+  let onOpenRemoteTerminal: () -> Void
   @Binding var queuedMessagePendingEdit: QueuedChatMessage?
   @ObservedObject var liveVoiceSession: LiveVoiceSession
   @FocusState private var composerFocused: Bool
@@ -575,12 +576,19 @@ struct ChatComposer: View {
       if !pendingAttachments.isEmpty {
         pendingAttachmentStrip
       }
+      if let remoteChat, remoteChat.permissions.isEmpty, let question = remoteChat.localPromptQuestion {
+        Text(question)
+          .font(.caption)
+          .foregroundStyle(.secondary)
+          .textSelection(.enabled)
+          .padding(.horizontal, 12)
+      }
       HStack(alignment: .bottom, spacing: 10) {
         toolMenu
 
         HStack(alignment: .bottom, spacing: 4) {
           TextField(
-            isResponding
+            remoteChat?.localPromptID != nil ? "Reply to terminal prompt…" : isResponding
               ? (remoteChat == nil ? "Queue a message..." : "Send to running agent...") : placeholder,
             text: draftBinding, axis: .vertical
           )
@@ -1172,6 +1180,13 @@ struct ChatComposer: View {
             && !store.settings.isOffline
         } ?? true,
         action: openWorkingFolderMenu)
+      if let remoteChat, !remoteChat.conversation.cwd.isEmpty {
+        toolMenuButton("Open Host Terminal", systemImage: "terminal",
+          isEnabled: remoteChat.bookmark.requiresApproval != true && !store.settings.isOffline) {
+          showingToolMenu = false
+          onOpenRemoteTerminal()
+        }
+      }
       Divider()
       toolMenuButton(
         "Attach Document", systemImage: "doc.text",

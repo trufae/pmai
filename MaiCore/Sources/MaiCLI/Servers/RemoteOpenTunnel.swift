@@ -60,7 +60,13 @@ struct RemoteOpenTunnel: Sendable {
   private func run(_ arguments: [String], timeout: Int = 180) async throws -> String {
     let result = try await CapturedProcess.run(
       command, arguments: ["--profile", profile] + arguments, directory: directory,
-      timeout: TimeInterval(timeout), outputLimit: 64 * 1024)
+      timeout: TimeInterval(timeout), outputLimit: 64 * 1024, checkExit: false)
+    if result.exitCode != 0 {
+      let diagnostics = String(decoding: result.stderr.isEmpty ? result.stdout : result.stderr, as: UTF8.self)
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+      throw JSONRPCError.internalError("opentunnel exited with status \(result.exitCode)."
+        + (diagnostics.isEmpty ? "" : " " + diagnostics))
+    }
     return String(decoding: result.stdout + result.stderr, as: UTF8.self)
       .trimmingCharacters(in: .whitespacesAndNewlines)
   }

@@ -1117,7 +1117,9 @@ struct ChatView: View {
                   enabled: run.isActivity,
                   summary: run.isActivity
                     ? MessageRenderCache.activitySummary(for: run.messages) : .init(),
-                  isLive: run.messages.last.map { isWaitingForResponse($0) } ?? false,
+                  isLive: (remoteChat?.waitingForInput != true)
+                    && (run.messages.last.map { isWaitingForResponse($0) } ?? false),
+                  showsActivityPreview: remoteChat != nil,
                   forceExpanded: isMessageSelectionMode
                 ) {
                   ForEach(run.messages) { message in
@@ -1264,7 +1266,7 @@ struct ChatView: View {
                 }
               }
             }
-            if remoteChat?.responding == true {
+            if let remoteChat, remoteChat.responding, !remoteChat.waitingForInput {
               AssistantTypingIndicator(fontSize: store.settings.appearance.fontSize)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 8)
@@ -2657,6 +2659,7 @@ struct ChatView: View {
         isCollapsed: isComposerCollapsed,
         onExpand: { landscapeComposerExpanded = true },
         onBrowseRemoteFiles: { onShowWorkspace(.files) },
+        onOpenRemoteTerminal: { onShowWorkspace(.terminal) },
         queuedMessagePendingEdit: $queuedMessagePendingEdit,
         liveVoiceSession: liveVoiceSession
       )

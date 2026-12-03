@@ -13,11 +13,12 @@ public struct ACPConversationMessage: Codable, Identifiable, Equatable, Sendable
   public var toolInput: JSONValue?
   public var createdAt: Date?
   public var remoteID: String?
+  public var toolTiming: ToolRunTiming?
 
   public init(
     id: UUID = UUID(), role: String, text: String, toolID: String? = nil,
     status: String? = nil, toolName: String? = nil, toolInput: JSONValue? = nil,
-    createdAt: Date? = Date(), remoteID: String? = nil
+    createdAt: Date? = Date(), remoteID: String? = nil, toolTiming: ToolRunTiming? = nil
   ) {
     self.id = id
     self.role = role
@@ -28,10 +29,11 @@ public struct ACPConversationMessage: Codable, Identifiable, Equatable, Sendable
     self.toolInput = toolInput
     self.createdAt = createdAt
     self.remoteID = remoteID
+    self.toolTiming = toolTiming
   }
 
   private enum CodingKeys: String, CodingKey {
-    case id, role, text, toolID, status, toolName, toolInput, createdAt, remoteID
+    case id, role, text, toolID, status, toolName, toolInput, createdAt, remoteID, toolTiming
   }
 
   public init(from decoder: Decoder) throws {
@@ -46,6 +48,7 @@ public struct ACPConversationMessage: Codable, Identifiable, Equatable, Sendable
     toolInput = try values.decodeIfPresent(JSONValue.self, forKey: .toolInput)
     createdAt = try values.decodeIfPresent(Date.self, forKey: .createdAt)
     remoteID = try values.decodeIfPresent(String.self, forKey: .remoteID)
+    toolTiming = try values.decodeIfPresent(ToolRunTiming.self, forKey: .toolTiming)
   }
 }
 
@@ -57,7 +60,10 @@ public enum ACPConversationTranscript {
     return messages
   }
 
-  static func snapshot(_ transcript: [AgentMessage], toolInputs: [String: JSONValue] = [:]) -> JSONValue {
+  public static func snapshot(
+    _ transcript: [AgentMessage], toolInputs: [String: JSONValue] = [:],
+    timings: [String: ToolRunTiming] = [:], live: [ACPConversationMessage] = []
+  ) -> JSONValue {
     var messages: [JSONValue] = []
     var calls: [String: ToolCall] = [:]
     for message in transcript {
@@ -70,14 +76,31 @@ public enum ACPConversationTranscript {
             "toolID": .string(result.callID), "toolName": .string(call?.name ?? "Tool"),
             "toolInput": toolInputs[result.callID] ?? call?.arguments ?? .null,
             "status": .string(result.isError ? "failed" : "completed"), "text": .string(result.text),
+            "_pmaiTiming": timingJSON(timings[result.callID]),
           ]))
         }
-      } else if (message.role == .user || message.role == .assistant), !message.text.isEmpty {
-        messages.append(.object([
-          "remoteID": .string(message.id), "role": .string(message.role.rawValue),
-          "text": .string(message.text),
-        ]))
+      } else if message.role == .user || message.role == .assistant {
+        if !message.reasoning.isEmpty, message.role == .assistant {
+          messages.append(.object([
+            "remoteID": .string(message.id + "/thought"), "role": .string("thought"),
+            "text": .string(message.reasoning),
+          ]))
+        }
+        if !message.text.isEmpty {
+          messages.append(.object([
+            "remoteID": .string(message.id), "role": .string(message.role.rawValue),
+            "text": .string(message.text),
+          ]))
+        }
       }
+    }
+    messages += live.map { message in
+      .object([
+        "remoteID": .string(message.remoteID ?? message.id.uuidString), "role": .string(message.role),
+        "text": .string(message.text), "toolID": message.toolID.map(JSONValue.string) ?? .null,
+        "toolName": message.toolName.map(JSONValue.string) ?? .null, "toolInput": message.toolInput ?? .null,
+        "status": message.status.map(JSONValue.string) ?? .null, "_pmaiTiming": timingJSON(message.toolTiming),
+      ])
     }
     return .object(["sessionUpdate": .string("_pmai/message_snapshot"), "messages": .array(messages)])
   }
@@ -103,7 +126,7 @@ public enum ACPConversationTranscript {
           toolID: fields["toolID"]?.stringValue, status: fields["status"]?.stringValue,
           toolName: fields["toolName"]?.stringValue, toolInput: fields["toolInput"],
           createdAt: fields["created"]?.numberValue.map { Date(timeIntervalSince1970: $0 / 1000) },
-          remoteID: remoteID)
+          remoteID: remoteID, toolTiming: timing(from: fields["_pmaiTiming"]))
       }
       if object["preserveHistory"]?.boolValue == true {
         // OpenCode's active context can omit earlier messages or content parts.
@@ -148,12 +171,13 @@ public enum ACPConversationTranscript {
           messages[index].toolName = name
         }
         if let input = object["rawInput"] { messages[index].toolInput = input }
+        if let timing = timing(from: object["_pmaiTiming"]) { messages[index].toolTiming = timing }
       } else {
         messages.append(.init(role: "tool",
           text: [object["title"]?.stringValue ?? "Tool", content].filter { !$0.isEmpty }.joined(separator: "\n"),
           toolID: id, status: object["status"]?.stringValue,
           toolName: object["name"]?.stringValue ?? object["title"]?.stringValue,
-          toolInput: object["rawInput"]))
+          toolInput: object["rawInput"], toolTiming: timing(from: object["_pmaiTiming"])))
       }
     case "plan":
       let text = (object["entries"]?.arrayValue ?? []).compactMap {
@@ -162,5 +186,45 @@ public enum ACPConversationTranscript {
       if !text.isEmpty { messages.append(.init(role: "plan", text: text)) }
     default: break
     }
+  }
+
+  public static func timingJSON(_ timing: ToolRunTiming?) -> JSONValue {
+    guard let timing else { return .null }
+    return .object([
+      "start": .number(timing.startedAt.timeIntervalSince1970),
+      "end": timing.finishedAt.map { .number($0.timeIntervalSince1970) } ?? .null,
+    ])
+  }
+
+  private static func timing(from value: JSONValue?) -> ToolRunTiming? {
+    guard let fields = value?.objectValue, let start = fields["start"]?.numberValue,
+      start.isFinite, start >= 0 else { return nil }
+    let end = fields["end"]?.numberValue
+    if let end, !end.isFinite || end < start { return nil }
+    return .init(startedAt: Date(timeIntervalSince1970: start),
+      finishedAt: end.map { Date(timeIntervalSince1970: $0) })
+  }
+
+  public static func toolUpdate(
+    _ call: ToolCall, kind: ACP.Update, timing: ToolRunTiming?
+  ) -> JSONValue {
+    .object([
+      "sessionUpdate": .string(kind.rawValue), "toolCallId": .string(call.id),
+      "title": .string(call.name), "name": .string(call.name),
+      "rawInput": call.arguments, "status": .string("in_progress"),
+      "_pmaiTiming": timingJSON(timing),
+    ])
+  }
+
+  public static func toolFinished(_ result: ToolResult, timing: ToolRunTiming?) -> JSONValue {
+    .object([
+      "sessionUpdate": .string(ACP.Update.toolCallUpdate.rawValue),
+      "toolCallId": .string(result.callID),
+      "status": .string(result.isError ? "failed" : "completed"),
+      "_pmaiTiming": timingJSON(timing),
+      "content": .array([
+        .object(["type": .string("content"), "content": ACP.ContentBlock.text(result.text).json]),
+      ]),
+    ])
   }
 }

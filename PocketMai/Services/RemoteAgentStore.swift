@@ -70,6 +70,7 @@ struct RemoteAgentBookmark: Codable, Identifiable, Sendable {
     onConnectionFailure: (@Sendable (any Error) async -> Void)? = nil
   ) throws -> any RemoteSessionClient {
     try connection(token: token, cwd: cwd).makeSession(sessionID: sessionID, resumeID: resumeID,
+      followsLocalREPL: onUpdate != nil && resumeID != nil,
       configuration: httpConfiguration, onUpdate: onUpdate, onPermission: onPermission,
       onPermissionResponse: onPermissionResponse, onDisconnect: onDisconnect,
       onConnectionFailure: onConnectionFailure)
@@ -146,7 +147,7 @@ private extension ACPConversationMessage {
         toolName: toolName ?? (role == "plan" ? "Plan" : "Remote"),
         argumentsJSON: toolInput?.compactJSONString ?? "",
         result: failed ? "Error: \(text)"
-          : [status, text].compactMap { $0 }.joined(separator: "\n"))
+          : [status, text].compactMap { $0 }.joined(separator: "\n"), timing: toolTiming)
     }
     return ChatMessage(
       id: id, role: ChatRole(rawValue: role) ?? .assistant, text: text,
@@ -747,6 +748,7 @@ struct RemoteAgentPermission: Identifiable {
   let supportsYolo: Bool
   let isRunLimit: Bool
   let options: [Option]
+  var localPromptID: String? = nil
   struct Option: Identifiable {
     let id: String
     let name: String
@@ -771,6 +773,10 @@ final class RemoteAgentChat {
   var connected = false
   private(set) var isConnecting = false
   private(set) var responding = false
+  private(set) var localREPL = false
+  private(set) var localPromptID: String?
+  private(set) var localPromptQuestion: String?
+  var waitingForInput: Bool { localPromptID != nil || !permissions.isEmpty }
   private(set) var injecting = false
   var unsentPrompt: String?
   private var supportsInjection = false
@@ -872,11 +878,11 @@ final class RemoteAgentChat {
   }
 
   var canManage: Bool {
-    conversation.sessionID == nil
-      || store.host(bookmark.id)?.workspace?.canManageSessions == true
+    !localREPL && (conversation.sessionID == nil
+      || store.host(bookmark.id)?.workspace?.canManageSessions == true)
   }
 
-  var supportsFork: Bool { bookmark.backend != .openCode }
+  var supportsFork: Bool { !localREPL && bookmark.backend != .openCode }
 
   func workspaceAgents() async throws -> [RemoteWorkspaceAgent] {
     guard !isOffline() else { throw InternetAccessError.offline }
@@ -900,7 +906,7 @@ final class RemoteAgentChat {
     }
   }
 
-  var canSend: Bool { connected && !busy && !isOffline() }
+  var canSend: Bool { connected && !busy && !waitingForInput && !isOffline() }
 
   var providerModelLabel: String {
     let provider = configurationOptions.first { $0.id == "provider" }
@@ -917,7 +923,8 @@ final class RemoteAgentChat {
   var canSubmit: Bool {
     !isOffline() && store.host(bookmark.id)?.requiresApproval != true
       && (bookmark.backend != .openCode || !conversation.cwd.isEmpty)
-      && (!busy || (connected && responding && supportsInjection && !injecting))
+      && (!busy || (connected && (localREPL || (responding && supportsInjection)) && !injecting))
+      && permissions.isEmpty && !injecting
   }
 
   var remoteToolOptions: [RemoteSessionOption] {
@@ -936,7 +943,7 @@ final class RemoteAgentChat {
     }
   }
 
-  var supportsHistoryRewind: Bool { historyRewindSupported }
+  var supportsHistoryRewind: Bool { historyRewindSupported && !localREPL }
 
   func canResubmit(_ messageID: UUID) -> Bool {
     canSubmit && sourceMessage(messageID) != nil
@@ -970,6 +977,10 @@ final class RemoteAgentChat {
       return
     }
     conversation.unsentMessages?.removeAll { $0.id == messageID }
+    if localREPL {
+      sendLocalInput(unsent.message.text, promptID: localPromptID)
+      return
+    }
     submit(unsent.message.text, command: unsent.command, skillID: unsent.skillID,
       messageID: messageID)
   }
@@ -981,7 +992,7 @@ final class RemoteAgentChat {
   }
 
   func canEdit(_ message: ChatMessage) -> Bool {
-    guard canSend, message.role == .user || message.role == .assistant else { return false }
+    guard canSend, !localREPL, message.role == .user || message.role == .assistant else { return false }
     if messageEditingSupported { return editableMessage(message.id) != nil }
     return supportsHistoryRewind && message.role == .user
       && sourceMessage(message.id)?.remoteID != nil
@@ -1005,6 +1016,7 @@ final class RemoteAgentChat {
 
   func canDelete(_ messageID: UUID) -> Bool {
     if isUnsent(messageID) { return !isSendingUnsent(messageID) }
+    guard !localREPL else { return false }
     if messageEditingSupported, editableMessage(messageID) != nil { return canSend }
     return canSend && supportsHistoryRewind && messages.contains {
       $0.id == messageID && $0.remoteID != nil
@@ -1087,7 +1099,7 @@ final class RemoteAgentChat {
 
   func refreshConfiguration(force: Bool = false) async {
     guard force || !configurationLoaded else { return }
-    guard connected, !settingsLoading, !isOffline(), let client else { return }
+    guard connected, !localREPL, !settingsLoading, !isOffline(), let client else { return }
     settingsRefreshing = true
     settingsError = nil
     let attempt = generation
@@ -1250,6 +1262,9 @@ final class RemoteAgentChat {
     reconnectTask = nil
     busy = true
     responding = false
+    localREPL = false
+    localPromptID = nil
+    localPromptQuestion = nil
     error = nil
     isConnecting = true
     status = "Connecting…"
@@ -1287,7 +1302,8 @@ final class RemoteAgentChat {
         store.setConnectionFailed(!connected, for: bookmark.id)
         connectingHistory = nil
         isConnecting = false
-        status = connected ? (responding ? "Responding…" : "Connected") : "Disconnected"
+        status = connected ? (waitingForInput ? "Waiting for input" : responding ? "Responding…" : "Connected")
+          : "Disconnected"
         if connected {
           catalogTask = Task { [weak self] in await self?.refreshPromptCatalog() }
         }
@@ -1325,7 +1341,10 @@ final class RemoteAgentChat {
     let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !text.isEmpty || command != nil || skillID != nil, canSubmit else { return false }
     guard !connected else {
-      if responding { inject(text) } else { submit(text, command: command, skillID: skillID) }
+      if localREPL { sendLocalInput(RemotePromptRequest(text: text, command: command, skillID: skillID).draft,
+        promptID: localPromptID) }
+      else if responding { inject(text) }
+      else { submit(text, command: command, skillID: skillID) }
       return true
     }
     let unsent = RemoteUnsentMessage(
@@ -1339,6 +1358,26 @@ final class RemoteAgentChat {
     pendingPrompt = unsent.id
     connect()
     return true
+  }
+
+  private func sendLocalInput(_ text: String, promptID: String?) {
+    guard let client = client as? ACPClient, !injecting else { return }
+    injecting = true
+    pendingInjection = text
+    error = nil
+    let attempt = generation
+    Task {
+      defer {
+        if generation == attempt { injecting = false; pendingInjection = nil }
+      }
+      do {
+        try await client.sendLocalREPLInput(text, promptID: promptID)
+      } catch {
+        guard generation == attempt else { return }
+        if promptID == nil { unsentPrompt = text }
+        self.error = error.localizedDescription
+      }
+    }
   }
 
   private func inject(_ text: String) {
@@ -1482,6 +1521,9 @@ final class RemoteAgentChat {
     settingsError = nil
     busy = false
     responding = false
+    localREPL = false
+    localPromptID = nil
+    localPromptQuestion = nil
     injecting = false
     supportsInjection = false
     status = "Disconnected"
@@ -1522,6 +1564,9 @@ final class RemoteAgentChat {
     isConnecting = false
     busy = false
     responding = false
+    localREPL = false
+    localPromptID = nil
+    localPromptQuestion = nil
     injecting = false
     historyRewindSupported = false
     messageEditingSupported = false
@@ -1536,12 +1581,18 @@ final class RemoteAgentChat {
   }
 
   func answer(_ id: UUID, optionID: String?, rawInput: JSONValue? = nil) {
+    if let promptID = permissions.first(where: { $0.id == id })?.localPromptID {
+      sendLocalInput(optionID ?? "stop", promptID: promptID)
+      return
+    }
     permissions.removeAll { $0.id == id }
     permissionReplies.removeValue(forKey: id)?.resume(
       returning: optionID.map { ACPPermissionResponse(optionID: $0, rawInput: rawInput) })
+    if connected, !waitingForInput { status = responding ? "Responding…" : "Connected" }
   }
 
   private func cancelPermissions() {
+    permissions.removeAll { $0.localPromptID != nil }
     for id in Array(permissionReplies.keys) { answer(id, optionID: nil) }
   }
 
@@ -1578,6 +1629,7 @@ final class RemoteAgentChat {
             supportsYolo: pmai?["yolo"]?.boolValue == true,
             isRunLimit: ACP.RunLimitChoice.summary(from: request) != nil,
             options: options))
+        if connected { status = "Waiting for input" }
       }
     } onCancel: {
       Task { @MainActor [weak self] in self?.answer(id, optionID: nil) }
@@ -1592,9 +1644,25 @@ final class RemoteAgentChat {
       contextUsage = ContextUsage(acpUpdate: update)
     } else if kind == "_pmai/session_state", let running = object["running"]?.boolValue {
       responding = running
-      if !running { flushMessages(); cancelPermissions(); persist() }
+      localREPL = object["localREPL"]?.boolValue == true
+      localPromptID = object["modal"]?.objectValue?["id"]?.stringValue
+      localPromptQuestion = object["modal"]?.objectValue?["question"]?.stringValue
+      if !running || waitingForInput { flushMessages() }
+      permissions.removeAll { $0.localPromptID != nil }
+      if !running { cancelPermissions(); persist() }
+      if let limit = object["limit"]?.objectValue,
+        let promptID = limit["id"]?.stringValue, promptID == localPromptID,
+        let id = UUID(uuidString: String(promptID.dropFirst("limit-".count))),
+        let summary = limit["summary"]?.stringValue {
+        permissions.append(.init(id: id, title: summary, details: "", kind: "", rawInput: nil,
+          supportsEditing: false, supportsYolo: false, isRunLimit: true,
+          options: ACP.RunLimitChoice.allCases.map { choice in
+            .init(id: choice.rawValue, name: choice.permissionOption.objectValue?["name"]?.stringValue ?? choice.rawValue,
+              kind: "")
+          }, localPromptID: promptID))
+      }
       busy = running || operation != nil
-      status = running ? "Responding…" : "Connected"
+      status = waitingForInput ? "Waiting for input" : running ? "Responding…" : "Connected"
     } else if kind == "config_option_update" {
       contextUsage = nil
       configurationOptions = RemoteSessionOption.parse(object["configOptions"])
@@ -1629,7 +1697,7 @@ final class RemoteAgentChat {
         }
         guard messagePublishTask == nil else { return }
         messagePublishTask = Task { [weak self] in
-          do { try await Task.sleep(for: .seconds(1)) } catch { return }
+          do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
           self?.flushMessages()
         }
       }

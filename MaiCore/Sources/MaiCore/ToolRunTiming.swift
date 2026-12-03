@@ -1,7 +1,7 @@
 import Foundation
 
 /// Wall-clock bounds, so overlapping calls are counted once in group summaries.
-public struct ToolRunTiming: Equatable, Sendable {
+public struct ToolRunTiming: Codable, Equatable, Sendable {
   public var startedAt: Date
   public var finishedAt: Date?
 

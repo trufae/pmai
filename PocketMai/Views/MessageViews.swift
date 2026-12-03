@@ -290,6 +290,7 @@ private struct MessageBubbleContent: View, @MainActor Equatable {
             summary: MessageActivitySummary(
               parts: prepared.parts[range], stats: message.stats),
             isLive: isLiveAssistantResponse && range.upperBound == prepared.parts.count,
+            showsActivityPreview: compactMetadata,
             forceExpanded: isFullChatScreenshotRendering
           ) {
             ForEach(Array(prepared.parts[range])) { part in
@@ -1700,6 +1701,7 @@ struct MessageActivitySummary {
   var failedCount = 0
   var reasoning = ""
   var lastTool = ""
+  var latestPreview = ""
   var stats: GenerationStats?
 
   init() {}
@@ -1713,8 +1715,10 @@ struct MessageActivitySummary {
         timings.append(section.toolTiming)
         if entry.hasError { failedCount += 1 }
         lastTool = entry.preview
+        latestPreview = entry.preview
       case .reasoning(_, let section):
         reasoning = section.content
+        latestPreview = reasoningPreview
       default:
         break
       }
@@ -1730,6 +1734,15 @@ struct MessageActivitySummary {
 
   var reasoningPreview: String {
     reasoning.suffix(240).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+  }
+
+  func toolDuration(isLive: Bool, now: Date) -> String? {
+    let known = timings.compactMap { $0 }
+    guard !known.isEmpty, known.count == timings.count,
+      (isLive || known.allSatisfy({ $0.finishedAt != nil })),
+      let start = known.map(\.startedAt).min(),
+      let end = known.map({ $0.finishedAt ?? now }).max() else { return nil }
+    return ModelUsageFormat.duration(max(0, end.timeIntervalSince(start)))
   }
 }
 
@@ -1751,6 +1764,7 @@ enum MessageRenderCache {
       summary.failedCount += next.failedCount
       if !next.reasoning.isEmpty { summary.reasoning = next.reasoning }
       if !next.lastTool.isEmpty { summary.lastTool = next.lastTool }
+      if !next.latestPreview.isEmpty { summary.latestPreview = next.latestPreview }
       if let stats = next.stats {
         if summary.stats == nil { summary.stats = stats } else { summary.stats?.merge(stats) }
       }
@@ -2559,6 +2573,7 @@ struct MessageActivityGroup<Content: View>: View {
   var enabled = true
   var summary = MessageActivitySummary()
   var isLive = false
+  var showsActivityPreview = false
   var forceExpanded = false
   @ViewBuilder var content: () -> Content
   @State private var expanded = false
@@ -2598,18 +2613,24 @@ struct MessageActivityGroup<Content: View>: View {
             )
           ) { context in
             HStack(spacing: 4) {
-              Text(summary.title(isLive: isLive, now: context.date))
+              Text(activityTitle(now: context.date))
                 .truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .leading)
               if summary.failedCount > 0 {
                 Text("· \(summary.failedCount) failed").foregroundStyle(Color.red)
               }
-              Spacer(minLength: 8)
-              ReasoningSpeedLabel(
-                content: summary.reasoning, isStreaming: isLive, stats: summary.stats
-              )
-              .font(.caption2.monospacedDigit())
-              .foregroundStyle(.tertiary)
-              .fixedSize()
+              if showsActivityPreview {
+                if let duration = summary.toolDuration(isLive: isLive, now: context.date) {
+                  Text(duration).foregroundStyle(.tertiary).fixedSize()
+                }
+              } else {
+                ReasoningSpeedLabel(
+                  content: summary.reasoning, isStreaming: isLive, stats: summary.stats
+                )
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(.tertiary)
+                .fixedSize()
+              }
             }
             .font(.caption.monospacedDigit())
             .foregroundStyle(.secondary)
@@ -2620,7 +2641,7 @@ struct MessageActivityGroup<Content: View>: View {
           .layoutPriority(1)
         }
         .disclosureGroupStyle(ActivityDisclosureStyle())
-        if isLive, !isExpanded, !summary.reasoningPreview.isEmpty || !summary.lastTool.isEmpty {
+        if !showsActivityPreview, isLive, !isExpanded, !summary.reasoningPreview.isEmpty || !summary.lastTool.isEmpty {
           Button {
             revealReasoning = true
             expanded = true
@@ -2648,6 +2669,13 @@ struct MessageActivityGroup<Content: View>: View {
       }
       .environment(\.messageActivityExpandedReasoning, revealReasoning)
     }
+  }
+
+  private func activityTitle(now: Date) -> String {
+    guard showsActivityPreview else { return summary.title(isLive: isLive, now: now) }
+    if !summary.latestPreview.isEmpty { return summary.latestPreview }
+    if summary.timings.isEmpty { return "Activity" }
+    return summary.timings.count == 1 ? "1 tool call" : "\(summary.timings.count) tool calls"
   }
 }
 

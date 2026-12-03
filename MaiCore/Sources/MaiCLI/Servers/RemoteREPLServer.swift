@@ -90,6 +90,8 @@ actor RemoteREPLServer {
   private var forwiroh: ForwirohRemote?
   private var forwirohWatcher: Task<Void, Never>?
   private var servingTerminal: TerminalWriter?
+  private var replEndpoint: LoopbackJSONRPCServer?
+  private var replChat: RemoteREPLChat?
   private struct PendingClient {
     var clientID: String
     var name: String
@@ -109,7 +111,8 @@ actor RemoteREPLServer {
 
   func start(
     _ arguments: [String], configuration: MaiConfiguration, agent: AgentDefinition,
-    runtime: AgentRuntime? = nil, cwd: URL, terminal: TerminalWriter? = nil
+    runtime: AgentRuntime? = nil, cwd: URL, terminal: TerminalWriter? = nil,
+    repl: (RemoteREPLChat, AsyncStream<REPLEvent>.Continuation)? = nil
   ) async throws {
     if task != nil {
       guard arguments.isEmpty else {
@@ -246,13 +249,30 @@ actor RemoteREPLServer {
         guard let self else { throw CancellationError() }
         return try await self.requestPairing(id: id, name: name, source: source, terminal: terminal)
       })
-    let gateway = ACPWebSocketGateway.Configuration(
-      host: bindAddress, port: port,
-      tokenFile: tokenFile, command: executable, arguments: childArguments, workingDirectory: cwd,
-      pairing: pairing, resumable: true, connections: connections)
     let tunnel =
       try connectionProtocol == .opentunnel && flags["--url"] == nil
       ? RemoteOpenTunnel(directory: directory) : nil
+    var childEnvironment: [String: String]?
+    if let (chat, events) = repl {
+      let endpoint = LoopbackJSONRPCServer(maxBodyBytes: 128 * 1024)
+      do {
+        let url = try await endpoint.start { message in
+          try await RemoteREPLInput.handle(message, chat: chat, events: events)
+        }
+        childEnvironment = ProcessInfo.processInfo.environment
+        childEnvironment?[RemoteREPLInput.endpointKey] = url
+        replEndpoint = endpoint
+        replChat = chat
+        await chat.setEnabled(true)
+      } catch {
+        await endpoint.close()
+        throw error
+      }
+    }
+    let gateway = ACPWebSocketGateway.Configuration(
+      host: bindAddress, port: port,
+      tokenFile: tokenFile, command: executable, arguments: childArguments, workingDirectory: cwd,
+      pairing: pairing, resumable: true, connections: connections, environment: childEnvironment)
     let (ready, signal) = AsyncStream<Result<Void, any Error>>.makeStream()
     generation += 1
     let attempt = generation
@@ -573,6 +593,12 @@ actor RemoteREPLServer {
   }
 
   private func stopPublisher() async {
+    let endpoint = replEndpoint
+    let chat = replChat
+    replEndpoint = nil
+    replChat = nil
+    await chat?.setEnabled(false)
+    await endpoint?.close()
     forwirohWatcher?.cancel()
     forwirohWatcher = nil
     let node = forwiroh

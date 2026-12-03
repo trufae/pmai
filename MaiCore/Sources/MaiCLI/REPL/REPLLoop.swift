@@ -288,6 +288,7 @@ extension MaiCLI {
     let executable = (try? LocalExecutable.resolve(platformCommandLineArguments(environment: ProcessInfo.processInfo.environment)[0]))
       ?? URL(fileURLWithPath: CommandLine.arguments[0]).standardizedFileURL.path
     let remoteServer = RemoteREPLServer(home: home, executable: executable)
+    let remoteChat = RemoteREPLChat()
     /// Hands the loop's state to `pmai_run`, so a command the model runs
     /// starts from the same session, configuration and MCP catalogs the next
     /// typed command will see.
@@ -1054,6 +1055,37 @@ extension MaiCLI {
         waiting: status.animating || activeTurn != nil || loop.foregroundCommand != nil)
     }
 
+    func publishRemoteChat(_ id: UUID, running: Bool? = nil) async {
+      let messages: [AgentMessage]
+      let historyWindow: ChatHistoryWindow?
+      if id == session.id {
+        messages = session.history.messages
+        historyWindow = session.historyWindow
+      } else {
+        guard let chat = workspace.chats.first(where: { $0.id == id }) else { return }
+        messages = chat.messages
+        historyWindow = chat.historyWindow
+      }
+      let limit = loop.limitDecisions[id]
+      let question = modalPrompt(for: id)
+      let modal = question.flatMap { prompt in
+        prompt.input.id.map { ($0, String((prompt.question ?? prompt.status).prefix(2500))) }
+      }
+      let active = running ?? loop.chatTurns.values.contains { $0.chatID == id }
+      await remoteChat.checkpoint(
+        id, cwd: URL(fileURLWithPath: project.workingDirectory).resolvingSymlinksInPath().standardizedFileURL.path,
+        messages: messages, running: active, limit: limit.map { ("limit-\($0.id)", $0.reason.summary) },
+        modal: modal, historyStore: historyWindow == nil ? nil : store)
+    }
+
+    func publishRemoteChats() async {
+      guard await remoteChat.enabled else { return }
+      let retained = Set(tabs + [session.id])
+        .union(loop.chatTurns.values.compactMap(\.chatID)).union(loop.limitDecisions.keys)
+      await remoteChat.retain(retained)
+      for id in retained { await publishRemoteChat(id) }
+    }
+
     /// Lets the input thread read the next line. Settings that the editor
     /// reads are refreshed here, while the thread is parked and cannot race.
     func releaseReader(workspace: AgentChatWorkspace, duringForeground: Bool = false) async {
@@ -1344,11 +1376,15 @@ extension MaiCLI {
       let fileAccessLog = fileAccessLogs[ownerChatID] ?? session.fileAccessLog
       let voiceSink = pid == voicePID ? voiceSession : nil
       await voiceSink?.beginReply()
+      if let chatID { await publishRemoteChat(chatID, running: true) }
       let task = Task {
         try await withTaskCancellationHandler {
           try await REPLChatScope.$id.withValue(ownerChatID) {
             try await FileAccessLog.$current.withValue(fileAccessLog) {
               try await runtime.run(request, process: pid, deliverToParent: notifyParent) { event in
+                if let chatID, event.terminalContext.pid == pid {
+                  await remoteChat.record(event, chatID: chatID)
+                }
                 if separateChatOutput { await terminal.consumeChat(event, output: output, redactor: redactor) }
                 else { await output.consume(event, redactor: redactor) }
                 if event.terminalContext.pid == pid { await voiceSink?.consume(event) }
@@ -2685,6 +2721,64 @@ extension MaiCLI {
 
     func handleEvent(_ event: REPLEvent) async -> Bool {
       switch event {
+      case .remoteInput(let input):
+        let cwd = URL(fileURLWithPath: project.workingDirectory).resolvingSymlinksInPath().standardizedFileURL.path
+        guard !loop.exiting, ContinuousClock.now < input.deadline, input.cwd == cwd,
+          await remoteChat.owns(input.chatID, cwd: cwd), currentMessages(of: input.chatID) != nil
+        else {
+          input.answer.finish(throwing: JSONRPCError.invalidParams("The live REPL chat is unavailable"))
+          return false
+        }
+        let text = input.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, text == "/stop" || input.promptID == modalPrompt(for: input.chatID)?.input.id,
+          !text.hasPrefix("/") || ["/stop", "/continue"].contains(text)
+        else {
+          input.answer.finish(throwing: JSONRPCError.invalidParams("The terminal prompt changed or this input requires the terminal"))
+          return false
+        }
+        if input.chatID != session.id {
+          guard canChangeTab() else {
+            input.answer.finish(throwing: JSONRPCError.invalidParams("Finish the current terminal prompt before switching chats"))
+            return false
+          }
+          if tabs.contains(input.chatID) {
+            await switchChatTab(.chat(input.chatID))
+          } else if let chat = workspace.chats.first(where: { $0.id == input.chatID }) {
+            openChatTab(chat)
+            await switchChatTab(.chat(input.chatID))
+          }
+        }
+        let question = modalPrompt(for: session.id)
+        guard input.chatID == session.id, remoteShell == nil,
+          text == "/stop" || input.promptID == question?.input.id
+        else {
+          input.answer.finish(throwing: JSONRPCError.invalidParams("The terminal prompt changed or this input requires the terminal"))
+          return false
+        }
+        if let promptID = input.promptID, case .limit? = question, text != "/stop" {
+          let words = text.split(whereSeparator: \.isWhitespace)
+          guard promptID == question?.input.id, let choice = words.first,
+            ACP.RunLimitChoice(rawValue: String(choice)) != nil,
+            words.count == 1 || (choice == "extend" && words.count == 2 && (Int(words[1]) ?? 0) > 0)
+          else {
+            input.answer.finish(throwing: JSONRPCError.invalidParams("Choose extend, extend N, yolo, answer, or stop"))
+            return false
+          }
+        }
+        if question == nil, !text.hasPrefix("/"), !(await loadSessionHistory()) {
+          input.answer.finish(throwing: JSONRPCError.internalError("Could not load the complete REPL chat"))
+          return false
+        }
+        guard ContinuousClock.now < input.deadline else {
+          input.answer.finish(throwing: JSONRPCError.invalidParams("The local REPL is busy"))
+          return false
+        }
+        input.answer.yield(())
+        input.answer.finish()
+        if question != nil || text.hasPrefix("/") {
+          return await handleEvent(.line(text, heredoc: false, promptID: question?.input.id, inputReleased: true))
+        }
+        await deliver(text, to: .main, echo: text)
       case .voiceControl(let control):
         if let voiceSession {
           switch control {
@@ -3445,7 +3539,8 @@ extension MaiCLI {
                 let agent = session.profile.agentDefinition
                 let cwd = AgentExecutionScope.directory
                 _ = await runForeground("/remote serve", resumeInput: false) {
-                  do { try await remoteServer.start(arguments, configuration: draft, agent: agent, runtime: runtime, cwd: cwd, terminal: terminal) }
+                  do { try await remoteServer.start(arguments, configuration: draft, agent: agent, runtime: runtime,
+                    cwd: cwd, terminal: terminal, repl: (remoteChat, continuation)) }
                   catch { await terminal.line("error: \(error.localizedDescription)", to: .standardError) }
                 }
               case "stop":
@@ -4528,7 +4623,9 @@ extension MaiCLI {
             let decision = REPLLimitDecision(reason: paused)
             loop.limitDecisions[chatID] = decision
             if atPrompt {
-              await terminal.line(REPLModalPrompt.limit(paused, id: decision.id).question ?? "")
+              if screen?.isBufferMode != true {
+                await terminal.line(REPLModalPrompt.limit(paused, id: decision.id).question ?? "")
+              }
             } else {
               await notifyClosedTab(chatID)
             }
@@ -4786,6 +4883,7 @@ extension MaiCLI {
       }
       loop.drainingThen = false
       if exits { break }
+      await publishRemoteChats()
       await releaseIfIdle(workspace: workspace)
     }
 

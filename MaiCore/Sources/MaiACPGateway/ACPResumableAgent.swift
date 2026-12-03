@@ -26,6 +26,11 @@ actor ACPResumableAgents {
         .objectValue?["resumeId"]?.stringValue, UUID(uuidString: id) != nil
     else { throw JSONRPCError.invalidParams("A remote connection requires a resume ID") }
     let key = token + ":" + id
+    if let entry = entries[key], await entry.agent.expireIfNeeded(),
+      entries[key]?.agent === entry.agent
+    {
+      entries.removeValue(forKey: key)
+    }
     let agent: ACPResumableAgent
     if let entry = entries[key] {
       agent = entry.agent
@@ -90,6 +95,7 @@ actor ACPResumableAgent {
   init(configuration: ACPWebSocketGateway.Configuration) throws {
     transport = try StdioJSONRPCTransport.spawn(
       command: configuration.command, arguments: configuration.arguments,
+      environment: configuration.environment,
       workingDirectory: configuration.workingDirectory)
   }
 

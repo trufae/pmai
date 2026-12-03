@@ -52,6 +52,7 @@ public enum ACPWebSocketGateway {
     public var command: String
     public var arguments: [String]
     public var workingDirectory: URL
+    public var environment: [String: String]?
     public var maximumConnections: Int
     public var pairing: Pairing?
     public var resumable: Bool
@@ -60,7 +61,8 @@ public enum ACPWebSocketGateway {
     public init(
       host: String = "127.0.0.1", port: Int = 19283, tokenFile: URL,
       command: String, arguments: [String], workingDirectory: URL, maximumConnections: Int = 16,
-      pairing: Pairing? = nil, resumable: Bool = false, connections: Connections? = nil
+      pairing: Pairing? = nil, resumable: Bool = false, connections: Connections? = nil,
+      environment: [String: String]? = nil
     ) {
       self.host = host
       self.port = port
@@ -72,6 +74,7 @@ public enum ACPWebSocketGateway {
       self.pairing = pairing
       self.resumable = resumable
       self.connections = connections
+      self.environment = environment
     }
 
     func authorizesSession(_ token: String) -> Bool {
@@ -254,6 +257,7 @@ private final class AgentBridge: ChannelInboundHandler, @unchecked Sendable {
               } else {
                 let child = try StdioJSONRPCTransport.spawn(
                   command: configuration.command, arguments: configuration.arguments,
+                  environment: configuration.environment,
                   workingDirectory: configuration.workingDirectory)
                 transport = child
                 reader = Task {
@@ -278,7 +282,8 @@ private final class AgentBridge: ChannelInboundHandler, @unchecked Sendable {
       // the operator; clients cannot select executables or supply environment.
       let transport = try StdioJSONRPCTransport.spawn(
         command: configuration.command,
-        arguments: configuration.arguments, workingDirectory: configuration.workingDirectory)
+        arguments: configuration.arguments, environment: configuration.environment,
+        workingDirectory: configuration.workingDirectory)
       self.transport = transport
       let channel = context.channel
       reader = Task {

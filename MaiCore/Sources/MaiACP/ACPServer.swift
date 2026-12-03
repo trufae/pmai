@@ -21,6 +21,7 @@ public actor ACPServer {
     var definition: AgentDefinition?
     /// Keeps the chat's tool selection intact while tools are temporarily off.
     var toolInputs: [String: JSONValue]?
+    var toolTimings: [String: ToolRunTiming]?
     var reviewTools: Bool?
     var toolsEnabled: Bool?
     var providerSessionID: String?
@@ -63,6 +64,9 @@ public actor ACPServer {
   private var sessions: [String: Session] = [:]
   private var yoloSessionIDs = Set<String>()
   private var loadingSessions = Set<String>()
+  private var localChats: [String: URL] = [:]
+  private var localChatReaders: [String: Task<Void, Never>] = [:]
+  private var wantsLocalREPL = false
   private var modelCatalogs: [ProviderID: [ModelDescriptor]] = [:]
   private var fileSystems: [String: MaiWorkspaceFiles] = [:]
   #if os(macOS) || os(Linux) || os(Android) || os(Windows)
@@ -74,6 +78,7 @@ public actor ACPServer {
   private let fileConfiguration: MaiFileWorkspaceConfiguration?
   private let promptCatalog: @Sendable (URL) -> PromptCatalog
   private let authorize: @Sendable () throws -> Void
+  private let localREPL: (@Sendable (String, JSONValue) async throws -> JSONValue)?
   private let terminalIdleTimeout: @Sendable () -> TimeInterval
   private let extensionHandler: @Sendable (String, JSONValue?) throws -> JSONValue?
   private var connected = false
@@ -95,6 +100,7 @@ public actor ACPServer {
     profileDocument: ConfigurationDocument? = nil,
     promptCatalog: @escaping @Sendable (URL) -> PromptCatalog = { _ in PromptCatalog() },
     authorize: @escaping @Sendable () throws -> Void = {},
+    localREPL: (@Sendable (String, JSONValue) async throws -> JSONValue)? = nil,
     terminalIdleTimeout: @escaping @Sendable () -> TimeInterval = { 0 },
     extensionHandler: @escaping @Sendable (String, JSONValue?) throws -> JSONValue? = { _, _ in nil
     }
@@ -111,6 +117,7 @@ public actor ACPServer {
     self.fileConfiguration = fileConfiguration
     self.promptCatalog = promptCatalog
     self.authorize = authorize
+    self.localREPL = localREPL
     self.terminalIdleTimeout = terminalIdleTimeout
     self.extensionHandler = extensionHandler
   }
@@ -144,6 +151,9 @@ public actor ACPServer {
     await peer.run()
     connected = false
     monitor.cancel()
+    for reader in localChatReaders.values { reader.cancel() }
+    localChatReaders.removeAll()
+    localChats.removeAll()
     #if os(macOS) || os(Linux) || os(Android) || os(Windows)
     let previousTerminals = terminals
     terminals.removeAll()
@@ -182,6 +192,8 @@ public actor ACPServer {
         throw JSONRPCError.invalidParams("Unsupported ACP protocol version.")
       }
       initialized = true
+      wantsLocalREPL = params?.objectValue?["_meta"]?.objectValue?["pmai"]?
+        .objectValue?["localREPL"]?.boolValue == true
       return initializeResult()
     }
     guard initialized else { throw JSONRPCError.invalidParams("initialize is required") }
@@ -192,6 +204,8 @@ public actor ACPServer {
       return try await newSession(params: params)
     case ACP.Method.sessionLoad:
       return try await loadSession(params: params)
+    case ACP.Method.localREPLInput:
+      return try await sendLocalREPLInput(params: params)
     case ACP.Method.sessionList:
       return try await listSessions(params: params)
     case ACP.Method.sessionManage:
@@ -243,6 +257,10 @@ public actor ACPServer {
       return
     }
     guard method == ACP.Method.sessionCancel else { return }
+    if localChats[id] != nil {
+      _ = try? await sendLocalREPLInput(params: .object(["sessionId": .string(id), "text": .string("/stop")]))
+      return
+    }
     sessions[id]?.task?.cancel()
     for task in sessions[id]?.children.values ?? Dictionary<AgentPID, Task<AgentResult, Error>>().values { task.cancel() }
     for pid in sessions[id]?.processes ?? [] {
@@ -731,6 +749,36 @@ public actor ACPServer {
       throw JSONRPCError.invalidParams("Session is busy")
     }
     defer { loadingSessions.remove(id) }
+    if sessions[id] == nil, let localREPL, wantsLocalREPL {
+      if let previous = localChats[id], previous != cwd {
+        throw JSONRPCError.invalidParams("Session working directory differs")
+      }
+      localChatReaders.removeValue(forKey: id)?.cancel()
+      var fields: [String: JSONValue] = ["sessionId": .string(id), "cwd": .string(cwd.path)]
+      let initial = try await localREPL("read", .object(fields))
+      if let cursor = initial.objectValue?["cursor"]?.intValue {
+        guard connected else { throw JSONRPCTransportError.closed }
+        try authorize()
+        localChats[id] = cwd
+        await forwardLocalREPL(initial, session: id)
+        fields["cursor"] = .integer(cursor)
+        localChatReaders[id] = Task { [weak self, fields] in
+          var fields = fields
+          do {
+            while !Task.isCancelled {
+              let result = try await localREPL("read", .object(fields))
+              guard let cursor = result.objectValue?["cursor"]?.intValue else { break }
+              try Task.checkCancellation()
+              await self?.forwardLocalREPL(result, session: id)
+              fields["cursor"] = .integer(cursor)
+            }
+          } catch {}
+          if !Task.isCancelled { await self?.localREPLEnded(id) }
+        }
+        return .object([:])
+      }
+      localChats[id] = nil
+    }
     if sessions[id] == nil {
       let lock = try lease(id)
       let file = sessionDirectory?.appendingPathComponent(id + ".json")
@@ -743,7 +791,7 @@ public actor ACPServer {
           transcript: conversation.transcript, promptInFlight: checkpoint?.promptInFlight,
           title: conversation.info.title, createdAt: conversation.createdAt,
           updatedAt: conversation.info.updatedAt, definition: conversation.agent,
-          toolInputs: checkpoint?.toolInputs, reviewTools: checkpoint?.reviewTools,
+          toolInputs: checkpoint?.toolInputs, toolTimings: checkpoint?.toolTimings, reviewTools: checkpoint?.reviewTools,
           toolsEnabled: checkpoint?.toolsEnabled,
           providerSessionID: conversation.providerSessionID, subagents: conversation.subagents)
       } else {
@@ -769,18 +817,20 @@ public actor ACPServer {
       throw JSONRPCError.invalidParams("Session working directory differs")
     }
     if !replay { return .object([:]) }
-    for message in session.saved.transcript {
-      switch message.role {
-      case .user:
-        await update(session: id, kind: .userMessageChunk, text: message.text, remember: false)
-      case .assistant:
-        if !message.text.isEmpty {
-          await update(session: id, kind: .agentMessageChunk, text: message.text, remember: false)
+    if !wantsLocalREPL {
+      for message in session.saved.transcript {
+        switch message.role {
+        case .user:
+          await update(session: id, kind: .userMessageChunk, text: message.text, remember: false)
+        case .assistant:
+          if !message.text.isEmpty {
+            await update(session: id, kind: .agentMessageChunk, text: message.text, remember: false)
+          }
+          for call in message.toolCalls { await toolUpdate(session: id, call: call, remember: false) }
+        case .tool:
+          for result in message.toolResults { await toolFinished(session: id, result: result, remember: false) }
+        default: break
         }
-        for call in message.toolCalls { await toolUpdate(session: id, call: call, remember: false) }
-      case .tool:
-        for result in message.toolResults { await toolFinished(session: id, result: result, remember: false) }
-      default: break
       }
     }
     await messageSnapshot(session: id)
@@ -790,6 +840,29 @@ public actor ACPServer {
       for: session.saved.definition ?? agent, toolsEnabled: session.saved.toolsEnabled ?? true,
       reviewTools: session.saved.reviewTools ?? false)
     return .object(["configOptions": .array(options.map(\.json))])
+  }
+
+  private func forwardLocalREPL(_ result: JSONValue, session id: String) async {
+    guard connected, (try? authorize()) != nil else { return }
+    for update in result.objectValue?["updates"]?.arrayValue ?? [] {
+      await sendUpdate(session: id, update: update)
+    }
+  }
+
+  private func localREPLEnded(_ id: String) async {
+    guard localChats.removeValue(forKey: id) != nil else { return }
+    localChatReaders[id] = nil
+    await peer?.close()
+  }
+
+  private func sendLocalREPLInput(params: JSONValue?) async throws -> JSONValue {
+    guard let localREPL, var fields = params?.objectValue,
+      let id = fields["sessionId"]?.stringValue, let cwd = localChats[id],
+      canAccess(cwd), fields["text"]?.stringValue != nil else {
+      throw JSONRPCError.invalidParams("The live REPL chat is unavailable")
+    }
+    fields["cwd"] = .string(cwd.path)
+    return try await localREPL("input", .object(fields))
   }
 
   /// Removes the selected transcript entry and all later entries, leaving the
@@ -1588,7 +1661,8 @@ public actor ACPServer {
       ACP.Method.sessionUpdate,
       params: .object([
         "sessionId": .string(id),
-        "update": ACPConversationTranscript.snapshot(saved.transcript, toolInputs: saved.toolInputs ?? [:]),
+        "update": ACPConversationTranscript.snapshot(saved.transcript, toolInputs: saved.toolInputs ?? [:],
+          timings: saved.toolTimings ?? [:]),
       ]))
   }
 
@@ -1596,23 +1670,21 @@ public actor ACPServer {
     if remember {
       if sessions[id]?.saved.toolInputs == nil { sessions[id]?.saved.toolInputs = [:] }
       sessions[id]?.saved.toolInputs?[call.id] = call.arguments
+      if sessions[id]?.saved.toolTimings == nil { sessions[id]?.saved.toolTimings = [:] }
+      if sessions[id]?.saved.toolTimings?[call.id] == nil {
+        sessions[id]?.saved.toolTimings?[call.id] = ToolRunTiming()
+      }
     }
-    await sendUpdate(session: id, update: .object([
-      "sessionUpdate": .string(kind.rawValue), "toolCallId": .string(call.id),
-      "title": .string(call.name), "name": .string(call.name),
-      "rawInput": call.arguments, "status": .string("in_progress"),
-    ]), remember: remember)
+    let timing = sessions[id]?.saved.toolTimings?[call.id]
+    await sendUpdate(session: id, update: ACPConversationTranscript.toolUpdate(call, kind: kind, timing: timing),
+      remember: remember)
   }
 
   private func toolFinished(session id: String, result: ToolResult, remember: Bool = true) async {
-    await sendUpdate(session: id, update: .object([
-      "sessionUpdate": .string(ACP.Update.toolCallUpdate.rawValue),
-      "toolCallId": .string(result.callID),
-      "status": .string(result.isError ? "failed" : "completed"),
-      "content": .array([
-        .object(["type": .string("content"), "content": ACP.ContentBlock.text(result.text).json]),
-      ]),
-    ]), remember: remember)
+    if remember { sessions[id]?.saved.toolTimings?[result.callID]?.finishedAt = Date() }
+    let timing = sessions[id]?.saved.toolTimings?[result.callID]
+    await sendUpdate(session: id, update: ACPConversationTranscript.toolFinished(result, timing: timing),
+      remember: remember)
   }
 
   func approvalMode(sessionID: String?) -> ToolApprovalMode? {

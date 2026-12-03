@@ -80,6 +80,114 @@ def chats(directory, home):
             for file in (project_storage(home, directory) / "chats").glob("*.json")}
 
 
+def live_repl_chat():
+    """A phone reconnects at a limit and continues the terminal's own transcript."""
+    started, release = threading.Event(), threading.Event()
+
+    class Provider(BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+        def do_POST(self):
+            request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            if any(message["role"] == "tool" for message in request["messages"]):
+                message = {"role": "assistant", "content": "continued on the original REPL"}
+            else:
+                started.set()
+                assert release.wait(25), "phone never attached"
+                message = {"role": "assistant", "reasoning_content": "Checking workspace state",
+                    "tool_calls": [{"id": "tool-1", "type": "function", "function": {
+                        "name": "run_shell", "arguments": json.dumps({"script": "printf tool-output"})
+                    }}]}
+            data = json.dumps({"choices": [{"message": message,
+                "finish_reason": "tool_calls" if "tool_calls" in message else "stop"}]}).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+    with tempfile.TemporaryDirectory(prefix="pmai-live-chat-") as directory, \
+            ThreadingHTTPServer(("127.0.0.1", 0), Provider) as provider:
+        root = Path(directory).resolve()
+        home, config = root / "home", root / "settings.json"
+        threading.Thread(target=provider.serve_forever, daemon=True).start()
+        config.write_text(json.dumps({
+            "defaultAgent": "main", "providers": [{"id": "mock", "kind": "openAICompatible",
+                "baseURL": f"http://127.0.0.1:{provider.server_port}/v1", "apiKey": "test"}],
+            "agents": [{"id": "main", "provider": "mock", "model": "mock", "stream": False,
+                "limits": {"maxModelTurns": 1}, "toolNames": ["run_shell"]}],
+            "toolSources": [{"id": "standard", "kind": "standard-tools", "options": {"tools": ["run_shell"]}}],
+            "approvals": {"mode": "yolo"}, "memory": {"enabled": False}, "use": {"plan": False},
+        }))
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+        server = REPL(root, home, config, root / "server.log")
+        phone = None
+        try:
+            server.send(f"/remote serve --protocol local --loopback --port {port}")
+            server.wait("Connection profile:")
+            uri = (home / "remote-server/connection.txt").read_text().strip()
+            invitation = json.loads(base64.urlsafe_b64decode(uri.split("/")[-1]))["token"]
+            pairing = WS(port, invitation)
+            try:
+                pairing.send({"jsonrpc": "2.0", "id": 1, "method": "_pmai/pair",
+                    "params": {"clientID": "live-phone", "name": "Live Phone"}})
+                server.wait("Live Phone from")
+                server.send("/remote accept")
+                approved = json.loads(pairing.receive()[1])["result"]["token"]
+            finally:
+                pairing.close()
+            server.send("live limit test")
+            assert started.wait(25), server.path.read_text()
+            chat_id, = chats(root, home)
+            resume = str(uuid.uuid4())
+
+            def connect():
+                client = WS(port, approved)
+                client.sock.settimeout(25)
+                client.rpc("initialize", {"protocolVersion": 1, "_meta": {"pmai": {
+                    "resumeId": resume, "localREPL": True}}})
+                _, events = client.rpc("session/load", {"cwd": str(root), "sessionId": chat_id})
+                return client, [event["params"]["update"] for event in events]
+
+            phone, events = connect()
+            assert any(event.get("localREPL") and event["running"] for event in events), events
+            release.set()
+            while True:
+                update = json.loads(phone.receive()[1])["params"]["update"]
+                events.append(update)
+                if limit := update.get("limit"):
+                    assert not update["running"], update
+                    break
+            assert any(event["sessionUpdate"] == "agent_thought_chunk" for event in events), events
+            assert any(event["sessionUpdate"] == "tool_call_update"
+                and event["status"] == "completed" and event["_pmaiTiming"]["end"] >= event["_pmaiTiming"]["start"]
+                for event in events), events
+
+            phone.close()
+            phone, events = connect()
+            assert any(event.get("limit") == limit for event in events), events
+            snapshot = next(event["messages"] for event in events if event["sessionUpdate"] == "_pmai/message_snapshot")
+            assert any(row["role"] == "thought" and row["text"] == "Checking workspace state" for row in snapshot)
+            assert any(row["role"] == "tool" and row["_pmaiTiming"]["end"] is not None for row in snapshot)
+            method = "_pmai/session/repl_input"
+            phone.rpc(method, {"sessionId": chat_id, "text": "extend 2", "promptId": limit["id"]})
+            server.wait("continued on the original REPL")
+            saved = wait_for(lambda: next((chat for chat in chats(root, home).values()
+                if "continued on the original REPL" in json.dumps(chat)), None), "continued chat checkpoint")
+            assert saved["id"].lower() == chat_id
+            assert saved["primaryAgent"]["limits"]["maxModelTurns"] == 2, saved
+            assert len(chats(root, home)) == 1
+        finally:
+            release.set()
+            if phone is not None:
+                phone.close()
+            server.close()
+            provider.shutdown()
+    print("PocketMai receives the live REPL limit after reconnect and resumes the same chat: passed", flush=True)
+
+
 def pairing_picker(root, config):
     home = root / "picker-home"
     with socket.socket() as probe:
@@ -879,5 +987,7 @@ def run_opencode():
 
 
 if __name__ == "__main__":
-    run_opencode()
-    run_tunnel_modes(run())
+    live_repl_chat()
+    if "--live-chat-only" not in sys.argv:
+        run_opencode()
+        run_tunnel_modes(run())

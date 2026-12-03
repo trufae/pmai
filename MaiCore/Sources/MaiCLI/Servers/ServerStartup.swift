@@ -2,6 +2,9 @@ import Foundation
 import MaiCore
 import MaiACP
 import MaiStandardTools
+#if canImport(FoundationNetworking)
+  import FoundationNetworking
+#endif
 
 #if canImport(Android)
   import Android
@@ -121,6 +124,7 @@ extension MaiCLI {
           return configuration?.promptCatalog(skills: skills) ?? PromptCatalog(skills: skills)
         },
         authorize: authorize,
+        localREPL: environment[RemoteREPLInput.endpointKey].flatMap(URL.init(string:)).map(localREPLRequest),
         terminalIdleTimeout: {
           let file = home.rootURL.appendingPathComponent("remote-server/terminal-timeout.json")
           return Double((try? JSONDecoder().decode(Int.self, from: Data(contentsOf: file)))
@@ -134,6 +138,22 @@ extension MaiCLI {
       FileHandle.standardError.write(
         Data("pmai MCP server ready (\(agent.id)); waiting for a client on stdio.\n".utf8))
       await server.serve(on: transport)
+    }
+  }
+
+  private static func localREPLRequest(
+    _ endpoint: URL
+  ) -> @Sendable (String, JSONValue) async throws -> JSONValue {
+    let session = URLSession(configuration: .ephemeral)
+    return { method, params in
+      var request = URLRequest(url: endpoint, timeoutInterval: 25)
+      request.httpMethod = "POST"
+      request.httpBody = try JSONEncoder().encode(JSONRPCMessage.request(id: 1, method: method, params: params))
+      request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+      let (data, _) = try await session.data(for: request)
+      let response = try JSONDecoder().decode(JSONRPCMessage.self, from: data)
+      if let error = response.error { throw error }
+      return response.result ?? .null
     }
   }
 }
