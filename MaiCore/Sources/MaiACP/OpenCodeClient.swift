@@ -5,6 +5,13 @@ import MaiCore
   import FoundationNetworking
 #endif
 
+public struct OpenCodeChildSession: Identifiable, Sendable {
+  public let id: String
+  public let title: String
+  public let agent: String?
+  public let state: AgentProcessState?
+}
+
 /// OpenCode v2's native HTTP API. OpenTunnel is only the HTTPS transport;
 /// it does not turn the server into an ACP gateway.
 public actor OpenCodeClient: RemoteSessionClient {
@@ -67,6 +74,55 @@ public actor OpenCodeClient: RemoteSessionClient {
     let response = try await http.request(["api", "session", "active"])
     guard let active = response.objectValue?["data"]?.objectValue else { throw invalidResponse() }
     return active[id] != nil
+  }
+
+  public func childSessions() async throws -> [OpenCodeChildSession] {
+    try checkOpen()
+    guard let sessionID else { return [] }
+    let response = try await http.request(["api", "session", "active"])
+    guard let active = response.objectValue?["data"]?.objectValue else { throw invalidResponse() }
+    var children: [OpenCodeChildSession] = []
+    var cursor: String?
+    var seen = Set<String>()
+    repeat {
+      try Task.checkCancellation()
+      let query: [URLQueryItem] = if let cursor {
+        [.init(name: "cursor", value: cursor)]
+      } else {
+        [.init(name: "parentID", value: sessionID), .init(name: "limit", value: "100")]
+      }
+      let response = try await http.request(["api", "session"], query: query)
+      guard let sessions = response.objectValue?["data"]?.arrayValue else { throw invalidResponse() }
+      for session in sessions {
+        guard let fields = session.objectValue, let id = fields["id"]?.stringValue,
+          fields["parentID"]?.stringValue == sessionID else { continue }
+        let state: AgentProcessState? = if active[id] != nil {
+          .running
+        } else {
+          switch fields["outcome"]?.stringValue {
+          case "succeeded": .completed
+          case "failed": .failed
+          case "interrupted": .interrupted
+          default: nil
+          }
+        }
+        children.append(.init(id: id, title: fields["title"]?.stringValue ?? "Subagent",
+          agent: fields["agent"]?.stringValue, state: state))
+      }
+      cursor = response.objectValue?["cursor"]?.objectValue?["next"]?.stringValue
+      if let cursor, !seen.insert(cursor).inserted { throw invalidResponse() }
+    } while cursor != nil
+    try checkOpen()
+    return children
+  }
+
+  public func childTranscript(_ id: String) async throws -> [ACPConversationMessage] {
+    try checkOpen()
+    let messages = try await readHistory(id)
+    try checkOpen()
+    var transcript: [ACPConversationMessage] = []
+    ACPConversationTranscript.apply(snapshot(from: messages), to: &transcript)
+    return transcript
   }
 
   private func publishRunning(_ running: Bool) async {
@@ -517,25 +573,30 @@ public actor OpenCodeClient: RemoteSessionClient {
       "Unexpected OpenCode response. This connection requires the OpenCode v2 HTTP API.")
   }
 
+  private func readHistory(_ id: String) async throws -> [JSONValue] {
+    var messages: [JSONValue] = []
+    var cursor: String?
+    var seen = Set<String>()
+    repeat {
+      try Task.checkCancellation()
+      var query = [URLQueryItem(name: "limit", value: "200")]
+      if let cursor {
+        query.append(.init(name: "cursor", value: cursor))
+      } else {
+        query.append(.init(name: "order", value: "asc"))
+      }
+      let response = try await http.request(["api", "session", id, "message"], query: query)
+      guard let page = response.objectValue?["data"]?.arrayValue else { throw invalidResponse() }
+      messages += page
+      cursor = response.objectValue?["cursor"]?.objectValue?["next"]?.stringValue
+      if let cursor, !seen.insert(cursor).inserted { throw invalidResponse() }
+    } while cursor != nil
+    return messages
+  }
+
   private func refreshHistory(_ id: String, full: Bool = false) async throws -> [JSONValue] {
     if full {
-      var messages: [JSONValue] = []
-      var cursor: String?
-      var seen = Set<String>()
-      repeat {
-        var query = [URLQueryItem(name: "limit", value: "200")]
-        if let cursor {
-          query.append(.init(name: "cursor", value: cursor))
-        } else {
-          query.append(.init(name: "order", value: "asc"))
-        }
-        let response = try await http.request(["api", "session", id, "message"], query: query)
-        guard let page = response.objectValue?["data"]?.arrayValue else { throw invalidResponse() }
-        messages += page
-        cursor = response.objectValue?["cursor"]?.objectValue?["next"]?.stringValue
-        if let cursor, !seen.insert(cursor).inserted { throw invalidResponse() }
-      } while cursor != nil
-      history = messages
+      history = try await readHistory(id)
     } else {
       let response = try await http.request(["api", "session", id, "context"])
       guard let active = response.objectValue?["data"]?.arrayValue else { throw invalidResponse() }
@@ -556,6 +617,11 @@ public actor OpenCodeClient: RemoteSessionClient {
       }
     }
     try checkOpen()
+    await onUpdate?(snapshot(from: history))
+    return history
+  }
+
+  private func snapshot(from history: [JSONValue]) -> JSONValue {
     // Context is a snapshot, including partially generated text and tool state.
     // Stable message/part IDs let the app replace it without duplicating deltas.
     var messages: [JSONValue] = []
@@ -597,12 +663,10 @@ public actor OpenCodeClient: RemoteSessionClient {
         }
       }
     }
-    await onUpdate?(
-      .object([
-        "sessionUpdate": .string("_pmai/message_snapshot"), "messages": .array(messages),
-        "preserveHistory": .bool(!rewinding),
-      ]))
-    return history
+    return .object([
+      "sessionUpdate": .string("_pmai/message_snapshot"), "messages": .array(messages),
+      "preserveHistory": .bool(!rewinding),
+    ])
   }
 
   private func answerPermissions(_ id: String) async throws {

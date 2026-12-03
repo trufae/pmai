@@ -17,7 +17,7 @@ public enum RemoteWorkspacePath {
   }
 
   /// Normalize the host's paths without asking the client's filesystem about them.
-  static func resolve(_ path: String, relativeTo directory: String) -> String? {
+  public static func resolve(_ path: String, relativeTo directory: String) -> String? {
     guard isAbsolute(directory), !path.contains("\0") else { return nil }
     let windows = isWindowsAbsolute(directory)
     let path = windows ? path.replacingOccurrences(of: "\\", with: "/") : path

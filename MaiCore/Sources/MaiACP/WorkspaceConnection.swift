@@ -108,13 +108,28 @@ public enum WorkspaceConnection: Sendable {
     return data
   }
 
-  public func write(_ path: String, data: Data, overwrite: Bool = true) async throws {
+  @discardableResult
+  public func write(_ path: String, data: Data, overwrite: Bool = true,
+    expectedVersion: String? = nil
+  ) async throws -> String? {
     if case .openCode(let workspace) = self {
       guard overwrite else { throw WorkspaceFileError("OpenCode uploads require permission to replace the destination.") }
+      guard expectedVersion == nil else {
+        throw WorkspaceFileError("This host does not support saving an edited file with a version check.")
+      }
       try await workspace.write(path, data: data)
-      return
+      return nil
     }
-    let response = try await request(.init(.uploadBegin, path: path, overwrite: overwrite))
+    if let expectedVersion {
+      // Older hosts ignore the version on upload. Check before transferring;
+      // newer hosts additionally check before committing the replacement.
+      let actual = try await request(.init(.read, path: path, limit: 1)).chunk?.version
+      guard actual == expectedVersion else {
+        throw WorkspaceFileError("The file changed on disk. Copy your edits, then reopen the file to review the latest version.")
+      }
+    }
+    let response = try await request(
+      .init(.uploadBegin, path: path, overwrite: overwrite, version: expectedVersion))
     guard let id = response.transferID else { throw WorkspaceFileError("The host did not start the upload.") }
     do {
       var offset = 0
@@ -124,7 +139,7 @@ public enum WorkspaceConnection: Sendable {
         offset += chunk.count
         guard response.bytes == offset else { throw WorkspaceFileError("The host did not accept the complete upload.") }
       }
-      _ = try await request(.init(.uploadFinish, offset: offset, transferID: id))
+      return try await request(.init(.uploadFinish, offset: offset, transferID: id)).version
     } catch {
       _ = await Task { try? await self.request(.init(.uploadCancel, transferID: id)) }.value
       throw error

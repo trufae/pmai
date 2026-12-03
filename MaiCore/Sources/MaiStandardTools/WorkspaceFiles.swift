@@ -99,15 +99,17 @@ public struct WorkspaceFileResponse: Codable, Sendable {
   public var chunk: WorkspaceFileChunk?
   public var transferID: UUID?
   public var bytes: Int?
+  public var version: String?
 
   public init(
     listing: WorkspaceFileListing? = nil, chunk: WorkspaceFileChunk? = nil,
-    transferID: UUID? = nil, bytes: Int? = nil
+    transferID: UUID? = nil, bytes: Int? = nil, version: String? = nil
   ) {
     self.listing = listing
     self.chunk = chunk
     self.transferID = transferID
     self.bytes = bytes
+    self.version = version
   }
 }
 
@@ -126,6 +128,7 @@ public actor MaiWorkspaceFiles {
     let file: URL
     let handle: FileHandle
     let overwrite: Bool
+    let version: String?
     var bytes = 0
   }
   private let configuration: MaiFileWorkspaceConfiguration
@@ -232,14 +235,12 @@ public actor MaiWorkspaceFiles {
         throw WorkspaceFileError(
           "File chunks must be between 1 and \(WorkspaceFileRequest.chunkSize) bytes.")
       }
-      let values = try url.resourceValues(forKeys: [
-        .isRegularFileKey, .fileSizeKey, .contentModificationDateKey,
-      ])
-      guard values.isRegularFile == true else {
+      let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+      guard attributes[.type] as? FileAttributeType == .typeRegular else {
         throw WorkspaceFileError("Only regular files can be previewed or downloaded.")
       }
-      let size = values.fileSize ?? 0
-      let version = "\(size):\(values.contentModificationDate?.timeIntervalSince1970 ?? 0)"
+      let size = (attributes[.size] as? NSNumber)?.intValue ?? 0
+      let version = Self.version(size: size, modifiedAt: attributes[.modificationDate] as? Date)
       guard request.version == nil || request.version == version else {
         throw WorkspaceFileError("The file changed during download. Try again.")
       }
@@ -256,6 +257,7 @@ public actor MaiWorkspaceFiles {
         throw WorkspaceFileError("Finish or cancel an existing upload first.")
       }
       try validateDestination(url, overwrite: request.overwrite)
+      try validateVersion(of: url, expected: request.version)
       let id = UUID()
       let folder = configuration.temporaryDirectoryURL.appendingPathComponent("pmai-upload-\(id)")
       try FileManager.default.createDirectory(
@@ -270,7 +272,7 @@ public actor MaiWorkspaceFiles {
         else { throw WorkspaceFileError("Could not start upload.") }
         uploads[id] = Upload(
           path: path, folder: folder, file: file,
-          handle: try FileHandle(forWritingTo: file), overwrite: request.overwrite)
+          handle: try FileHandle(forWritingTo: file), overwrite: request.overwrite, version: request.version)
       } catch {
         try? FileManager.default.removeItem(at: folder)
         throw error
@@ -296,6 +298,13 @@ public actor MaiWorkspaceFiles {
       let staging = url.deletingLastPathComponent().appendingPathComponent(".pmai-upload-\(id)")
       defer { try? FileManager.default.removeItem(at: staging) }
       try FileManager.default.copyItem(at: upload.file, to: staging)
+      try validateVersion(of: url, expected: upload.version)
+      if upload.version != nil,
+        let permissions = try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? NSNumber
+      {
+        try FileManager.default.setAttributes(
+          [.posixPermissions: permissions.intValue & 0o777], ofItemAtPath: staging.path)
+      }
       if upload.overwrite {
         #if os(Windows)
           try MaiFileReplacement.replaceItem(at: url, withItemAt: staging)
@@ -307,10 +316,31 @@ public actor MaiWorkspaceFiles {
       } else {
         try FileManager.default.moveItem(at: staging, to: url)
       }
+      let version = try? currentVersion(of: url)
       cancel(id)
-      return .init(bytes: upload.bytes)
+      return .init(bytes: upload.bytes, version: version)
     case .uploadCancel:
       return .init()
+    }
+  }
+
+  private static func version(size: Int, modifiedAt: Date?) -> String {
+    "\(size):\(modifiedAt?.timeIntervalSince1970 ?? 0)"
+  }
+
+  private func currentVersion(of url: URL) throws -> String {
+    let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+    guard attributes[.type] as? FileAttributeType == .typeRegular else {
+      throw WorkspaceFileError("Only regular files can be edited.")
+    }
+    return Self.version(size: (attributes[.size] as? NSNumber)?.intValue ?? 0,
+      modifiedAt: attributes[.modificationDate] as? Date)
+  }
+
+  private func validateVersion(of url: URL, expected: String?) throws {
+    guard let expected else { return }
+    guard (try? currentVersion(of: url)) == expected else {
+      throw WorkspaceFileError("The file changed on disk. Copy your edits, then reopen the file to review the latest version.")
     }
   }
 
