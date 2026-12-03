@@ -52,18 +52,27 @@ final class HistoryPanelDragTests: XCTestCase {
   func testChatWorkspaceSwipeLeavesTheHistoryEdgeAndVerticalScrollingAvailable() {
     let width: CGFloat = 390
     let panelWidth = ChatWorkspaceDrag.panelWidth(for: width)
-    let drag = ChatWorkspaceDrag(panelWidth: panelWidth)
-    XCTAssertFalse(ChatWorkspaceDrag.canBegin(
-      startX: 45, chatWidth: width, velocity: CGPoint(x: 700, y: 0)))
-    XCTAssertFalse(ChatWorkspaceDrag.canBegin(
-      startX: 300, chatWidth: width, velocity: CGPoint(x: 30, y: 700)))
+    let drag = ChatWorkspaceDrag(panelWidth: panelWidth, isOpen: false)
+    XCTAssertFalse(drag.canBegin(startX: 45, viewWidth: width, velocity: CGPoint(x: 700, y: 0)))
+    XCTAssertFalse(drag.canBegin(startX: 300, viewWidth: width, velocity: CGPoint(x: 30, y: 700)))
     for direction: CGFloat in [-1, 1] {
-      XCTAssertTrue(ChatWorkspaceDrag.canBegin(
-        startX: 300, chatWidth: width, velocity: CGPoint(x: direction * 700, y: 0)))
+      XCTAssertTrue(drag.canBegin(
+        startX: 300, viewWidth: width, velocity: CGPoint(x: direction * 700, y: 0)))
       XCTAssertEqual(drag.offset(translation: direction * 500, direction: direction), panelWidth)
-      XCTAssertTrue(drag.opens(translation: direction * 200, velocity: 0, direction: direction))
-      XCTAssertFalse(drag.opens(translation: direction * 30, velocity: 0, direction: direction))
+      XCTAssertTrue(drag.targetIsOpen(translation: direction * 200, velocity: 0, direction: direction))
+      XCTAssertFalse(drag.targetIsOpen(translation: direction * 30, velocity: 0, direction: direction))
     }
     XCTAssertGreaterThan(width - panelWidth, 0)
+  }
+
+  func testRightSwipeFromWorkspaceReturnsToChat() {
+    let drag = ChatWorkspaceDrag(panelWidth: 350, isOpen: true)
+    XCTAssertTrue(drag.canBegin(startX: 40, viewWidth: 350, velocity: CGPoint(x: 700, y: 0)))
+    XCTAssertFalse(drag.canBegin(startX: 40, viewWidth: 350, velocity: CGPoint(x: -700, y: 0)))
+    XCTAssertFalse(drag.canBegin(startX: 40, viewWidth: 350, velocity: CGPoint(x: 30, y: 700)))
+    XCTAssertEqual(drag.offset(translation: 500, direction: 1), -350)
+    XCTAssertFalse(drag.targetIsOpen(translation: 200, velocity: 0, direction: 1))
+    XCTAssertFalse(drag.targetIsOpen(translation: 30, velocity: 1000, direction: 1))
+    XCTAssertTrue(drag.targetIsOpen(translation: 30, velocity: 0, direction: 1))
   }
 }

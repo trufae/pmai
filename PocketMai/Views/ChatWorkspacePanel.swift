@@ -181,32 +181,36 @@ struct ChatWorkspacePanel: View {
 
 struct ChatWorkspaceDrag {
   let panelWidth: CGFloat
+  let isOpen: Bool
 
   static func panelWidth(for chatWidth: CGFloat) -> CGFloat {
     min(500, max(0, chatWidth - 28))
   }
 
-  static func canBegin(startX: CGFloat, chatWidth: CGFloat, velocity: CGPoint) -> Bool {
+  func canBegin(startX: CGFloat, viewWidth: CGFloat, velocity: CGPoint) -> Bool {
+    guard panelWidth > 0, abs(velocity.x) > abs(velocity.y) * 1.15 else { return false }
     // Keep the leading third available to the chat history gesture.
-    chatWidth > 0 && startX > chatWidth / 3 && abs(velocity.x) > abs(velocity.y) * 1.15
+    return isOpen ? velocity.x > 0 : startX > viewWidth / 3
   }
 
   func offset(translation: CGFloat, direction: CGFloat) -> CGFloat {
-    min(panelWidth, max(0, translation * direction))
+    let distance = min(panelWidth, max(0, translation * direction))
+    return isOpen ? -distance : distance
   }
 
-  func opens(translation: CGFloat, velocity: CGFloat, direction: CGFloat) -> Bool {
-    offset(translation: translation + velocity * 0.18, direction: direction) > panelWidth * 0.4
+  func targetIsOpen(translation: CGFloat, velocity: CGFloat, direction: CGFloat) -> Bool {
+    let projectedOffset = offset(translation: translation + velocity * 0.18, direction: direction)
+    return abs(projectedOffset) > panelWidth * 0.4 ? !isOpen : isOpen
   }
 }
 
 struct ChatWorkspacePan: UIGestureRecognizerRepresentable {
   let isEnabled: Bool
-  let width: CGFloat
+  let drag: ChatWorkspaceDrag
   let onChanged: (CGFloat) -> Void
   let onEnded: (Bool) -> Void
 
-  func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+  func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator(drag: drag) }
 
   func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
     let pan = UIPanGestureRecognizer()
@@ -217,33 +221,37 @@ struct ChatWorkspacePan: UIGestureRecognizerRepresentable {
   }
 
   func updateUIGestureRecognizer(_ pan: UIPanGestureRecognizer, context: Context) {
+    context.coordinator.drag = drag
     pan.isEnabled = isEnabled
   }
 
   func handleUIGestureRecognizerAction(_ pan: UIPanGestureRecognizer, context: Context) {
     let direction = context.coordinator.direction
-    let drag = ChatWorkspaceDrag(panelWidth: width)
     let reference = pan.view?.window
     let translation = pan.translation(in: reference).x
     switch pan.state {
     case .changed:
       onChanged(drag.offset(translation: translation, direction: direction))
     case .ended:
-      onEnded(drag.opens(translation: translation, velocity: pan.velocity(in: reference).x, direction: direction))
+      onEnded(drag.targetIsOpen(
+        translation: translation, velocity: pan.velocity(in: reference).x, direction: direction))
     case .cancelled, .failed:
-      onEnded(false)
+      onEnded(drag.isOpen)
     default: break
     }
   }
 
   final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+    var drag: ChatWorkspaceDrag
     var direction: CGFloat = -1
+
+    init(drag: ChatWorkspaceDrag) { self.drag = drag }
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
       guard let pan = gestureRecognizer as? UIPanGestureRecognizer, let view = pan.view else { return false }
       let velocity = pan.velocity(in: view)
       let startX = pan.location(in: view).x - pan.translation(in: view).x
-      guard ChatWorkspaceDrag.canBegin(startX: startX, chatWidth: view.bounds.width, velocity: velocity) else {
+      guard drag.canBegin(startX: startX, viewWidth: view.bounds.width, velocity: velocity) else {
         return false
       }
       direction = velocity.x > 0 ? 1 : -1

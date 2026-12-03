@@ -184,7 +184,8 @@ private struct FileBrowserDirectoryView: View {
         browser.browse()
         await browser.operation?.value
       }
-      .gesture(FileBrowserParentSwipe(isEnabled: browser.canGoUp, onSwipe: browser.goUp))
+      // In the drawer, a right swipe returns to chat. Use the up button to change folders.
+      .gesture(FileBrowserParentSwipe(isEnabled: onInsertPath == nil && browser.canGoUp, onSwipe: browser.goUp))
     }
     .navigationTitle(browser.browsingFolders ? "Choose Remote Folder" : "Files")
     .navigationBarTitleDisplayMode(.inline)

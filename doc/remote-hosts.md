@@ -35,9 +35,10 @@ path examples.
 
 ## Workspace drawer on iOS
 
-Tap the Workspace button or swipe horizontally from the right side of the
-chat to reveal the drawer behind it. The picker at the top switches between
-views. The swipe at the left edge still opens conversation history.
+Swipe horizontally from the right side of the chat to open the workspace
+drawer. Swipe right across the drawer to return to chat. The picker at the top
+switches between views. Swipe right from the left edge of chat to open
+conversation history.
 
 - **Files** starts in the chat's working folder. Tap a file to preview it,
   then choose **Edit** for writable text files. A write-enabled pmai host can

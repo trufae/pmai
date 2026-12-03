@@ -402,14 +402,11 @@ struct ChatView: View {
     chatLayout
       .overlay(alignment: .topTrailing) {
         if usesCompactLandscapeLayout {
-          HStack(spacing: 8) {
-            workspaceButton
-            FloatingActionIcon(
-              systemImage: "square.and.pencil", accessibilityLabel: "New Chat", compact: true,
-              action: onNewChat
-            )
-            .disabled(!canStartNewChat)
-          }
+          FloatingActionIcon(
+            systemImage: "square.and.pencil", accessibilityLabel: "New Chat", compact: true,
+            action: onNewChat
+          )
+          .disabled(!canStartNewChat)
           .padding(8)
           .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
         }
@@ -478,7 +475,6 @@ struct ChatView: View {
               systemImage: "safari", accessibilityLabel: "Reopen browser", compact: true
             ) { store.reopenBrowserSession() }
           }
-          workspaceButton
           FloatingActionIcon(
             systemImage: "square.and.pencil", accessibilityLabel: "New Chat", compact: true,
             action: onNewChat
@@ -498,12 +494,6 @@ struct ChatView: View {
     .allowsHitTesting(showsChatHeader)
     .accessibilityHidden(!showsChatHeader)
     .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: showsChatHeader)
-  }
-
-  private var workspaceButton: some View {
-    FloatingActionIcon(
-      systemImage: "sidebar.right", accessibilityLabel: "Show Workspace", compact: true
-    ) { onShowWorkspace(.files) }
   }
 
   // Size classes follow rotation without mistaking a portrait keyboard for landscape.

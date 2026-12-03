@@ -179,6 +179,7 @@ struct ContentView: View {
           workspacePanel
             .frame(width: workspaceWidth)
             .frame(maxHeight: .infinity)
+            .gesture(workspaceCloseGesture(width: workspaceWidth))
             .frame(maxWidth: .infinity, alignment: .trailing)
             .padding(.trailing, layout.pinsSidebar ? 8 : 0)
             .padding(.vertical, layout.pinsSidebar ? 8 : 0)
@@ -244,7 +245,7 @@ struct ContentView: View {
         .gesture(ChatWorkspacePan(
           isEnabled: !showingWorkspace && panelOffset <= (layout.pinsSidebar ? panelWidth : 0)
             && keyboardShortcutsEnabled,
-          width: workspaceWidth, onChanged: { offset in
+          drag: ChatWorkspaceDrag(panelWidth: workspaceWidth, isOpen: false), onChanged: { offset in
             if offset > 0, !workspaceIsMounted {
               workspaceTransitionGeneration += 1
               workspaceLocationOverride = nil
@@ -252,7 +253,7 @@ struct ContentView: View {
             }
             workspaceDragOffset = offset
           }, onEnded: { open in
-            setWorkspaceVisible(open)
+            if !showingWorkspace { setWorkspaceVisible(open) }
           }))
         .overlay {
           // Keep one scrim across interrupted swipes instead of inserting/removing fades.
@@ -289,6 +290,7 @@ struct ContentView: View {
               .ignoresSafeArea(.container, edges: .vertical)
               .padding(.leading, layout.sidebarInset)
               .onTapGesture { setWorkspaceVisible(false) }
+              .gesture(workspaceCloseGesture(width: workspaceWidth))
               .accessibilityHidden(true)
           }
         }
@@ -685,6 +687,16 @@ struct ContentView: View {
       })
   }
 
+  private func workspaceCloseGesture(width: CGFloat) -> ChatWorkspacePan {
+    ChatWorkspacePan(
+      isEnabled: showingWorkspace && keyboardShortcutsEnabled,
+      drag: ChatWorkspaceDrag(panelWidth: width, isOpen: true),
+      onChanged: { workspaceDragOffset = $0 },
+      onEnded: { open in
+        if showingWorkspace { setWorkspaceVisible(open) }
+      })
+  }
+
   private func showWorkspace(_ page: ChatWorkspacePage, location: FileBrowserLocation? = nil) {
     workspacePage = page
     workspaceLocationOverride = location
@@ -699,7 +711,9 @@ struct ContentView: View {
     if visible {
       workspaceIsMounted = true
       workspaceContentIsActive = true
-      UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+      if !showingWorkspace {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+      }
     }
     withAnimation(historyPanelAnimation, completionCriteria: .removed) {
       showingWorkspace = visible
