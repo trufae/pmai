@@ -77,37 +77,47 @@ final class RemoteHostTests: XCTestCase {
     }
   }
 
-  func testRemoteHistoryShowsOnlyTheSelectedEmptyDraft() throws {
+  func testRemoteHistoryRemovesAbandonedDraftsFromDisk() async throws {
     let abandoned = RemoteAgentConversation(cwd: "/work")
     let checkpoint = RemoteAgentConversation(cwd: "/work", sessionID: "empty")
+    let selected = RemoteAgentConversation(cwd: "/work", sessionID: "selected")
     let unsent = RemoteAgentConversation(cwd: "/work", unsentMessages: [
       .init(message: .init(role: "user", text: "Send me later")),
     ])
+    var snapshot = ACPWorkspaceSnapshot(sessions: [
+      .init(sessionID: "empty", cwd: "/work", title: AgentChat.placeholderTitle),
+      .init(sessionID: "older-empty", cwd: "/work", title: AgentChat.placeholderTitle),
+      .init(sessionID: "active-history", cwd: "/work", title: AgentChat.placeholderTitle,
+        isPinned: false, isArchived: false),
+    ])
+    snapshot.canOrganizeSessions = true
     let original = RemoteAgentBookmark(
       name: "Worker", url: try XCTUnwrap(URL(string: "wss://worker.example/acp")), cwd: "/work",
-      conversations: [abandoned, checkpoint, unsent])
-    try withStore([original]) { store, file in
-      var snapshot = ACPWorkspaceSnapshot(sessions: [
-        .init(sessionID: "empty", cwd: "/work", title: AgentChat.placeholderTitle),
-        .init(sessionID: "older-empty", cwd: "/work", title: AgentChat.placeholderTitle),
-        .init(sessionID: "active-history", cwd: "/work", title: AgentChat.placeholderTitle,
-          isPinned: false, isArchived: false),
-      ])
-      snapshot.canOrganizeSessions = true
-      store.updateWorkspace(original.id, snapshot: snapshot)
+      conversations: [abandoned, checkpoint, selected, unsent], workspace: snapshot)
+    let preferencesName = "remote-drafts-\(UUID())"
+    let preferences = try XCTUnwrap(UserDefaults(suiteName: preferencesName))
+    defer { preferences.removePersistentDomain(forName: preferencesName) }
+    preferences.set(original.id.uuidString, forKey: "remote.selectedHost")
+    preferences.set(selected.id.uuidString, forKey: "remote.selectedConversation")
+    try await withStore([original]) { store, file in
+      let hosts = HostNavigationStore(remotes: store, preferences: preferences)
+      await store.flushPersistence()
+      let cleaned = try XCTUnwrap(RemoteAgentStore(file: file).host(original.id))
+      XCTAssertEqual(Set(cleaned.conversations?.map(\.id) ?? []), [selected.id, unsent.id])
+      XCTAssertEqual(cleaned.workspace?.sessions.map(\.sessionID), ["active-history"])
 
-      let reloaded = RemoteAgentStore(file: file)
-      let hosts = HostNavigationStore(remotes: reloaded)
-      hosts.selectHost(original.id, isOffline: true)
-      let draft = try XCTUnwrap(hosts.selectedConversation)
+      store.updateWorkspace(original.id, snapshot: snapshot)
       let existing = try XCTUnwrap(hosts.conversations.first { $0.sessionID == "active-history" })
-      XCTAssertEqual(Set(hosts.conversations.map(\.id)), [draft.id, unsent.id, existing.id])
+      XCTAssertEqual(Set(hosts.conversations.map(\.id)), [selected.id, unsent.id, existing.id])
       XCTAssertEqual(Set(hosts.recentConversations.map(\.id)), [unsent.id, existing.id])
 
       hosts.selectConversation(existing.id)
-      XCTAssertEqual(Set(hosts.conversations.map(\.id)), [unsent.id, existing.id])
+      RemoteAgentChat(bookmark: original, conversation: selected, store: store).disconnect()
       let next = try XCTUnwrap(hosts.newConversation())
       XCTAssertEqual(Set(hosts.conversations.map(\.id)), [next.id, unsent.id, existing.id])
+      await store.flushPersistence()
+      let reloaded = try XCTUnwrap(RemoteAgentStore(file: file).host(original.id))
+      XCTAssertEqual(Set(reloaded.conversations?.map(\.id) ?? []), [unsent.id, existing.id])
     }
   }
 

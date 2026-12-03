@@ -29,8 +29,12 @@ final class HostNavigationStore {
     didSet { preferences?.set(selectedFolderID, forKey: "remote.selectedFolder") }
   }
   var selectedConversationID: UUID? {
-    didSet { preferences?.set(selectedConversationID?.uuidString, forKey: "remote.selectedConversation") }
+    didSet {
+      remotes.selectDraft(selectedConversationID, hostID: selectedHostID, owner: draftSelectionID)
+      preferences?.set(selectedConversationID?.uuidString, forKey: "remote.selectedConversation")
+    }
   }
+  private let draftSelectionID = UUID()
   private var draftConversation: RemoteAgentConversation?
   private var initialPrompt: (conversationID: UUID, text: String)?
   private(set) var loading = false
@@ -69,6 +73,14 @@ final class HostNavigationStore {
         selectedFolderID = chat.cwd
       }
       if selectedConversationID == nil { newConversation() }
+    }
+    remotes.selectDraft(selectedConversationID, hostID: selectedHostID, owner: draftSelectionID)
+    remotes.pruneStoredDrafts()
+  }
+
+  deinit {
+    Task { @MainActor [remotes, draftSelectionID] in
+      remotes.selectDraft(nil, hostID: nil, owner: draftSelectionID)
     }
   }
 

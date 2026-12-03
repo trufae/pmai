@@ -90,7 +90,7 @@ struct RemoteAgentConversation: Codable, Identifiable, Equatable, Sendable {
   var isDisposable: Bool {
     AgentChat.isDisposable(
       title: title, hasConversation: !messages.isEmpty || unsentMessages?.isEmpty == false,
-      isBusy: false, isKept: false)
+      isBusy: false, isKept: systemPrompt != nil)
   }
 
   private var displayMessages: some BidirectionalCollection<ChatMessage> {
@@ -177,6 +177,8 @@ final class RemoteAgentStore {
   private(set) var connections: [RemoteAgentBookmark] = []
   private(set) var failedHostIDs: Set<UUID> = []
   var error: String?
+  @ObservationIgnored private var draftSelections: [UUID: (hostID: UUID, conversationID: UUID)] = [:]
+  @ObservationIgnored private var didPruneStoredDrafts = false
   private let file: URL
   private let persistenceQueue = DispatchQueue(label: "io.github.trufae.mai.remote-cache", qos: .utility)
   nonisolated private static let keychainService = "io.github.trufae.mai.acp-gateway"
@@ -351,13 +353,14 @@ final class RemoteAgentStore {
 
   func update(_ hostID: UUID, conversation: RemoteAgentConversation, inBackground: Bool = false) {
     guard let index = connections.firstIndex(where: { $0.id == hostID }) else { return }
-    var chats = connections[index].conversations ?? []
+    let host = connections[index]
+    guard shouldKeep(conversation, in: host) else { return }
+    var chats = host.conversations ?? []
     if let chatIndex = chats.firstIndex(where: { $0.id == conversation.id }) {
       guard chats[chatIndex] != conversation else { return }
       chats[chatIndex] = conversation
     } else {
-      guard !conversation.isDisposable || conversation.sessionID != nil
-        || conversation.systemPrompt != nil else { return }
+      guard !conversation.isDisposable || conversation.sessionID != nil else { return }
       chats.append(conversation)
     }
     connections[index].conversations = chats
@@ -370,6 +373,8 @@ final class RemoteAgentStore {
 
   func updateWorkspace(_ hostID: UUID, snapshot: ACPWorkspaceSnapshot, inBackground: Bool = false) {
     guard let index = connections.firstIndex(where: { $0.id == hostID }) else { return }
+    var snapshot = snapshot
+    snapshot.sessions = snapshot.historySessions
     var host = connections[index]
     var changed = host.workspace != snapshot
     host.workspace = snapshot
@@ -383,7 +388,7 @@ final class RemoteAgentStore {
     var sessionIndices = Dictionary(chats.enumerated().compactMap { index, chat in
       chat.sessionID.map { ($0, index) }
     }, uniquingKeysWith: { first, _ in first })
-    for session in snapshot.historySessions {
+    for session in snapshot.sessions {
       if let chatIndex = sessionIndices[session.sessionID] {
         if (chats[chatIndex].messages.isEmpty
           || (session.updatedAt ?? .distantPast) >= chats[chatIndex].updatedAt
@@ -403,8 +408,9 @@ final class RemoteAgentStore {
         changed = true
       }
     }
-    guard changed else { return }
-    host.conversations = chats
+    let kept = prunedConversations(chats, in: host)
+    guard changed || kept.count != chats.count else { return }
+    host.conversations = kept
     connections[index] = host
     if inBackground {
       saveInBackground()
@@ -521,11 +527,7 @@ final class RemoteAgentStore {
     for host: RemoteAgentBookmark, including selected: RemoteAgentConversation? = nil
   ) -> [RemoteAgentConversation] {
     let pins = Set(host.pinnedConversationIDs ?? [])
-    let listed = Set(host.workspace?.historySessions.map(\.sessionID) ?? [])
-    var chats = (host.conversations ?? []).filter { chat in
-      !chat.isDisposable || pins.contains(chat.id)
-        || chat.sessionID.map { listed.contains($0) } == true
-    }
+    var chats = host.conversations ?? []
     if let selected, !chats.contains(where: { $0.id == selected.id }) {
       chats.append(selected)
     }
@@ -534,6 +536,68 @@ final class RemoteAgentStore {
       if $0.updatedAt != $1.updatedAt { return $0.updatedAt > $1.updatedAt }
       return $0.id.uuidString < $1.id.uuidString
     }
+  }
+
+  func selectDraft(_ conversationID: UUID?, hostID: UUID?, owner: UUID) {
+    let previous = draftSelections[owner]
+    draftSelections[owner] = if let hostID, let conversationID { (hostID, conversationID) } else { nil }
+    guard let previous,
+      previous.hostID != hostID || previous.conversationID != conversationID,
+      let index = connections.firstIndex(where: { $0.id == previous.hostID })
+    else { return }
+    let host = connections[index]
+    guard let chats = host.conversations,
+      let chatIndex = chats.firstIndex(where: { $0.id == previous.conversationID }),
+      !shouldKeep(chats[chatIndex], in: host)
+    else { return }
+    connections[index].conversations?.remove(at: chatIndex)
+    saveInBackground()
+  }
+
+  func pruneStoredDrafts() {
+    guard !didPruneStoredDrafts else { return }
+    didPruneStoredDrafts = true
+    var changed = false
+    for index in connections.indices {
+      var host = connections[index]
+      let oldSnapshot = host.workspace
+      let oldCount = host.conversations?.count
+      host.workspace?.sessions = oldSnapshot?.historySessions ?? []
+      if let chats = host.conversations {
+        let kept = prunedConversations(chats, in: host)
+        if kept.count != chats.count, host.workspace == nil {
+          // Older offline caches also use chat paths as their folder inventory.
+          var known: Set<String> = [""]
+          let paths = ((host.addedFolderPaths ?? []) + [host.cwd] + chats.map(\.cwd))
+            .filter { known.insert($0).inserted }
+          host.addedFolderPaths = paths.isEmpty ? nil : paths
+        }
+        host.conversations = kept
+      }
+      guard host.workspace != oldSnapshot || host.conversations?.count != oldCount else { continue }
+      connections[index] = host
+      changed = true
+    }
+    if changed { saveInBackground() }
+  }
+
+  private func prunedConversations(_ chats: [RemoteAgentConversation], in host: RemoteAgentBookmark)
+    -> [RemoteAgentConversation]
+  {
+    let listed = Set(host.workspace?.sessions.map(\.sessionID) ?? [])
+    return chats.filter { shouldKeep($0, in: host, listedSessions: listed) }
+  }
+
+  private func shouldKeep(
+    _ chat: RemoteAgentConversation, in host: RemoteAgentBookmark, listedSessions: Set<String>? = nil
+  ) -> Bool {
+    if !chat.isDisposable || host.pinnedConversationIDs?.contains(chat.id) == true { return true }
+    if draftSelections.values.contains(where: { $0.hostID == host.id && $0.conversationID == chat.id }) {
+      return true
+    }
+    guard let sessionID = chat.sessionID else { return false }
+    return listedSessions?.contains(sessionID)
+      ?? (host.workspace?.sessions.contains { $0.sessionID == sessionID } == true)
   }
 
   func toggleConversationPin(hostID: UUID, conversationID: UUID) {
@@ -548,6 +612,10 @@ final class RemoteAgentStore {
       pins.append(conversationID)
     }
     connections[index].pinnedConversationIDs = pins.isEmpty ? nil : pins
+    let host = connections[index]
+    if let chats = host.conversations {
+      connections[index].conversations = prunedConversations(chats, in: host)
+    }
     do { try save() } catch { self.error = error.localizedDescription }
   }
 
