@@ -345,26 +345,51 @@ final class TerminalLineEditor {
     guard !cancelled(), screen.showPicker(picker) else { return nil }
     surface = screen
     pickerCancelled = cancelled
-    var confirmed = false
+    var filter: String?
     defer {
       pickerCancelled = nil
       surface = nil
-      if !confirmed { _ = screen.closePicker() }
+      _ = screen.closePicker()
     }
     drawnSize = (Self.terminalColumns(), Self.terminalRows())
     while let key = readKey(), !cancelled() {
       switch key {
-      case .up, .byte(107), .text([107]): screen.movePicker(by: -1)
-      case .down, .byte(106), .text([106]): screen.movePicker(by: 1)
+      case .byte(47) where filter == nil, .text([47]) where filter == nil:
+        filter = ""
+        screen.filterPicker("")
+      case .up,
+           .byte(107) where filter == nil,
+           .text([107]) where filter == nil:
+        screen.movePicker(by: -1)
+      case .down,
+           .byte(106) where filter == nil,
+           .text([106]) where filter == nil:
+        screen.movePicker(by: 1)
+      case .mouse(let event):
+        if case .scroll(let direction, horizontal: false) = event.action {
+          screen.movePicker(by: direction)
+        }
       case .byte(13), .byte(10):
-        confirmed = true
-        return screen.closePicker()
+        if let selected = screen.closePicker(confirming: true) { return selected }
       case .escape, .byte(3): return nil
       case .byte(26): screen.suspendProcess()
       case .resize:
         drawnSize = (Self.terminalColumns(), Self.terminalRows())
         screen.resizedIfNeeded()
-      default: break
+      default:
+        guard var query = filter else { continue }
+        switch key {
+        case .byte(8), .byte(127):
+          if !query.isEmpty { query.removeLast() }
+        case .byte(21): query = ""
+        case .byte(let byte) where byte >= 32:
+          query += String(decoding: readCharacter(startingWith: byte), as: UTF8.self)
+        case .text(let text): query += String(decoding: text, as: UTF8.self)
+        case .paste(let text): query += String(decoding: normalizedPaste(text), as: UTF8.self)
+        default: continue
+        }
+        filter = query
+        screen.filterPicker(query)
       }
     }
     return nil

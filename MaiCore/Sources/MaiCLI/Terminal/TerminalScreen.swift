@@ -1696,12 +1696,21 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     }
   }
 
-  func closePicker() -> Int? {
+  func filterPicker(_ query: String) {
     lock.withLock {
-      guard let picker else { return nil }
+      guard picker != nil, picker?.filter != query else { return }
+      refreshSize()
+      picker?.setFilter(query)
+      drawPicker()
+    }
+  }
+
+  func closePicker(confirming: Bool = false) -> Int? {
+    lock.withLock {
+      guard let picker, !confirming || picker.selected != nil else { return nil }
       self.picker = nil
       if active, ui.mode == .buffer { redrawBuffer() }
-      return picker.selected
+      return confirming ? picker.selected : nil
     }
   }
 
@@ -1737,21 +1746,24 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
 
     let visible = picker.visibleItems(height: height - 2)
     self.picker = picker
+    let heading = picker.filter.map { "Filter / \($0)" } ?? picker.title
     var frame = move(row: verticalMargin + 1, column: column) + style
-      + edge(picker.title, left: "╭", right: "╮")
+      + edge(heading, left: "╭", right: "╮")
     for row in 0..<(height - 2) {
-      let index = visible.lowerBound + row
-      let selected = index == picker.selected
-      let label = visible.contains(index) ? (selected ? " › " : "   ") + picker.labels[index] : ""
+      let index = row < visible.count ? visible[visible.startIndex + row] : nil
+      let selected = index != nil && index == picker.selected
+      let label = index.map { (selected ? " › " : "   ") + picker.labels[$0] }
+        ?? (row == 0 && visible.isEmpty ? " No matching items" : "")
       frame += move(row: verticalMargin + row + 2, column: column)
       if bordered { frame += "│" }
       frame += (selected ? highlight : "") + fill(label, with: " ") + style
       if bordered { frame += "│" }
     }
-    let count = picker.labels.count
-    let position = visible.count < count ? " · \(picker.selected + 1)/\(count)" : ""
+    let count = picker.matchCount
+    let position = visible.count < count ? " · \(picker.position)/\(count)" : ""
+    let controls = picker.filter == nil ? "/ filter · ↑/↓, j/k, wheel" : "↑/↓, wheel · Ctrl+U clear"
     frame += move(row: rows - verticalMargin, column: column)
-      + edge("↑/k ↓/j · Enter select · Esc cancel\(position)", left: "╰", right: "╯") + Self.reset
+      + edge("\(controls) · Enter select · Esc cancel\(position)", left: "╰", right: "╯") + Self.reset
     writeFixedRows(frame, showingPicker: true)
   }
 

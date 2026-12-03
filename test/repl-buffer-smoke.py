@@ -720,7 +720,16 @@ def main(binary):
                 assert json.loads(config.read_text())['agents'][0]['model'] == 'fixture'
                 send('/model\r')
                 wait_for('Select a model for chat and tasks')
-                send('\x1b[B\r')
+                send('\x1b[<65;10;5M')
+                wait_for('› fixture alt')
+                send('\x1b[<64;10;5M')
+                wait_for('› fixture  ')
+                send('/junk')
+                wait_for('Filter / junk')
+                wait_for('No matching items')
+                send('\r\x15ALT FIXTURE')
+                wait_for('› fixture alt')
+                send('\r')
                 wait_for('Model: mock::fixture alt')
                 assert json.loads(config.read_text())['agents'][0]['model'] == 'fixture alt'
                 send('/provider\r')

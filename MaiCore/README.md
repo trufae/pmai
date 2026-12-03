@@ -991,11 +991,14 @@ conversations remain available separately through `/msg log` and the project's
 `.pmai/chats` files.
 
 In buffer mode, `/provider`, `/model`, `/agent`, `/chat`, `/tab`, and `/subagents`
-open selection dialogs. Move with `j` and `k` or the arrow keys, press Enter to
-select, or press Esc to cancel. `/model` lists the current provider's models and
-applies the selected model to the chat and its tasks. `/model -chat` shows the
-current assignments. Switching primary agents follows the same behavior as
-`/agent use ID` and can clear the current conversation.
+open selection dialogs. Move one row at a time with the mouse wheel, arrow keys,
+or `j` and `k`. Press `/` and type words to filter the list. Every word must match,
+ignoring case and word order. While typing, move with the arrows or wheel and
+press Ctrl+U to clear the filter. Press Enter to select or Esc to cancel.
+`/model` lists the current provider's models and applies the selection to the chat
+and its tasks.
+`/model -chat` shows the current assignments. Switching primary agents follows
+the same behavior as `/agent use ID` and can clear the current conversation.
 
 `/fork MESSAGE` copies the current tab's chat into a new tab and sends the
 message there. The new tab is named from the message. `/tab fork TITLE` creates

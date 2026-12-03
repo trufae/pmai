@@ -4,23 +4,43 @@ import Foundation
 struct TerminalListPicker {
   let title: String
   let labels: [String]
-  private(set) var selected: Int
+  private(set) var filter: String?
+  private var matches: [Int]
+  private var selection: Int
   private var top = 0
 
   init(title: String, labels: [String], selected: Int) {
     self.title = Self.singleLine(title)
     self.labels = labels.map(Self.singleLine)
-    self.selected = labels.indices.contains(selected) ? selected : 0
+    matches = Array(labels.indices)
+    selection = labels.indices.contains(selected) ? selected : 0
+  }
+
+  var selected: Int? { matches.indices.contains(selection) ? matches[selection] : nil }
+  var matchCount: Int { matches.count }
+  var position: Int { selection + 1 }
+
+  mutating func setFilter(_ query: String) {
+    let previous = selected
+    let text = query.components(separatedBy: .controlCharacters).joined(separator: " ")
+    filter = text
+    let words = text.split(whereSeparator: \.isWhitespace).map(String.init)
+    matches = labels.indices.filter { index in
+      words.allSatisfy { labels[index].localizedStandardContains($0) }
+    }
+    selection = previous.flatMap { matches.firstIndex(of: $0) } ?? 0
   }
 
   mutating func move(by offset: Int) {
-    selected = min(labels.count - 1, max(0, selected + offset))
+    guard !matches.isEmpty else { return }
+    selection = min(matches.count - 1, max(0, selection + offset))
   }
 
-  mutating func visibleItems(height: Int) -> Range<Int> {
-    top = min(top, selected, max(0, labels.count - height))
-    top = max(top, selected - height + 1)
-    return top..<min(labels.count, top + height)
+  mutating func visibleItems(height: Int) -> ArraySlice<Int> {
+    guard height > 0 else { return matches.prefix(0) }
+    top = min(top, selection, max(0, matches.count - height))
+    top = max(top, selection - height + 1)
+    return matches[top..<min(matches.count, top + height)]
   }
 
   private static func singleLine(_ text: String) -> String {
