@@ -2468,18 +2468,22 @@ struct ChatView: View {
 
   private func emptyState(in viewport: CGSize) -> some View {
     let suggestions = remoteChat == nil ? store.previousConversationSuggestions : []
-    let hasSuggestions = !suggestions.isEmpty || remoteHosts?.recentConversations.isEmpty == false
+    let hasRemoteSuggestions = remoteHosts?.recentConversations.isEmpty == false
+    let hasRemoteStatus = remoteHosts.map { $0.waitingApproval || $0.loading || $0.error != nil } ?? false
+    let showsRemoteContent = remoteChat != nil && (hasRemoteSuggestions || hasRemoteStatus)
     let showsColumns = viewport.width >= 700 && !dynamicTypeSize.isAccessibilitySize
-      && (hasSuggestions || remoteChat != nil)
+      && (!suggestions.isEmpty || showsRemoteContent)
     let layout = showsColumns
       ? AnyLayout(HStackLayout(spacing: 40)) : AnyLayout(VStackLayout(spacing: 28))
 
     return layout {
       emptyStateBrand.frame(maxWidth: showsColumns ? .infinity : nil)
-      if let remoteHosts, let remoteChat {
+      if let remoteHosts, showsRemoteContent {
         VStack(spacing: 24) {
-          remoteStartupActions(hosts: remoteHosts, chat: remoteChat)
-          if !remoteHosts.recentConversations.isEmpty {
+          if hasRemoteStatus {
+            remoteStartupStatus(hosts: remoteHosts)
+          }
+          if hasRemoteSuggestions {
             remoteConversationSuggestions(hosts: remoteHosts)
           }
         }
@@ -2503,15 +2507,8 @@ struct ChatView: View {
     .frame(minHeight: max(0, viewport.height - 33))
   }
 
-  private func remoteStartupActions(hosts: HostNavigationStore, chat: RemoteAgentChat) -> some View {
+  private func remoteStartupStatus(hosts: HostNavigationStore) -> some View {
     VStack(spacing: 12) {
-      ViewThatFits(in: .horizontal) {
-        HStack(spacing: 12) { remoteWorkspaceButtons(hosts: hosts, chat: chat) }
-        VStack(spacing: 12) { remoteWorkspaceButtons(hosts: hosts, chat: chat) }
-      }
-      .buttonStyle(.bordered)
-      .controlSize(.large)
-      .disabled(hosts.selectedHost?.requiresApproval == true || store.settings.isOffline)
       if hosts.waitingApproval {
         Text("Approve this device on the remote host to start chatting.")
           .font(.caption).foregroundStyle(.secondary)
@@ -2522,15 +2519,6 @@ struct ChatView: View {
         Button("Reconnect") { hosts.refresh(isOffline: store.settings.isOffline) }
       }
     }
-  }
-
-  @ViewBuilder
-  private func remoteWorkspaceButtons(hosts: HostNavigationStore, chat: RemoteAgentChat) -> some View {
-    Group {
-      Button("Browse Files", systemImage: "folder") { onShowWorkspace(.files) }
-      Button("Terminal", systemImage: "terminal") { onShowWorkspace(.terminal) }
-    }
-    .disabled(chat.conversation.cwd.isEmpty)
   }
 
   private func remoteConversationSuggestions(hosts: HostNavigationStore) -> some View {
