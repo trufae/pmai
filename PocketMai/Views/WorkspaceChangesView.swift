@@ -1,4 +1,6 @@
 import MaiACP
+import MaiStandardTools
+import MaiUI
 import SwiftUI
 import UIKit
 
@@ -6,25 +8,38 @@ struct WorkspaceChangesView: View {
   let location: FileBrowserLocation
   let isOffline: Bool
   let onInsertPath: (String) -> Void
+  let onShowInFiles: (FileBrowserNavigation) -> Void
   @State private var changes: WorkspaceChanges?
   @State private var error: String?
-  @State private var selection: WorkspaceChange?
+  @State private var selection: SourceSelection?
   @State private var refreshID = 0
+  @State private var canManageFiles = false
+
+  private struct Refresh: Equatable {
+    let id: Int
+    let offline: Bool
+  }
+
+  private struct SourceSelection: Identifiable {
+    let file: WorkspaceChanges.File
+    let old: Bool
+    var line: Int?
+    var id: Int { file.id }
+    var path: String { (old ? file.oldPath : file.newPath) ?? file.path ?? "Source" }
+    var lines: [WorkspaceChanges.Line] { file.lines.filter { old ? $0.oldNumber != nil : $0.newNumber != nil } }
+  }
 
   var body: some View {
     VStack(spacing: 0) {
       HStack {
-        if let changes {
-          VStack(alignment: .leading, spacing: 4) {
-            if let branch = changes.branch {
-              Text(branch).font(.subheadline.monospaced()).lineLimit(1).truncationMode(.middle)
-            }
-            Text("\(changes.files.count) changed files").font(.caption).foregroundStyle(.secondary)
-          }
+        if let changes, !changes.patch.isEmpty {
+          Button("Copy Diff", systemImage: "doc.on.doc") { UIPasteboard.general.string = changes.patch }
+            .labelStyle(.iconOnly)
         }
         Spacer()
         Button("Refresh Changes", systemImage: "arrow.clockwise") { refreshID += 1 }
           .labelStyle(.iconOnly)
+          .disabled(isOffline)
       }
       .padding(.horizontal, 16).padding(.vertical, 8)
       Group {
@@ -35,34 +50,11 @@ struct WorkspaceChangesView: View {
           ContentUnavailableView("Could Not Load Changes", systemImage: "arrow.triangle.branch",
             description: Text(error))
         } else if let changes {
-          if changes.files.isEmpty && !changes.isPartial {
-            ContentUnavailableView("No Uncommitted Changes", systemImage: "checkmark.circle",
-              description: Text("Refresh after changing a file to see its diff."))
+          if changes.patch.isEmpty {
+            ContentUnavailableView("No Unstaged Changes", systemImage: "checkmark.circle",
+              description: Text("Git diff is empty."))
           } else {
-            List {
-              ForEach(changes.files) { file in
-                Button {
-                  selection = file
-                } label: {
-                  HStack(spacing: 12) {
-                    Image(systemName: "doc.text").foregroundStyle(Color.accentColor)
-                    VStack(alignment: .leading, spacing: 4) {
-                      Text(file.path).font(.subheadline.monospaced()).foregroundStyle(.primary)
-                      Text(detail(file)).font(.caption).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
-                  }
-                  .padding(.vertical, 4)
-                }
-                .contextMenu { pathActions(file.path) }
-              }
-              if changes.isPartial {
-                Text("The host shortened the change list. Some files are missing.")
-                  .font(.footnote).foregroundStyle(.secondary)
-              }
-            }
-            .listStyle(.plain)
+            patchView(changes)
           }
         } else {
           ProgressView("Loading changes…")
@@ -70,43 +62,150 @@ struct WorkspaceChangesView: View {
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
-    .refreshable { await load() }
     .task(id: Refresh(id: refreshID, offline: isOffline)) { await load() }
-    .sheet(item: $selection) { file in
-      WorkspacePatchView(file: file, location: location, isOffline: isOffline,
-        onInsertPath: {
-          selection = nil
-          onInsertPath($0)
-        })
+    .sheet(item: $selection) { source in
+      sourceView(source)
     }
   }
 
-  private struct Refresh: Equatable {
-    let id: Int
-    let offline: Bool
+  private func patchView(_ changes: WorkspaceChanges) -> some View {
+    ScrollView([.vertical, .horizontal]) {
+      LazyVStack(alignment: .leading, spacing: 0) {
+        ForEach(changes.files) { file in
+          ForEach(file.lines) { line in
+            patchRow(line, file: file, root: changes.root)
+          }
+        }
+      }
+      .frame(minWidth: 320, alignment: .leading)
+      .font(.system(.footnote, design: .monospaced))
+      .padding(.vertical, 6)
+    }
+    .defaultScrollAnchor(.topLeading)
   }
 
-  private func detail(_ file: WorkspaceChange) -> String {
-    guard !file.isUntracked else { return file.status }
-    return ([file.status] + file.versions.map(\.rawValue)).joined(separator: " · ")
+  @ViewBuilder private func patchRow(
+    _ line: WorkspaceChanges.Line, file: WorkspaceChanges.File, root: String
+  ) -> some View {
+    let opensSource = line.kind == .fileHeader || line.code != nil
+      || line.raw.hasPrefix("+++ ") || line.raw.hasPrefix("--- ")
+    let selection = SourceSelection(file: file,
+      old: line.kind == .deletion || line.raw.hasPrefix("--- ") || file.newPath == nil,
+      line: line.newNumber ?? line.oldNumber)
+    let language = (file.path as NSString?)?.pathExtension ?? ""
+    let content = HStack(spacing: 0) {
+      if let code = line.code {
+        Text(String(line.raw.prefix(line.raw.count - code.count))).foregroundStyle(.secondary)
+        Text(SyntaxHighlighter.highlight(code, language: language))
+      } else {
+        Text(line.raw).foregroundStyle(line.kind == .fileHeader ? Color.accentColor : .secondary)
+      }
+    }
+    .fixedSize(horizontal: true, vertical: false)
+    .padding(.horizontal, 8)
+    .frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
+    .background(tint(for: line.kind))
+    .contentShape(Rectangle())
+    if opensSource, file.path != nil {
+      Button { openSource(selection, root: root) } label: { content }
+        .buttonStyle(.plain)
+        .contextMenu { lineActions(line, source: selection, root: root) }
+    } else {
+      content.contextMenu {
+        Button("Copy Diff Line", systemImage: "doc.on.doc") { UIPasteboard.general.string = line.raw }
+      }
+    }
   }
 
-  @ViewBuilder private func pathActions(_ path: String) -> some View {
-    if let resolved = RemoteWorkspacePath.resolve(path, relativeTo: location.root) {
-      Button("Copy Path", systemImage: "doc.on.doc") { UIPasteboard.general.string = resolved }
-      Button("Insert Path in Chat", systemImage: "text.append") { onInsertPath(resolved) }
+  @ViewBuilder private func lineActions(
+    _ line: WorkspaceChanges.Line, source: SourceSelection, root: String
+  ) -> some View {
+    if let code = line.code {
+      Button("Copy Line", systemImage: "doc.on.doc") { UIPasteboard.general.string = code }
+      Button("Copy Diff Line", systemImage: "plus.forwardslash.minus") { UIPasteboard.general.string = line.raw }
+    }
+    if let path = RemoteWorkspacePath.resolve(source.path, relativeTo: root) {
+      let reference = source.line.map { "\(path):\($0)" } ?? path
+      Button(source.line == nil ? "Copy Path" : "Copy Line Reference", systemImage: "link") {
+        UIPasteboard.general.string = reference
+      }
+      Button("Insert in Chat", systemImage: "text.append") { onInsertPath(reference) }
+      if let navigation = fileNavigation(for: source, root: root) {
+        Button("Show in Files", systemImage: "folder") { onShowInFiles(navigation) }
+        if line.code == nil {
+          Button("Preview", systemImage: "eye") { openSource(source, root: root) }
+          if canManageFiles {
+            Divider()
+            Button("Cut", systemImage: "scissors") { showInFiles(navigation, action: .cut) }
+            Button("Move To…", systemImage: "folder.badge.arrow.forward") { showInFiles(navigation, action: .move) }
+            Button("Remove…", systemImage: "trash", role: .destructive) {
+              showInFiles(navigation, action: .remove)
+            }
+          }
+        }
+      }
+    }
+  }
+
+  private func openSource(_ source: SourceSelection, root: String) {
+    if !source.old, source.lines.isEmpty, let navigation = fileNavigation(for: source, root: root) {
+      showInFiles(navigation, action: .preview)
+    } else {
+      selection = source
+    }
+  }
+
+  private func showInFiles(_ destination: FileBrowserNavigation, action: FileBrowserNavigation.Action) {
+    var navigation = destination
+    navigation.action = action
+    onShowInFiles(navigation)
+  }
+
+  private func fileNavigation(for source: SourceSelection, root: String)
+    -> FileBrowserNavigation?
+  {
+    guard let name = source.file.newPath,
+      let path = RemoteWorkspacePath.resolve(name, relativeTo: root),
+      let parent = RemoteWorkspacePath.parent(of: path), isInWorkspace(parent) else { return nil }
+    return FileBrowserNavigation(directory: parent, filePath: path)
+  }
+
+  private func isInWorkspace(_ path: String) -> Bool {
+    guard let root = RemoteWorkspacePath.resolve(location.root, relativeTo: location.root)
+    else { return false }
+    let prefix = root.hasSuffix("/") ? root : root + "/"
+    return path == root || path.hasPrefix(prefix)
+  }
+
+  private func sourceView(_ source: SourceSelection) -> some View {
+    WorkspaceDiffSourceView(path: source.path, old: source.old, line: source.line, lines: source.lines)
+  }
+
+  private func tint(for kind: WorkspaceChanges.Line.Kind) -> Color {
+    switch kind {
+    case .fileHeader: .accentColor.opacity(0.10)
+    case .hunk: .blue.opacity(0.12)
+    case .addition: .green.opacity(0.16)
+    case .deletion: .red.opacity(0.16)
+    default: .clear
     }
   }
 
   private func load() async {
     guard !isOffline else { return }
+    error = nil
     do {
       let connection = try await location.connection()
       do {
-        let updated = try await WorkspaceChanges.list(on: connection)
+        let updated = try await WorkspaceChanges.load(on: connection)
         try Task.checkCancellation()
         changes = updated
-        error = nil
+        if case .remote = connection {
+          let listing = try? await connection.request(.init(.list, limit: 1)).listing
+          if !Task.isCancelled {
+            canManageFiles = listing?.writeEnabled == true && listing?.supportsFileManagement == true
+          }
+        }
       } catch {
         if !Task.isCancelled { self.error = error.localizedDescription }
       }
@@ -117,118 +216,55 @@ struct WorkspaceChangesView: View {
   }
 }
 
-private struct WorkspacePatchView: View {
-  let file: WorkspaceChange
-  let location: FileBrowserLocation
-  let isOffline: Bool
-  let onInsertPath: (String) -> Void
+private struct WorkspaceDiffSourceView: View {
+  let path: String
+  let old: Bool
+  let line: Int?
+  let lines: [WorkspaceChanges.Line]
   @Environment(\.dismiss) private var dismiss
-  @State private var version: WorkspaceChange.Version
-  @State private var patch: String?
-  @State private var error: String?
-
-  init(file: WorkspaceChange, location: FileBrowserLocation, isOffline: Bool,
-    onInsertPath: @escaping (String) -> Void)
-  {
-    self.file = file
-    self.location = location
-    self.isOffline = isOffline
-    self.onInsertPath = onInsertPath
-    _version = State(initialValue: file.versions.first ?? .workingTree)
-  }
 
   var body: some View {
     NavigationStack {
-      VStack(spacing: 0) {
-        if file.versions.count > 1 {
-          Picker("Diff Version", selection: $version) {
-            ForEach(file.versions) { version in Text(version.rawValue).tag(version) }
-          }
-          .pickerStyle(.segmented)
-          .padding()
-        }
-        Group {
-          if let error {
-            ContentUnavailableView("Could Not Load Diff", systemImage: "doc.text", description: Text(error))
-          } else if let patch {
-            if patch.isEmpty {
-              ContentUnavailableView("No Diff", systemImage: "doc.text",
-                description: Text("The file may have changed since the list was loaded."))
-            } else {
-              diff(patch)
+      Group {
+        if lines.isEmpty {
+          ContentUnavailableView("No Source in Diff", systemImage: "doc.text")
+        } else {
+          ScrollViewReader { proxy in
+            ScrollView([.vertical, .horizontal]) {
+              LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(lines) { row in
+                  if let number = old ? row.oldNumber : row.newNumber, let code = row.code {
+                    HStack(spacing: 12) {
+                      Text("\(number)").foregroundStyle(.secondary)
+                        .frame(minWidth: 30, alignment: .trailing)
+                      Text(SyntaxHighlighter.highlight(code, language: (path as NSString).pathExtension))
+                    }
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(.horizontal, 8)
+                    .frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
+                    .background(number == line ? Color.accentColor.opacity(0.18) : .clear)
+                    .contentShape(Rectangle())
+                    .contextMenu {
+                      Button("Copy Line", systemImage: "doc.on.doc") { UIPasteboard.general.string = code }
+                    }
+                    .id(number)
+                  }
+                }
+              }
+              .frame(minWidth: 320, alignment: .leading)
+              .font(.system(.footnote, design: .monospaced))
+              .padding(.vertical, 6)
             }
-          } else {
-            ProgressView("Loading diff…")
+            .defaultScrollAnchor(.topLeading)
+            .task(id: line) { if let line { proxy.scrollTo(line, anchor: .center) } }
           }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
       }
-      .navigationTitle(file.path)
+      .navigationTitle(old ? "\(path) (Before)" : path)
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
-        ToolbarItem(placement: .primaryAction) {
-          Menu("Diff Actions", systemImage: "ellipsis.circle") {
-            if let patch, !patch.isEmpty {
-              Button("Copy Diff", systemImage: "doc.on.doc") { UIPasteboard.general.string = patch }
-            }
-            if let path = RemoteWorkspacePath.resolve(file.path, relativeTo: location.root) {
-              Button("Copy Path", systemImage: "doc.on.doc") { UIPasteboard.general.string = path }
-              Button("Insert Path in Chat", systemImage: "text.append") { onInsertPath(path) }
-            }
-          }
-        }
       }
-      .task(id: version) { await load(version) }
-    }
-  }
-
-  private func diff(_ patch: String) -> some View {
-    let lines = patch.split(separator: "\n", maxSplits: 4_000, omittingEmptySubsequences: false)
-    return ScrollView([.vertical, .horizontal]) {
-      LazyVStack(alignment: .leading, spacing: 0) {
-        ForEach(0..<min(lines.count, 4_000), id: \.self) { index in
-          let line = lines[index]
-          Text(line.isEmpty ? " " : String(line))
-            .textSelection(.enabled)
-            .padding(.horizontal, 8)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(tint(for: line))
-        }
-        if lines.count > 4_000 {
-          Text("Showing the first 4,000 lines. Use Copy Diff to get the full response.")
-            .font(.footnote).foregroundStyle(.secondary).padding(8)
-        }
-      }
-      .font(.system(.footnote, design: .monospaced))
-      .padding(.vertical, 6)
-    }
-    .defaultScrollAnchor(.topLeading)
-  }
-
-  private func tint(for line: Substring) -> Color {
-    if line.hasPrefix("@@") { return .blue.opacity(0.13) }
-    if line.first == "+", !line.hasPrefix("+++") { return .green.opacity(0.15) }
-    if line.first == "-", !line.hasPrefix("---") { return .red.opacity(0.15) }
-    return .clear
-  }
-
-  private func load(_ version: WorkspaceChange.Version) async {
-    patch = nil
-    error = nil
-    guard !isOffline else { error = "Turn off Airplane Mode to load the diff."; return }
-    do {
-      let connection = try await location.connection()
-      do {
-        let text = try await WorkspaceChanges.patch(file, version: version, root: location.root, on: connection)
-        try Task.checkCancellation()
-        patch = text
-      } catch {
-        if !Task.isCancelled { self.error = error.localizedDescription }
-      }
-      await connection.close()
-    } catch {
-      if !Task.isCancelled { self.error = error.localizedDescription }
     }
   }
 }

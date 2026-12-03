@@ -5,16 +5,27 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
+struct FileBrowserNavigation: Equatable {
+  enum Action: Equatable { case preview, cut, move, remove }
+
+  let id = UUID()
+  let directory: String
+  var filePath: String?
+  var action: Action?
+}
+
 struct FileBrowserView: View {
   @EnvironmentObject private var appStore: AppStore
   @State var location: FileBrowserLocation
+  var navigation: FileBrowserNavigation? = nil
   var onSelectRemoteFolder: ((String) -> Void)? = nil
   var onInsertPath: ((String) -> Void)? = nil
 
   var body: some View {
     NavigationStack {
       FileBrowserDirectoryView(
-        location: location, store: appStore, onSelectRemoteFolder: onSelectRemoteFolder,
+        location: location, navigation: navigation, store: appStore,
+        onSelectRemoteFolder: onSelectRemoteFolder,
         onInsertPath: onInsertPath
       ) { url in
         location = .local(.custom(rootURL: url, displayName: url.lastPathComponent))
@@ -28,6 +39,7 @@ private struct FileBrowserDirectoryView: View {
   @EnvironmentObject private var appStore: AppStore
   @Environment(\.dismiss) private var dismiss
   @StateObject private var browser: WorkspaceFileBrowser
+  private let navigation: FileBrowserNavigation?
   private let onSelectRemoteFolder: ((String) -> Void)?
   private let onInsertPath: ((String) -> Void)?
   private let onChooseFolder: (URL) -> Void
@@ -41,8 +53,11 @@ private struct FileBrowserDirectoryView: View {
   @State private var remotePath = ""
   @State private var pendingUploads: [URL] = []
   @State private var pendingDownload: WorkspaceFileEntry?
+  @State private var pendingMove: WorkspaceFileEntry?
+  @State private var pendingRemoval: WorkspaceFileEntry?
 
-  init(location: FileBrowserLocation, store: AppStore, onSelectRemoteFolder: ((String) -> Void)?,
+  init(location: FileBrowserLocation, navigation: FileBrowserNavigation?, store: AppStore,
+    onSelectRemoteFolder: ((String) -> Void)?,
     onInsertPath: ((String) -> Void)?,
     onChooseFolder: @escaping (URL) -> Void
   ) {
@@ -50,6 +65,7 @@ private struct FileBrowserDirectoryView: View {
       wrappedValue: WorkspaceFileBrowser(
         location: location, browsingFolders: onSelectRemoteFolder != nil,
         isOffline: { store.settings.isOffline }))
+    self.navigation = navigation
     self.onSelectRemoteFolder = onSelectRemoteFolder
     self.onInsertPath = onInsertPath
     self.onChooseFolder = onChooseFolder
@@ -57,7 +73,24 @@ private struct FileBrowserDirectoryView: View {
 
   var body: some View {
     presentations
-      .task { browser.browse() }
+      .task(id: navigation) {
+        await browser.operation?.value
+        guard !Task.isCancelled else { return }
+        let action = navigation?.action
+        browser.browse(navigation?.directory, previewPath: action == .preview ? navigation?.filePath : nil)
+        if let action, action != .preview, let path = navigation?.filePath {
+          await browser.operation?.value
+          guard !Task.isCancelled, browser.error == nil else { return }
+          browser.locate(path) { entry in
+            switch action {
+            case .preview: break
+            case .cut: browser.cutEntry = entry
+            case .move: pendingMove = entry
+            case .remove: pendingRemoval = entry
+            }
+          }
+        }
+      }
       .onDisappear { browser.close() }
       .onChange(of: browser.showHidden) { _, _ in browser.browse() }
       .onChange(of: browser.path) { _, _ in search = "" }
@@ -104,6 +137,16 @@ private struct FileBrowserDirectoryView: View {
               .frame(minWidth: 44, minHeight: 44)
           }
           readOnlyStatus
+        }
+        if let entry = browser.cutEntry {
+          HStack {
+            Label(entry.name, systemImage: "scissors").lineLimit(1)
+            Spacer()
+            pasteButton(entry, into: browser.path)
+            Button("Cancel Cut", systemImage: "xmark.circle") { browser.cutEntry = nil }
+              .labelStyle(.iconOnly)
+          }
+          .font(.subheadline)
         }
         if let status = browser.status {
           HStack {
@@ -162,6 +205,18 @@ private struct FileBrowserDirectoryView: View {
             }.disabled(browser.isBusy)
             if !entry.isDirectory {
               Button("Download…", systemImage: "arrow.down.doc") { browser.save(entry) }
+                .disabled(browser.isBusy)
+            }
+            if browser.canManageFiles {
+              Divider()
+              Button("Cut", systemImage: "scissors") { browser.cutEntry = entry }
+                .disabled(browser.isBusy)
+              if entry.isDirectory, let source = browser.cutEntry {
+                pasteButton(source, into: entry.path)
+              }
+              Button("Move To…", systemImage: "folder.badge.arrow.forward") { pendingMove = entry }
+                .disabled(browser.isBusy)
+              Button("Remove…", systemImage: "trash", role: .destructive) { pendingRemoval = entry }
                 .disabled(browser.isBusy)
             }
           }
@@ -272,6 +327,11 @@ private struct FileBrowserDirectoryView: View {
     .disabled(browser.isBusy)
   }
 
+  private func pasteButton(_ entry: WorkspaceFileEntry, into directory: String) -> some View {
+    Button("Paste", systemImage: "doc.on.clipboard") { browser.move(entry, to: directory) }
+      .disabled(browser.isBusy || !browser.canManageFiles || !browser.canMove(entry, to: directory))
+  }
+
   private var newFolderButton: some View {
     Button("New Folder", systemImage: "folder.badge.plus") {
       folderName = ""
@@ -328,6 +388,26 @@ private struct FileBrowserDirectoryView: View {
         Text(
           "Files with matching names in this folder will be replaced after the upload completes.")
       }
+      .alert(
+        "Remove File or Folder?",
+        isPresented: Binding(get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } }),
+        presenting: pendingRemoval
+      ) { entry in
+        Button("Cancel", role: .cancel) {}
+        Button("Remove", role: .destructive) { browser.remove(entry) }
+      } message: { entry in
+        if entry.isDirectory && !entry.isSymbolicLink {
+          Text("“\(entry.name)” and all of its contents will be removed.")
+        } else {
+          Text("“\(entry.name)” will be removed.")
+        }
+      }
+      .sheet(item: $pendingMove) { entry in
+        FileMoveDestinationView(
+          location: browser.location, start: browser.path, entry: entry,
+          showHidden: browser.showHidden, offline: { appStore.settings.isOffline }
+        ) { browser.move(entry, to: $0) }
+      }
       .errorAlert("File Operation Failed", message: $browser.error)
       .sheet(
         item: Binding(get: { browser.preview }, set: { if $0 == nil { browser.clearPreview() } }),
@@ -361,6 +441,62 @@ private struct FileBrowserDirectoryView: View {
     if type?.conforms(to: .audio) == true { return "waveform" }
     if type?.conforms(to: .movie) == true { return "film" }
     return "doc"
+  }
+}
+
+private struct FileMoveDestinationView: View {
+  let start: String
+  let entry: WorkspaceFileEntry
+  let onMove: (String) -> Void
+  @Environment(\.dismiss) private var dismiss
+  @StateObject private var browser: WorkspaceFileBrowser
+
+  init(location: FileBrowserLocation, start: String, entry: WorkspaceFileEntry, showHidden: Bool,
+    offline: @escaping () -> Bool, onMove: @escaping (String) -> Void
+  ) {
+    self.start = start
+    self.entry = entry
+    self.onMove = onMove
+    let browser = WorkspaceFileBrowser(location: location, isOffline: offline)
+    browser.showHidden = showHidden
+    _browser = StateObject(wrappedValue: browser)
+  }
+
+  var body: some View {
+    NavigationStack {
+      List {
+        if browser.canGoUp {
+          Button("Parent Folder", systemImage: "arrow.up", action: browser.goUp)
+        }
+        ForEach(browser.entries.filter { $0.isDirectory && $0.path != entry.path }) { folder in
+          Button(folder.name, systemImage: "folder") { browser.browse(folder.path) }
+            .disabled(browser.isBusy)
+        }
+        if browser.nextOffset != nil {
+          Button("Load More Folders") { browser.browse(append: true) }.disabled(browser.isBusy)
+        }
+      }
+      .safeAreaInset(edge: .top) {
+        Text(browser.path).font(.caption.monospaced())
+          .frame(maxWidth: .infinity, alignment: .leading).padding().background(.bar)
+      }
+      .overlay { if browser.isBusy { ProgressView() } }
+      .navigationTitle("Move “\(entry.name)”")
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+        ToolbarItem(placement: .confirmationAction) {
+          Button("Move Here") {
+            onMove(browser.path)
+            dismiss()
+          }
+          .disabled(browser.isBusy || !browser.canManageFiles || !browser.canMove(entry, to: browser.path))
+        }
+      }
+      .errorAlert("Could Not Browse Folders", message: $browser.error)
+    }
+    .task { browser.browse(start) }
+    .onDisappear { browser.close() }
   }
 }
 

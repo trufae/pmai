@@ -333,12 +333,14 @@ final class RemoteMessageActionTests: XCTestCase {
       url: XCTUnwrap(URL(string: "https://\(host)")), token: "test", cwd: "/work")
     let connection = WorkspaceConnection.openCode(
       try OpenCodeWorkspace(connection: profile, configuration: configuration))
-    let changes = try await WorkspaceChanges.list(on: connection)
-    XCTAssertEqual(changes.branch, "main")
+    let changes = try await WorkspaceChanges.load(on: connection)
+    XCTAssertEqual(changes.root, "/work")
     XCTAssertEqual(changes.files.map(\.path), ["Source.swift"])
-    let file = try XCTUnwrap(changes.files.first)
-    let patch = try await WorkspaceChanges.patch(file, version: .workingTree, root: "/work", on: connection)
-    XCTAssertTrue(patch.contains("-let value = 1\n+let value = 2"))
+    XCTAssertTrue(changes.patch.contains("-let value = 1\n+let value = 2\n let other = 3\n"))
+    let drafts = try await WorkspaceReviewDraft.onHost(connection)
+    let draft = try XCTUnwrap(drafts.first)
+    XCTAssertEqual(draft.target.url.absoluteString, "https://gitlab.example/team/repo/-/merge_requests/8")
+    XCTAssertEqual(draft.text, "Cover the empty result.")
     await connection.close()
   }
 
@@ -666,12 +668,20 @@ private final class RemoteActionEndpoint: @unchecked Sendable {
       case ("POST", "/api/shell"):
         XCTAssertEqual(input?["cwd"]?.stringValue, "/work")
         let command = try XCTUnwrap(input?["command"]?.stringValue)
-        if command.contains("status --porcelain=v1") {
-          shellOutput = "\0## main\0 M Source.swift\0"
-        } else if command.contains(":(literal)Source.swift") {
-          shellOutput = "@@ -1 +1 @@\n-let value = 1\n+let value = 2"
+        if command.contains("gsadv review-drafts") {
+          shellOutput = #"[{"url":"https://gitlab.example/team/repo/-/merge_requests/8","body":"Cover the empty result.","updated":1800000000000}]"#
         } else {
-          throw URLError(.unsupportedURL)
+          guard command.contains(" diff "), command.contains("--unified="), !command.contains("--cached")
+          else { throw URLError(.unsupportedURL) }
+          shellOutput = "/work\n\0" + """
+            diff --git a/Source.swift b/Source.swift
+            --- a/Source.swift
+            +++ b/Source.swift
+            @@ -1,2 +1,2 @@
+            -let value = 1
+            +let value = 2
+             let other = 3
+            """ + "\n"
         }
         result = .object(["data": .object(["id": .string("review-shell")])])
       case ("GET", "/api/shell/review-shell"):

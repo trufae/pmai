@@ -22,7 +22,7 @@ final class WorkspaceFileBrowserTests: XCTestCase {
       store: store, storeObservation: AppStoreViewObservation(scope: .chat),
       hosts: HostNavigationStore(remotes: RemoteAgentStore(file: storage.appendingPathComponent("hosts.json"))),
       locationOverride: .local(.custom(rootURL: folder, displayName: "Project")),
-      page: .constant(.files), isVisible: true, onClose: {}, onInsertPath: { _ in })
+      page: .constant(.files), isVisible: true, onClose: {}, onInsertPath: { _ in }, onInsertReviewPrompt: { _ in })
     let host = UIHostingController(rootView: panel.frame(width: width))
     let window = UIWindow(windowScene: scene)
     window.frame = CGRect(x: 0, y: 0, width: width, height: 780)
@@ -155,14 +155,79 @@ final class WorkspaceFileBrowserTests: XCTestCase {
     await files.close()
   }
 
-  func testWorkspaceChangesKeepsStagedAndWorkingCopiesAndScopesPathsToTheFolder() throws {
-    let snapshot = try WorkspaceChanges.parse(
-      "nested/\0## main...origin/main\0MM nested/both.swift\0?? nested/space and\nnewline.txt\0 D elsewhere.txt\0M nested/cut")
-    XCTAssertEqual(snapshot.branch, "main...origin/main")
-    XCTAssertEqual(snapshot.files.map(\.path), ["both.swift", "space and\nnewline.txt"])
-    XCTAssertEqual(snapshot.files.first?.versions, [.workingTree, .staged])
-    XCTAssertEqual(snapshot.files.last?.status, "Untracked")
-    XCTAssertTrue(snapshot.isPartial)
+  func testDiffLocatesBothVersionsOfAQuotedFilenameAndItsLines() throws {
+    let patch = #"""
+      diff --git "a/nested/space\011tab.swift" "b/nested/space\011tab.swift"
+      --- "a/nested/space\011tab.swift"
+      +++ "b/nested/space\011tab.swift"
+      @@ -1,2 +1,3 @@
+       let same = 0
+      -let old = 1
+      +let new = 2
+      +let extra = 3
+      \ No newline at end of file
+      """# + "\n"
+    let snapshot = try WorkspaceChanges.parse(Data(("/project\n\0" + patch).utf8))
+    let file = try XCTUnwrap(snapshot.files.first)
+    XCTAssertEqual(snapshot.patch, patch)
+    XCTAssertEqual(file.oldPath, "nested/space\ttab.swift")
+    XCTAssertEqual(file.newPath, file.oldPath)
+    XCTAssertEqual(file.lines.compactMap(\.oldNumber), [1, 2])
+    XCTAssertEqual(file.lines.compactMap(\.newNumber), [1, 2, 3])
+    XCTAssertEqual(file.lines.compactMap(\.code), ["let same = 0", "let old = 1", "let new = 2", "let extra = 3"])
+  }
+
+  func testCombinedDiffKeepsConflictMarkersAndResultLineNumbers() throws {
+    let patch = """
+      diff --cc conflict.txt
+      --- a/conflict.txt
+      +++ b/conflict.txt
+      @@@ -1,3 -1,3 +1,7 @@@
+        one
+      ++<<<<<<< HEAD
+       +ours
+      ++=======
+      + theirs
+      ++>>>>>>> other
+        three
+      """
+    let snapshot = try WorkspaceChanges.parse(Data(("/project\n\0" + patch).utf8))
+    let file = try XCTUnwrap(snapshot.files.first)
+    XCTAssertEqual(file.path, "conflict.txt")
+    XCTAssertEqual(file.lines.compactMap(\.newNumber), Array(1...7))
+    XCTAssertEqual(file.lines.compactMap(\.oldNumber), [1, 2, 3])
+    XCTAssertEqual(file.lines.first(where: { $0.newNumber == 2 })?.code, "<<<<<<< HEAD")
+  }
+
+  func testDiffFileActionsFindHiddenEntriesAndOperateOnTheCurrentPath() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("file-actions-\(UUID())")
+    let folder = root.appendingPathComponent("nested")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let source = root.appendingPathComponent(".tracked")
+    let destination = folder.appendingPathComponent(".tracked")
+    try Data("source".utf8).write(to: source)
+    let browser = WorkspaceFileBrowser(
+      location: .local(.custom(rootURL: root, displayName: "Test")))
+    defer { browser.close() }
+    browser.browse()
+    await browser.operation?.value
+    XCTAssertFalse(browser.entries.contains { $0.name == ".tracked" })
+
+    browser.locate(source.path) { browser.cutEntry = $0 }
+    await browser.operation?.value
+    let entry = try XCTUnwrap(browser.cutEntry)
+    browser.move(entry, to: try XCTUnwrap(browser.entries.first { $0.isDirectory }).path)
+    await browser.operation?.value
+    XCTAssertNil(browser.error)
+    XCTAssertNil(browser.cutEntry)
+    XCTAssertFalse(FileManager.default.fileExists(atPath: source.path))
+    XCTAssertEqual(try Data(contentsOf: destination), Data("source".utf8))
+
+    browser.remove(try XCTUnwrap(browser.entries.first { $0.isDirectory }))
+    await browser.operation?.value
+    XCTAssertNil(browser.error)
+    XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
   }
 
   func testPreviewTextRejectsBinaryData() {
@@ -174,6 +239,36 @@ final class WorkspaceFileBrowserTests: XCTestCase {
     XCTAssertNil(BrowserFile.textContent(partial))
     XCTAssertEqual(BrowserFile.textContent(partial, isPartial: true), "Hello ")
     XCTAssertNil(BrowserFile.textContent(Data([0xff, 65, 66, 67]), isPartial: true))
+  }
+
+  func testFileBrowserKeepsCutSelectionUntilPasteSucceeds() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("browser-cut-\(UUID())")
+    let occupied = root.appendingPathComponent("Occupied")
+    let target = root.appendingPathComponent("Target")
+    try FileManager.default.createDirectory(at: occupied, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    try Data("move this".utf8).write(to: root.appendingPathComponent("Notes.md"))
+    try Data("keep this".utf8).write(to: occupied.appendingPathComponent("Notes.md"))
+    let browser = WorkspaceFileBrowser(location: .local(.custom(rootURL: root, displayName: "Project")))
+    defer { browser.close() }
+
+    browser.browse()
+    await browser.operation?.value
+    let entry = try XCTUnwrap(browser.entries.first { $0.name == "Notes.md" })
+    browser.cutEntry = entry
+    browser.move(entry, to: occupied.path)
+    await browser.operation?.value
+    XCTAssertNotNil(browser.error)
+    XCTAssertEqual(browser.cutEntry, entry)
+    XCTAssertEqual(try String(contentsOf: occupied.appendingPathComponent("Notes.md"), encoding: .utf8), "keep this")
+
+    browser.move(entry, to: target.path)
+    await browser.operation?.value
+    XCTAssertNil(browser.error)
+    XCTAssertNil(browser.cutEntry)
+    XCTAssertFalse(browser.entries.contains { $0.name == "Notes.md" })
+    XCTAssertEqual(try String(contentsOf: target.appendingPathComponent("Notes.md"), encoding: .utf8), "move this")
   }
 
   func testLocalBrowsingUploadPreviewAndDownloadPreserveBinaryContents() async throws {

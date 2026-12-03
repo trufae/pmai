@@ -93,6 +93,7 @@ final class WorkspaceFileBrowser: ObservableObject {
   @Published private(set) var nextOffset: Int?
   @Published private(set) var hasLoaded = false
   @Published private(set) var writeEnabled = true
+  @Published private(set) var supportsFileManagement = false
   @Published private(set) var isBusy = false
   @Published private(set) var status: String?
   @Published private(set) var progress: Double?
@@ -100,6 +101,7 @@ final class WorkspaceFileBrowser: ObservableObject {
   @Published var preview: BrowserFile?
   @Published var download: BrowserFile?
   @Published var showHidden = false
+  @Published var cutEntry: WorkspaceFileEntry?
 
   init(location: FileBrowserLocation, browsingFolders: Bool = false,
     isOffline: @escaping () -> Bool = { false })
@@ -118,9 +120,14 @@ final class WorkspaceFileBrowser: ObservableObject {
 
   var canGoUp: Bool { !isBusy && parentFolder != nil }
 
-  func browse(_ directory: String? = nil, append: Bool = false) {
+  func browse(_ directory: String? = nil, append: Bool = false, previewPath: String? = nil) {
     run(browsingFolders ? "Loading folders…" : "Loading files…") {
       try await self.load(directory ?? self.path, append: append)
+      if let previewPath, let name = previewPath.split(separator: "/").last {
+        self.status = "Preparing preview…"
+        self.preview = try await self.fetch(
+          .init(path: previewPath, name: String(name), isDirectory: false), preview: true)
+      }
     }
   }
 
@@ -144,6 +151,60 @@ final class WorkspaceFileBrowser: ObservableObject {
       browse(entry.path)
     } else {
       run("Preparing preview…") { self.preview = try await self.fetch(entry, preview: true) }
+    }
+  }
+
+  func locate(_ itemPath: String, onFound: @escaping (WorkspaceFileEntry) -> Void) {
+    run("Locating file…") {
+      guard self.canManageFiles, let parent = RemoteWorkspacePath.parent(of: itemPath),
+        let name = itemPath.split(separator: "/").last
+      else {
+        throw WorkspaceFileError("This workspace does not support moving or removing files.")
+      }
+      var offset = 0
+      while true {
+        let response = try await self.request(
+          .init(.list, path: parent, offset: offset, limit: 200, showHidden: true))
+        guard let listing = response.listing else {
+          throw WorkspaceFileError("The host returned an invalid directory listing.")
+        }
+        if let entry = listing.entries.first(where: { $0.name == name }) {
+          onFound(entry)
+          return
+        }
+        guard let next = listing.nextOffset, next > offset else {
+          throw WorkspaceFileError("The file is no longer available.")
+        }
+        offset = next
+      }
+    }
+  }
+
+  var canManageFiles: Bool { supportsFileManagement && writeEnabled && !browsingFolders }
+
+  func canMove(_ entry: WorkspaceFileEntry, to directory: String) -> Bool {
+    guard let parent = RemoteWorkspacePath.parent(of: entry.path), directory != parent else { return false }
+    return directory != entry.path && !directory.hasPrefix(entry.path + "/")
+  }
+
+  func move(_ entry: WorkspaceFileEntry, to directory: String) {
+    guard canManageFiles, canMove(entry, to: directory), !entry.name.contains("/"), entry.name != ".", entry.name != "..",
+      let destination = RemoteWorkspacePath.resolve(entry.name, relativeTo: directory)
+    else { return }
+    run("Moving \(entry.name)…") {
+      _ = try await self.request(.init(.move, path: entry.path, destination: destination))
+      if self.cutEntry?.path == entry.path { self.cutEntry = nil }
+      try await self.load(self.path)
+    }
+  }
+
+  func remove(_ entry: WorkspaceFileEntry) {
+    guard canManageFiles else { return }
+    run("Removing \(entry.name)…") {
+      _ = try await self.request(.init(.remove, path: entry.path,
+        recursive: entry.isDirectory && !entry.isSymbolicLink))
+      if self.cutEntry?.path == entry.path { self.cutEntry = nil }
+      try await self.load(self.path)
     }
   }
 
@@ -281,6 +342,7 @@ final class WorkspaceFileBrowser: ObservableObject {
     root = listing.root
     path = listing.path
     writeEnabled = listing.writeEnabled
+    supportsFileManagement = listing.supportsFileManagement == true
     let page = browsingFolders ? listing.entries.filter(\.isDirectory) : listing.entries
     entries = append ? entries + page : page
     nextOffset = listing.nextOffset

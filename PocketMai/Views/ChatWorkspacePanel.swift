@@ -4,18 +4,19 @@ import SwiftUI
 import UIKit
 
 enum ChatWorkspacePage: String, Identifiable {
-  case files, changes, agents, terminal, attachments
+  case files, changes, unstaged, agents, terminal, attachments
 
   var id: Self { self }
 
   static func available(isRemote: Bool) -> [Self] {
-    isRemote ? [.files, .changes, .agents, .terminal] : [.files, .attachments, .agents]
+    isRemote ? [.files, .changes, .unstaged, .agents, .terminal] : [.files, .unstaged, .attachments, .agents]
   }
 
   var title: String {
     switch self {
     case .files: "Files"
     case .changes: "Changes"
+    case .unstaged: "Unstaged"
     case .agents: "Subagents"
     case .terminal: "Terminal"
     case .attachments: "Attachments"
@@ -26,6 +27,7 @@ enum ChatWorkspacePage: String, Identifiable {
     switch self {
     case .files: "folder"
     case .changes: "arrow.triangle.branch"
+    case .unstaged: "text.badge.checkmark"
     case .agents: "person.2"
     case .terminal: "terminal"
     case .attachments: "paperclip"
@@ -42,6 +44,8 @@ struct ChatWorkspacePanel: View {
   let isVisible: Bool
   let onClose: () -> Void
   let onInsertPath: (String) -> Void
+  let onInsertReviewPrompt: (String) -> Void
+  @State private var fileNavigation: FileBrowserNavigation?
   @State private var visitedPages: Set<ChatWorkspacePage> = []
 
   private var isRemote: Bool { hosts.selectedHost != nil }
@@ -121,7 +125,15 @@ struct ChatWorkspacePanel: View {
     .onChange(of: isRemote, initial: true) { _, _ in
       if !pages.contains(page) { page = .files }
     }
+    .onChange(of: location?.id) { _, _ in fileNavigation = nil }
     .onChange(of: currentPage, initial: true) { _, newPage in visitedPages.insert(newPage) }
+  }
+
+  private var selectedRemoteConversation: Conversation? {
+    if let chat = hosts.activeChat, chat.conversation.id == hosts.selectedConversationID {
+      return chat.presentation
+    }
+    return hosts.selectedConversation?.presentation
   }
 
   private func keepsMounted(_ page: ChatWorkspacePage) -> Bool {
@@ -132,7 +144,7 @@ struct ChatWorkspacePanel: View {
     switch page {
     case .files:
       if let location, !location.root.isEmpty {
-        FileBrowserView(location: location, onInsertPath: onInsertPath)
+        FileBrowserView(location: location, navigation: fileNavigation, onInsertPath: onInsertPath)
           .id(location.id)
           .environmentObject(store)
       } else {
@@ -141,10 +153,31 @@ struct ChatWorkspacePanel: View {
       }
     case .changes:
       if let location, location.isRemote, !location.root.isEmpty {
-        WorkspaceChangesView(location: location, isOffline: store.settings.isOffline, onInsertPath: onInsertPath)
-          .id(location.id)
+        WorkspaceChangesView(
+          location: location, isOffline: store.settings.isOffline, onInsertPath: onInsertPath
+        ) { navigation in
+          fileNavigation = navigation
+          self.page = .files
+        }
+        .id(location.id)
       } else {
         ContentUnavailableView("No Workspace Selected", systemImage: "arrow.triangle.branch")
+      }
+    case .unstaged:
+      let conversation = isRemote ? selectedRemoteConversation : store.currentConversation
+      if let conversation {
+        let responding = isRemote
+          ? hosts.activeChat?.responding == true && hosts.activeChat?.conversation.id == conversation.id
+          : store.isResponding(in: conversation.id)
+        WorkspaceReviewsView(conversation: conversation, isResponding: responding,
+          remoteLocation: location?.isRemote == true && location?.root.isEmpty == false ? location : nil,
+          isOffline: store.settings.isOffline,
+          earlierMessages: isRemote ? nil : { try await store.conversationPreview(id: conversation.id).messages },
+          appearance: store.settings.appearance, onReview: onInsertReviewPrompt)
+          .id(conversation.id)
+          .id(location?.id)
+      } else {
+        ContentUnavailableView("No Conversation Selected", systemImage: "text.badge.checkmark")
       }
     case .agents:
       if isRemote {
@@ -250,12 +283,30 @@ struct ChatWorkspacePan: UIGestureRecognizerRepresentable {
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
       guard let pan = gestureRecognizer as? UIPanGestureRecognizer, let view = pan.view else { return false }
       let velocity = pan.velocity(in: view)
-      let startX = pan.location(in: view).x - pan.translation(in: view).x
-      guard drag.canBegin(startX: startX, viewWidth: view.bounds.width, velocity: velocity) else {
+      let location = pan.location(in: view)
+      let translation = pan.translation(in: view)
+      let start = CGPoint(x: location.x - translation.x, y: location.y - translation.y)
+      guard drag.canBegin(startX: start.x, viewWidth: view.bounds.width, velocity: velocity),
+        !drag.isOpen || !canScrollBack(in: view, from: start)
+      else {
         return false
       }
       direction = velocity.x > 0 ? 1 : -1
       return true
+    }
+
+    private func canScrollBack(in view: UIView, from start: CGPoint) -> Bool {
+      var hit = view.hitTest(start, with: nil)
+      while let child = hit, child !== view {
+        if let scroll = child as? UIScrollView, scroll.isScrollEnabled,
+          scroll.contentSize.width > scroll.bounds.width,
+          scroll.contentOffset.x > -scroll.adjustedContentInset.left
+        {
+          return true
+        }
+        hit = child.superview
+      }
+      return false
     }
 
     func gestureRecognizer(
@@ -297,6 +348,7 @@ private struct WorkspaceAttachmentsView: View {
             WorkspaceAttachmentRow(attachment: attachment)
           }
           .contextMenu {
+            Button("Preview", systemImage: "eye") { selection = attachment }
             Button("Copy Filename", systemImage: "doc.on.doc") {
               UIPasteboard.general.string = attachment.filename
             }

@@ -5585,8 +5585,12 @@ final class AppStore: ObservableObject {
     let longestTicks = path.split(whereSeparator: { $0 != "`" }).map(\.count).max() ?? 0
     let fence = String(repeating: "`", count: longestTicks + 1)
     let padding = path.first == "`" || path.last == "`" || path.first == " " || path.last == " " ? " " : ""
+    insertWorkspaceText("\(fence)\(padding)\(path)\(padding)\(fence)", in: conversationID)
+  }
+
+  func insertWorkspaceText(_ text: String, in conversationID: UUID) {
     composerDraftReplacement = ComposerDraftReplacement(
-      conversationID: conversationID, text: "\(fence)\(padding)\(path)\(padding)\(fence)", appends: true)
+      conversationID: conversationID, text: text, appends: true)
     requestComposerFocus()
   }
 

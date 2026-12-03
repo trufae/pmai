@@ -41,19 +41,24 @@ switches between views. Swipe right from the left edge of chat to open
 conversation history.
 
 - **Files** starts in the chat's working folder. Tap a file to preview it,
-  then choose **Edit** for writable text files. A write-enabled pmai host can
-  also accept uploads and create folders. If a file changed while you were
-  editing it, copy your draft and reopen the latest version. OpenCode file
-  browsing is read-only in the drawer.
-- **Changes** lists the current branch and uncommitted changes. Tap a file to
-  read its diff, with separate staged and working-tree views when both exist.
-  Refresh to see changes made since the list opened. This uses the Git and
-  shell access available in the remote workspace.
+  then choose **Edit** for writable text files. Touch and hold a file or
+  folder to copy its path or insert it into chat. Local folders and updated,
+  write-enabled pmai hosts also support **Move To**, **Cut** and **Paste**,
+  and **Remove**. Removing a folder includes its contents after confirmation.
+  OpenCode file browsing is read-only in the drawer.
+- **Changes** shows the remote repository's `git diff` with full source
+  context. Tap a filename or line to see its source, or touch and hold a line
+  to copy its code or insert a file and line reference into chat. Touch and hold
+  a filename for Preview, Cut, Move To or Remove when supported by the host.
+- **Unstaged** shows review text from the current chat next to its pull
+  request or issue. Use **Draft Review** to prepare a new review prompt in
+  the composer, or ask for a review in chat with the item's link.
+  On a remote checkout, it also reads the repository’s saved review drafts from
+  an installed gsadv that supports the [review-drafts command](https://github.com/trufae/gsadv).
 - **Subagents** shows the child agents attached to the chat. Tap one to read
   its transcript. **Terminal** opens in the same working folder.
 
-Touch and hold a file or folder to copy its path or insert it into the current
-message draft. On local chats, **Files** shows the associated folder and
+On local chats, **Files** shows the associated folder and
 **Attachments** shows the files and images shared in that conversation.
 
 ## Persistent iOS terminals

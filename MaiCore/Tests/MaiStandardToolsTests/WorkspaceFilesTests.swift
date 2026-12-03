@@ -125,3 +125,39 @@ func workspaceFilesConfinement() async throws {
     _ = try await files.request(.init(.read, path: "small", limit: -1))
   }
 }
+
+@Test("Workspace moves and recursive removal preserve unrelated and protected data")
+func workspaceFilesMoveAndRemove() async throws {
+  let (base, root) = try fileBrowserFixture()
+  defer { try? FileManager.default.removeItem(at: base) }
+  let folder = root.appendingPathComponent("source")
+  let destination = root.appendingPathComponent("destination")
+  try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+  try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false)
+  let file = folder.appendingPathComponent("note.txt")
+  try Data("keep me".utf8).write(to: file)
+  let policy = MaiFileAccessPolicy(outside: .deny) { _, _ in false }
+  let files = MaiWorkspaceFiles(configuration: .init(rootURL: root, pathAccessPolicy: policy))
+
+  policy.set(.init(url: file, access: .deny))
+  await #expect(throws: (any Error).self) {
+    _ = try await files.request(.init(.remove, path: "source", recursive: true))
+  }
+  await #expect(throws: (any Error).self) {
+    _ = try await files.request(.init(.move, path: "source", destination: "destination/source"))
+  }
+  policy.remove(file)
+
+  await #expect(throws: WorkspaceFileError.self) {
+    _ = try await files.request(.init(.move, path: "source", destination: "destination"))
+  }
+  await #expect(throws: WorkspaceFileError.self) {
+    _ = try await files.request(.init(.remove, path: "source"))
+  }
+  #expect(try String(contentsOf: file, encoding: .utf8) == "keep me")
+  _ = try await files.request(.init(.move, path: "source", destination: "destination/source"))
+  #expect(!FileManager.default.fileExists(atPath: folder.path))
+  #expect(try String(contentsOf: destination.appendingPathComponent("source/note.txt"), encoding: .utf8) == "keep me")
+  _ = try await files.request(.init(.remove, path: "destination/source", recursive: true))
+  #expect(try FileManager.default.contentsOfDirectory(atPath: destination.path).isEmpty)
+}

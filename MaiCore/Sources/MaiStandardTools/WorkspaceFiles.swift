@@ -39,13 +39,17 @@ public struct WorkspaceFileListing: Codable, Sendable {
   public let writeEnabled: Bool
   public let entries: [WorkspaceFileEntry]
   public let nextOffset: Int?
+  public let supportsFileManagement: Bool?
 
-  public init(root: String, path: String, writeEnabled: Bool, entries: [WorkspaceFileEntry], nextOffset: Int?) {
+  public init(root: String, path: String, writeEnabled: Bool, entries: [WorkspaceFileEntry], nextOffset: Int?,
+    supportsFileManagement: Bool? = nil
+  ) {
     self.root = root
     self.path = path
     self.writeEnabled = writeEnabled
     self.entries = entries
     self.nextOffset = nextOffset
+    self.supportsFileManagement = supportsFileManagement
   }
 }
 
@@ -64,7 +68,7 @@ public struct WorkspaceFileChunk: Codable, Sendable {
 /// A bounded filesystem operation, shared by local browsers and ACP clients.
 public struct WorkspaceFileRequest: Codable, Sendable {
   public enum Operation: String, Codable, Sendable {
-    case list, read, mkdir, uploadBegin, uploadChunk, uploadFinish, uploadCancel
+    case list, read, mkdir, move, remove, uploadBegin, uploadChunk, uploadFinish, uploadCancel
   }
   public static let chunkSize = 512 * 1024
   public var operation: Operation
@@ -76,11 +80,14 @@ public struct WorkspaceFileRequest: Codable, Sendable {
   public var transferID: UUID?
   public var data: Data?
   public var version: String?
+  public var destination: String?
+  public var recursive: Bool?
 
   public init(
     _ operation: Operation, path: String = ".", offset: Int = 0, limit: Int = chunkSize,
     showHidden: Bool = false, overwrite: Bool = false, transferID: UUID? = nil,
-    data: Data? = nil, version: String? = nil
+    data: Data? = nil, version: String? = nil,
+    destination: String? = nil, recursive: Bool? = nil
   ) {
     self.operation = operation
     self.path = path
@@ -91,6 +98,8 @@ public struct WorkspaceFileRequest: Codable, Sendable {
     self.transferID = transferID
     self.data = data
     self.version = version
+    self.destination = destination
+    self.recursive = recursive
   }
 }
 
@@ -167,26 +176,28 @@ public actor MaiWorkspaceFiles {
     guard path.utf8.count <= 4096, !path.contains("\0"), request.offset >= 0 else {
       throw WorkspaceFileError("Invalid file path or offset.")
     }
-    let authorized = try await configuration.authorizing(
-      paths: [path], operation: request.operation.rawValue)
-    let workspace = try MaiFileWorkspace(configuration: authorized)
     let reads = request.operation == .list || request.operation == .read
     guard reads || configuration.writeEnabled else {
       throw WorkspaceFileError("This workspace is read only.")
     }
+    let movesEntry = request.operation == .move
+    let mutatesEntry = movesEntry || request.operation == .remove
+    let destinationPath = movesEntry ? request.destination : nil
+    if movesEntry {
+      guard let destinationPath, !destinationPath.isEmpty, destinationPath.utf8.count <= 4096,
+        !destinationPath.contains("\0")
+      else { throw WorkspaceFileError("Choose a valid destination.") }
+    }
+    let authorized = try await configuration.authorizing(
+      paths: [path] + (destinationPath.map { [$0] } ?? []),
+      operation: request.operation.rawValue, mutatingTree: mutatesEntry, movingTo: destinationPath)
+    try Task.checkCancellation()
+    let workspace = try MaiFileWorkspace(configuration: authorized)
     let url = try workspace.resolve(
       path, allowRoot: request.operation == .list,
-      mustExist: reads, preserveWhitespace: true)
-    guard MaiFileAccessPolicy.contains(url, in: workspace.rootURL) else {
-      throw WorkspaceFileError("The path is outside this workspace.")
-    }
+      mustExist: reads || mutatesEntry, preserveWhitespace: true, followFinalSymlink: !mutatesEntry)
+    try requireVisible(url, in: workspace)
     let root = workspace.rootURL.path
-    let relative = url.path == root ? "" : String(url.path.dropFirst(root.count + 1))
-    if let first = relative.split(separator: "/").first,
-      configuration.hiddenRootEntryNames.contains(String(first))
-    {
-      throw WorkspaceFileError("This folder is managed by the app.")
-    }
     switch request.operation {
     case .list:
       var directory: ObjCBool = false
@@ -229,7 +240,7 @@ public actor MaiWorkspaceFiles {
         listing: .init(
           root: root, path: url.path, writeEnabled: configuration.writeEnabled,
           entries: Array(entries[start..<end]),
-          nextOffset: end < entries.count ? end : nil))
+          nextOffset: end < entries.count ? end : nil, supportsFileManagement: true))
     case .read:
       guard request.limit > 0, request.limit <= WorkspaceFileRequest.chunkSize else {
         throw WorkspaceFileError(
@@ -251,6 +262,28 @@ public actor MaiWorkspaceFiles {
       return .init(chunk: .init(data: data, size: size, version: version))
     case .mkdir:
       try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
+      return .init()
+    case .move:
+      guard let destinationPath else { throw WorkspaceFileError("Choose a valid destination.") }
+      let destination = try workspace.resolve(destinationPath, allowRoot: false, mustExist: false,
+        preserveWhitespace: true, followFinalSymlink: false)
+      try requireVisible(destination, in: workspace)
+      // Moving into the source would either recurse or leave the selection in place.
+      guard !MaiFileAccessPolicy.contains(destination, in: url) else {
+        throw WorkspaceFileError("Choose another destination folder.")
+      }
+      try validateDestination(destination, overwrite: false)
+      guard (try? FileManager.default.destinationOfSymbolicLink(atPath: destination.path)) == nil else {
+        throw WorkspaceFileError("A file or folder with this name already exists.")
+      }
+      try FileManager.default.moveItem(at: url, to: destination)
+      return .init()
+    case .remove:
+      let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+      if attributes[.type] as? FileAttributeType == .typeDirectory, request.recursive != true {
+        throw WorkspaceFileError("Confirm removing the folder and all of its contents.")
+      }
+      try FileManager.default.removeItem(at: url)
       return .init()
     case .uploadBegin:
       guard uploads.count < 4 else {
@@ -321,6 +354,18 @@ public actor MaiWorkspaceFiles {
       return .init(bytes: upload.bytes, version: version)
     case .uploadCancel:
       return .init()
+    }
+  }
+
+  private func requireVisible(_ url: URL, in workspace: MaiFileWorkspace) throws {
+    let root = workspace.rootURL
+    guard MaiFileAccessPolicy.contains(url, in: root) else {
+      throw WorkspaceFileError("The path is outside this workspace.")
+    }
+    for name in configuration.hiddenRootEntryNames {
+      if MaiFileAccessPolicy.contains(url, in: root.appendingPathComponent(name)) {
+        throw WorkspaceFileError("This folder is managed by the app.")
+      }
     }
   }
 

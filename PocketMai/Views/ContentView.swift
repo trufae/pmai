@@ -684,6 +684,11 @@ struct ContentView: View {
         let id = hosts.selectedHost == nil ? store.selectedConversationID : hosts.selectedConversationID
         guard let id else { return }
         setWorkspaceVisible(false) { store.insertWorkspacePath(path, in: id) }
+      },
+      onInsertReviewPrompt: { prompt in
+        let id = hosts.selectedHost == nil ? store.selectedConversationID : hosts.selectedConversationID
+        guard let id else { return }
+        setWorkspaceVisible(false) { store.insertWorkspaceText(prompt, in: id) }
       })
   }
 
