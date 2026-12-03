@@ -94,6 +94,10 @@ public final class RemotePTY: @unchecked Sendable {
       throw error
     }
     var environment = ProcessInfo.processInfo.environment
+    if environment["HOME"]?.isEmpty != false {
+      environment["HOME"] = AgentHome.userHomeDirectory(environment: environment).path
+    }
+    environment["PATH"] = environment["PATH"] ?? LocalExecutable.searchPath(in: environment).joined(separator: ":")
     environment["TERM"] = "xterm-256color"
     environment["COLORTERM"] = "truecolor"
     environment["PWD"] = cwd.path
@@ -102,8 +106,13 @@ public final class RemotePTY: @unchecked Sendable {
     #else
     let fallback = "/bin/sh"
     #endif
-    let configured = environment["SHELL"] ?? fallback
-    let shell = (try? LocalExecutable.resolve(configured, environment: environment, workingDirectory: cwd)) ?? fallback
+    func resolveShell(_ command: String) -> String? {
+      try? LocalExecutable.resolve(command, environment: environment, workingDirectory: cwd)
+    }
+    let shell = environment["SHELL"].flatMap(resolveShell) ?? Self.accountShell().flatMap(resolveShell) ?? fallback
+    environment["SHELL"] = shell
+    // A leading dash in argv[0] tells the shell to load its login startup files.
+    let loginName = "-" + (shell as NSString).lastPathComponent
     let env = environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
     defer { for pointer in env { free(pointer) } }
     var wakeDescriptors: [Int32] = [-1, -1]
@@ -120,7 +129,7 @@ public final class RemotePTY: @unchecked Sendable {
         throw error
       }
     }
-    let child = mai_terminal_shell(master, slave, shell, cwd.path, env)
+    let child = mai_terminal_shell(master, slave, shell, loginName, cwd.path, env)
     guard child >= 0 else {
       let error = Self.error()
       for descriptor in wakeDescriptors { _ = close(descriptor) }
@@ -132,6 +141,18 @@ public final class RemotePTY: @unchecked Sendable {
     wakeRead = wakeDescriptors[0]
     wakeWrite = wakeDescriptors[1]
     Thread.detachNewThread { self.pump() }
+  }
+
+  private static func accountShell() -> String? {
+    var entry = passwd()
+    var result: UnsafeMutablePointer<passwd>?
+    let size = max(16 * 1024, sysconf(Int32(_SC_GETPW_R_SIZE_MAX)))
+    var buffer = [CChar](repeating: 0, count: size)
+    return buffer.withUnsafeMutableBufferPointer { bytes in
+      guard getpwuid_r(geteuid(), &entry, bytes.baseAddress, bytes.count, &result) == 0,
+        result != nil, let shell = entry.pw_shell else { return nil }
+      return String(cString: shell)
+    }
   }
 
   public func readOutput(after offset: Int? = nil) async throws -> RemoteTerminalChunk {

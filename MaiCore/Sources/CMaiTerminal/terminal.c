@@ -10,7 +10,8 @@
 #include <TargetConditionals.h>
 #endif
 
-int mai_terminal_shell(int master, int slave, const char *shell, const char *cwd, char *const environment[]) {
+int mai_terminal_shell(int master, int slave, const char *shell, const char *login_name,
+  const char *cwd, char *const environment[]) {
 #if defined(__APPLE__) && TARGET_OS_IPHONE
   errno = ENOTSUP;
   return -1;
@@ -41,7 +42,7 @@ int mai_terminal_shell(int master, int slave, const char *shell, const char *cwd
   sigset_t mask;
   sigemptyset(&mask);
   sigprocmask(SIG_SETMASK, &mask, 0);
-  char *const arguments[] = {(char *)shell, "-i", 0};
+  char *const arguments[] = {(char *)login_name, "-i", 0};
   execve(shell, arguments, environment);
   _exit(127);
 #endif

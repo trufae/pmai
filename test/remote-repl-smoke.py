@@ -195,7 +195,7 @@ def live_shells(root, home, config, host_root):
     print('Local and remote live shells, persistent state, Ctrl+C, resize, escape cleanup, cmd mode and tty restoration: passed', flush=True)
 
 
-def remote_terminal_sessions(server, port, token, root):
+def remote_terminal_sessions(server, port, token, root, shell_home):
     resume = str(uuid.uuid4())
     def connect():
         ws = WS(port, token)
@@ -225,6 +225,9 @@ def remote_terminal_sessions(server, port, token, root):
     try:
         send("stty -echo; printf '\\n%s\\n' echo-disabled\n")
         until(b'\r\necho-disabled\r\n')
+        send("printf 'login-%s:%s:%s\\n' \"$PMAI_TERMINAL_PROFILE\" \"$SHELL\" \"$(cd && pwd)\"; printf 'login-check-%s\\n' done\n")
+        login = until(b'login-check-done')
+        assert f'login-loaded:/bin/sh:{shell_home}\r\n'.encode() in login, login
         send("export PMAI_TERMINAL_STATE=retained; printf '%s\\n' $$ > terminal.pid; printf 'state-%s\\n' saved\n")
         until(b'state-saved')
         pid = (root / 'terminal.pid').read_text()
@@ -290,7 +293,11 @@ def run():
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 0))
             port = probe.getsockname()[1]
-        server = REPL(projects[0], home, config, root / "server.log")
+        shell_home = root / "shell home"
+        shell_home.mkdir()
+        (shell_home / ".profile").write_text("export PMAI_TERMINAL_PROFILE=loaded\n")
+        env = dict(clean_environment(), HOME=str(shell_home), SHELL="/bin/sh", ENV="/dev/null")
+        server = REPL(projects[0], home, config, root / "server.log", environment=env)
         client = None
         try:
             # No paths: every project in the shared index, and each old chat.
@@ -344,7 +351,7 @@ def run():
             assert any("continue existing chat" in json.dumps(m) for m in chats(projects[1], home)[conversation["sessionId"]]["messages"])
             connection.close()
             print("Automatic LAN address, all indexed projects, and existing chat recovery: passed", flush=True)
-            remote_terminal_sessions(server, port, approved_token, projects[0])
+            remote_terminal_sessions(server, port, approved_token, projects[0], shell_home)
 
             client_config = root / "client.json"
             client_config.write_text(json.dumps(settings))

@@ -36,7 +36,8 @@ public enum LocalProcess {
     #if os(Windows)
     process.environment = childEnvironment
     #else
-    process.environment = environment
+    // On macOS, assigning nil clears the environment. Leave it unset to inherit.
+    if let environment { process.environment = environment }
     #endif
     process.currentDirectoryURL = workingDirectory
   }
