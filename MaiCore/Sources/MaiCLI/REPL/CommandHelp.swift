@@ -351,7 +351,7 @@ extension MaiCLI {
     /continue              Resume an interrupted task
     /copy [N] [PATH]       Copy replies to the clipboard or a file
     /cwd                   Print working directory
-    /edit TARGET           Edit input, prompts, skills, agents, or settings
+    /edit [TARGET]         Edit input, prompts, skills, agents, or settings
     /exit                  Exit the REPL
     /export FORMAT [PATH]  Export this chat or a portable archive
     /fork [MESSAGE]        Copy this chat into a new tab and send MESSAGE there
@@ -407,6 +407,10 @@ extension MaiCLI {
     $NAME [TEXT]           Send a prompt or skill; /prompts lists names
     @PID TEXT              Send a message to an agent; @* TEXT broadcasts
     . FILE                 Read a file and send its contents as a prompt
+
+    In buffer mode, commands such as /edit, /msg del, /chat use, /skills edit,
+    and /theme use open a chooser when you omit the target. Press / to filter,
+    Enter to select, or Escape to cancel.
     """
 
   static let shellHelp: String = """
@@ -828,6 +832,7 @@ extension MaiCLI {
     /msg pinlist lists each pin's ID and first paragraph; /msg unpin Tab completes pinned IDs.
     /msg edit INDEX opens the same editor as /edit chat INDEX or /edit INDEX.
     Removing a tool call or result also removes its linked tool transaction.
+    In buffer mode, /msg edit, /msg del, /msg trim, and /msg unpin open a message chooser.
 
     /msg chop starts at the newest conversation message: n next, b previous,
     p pin/unpin, e edit in the editor, d delete, x keep through this message, q or Ctrl+C quit. Changes are saved
@@ -898,6 +903,7 @@ extension MaiCLI {
     """
 
   static let editHelp: String = """
+    /edit                    Choose what to edit in buffer mode
     /edit prompt [NAME]      Edit the prompt called NAME, system or user (current agent's when omitted)
     /edit system [NAME]      Edit/create a named system prompt (current when omitted)
     /edit user NAME          Edit/create a user prompt; a builtin's name starts from its text

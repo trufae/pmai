@@ -746,6 +746,16 @@ extension MaiCLI {
       return selected.map { items[$0].value }
     }
 
+    func pickArgument(_ choices: REPLCommandPicker) async -> String? {
+      await pick(choices.title, items: choices.items, current: choices.current)
+        .map { choices.argument(for: $0) }
+    }
+
+    func resolveMessageArgument(_ argument: String, messages: [AgentMessage]) async -> String? {
+      guard canShowPicker, let choices = messagePicker(argument, messages: messages) else { return argument }
+      return await pickArgument(choices)
+    }
+
     func switchChatTab(_ selection: REPLTabSelection, title: String = "") async {
       guard canChangeTab() else {
         await terminal.note("Finish the current prompt or leave the remote shell before switching tabs.")
@@ -2413,10 +2423,12 @@ extension MaiCLI {
           focused.history.replaceAll(with: focused.history.messages.filter { $0.role == .system })
           await terminal.line("Conversation cleared.")
         } else {
+          guard let selected = await resolveMessageArgument(
+            name == "/last" ? "last" : argument, messages: focused.history.messages
+          ) else { return true }
           await withTurnInterruptSetAside {
             await handleMessageCommand(
-              name == "/last" ? "last" : argument,
-              session: &focused, runtime: runtime, terminal: terminal)
+              selected, session: &focused, runtime: runtime, terminal: terminal)
           }
         }
         if !readOnly {
@@ -3303,77 +3315,76 @@ extension MaiCLI {
         func handleSlashCommand() async -> Bool {
           let command = text.split(maxSplits: 1, whereSeparator: \Character.isWhitespace)
           let name = String(command[0])
-          var argument =
+          let submittedArgument =
             command.count > 1
             ? command[1].trimmingCharacters(in: .whitespacesAndNewlines) : ""
-          let commandText: String
-          if argument.isEmpty, canShowPicker, ["/model", "/provider", "/agent", "/chat"].contains(name) {
-            let selected: String?
-            switch name {
-            case "/model":
-              let provider = session.profile.provider
-              let config = configuration
-              let discovery = await runForeground("/model") {
-                do {
-                  let models = try await runtime.availableModels(provider: provider)
-                  guard !Task.isCancelled else { return nil as [ModelDescriptor]? }
-                  services.modelCatalog.store(models, for: provider)
-                  if models.isEmpty { await terminal.note("Provider '\(provider)' returned no models.") }
-                  return models
-                } catch {
-                  if !Task.isCancelled {
-                    await terminal.line("error: \(error.localizedDescription)", to: .standardError)
-                    if let hint = providerScanHint(error: error, providerID: provider,
-                      configuration: config, services: services) {
-                      await terminal.line(hint, to: .standardError)
-                    }
+          var argument = submittedArgument
+          if canShowPicker, name == "/model", argument.isEmpty {
+            let provider = session.profile.provider
+            let config = configuration
+            let discovery = await runForeground("/model") {
+              do {
+                let models = try await runtime.availableModels(provider: provider)
+                guard !Task.isCancelled else { return nil as [ModelDescriptor]? }
+                services.modelCatalog.store(models, for: provider)
+                if models.isEmpty { await terminal.note("Provider '\(provider)' returned no models.") }
+                return models
+              } catch {
+                if !Task.isCancelled {
+                  await terminal.line("error: \(error.localizedDescription)", to: .standardError)
+                  if let hint = providerScanHint(error: error, providerID: provider,
+                    configuration: config, services: services) {
+                    await terminal.line(hint, to: .standardError)
                   }
-                  return nil
                 }
+                return nil
               }
-              if discovery.interrupted { return false }
-              if let models = discovery.value, !models.isEmpty {
-                await parkReader()
-                let items = models.map { model in
-                  (model.id, model.displayName == model.id ? model.id : "\(model.id) · \(model.displayName)")
-                }
-                selected = await pick("Select a model for chat and tasks · \(provider)",
-                  items: items, current: session.profile.model).map { shellQuote("\(provider)::\($0)") }
-              } else {
-                selected = nil
-              }
-            case "/provider":
-              let items = await runtime.availableProviders().map { provider in
-                (provider.id, provider.displayName == provider.id.rawValue
-                  ? provider.id.rawValue : "\(provider.id) · \(provider.displayName)")
-              }
-              selected = await pick("Select a provider", items: items, current: session.profile.provider)
-                .map { "use " + shellQuote($0.rawValue) }
-            case "/agent":
-              let items = (configuration?.agents ?? []).filter(\.isEnabled).sorted {
-                $0.id.localizedStandardCompare($1.id) == .orderedAscending
-              }.map { ($0.id, "\($0.id) · \($0.provider)::\($0.model)") }
-              let id = await pick("Select a primary agent · switching can clear this chat",
-                items: items, current: session.profile.agentID)
-              selected = id == session.profile.agentID ? nil : id.map { "use \($0)" }
-            default:
-              let items = workspace.orderedChats.map { chat in
-                let marker = chat.isArchived ? " · archived" : (chat.isPinned ? " · pinned" : "")
-                let title = chat.id == session.id ? session.chat.displayTitle : chat.displayTitle
-                return (chat.id, "\(title) · \(chat.primaryAgent.id)\(marker)")
-              }
-              selected = await pick("Select a chat", items: items, current: session.id)
-                .map { "use \($0.uuidString)" }
             }
-            guard let selected else {
+            if discovery.interrupted { return false }
+            guard let models = discovery.value, !models.isEmpty else {
               await releaseIfIdle(workspace: workspace)
               return false
             }
-            argument = selected
-            commandText = "\(name) \(argument)"
-          } else {
-            commandText = text
+            await parkReader()
+            let items = models.map { model in
+              (model.id, model.displayName == model.id ? model.id : "\(model.id) · \(model.displayName)")
+            }
+            guard let model = await pick("Select a model for chat and tasks · \(provider)",
+              items: items, current: session.profile.model) else {
+              await releaseIfIdle(workspace: workspace)
+              return false
+            }
+            argument = shellQuote("\(provider)::\(model)")
+          } else if canShowPicker, name == "/edit", argument.isEmpty {
+            let choices = editPicker(configuration: configuration, skills: services.skills.catalog)
+            guard let target = await pickArgument(choices) else {
+              await releaseIfIdle(workspace: workspace)
+              return false
+            }
+            if target == editMessagePickerTarget {
+              guard let messages = messagePicker("edit", messages: session.history.messages, editingChat: true),
+                let selected = await pickArgument(messages)
+              else {
+                await releaseIfIdle(workspace: workspace)
+                return false
+              }
+              argument = selected
+            } else {
+              argument = target
+            }
+          } else if canShowPicker, let choices = await commandArgumentPicker(
+            name, argument: argument, session: session, workspace: workspace,
+            configuration: configuration, runtime: runtime, services: services
+          ) {
+            guard let selected = await pick(choices.title, items: choices.items, current: choices.current),
+              !(choices.action == "use" && ["/agent", "/agents"].contains(name) && selected == choices.current)
+            else {
+              await releaseIfIdle(workspace: workspace)
+              return false
+            }
+            argument = choices.argument(for: selected)
           }
+          let commandText = argument == submittedArgument ? text : "\(name) \(argument)"
           if name == "/app" {
             do {
               let fields = try shellWords(argument)
@@ -4188,6 +4199,13 @@ extension MaiCLI {
               }
               await releaseIfIdle(workspace: workspace)
               return false
+            }
+            if name == "/msg" {
+              guard let selected = await resolveMessageArgument(argument, messages: session.history.messages) else {
+                await releaseIfIdle(workspace: workspace)
+                return false
+              }
+              argument = selected
             }
             await recordSubagents()
             workspace.upsert(session.chat, selecting: true)

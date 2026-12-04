@@ -6,6 +6,10 @@ too structured to type after a slash command: prompts, agent and provider
 records, templates, the configuration file, the MCP list, a message in the
 current chat. `/help edit` prints the short form of this page.
 
+In buffer mode, enter `/edit` on its own to choose what to edit. Use the arrow
+keys to move, `/` to filter, Enter to select, or Escape to cancel. Choose
+**Conversation message…** to pick an individual message by its preview.
+
 ## Which editor
 
 The editor is `/set ui.editor` when it is set, then `$EDITOR`, then `$VISUAL`,

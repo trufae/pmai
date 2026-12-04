@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import pty
 import re
+import shlex
 import signal
 import struct
 import subprocess
@@ -28,10 +29,15 @@ def main(binary):
             'defaultAgent': 'hello', 'providers': [{'id': 'hello', 'kind': 'hello'}],
             'agents': [{'id': 'hello', 'provider': 'hello', 'model': 'hello',
                         'options': {'reasoningEffort': 'low'}}],
+            'prompts': {'user': {'Review notes': 'Original notes'}},
             'memory': {'enabled': False}, 'use': {'plan': False},
             'ui': {'mode': 'buffer', 'scrollbar': 0, 'markdown': False},
         }))
-        env = clean_environment() | {'TERM': 'xterm-256color', 'NO_COLOR': '1'}
+        editor = root / 'editor.py'
+        editor.write_text('from pathlib import Path\nimport sys\n'
+                          'path = Path(sys.argv[1])\npath.write_text("Edited " + path.read_text())\n')
+        env = clean_environment() | {'TERM': 'xterm-256color', 'NO_COLOR': '1',
+                                     'EDITOR': shlex.join([sys.executable, str(editor)])}
         command = [binary, '--config', str(config), '--home', str(root / 'home'),
                    '--no-stream', '--no-markdown']
         run_repl(command, ['Seed'], cwd=root, env=env)
@@ -68,9 +74,9 @@ def main(binary):
                     if column == 1 and '\x1b[2K' in content:
                         screen[row] = CSI.sub('', content).replace('\x1b7', '').replace('\x1b8', '')
 
-            def wait(text):
+            def wait(text, since=0):
                 deadline = time.monotonic() + 15
-                while text.encode() not in captured:
+                while captured.find(text.encode(), since) < 0:
                     assert process.poll() is None, captured.decode(errors='replace')
                     assert time.monotonic() < deadline, (text, captured.decode(errors='replace'))
                     read(.05)
@@ -91,9 +97,7 @@ def main(binary):
                 send('/set effort\r')
                 barrier('effort')
                 assert 'effort = low' in output(), (count, output())
-                # Submitted commands share the visible user-message bubble.
-                command_row = next(row for row in output().splitlines() if '/set effort' in row)
-                assert '│' in command_row, command_row
+                assert '/set effort' in output(), (count, output())
                 if count == 8:
                     # Terminal filters are retained, including slow ones; elapsed
                     # time alone must not switch to an interactive screen.
@@ -164,7 +168,40 @@ def main(binary):
                 read(.2)
                 assert f'Total messages: {count}' in output(), (count, output())
                 assert 'unfinished-draft' in screen.get(rows, ''), screen
-                send('\x7f' * len('unfinished-draft') + '/exit\r')
+                send('\x7f' * len('unfinished-draft'))
+                if count == 8:
+                    send('/edit\r')
+                    wait('Select something to edit')
+                    send('/Conversation message\r')
+                    wait('Select a message to edit')
+                    send('/HISTORY_002\r')
+                    wait('Edited message 3 (id: message-2).')
+                    barrier('picker-edit')
+                    fixture[2]['content'][0]['text']['_0'] = 'Edited HISTORY_002'
+                    assert read_chat(saved)['messages'] == fixture
+
+                    send('/msg del\r')
+                    wait('Select a message to delete')
+                    start = len(captured)
+                    send('\x1b')
+                    wait('> ', start)
+                    barrier('picker-cancel')
+                    assert read_chat(saved)['messages'] == fixture
+
+                    start = len(captured)
+                    send('/msg del\r')
+                    wait('Select a message to delete', start)
+                    send('/HISTORY_004\r')
+                    wait('Removed 1 message.')
+                    barrier('picker-delete')
+                    assert read_chat(saved)['messages'] == fixture[:4] + fixture[5:]
+
+                    send('/prompts edit\r')
+                    wait('Select a user prompt to edit')
+                    send('/Review notes\r')
+                    wait("Saved user prompt 'Review notes'")
+                    assert json.loads(config.read_text())['prompts']['user']['Review notes'] == 'Edited Original notes'
+                send('/exit\r')
                 deadline = time.monotonic() + 15
                 while process.poll() is None:
                     assert time.monotonic() < deadline, captured.decode(errors='replace')

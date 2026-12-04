@@ -178,7 +178,7 @@ extension MaiCLI {
       "/mcp edit", "/mcps edit",
       "/mcp add ", "/mcp enable ", "/mcp disable ",
       "/mcp del ",
-      "/edit prompt", "/edit compact", "/edit config", "/edit mcps",
+      "/edit", "/edit prompt", "/edit compact", "/edit config", "/edit mcps",
       "/edit prompt recap", "/edit smart", "/edit prompt smart",
       "/edit input", "/edit soul", "/edit chat ",
       "/chat compact ", "/chat recap", "/chat context", "/chat context reset",

@@ -12,6 +12,41 @@ import MaiCore
 #endif
 
 extension MaiCLI {
+  static let editMessagePickerTarget = "chat message"
+
+  static func editPicker(configuration: MaiConfiguration?, skills: AgentSkillCatalog) -> REPLCommandPicker {
+    let config = configuration ?? .init()
+    var items: [REPLCommandPicker.Item] = [
+      ("input", "Draft the next message · input"),
+      (editMessagePickerTarget, "Conversation message…"),
+      ("chat", "Whole conversation · chat"),
+      ("system", "Current agent’s system prompt"),
+      ("config", "Configuration file · config"),
+      ("mcps", "MCP server configuration · mcps"),
+      ("memory", "Project memory"),
+      ("soul", "Core personality · soul"),
+      ("redact", "Redaction rules · redact"),
+      ("compact", "Chat compaction template · compact"),
+      ("smart", "Smart context template · smart"),
+      ("prompt recap", "Recap template · recap"),
+      ("memory-prompt", "Memory learning template · memory-prompt"),
+      ("delegation", "Delegation brief template · delegation"),
+      ("worker", "Worker instructions · worker"),
+    ]
+    items += config.systemPrompts.map { ("system \($0.name)", "System prompt · \($0.name)") }
+    items += editableUserPromptNames(config).map { ("user \($0)", "User prompt · \($0)") }
+    items += skills.skills.map { ("skill \(shellQuote($0.name))", "Skill · \($0.name)") }
+    items += config.agents.map { ("agent \($0.id)", "Agent · \($0.id)") }
+    items += config.providers.map { ("provider \($0.id)", "Provider · \($0.id)") }
+    return REPLCommandPicker(title: "Select something to edit", action: "", items: items)
+  }
+
+  static func editableUserPromptNames(_ configuration: MaiConfiguration) -> [String] {
+    configuration.userPrompts.map(\.name) + UserPrompt.builtins.filter {
+      configuration.userPromptName(matching: $0.name) == nil
+    }.map(\.name)
+  }
+
   /// Opens a text value from the active REPL session in the user's terminal
   /// editor. Transcript and configuration edits deliberately go through the
   /// same core types used by the iOS app and the persistent chat workspace.
