@@ -127,7 +127,9 @@ extension AgentRuntime {
         into: &providerMessages)
     }
     if !hurrying, let goal = state.goal, goal.isActive {
-      insertSystem(AgentGoalPrompt.coordinator(goal, effort: inference.options.reasoningEffort),
+      let canDelegate = !toolBudgetExhausted && concreteDefinitions.contains { $0.name == Self.agentStartToolName }
+      insertSystem(AgentGoalPrompt.coordinator(goal, effort: inference.options.reasoningEffort,
+        workerSlots: canDelegate ? state.request.limits.maxSubagents : 0),
         into: &providerMessages)
       if state.goalNeedsReview {
         insertSystem("The goal is still active. Call goal_review with the evidence and decision, or use tools for the next concrete step. A prose answer does not complete the goal.", into: &providerMessages)

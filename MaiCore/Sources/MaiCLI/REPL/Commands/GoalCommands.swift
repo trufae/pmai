@@ -39,7 +39,8 @@ extension MaiCLI {
 
     The current agent coordinates; available agents and tools follow its existing
     permissions. Enable the agents group to allow focused workers. The coordinator
-    reviews evidence and records continue, complete or blocked through goal_review.
+    records acceptance checks and evidence through goal_review. It can checkpoint
+    while workers run and completes after collecting results and verifying the checks.
     /set effort adjusts planning and verification depth, including worker prompts.
     Named workers keep their own model and effort; derived workers inherit yours.
     Review limits are independent of effort. Normal turn, tool, time and token limits

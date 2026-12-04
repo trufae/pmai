@@ -13,11 +13,13 @@ the evidence and revises its plan. Derived workers focus on one brief; named
 agents keep their configured capabilities. Enable the `agents` group to allow
 delegation. Small goals can be completed directly.
 
-The coordinator records each review with `goal_review`, using `continue`,
-`complete` or `blocked` plus evidence and the next action. Ordinary prose does
-not complete a goal. Reviews must run alone, after outstanding children have
-finished or been stopped. Completion remains the model's assessment of the
-evidence; the runtime validates the review contract, not the truth of its claims.
+The coordinator calls `goal_review` on its own with the outcome, evidence,
+and acceptance checks. A `continue` review saves the next action while
+workers run. If it tries to finish early, the runtime waits for the workers
+within the run deadline and asks the coordinator to review their results.
+Completion requires the coordinator to verify all required checks against
+the final result. The model assesses the evidence and the runtime enforces
+the checklist.
 
 `/goal --iterations N TASK` sets the review allowance per run (default 8,
 range 1–100). Exhausting it pauses the goal and saves its next step. Existing
@@ -25,7 +27,7 @@ turn, tool, time, token, concurrency and depth limits still apply; goals cap
 an otherwise unlimited model-turn setting at 64. `/stop` and Ctrl+C use normal
 runtime cancellation. `/goal` shows the current state, `/goal resume` grants
 another review allowance, and `/goal clear` removes the goal after work stops.
-The objective and latest review survive saving and reopening the chat. A
+The objective, latest review and acceptance checks survive reopening the chat. A
 blocked goal can be resumed after supplying its missing input.
 
 Coordinator and worker prompts are separate and adapt to `/set effort`:

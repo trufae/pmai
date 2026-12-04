@@ -7,6 +7,16 @@ public struct AgentGoal: Codable, Equatable, Sendable {
     case active, complete, blocked, paused
   }
 
+  public struct Check: Codable, Equatable, Sendable {
+    public enum Status: String, Codable, Sendable {
+      case pending, verified, removed
+    }
+
+    public var criterion: String
+    public var status: Status
+    public var evidence: String
+  }
+
   public var objective: String
   public var status: Status = .active
   /// Reviews allowed per invocation, independent of reasoning effort.
@@ -15,6 +25,8 @@ public struct AgentGoal: Codable, Equatable, Sendable {
   public var summary: String = ""
   public var evidence: String = ""
   public var nextStep: String = ""
+  public var checks: [Check]?
+  public var pauseReason: String?
 
   public init(objective: String, maxIterations: Int = 8) {
     self.objective = objective.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -27,23 +39,38 @@ public struct AgentGoal: Codable, Equatable, Sendable {
     var lines = ["Goal: \(status.rawValue) · \(iterations) reviews", objective]
     if !summary.isEmpty { lines.append(summary) }
     if !evidence.isEmpty { lines.append("Evidence: \(evidence)") }
+    for check in checks ?? [] {
+      lines.append("- \(check.status.rawValue.capitalized) · \(check.criterion) — \(check.evidence)")
+    }
     if !nextStep.isEmpty { lines.append("Next: \(nextStep)") }
+    if let pauseReason { lines.append(pauseReason) }
     return lines.joined(separator: "\n")
   }
 }
 
 public enum AgentGoalPrompt {
-  public static func coordinator(_ goal: AgentGoal, effort: String?) -> String {
-    """
+  public static func coordinator(_ goal: AgentGoal, effort: String?, workerSlots: Int = 0) -> String {
+    let delegation = workerSlots > 0
+      ? """
+        You can run up to \(workerSlots) subagents at once with subagent_start. Handle small or tightly coupled work directly. For substantial work, split by dependency and delegate focused pieces that can proceed independently. Choose an offered specialist when its purpose fits. Use separate files for concurrent writers, and give each worker only the context, tools, constraints, and output it needs. Start independent workers together, or use wait=false when the protocol allows one call per reply or you can make progress in parallel. Collect a worker's result before relying on it. If a worker stalls or fails, inspect the available evidence and take over, narrow the brief, or reassign it. Keep integration and verification with the coordinator. Use a separate read-only review when it can catch a consequential gap.
+        """
+      : "Work directly with the available tools. Subagent start is unavailable this turn."
+    let checks = (goal.checks ?? []).map {
+      "- \($0.criterion) [\($0.status.rawValue)] \($0.evidence)"
+    }.joined(separator: "\n")
+    return """
     You own this goal: \(goal.objective)
-    Define concrete acceptance criteria from the user's request, inspect what is relevant, then execute a short plan. Delegate self-contained work with subagent_start when it helps; give each worker the necessary context, a precise task, constraints, and expected evidence. Run independent tasks together. Assign separate files to concurrent writers. Handle small tasks yourself. Keep ownership of integration and final verification.
-    After each meaningful batch, collect the worker results, inspect the relevant artifacts and verify them against the acceptance criteria. A worker's success claim is evidence to check, not proof. Revise the plan and fix gaps. Do not spawn agents merely to fill slots or repeat work that produced no new evidence.
-    Call goal_review by itself after reviewing a batch, and before your final answer. Use continue with the specific next step when work remains; complete only when the acceptance criteria are met and verified; blocked only when a concrete missing input, permission or external dependency prevents further useful work. State what would unblock it. Tool failures alone do not establish a blocker. Do not use a final prose reply to abandon unfinished work.
+    Define observable acceptance checks for the user's deliverables and constraints. Use the user's latest instructions. Inspect what is relevant and execute a short plan.
+    \(delegation)
+    Check the actual integrated result and deliverables against the user's request. Run relevant checks and inspect their output. Resolve discrepancies and fix gaps. A worker's report can guide verification. Cite what was observed.
+    Call goal_review by itself at meaningful checkpoints. Record each criterion with a stable label, status and evidence. Use pending for work or verification remaining, verified for an observed result, and removed only when a later user instruction drops a requirement. Continue with the next concrete action while work remains, including while workers run. Use complete only after collecting and inspecting worker results and verifying every required criterion against the final result. Include the deliverables in the summary and leave next empty. Use blocked only when a missing input, permission or external dependency prevents further useful work. State what would unblock it and exhaust useful recovery paths first. A prose reply does not complete the goal.
     \(depthGuidance(effort, reviewing: true))
     Keep progress and handoffs concise. Report results, evidence, gaps and next actions; do not expose private deliberation. Honor new user steering and all existing permissions and limits.
     Reviews so far: \(goal.iterations). Latest review: \(goal.summary)
     Evidence: \(goal.evidence)
     Next step: \(goal.nextStep)
+    Acceptance checks:
+    \(checks)
     """
   }
 

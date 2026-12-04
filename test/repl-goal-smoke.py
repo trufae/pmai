@@ -24,6 +24,9 @@ class Provider(JSONProvider):
                         'status': status, 'summary': 'Reviewed fixture',
                         'evidence': 'Fixture result verified',
                         'next': '' if reviews else 'Verify the remaining fixture',
+                        'checks': [{'criterion': 'Verify the remaining fixture',
+                                    'status': 'verified' if reviews else 'pending',
+                                    'evidence': 'Fixture result verified' if reviews else 'Read back the fixture'}],
                     })},
             }]}, 'finish_reason': 'tool_calls'}]})
 
@@ -55,12 +58,14 @@ def main():
             goal = read_chat(saved)['goal']
             assert goal['status'] == 'paused' and goal['iterations'] == 1, goal
             assert goal['nextStep'] == 'Verify the remaining fixture', goal
+            assert goal['checks'][0]['status'] == 'pending', goal
 
             command += ['-r', read_chat(saved)['id']]
             output = run_repl(command, ['/goal', '/goal resume', '/goal'], cwd=root, env=env)
             assert 'Goal: paused' in output and 'Goal: complete' in output, output
             goal = read_chat(saved)['goal']
             assert goal['status'] == 'complete' and goal['iterations'] == 2, goal
+            assert goal['checks'][0]['status'] == 'verified', goal
             output = run_repl(command, ['/goal resume', '/goal clear', '/goal'], cwd=root, env=env)
             assert 'This goal is complete' in output and 'No goal saved' in output, output
             assert read_chat(saved).get('goal') is None

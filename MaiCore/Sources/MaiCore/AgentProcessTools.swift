@@ -582,14 +582,17 @@ public enum AgentProcessTools {
   public static func awaitChildren(
     of pid: AgentPID,
     supervisor: AgentSupervisor,
-    excluding held: Set<UUID> = []
+    excluding held: Set<UUID> = [],
+    includingDescendants: Bool = false
   ) async throws -> Bool {
     while true {
       let revision = supervisor.changes.revision
       try Task.checkCancellation()
       let queued = await supervisor.queuedMessages(for: pid).filter { !held.contains($0.id) }
       if queued.contains(where: { deliveredChildPID(of: $0.message) == nil }) { return true }
-      let working = await supervisor.tree().children(of: pid).contains { !$0.state.isTerminal }
+      let tree = await supervisor.tree()
+      let children = includingDescendants ? tree.subtree(of: pid).dropFirst() : tree.children(of: pid)[...]
+      let working = children.contains { !$0.state.isTerminal }
       guard working else { return !queued.isEmpty }
       try await supervisor.changes.wait(after: revision)
     }

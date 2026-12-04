@@ -581,7 +581,7 @@ extension AgentRuntime {
   /// Runs `body`, or throws once the run's live deadline passes. Reading the
   /// budget while waiting means raising, lowering or disabling maxSeconds
   /// also affects a provider call already in flight.
-  private func withDeadline<T: Sendable>(
+  func withDeadline<T: Sendable>(
     _ budget: RunBudget,
     _ body: @escaping @Sendable () async throws -> T
   ) async throws -> T {

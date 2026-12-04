@@ -1613,7 +1613,10 @@ extension MaiCLI {
     @discardableResult
     func continueTurn(limits: AgentRunLimits? = nil, withoutTools: Bool = false) async -> Bool {
       let pid = await mainProcess()
-      if !withoutTools, session.goal?.status == .paused { session.goal?.status = .active }
+      if !withoutTools, session.goal?.status == .paused {
+        session.goal?.status = .active
+        session.goal?.pauseReason = nil
+      }
       if limits == nil, !withoutTools, await runtime.supervisor.hasQueuedMessages(pid) {
         await startTurn([])
         return true
@@ -3885,6 +3888,7 @@ extension MaiCLI {
                     return false
                   }
                   goal.status = .active
+                  goal.pauseReason = nil
                   var request = chatRequest()
                   request.goal = goal
                   try await runtime.validateGoal(request)

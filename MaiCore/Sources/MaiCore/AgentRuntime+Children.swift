@@ -23,6 +23,7 @@ extension AgentRuntime {
 
     let definition: AgentDefinition
     let derived: DerivedRun?
+    let goalWorker = request.goal?.isActive == true || request.isGoalWorker == true
     if let requestedAgent = start.agent {
       guard request.subagentNames.contains(requestedAgent), var named = agents[requestedAgent],
         named.isEnabled
@@ -38,8 +39,7 @@ extension AgentRuntime {
       // A parent that narrowed the child's tools and left the agent family
       // out said what the child may use: that child is a leaf and pays for
       // no agent schemas. Otherwise the worker is a peer.
-      let delegates = request.goal?.isActive == true ? false
-        : start.tools.map { $0.contains(where: AgentProcessTools.isAgentTool) } ?? true
+      let delegates = !goalWorker && (start.tools.map { $0.contains(where: AgentProcessTools.isAgentTool) } ?? true)
       definition = derivedWorker(
         for: request, toolNames: start.narrowed(AgentProcessTools.updatedNames(request.toolNames)),
         delegates: delegates)
@@ -72,7 +72,7 @@ extension AgentRuntime {
     // per-session header carries the same value for the whole tree.
     var scopedChildRequest = self.request(
       for: definition, messages: [.user(prompt)], sessionID: request.sessionID)
-    if request.goal?.isActive == true {
+    if goalWorker {
       scopedChildRequest.isGoalWorker = true
     }
     scopedChildRequest.restrictedToolNames = start.tools

@@ -323,11 +323,8 @@ public actor AgentRuntime {
         let calls = response.message.toolCalls.filter { !$0.name.isEmpty }
         if !calls.isEmpty {
           if !hurriedRuns.contains(pid), try await reviewGoal(calls, state: &state) {
-            if let goal = state.goal, !goal.isActive {
-              let answer = AgentMessage.assistant(goal.report)
-              state.transcript.append(answer)
-              await emit(.provider(context, .textDelta(answer.text)))
-              return await finishRun(state, response: ProviderResponse(message: answer, stopReason: .stop))
+            if state.goal?.isActive == false {
+              return await finishRun(state)
             }
             continue
           }
@@ -337,11 +334,13 @@ public actor AgentRuntime {
         // Queued input and background children give an answer one more turn,
         // unless its allowance is spent; then their messages stay for the host.
         if state.request.limits.allowsModelTurn(used: state.modelTurns),
-          await budget.exhausted() == nil,
-          try await AgentProcessTools.awaitChildren(
-            of: pid, supervisor: supervisor, excluding: state.request.ignoredQueuedMessageIDs)
+          await budget.exhausted() == nil
         {
-          continue
+          let moreInput = state.goal?.isActive == true
+            ? try await awaitGoalWorkers(state)
+            : try await AgentProcessTools.awaitChildren(
+              of: pid, supervisor: supervisor, excluding: state.request.ignoredQueuedMessageIDs)
+          if moreInput { continue }
         }
         // A hurry received during this model call needs a final turn with
         // its message and reduced reasoning, even if cancellation raced a reply.
@@ -380,10 +379,27 @@ public actor AgentRuntime {
       modelTurns: state.modelTurns + (await state.budget.approvalTurns),
       toolCalls: state.toolCalls, interruption: interruption, modelStats: state.modelStats)
     result.goal = state.goal
-    if result.goal?.isActive == true {
-      result.goal?.status = .paused
-      if let interruption { result.goal?.summary = interruption.summary }
-      liveRequests[state.pid]?.goal = result.goal
+    if var goal = state.goal, goal.isActive || state.goalReviews > 0 {
+      if goal.isActive {
+        goal.status = .paused
+        let reason = interruption?.summary ?? "Verification is still pending"
+        goal.pauseReason = "\(reason). Use /goal resume to continue."
+      } else {
+        result.stopReason = .stop
+      }
+      result.goal = goal
+      liveRequests[state.pid]?.goal = goal
+      let report = goal.report
+      if let response, result.transcript.last?.id == response.message.id, !response.message.text.isEmpty {
+        result.response = response.message
+        result.response.content.append(.text(report))
+        result.transcript[result.transcript.count - 1] = result.response
+        await state.emit(.provider(state.context, .textDelta("\n\n" + report)))
+      } else {
+        result.response = .assistant(report)
+        result.transcript.append(result.response)
+        await state.emit(.provider(state.context, .textDelta(report)))
+      }
     }
     await state.emit(.finished(state.context, result))
     return result

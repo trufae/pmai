@@ -5,11 +5,18 @@ import Testing
 
 @testable import MaiTestSupport
 
-private func goalReview(_ status: String, evidence: String = "Verified result: 42", next: String = "") -> ProviderResponse {
+private func goalReview(
+  _ status: String, evidence: String = "Verified result: 42", next: String = "",
+  criterion: String = "Verify the result"
+) -> ProviderResponse {
   ProviderResponse(message: AgentMessage(role: .assistant, content: [
     .toolCall(ToolCall(id: UUID().uuidString, name: "goal_review", arguments: .object([
       "status": .string(status), "summary": .string("Reviewed the result"),
       "evidence": .string(evidence), "next": .string(next),
+      "checks": .array([.object([
+        "criterion": .string(criterion), "status": .string(status == "complete" ? "verified" : "pending"),
+        "evidence": .string(evidence),
+      ])]),
     ])))
   ]), stopReason: .toolCall)
 }
@@ -65,11 +72,18 @@ func goalReviewAllowance() async throws {
   request.messages = result.transcript
   request.goal = result.goal
   request.goal?.status = .active
-  let completion = ScriptedProvider(responses: [goalReview("complete")])
+  let completion = ScriptedProvider(responses: [
+    goalReview("complete", criterion: "A different check"),
+    goalReview("complete"),
+  ])
+  request.limits.maxToolCalls = 2
   try await runtime.register(completion, replacingExisting: true)
   let resumed = try await runtime.run(request)
   #expect(resumed.goal?.status == .complete)
   #expect(resumed.goal?.iterations == 2)
+  #expect(resumed.transcript.flatMap(\.toolResults).contains {
+    $0.isError && $0.text.contains("Verify the result")
+  })
 }
 
 @Test("A goal that never reviews remains bounded by the normal turn limit")
@@ -84,6 +98,7 @@ func goalWithoutReviewStopsAtLimit() async throws {
   let result = try await runtime.run(request)
   #expect(result.interruption == .modelTurns(limit: 2))
   #expect(result.goal?.status == .paused)
+  #expect(result.response.text.contains("Goal: paused"))
 }
 
 @Test("Goal review cannot race work or accept a decision without evidence")
@@ -113,10 +128,56 @@ func goalChatPersistence() throws {
   chat.goal?.status = .paused
   chat.goal?.iterations = 2
   chat.goal?.nextStep = "Verify saved data"
+  chat.goal?.checks = [.init(criterion: "Saved data", status: .pending, evidence: "Read back the file")]
   let restored = try JSONDecoder().decode(AgentChat.self, from: JSONEncoder().encode(chat))
   #expect(restored.goal == chat.goal)
   chat.resetTranscript()
   #expect(chat.goal == nil)
+}
+
+@Test("Goals can checkpoint during delegation and wait for evidence before completing")
+func goalWaitsForBackgroundWork() async throws {
+  let worker = LiveSettingsProvider(id: "goal-worker", responses: [
+    ProviderResponse(message: .assistant("Worker read the saved result: 42"), stopReason: .stop),
+  ], blockedRequest: 1)
+  let start = ProviderResponse(message: AgentMessage(role: .assistant, content: [
+    .toolCall(ToolCall(id: "start", name: "subagent_start", arguments: .object([
+      "agent": .string("worker"), "task": .string("Read the saved result"),
+      "output": .string("Report the value you observe"), "wait": .bool(false),
+    ])))
+  ]), stopReason: .toolCall)
+  let provider = ScriptedProvider(responses: [
+    start,
+    goalReview("continue", evidence: "Worker started", next: "Verify the saved result"),
+    goalReview("complete", evidence: "Premature completion"),
+    goalReview("complete", evidence: "Worker read the saved result: 42"),
+  ])
+  let runtime = AgentRuntime(approvalHandler: AllowAllApprovals())
+  try await runtime.register(provider)
+  try await runtime.register(worker)
+  try await runtime.register(agent: .init(id: "worker", provider: "goal-worker", model: "fixture"))
+  let pid = await runtime.allocateProcess(agentID: "main")
+  var request = AgentRequest(provider: "scripted", messages: [.user("Finish")],
+    subagentNames: ["worker"], limits: .init(maxSeconds: 30))
+  request.goal = AgentGoal(objective: "Finish")
+  let events = await runtime.supervisor.events()
+  let release = Task {
+    for await event in events {
+      if case .changed(let info) = event, info.pid == pid, info.activity == "waiting for goal workers" {
+        break
+      }
+    }
+    await worker.releaseBlockedRequest()
+  }
+  defer { release.cancel() }
+  let result = try await runtime.run(request, process: pid)
+  #expect(result.goal?.status == .complete)
+  #expect(result.goal?.iterations == 2)
+  #expect(result.goal?.evidence == "Worker read the saved result: 42")
+  let lastRequest = try #require(await provider.requests.last)
+  #expect(lastRequest.messages.contains {
+    AgentProcessTools.deliveredChildPID(of: $0) != nil && $0.text.contains("Worker read the saved result: 42")
+  })
 }
 
 @Test("A goal incorporates user steering received during a completion review")
