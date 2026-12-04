@@ -18,6 +18,7 @@ extension MaiCLI {
     let config = configuration ?? .init()
     var items: [REPLCommandPicker.Item] = [
       ("input", "Draft the next message · input"),
+      ("queue", "Queued message…"),
       (editMessagePickerTarget, "Conversation message…"),
       ("chat", "Whole conversation · chat"),
       ("system", "Current agent’s system prompt"),
@@ -75,6 +76,9 @@ extension MaiCLI {
       ? "smart" : fields[0].lowercased()
 
     switch action {
+    case "queue":
+      await terminal.line("Use /edit queue or /queue edit at the chat prompt.")
+
     case "chat":
       if actionArgument.isEmpty {
         if let chatProcess, let info = await runtime.supervisor.info(chatProcess), !info.state.isTerminal {

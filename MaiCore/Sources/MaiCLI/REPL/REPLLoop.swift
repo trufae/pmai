@@ -3749,13 +3749,29 @@ extension MaiCLI {
             await releaseIfIdle(workspace: workspace)
             return false
           }
-          if name == "/queue" {
+          let editFields = argument.split(maxSplits: 1, whereSeparator: \.isWhitespace)
+          let editsQueue = name == "/edit" && editFields.first?.lowercased() == "queue"
+          if name == "/queue" || editsQueue {
             _ = takeEcho()
             let main = await mainProcess()
+            let queueArgument = editsQueue ? (["edit"] + editFields.dropFirst().map(String.init)).joined(separator: " ")
+              : argument
+            let queuePicker: QueuePicker? = canShowPicker ? { title, items in
+              await pick(title, items: items)
+            } : nil
             await handleQueueCommand(
-              argument,
+              queueArgument,
               defaultAddress: configuration?.ui.broadcast == true ? .active : .target(loop.focus),
-              main: main, runtime: runtime, terminal: terminal)
+              main: main, focusedPID: loop.focus.pid(main: main), addressedPID: loop.commandTarget,
+              heldMessages: { loop.chatTurns[$0]?.request.ignoredQueuedMessageIDs ?? [] },
+              supervisor: runtime.supervisor, terminal: terminal, pickMessage: queuePicker,
+              editText: { body in
+                var edited: String?
+                await withTurnInterruptSetAside {
+                  edited = await editTemporaryText(body, suffix: "queued-message.md", terminal: terminal)
+                }
+                return edited
+              })
             await refreshStatus()
             await releaseIfIdle(workspace: workspace)
             return false

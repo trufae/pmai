@@ -4,11 +4,11 @@
 exit, and applies what you saved. It is the one door for anything too long or
 too structured to type after a slash command: prompts, agent and provider
 records, templates, the configuration file, the MCP list, a message in the
-current chat. `/help edit` prints the short form of this page.
+current chat, or a queued message. `/help edit` prints the short form of this page.
 
 In buffer mode, enter `/edit` on its own to choose what to edit. Use the arrow
 keys to move, `/` to filter, Enter to select, or Escape to cancel. Choose
-**Conversation message…** to pick an individual message by its preview.
+**Conversation message…** or **Queued message…** to pick a message by its preview.
 
 ## Which editor
 
@@ -86,6 +86,7 @@ uses `fgcolor`. Built-in themes include matching bubble colors, and
 | `/edit config` | The whole configuration file. | Agent limits and tool-calling strategy immediately; providers, plugins, tools, and MCP servers after a restart. |
 | `/edit mcps`, `/mcp edit`, or `/mcps edit` | The configured MCP server list as JSON. | After a restart. |
 | `/edit input` | An empty file for the next message, so a long one is written with the editor's keys instead of at the prompt. | Previewed after the editor closes; choose send, edit, back, or cancel. An empty file sends nothing. |
+| `/edit queue [last\|INDEX]` or `/queue edit [last\|INDEX]` | A pending user message. Buffer mode opens a picker with the newest selected. Use `last` to open it directly or pass an index from `/queue`. | While the message is still queued. |
 | `/edit N` | Message N of this chat as Markdown. | Immediately; attachments are kept. |
 | `/edit MESSAGE_ID` | The same, by the message's full id. | Immediately. |
 

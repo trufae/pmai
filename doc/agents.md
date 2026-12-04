@@ -472,7 +472,7 @@ A chat's own process is registered before its first turn with
 `AgentRuntime.allocateProcess(agentID:)`, so messages can wait for a chat that
 is idle too; pmai folds them into the next turn it starts. Queued messages are
 editable until they are read: `discardLastQueuedMessage`, `discardQueuedMessage(id:)`,
-and `clearQueuedMessages` back `/queue pop` and `/queue del`, and
+and `clearQueuedMessages` back `/queue pop`, `/queue del`, and `/queue clear`, and
 `AgentProcessInfo.queuedMessages` shows the count in a listing.
 
 In the interactive CLI, use the process IDs from `/jobs tree` to steer
@@ -512,8 +512,12 @@ start a chat turn, or turn broadcast off.
 
 `/queue push` only queues: it never starts an idle chat. Direct `@main TEXT`
 starts a turn if the chat is idle (asking what to do with any existing queue),
-or joins its inbox while it is running. `/queue` lists pending copies; use
-`/queue pop PID` or `/queue del PID` to remove a copy from one recipient.
+or joins its inbox while it is running. `/queue` lists pending copies. In
+buffer mode, `/queue edit` and `/queue del` open a picker. Pass a `PID` to
+`/queue del` to filter the picker by recipient. `/queue edit last` opens the
+newest queued user message directly, and `/queue edit INDEX` uses an index
+from `/queue`. `/queue squash [PID]` joins a recipient's queued user messages
+in order, using the focused agent when no PID is given.
 
 Children report through the same event handler as their parent, background or
 not, with their own pid in the context. In classic mode, pmai turns that into blocks prefixed
@@ -707,7 +711,10 @@ can start a new turn when selected.
 /queue push @* TEXT           queue for every active process
 /set ui.broadcast on|off      default unaddressed messages to @*; saved, default off
 /queue pop [PID]              drop the newest queued message
-/queue del [PID]              drop them all
+/queue edit [last|INDEX]       edit a queued message (alias: /edit queue)
+/queue del [PID]               pick a message in buffer mode, or clear the queue in classic mode
+/queue clear [PID]             drop all matching messages
+/queue squash [PID]            merge the focused agent's queued user messages into one
 /set ui.subagents LEVEL       all | tools | stats | none
 /tools enable|disable agents  allow or deny this agent the subagent_* tool family
 /set delegation off|subagent      whether this agent may hand tool work to a child

@@ -20,6 +20,8 @@ struct REPLMessageError: LocalizedError {
 }
 
 extension MaiCLI {
+  typealias QueuePicker = (String, [(value: AgentQueuedMessage, label: String)]) async -> AgentQueuedMessage?
+
   static func isQueuePush(_ input: String) -> Bool {
     let fields = input.split(maxSplits: 2, whereSeparator: \.isWhitespace)
     return fields.count == 3 && fields[0] == "/queue"
@@ -120,21 +122,21 @@ extension MaiCLI {
     return .agent(pid)
   }
 
-  /// `/queue` shows and edits the messages waiting for the next model turn of
-  /// any agent: `push` adds one without sending it, `pop` drops the newest,
-  /// `del` drops them all. A pid narrows `pop` and `del` to one agent.
   static func handleQueueCommand(
     _ argument: String,
     defaultAddress: REPLMessageAddress,
     main: AgentPID,
-    runtime: AgentRuntime,
-    terminal: TerminalWriter
+    focusedPID: AgentPID,
+    addressedPID: AgentPID?,
+    heldMessages: (AgentPID) -> Set<UUID>,
+    supervisor: AgentSupervisor,
+    terminal: TerminalWriter,
+    pickMessage: QueuePicker?,
+    editText: (String) async -> String?
   ) async {
     let fields = argument.split(maxSplits: 1, whereSeparator: \.isWhitespace).map(String.init)
     let action = fields.first?.lowercased() ?? ""
     let rest = fields.count > 1 ? fields[1].trimmingCharacters(in: .whitespacesAndNewlines) : ""
-    let supervisor = runtime.supervisor
-
     switch action {
     case "", "list", "ls":
       let queued = await supervisor.queuedMessages()
@@ -153,7 +155,7 @@ extension MaiCLI {
         await terminal.line("  \(index + 1). agent#\(entry.pid.rawValue) \(name)\(state)  \(text)")
       }
       await terminal.line(
-        "Each is delivered at its agent's next model turn. /queue pop drops the newest, /queue del drops all."
+        "Each is delivered at its agent's next model turn. /help queue lists editing and deletion commands."
       )
 
     case "push", "add":
@@ -191,10 +193,73 @@ extension MaiCLI {
         "Dropped from agent#\(dropped.pid.rawValue): \(AgentProcessInfo.oneLine(dropped.message.text, limit: 100))"
       )
 
-    case "del":
-      let pid = rest.isEmpty ? nil : focusTarget(rest).map { $0.pid(main: main) }
+    case "edit":
+      let queued = if let addressedPID { await supervisor.queuedMessages(for: addressedPID) }
+        else { await supervisor.queuedMessages() }
+      guard let latest = queued.last(where: \.isUserInput) else {
+        await terminal.line("No queued user messages to edit.")
+        return
+      }
+      let entry: AgentQueuedMessage
+      if rest.isEmpty, let pickMessage {
+        let items = await queuePickerItems(queued, supervisor: supervisor).filter { $0.value.isUserInput }
+        guard let selected = await pickMessage("Select a queued message to edit", items) else { return }
+        entry = selected
+      } else if rest.isEmpty || rest.lowercased() == "last" {
+        entry = latest
+      } else if let index = chatIndex(rest, count: queued.count), queued[index].isUserInput {
+        entry = queued[index]
+      } else {
+        await terminal.line("Choose a queued user message by its /queue index, or use /queue edit last.")
+        return
+      }
+      let original = entry.editableText
+      guard let text = await editText(original), text != original else { return }
+      guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        await terminal.line("The edit is empty. Use /queue del to remove a message.")
+        return
+      }
+      guard let edited = await supervisor.editQueuedMessage(entry, text: text) else {
+        await terminal.line("The selected message has already been delivered or changed.")
+        return
+      }
+      await terminal.updateQueuedMessage(edited.message)
+      await terminal.line("Edited queued message for agent#\(edited.pid.rawValue).")
+
+    case "del", "delete", "rm", "clear", "squash":
+      let pid = rest.isEmpty ? (action == "squash" ? focusedPID : nil)
+        : focusTarget(rest).map { $0.pid(main: main) }
       if !rest.isEmpty, pid == nil {
-        await terminal.line("Usage: /queue del [PID]")
+        await terminal.line("Usage: /queue \(action) [PID]")
+        return
+      }
+      if action == "squash", let pid {
+        do {
+          guard let result = try await supervisor.squashQueuedMessages(for: pid, held: heldMessages(pid)) else {
+            await terminal.line("Need at least two queued user messages for agent#\(pid.rawValue).")
+            return
+          }
+          await terminal.updateQueuedMessage(result.entry.message)
+          await terminal.line("Squashed \(result.count) queued messages for agent#\(pid.rawValue).")
+        } catch {
+          await terminal.line(error.localizedDescription)
+        }
+        return
+      }
+      if action != "clear", let pickMessage {
+        let queued = if let pid { await supervisor.queuedMessages(for: pid) }
+          else { await supervisor.queuedMessages() }
+        guard !queued.isEmpty else {
+          await terminal.line(pid.map { "Nothing is queued for agent#\($0.rawValue)." } ?? "Nothing is queued.")
+          return
+        }
+        let items = await queuePickerItems(queued, supervisor: supervisor)
+        guard let selected = await pickMessage("Select a queued message to delete", items) else { return }
+        guard await supervisor.discardQueuedMessage(id: selected.id) != nil else {
+          await terminal.line("The selected message is no longer queued.")
+          return
+        }
+        await terminal.line("Dropped 1 queued message from agent#\(selected.pid.rawValue).")
         return
       }
       let dropped = await supervisor.clearQueuedMessages(for: pid)
@@ -206,6 +271,16 @@ extension MaiCLI {
 
     default:
       await terminal.line(queueHelp)
+    }
+  }
+
+  private static func queuePickerItems(_ queued: [AgentQueuedMessage], supervisor: AgentSupervisor) async
+    -> [(value: AgentQueuedMessage, label: String)]
+  {
+    let processes = Dictionary(uniqueKeysWithValues: await supervisor.processes().map { ($0.pid, $0) })
+    return queued.enumerated().reversed().map { index, entry in
+      let name = processes[entry.pid].map { $0.depth == 0 ? "main" : $0.agentID } ?? "?"
+      return (entry, "[\(index + 1)] agent#\(entry.pid.rawValue) \(name) · \(messagePreview(entry.message))")
     }
   }
 
@@ -225,7 +300,15 @@ extension MaiCLI {
       /queue push @2,3 TEXT  Queue the same TEXT for several agents (also @2 @3)
       /queue push @* TEXT    Queue TEXT for every active agent
       /queue pop [PID]       Drop the newest queued message (of one agent)
-      /queue del [PID]      Drop every queued message (of one agent)
+      /queue edit [last|INDEX]  Edit a queued user message (alias: /edit queue)
+      /queue del [PID]       Pick a queued message to drop in buffer mode
+      /queue clear [PID]     Drop every queued message (of one agent)
+      /queue squash [PID]    Merge the focused agent's queued user messages in order
+
+    Buffer mode opens a picker for /queue edit with the newest message selected.
+    Use last to edit it directly or INDEX from /queue to edit another. Outside
+    the picker, bare /queue edit edits the newest message, and /queue del
+    clears the matching queue.
 
     Ctrl+C keeps undelivered messages. /continue submits the chat queue.
     If you type a new message with a nonempty queue, choose submit (queue

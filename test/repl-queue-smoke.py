@@ -9,6 +9,7 @@ import pty
 import queue
 import re
 import select
+import shlex
 import signal
 import struct
 import subprocess
@@ -156,6 +157,11 @@ def main():
                 env.update(TERM='xterm-256color', NO_PROXY='127.0.0.1,localhost')
                 if choice == 'buffer':
                     env['NO_COLOR'] = '1'
+                    editor = root / 'editor.py'
+                    editor.write_text('from pathlib import Path\nimport sys\n'
+                                      'path = Path(sys.argv[1])\n'
+                                      'path.write_text("edited " + path.read_text())\n')
+                    env['EDITOR'] = shlex.join([sys.executable, str(editor)])
                 process = subprocess.Popen(
                     [binary, '--config', str(config), '--home', str(root / 'home'),
                      '--no-stream', '--no-markdown'] + (['--tool-approval', 'yolo'] if choice.startswith(('shell-', 'limit-')) or choice in ('hey-shell', 'hurry-shell', 'hurry-child') else []), cwd=root, env=env,
@@ -589,26 +595,43 @@ def main():
                     send('slow\n')
                     assert user_texts() == ['slow']
                     if choice == 'buffer':
+                        send('/queue push keep first\n')
+                        wait_visible(': keep first')
                         send('/queue push discarded note\n')
-                        pending = wait_visible(': discarded note')
-                        assert pending.count('discarded note') == 1, pending
-                        send('/queue del\n')
-                        wait_visible('Dropped 1 queued message.')
+                        wait_visible(': discarded note')
                     send('queued note\n')
                     if choice == 'buffer':
-                        pending = wait_visible('queued: queued note')
-                        assert 'queued: queued note' in pending.splitlines(), pending
-                        assert pending.count('queued note') == 1, pending
+                        wait_visible('queued: queued note')
+                        send('/queue edit last\n')
+                        wait_visible('queued: edited queued note')
+                        send('/edit queue\n')
+                        wait_for('Select a queued message to edit')
+                        send('/keep first\n')
+                        wait_visible(': edited keep first')
+
+                        send('/queue del\n')
+                        wait_for('Select a queued message to delete')
+                        send('/discarded note\n')
+                        pending = wait_visible('Dropped 1 queued message')
                         assert 'discarded note' not in pending, pending
+                        assert ': edited keep first' in pending and 'queued: edited queued note' in pending, pending
+
+                        send('/queue squash\n')
+                        pending = wait_visible('Squashed 2 queued messages')
+                        assert pending.count('edited queued note') == 1, pending
                         release.set()
-                        assert user_texts() == ['slow', 'queued note']
+                        assert user_texts() == ['slow', 'edited keep first', 'edited queued note']
                         delivered = wait_visible('took ')
-                        assert delivered.count('queued note') == 1, delivered
-                        assert '[from queue] queued note' in delivered, delivered
+                        assert delivered.count('edited queued note') == 1, delivered
+                        assert '[from queue] edited keep first' in delivered, delivered
                         send('/exit\n')
                         wait_for_exit()
                         assert process.returncode == 0
-                        print('PASS buffer queue preview and delivery')
+                        chat_path = next((project_storage(root / 'home', root) / 'chats').glob('*.json'))
+                        saved = [m['content'] for m in read_chat(chat_path)['messages'] if m['role'] == 'user']
+                        assert saved == [[{'text': {'_0': 'slow'}}],
+                                         [{'text': {'_0': 'edited keep first\n\nedited queued note'}}]], saved
+                        print('PASS buffer queue edit, delete, squash, and delivery')
                         continue
                     wait_for('queued (1 waiting)')
                     send('/stop\n' if choice == 'stop' else '\x03')

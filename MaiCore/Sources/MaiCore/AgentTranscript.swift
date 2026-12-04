@@ -169,7 +169,7 @@ public enum AgentTranscriptError: LocalizedError, Equatable, Sendable {
 }
 
 extension AgentMessage {
-  fileprivate mutating func replaceEditableText(with text: String) {
+  mutating func replaceEditableText(with text: String) {
     if role == .tool,
       let index = content.firstIndex(where: { part in
         if case .toolResult = part { return true }

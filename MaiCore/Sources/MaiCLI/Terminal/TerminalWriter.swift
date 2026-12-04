@@ -662,6 +662,10 @@ actor TerminalWriter {
     }
   }
 
+  func updateQueuedMessage(_ message: AgentMessage) {
+    screen?.updateQueuedMessage(message)
+  }
+
   func showQueuedMessages(_ messages: [AgentMessage], destination: String? = nil) {
     TerminalConversationScope.$id.withValue(destination) {
       for message in messages where message.role == .user

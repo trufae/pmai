@@ -724,7 +724,11 @@ details when needed. A message typed while a turn runs is queued and joins the
 conversation at the agent's next model turn —
 after the tool results it is about to read — so a running agent can be steered
 without stopping it. `/queue` lists what is waiting, `/queue push TEXT` adds
-without sending, `/queue pop` drops the newest, and `/queue del` drops all.
+without sending, and `/queue pop` drops the newest. In buffer mode, `/queue edit`
+(also `/edit queue`) and `/queue del` open a message picker. `/queue edit last`
+opens the newest message in the editor directly, `/queue clear` empties the
+queue, and `/queue squash [PID]` joins the focused or specified agent's queued
+user messages into one.
 `/export txt|markdown|html|json|debug|epub|docx [PATH]` saves the chat as a file using
 the same writers PocketMai uses (`MaiDocuments`). Tool calls, tool results, and
 thinking are omitted from readable documents by default.

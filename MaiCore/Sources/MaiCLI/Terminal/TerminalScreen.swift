@@ -1106,6 +1106,16 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     }
   }
 
+  func updateQueuedMessage(_ message: AgentMessage) {
+    lock.withLock {
+      var changed = false
+      for conversation in conversations.values {
+        if conversation.transcript.updateQueuedMessage(message) { changed = true }
+      }
+      if changed, active, ui.mode == .buffer { requestScrollDraw() }
+    }
+  }
+
   func discardQueuedMessages(where matches: (String) -> Bool) {
     lock.withLock {
       if discardQueuedMessagesLocked(where: matches), active, ui.mode == .buffer {

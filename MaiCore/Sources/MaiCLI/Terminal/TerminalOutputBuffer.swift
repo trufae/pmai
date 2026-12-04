@@ -206,7 +206,7 @@ struct TerminalOutputBuffer {
   private var replyBlocks: [Int: ReplyBlock] = [:]
   private var userBlocks: [Int: (prompt: String, text: String, command: Bool)] = [:]
   private var retainedBlocks: [Int: TerminalOutputBuffer] = [:]
-  private var queuedBlocks: [String: Int] = [:]
+  private var queuedBlocks: [String: (index: Int, label: String)] = [:]
   private var toolBlocks: [Int: TerminalToolBlock] = [:]
   private var toolGroupStarts: [Int: Int] = [:]
   private var toolGroupEnds: [Int: Int] = [:]
@@ -492,14 +492,22 @@ struct TerminalOutputBuffer {
   mutating func appendQueuedMessage(_ message: AgentMessage, label: String) {
     var preview = TerminalOutputBuffer()
     preview.append("\(label): \(message.text)")
-    queuedBlocks[message.id] = retain(preview)
+    queuedBlocks[message.id] = (retain(preview), label)
+  }
+
+  mutating func updateQueuedMessage(_ message: AgentMessage) -> Bool {
+    guard let block = queuedBlocks[message.id] else { return false }
+    var preview = TerminalOutputBuffer()
+    preview.append("\(block.label): \(message.text)")
+    retain(preview, at: block.index)
+    return true
   }
 
   @discardableResult
   mutating func discardQueuedMessages(where matches: (String) -> Bool) -> Bool {
     let removed = queuedBlocks.keys.filter(matches)
     for id in removed {
-      let index = queuedBlocks.removeValue(forKey: id)!
+      let index = queuedBlocks.removeValue(forKey: id)!.index
       retainedBlocks[index] = nil
       // Keep logical line numbers stable for scroll anchors and other blocks.
       lines[index] = Line(discarded: true)

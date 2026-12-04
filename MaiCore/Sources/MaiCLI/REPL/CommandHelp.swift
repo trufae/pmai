@@ -926,6 +926,7 @@ extension MaiCLI {
     /edit mcps               Edit the MCP server list as JSON (alias: /mcp edit or /mcps edit)
     /edit chat              Edit the whole conversation context; preserve originals
     /edit chat N|MESSAGE_ID  Edit a conversation message (same as /msg edit N)
+    /edit queue [last|INDEX] Edit a queued message (same as /queue edit)
     /edit N|MESSAGE_ID       Edit conversation message N or its full message ID
     /edit input              Write the next message in the editor, then review before sending
     /edit soul               Edit your core personality (lives in ~/.pmai/SOUL.md)

@@ -20,11 +20,30 @@ public struct AgentQueuedMessage: Equatable, Sendable, Identifiable {
   public var message: AgentMessage
   public var queuedAt: Date
 
+  public var isUserInput: Bool {
+    message.role == .user && AgentProcessTools.deliveredChildPID(of: message) == nil
+  }
+
+  public var editableText: String {
+    message.content.compactMap { part in
+      if case .text(let text) = part { return text }
+      return nil
+    }.joined(separator: "\n")
+  }
+
   public init(id: UUID = UUID(), pid: AgentPID, message: AgentMessage, queuedAt: Date = Date()) {
     self.id = id
     self.pid = pid
     self.message = message
     self.queuedAt = queuedAt
+  }
+}
+
+public enum AgentInboxError: LocalizedError {
+  case mixedDelivery
+
+  public var errorDescription: String? {
+    "Some queued messages are held for a later turn. Squash them after the current turn."
   }
 }
 
@@ -438,6 +457,45 @@ public actor AgentSupervisor {
 
   public func hasQueuedMessages(_ pid: AgentPID) -> Bool {
     !(inboxes[pid]?.isEmpty ?? true)
+  }
+
+  /// Edits an inbox entry in place if the version opened by the editor is still waiting.
+  public func editQueuedMessage(_ original: AgentQueuedMessage, text: String) -> AgentQueuedMessage? {
+    guard let index = inboxes[original.pid]?.firstIndex(of: original), original.isUserInput else { return nil }
+    var edited = original
+    edited.message.replaceEditableText(with: text)
+    inboxes[original.pid]?[index] = edited
+    return edited
+  }
+
+  /// Merges user input for one recipient at the position of its oldest entry.
+  public func squashQueuedMessages(for pid: AgentPID, held: Set<UUID> = []) throws
+    -> (entry: AgentQueuedMessage, count: Int)?
+  {
+    guard let queue = inboxes[pid] else { return nil }
+    let indexes = queue.indices.filter { queue[$0].isUserInput }
+    guard indexes.count > 1, let first = indexes.first else { return nil }
+    let isHeld = held.contains(queue[first].id)
+    guard indexes.allSatisfy({ held.contains(queue[$0].id) == isHeld }) else {
+      throw AgentInboxError.mixedDelivery
+    }
+    var merged = queue[first]
+    for index in indexes.dropFirst() {
+      let parts = queue[index].message.content
+      if case .text(let previous) = merged.message.content.last, case .text(let next) = parts.first {
+        merged.message.content[merged.message.content.count - 1] = .text(previous + "\n\n" + next)
+        merged.message.content.append(contentsOf: parts.dropFirst())
+      } else {
+        merged.message.content.append(contentsOf: parts)
+      }
+    }
+    let removed = Set(indexes.dropFirst())
+    inboxes[pid] = queue.enumerated().compactMap { index, entry in
+      if index == first { return merged }
+      return removed.contains(index) ? nil : entry
+    }
+    noteInboxChanged(pid)
+    return (merged, indexes.count)
   }
 
   /// Drops one queued message before the run reads it.
