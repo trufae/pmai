@@ -3,9 +3,8 @@ import Foundation
 import MaiCore
 import WinSDK
 
-/// Launch suspended, attach the job, then resume: even a fast native program
-/// cannot spawn a child outside the job before cancellation becomes effective.
-final class WindowsRunProcess: @unchecked Sendable {
+/// Launches a native process with an explicit list of inherited handles.
+package final class WindowsRunProcess: @unchecked Sendable {
   private static let launchLock = NSLock()
   private let lock = NSLock()
   private let executable: URL
@@ -16,6 +15,8 @@ final class WindowsRunProcess: @unchecked Sendable {
   private let output: FileHandle
   private let errors: FileHandle
   private let parentHandles: [FileHandle]
+  private let manageProcessTree: Bool
+  private let quoteCmdCommand: Bool
   private var handle: HANDLE?
   private var job: WindowsRunJob?
   private var pid: Int32 = 0
@@ -23,8 +24,9 @@ final class WindowsRunProcess: @unchecked Sendable {
   private var running = false
   var terminationHandler: (@Sendable (WindowsRunProcess) -> Void)?
 
-  init(executable: URL, arguments: [String], directory: URL, environment: [String: String],
-    input: FileHandle, output: FileHandle, errors: FileHandle, parentHandles: [FileHandle]) {
+  package init(executable: URL, arguments: [String], directory: URL, environment: [String: String],
+    input: FileHandle, output: FileHandle, errors: FileHandle, parentHandles: [FileHandle],
+    manageProcessTree: Bool = true, quoteCmdCommand: Bool = true) {
     self.executable = executable
     self.arguments = arguments
     self.currentDirectoryURL = directory
@@ -33,18 +35,27 @@ final class WindowsRunProcess: @unchecked Sendable {
     self.output = output
     self.errors = errors
     self.parentHandles = parentHandles
+    self.manageProcessTree = manageProcessTree
+    self.quoteCmdCommand = quoteCmdCommand
   }
 
   deinit { if let handle { CloseHandle(handle) } }
 
   var processIdentifier: Int32 { lock.withLock { pid } }
   var terminationStatus: Int32 { lock.withLock { status } }
-  var isRunning: Bool { lock.withLock { running } }
+  package var isRunning: Bool { lock.withLock { running } }
 
-  func terminate() { lock.withLock { job?.terminate() } }
+  package func terminate() {
+    lock.withLock {
+      if let job { job.terminate() }
+      else if running, let handle {
+        _ = TerminateProcess(handle, 143)  // Match the CLI's exit status for SIGTERM.
+      }
+    }
+  }
 
-  func run() throws {
-    let job = try WindowsRunJob()
+  package func run() throws {
+    let job = manageProcessTree ? try WindowsRunJob() : nil
     let info: PROCESS_INFORMATION = try Self.launchLock.withLock {
       let null = "NUL".withCString(encodedAs: UTF16.self) {
         CreateFileW($0, DWORD(GENERIC_READ) | DWORD(GENERIC_WRITE), DWORD(FILE_SHARE_READ | FILE_SHARE_WRITE),
@@ -52,7 +63,11 @@ final class WindowsRunProcess: @unchecked Sendable {
       }
       guard let null, null != INVALID_HANDLE_VALUE else { throw Self.lastError() }
       defer { CloseHandle(null) }
-      let handles = [input, output, errors].map { $0 === FileHandle.nullDevice ? null : $0._handle }
+      let handles = [input, output, errors].map { file in
+        if file === FileHandle.nullDevice { return null }
+        let handle = file._handle
+        return handle == INVALID_HANDLE_VALUE || Int(bitPattern: handle) == -2 ? null : handle
+      }
       var inherited = Array(Set(handles))
       var originalFlags: [(HANDLE, DWORD)] = []
       defer { for (handle, flags) in originalFlags { _ = SetHandleInformation(handle, DWORD(HANDLE_FLAG_INHERIT), flags) } }
@@ -83,7 +98,7 @@ final class WindowsRunProcess: @unchecked Sendable {
           throw Self.lastError()
         }
         let path = Self.path(executable)
-        var command = Array(Self.commandLine(path, arguments: arguments).utf16) + [0]
+        var command = Array(Self.commandLine(path, arguments: arguments, quoteCmdCommand: quoteCmdCommand).utf16) + [0]
         var variables = Array(environment.keys.sorted { $0.uppercased() < $1.uppercased() }
           .map { "\($0)=\(environment[$0]!)\0" }.joined().utf16) + [0]
         let directory = currentDirectoryURL.map(Self.path) ?? FileManager.default.currentDirectoryPath
@@ -107,7 +122,8 @@ final class WindowsRunProcess: @unchecked Sendable {
     let threadHandle = info.hThread!
     defer { CloseHandle(threadHandle) }
     do {
-      try job.attach(process: processHandle)
+      // Attach before resuming so the child cannot spawn descendants outside the job.
+      try job?.attach(process: processHandle)
       lock.withLock {
         self.job = job
         handle = processHandle
@@ -122,19 +138,26 @@ final class WindowsRunProcess: @unchecked Sendable {
       throw error
     }
     for parent in parentHandles { try? parent.close() }
-    let thread = Thread { [self] in
-      let process = lock.withLock { handle! }
-      _ = WaitForSingleObject(process, DWORD(INFINITE))
-      var code: DWORD = 1
-      _ = GetExitCodeProcess(process, &code)
-      lock.withLock {
-        status = Int32(bitPattern: code)
-        running = false
+    if let terminationHandler {
+      let thread = Thread { [self] in
+        _ = waitForExit()
+        terminationHandler(self)
       }
-      terminationHandler?(self)
+      thread.name = "pmai-run-wait"
+      thread.start()
     }
-    thread.name = "pmai-run-wait"
-    thread.start()
+  }
+
+  package func waitForExit() -> Int32 {
+    let process = lock.withLock { handle! }
+    _ = WaitForSingleObject(process, DWORD(INFINITE))
+    var code: DWORD = 1
+    _ = GetExitCodeProcess(process, &code)
+    return lock.withLock {
+      status = Int32(bitPattern: code)
+      running = false
+      return status
+    }
   }
 
   private static func path(_ url: URL) -> String {
@@ -145,10 +168,11 @@ final class WindowsRunProcess: @unchecked Sendable {
     NSError(domain: "NSWin32ErrorDomain", code: Int(GetLastError()))
   }
 
-  private static func commandLine(_ executable: String, arguments: [String]) -> String {
+  private static func commandLine(_ executable: String, arguments: [String], quoteCmdCommand: Bool) -> String {
     // cmd parses the text after /c itself, using outer quotes rather than the
     // C runtime's backslash-quote escaping used by native executable arguments.
-    if URL(fileURLWithPath: executable).deletingPathExtension().lastPathComponent.lowercased() == "cmd",
+    if quoteCmdCommand,
+      URL(fileURLWithPath: executable).deletingPathExtension().lastPathComponent.lowercased() == "cmd",
       let index = arguments.firstIndex(where: { $0.lowercased() == "/c" }) {
       let command = Array(arguments.dropFirst(index + 1))
       let source = command.count == 1 && !FileManager.default.fileExists(atPath: command[0])

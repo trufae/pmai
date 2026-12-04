@@ -1,8 +1,17 @@
 import Foundation
 import MaiCore
+#if os(Windows)
+import MaiStandardTools
+#endif
 
 enum CLIApp {
   static let usage = "Usage: pmai app run --allow-exec DIRECTORY [ARGS...]"
+
+  #if os(Windows)
+    private typealias StepProcess = WindowsRunProcess
+  #else
+    private typealias StepProcess = Process
+  #endif
 
   private struct Manifest: Decodable {
     struct Step: Decodable {
@@ -73,7 +82,8 @@ enum CLIApp {
         }
         let output = Pipe()
         let config = try start(["pkg-config", "--cflags", "--libs"] + packages, in: folder,
-          environment: environment, input: FileHandle.nullDevice, output: output, diagnostics: diagnostics)
+          environment: environment, input: .nullDevice, output: output.fileHandleForWriting,
+          diagnostics: diagnostics, closeOutputAfterLaunch: true)
         async let flags = readFlags(output.fileHandleForReading)
         guard await finish(config) == 0 else {
           throw Failure(message: "pkg-config failed for: \(packages.joined(separator: ", "))")
@@ -102,27 +112,43 @@ enum CLIApp {
 
   private static func start(
     _ command: [String], in folder: URL, environment: [String: String],
-    input: FileHandle, output: Any, diagnostics: FileHandle
-  ) throws -> Process {
+    input: FileHandle, output: FileHandle, diagnostics: FileHandle, closeOutputAfterLaunch: Bool = false
+  ) throws -> StepProcess {
     try Task.checkCancellation()
-    let process = Process()
-    try LocalProcess.configure(process, command: command[0], arguments: Array(command.dropFirst()),
-      environment: environment, workingDirectory: folder)
-    process.standardInput = input
-    process.standardOutput = output
-    process.standardError = diagnostics
+    let arguments = Array(command.dropFirst())
+    #if os(Windows)
+      // Wait on the native process handle. Foundation's exit notification uses
+      // an inherited socket, whose lifetime can depend on the child's descendants.
+      let path = try LocalExecutable.resolve(command[0],
+        environment: LocalProcess.mergedEnvironment(environment), workingDirectory: folder)
+      let process = WindowsRunProcess(executable: URL(fileURLWithPath: path), arguments: arguments,
+        directory: folder, environment: environment, input: input, output: output, errors: diagnostics,
+        parentHandles: [], manageProcessTree: false, quoteCmdCommand: false)
+    #else
+      let process = Process()
+      try LocalProcess.configure(process, command: command[0], arguments: arguments,
+        environment: environment, workingDirectory: folder)
+      process.standardInput = input
+      process.standardOutput = output
+      process.standardError = diagnostics
+    #endif
     try process.run()
+    if closeOutputAfterLaunch { try? output.close() }
     return process
   }
 
-  private static func finish(_ process: Process) async -> Int32 {
+  private static func finish(_ process: StepProcess) async -> Int32 {
     await withTaskCancellationHandler {
       await withCheckedContinuation { continuation in
         DispatchQueue.global().async {
-          process.waitUntilExit()
-          let status = process.terminationStatus
-          continuation.resume(returning: process.terminationReason == .uncaughtSignal
-            ? 128 + status : status)
+          #if os(Windows)
+            continuation.resume(returning: process.waitForExit())
+          #else
+            process.waitUntilExit()
+            let status = process.terminationStatus
+            continuation.resume(returning: process.terminationReason == .uncaughtSignal
+              ? 128 + status : status)
+          #endif
         }
       }
     } onCancel: {
