@@ -181,6 +181,7 @@ import Testing
         }
         if let request = pending.first {
             #expect(request.name == "client")
+            #expect(request.access == "TCP pmai-acp (127.0.0.1:19283)")
             try await server.approve(id: request.id)
         } else {
             try await client.cancelPair()

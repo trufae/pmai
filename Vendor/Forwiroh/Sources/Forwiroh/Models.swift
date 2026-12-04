@@ -87,9 +87,13 @@ public struct Peer: Decodable, Sendable, Identifiable {
     public let device: String
     public let connected: Bool
     public let path: String?
+    public let keyExchangeGroup: String?
     public let policy: PeerPolicy
     public let policyRevision: String?
-    enum CodingKeys: String, CodingKey { case id, name, device, connected, path, policy; case policyRevision = "policy_revision" }
+    enum CodingKeys: String, CodingKey {
+        case id, name, device, connected, path, policy
+        case keyExchangeGroup = "key_exchange_group", policyRevision = "policy_revision"
+    }
 }
 
 public struct PolicySnapshot: Decodable, Sendable {
@@ -121,9 +125,11 @@ public struct PairingRequest: Decodable, Sendable, Identifiable {
     public let peer: String
     public let name: String
     public let device: String
+    /// Proposed access on this device, when reported by the core.
+    public let access: String?
 }
 
-/// Policies apply to incoming requests from this peer. Pairing defaults to open access.
+/// Policies apply to incoming requests from this peer.
 public struct PeerPolicy: Codable, Sendable, Equatable {
     public var restricted: Bool
     public var services: [String: String]

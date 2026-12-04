@@ -269,14 +269,22 @@ unpackaged Rust source tree as a ready-to-consume Swift package.
 
 ### Publish a release
 
-Set the workspace, lockfile, and application versions to the same value, and add
-`docs/releases/<version>.md`. Check them before committing:
+Use `./version.sh` to print the current version and `./version.sh X.Y.Z` to update
+the workspace, lockfile, and application versions. Add `docs/releases/<version>.md`
+and run `./version.sh --check` before committing. The script uses Python 3.11 or
+newer. Replace `X.Y.Z` with the release version in these commands.
 
 ```sh
-python3 scripts/check-release.py v0.1.0
-git tag -a v0.1.0 -m "Forwiroh 0.1.0"
+./version.sh X.Y.Z
+# Write docs/releases/X.Y.Z.md.
+./version.sh --check
+git add Cargo.toml Cargo.lock apps/android/app/build.gradle apps/gtk/meson.build \
+  apps/ios/Forwiroh/Info.plist apps/ios/PacketTunnel/Info.plist \
+  apps/macos/Forwiroh/Info.plist docs/releases/X.Y.Z.md
+git commit -m "Release X.Y.Z"
+git tag -a vX.Y.Z -m "Forwiroh X.Y.Z"
 git push origin main
-git push origin --tags
+git push origin vX.Y.Z
 ```
 
 The tag must match the workspace version. The SwiftPM workflow builds and tests
@@ -293,4 +301,7 @@ offline or the smaller remote ZIP, which downloads the binaries on first build.
 A Git URL dependency still requires the separate distribution repository/branch
 described above; publishing assets does not add a manifest to the source tag.
 
-Use `try await node.setPairingPolicy(PeerPolicy(restricted: true, services: ["pmai-acp": "127.0.0.1:19283"]))` before inviting peers (SDK 0.1.1+). Client-only endpoints can use an empty restricted policy. This avoids a period of unrestricted access immediately after pairing. Existing peer permissions are unchanged.
+New peers start with no service grants. To grant a service during pairing, use
+`try await node.setPairingPolicy(PeerPolicy(restricted: true, services: ["pmai-acp": "127.0.0.1:19283"]))`
+before inviting peers. `PairingRequest.access` reports the proposed access on the
+approving device when the core provides it.

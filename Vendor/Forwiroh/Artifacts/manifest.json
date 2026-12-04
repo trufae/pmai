@@ -1,12 +1,12 @@
 [
   {
     "name": "ForwirohApple",
-    "url": "https://github.com/trufae/forwiroh/releases/download/v0.2.0/ForwirohApple.xcframework.zip",
-    "checksum": "8686344b3a2427ab5f835da3ceedf34a55109ca156bac87821bb424ba08e5dc1"
+    "url": "https://github.com/trufae/forwiroh/releases/download/v0.3.0/ForwirohApple.xcframework.zip",
+    "checksum": "3e8309b993138177cb8aa6fd7100b2d909c07e3e9262584f31bae322e253dee3"
   },
   {
     "name": "ForwirohNative",
-    "url": "https://github.com/trufae/forwiroh/releases/download/v0.2.0/ForwirohNative.artifactbundle.zip",
-    "checksum": "5c980232da9c17335e7c27e36321d536b017b460e523083d615c65332dea628a"
+    "url": "https://github.com/trufae/forwiroh/releases/download/v0.3.0/ForwirohNative.artifactbundle.zip",
+    "checksum": "9cfb04c10cf99b3ed311de24c96326eed603667aaed4466c00380c556583dd5a"
   }
 ]
