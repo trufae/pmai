@@ -13,41 +13,15 @@ struct RemoteTerminalLocation: Identifiable {
 @MainActor
 private final class RemoteTerminalController: ObservableObject {
   let id: UUID
-  private let archiveURL: URL
-  private var remoteID: String?
-  private var offset = 0
-  private var transcript = Data()
+  private let archive: RemoteTerminalArchive
+  private var cursor: RemoteTerminalArchive.Cursor?
+  private var loadedArchive = false
+  private var needsRepaint = false
   private var location: RemoteTerminalLocation?
-  private let persistenceQueue = DispatchQueue(label: "io.github.trufae.mai.terminal-cache", qos: .utility)
-  private struct Archive: Codable, Sendable {
-    var remoteID: String?
-    var offset: Int
-    var transcript: Data
-  }
 
   init(id: UUID, directory: URL) {
     self.id = id
-    archiveURL = directory.appendingPathComponent(id.uuidString + ".session.json")
-    if let data = try? Data(contentsOf: archiveURL), let archive = try? JSONDecoder().decode(Archive.self, from: data) {
-      remoteID = archive.remoteID
-      offset = archive.offset
-      transcript = archive.transcript
-    }
-  }
-
-  func replay() { view?.feed(byteArray: Array(transcript)[...]) }
-  private func persist() async throws {
-    let archive = Archive(remoteID: remoteID, offset: offset, transcript: transcript)
-    let url = archiveURL
-    // Save bytes and their acknowledged offset together before requesting more output.
-    try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-      persistenceQueue.async {
-        continuation.resume(with: Result {
-          try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-          try JSONEncoder().encode(archive).write(to: url, options: .atomic)
-        })
-      }
-    }
+    archive = RemoteTerminalArchive(id: id, directory: directory)
   }
 
   @Published var status = "Connecting…"
@@ -63,7 +37,13 @@ private final class RemoteTerminalController: ObservableObject {
   private var fallback = false
   private var running = false
   private var closed = false
-  private var size = (columns: 80, rows: 24)
+  private var ending = false
+  private struct Size: Equatable {
+    let columns: Int
+    let rows: Int
+  }
+  private var size = Size(columns: TerminalOptions.default.cols, rows: TerminalOptions.default.rows)
+  private var shellSize: Size?
   private var buffer = RemoteTerminalBuffer()
   private var historyFile: URL?
   private var outputCursor = ""
@@ -74,49 +54,59 @@ private final class RemoteTerminalController: ObservableObject {
     reader = Task { [self] in
       defer { reader = nil }
       do {
+        if !loadedArchive {
+          let (savedCursor, transcript) = try await archive.load()
+          try Task.checkCancellation()
+          cursor = savedCursor
+          needsRepaint = savedCursor?.remoteID != nil
+          if !transcript.isEmpty { view?.feed(byteArray: Array(transcript)[...]) }
+          loadedArchive = true
+        }
         guard !offline else { throw InternetAccessError.offline }
         let workspace = try await location.host.workspaceConnection(cwd: location.cwd, resumeID: id.uuidString)
         try Task.checkCancellation()
         self.workspace = workspace
         if try await workspace.supportsInteractiveTerminal() {
-          var attached: RemoteTerminalSession?
+          var remoteID = cursor?.remoteID
           if remoteID == nil { remoteID = try await workspace.terminalIDs().first }
-          if let remoteID { attached = try await workspace.attachTerminal(id: remoteID) }
-          let resumed = attached != nil
-          if attached == nil {
-            attached = try await workspace.openTerminal(columns: size.columns, rows: size.rows)
-            remoteID = attached?.id
-            offset = 0
-            transcript = Data()
-            view?.feed(text: "\u{1b}c")
-          }
-          let shell = attached!
-          self.shell = shell
-          try await persist()
-          try Task.checkCancellation()
-          status = "Connected"
-          if resumed { try await shell.resize(columns: size.columns == 1000 ? 999 : size.columns + 1, rows: size.rows) }
-          try await shell.resize(columns: size.columns, rows: size.rows)
-          while !Task.isCancelled {
-            let chunk = try await shell.read(after: offset)
-            try Task.checkCancellation()
-            view?.feed(byteArray: Array(chunk.data)[...])
-            transcript.append(chunk.data)
-            // Keep recent output for repainting after an app restart. The PTY
-            // itself and unread output stay on the host.
-            if transcript.count > 2 * 1024 * 1024 {
-              transcript = Data(transcript.suffix(1024 * 1024))
-              if let newline = transcript.firstIndex(of: 10) { transcript.removeSubrange(...newline) }
+          let initialSize = size
+          let shell: RemoteTerminalSession
+          if let remoteID, let attached = try await workspace.attachTerminal(id: remoteID) {
+            shell = attached
+            if cursor?.remoteID != remoteID { cursor = try await archive.begin(remoteID: remoteID) }
+            if needsRepaint {
+              // Ask full-screen programs to redraw after reconstructing the view from cached output.
+              let columns = initialSize.columns == 1000 ? 999 : initialSize.columns + 1
+              try await shell.resize(columns: columns, rows: initialSize.rows)
             }
-            offset = chunk.offset ?? offset + chunk.data.count
-            try await persist()
+            try await shell.resize(columns: initialSize.columns, rows: initialSize.rows)
+          } else {
+            shell = try await workspace.openTerminal(columns: initialSize.columns, rows: initialSize.rows)
+            cursor = try await archive.begin(remoteID: shell.id)
+            view?.resetToInitialState()
+          }
+          try Task.checkCancellation()
+          needsRepaint = false
+          self.shell = shell
+          shellSize = initialSize
+          status = "Connected"
+          if size != initialSize { queueResize() }
+          while let current = cursor, !Task.isCancelled {
+            let chunk = try await shell.read(after: current.offset)
+            try Task.checkCancellation()
+            if let next = chunk.offset, next != current.offset + chunk.data.count {
+              throw JSONRPCError.internalError("The host returned an invalid terminal output offset.")
+            }
+            if !chunk.data.isEmpty {
+              // The next read acknowledges these bytes. Save them before advancing the cursor.
+              cursor = try await archive.append(chunk.data, after: current)
+              view?.feed(byteArray: Array(chunk.data)[...])
+            }
             try Task.checkCancellation()
             if let code = chunk.exitCode {
               status = "Exited (\(code))"
               await shell.close()
               self.shell = nil
-              remoteID = nil
-              try await persist()
               break
             }
           }
@@ -146,10 +136,20 @@ private final class RemoteTerminalController: ObservableObject {
 
   func resize(columns: Int, rows: Int) {
     guard columns > 0, rows > 0 else { return }
-    size = (min(1000, columns), min(1000, rows))
+    let newSize = Size(columns: min(1000, columns), rows: min(1000, rows))
+    guard newSize != size else { return }
+    size = newSize
+    queueResize()
+  }
+
+  private func queueResize() {
+    guard shell != nil else { return }
     enqueue { [weak self] in
       guard let self, let shell = self.shell else { return }
-      try await shell.resize(columns: self.size.columns, rows: self.size.rows)
+      let size = self.size
+      guard size != self.shellSize else { return }
+      try await shell.resize(columns: size.columns, rows: size.rows)
+      self.shellSize = size
     }
   }
 
@@ -274,14 +274,25 @@ private final class RemoteTerminalController: ObservableObject {
   private func redrawCommand() { feed("\r\u{1b}[2K$ " + command) }
 
   func reconnect(offline: Bool) {
-    guard let location else { return }
+    guard let location, !ending else { return }
     closed = false
     error = nil
+    if let reader, reader.isCancelled {
+      Task { [weak self] in
+        await reader.value
+        guard let self, !self.closed else { return }
+        self.start(location, offline: offline)
+      }
+      return
+    }
     if workspace == nil { start(location, offline: offline) }
   }
 
   func endSession(offline: Bool) async -> Bool {
+    guard !ending else { return false }
     guard !offline, let location else { error = "Connect to the host before closing this session."; return false }
+    ending = true
+    defer { ending = false }
     closed = true
     retry?.cancel()
     writer?.cancel()
@@ -295,8 +306,7 @@ private final class RemoteTerminalController: ObservableObject {
         _ = try await client.terminal(["action": .string("close_all")])
       }
       await connection.close()
-      remoteID = nil
-      try await persist()
+      try await archive.remove()
       closed = false
       close()
       return true
@@ -304,7 +314,7 @@ private final class RemoteTerminalController: ObservableObject {
   }
 
   func close() {
-    guard !closed else { return }
+    guard !closed, location != nil else { return }
     closed = true
     retry?.cancel()
     reader?.cancel()
@@ -321,7 +331,12 @@ private final class RemoteTerminalController: ObservableObject {
 @MainActor
 private final class RemoteTerminalDeck: ObservableObject {
   @Published var tabs: [RemoteTerminalController]
-  @Published var selected: UUID
+  @Published var selected: UUID {
+    didSet {
+      if tabs.contains(where: { $0.id == selected }) { visited.insert(selected) }
+    }
+  }
+  private(set) var visited: Set<UUID>
   private let index: URL
   private let directory: URL
 
@@ -334,6 +349,7 @@ private final class RemoteTerminalDeck: ObservableObject {
     let ids = saved.isEmpty ? [UUID()] : Array(saved.prefix(8))
     let sessionDirectory = directory
     tabs = ids.map { RemoteTerminalController(id: $0, directory: sessionDirectory) }
+    visited = [ids[0]]
     selected = ids[0]
     save()
   }
@@ -348,6 +364,7 @@ private final class RemoteTerminalDeck: ObservableObject {
     guard await tab.endSession(offline: offline) else { return }
     tabs.removeAll { $0.id == tab.id }
     if selected == tab.id { selected = tabs.first?.id ?? UUID() }
+    visited.remove(tab.id)
     save()
   }
   private func save() {
@@ -367,7 +384,7 @@ struct RemoteTerminalView: View {
   let isVisible: Bool
   @StateObject private var deck: RemoteTerminalDeck
   @AppStorage("terminal.fontSize") private var fontSize = 14.0
-  @State private var pinchBase: Double?
+  @State private var pinchFontSize: Double?
   @State private var keyboardVisible = false
   private var active: RemoteTerminalController? { deck.tabs.first { $0.id == deck.selected } }
 
@@ -410,22 +427,22 @@ struct RemoteTerminalView: View {
         if deck.tabs.isEmpty {
           Button("New Terminal", systemImage: "plus") { deck.add() }
         }
-        ForEach(deck.tabs, id: \.id) { tab in
+        ForEach(deck.tabs.filter { deck.visited.contains($0.id) }, id: \.id) { tab in
           TerminalSurface(controller: tab, location: location, offline: appStore.settings.isOffline,
-            fontSize: fontSize, active: deck.selected == tab.id)
-            .opacity(deck.selected == tab.id ? 1 : 0)
+            fontSize: pinchFontSize ?? fontSize, active: isVisible && deck.selected == tab.id)
             .allowsHitTesting(deck.selected == tab.id)
             .accessibilityHidden(deck.selected != tab.id)
-            .zIndex(deck.selected == tab.id ? 1 : 0)
         }
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)
       .simultaneousGesture(MagnifyGesture()
         .onChanged { value in
-          if pinchBase == nil { pinchBase = fontSize }
-          fontSize = min(32, max(4, (pinchBase ?? fontSize) * value.magnification))
+          pinchFontSize = min(32, max(4, (fontSize * value.magnification).rounded()))
         }
-        .onEnded { _ in fontSize = fontSize.rounded(); pinchBase = nil })
+        .onEnded { _ in
+          if let pinchFontSize { fontSize = pinchFontSize }
+          pinchFontSize = nil
+        })
       if let active { TerminalStatus(controller: active) }
     }
     .background(.black).foregroundStyle(.white)
@@ -440,9 +457,6 @@ struct RemoteTerminalView: View {
     }
     .onChange(of: appStore.settings.isOffline) { _, offline in
       for tab in deck.tabs { if offline { tab.close() } else { tab.reconnect(offline: false) } }
-    }
-    .onChange(of: isVisible) { _, visible in
-      if !visible { _ = active?.view?.resignFirstResponder() }
     }
     .onDisappear { for tab in deck.tabs { tab.close() } }
   }
@@ -466,37 +480,77 @@ private struct TerminalSurface: UIViewRepresentable {
   let fontSize: Double
   let active: Bool
   func makeCoordinator() -> Coordinator { Coordinator(controller) }
-  func makeUIView(context: Context) -> SwiftTerm.TerminalView {
-    let view = SwiftTerm.TerminalView(frame: .zero, font: .monospacedSystemFont(ofSize: fontSize, weight: .regular))
+  func makeUIView(context: Context) -> Container {
+    var options = TerminalOptions.default
+    options.maximumOscBytes = 1024 * 1024
+    options.kittyGraphics.maximumImageBytes = 8 * 1024 * 1024
+    options.kittyGraphics.storageLimitBytesPerScreen = 4 * 1024 * 1024
+    options.inlineImages.maximumDecodedBytes = 8 * 1024 * 1024
+    let view = SwiftTerm.TerminalView(frame: .zero,
+      font: .monospacedSystemFont(ofSize: fontSize, weight: .regular), options: options)
     view.terminalDelegate = context.coordinator
     view.nativeBackgroundColor = .black
     view.nativeForegroundColor = .white
     view.inputAccessoryView = TerminalKeyBar(terminal: view)
     controller.view = view
-    controller.replay()
-    controller.start(location, offline: offline)
-    return view
+    return Container(terminal: view)
   }
-  func updateUIView(_ view: SwiftTerm.TerminalView, context: Context) {
-    if view.font.pointSize != fontSize { view.font = .monospacedSystemFont(ofSize: fontSize, weight: .regular) }
-    if context.coordinator.wasActive != active {
-      context.coordinator.wasActive = active
-      if !active { _ = view.resignFirstResponder() }
+
+  func updateUIView(_ container: Container, context: Context) {
+    let view = container.terminal
+    if active {
+      if view.font.pointSize != fontSize { view.font = .monospacedSystemFont(ofSize: fontSize, weight: .regular) }
+      if !container.didLayoutTerminal {
+        container.onFirstLayout = { [controller, location, offline] in controller.start(location, offline: offline) }
+      }
+      if view.superview == nil {
+        container.addSubview(view)
+        container.setNeedsLayout()
+      }
+    } else if view.superview != nil {
+      // Leaving the window suspends SwiftTerm's frame driver. Keep the emulator
+      // and its grid alive while this tab's shell continues to produce output.
+      _ = view.resignFirstResponder()
+      view.removeFromSuperview()
     }
   }
-  static func dismantleUIView(_ view: SwiftTerm.TerminalView, coordinator: Coordinator) {
+  static func dismantleUIView(_ container: Container, coordinator: Coordinator) {
     coordinator.controller.close()
-    view.terminalDelegate = nil
-    closeRenderer(view)
+    coordinator.controller.view = nil
+    container.terminal.terminalDelegate = nil
+    closeRenderer(container.terminal)
   }
   private static func closeRenderer(_ view: SwiftTerm.TerminalView) {
     guard !view.updateUiClosed() else { return }
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { closeRenderer(view) }
   }
 
+  final class Container: UIView {
+    let terminal: SwiftTerm.TerminalView
+    var onFirstLayout: (() -> Void)?
+    private(set) var didLayoutTerminal = false
+
+    init(terminal: SwiftTerm.TerminalView) {
+      self.terminal = terminal
+      super.init(frame: .zero)
+    }
+    required init?(coder: NSCoder) { nil }
+
+    override func layoutSubviews() {
+      super.layoutSubviews()
+      guard terminal.superview === self, bounds.width > 0, bounds.height > 0 else { return }
+      if terminal.frame != bounds { terminal.frame = bounds }
+      terminal.layoutIfNeeded()
+      if let onFirstLayout {
+        self.onFirstLayout = nil
+        didLayoutTerminal = true
+        onFirstLayout()
+      }
+    }
+  }
+
   @MainActor final class Coordinator: NSObject, TerminalViewDelegate {
     let controller: RemoteTerminalController
-    var wasActive = false
     init(_ controller: RemoteTerminalController) { self.controller = controller }
     func sizeChanged(source: SwiftTerm.TerminalView, newCols: Int, newRows: Int) {
       controller.resize(columns: newCols, rows: newRows)

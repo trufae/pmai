@@ -8,6 +8,36 @@ import Testing
 
 @MainActor
 final class RemoteHostTests: XCTestCase {
+  func testTerminalArchivePreservesResumeOffsetAfterMigrationAndCompaction() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let id = UUID()
+    let legacyFile = directory.appendingPathComponent(id.uuidString + ".session.json")
+    let saved = Data("prompt> ".utf8)
+    try JSONSerialization.data(withJSONObject: [
+      "remoteID": "shell", "offset": 120, "transcript": saved.base64EncodedString(),
+    ]).write(to: legacyFile)
+
+    let archive = RemoteTerminalArchive(id: id, directory: directory)
+    let (migrated, replay) = try await archive.load()
+    let cursor = try XCTUnwrap(migrated)
+    XCTAssertEqual(cursor.remoteID, "shell")
+    XCTAssertEqual(cursor.offset, 120)
+    XCTAssertEqual(replay, saved)
+
+    // Cross the archive's trim threshold with one long line, then append raw
+    // terminal bytes containing an escape sequence and a non-UTF-8 byte.
+    let previous = Data(repeating: 65, count: 2 * 1024 * 1024 - saved.count)
+    let beforeTail = try await archive.append(previous, after: cursor)
+    let tail = Data([27, 91, 109, 255])
+    _ = try await archive.append(Data([10]) + tail, after: beforeTail)
+    let (reopened, restored) = try await RemoteTerminalArchive(id: id, directory: directory).load()
+    XCTAssertEqual(reopened?.remoteID, "shell")
+    XCTAssertEqual(reopened?.offset, 120 + previous.count + 1 + tail.count)
+    XCTAssertEqual(restored, tail)
+  }
+
   func testOpenCodeCredentialAndBackendPersistWithoutLosingChatsOnReimport() throws {
     let url = try XCTUnwrap(URL(string: "https://worker.opentunnel.xyz"))
     try withStore([]) { store, file in
