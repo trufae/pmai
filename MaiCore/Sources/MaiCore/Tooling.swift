@@ -22,7 +22,7 @@ public struct ToolAnnotations: Codable, Equatable, Sendable {
   public var requiresInternet: Bool
   /// An asynchronous tool call: the run starts it and goes on to the next
   /// call of the same reply instead of waiting for it, so every concurrent
-  /// call a reply makes runs at once — `agent_start` above all, so several
+  /// call a reply makes runs at once — `subagent_start` above all, so several
   /// children started in one reply work side by side. Results still join the
   /// transcript in call order. A tool that writes what a later call reads
   /// stays sequential, which is the default.

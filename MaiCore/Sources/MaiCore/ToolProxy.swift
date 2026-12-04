@@ -50,7 +50,7 @@ public enum ToolProxy {
     in catalog: [ToolDefinition],
     exposing exposed: Set<String>?
   ) -> [ToolDefinition] {
-    let names = exposed ?? defaultExposedNames
+    let names = exposed.map(AgentProcessTools.updatedNames) ?? defaultExposedNames
     return catalog.filter { !names.contains($0.name) }
   }
 
@@ -65,6 +65,9 @@ public enum ToolProxy {
     var description = "Find available tools and their arguments. Use call_tool to run a discovered tool."
     if !hidden.isEmpty && hidden.count <= detailedMatches {
       description += " Available: " + hidden.map(\.name).joined(separator: ", ") + "."
+    }
+    if hidden.contains(where: { $0.name == AgentProcessTools.startToolName }) {
+      description += " Search for \(AgentProcessTools.startToolName) to delegate focused subtasks in parallel."
     }
     var definition = ToolDefinition(
       name: listName,

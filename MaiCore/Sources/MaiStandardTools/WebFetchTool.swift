@@ -139,7 +139,7 @@ public struct MaiWebFetchTool: AgentTool {
   public static let name = "web_fetch"
   public static let toolDefinition = ToolDefinition(
     name: name,
-    description: "Fetch a URL, or search/read a cached source_id without downloading it again. HTML becomes readable text; source code and other text stay intact. For large extraction tasks, fetch with max_bytes 0 and pass the source_id, question and expected summary to agent_start when available.",
+    description: "Fetch a URL, or search/read a cached source_id without downloading it again. HTML becomes readable text; source code and other text stay intact. For large extraction tasks, fetch with max_bytes 0 and pass the source_id, question and expected summary to subagent_start when available.",
     parameters: [
       ToolParameterDef(name: "url", type: "string", description: "HTTP or HTTPS URL to fetch. Supply either url or source_id.", required: false),
       ToolParameterDef(name: "source_id", type: "string", description: "Cached source returned by an earlier fetch; shared with child agents. An expired source must be fetched again by URL.", required: false),

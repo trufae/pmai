@@ -351,7 +351,7 @@ public enum MaiContextTools {
     ToolDefinition(
       name: compactName,
       description:
-        "Replace a stretch of messages with one summary before your next turn, keeping the facts, decisions, paths, and results still needed. Write the summary yourself, or omit it and the runtime generates one with the compaction prompt. Use it when the context has grown with details that no longer help; a task that needs no history at all belongs in a child agent (agent_start).",
+        "Replace a stretch of messages with one summary before your next turn, keeping the facts, decisions, paths, and results still needed. Write the summary yourself, or omit it and the runtime generates one with the compaction prompt. Use it when the context has grown with details that no longer help; a task that needs no history at all belongs in a child agent (subagent_start).",
       parameters: [
         messagesParameter(required: false, suffix: " Default: \"all\"."),
         ToolParameterDef(

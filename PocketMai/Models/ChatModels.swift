@@ -3444,7 +3444,7 @@ struct AppSettings: Codable, Equatable, Sendable {
   var selectedAgentID: UUID = AgentProfile.stockID
   var taskAgents = TaskAgentAssignments()
   /// Asks an agent that can spawn subagents to open a request of several
-  /// steps with a short numbered plan before its first `agent_start`; a
+  /// steps with a short numbered plan before its first `subagent_start`; a
   /// single question gets no plan. Carried by the tool's description, so it
   /// costs nothing for an agent without subagents.
   var plansBeforeDelegating: Bool = true

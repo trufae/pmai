@@ -56,7 +56,9 @@ public struct AgentToolPolicy: Codable, Equatable, Sendable {
   }
 
   public func override(for name: String, in catalog: [ToolGroupDefinition]) -> AgentToolMode? {
-    if let mode = tools[name] { return mode }
+    if let mode = tools[name] ?? AgentProcessTools.previousName(for: name).flatMap({ tools[$0] }) {
+      return mode
+    }
     let membership = catalog.filter { $0.toolNames.contains(name) }.sorted {
       $0.catalogID < $1.catalogID
     }
@@ -103,7 +105,9 @@ public struct AgentToolPolicy: Codable, Equatable, Sendable {
   public static func defaultMode(
     for name: String, useToolProxy: Bool, exposedTools: Set<String>? = nil
   ) -> AgentToolMode {
-    !useToolProxy || (exposedTools ?? ToolProxy.defaultExposedNames).contains(name)
+    let exposed = exposedTools ?? ToolProxy.defaultExposedNames
+    return !useToolProxy || exposed.contains(name)
+      || AgentProcessTools.previousName(for: name).map(exposed.contains) == true
       ? .direct : .proxy
   }
 }
@@ -114,22 +118,24 @@ extension AgentDefinition {
   public func toolMode(
     for name: String, in groups: [ToolGroupDefinition], usage: AgentToolUsage = .init()
   ) -> AgentToolMode {
-    toolModes(in: groups, usage: usage)[name] ?? .disabled
+    toolModes(in: groups, usage: usage)[AgentProcessTools.canonicalName(name)] ?? .disabled
   }
 
   public func toolModes(
     in groups: [ToolGroupDefinition], usage: AgentToolUsage = .init()
   ) -> [String: AgentToolMode] {
-    var enabled = toolNames
+    var enabled = AgentProcessTools.updatedNames(toolNames)
     for group in groups where group.sourceID == "mcp"
       || toolGroupNames.contains(group.id) || toolGroupNames.contains(group.catalogID)
     { enabled.formUnion(group.toolNames) }
     return toolPolicy.modes(
-      for: Set(groups.flatMap(\.toolNames)).union(toolNames), in: groups, enabledNames: enabled,
+      for: Set(groups.flatMap(\.toolNames)).union(enabled), in: groups, enabledNames: enabled,
       useToolProxy: useToolProxy, exposedTools: proxyExposedTools, usage: usage)
   }
 
   public mutating func setToolMode(_ mode: AgentToolMode?, for name: String) {
+    let name = AgentProcessTools.canonicalName(name)
+    if let previous = AgentProcessTools.previousName(for: name) { toolPolicy.tools[previous] = nil }
     toolPolicy.tools[name] = mode
   }
 

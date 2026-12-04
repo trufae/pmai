@@ -33,6 +33,8 @@ public enum AgentToolSelection: Equatable, Sendable {
     let name = selector.hasPrefix("tool:") ? String(selector.dropFirst(5)) : selector
     let matches = names.filter { $0.caseInsensitiveCompare(name) == .orderedSame }
     if matches.count == 1 { return .tool(matches.first!) }
+    let renamed = AgentProcessTools.canonicalName(name.lowercased())
+    if names.contains(renamed) { return .tool(renamed) }
     // github/pr, skills/review, and mcp/SERVER/analyze are convenient aliases;
     // exact qualified names still work when a source uses a custom prefix.
     if let slash = name.lastIndex(of: "/"),

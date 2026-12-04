@@ -8,7 +8,7 @@ configuration file and `PLUGIN_API.md` covers tools.
 
 `/goal TASK` makes the current chat agent own an objective across planning,
 execution and review. It defines acceptance criteria, delegates focused work
-through the existing `agent_start` tools when useful, collects results, checks
+through the existing `subagent_start` tools when useful, collects results, checks
 the evidence and revises its plan. Derived workers focus on one brief; named
 agents keep their configured capabilities. Enable the `agents` group to allow
 delegation. Small goals can be completed directly.
@@ -131,13 +131,13 @@ prompt in `/prompts`. Tool settings can be changed after selecting it. These
 edits persist; startup does not overwrite an existing planner. You can disable
 it, or delete it while retaining its named prompt to prevent reinstallation.
 
-The process analogy is not decoration. `agent_start` is fork+exec, `agent_stop`
+The process analogy is not decoration. `subagent_start` is fork+exec, `subagent_stop`
 is kill, `/jobs tree` is pstree, and a pid is short enough to type. One
 definition can back many concurrent processes; a process always names the
 definition it was started from.
 
-`agent_start` accepts an optional `title` explaining why that child is running,
-for example `"title": "Find the parser"`. `/jobs` and `agent_status` show it
+`subagent_start` accepts an optional `title` explaining why that child is running,
+for example `"title": "Find the parser"`. `/jobs` and `subagent_status` show it
 alongside the state and current activity. Without a title, or with a blank one,
 they use a summary of `task`. Titles are collapsed to one line of at most 60
 characters and saved with the job, so reopened chats keep them. The child's
@@ -146,15 +146,15 @@ instructions still come from `context`, `task`, and `output`.
 ## Hosts without the runtime
 
 The family is not tied to `AgentRuntime`. `AgentProcessTools` holds the four
-schemas, the parsing of an `agent_start` call, the registration and
+schemas, the parsing of a `subagent_start` call, the registration and
 bookkeeping of a child in the `AgentSupervisor`, and the answers to
-`agent_status`, `agent_result`, and `agent_stop`; the runtime is one caller of
+`subagent_status`, `subagent_result`, and `subagent_stop`; the runtime is one caller of
 it. A host with a tool loop of its own brings the one thing MaiCore cannot
 know — how a child actually runs — as a closure that returns an `AgentResult`,
 and gets the same pids, the same queueing, and the same result wording.
 
 PocketMai is such a host. An agent profile whose "Can spawn subagents" switch
-is on sees the tools; `agent_start` without a name runs a worker with the
+is on sees the tools; `subagent_start` without a name runs a worker with the
 caller's own model and tools, and with a name runs any other profile, whose
 description is what the model reads to choose it. A child is an isolated run
 of the app's tool loop in a Swift task — no process, no pipe, no ACP — that
@@ -190,16 +190,16 @@ parent that has handed out a hundred tool calls through its children can still
 start another child, and
 that child can still call its tools. Budgets used to be summed across the
 tree, which is what left a late child with no tool calls at all. What bounds
-the tree as a whole is the parent's own allowance — each `agent_start` is one
+the tree as a whole is the parent's own allowance — each `subagent_start` is one
 of its tool calls — together with the depth and the concurrency. Concurrency is
 bounded by `limits.maxSubagents` per parent process, including when multiple
 processes use the same named agent. Each parent keeps its own slots across
 chat turns, so a running child can start grandchildren even with a limit of
 one. A child started past the parent's limit is **queued** rather than refused:
 the supervisor registers it in the `queued` state and admits it, oldest first,
-when a sibling ends. A queued child holds no slot and no budget; `agent_start`
+when a sibling ends. A queued child holds no slot and no budget; `subagent_start`
 with `wait` false answers `Queued … as #N`
-with status `queued`, a blocking start just waits, and `agent_stop` on a queued
+with status `queued`, a blocking start just waits, and `subagent_stop` on a queued
 child ends the wait like any other cancellation.
 
 ## Asynchronous calls
@@ -210,8 +210,8 @@ time, and both are properties of the tool call, not of the model.
 **A concurrent tool call is started, not awaited.** `ToolAnnotations.concurrent`
 marks a tool whose calls the run starts and leaves running while it goes on to
 the next call of the same reply; the results still join the transcript in call
-order once the last of them is in. The four `agent_*` tools are concurrent, so
-a reply that carries three `agent_start` calls starts three children at once
+order once the last of them is in. The four `subagent_*` tools are concurrent, so
+a reply that carries three `subagent_start` calls starts three children at once
 and blocks only until the last of them has answered — the parent never waits
 for one child to finish before starting the next. A tool that writes what a
 later call reads stays sequential, which is the default; a plugin may mark its
@@ -224,7 +224,7 @@ same step as the process is marked finished, and read at the parent's next
 model turn like anything a person queued (`AgentProcessTools.deliveredChildPID`
 tells the two apart; the runtime marks such a child collected and emits
 `childFinished` for it, never `userMessage`). A parent never polls.
-`agent_result` still exists for taking the answer early; doing so drops the
+`subagent_result` still exists for taking the answer early; doing so drops the
 pending delivery so nothing is read twice.
 
 **A run does not end with children still working.** When the model answers
@@ -286,7 +286,7 @@ with fresh pids, once per chat and session, without ever running them: a
 process that was still running when it was saved is listed as `killed` with
 "its run ended with the session that started it" as its reason. From there
 they are ordinary finished processes. `/jobs tree` lists them, `/jobs log
-PID` and `agent_status` with `log` read their transcripts, `agent_result`
+PID` and `subagent_status` with `log` read their transcripts, `subagent_result`
 explains that the answer is in the transcript rather than waiting, and `/chat
 info` counts them. pmai restores them as soon as a chat is opened — at start
 with `-r`, or on `/chat use` — and says so.
@@ -319,7 +319,7 @@ supervisor, not in the prompt.
 
 The parent — not the framework — decides what a child needs to know. That is the
 whole token argument: the parent has the conversation, so only the parent can
-say which 200 words of it matter. `agent_start` therefore takes three separate
+say which 200 words of it matter. `subagent_start` therefore takes three separate
 fields rather than one blob:
 
 1. **`context`** — what the child must know that it cannot discover. Facts
@@ -350,7 +350,7 @@ implicitly.
 - **`inline`** (default, and what MaiCore has always done) — the agent sees its
   configured tools and calls them in its own transcript.
 - **`subagent`** — the agent keeps its concrete tools and is offered the
-  `agent_*` family as well when its `agents` tool group is enabled. It can run a
+  `subagent_*` family as well when its `agents` tool group is enabled. It can run a
   small call itself and send bulky work one level down, to a child that is
   discarded afterwards. Which tools an agent has is always its definition's
   list, whatever its depth in the tree.
@@ -388,7 +388,7 @@ for grep-shaped work, an expensive one for the synthesis.
 
 Same idea as choosing a tool: the caller may pick, or the model may pick.
 
-The `agent` parameter of `agent_start` is a JSON Schema `enum` built from the
+The `agent` parameter of `subagent_start` is a JSON Schema `enum` built from the
 caller's `subagentNames`, with each definition's `displayName` in the
 description. So the model selects an agent the same way it selects a tool, from
 a list it can see, and an unknown name is rejected before anything starts.
@@ -404,29 +404,26 @@ disable agents` change that permission on the current agent; `/agent tools ID
 
 | Tool | Arguments | Returns |
 |---|---|---|
-| `agent_start` | `agent?`, `context`, `task`, `output`, `wait?`, `tools?` | pid, plus the answer when `wait`; without `wait`, the answer arrives later as a message |
-| `agent_status` | `pid?`, `tree?`, `log?` | one process, or the caller's subtree; with `pid` and `log`, that agent's recent transcript |
-| `agent_result` | `pid`, `wait?` | final answer, usage, stop reason; a child that stopped without answering returns the end of its transcript |
-| `agent_stop` | `pid`, `reason?` | what was stopped |
+| `subagent_start` | `agent?`, `context`, `task`, `output`, `wait?`, `tools?` | pid, plus the answer when `wait`; without `wait`, the answer arrives later as a message |
+| `subagent_status` | `pid?`, `tree?`, `log?` | one process, or the caller's subtree; with `pid` and `log`, that agent's recent transcript |
+| `subagent_result` | `pid`, `wait?` | final answer, usage, stop reason; a child that stopped without answering returns the end of its transcript |
+| `subagent_stop` | `pid`, `reason?` | what was stopped |
 
 `wait` defaults to **true**: the parent blocks until the child answers. That is
 the common case — the parent delegates, waits, and continues with one clean
 result — and because the call is concurrent, several starts in one reply are
 already a fan-out. `wait: false` returns a pid immediately and the answer is
 delivered to the parent's inbox when the child ends (see *Asynchronous calls*);
-`agent_result` collects it sooner when the parent cannot go on without it.
+`subagent_result` collects it sooner when the parent cannot go on without it.
 
-The descriptions carry the guidance a model needs to use the family well: a
-child is self-contained (it cannot see the conversation, so `context` must
-carry what it needs), one concrete task each, independent tasks started in
-the same reply, and a child may start children of its own. With `use.plan` on
-(`/set use.plan`, the default) `agent_start` also asks for a short numbered
-plan before the first delegation of a request with several steps, saying which
-steps go to children and which of those run in parallel; a single question
-gets no plan. The sentence lives in the tool description, so it costs nothing
-for an agent that cannot start children.
+Give each subagent one concrete task, the context it needs, and a concise output
+to return. Start independent tasks in the same reply. In a text tool protocol,
+set `wait: false` and start the next subagent on the following turn. A subagent
+with permission and depth remaining can use the same tool to split its own
+assignment. With `use.plan` on, the tool asks for a short numbered plan for
+multistep work when the tool protocol permits prose before calls.
 
-`agent_stop` kills a subtree, not just one node, because a half-stopped tree
+`subagent_stop` kills a subtree, not just one node, because a half-stopped tree
 leaks running work nobody is waiting for.
 
 `spawn_agent` and `agent_launch` remain as aliases for the blocking and
@@ -712,7 +709,7 @@ can start a new turn when selected.
 /queue pop [PID]              drop the newest queued message
 /queue del [PID]              drop them all
 /set ui.subagents LEVEL       all | tools | stats | none
-/tools enable|disable agents  allow or deny this agent the agent_* tool family
+/tools enable|disable agents  allow or deny this agent the subagent_* tool family
 /set delegation off|subagent      whether this agent may hand tool work to a child
 /set limits.maxSubagents N        concurrent children (0 disables the family); more are queued
 /set limits.maxSubagentDepth N    how deep the tree may go

@@ -3,7 +3,7 @@ import Testing
 
 @testable import MaiCore
 
-// The agent_* family as a host without AgentRuntime uses it: definitions,
+// The subagent_* family as a host without AgentRuntime uses it: definitions,
 // argument parsing, and a child run on a bare supervisor with a body the host
 // supplies. Everything here is what PocketMai relies on.
 
@@ -42,6 +42,9 @@ private func childResult(_ text: String, agentID: String = "worker") -> AgentRes
 
 @Test("The agent tools are the same four names AgentRuntime offers, and only those")
 func processToolNames() {
+  #expect(AgentProcessTools.toolNames == [
+    "subagent_start", "subagent_status", "subagent_result", "subagent_stop",
+  ])
   #expect(AgentProcessTools.toolNames == AgentRuntime.agentToolNames)
   #expect(AgentRuntime.agentStartToolName == AgentProcessTools.startToolName)
   #expect(AgentProcessTools.isAgentTool("spawn_agent"))
@@ -68,7 +71,6 @@ func processToolDefinitions() throws {
   let description = agent.objectValue?["description"]?.stringValue ?? ""
   #expect(description.contains("researcher — finds things"))
   #expect(!description.contains("general worker"))
-  #expect(start.description.contains("Agents: coder, researcher"))
   #expect(start.parameters.filter(\.required).map(\.name) == ["output", "task"])
   let title = try #require(start.parameters.first { $0.name == "title" })
   #expect(!title.required)
@@ -79,7 +81,7 @@ func processToolDefinitions() throws {
   #expect(worker.description.contains("with your tools"))
 }
 
-@Test("agent_start arguments parse the brief, the agent, and the wait flag")
+@Test("subagent_start arguments parse the brief, the agent, and the wait flag")
 func startArguments() throws {
   #expect(AgentProcessTools.StartArguments(arguments: [:]) == nil)
   #expect(AgentProcessTools.StartArguments(arguments: ["task": .string("  ")]) == nil)
@@ -197,7 +199,7 @@ func hostRunsChild() async throws {
   }
 }
 
-@Test("A child past the limit waits for a slot, and agent_stop ends a waiting child")
+@Test("A child past the limit waits for a slot, and subagent_stop ends a waiting child")
 func queuedChildAndStop() async throws {
   let supervisor = AgentSupervisor()
   let parent = await supervisor.register(
@@ -240,7 +242,7 @@ func queuedChildAndStop() async throws {
   #expect(await supervisor.info(second.pid)?.state == .completed)
   #expect(await recorder.announcements == [false, true])
 
-  // A stopped child answers agent_result with its error, not a hang.
+  // A stopped child answers subagent_result with its error, not a hang.
   let refused = await AgentProcessTools.result(
     arguments: ["pid": .string(String(first.pid.rawValue))],
     callID: "c3", caller: parent, supervisor: supervisor)

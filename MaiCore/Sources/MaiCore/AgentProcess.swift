@@ -179,7 +179,7 @@ public struct AgentProcessInfo: Equatable, Sendable, Identifiable {
   /// The most recent thing the process did, such as the tool it is running.
   public var activity: String
   public var failure: String?
-  /// True once a parent has taken the answer through `agent_result`.
+  /// True once a parent has taken the answer through `subagent_result`.
   public var isCollected: Bool
   /// Messages a person queued for this process that it has not read yet.
   public var queuedMessages: Int

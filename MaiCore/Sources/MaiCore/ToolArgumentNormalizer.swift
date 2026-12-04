@@ -227,7 +227,7 @@ extension AgentTooling {
       return string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     case .bool(let bool):
       // False is only a default when the description says so: `wait` on
-      // `agent_start` defaults to true, and dropping its false made every
+      // `subagent_start` defaults to true, and dropping its false made every
       // start block.
       guard !bool else { return false }
       let description = parameter.description.lowercased()

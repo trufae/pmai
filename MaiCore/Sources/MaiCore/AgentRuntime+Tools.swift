@@ -3,7 +3,8 @@ import Foundation
 extension AgentRuntime {
   /// Host UI operations must honor the same enabled-tool selection as a chat.
   public func isToolEnabled(_ name: String, for agent: AgentDefinition) throws -> Bool {
-    try visibleDefinitions(for: request(for: agent, messages: [])).contains {
+    let name = AgentProcessTools.canonicalName(name)
+    return try visibleDefinitions(for: request(for: agent, messages: [])).contains {
       $0.name == name && internetAccess.allows($0, in: availableToolGroups())
     }
   }
@@ -159,7 +160,7 @@ extension AgentRuntime {
     // and a name the provider could not map (text protocols offer no tools, so
     // its resolver is empty) gets the same alias and glued-suffix treatment.
     let definitionName = AgentProcessTools.canonicalName(resolvedCall.name)
-    let isLegacyName = definitionName != resolvedCall.name
+    let isLegacyStart = AgentProcessTools.legacyStartToolNames.contains(resolvedCall.name)
     let definition =
       (request.usesToolProxy && definitionName == ToolProxy.listName
         ? ToolProxy.listDefinition(
@@ -196,7 +197,7 @@ extension AgentRuntime {
     }
     // Use the resolved name for approval and dispatch as well as validation.
     // Retired agent-start names still select their legacy argument format.
-    if !isLegacyName { resolvedCall.name = definition.name }
+    if !isLegacyStart { resolvedCall.name = definition.name }
     guard internetAccess.allows(definition, in: availableToolGroups()) else {
       return await fail(
         resolvedCall, "internet tools are disabled while offline.", parent: context, emit: emit)
@@ -212,7 +213,7 @@ extension AgentRuntime {
       resolvedCall.arguments, definition: definition)
     resolvedCall.arguments = ToolSchemaValidator.coerceBooleans(
       resolvedCall.arguments, schema: definition.inputSchema)
-    if !isLegacyName,
+    if !isLegacyStart,
       let validationError = ToolSchemaValidator.validate(
         arguments: resolvedCall.arguments,
         definition: definition)
@@ -256,7 +257,7 @@ extension AgentRuntime {
       }
     }
 
-    if !isLegacyName,
+    if !isLegacyStart,
       let validationError = ToolSchemaValidator.validate(
         arguments: approvedCall.arguments,
         definition: definition)
@@ -431,12 +432,13 @@ extension AgentRuntime {
           run: context, modelTurn: modelTurn, suggestedOutputBytes: suggestedOutputBytes)
         let callDefinitions = try visibleDefinitions(for: callRequest, depth: depth)
         let name = AgentProcessTools.canonicalName(call.name)
-        let pollable = AgentProcessTools.reservedToolNames.contains(name)
         let target = callRequest.usesToolProxy && name == ToolProxy.callName
           ? ToolProxy.resolveCall(arguments: call.arguments.objectValue ?? [:], definitions: callDefinitions).call
           : nil
         let targetName = target?.name ?? name
-        if let definition = callDefinitions.first(where: { $0.name == targetName }) {
+        let definition = callDefinitions.first { $0.name == targetName }
+        let pollable = AgentProcessTools.isAgentTool(targetName)
+        if let definition {
           patchCalls[index] = targetName == "files_patch"
           changesState[index] = !pollable && !definition.annotations.readOnly
           if definition.annotations.readOnly && Self.repeatableFileReads.contains(targetName) {
@@ -485,7 +487,7 @@ extension AgentRuntime {
           continue
         }
         state.repeatedCalls[key] = repeats + 1
-        if callDefinitions.contains(where: { $0.name == name && $0.annotations.concurrent }) {
+        if definition?.annotations.concurrent == true {
           let gate = LaunchGate()
           group.addTask {
             defer { gate.open() }

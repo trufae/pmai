@@ -68,7 +68,7 @@ struct SubagentProcessesSheet: View {
             "No Agents",
             systemImage: "person.2",
             description: Text(
-              "Child agents this chat starts with agent_start are listed here while they run and after they finish."
+              "Child agents this chat starts with subagent_start are listed here while they run and after they finish."
             ))
         } else {
           List {

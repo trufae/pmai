@@ -183,6 +183,26 @@ func toolPolicyMemberOverrides() {
   #expect(agent.toolMode(for: "github_pr", in: [expanded]) == .disabled)
 }
 
+@Test("Saved subagent tool settings still apply after the tools are renamed")
+func renamedSubagentToolPolicy() async throws {
+  let saved = Data("""
+    {
+      "id": "main", "provider": "hello",
+      "toolNames": ["agent_start", "agent_status", "agent_result", "agent_stop"],
+      "proxyExposedTools": ["agent_status"],
+      "toolPolicy": {"tools": {"agent_start": "disabled"}}
+    }
+    """.utf8)
+  var agent = try JSONDecoder().decode(AgentDefinition.self, from: saved)
+  let groups = [AgentRuntime.agentToolGroup]
+  #expect(agent.toolMode(for: "subagent_start", in: groups) == .disabled)
+  #expect(agent.toolMode(for: "subagent_status", in: groups) == .direct)
+  let runtime = AgentRuntime()
+  #expect(try await runtime.isToolEnabled("subagent_start", for: agent) == false)
+  agent.setToolMode(nil, for: "subagent_start")
+  #expect(try await runtime.isToolEnabled("subagent_start", for: agent))
+}
+
 @Test("Native, skill, and MCP selectors address groups and individual members without collisions")
 func toolPolicySelectors() {
   let mcp = ToolGroupDefinition(id: "github", sourceID: "mcp", toolNames: ["gh::search", "gh::read"])

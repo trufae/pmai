@@ -31,7 +31,7 @@ extension AgentRuntime {
           call, "agent '\(requestedAgent)' is not available to this agent.",
           parent: parent, emit: emit)
       }
-      named.toolNames = start.narrowed(named.toolNames)
+      named.toolNames = start.narrowed(AgentProcessTools.updatedNames(named.toolNames))
       definition = named
       derived = nil
     } else if Self.canDeriveWorker(for: request) {
@@ -41,7 +41,8 @@ extension AgentRuntime {
       let delegates = request.goal?.isActive == true ? false
         : start.tools.map { $0.contains(where: AgentProcessTools.isAgentTool) } ?? true
       definition = derivedWorker(
-        for: request, toolNames: start.narrowed(request.toolNames), delegates: delegates)
+        for: request, toolNames: start.narrowed(AgentProcessTools.updatedNames(request.toolNames)),
+        delegates: delegates)
       derived = parent.pid.map { DerivedRun(parent: $0, tools: start.tools, delegates: delegates) }
     } else {
       return await fail(
@@ -113,7 +114,7 @@ extension AgentRuntime {
     // Every child's events reach the host, background or not, tagged with the
     // child's own context and pid. How they are shown — prefixed, folded into
     // one line, or dropped — is the host's call, not the runtime's. The child
-    // runs in a task of its own, so `agent_stop` kills a blocking child the
+    // runs in a task of its own, so `subagent_stop` kills a blocking child the
     // same way it kills a background one.
     var liveChildRequest = childRequest
     if start.agent != nil, let currentDefinition = agents[definition.id] {

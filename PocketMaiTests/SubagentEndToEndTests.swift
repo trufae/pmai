@@ -178,7 +178,7 @@ final class StubChatEndpoint: URLProtocol {
     ]
   }
 
-  /// A reply that calls `agent_start` once per entry, all in the same message.
+  /// A reply that calls `subagent_start` once per entry, all in the same message.
   static func toolCalls(_ starts: [(id: String, arguments: [String: Any])]) -> [String: Any] {
     let calls = starts.map { start -> [String: Any] in
       let arguments = try! JSONSerialization.data(
@@ -211,7 +211,7 @@ final class StubChatEndpoint: URLProtocol {
 }
 
 /// The whole path a chat takes when its agent delegates: the parent calls
-/// agent_start, a child conversation runs in its own task against the same
+/// subagent_start, a child conversation runs in its own task against the same
 /// endpoint, its answer comes back as the tool result, and the supervisor
 /// shows the child as this chat's, finished and collected. Two children
 /// started in one reply run at once, and a child started without waiting
@@ -479,7 +479,7 @@ final class SubagentEndToEndTests: XCTestCase {
       store: store)
 
     // The start answered at once; the answer came later as a message, which
-    // the parent read without ever calling agent_result. Nothing here indexes
+    // the parent read without ever calling subagent_result. Nothing here indexes
     // into what was recorded: the child's and the parent's requests can come
     // in either order, and a run that ended early recorded fewer of them.
     let shapes = requestShapes()

@@ -49,7 +49,7 @@ class Provider(BaseHTTPRequestHandler):
                 arguments['agent'] = 'worker'
             message = {'role': 'assistant', 'content': None, 'tool_calls': [{
                 'id': f'start-{depth}', 'type': 'function',
-                'function': {'name': 'agent_start', 'arguments': json.dumps(arguments)},
+                'function': {'name': 'subagent_start', 'arguments': json.dumps(arguments)},
             }]}
         body = json.dumps({'choices': [{'message': message,
                                        'finish_reason': 'tool_calls' if 'tool_calls' in message else 'stop'}]}).encode()
@@ -237,7 +237,7 @@ def main():
                     assert {depth for depth, _ in requests} == set(range(max_depth + 1)), requests
                     for depth, request in requests:
                         tools = {t['function']['name'] for t in request.get('tools', [])}
-                        assert ('agent_start' in tools) == (depth < max_depth), (depth, tools)
+                        assert ('subagent_start' in tools) == (depth < max_depth), (depth, tools)
                     all_notes = {text for _, text in expected}
                     for depth, request in dict(requests).items():
                         # The provider joins adjacent user turns with blank lines.

@@ -4,7 +4,7 @@ import XCTest
 
 @testable import PocketMai
 
-/// The agent_* tools reach a chat only through the selected agent's
+/// The subagent_* tools reach a chat only through the selected agent's
 /// permission, and name every other agent as a child it may start.
 @MainActor
 final class SubagentToolTests: XCTestCase {

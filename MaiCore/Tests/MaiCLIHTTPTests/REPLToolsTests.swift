@@ -85,7 +85,7 @@ func replToolsCompleteCatalog() {
       #expect(completions.contains("/tools \(action) \(selector)"))
     }
   }
-  #expect(completions.contains("/tools enable tool:agent_start"))
+  #expect(completions.contains("/tools enable tool:subagent_start"))
   #expect(completions.contains("/tools enable tool:custom_read"))
   #expect(completions.contains("/tools enable tool:remote_read"))
 }

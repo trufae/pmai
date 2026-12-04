@@ -867,7 +867,7 @@ public struct ConfiguredPrompts: Codable, Equatable, Sendable {
   public var smart: String?
   /// Read-only chat recap template. `{{transcript}}` is required.
   public var recap: String?
-  /// Template that turns an `agent_start` brief into the prompt a child agent
+  /// Template that turns an `subagent_start` brief into the prompt a child agent
   /// receives. `{{task}}` is required; `{{context}}`, `{{output}}`, `{{agent}}`,
   /// and `{{cwd}}` are replaced when present. Nil keeps MaiCore's built-in text.
   public var delegation: String?
@@ -955,8 +955,8 @@ public struct ConfiguredUse: Codable, Equatable, Sendable {
   public var agentsmd: AgentsMDMode
   /// Asks an agent that can start children to open a request of several
   /// steps with a short numbered plan — which steps go to child agents and
-  /// which of those run in parallel — before its first `agent_start`; a
-  /// single question gets no plan. Carried by the `agent_start` description,
+  /// which of those run in parallel — before its first `subagent_start`; a
+  /// single question gets no plan. Carried by the `subagent_start` description,
   /// so it costs nothing where children are not allowed. On by default.
   public var plan: Bool
 

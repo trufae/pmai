@@ -128,7 +128,7 @@ extension AgentRuntime {
       workerInstructions?.trimmingCharacters(in: .whitespacesAndNewlines).nilWhenEmpty
   }
 
-  /// Whether `agent_start` asks the model to open a request of several steps
+  /// Whether `subagent_start` asks the model to open a request of several steps
   /// with a numbered plan before its first delegation (`use.plan`). Off until
   /// a host says otherwise.
   public func configurePlanning(_ enabled: Bool) {
@@ -195,12 +195,13 @@ extension AgentRuntime {
     var current = liveRequests[pid] ?? fallback
     if let derived = derivedRuns[pid], let parentFallback = liveRequests[derived.parent] {
       let parent = currentRequest(parentFallback, for: derived.parent)
+      let parentTools = AgentProcessTools.updatedNames(parent.toolNames)
       let narrowedTools: Set<String>
       if let wanted = derived.tools {
-        let allowed = parent.toolNames.intersection(wanted)
-        narrowedTools = allowed.isEmpty ? parent.toolNames : allowed
+        let allowed = parentTools.intersection(wanted)
+        narrowedTools = allowed.isEmpty ? parentTools : allowed
       } else {
-        narrowedTools = parent.toolNames
+        narrowedTools = parentTools
       }
       let definition = derivedWorker(
         for: parent,

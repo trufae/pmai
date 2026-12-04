@@ -19,7 +19,7 @@ func goalCoordinatesAndVerifies(effort: String, group: String) async throws {
   let provider = ScriptedProvider(responses: [
     ProviderResponse(message: .assistant("I will work on it"), stopReason: .stop),
     ProviderResponse(message: AgentMessage(role: .assistant, content: [
-      .toolCall(ToolCall(id: "start", name: "agent_start", arguments: .object([
+      .toolCall(ToolCall(id: "start", name: "subagent_start", arguments: .object([
         "task": .string("Compute the result"), "output": .string("The result and evidence")
       ])))
     ]), stopReason: .toolCall),
@@ -47,7 +47,7 @@ func goalCoordinatesAndVerifies(effort: String, group: String) async throws {
   let child = try #require(await provider.requests.first { $0.messages.contains { $0.text.contains("## Task") } })
   #expect(child.options.reasoningEffort == effort)
   #expect(child.messages.contains { $0.text == AgentGoalPrompt.worker(effort: effort) })
-  #expect(!child.tools.contains { $0.name == "goal_review" || $0.name == "agent_start" })
+  #expect(!child.tools.contains { $0.name == "goal_review" || $0.name == "subagent_start" })
 }
 
 @Test("Goals pause at the review allowance and retain a resumable next step")
@@ -2402,7 +2402,7 @@ func toolCallBudgetExhaustion() async throws {
   #expect(requests[1].messages.contains { $0.text == AgentRuntime.toolBudgetExhaustedPrompt })
 }
 
-@Test("agent_status reads a child's transcript by pid, and a name passed as a pid is explained")
+@Test("subagent_status reads a child's transcript by pid, and a name passed as a pid is explained")
 func agentStatusLogReadsChildTranscript() async throws {
   let provider = ChildLogProvider()
   let runtime = AgentRuntime(approvalHandler: AllowAllApprovals())
@@ -2498,11 +2498,12 @@ private actor ChildLogProvider: ChatProvider {
   }
 }
 
-@Test("Enabling agents permits a worker in inline mode without configured subagents")
-func enabledAgentGroupStartsWorker() async throws {
+@Test("Enabling agents permits a worker in inline mode without configured subagents",
+  arguments: [AgentRuntime.agentStartToolName, "agent_start"])
+func enabledAgentGroupStartsWorker(toolName: String) async throws {
   let provider = ScriptedProvider(responses: [
     ProviderResponse(message: AgentMessage(role: .assistant, content: [
-      .toolCall(ToolCall(id: "start", name: "agent_start", arguments: .object([
+      .toolCall(ToolCall(id: "start", name: toolName, arguments: .object([
         "task": .string("Compute"), "output": .string("One line")
       ])))
     ]), stopReason: .toolCall),
@@ -2524,7 +2525,7 @@ func enabledAgentGroupStartsWorker() async throws {
 func enabledAgentGroupExplainsLimits() async throws {
   let provider = ScriptedProvider(responses: [
     ProviderResponse(message: AgentMessage(role: .assistant, content: [
-      .toolCall(ToolCall(id: "start", name: "agent_start", arguments: .object([
+      .toolCall(ToolCall(id: "start", name: "subagent_start", arguments: .object([
         "task": .string("Compute"), "output": .string("One line")
       ])))
     ]), stopReason: .toolCall),

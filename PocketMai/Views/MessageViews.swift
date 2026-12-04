@@ -3041,7 +3041,7 @@ enum ToolCallParser {
     if name.lowercased().hasPrefix("github") {
       return "arrow.triangle.branch"
     }
-    if name.lowercased().hasPrefix("agent_") {
+    if AgentProcessTools.isAgentTool(name.lowercased()) {
       return "person.2"
     }
     switch name.lowercased() {

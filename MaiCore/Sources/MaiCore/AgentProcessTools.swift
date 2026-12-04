@@ -1,6 +1,6 @@
 import Foundation
 
-/// The `agent_*` tool family — start, status, result, stop — as any host can
+/// The `subagent_*` tool family — start, status, result, stop — as any host can
 /// offer it: the definitions a model sees, the parsing of what it passes, the
 /// process bookkeeping around a child run, and the results a parent gets
 /// back. The one thing a host brings is how a child actually runs, as a
@@ -9,43 +9,56 @@ import Foundation
 /// its children through the same calls and the same `AgentSupervisor`, so an
 /// agent behaves the same wherever it is started.
 public enum AgentProcessTools {
-  public static let startToolName = "agent_start"
-  public static let statusToolName = "agent_status"
-  public static let resultToolName = "agent_result"
-  public static let stopToolName = "agent_stop"
+  public static let startToolName = "subagent_start"
+  public static let statusToolName = "subagent_status"
+  public static let resultToolName = "subagent_result"
+  public static let stopToolName = "subagent_stop"
   public static let toolNames: Set<String> = [
     startToolName, statusToolName, resultToolName, stopToolName,
   ]
 
-  /// Earlier spellings of `agent_start`. They are still executed so existing
-  /// configurations and fine-tuned providers keep working, but they are no
-  /// longer offered: six near-identical tools only confuse a model.
+  /// Older start calls used different arguments and defaults.
   public static let legacySpawnToolName = "spawn_agent"
   public static let legacyLaunchToolName = "agent_launch"
   public static let legacyStartToolNames: Set<String> = [
     legacySpawnToolName, legacyLaunchToolName,
   ]
-  /// Every name the family answers to, so a host never registers a tool
-  /// under one of them.
-  public static let reservedToolNames: Set<String> = toolNames.union(legacyStartToolNames)
+  private static let renamedTools = [
+    "agent_start": startToolName,
+    "agent_status": statusToolName,
+    "agent_result": resultToolName,
+    "agent_stop": stopToolName,
+  ]
+  /// Reserve old names as well so saved calls still resolve to their tools.
+  public static let reservedToolNames =
+    toolNames.union(renamedTools.keys).union(legacyStartToolNames)
 
   /// Maps a retired tool name onto the one that replaced it.
   public static func canonicalName(_ name: String) -> String {
-    legacyStartToolNames.contains(name) ? startToolName : name
+    legacyStartToolNames.contains(name) ? startToolName : renamedTools[name] ?? name
+  }
+
+  static func previousName(for name: String) -> String? {
+    renamedTools.first { $0.value == name }?.key
+  }
+
+  public static func updatedNames(_ names: Set<String>) -> Set<String> {
+    guard !names.isDisjoint(with: renamedTools.keys) else { return names }
+    return Set(names.map { renamedTools[$0] ?? $0 })
   }
 
   public static func isAgentTool(_ name: String) -> Bool {
     reservedToolNames.contains(name)
   }
 
-  /// How many transcript messages `agent_status` returns for `log: true`.
+  /// How many transcript messages `subagent_status` returns for `log: true`.
   public static let defaultLogMessages = 20
   static let maximumLogMessages = 200
   static let logMessageLength = 2000
 
   // MARK: - Definitions
 
-  /// An agent a parent may name in `agent_start`.
+  /// An agent a parent may name in `subagent_start`.
   public struct OfferedAgent: Equatable, Sendable {
     public var id: String
     /// What it is for, shown next to its name; empty shows the name alone.
@@ -73,30 +86,30 @@ public enum AgentProcessTools {
       "title": .object([
         "type": .string("string"),
         "description": .string(
-          "Short title explaining why this child is running, shown in /jobs and agent_status. Defaults to a summary of task."
+          "Short job title shown in /jobs and \(statusToolName). Defaults to a summary of task."
         ),
       ]),
       "context": .object([
         "type": .string("string"),
         "description": .string(
-          "Everything it must know and cannot find out: facts established, decisions made, paths found. It cannot see this conversation."
+          "Only the facts, constraints, and paths needed for this subtask. The subagent cannot see your conversation."
         ),
       ]),
       "task": .object([
         "type": .string("string"),
         "description": .string(
-          "The one concrete thing to do, complete enough to be done standalone."),
+          "One concrete, self-contained subtask with a clear scope."),
       ]),
       "output": .object([
         "type": .string("string"),
         "description": .string(
-          "What to return and in what shape, for example \"file paths, one per line, no prose\"."
+          "The concise result you need to use the work, such as findings with file paths or changed files with verification."
         ),
       ]),
       "wait": .object([
         "type": .string("boolean"),
         "description": .string(
-          "Wait for the answer (default). false returns a pid at once and the answer arrives later as a message in this conversation."
+          "Wait for the answer (default true). Set false to get a pid and keep working. The answer arrives automatically as a message."
         ),
       ]),
       "tools": .object([
@@ -118,18 +131,19 @@ public enum AgentProcessTools {
       ])
     }
 
-    let names = offered.map(\.id)
-    var startDescription =
-      delegating
-      ? "Run one self-contained task in a child agent with your tools and a transcript of its own: it cannot see this conversation, and only its answer comes back, so your context stays small. Use it for work whose tool output would bloat your context, not for one small call."
-      : "Run one self-contained task in a child agent with a transcript of its own: it cannot see this conversation, and only its answer comes back. Agents: \(names.joined(separator: ", "))."
-    startDescription +=
-      " Independent tasks: start them all in the same reply, they run at once. A child may start children of its own."
-    startDescription +=
-      " For large files or web sources, pass paths, URLs or cached source_ids and a focused extraction question instead of copying raw data into the brief. Ask for a concise answer with relevant locations; narrow tools to the reads/searches needed."
+    var startDescription = """
+      Start a subagent for one focused piece of work. Split substantial work into independent subtasks and start one subagent per subtask. A subagent can use this same tool to delegate pieces of its own assignment when its permissions and depth limit allow.
+      Start independent subagents in the same reply to run them in parallel. With one tool call per reply, set wait=false and start the next subagent on the following turn. Combine their results and verify the whole task.
+      Each subagent starts with a fresh conversation. Pass the necessary context, a scoped task, and the result you need. Point to paths, URLs, or cached source_ids and keep raw tool output in the subagent's context. Assign separate files to concurrent writers. Handle simple steps directly.
+      """
+    if delegating {
+      startDescription += " A general worker runs with your tools."
+    } else {
+      startDescription += " Choose a configured agent from the agent argument."
+    }
     if planFirst {
       startDescription +=
-        " For a request with several steps, write a short numbered plan in your reply before the first \(startToolName), saying which steps go to children and which of those run in parallel; a single question needs no plan."
+        " For multistep work, if your tool protocol allows prose before calls, write a short numbered plan showing which steps you will delegate and which can run in parallel."
     }
 
     return [
@@ -152,7 +166,7 @@ public enum AgentProcessTools {
       ToolDefinition(
         name: statusToolName,
         description:
-          "List your child agents and their state, one line each, pid first (#2). With pid and log, read that agent's transcript.",
+          "Check the state of your subagents without waiting. Use tree to include nested subagents, or pid and log to inspect one transcript.",
         inputSchema: .object([
           "type": .string("object"),
           "properties": .object([
@@ -163,7 +177,7 @@ public enum AgentProcessTools {
             ]),
             "tree": .object([
               "type": .string("boolean"),
-              "description": .string("Include grandchildren."),
+              "description": .string("Include all descendants."),
             ]),
             "log": .object([
               "type": .string("integer"),
@@ -183,7 +197,7 @@ public enum AgentProcessTools {
       ToolDefinition(
         name: resultToolName,
         description:
-          "Collect the answer of a child started with wait false, by pid, when you need it before it arrives on its own; waits for it unless wait is false. A failed child returns its error and the end of its transcript.",
+          "Collect a background subagent's answer by pid when your next step depends on it. Waits by default. A failed subagent returns its error and recent transcript.",
         inputSchema: .object([
           "type": .string("object"),
           "properties": .object([
@@ -209,7 +223,7 @@ public enum AgentProcessTools {
       ToolDefinition(
         name: stopToolName,
         description:
-          "Stop a child agent and everything it started.",
+          "Cancel a subagent and all of its descendants.",
         inputSchema: .object([
           "type": .string("object"),
           "properties": .object([
@@ -235,9 +249,9 @@ public enum AgentProcessTools {
     ]
   }
 
-  // MARK: - agent_start
+  // MARK: - subagent_start
 
-  /// What a model passed to `agent_start`, parsed once. `spawn_agent` took
+  /// What a model passed to `subagent_start`, parsed once. `spawn_agent` took
   /// `task` and `agent_launch` took `prompt`; both become the task half of a
   /// brief with no context and no output contract.
   public struct StartArguments: Equatable, Sendable {
@@ -278,7 +292,9 @@ public enum AgentProcessTools {
         brief: brief,
         agent: agent?.isEmpty == false ? agent : nil,
         title: arguments["title"]?.stringValue,
-        tools: arguments["tools"]?.arrayValue.map { Set($0.compactMap(\.stringValue)) },
+        tools: arguments["tools"]?.arrayValue.map {
+          AgentProcessTools.updatedNames(Set($0.compactMap(\.stringValue)))
+        },
         wait: arguments["wait"]?.coercedBoolValue ?? (toolName != legacyLaunchToolName))
     }
 
@@ -545,7 +561,7 @@ public enum AgentProcessTools {
   }
 
   /// Drops the delivery waiting for `parent` about `child`, once the parent
-  /// took the answer through `agent_result` instead.
+  /// took the answer through `subagent_result` instead.
   public static func discardDelivery(
     of child: AgentPID,
     for parent: AgentPID,
@@ -579,7 +595,7 @@ public enum AgentProcessTools {
     }
   }
 
-  /// Waits for a child and marks its answer as taken, the way `agent_start`
+  /// Waits for a child and marks its answer as taken, the way `subagent_start`
   /// with `wait` does. Cancelling the caller cancels the child.
   public static func awaitChild(
     _ task: Task<AgentResult, Error>,
@@ -595,7 +611,7 @@ public enum AgentProcessTools {
     return child
   }
 
-  /// What `agent_start` answers when the parent does not wait: the pid to
+  /// What `subagent_start` answers when the parent does not wait: the pid to
   /// poll and collect, and whether the child is running or queued behind
   /// `slots` busy siblings.
   public static func startedResult(
@@ -642,7 +658,7 @@ public enum AgentProcessTools {
       callID: callID, content: [.text(text)], structuredContent: summary, isError: true)
   }
 
-  /// The error a waiting `agent_start` answers with when its child did not
+  /// The error a waiting `subagent_start` answers with when its child did not
   /// end with a result.
   public static func childFailure(
     callID: String,
@@ -691,7 +707,7 @@ public enum AgentProcessTools {
     return .object(value)
   }
 
-  // MARK: - agent_status
+  // MARK: - subagent_status
 
   /// Lists the caller's children — its whole subtree with `tree` — or, with
   /// a pid, one of them, optionally with the end of its transcript.
@@ -715,7 +731,7 @@ public enum AgentProcessTools {
       listed = wholeTree ? descendants : descendants.filter { $0.parent == caller }
       text = listed.isEmpty ? "No child agents." : listed.map(\.summaryLine).joined(separator: "\n")
       if !listed.isEmpty {
-        text += "\nThe number after # is the pid the agent_* tools take."
+        text += "\nThe number after # is the pid the subagent_* tools take."
       }
     } else {
       let pid: AgentPID
@@ -785,7 +801,7 @@ public enum AgentProcessTools {
     return (lines.joined(separator: "\n"), .array(rows))
   }
 
-  /// One process as `agent_status` reports it.
+  /// One process as `subagent_status` reports it.
   public static func processJSON(_ info: AgentProcessInfo) -> JSONValue {
     var value: [String: JSONValue] = [
       "pid": .string(String(info.pid.rawValue)),
@@ -825,7 +841,7 @@ public enum AgentProcessTools {
     return .success(pid)
   }
 
-  // MARK: - agent_result
+  // MARK: - subagent_result
 
   /// Takes a child's answer by pid, waiting for it unless `wait` is false.
   /// A child that ended without a result answers with its error and the end
@@ -884,7 +900,7 @@ public enum AgentProcessTools {
     }
   }
 
-  // MARK: - agent_stop
+  // MARK: - subagent_stop
 
   /// Stops one of the caller's children and everything under it.
   public static func stop(

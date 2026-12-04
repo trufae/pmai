@@ -31,6 +31,7 @@ actor TerminalApprovalHandler: ApprovalHandler {
         ?? c.decodeIfPresent(Bool.self, forKey: .yolo).map { $0 ? .yolo : .ask }
       pathYolo = try c.decodeIfPresent(Bool.self, forKey: .pathYolo)
       toolYolo = try c.decodeIfPresent(Set<String>.self, forKey: .toolYolo)
+        .map(AgentProcessTools.updatedNames)
       debug = try c.decodeIfPresent(Bool.self, forKey: .debug)
       debugFile = try c.decodeIfPresent(String.self, forKey: .debugFile)
     }

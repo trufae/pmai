@@ -64,14 +64,12 @@ func agentToolsAreConcurrentAndPlanFirstIsOptional() throws {
   let plain = AgentProcessTools.definitions(offering: [], delegating: true)
   #expect(plain.allSatisfy { $0.annotations.concurrent })
   let start = try #require(plain.first { $0.name == AgentProcessTools.startToolName })
-  #expect(start.description.contains("start them all in the same reply"))
   #expect(!start.description.contains("numbered plan"))
 
   let planning = AgentProcessTools.definitions(offering: [], delegating: true, planFirst: true)
   let planningStart = try #require(
     planning.first { $0.name == AgentProcessTools.startToolName })
   #expect(planningStart.description.contains("numbered plan"))
-  #expect(planningStart.description.contains("a single question needs no plan"))
   // Only the start tool carries it; the others stay as they were.
   #expect(
     planning.filter { $0.name != AgentProcessTools.startToolName }
@@ -106,8 +104,9 @@ func usePlanDefaultsOn() throws {
   #expect(!roundTrip.use.plan)
 }
 
-@Test("Two agent_start calls in one reply run side by side, and their results keep call order")
-func siblingsStartedInOneReplyRunTogether() async throws {
+@Test("Sibling subagents started in one reply run in parallel through native tools or the proxy",
+  arguments: [false, true])
+func siblingsStartedInOneReplyRunTogether(proxied: Bool) async throws {
   let barrier = Barrier()
   let provider = FixtureProvider { request in
     if agentName(of: request) != nil {
@@ -126,20 +125,28 @@ func siblingsStartedInOneReplyRunTogether() async throws {
       return ProviderResponse(
         message: .assistant(results.map(\.text).joined(separator: " | ")), stopReason: .stop)
     }
+    let starts = [
+      startCall(id: "start-alpha", task: "Do alpha"),
+      startCall(id: "start-beta", task: "Do beta"),
+    ]
+    let calls = proxied ? starts.map { start in
+      ToolCall(id: start.id, name: ToolProxy.callName, arguments: .object([
+        "name": .string(start.name), "arguments": start.arguments,
+      ]))
+    } : starts
     return ProviderResponse(
       message: AgentMessage(
         role: .assistant,
-        content: [
-          .toolCall(startCall(id: "start-alpha", task: "Do alpha")),
-          .toolCall(startCall(id: "start-beta", task: "Do beta")),
-        ]),
+        content: calls.map { .toolCall($0) }),
       stopReason: .toolCall)
   }
   let recorder = EventLog()
   let runtime = AgentRuntime(approvalHandler: AllowAllApprovals())
   try await runtime.register(provider)
 
-  let result = try await runtime.run(delegatingRequest(prompt: "fan out")) { event in
+  var request = delegatingRequest(prompt: "fan out")
+  request.useToolProxy = proxied
+  let result = try await runtime.run(request) { event in
     await recorder.append(event)
   }
 
@@ -221,7 +228,7 @@ func backgroundChildDeliversItsAnswer() async throws {
   #expect(child.queuedMessages == 0)
 }
 
-@Test("agent_result takes a background answer and the delivery is not repeated")
+@Test("subagent_result takes a background answer and the delivery is not repeated")
 func collectingByHandDropsTheDelivery() async throws {
   let provider = FixtureProvider { request in
     if agentName(of: request) != nil {

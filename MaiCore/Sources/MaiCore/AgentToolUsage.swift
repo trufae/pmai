@@ -12,6 +12,21 @@ public struct AgentToolUsage: Codable, Equatable, Sendable {
 
   public init() {}
 
+  private enum CodingKeys: String, CodingKey { case counts, recent }
+
+  public init(from decoder: Decoder) throws {
+    let values = try decoder.container(keyedBy: CodingKeys.self)
+    counts = try values.decode([String: Int].self, forKey: .counts)
+    recent = try values.decode([String].self, forKey: .recent)
+    for name in AgentProcessTools.toolNames {
+      guard let previous = AgentProcessTools.previousName(for: name),
+        let count = counts.removeValue(forKey: previous) else { continue }
+      let total = counts[name, default: 0].addingReportingOverflow(count)
+      counts[name] = total.overflow ? Int.max : total.partialValue
+    }
+    recent = recent.map(AgentProcessTools.canonicalName)
+  }
+
   public mutating func record(_ name: String) {
     counts[name] = min(counts[name, default: 0], Int.max - 1) + 1
     recent.append(name)

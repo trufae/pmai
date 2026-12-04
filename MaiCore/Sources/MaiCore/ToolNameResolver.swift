@@ -28,6 +28,9 @@ public struct AgentToolNameResolver: Sendable {
       if let preferredName, !preferredName.isEmpty {
         candidates.append(preferredName)
       }
+      if let previous = AgentProcessTools.previousName(for: tool.name) {
+        candidates.append(previous)
+      }
       for candidate in candidates {
         aliases[Self.key(candidate)] = tool.name
         let candidateShortKey = Self.shortKey(candidate)

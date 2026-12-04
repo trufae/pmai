@@ -73,7 +73,7 @@ struct AgentManagerView: View {
         Toggle("Plan before delegating", isOn: planBinding)
       } footer: {
         Text(
-          "An agent that can spawn subagents opens a request of several steps with a short numbered plan — which steps go to child agents and which of those run in parallel — before its first agent_start; a single question gets no plan."
+          "Ask the agent to list which steps it will delegate and which can run in parallel when the tool protocol permits a plan before calls."
         )
       }
     }
@@ -267,7 +267,7 @@ struct AgentEditorView: View {
           (isCreating
             ? "The new agent starts with the selected agent's model, prompt, tools, and MCP servers, and opens for editing without changing the default for new chats. "
             : "Edit its model and instructions below. Select it in the list to configure tools and MCP servers in Settings. ")
-            + "An agent that can spawn subagents gets the agent_start, agent_status, agent_result, and agent_stop tools: it can hand a task to a worker with its own model and tools, or to any other agent by name, and only the answer comes back into the chat. Running subagents show in a bar above the composer, where they can be paused, messaged, or stopped."
+            + "An agent that can spawn subagents gets the subagent_start, subagent_status, subagent_result, and subagent_stop tools: it can hand a task to a worker with its own model and tools, or to any other agent by name, and only the answer comes back into the chat. Running subagents show in a bar above the composer, where they can be paused, messaged, or stopped."
         )
       }
       if case .edit(let id) = mode, let agent = store.settings.agents.first(where: { $0.id == id })

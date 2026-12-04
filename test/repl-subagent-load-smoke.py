@@ -36,7 +36,7 @@ def main(binary, mode):
                     finish.wait(60)
                     message = {'role': 'assistant', 'content': 'ROOT-DONE'}
                 else:
-                    calls = [('agent_start', {'agent': 'worker', 'task': f'worker {i}',
+                    calls = [('subagent_start', {'agent': 'worker', 'task': f'worker {i}',
                               'output': 'Read the fixtures.', 'wait': False}) for i in range(80)]
                     message = self.calls(calls)
             else:

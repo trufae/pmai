@@ -33,9 +33,9 @@ class Provider(BaseHTTPRequestHandler):
         message = {'role': 'assistant', 'content': f'{model} finished'}
         if request['messages'][-1]['role'] != 'tool' and model in ('main-model', 'worker-model'):
             if 'inspect history' in str(request['messages'][-1]['content']):
-                name, arguments = 'agent_status', {'tree': True}
+                name, arguments = 'subagent_status', {'tree': True}
             else:
-                name = 'agent_start'
+                name = 'subagent_start'
                 arguments = {'agent': 'worker' if model == 'main-model' else 'nested',
                              'task': 'Delegate this work.', 'output': 'One line.', 'wait': True}
             message = {'role': 'assistant', 'content': None, 'tool_calls': [{

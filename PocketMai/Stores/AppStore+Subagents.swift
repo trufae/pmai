@@ -84,7 +84,7 @@ extension AppStore {
   // MARK: - Conversation processes
 
   /// The process a conversation's turns run as, registered the first time an
-  /// agent tool asks for it. Children hang off it, and `agent_status` lists
+  /// agent tool asks for it. Children hang off it, and `subagent_status` lists
   /// them from it.
   func agentProcessID(for conversation: Conversation, agentName: String) async -> AgentPID {
     if let pid = agentProcessIDs[conversation.id], await agentSupervisor.info(pid) != nil {

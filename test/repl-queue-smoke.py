@@ -56,7 +56,7 @@ class Provider(BaseHTTPRequestHandler):
         elif texts in (['subagent'], ['background'], ['shell-child']) and not any(m['role'] == 'tool' for m in request['messages']):
             message = {'role': 'assistant', 'content': None, 'tool_calls': [{
                 'id': 'start-1', 'type': 'function', 'function': {
-                    'name': 'agent_start',
+                    'name': 'subagent_start',
                     'arguments': json.dumps({'agent': 'worker',
                                              'task': 'SHELL_PROCESS_TEST' if texts == ['shell-child'] else 'approval',
                                              'output': 'answer', 'wait': texts != ['background']}),
@@ -431,7 +431,7 @@ def main():
                         prompt = 'background' if choice == 'hey-background' else 'subagent'
                         send(prompt + '\n')
                         assert user_texts() == [prompt]
-                        wait_for("wants to run confirm tool 'agent_start'")
+                        wait_for("wants to run confirm tool 'subagent_start'")
                         send('y\n')
                         started = [next_request(requests) for _ in range(2 if prompt == 'background' else 1)]
                         assert any(r['model'] == 'worker' for r in started), started
@@ -535,7 +535,7 @@ def main():
                         send(prompt + '\n')
                         assert user_texts() == [prompt]
                         if prompt != 'approval':
-                            wait_for("wants to run confirm tool 'agent_start'")
+                            wait_for("wants to run confirm tool 'subagent_start'")
                             send('y\n')
                             models = sorted(next_request(requests)['model']
                                             for _ in range(2 if prompt == 'background' else 1))

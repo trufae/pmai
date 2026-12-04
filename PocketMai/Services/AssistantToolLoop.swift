@@ -1262,7 +1262,7 @@ enum AssistantToolLoop {
     }
     // An asynchronous tool call — one whose definition says it runs
     // alongside the rest of the reply — is what lets several children start
-    // at once; a legacy spelling of agent_start counts as the tool it names.
+    // at once; a legacy spelling of subagent_start counts as the tool it names.
     let canonicalName = AgentProcessTools.canonicalName(target.name)
     let concurrent = executionDefinitions.contains {
       $0.name == canonicalName && $0.annotations.concurrent

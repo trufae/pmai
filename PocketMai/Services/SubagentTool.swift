@@ -1,7 +1,7 @@
 import Foundation
 import MaiCore
 
-/// The `agent_*` tools in PocketMai. An agent whose profile may spawn
+/// The `subagent_*` tools in PocketMai. An agent whose profile may spawn
 /// subagents sees them; a child is an isolated tool loop run in a Swift task
 /// of its own, tracked by the app's `AgentSupervisor` the way pmai tracks its
 /// processes, so the chat can list, steer, pause, and stop it. The tool
@@ -98,7 +98,7 @@ enum SubagentTool {
     return result.text
   }
 
-  // MARK: - agent_start
+  // MARK: - subagent_start
 
   /// Who a child is started from: the caller's own settings, or another
   /// agent's profile.
@@ -289,7 +289,7 @@ enum SubagentRunner {
       toolCalls: result.toolRuns.count)
   }
 
-  /// The child's conversation as the supervisor lists it, so `agent_status`
+  /// The child's conversation as the supervisor lists it, so `subagent_status`
   /// with `log` and the chat's process sheet can read it.
   static func transcript(of conversation: Conversation) -> [AgentMessage] {
     conversation.messages.compactMap { message in

@@ -219,7 +219,7 @@ for line in sys.stdin:
                                  '/tools inherit external::search', '/tools enable mcp/fixture',
                                  '/mcp list', '/tools show agent_start', 'MCP enabled'])
             assert 'external::read' in catalog and 'external::search' in catalog, catalog
-            assert '0 calls' in output and 'agent_start [' in output, output
+            assert '0 calls' in output and 'subagent_start [' in output, output
             saved = json.loads(config.read_text())['agents'][0]
             assert saved['useToolProxy'] is True
             assert saved['toolPolicy']['groups']['mcp/fixture'] == 'proxy', saved
@@ -360,7 +360,7 @@ for line in sys.stdin:
             forbidden = [
                 ('files_write', {'path': str(fixture), 'content': 'changed'}),
                 ('run_shell', {'command': 'touch should-not-exist'}),
-                ('agent_start', {'agent': 'main', 'task': 'Modify the fixture'}),
+                ('subagent_start', {'agent': 'main', 'task': 'Modify the fixture'}),
                 ('external_search', {}), ('skills_alpha', {}),
                 ('todo_done', {'task': '1'}),
             ]

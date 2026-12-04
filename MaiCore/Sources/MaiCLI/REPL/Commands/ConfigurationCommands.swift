@@ -862,7 +862,7 @@ extension MaiCLI {
 
   /// `/set use.plan [on|off]`: shows or changes whether an agent that can
   /// start children is asked to open a multi-step request with a plan before
-  /// its first `agent_start`.
+  /// its first `subagent_start`.
   static func setPlanning(
     parts: [String],
     runtime: AgentRuntime,

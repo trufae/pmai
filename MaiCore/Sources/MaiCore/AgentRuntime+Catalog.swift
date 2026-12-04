@@ -16,14 +16,11 @@ extension AgentRuntime {
     sourceID: "runtime",
     displayName: "Agents",
     description:
-      "Delegate work to child agents that run with a context and tool set of their own. "
-      + "agent_start launches one with a brief and either waits for its answer or returns its "
-      + "pid, in which case the answer arrives later as a message; children started in one reply "
-      + "run at once, and a child may start children of its own; "
-      + "agent_status lists the children with their state and can read one's transcript; agent_result "
-      + "collects the answer of a child started without waiting; agent_stop ends a child and everything "
-      + "it started. Use them for independent subtasks, parallel research, or work whose tool output "
-      + "should not fill this conversation.",
+      "Use \(agentStartToolName) to split work into focused subtasks with separate contexts. "
+      + "Independent subagents can run in parallel, and each can delegate further when allowed. "
+      + "\(agentStatusToolName) shows progress in the subagent tree. "
+      + "\(agentResultToolName) collects a background result. "
+      + "\(agentStopToolName) cancels a subagent and its descendants.",
     toolNames: agentToolNames)
 
   /// The groups of the tools MaiCore itself provides, cut to the ones a host
@@ -42,9 +39,7 @@ extension AgentRuntime {
     if !skills.isEmpty { groups.append(MaiSkillTools.group(toolNames: skills)) }
     return groups
   }
-  /// Earlier spellings of `agent_start`. They are still executed so existing
-  /// configurations and fine-tuned providers keep working, but they are no
-  /// longer offered: six near-identical tools only confuse a model.
+  /// Older start calls accepted for compatibility.
   public static let subagentToolName = AgentProcessTools.legacySpawnToolName
   public static let agentLaunchToolName = AgentProcessTools.legacyLaunchToolName
 
@@ -145,8 +140,7 @@ extension AgentRuntime {
       guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
         throw AgentToolError.invalidName
       }
-      guard name != Self.goalReviewName, !Self.agentToolNames.contains(name),
-        !AgentProcessTools.legacyStartToolNames.contains(name)
+      guard name != Self.goalReviewName, !AgentProcessTools.reservedToolNames.contains(name)
       else { throw AgentRuntimeError.reservedToolName(name) }
       guard names.insert(name).inserted,
         replacingExistingTools || tools[name] == nil || mcpToolOwners[name] == catalog.serverID
@@ -279,7 +273,7 @@ extension AgentRuntime {
       cached.internet == internetAccess, cached.recent == toolUsage.recent { return cached.modes }
     let groups = availableToolGroups()
     let names = Set(tools.keys).union(Self.agentToolNames)
-    var enabled = request.toolNames
+    var enabled = AgentProcessTools.updatedNames(request.toolNames)
     if request.toolGroupNames == nil { enabled.formUnion(Self.agentToolNames) }
     for group in groups
     where group.sourceID == "mcp"
@@ -325,7 +319,7 @@ extension AgentRuntime {
       request.toolDelegation.delegatesTools
       || request.toolGroupNames?.contains(agentToolGroup.id) == true
       || request.toolGroupNames?.contains(agentToolGroup.catalogID) == true
-      || agentToolNames.isSubset(of: request.toolNames)
+      || agentToolNames.isSubset(of: AgentProcessTools.updatedNames(request.toolNames))
     return request.toolPolicy.mode(
       for: agentStartToolName, in: [agentToolGroup], enabled: enabled,
       useToolProxy: request.useToolProxy, exposedTools: request.proxyExposedTools) != .disabled
@@ -360,7 +354,7 @@ extension AgentRuntime {
       request.toolGroupNames.map {
         $0.contains(Self.agentToolGroup.id)
           || $0.contains(Self.agentToolGroup.catalogID)
-          || Self.agentToolNames.isSubset(of: request.toolNames)
+          || Self.agentToolNames.isSubset(of: AgentProcessTools.updatedNames(request.toolNames))
       } ?? true
     let agentToolsEnabled = Self.agentToolNames.contains {
       request.toolPolicy.mode(

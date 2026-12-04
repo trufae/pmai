@@ -114,7 +114,7 @@ def agent_stats(calls):
         req = call.get("request") or {}
         res = call.get("response") or {}
         tcs = res.get("tool_calls") or []
-        starts = [tc for tc in tcs if tc.get("name") == "agent_start"]
+        starts = [tc for tc in tcs if tc.get("name") in ("subagent_start", "agent_start")]
         agents += len(starts)
         par = max(par, len(starts))
         for tc in starts:

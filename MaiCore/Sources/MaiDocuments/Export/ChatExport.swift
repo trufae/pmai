@@ -51,7 +51,7 @@ public enum ChatExportFormat: String, CaseIterable, Sendable {
 }
 
 /// One process a run of this chat started, with its own transcript. The
-/// chat's messages hold only the parent's `agent_*` call and the child's
+/// chat's messages hold only the parent's `subagent_*` call and the child's
 /// answer; what the child was told, which tools it called, and how it ended
 /// are here, so a debug export shows the whole run. It is the record a chat
 /// file keeps for the same purpose, so an export and a saved chat agree.

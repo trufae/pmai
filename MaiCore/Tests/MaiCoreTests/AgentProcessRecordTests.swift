@@ -151,7 +151,7 @@ func restoreRecordsUnderChat() async throws {
   #expect(await supervisor.transcript(pids[1]).last?.text == "Parser.swift holds the parser.")
   #expect(tree.lines(from: chat).count == 3)
 
-  // agent_status lists them under the chat and reads a transcript back.
+  // subagent_status lists them under the chat and reads a transcript back.
   let status = await AgentProcessTools.status(
     arguments: ["tree": .bool(true)], callID: "s", caller: chat, supervisor: supervisor)
   #expect(status.structuredContent?.objectValue?["count"] == .integer(2))
@@ -160,7 +160,7 @@ func restoreRecordsUnderChat() async throws {
     arguments: ["pid": .string(String(pids[1].rawValue)), "log": .bool(true)],
     callID: "l", caller: chat, supervisor: supervisor)
   #expect(log.text.contains("Parser.swift holds the parser."))
-  // agent_result explains a restored process instead of waiting for it.
+  // subagent_result explains a restored process instead of waiting for it.
   let result = await AgentProcessTools.result(
     arguments: ["pid": .string(String(pids[1].rawValue))],
     callID: "r", caller: chat, supervisor: supervisor)

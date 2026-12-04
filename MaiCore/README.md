@@ -1322,8 +1322,8 @@ live on `ConfiguredToolSource`, so every host uses the same configuration and
 plugin API. Older native plugins without group metadata are grouped by their
 tool-name prefix and described by the first sentence of each tool. MaiCore's
 runtime-native families come with a description of their own that says what
-they are for and how the tools work together: `agent_start`, `agent_status`,
-`agent_result`, and `agent_stop` form the `agents` group, the `chats_*` tools
+they are for and how the tools work together: `subagent_start`, `subagent_status`,
+`subagent_result`, and `subagent_stop` form the `agents` group, the `chats_*` tools
 `chats`, the `todo_*` tools `todo`, the `context_*` tools `context`, and the
 `skills_*` tools `skills` (`AgentRuntime.builtInToolGroups`); enable or
 disable each group independently on each agent.
@@ -1599,7 +1599,7 @@ following turn already sees the smaller context; the REPL prints
 `✂ context: removed 3 messages (12.3k → 2.1k chars)`. The system prompt, the
 latest user prompt, and the turn in progress cannot be touched, and a task
 that should start with no history at all belongs in a child agent
-(`agent_start`). The tools live in
+(`subagent_start`). The tools live in
 `MaiCore` (`MaiContextTools`), are part of the default agent's set, and
 `/tools enable context` adds them to another. The three editing tools follow
 `tool.approval`, like other tools. The edited conversation is what gets saved, so what an agent
@@ -1794,7 +1794,7 @@ subagents can start more, so the result is a tree, bounded by
 `limits.maxSubagentDepth` and `limits.maxSubagents` across the whole tree. A
 child started when every slot is busy is not refused: it is registered as
 `queued`, shows as such in `/jobs tree`, and starts by itself, in order, when
-a sibling ends; `agent_start` with `wait` false says `Queued researcher as #5`,
+a sibling ends; `subagent_start` with `wait` false says `Queued researcher as #5`,
 and a blocking start simply waits its turn. A child that hits a run limit
 comes back to its parent as an error carrying whatever it said last, and the
 whole tree shares the run's turn, token, and time budgets.
@@ -1809,15 +1809,15 @@ first turn, and read a child's events (tagged with the child's pid, background
 or not) to show its work.
 
 Subagents are disabled by default: enable the `agents` tool group and set the
-agent's `limits.maxSubagents` above zero. `agent_start` takes a three-part brief
+agent's `limits.maxSubagents` above zero. `subagent_start` takes a three-part brief
 — `context`, `task`, and `output` — plus an optional `agent`, and waits for the
 answer unless `wait` is false. An optional `title` explains why the child is
-running in `/jobs` and `agent_status`; it defaults to a summary of `task` and
+running in `/jobs` and `subagent_status`; it defaults to a summary of `task` and
 is saved with the job. The title stays visible alongside the current activity.
-`agent_status` lists the caller's children without waiting, `agent_result`
-collects a background answer, and `agent_stop` kills a subtree. A caller may
-only address pids inside its own subtree. The retired `spawn_agent` and
-`agent_launch` names still run but are no longer offered to models.
+`subagent_status` lists the caller's children without waiting. `subagent_result`
+collects a background answer, and `subagent_stop` cancels a subtree. A caller
+may address pids inside its subtree. The former `agent_*` names, `spawn_agent`,
+and `agent_launch` remain callable as aliases.
 
 What an agent may call is always its definition's tool list, wherever it sits
 in the tree. `toolDelegation` decides whether it may also hand work to a child.
@@ -1892,7 +1892,7 @@ the least recently used snapshots are evicted at 16 sources or 32 MB. A missing
 ID returns an explicit error; fetch its original URL again to obtain a new
 snapshot. URL calls deliberately fetch fresh content, while source ID calls
 never download. For large extraction tasks, fetch metadata only and pass the
-ID or a file path plus a focused question to `agent_start`. Ask for concise
+ID or a file path plus a focused question to `subagent_start`. Ask for concise
 findings with locations so the raw source stays in the worker's transcript.
 Use file indexes/searches and targeted ranges for local data. Delegation still
 requires the enabled agents tool group and respects the existing child limits.
