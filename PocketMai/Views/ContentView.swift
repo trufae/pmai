@@ -305,6 +305,7 @@ struct ContentView: View {
             && store.activeAutocompactionApprovalRequest == nil
             && store.activeRunLimitRequest == nil
             && store.activeLongRunningOperationTimeoutRequest == nil,
+          hapticsEnabled: store.settings.appearance.hapticsEnabled,
           drawerDepth: drawerDepth,
           panelWidth: panelWidth,
           onChanged: { offset in
@@ -321,7 +322,7 @@ struct ContentView: View {
             historyDragOffset = offset
           },
           onEnded: { depth in
-            setDrawerDepth(depth, animation: historyPanelAnimation)
+            setDrawerDepth(depth, animation: historyPanelAnimation, hapticOnCompletion: false)
           }
         )
       }
@@ -751,6 +752,7 @@ struct ContentView: View {
   private func setDrawerDepth(
     _ requestedDepth: Int,
     animation: Animation,
+    hapticOnCompletion: Bool = true,
     completion: (() -> Void)? = nil
   ) {
     let depth = min(max(requestedDepth, 0), 3)
@@ -775,7 +777,7 @@ struct ContentView: View {
     } completion: {
       // An interrupted swipe must not apply an obsolete selection or start a connection.
       guard drawerTransitionGeneration == transitionGeneration else { return }
-      if previousDepth != depth {
+      if hapticOnCompletion && previousDepth != depth {
         store.sidebarVisibilitySettled()
       }
       // Retain lazily mounted panels, including their scroll and search state.
@@ -880,6 +882,7 @@ struct HistoryPanelDrag {
 
 private struct HistoryPanelPanBridge: UIViewRepresentable {
   let isEnabled: Bool
+  let hapticsEnabled: Bool
   let drawerDepth: Int
   let panelWidth: CGFloat
   let onChanged: (CGFloat) -> Void
@@ -888,6 +891,7 @@ private struct HistoryPanelPanBridge: UIViewRepresentable {
   func makeCoordinator() -> Coordinator {
     Coordinator(
       isEnabled: isEnabled,
+      hapticsEnabled: hapticsEnabled,
       drawerDepth: drawerDepth,
       panelWidth: panelWidth,
       onChanged: onChanged,
@@ -905,6 +909,7 @@ private struct HistoryPanelPanBridge: UIViewRepresentable {
 
   func updateUIView(_ view: HierarchyTrackingView, context: Context) {
     context.coordinator.isEnabled = isEnabled
+    context.coordinator.hapticsEnabled = hapticsEnabled
     context.coordinator.drawerDepth = drawerDepth
     context.coordinator.panelWidth = panelWidth
     context.coordinator.onChanged = onChanged
@@ -921,6 +926,7 @@ private struct HistoryPanelPanBridge: UIViewRepresentable {
     var isEnabled: Bool {
       didSet { panGesture?.isEnabled = isEnabled }
     }
+    var hapticsEnabled: Bool
     var drawerDepth: Int
     var panelWidth: CGFloat
     var onChanged: (CGFloat) -> Void
@@ -929,15 +935,19 @@ private struct HistoryPanelPanBridge: UIViewRepresentable {
     private weak var installedView: UIView?
     private var panGesture: UIPanGestureRecognizer?
     private var drag = HistoryPanelDrag(startingDepth: 0, panelWidth: 300)
+    private lazy var limitHaptic = UIImpactFeedbackGenerator(style: .light)
+    private var didHitLimit = false
 
     init(
       isEnabled: Bool,
+      hapticsEnabled: Bool,
       drawerDepth: Int,
       panelWidth: CGFloat,
       onChanged: @escaping (CGFloat) -> Void,
       onEnded: @escaping (Int) -> Void
     ) {
       self.isEnabled = isEnabled
+      self.hapticsEnabled = hapticsEnabled
       self.drawerDepth = drawerDepth
       self.panelWidth = panelWidth
       self.onChanged = onChanged
@@ -978,13 +988,22 @@ private struct HistoryPanelPanBridge: UIViewRepresentable {
         drag = HistoryPanelDrag(
           startingDepth: drawerDepth,
           panelWidth: panelWidth)
+        didHitLimit = false
+        if hapticsEnabled { limitHaptic.prepare() }
         dismissContextMenus(in: view)
         onChanged(0)
-      case .changed:
-        onChanged(drag.offset(for: translation.x))
-      case .ended:
-        let velocity = recognizer.velocity(in: view)
-        onEnded(drag.targetDepth(translation: translation.x, velocity: velocity.x))
+      case .changed, .ended:
+        let offset = drag.offset(for: translation.x)
+        if hapticsEnabled, !didHitLimit, abs(offset) == drag.panelWidth {
+          didHitLimit = true
+          limitHaptic.impactOccurred()
+        }
+        if recognizer.state == .changed {
+          onChanged(offset)
+        } else {
+          let velocity = recognizer.velocity(in: view)
+          onEnded(drag.targetDepth(translation: translation.x, velocity: velocity.x))
+        }
       case .cancelled, .failed:
         onEnded(drag.startingDepth)
       default:
