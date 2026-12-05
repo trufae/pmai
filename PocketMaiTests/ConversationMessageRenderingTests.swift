@@ -30,6 +30,19 @@ func remoteHistoryCountsVisibleGroups() {
 }
 
 final class ConversationMessageRenderingTests: XCTestCase {
+  func testChatSearchFindsVisibleTextWithoutMatchingHiddenToolOutput() async throws {
+    let message = ChatMessage(role: .assistant,
+      text: "**Café**\n\n<tool_run>Hidden tool ():\nCAFE\n</tool_run>")
+    let matches = await Task.detached {
+      ChatSearchCorpus(messages: [message]).matches("CAFE")
+    }.value
+    let match = try XCTUnwrap(matches.first)
+    XCTAssertEqual(matches.count, 1)
+    XCTAssertEqual(match.messageID, message.id)
+    XCTAssertEqual(match.visiblePartIndex, 0)
+    XCTAssertEqual(match.range, NSRange(location: 0, length: 4))
+  }
+
   @MainActor
   func testActivityCountsAndFinalAnswerUseLiveTextBeforeCommit() throws {
     let thought = "<think>Check the file</think>"

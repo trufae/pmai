@@ -1916,7 +1916,7 @@ final class AppStore: ObservableObject {
       }
     }
     persistDrafts()
-    if previous.isEmpty {
+    if previous.isEmpty, indexedConversationIndex(for: conversationID) != nil {
       // A draft keeps its conversation from being disposable, so make sure the
       // conversation reaches disk too; otherwise a restored draft could point
       // at a conversation that never existed there.

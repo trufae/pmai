@@ -879,7 +879,7 @@ final class RemoteAgentStore {
   }
 }
 
-struct RemoteAgentPermission: Identifiable {
+struct RemoteAgentPermission: Identifiable, Sendable {
   let id: UUID
   let title: String
   let details: String
@@ -890,7 +890,7 @@ struct RemoteAgentPermission: Identifiable {
   let isRunLimit: Bool
   let options: [Option]
   var localPromptID: String? = nil
-  struct Option: Identifiable {
+  struct Option: Identifiable, Sendable {
     let id: String
     let name: String
     let kind: String
@@ -1840,8 +1840,26 @@ final class RemoteAgentChat {
 
   private func requestPermission(_ request: JSONValue, generation: Int) async -> ACPPermissionResponse? {
     guard self.generation == generation, !Task.isCancelled else { return nil }
+    let permission = await SidebarSearch.prepare { Self.formatPermission(request) }
+    guard self.generation == generation, !Task.isCancelled else { return nil }
     flushMessages()
-    let id = UUID()
+    let id = permission.id
+    return await withTaskCancellationHandler {
+      await withCheckedContinuation { continuation in
+        guard !Task.isCancelled else {
+          continuation.resume(returning: nil)
+          return
+        }
+        permissionReplies[id] = continuation
+        permissions.append(permission)
+        if connected { status = "Waiting for input" }
+      }
+    } onCancel: {
+      Task { @MainActor [weak self] in self?.answer(id, optionID: nil) }
+    }
+  }
+
+  nonisolated private static func formatPermission(_ request: JSONValue) -> RemoteAgentPermission {
     let tool = request.objectValue?["toolCall"]
     let pmai = request.objectValue?["_pmai"]?.objectValue
     let options = (request.objectValue?["options"]?.arrayValue ?? []).compactMap {
@@ -1855,27 +1873,14 @@ final class RemoteAgentChat {
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
     let details = (try? tool.map { String(decoding: try encoder.encode($0), as: UTF8.self) }) ?? ""
-    return await withTaskCancellationHandler {
-      await withCheckedContinuation { continuation in
-        guard !Task.isCancelled else {
-          continuation.resume(returning: nil)
-          return
-        }
-        permissionReplies[id] = continuation
-        permissions.append(
-          .init(
-            id: id, title: tool?.objectValue?["title"]?.stringValue ?? "Tool permission",
-            details: details, kind: tool?.objectValue?["kind"]?.stringValue ?? "",
-            rawInput: tool?.objectValue?["rawInput"],
-            supportsEditing: pmai?["permissionEditing"]?.boolValue == true,
-            supportsYolo: pmai?["yolo"]?.boolValue == true,
-            isRunLimit: ACP.RunLimitChoice.summary(from: request) != nil,
-            options: options))
-        if connected { status = "Waiting for input" }
-      }
-    } onCancel: {
-      Task { @MainActor [weak self] in self?.answer(id, optionID: nil) }
-    }
+    return .init(
+      id: UUID(), title: tool?.objectValue?["title"]?.stringValue ?? "Tool permission",
+      details: details, kind: tool?.objectValue?["kind"]?.stringValue ?? "",
+      rawInput: tool?.objectValue?["rawInput"],
+      supportsEditing: pmai?["permissionEditing"]?.boolValue == true,
+      supportsYolo: pmai?["yolo"]?.boolValue == true,
+      isRunLimit: ACP.RunLimitChoice.summary(from: request) != nil,
+      options: options)
   }
 
   private func receive(_ update: JSONValue, generation: Int) async {

@@ -24,16 +24,15 @@ struct ChatSearchState {
   var query = ""
   private(set) var matches: [MessageSearchMatch] = []
   private(set) var selectedIndex = 0
-  private var corpus: [Part] = []
+  var searching = false
 
   var currentMatch: MessageSearchMatch? {
     guard isActive, matches.indices.contains(selectedIndex) else { return nil }
     return matches[selectedIndex]
   }
 
-  mutating func begin(messages: [ChatMessage]) {
+  mutating func begin() {
     self = Self()
-    corpus = Self.makeCorpus(from: messages)
     isActive = true
   }
 
@@ -41,15 +40,10 @@ struct ChatSearchState {
     self = Self()
   }
 
-  mutating func rebuild(messages: [ChatMessage]) {
-    corpus = Self.makeCorpus(from: messages)
-    refresh()
-  }
-
-  mutating func refresh() {
+  mutating func showMatches(_ matches: [MessageSearchMatch]) {
     let previous = currentMatch
-    let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
-    matches = needle.isEmpty ? [] : corpus.flatMap { $0.matches(for: needle) }
+    self.matches = matches
+    searching = false
     selectedIndex =
       previous.flatMap { previous in
         matches.firstIndex {
@@ -61,12 +55,17 @@ struct ChatSearchState {
   }
 
   mutating func move(by offset: Int) {
-    guard !matches.isEmpty else { return }
+    guard !searching, !matches.isEmpty else { return }
     selectedIndex = (selectedIndex + offset + matches.count) % matches.count
   }
+}
 
-  private static func makeCorpus(from messages: [ChatMessage]) -> [Part] {
-    messages.flatMap { message in
+struct ChatSearchCorpus: Sendable {
+  private let parts: [Part]
+
+  init(messages: [ChatMessage]) {
+    parts = messages.flatMap { message -> [Part] in
+      if Task.isCancelled { return [] }
       let visibleText: [String] = MessageContentFilter.render(message.presentationText).parts
         .compactMap {
           guard case .visible(let text) = $0.kind else { return nil }
@@ -78,7 +77,11 @@ struct ChatSearchState {
     }
   }
 
-  private struct Part {
+  func matches(_ query: String) -> [MessageSearchMatch] {
+    parts.flatMap { Task.isCancelled ? [] : $0.matches(for: query) }
+  }
+
+  private struct Part: Sendable {
     let messageID: UUID
     let visiblePartIndex: Int
     let text: String
@@ -86,7 +89,7 @@ struct ChatSearchState {
     func matches(for query: String) -> [MessageSearchMatch] {
       var start = text.startIndex
       var matches: [MessageSearchMatch] = []
-      while start < text.endIndex,
+      while !Task.isCancelled, start < text.endIndex,
         let range = text.range(
           of: query,
           options: [.caseInsensitive, .diacriticInsensitive],
@@ -142,10 +145,10 @@ struct ChatSearchBar: View {
         .foregroundStyle(.secondary)
         .frame(minWidth: 32)
 
-      searchButton("chevron.up", label: "Previous match", disabled: search.matches.count < 2) {
+      searchButton("chevron.up", label: "Previous match", disabled: search.searching || search.matches.count < 2) {
         search.move(by: -1)
       }
-      searchButton("chevron.down", label: "Next match", disabled: search.matches.count < 2) {
+      searchButton("chevron.down", label: "Next match", disabled: search.searching || search.matches.count < 2) {
         search.move(by: 1)
       }
       searchButton("xmark", label: "Close search") {
@@ -165,6 +168,7 @@ struct ChatSearchBar: View {
 
   private var resultLabel: String {
     guard !search.query.isEmpty else { return "" }
+    if search.searching { return "…" }
     return search.matches.isEmpty ? "0/0" : "\(search.selectedIndex + 1)/\(search.matches.count)"
   }
 

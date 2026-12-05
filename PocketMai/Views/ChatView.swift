@@ -105,6 +105,8 @@ struct ChatView: View {
   @State private var pendingScrollToMessageID: UUID?
   @State private var showingWebXDCOptions = false
   @State private var chatSearch = ChatSearchState()
+  @State private var chatSearchRevision = 0
+  @State private var chatSearchCorpus: (conversationID: UUID, revision: Int, corpus: ChatSearchCorpus)?
   @State private var remoteRecents: (hostID: UUID, suggestions: [RemoteAgentConversation])?
   @State private var messageFontPinchSession = MessageFontPinchSession()
   @State private var messageRenderWindow = ConversationMessageRenderWindow()
@@ -144,6 +146,18 @@ struct ChatView: View {
     let revision: Int
   }
 
+  private struct InChatSearchRequest: Equatable, Sendable {
+    let conversationID: UUID
+    let revision: Int
+    let query: String
+  }
+
+  private var inChatSearchRequest: InChatSearchRequest? {
+    guard chatSearch.isActive, let id = currentConversationID else { return nil }
+    return .init(conversationID: id, revision: chatSearchRevision,
+      query: chatSearch.query.trimmingCharacters(in: .whitespacesAndNewlines))
+  }
+
   private var remoteRecentsRequest: RemoteRecentsRequest? {
     guard let remoteHosts, let hostID = remoteHosts.selectedHostID,
       remoteChat?.presentation.messages.isEmpty == true else { return nil }
@@ -153,6 +167,7 @@ struct ChatView: View {
 
   var body: some View {
     let recents = remoteRecentsRequest
+    let search = inChatSearchRequest
     chatViewWithAlerts
       .background { chatKeyboardShortcuts }
       .task(id: conversationActivitySnapshot) {
@@ -198,6 +213,7 @@ struct ChatView: View {
         await remoteChat?.preparePresentation()
       }
       .task(id: recents) { await prepareRemoteRecents(for: recents) }
+      .task(id: search) { await prepareChatSearch(for: search) }
       .onChange(of: remoteHosts?.selectedConversation?.cwd) { _, _ in
         guard let remoteHosts, let host = remoteHosts.selectedHost,
           let draft = remoteHosts.selectedConversation, let chat = remoteChat,
@@ -300,12 +316,13 @@ struct ChatView: View {
       .onChange(of: currentMessageIDs) { _, _ in
         pruneSelectedMessages()
         refreshUserMessageNavigation()
-        if chatSearch.isActive {
-          chatSearch.rebuild(messages: currentConversation?.messages ?? [])
-        }
+        if chatSearch.isActive { chatSearchRevision += 1 }
       }
-      .onChange(of: chatSearch.query) { _, _ in
-        chatSearch.refresh()
+      .onChange(of: remoteChat?.responding == false ? remoteChat?.presentedTimelineRevision : nil) { _, _ in
+        if chatSearch.isActive { chatSearchRevision += 1 }
+      }
+      .onChange(of: chatSearch.isActive) { _, active in
+        if !active { chatSearchCorpus = nil }
       }
       .onReceive(
         NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)
@@ -986,7 +1003,7 @@ struct ChatView: View {
       conversation.messages[index].displayText = nil
     }
     if chatSearch.isActive {
-      chatSearch.rebuild(messages: currentConversation?.messages ?? [])
+      if chatSearch.isActive { chatSearchRevision += 1 }
     }
   }
 
@@ -2006,14 +2023,29 @@ struct ChatView: View {
   private func beginChatSearch() {
     cancelMessageSelection()
     userScrolledAfterLastMessage = true
-    withAnimation(.snappy) {
-      _ = Task {
-        if let id = currentConversationID, remoteChat == nil {
-          await store.preloadConversation(id: id)
-        }
-        chatSearch.begin(messages: currentConversation?.messages ?? [])
-      }
+    chatSearchCorpus = nil
+    withAnimation(.snappy) { chatSearch.begin() }
+  }
+
+  private func prepareChatSearch(for request: InChatSearchRequest?) async {
+    guard let request, inChatSearchRequest == request, !Task.isCancelled else { return }
+    if request.query.isEmpty {
+      chatSearch.showMatches([])
+      if remoteChat == nil { await store.preloadConversation(id: request.conversationID) }
+      return
     }
+    chatSearch.searching = true
+    let cached = chatSearchCorpus.flatMap { value in
+      value.conversationID == request.conversationID && value.revision == request.revision ? value.corpus : nil
+    }
+    let messages = currentConversation?.messages ?? []
+    let prepared = await SidebarSearch.prepare {
+      let corpus = cached ?? ChatSearchCorpus(messages: messages)
+      return (corpus, corpus.matches(request.query))
+    }
+    guard !Task.isCancelled, inChatSearchRequest == request else { return }
+    chatSearchCorpus = (request.conversationID, request.revision, prepared.0)
+    chatSearch.showMatches(prepared.1)
   }
 
   private var selectedMessages: [ChatMessage] {
@@ -2197,10 +2229,11 @@ struct ChatView: View {
   }
 
   private func pruneSelectedMessages() {
-    let validIDs = Set(currentMessageIDs)
-    selectedMessageIDs.formIntersection(validIDs)
-    if currentMessageIDs.isEmpty {
+    let ids = currentMessageIDs
+    if ids.isEmpty {
       cancelMessageSelection()
+    } else if !selectedMessageIDs.isEmpty {
+      selectedMessageIDs.formIntersection(ids)
     }
   }
 
