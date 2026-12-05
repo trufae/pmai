@@ -928,6 +928,7 @@ private struct RemoteChatTimeline: Sendable {
   let messages: [ChatMessage]
   let messageIDs: [UUID]
   let userMessageIDs: [UUID]
+  let renderWindow: MessageRenderCache.RemoteWindow
 
   init(_ snapshot: RemoteAgentConversation, revision: Int, reusing previous: Self?) {
     self.revision = revision
@@ -945,6 +946,7 @@ private struct RemoteChatTimeline: Sendable {
       rendered.append(message.presentation(createdAt: createdAt))
     }
     messages = rendered
+    renderWindow = MessageRenderCache.prepareRemoteWindow(rendered, reusing: previous?.renderWindow)
     if let previous, !Task.isCancelled, previous.source.count == source.count,
       zip(previous.source.dropFirst(unchanged), source.dropFirst(unchanged))
         .allSatisfy({ $0.0.id == $0.1.id && $0.0.role == $0.1.role })
@@ -1089,6 +1091,7 @@ final class RemoteAgentChat {
         } onCancel: { worker.cancel() }
         guard !Task.isCancelled, let self else { return }
         if timelineRevision == revision {
+          MessageRenderCache.install(prepared.renderWindow)
           timeline = prepared
           timelineTask = nil
           return

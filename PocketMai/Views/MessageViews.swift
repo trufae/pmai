@@ -1625,7 +1625,7 @@ extension View {
   }
 }
 
-private struct PreparedMessageContent {
+private struct PreparedMessageContent: Sendable {
   let visibleText: String
   let parts: [MessageRenderPart]
   let hideBubble: Bool
@@ -1660,7 +1660,7 @@ private struct PreparedMessageContent {
   }
 }
 
-private enum MessageRenderPart: Identifiable {
+private enum MessageRenderPart: Identifiable, Sendable {
   case visible(id: Int, text: String)
   case tool(id: Int, entry: ToolEntry, section: HiddenMessageSection)
   case reasoning(id: Int, section: HiddenMessageSection)
@@ -1782,14 +1782,14 @@ enum MessageRenderCache {
     let partID: Int
   }
 
-  private struct PreparedEntry {
+  fileprivate struct PreparedEntry: Sendable {
     let text: String
     let content: PreparedMessageContent
     let incrementalBaseText: String
     let incrementalBaseContent: PreparedMessageContent?
   }
 
-  private struct MarkdownEntry {
+  fileprivate struct MarkdownEntry: Sendable {
     let text: String
     let blocks: [MarkdownBlock]
   }
@@ -1808,6 +1808,67 @@ enum MessageRenderCache {
   @MainActor private static var streamingMarkdownEntries:
     RenderCache<MarkdownCacheKey, StreamingMarkdownEntry> = .init(
       maximumCount: maxEntries, maximumCost: 8 * 1_024 * 1_024)
+
+  struct RemoteWindow: Sendable {
+    fileprivate struct Entry: Sendable {
+      let prepared: PreparedEntry
+      let markdown: [Int: MarkdownEntry]
+      let cost: Int
+    }
+
+    fileprivate var entries: [UUID: Entry] = [:]
+  }
+
+  static func prepareRemoteWindow(_ messages: [ChatMessage], reusing previous: RemoteWindow?) -> RemoteWindow {
+    var window = RemoteWindow()
+    var remaining = 8 * 1_024 * 1_024
+    for message in messages.suffix(3 * ConversationMessageRenderWindow.batchSize).reversed() {
+      if Task.isCancelled { break }
+      let text = message.presentationText
+      guard text.utf8.count <= remaining / 4 else { break }
+      if let entry = previous?.entries[message.id], entry.prepared.text == text {
+        guard entry.cost <= remaining else { break }
+        remaining -= entry.cost
+        window.entries[message.id] = entry
+        continue
+      }
+      let content = buildPreparedContent(text: text)
+      let boundary = isPreparedIncrementalBoundary(text)
+      let prepared = PreparedEntry(text: text, content: content,
+        incrementalBaseText: boundary ? text : "", incrementalBaseContent: boundary ? content : nil)
+      var markdown: [Int: MarkdownEntry] = [:]
+      for part in content.parts.suffix(ConversationMessageRenderWindow.batchSize) {
+        if Task.isCancelled { break }
+        if case .visible(let id, let text) = part {
+          markdown[id] = MarkdownEntry(text: text, blocks: MarkdownParser.blocks(from: text))
+        }
+      }
+      let cost = text.utf8.count * 4 + content.parts.count * 128
+        + markdown.values.reduce(0) { $0 + $1.text.utf8.count * 2 + $1.blocks.count * 128 }
+      guard cost <= remaining else { break }
+      remaining -= cost
+      window.entries[message.id] = .init(prepared: prepared, markdown: markdown, cost: cost)
+    }
+    return window
+  }
+
+  @MainActor
+  static func install(_ window: RemoteWindow) {
+    for (id, entry) in window.entries {
+      let prepared = entry.prepared
+      if preparedEntries.value(for: id)?.text != prepared.text {
+        preparedEntries.insert(prepared, for: id,
+          cost: prepared.text.utf8.count * 4 + prepared.content.parts.count * 128)
+      }
+      for (partID, markdown) in entry.markdown {
+        let key = MarkdownCacheKey(messageID: id, partID: partID)
+        if markdownEntries.value(for: key)?.text != markdown.text {
+          markdownEntries.insert(markdown, for: key,
+            cost: markdown.text.utf8.count * 2 + markdown.blocks.count * 128)
+        }
+      }
+    }
+  }
 
   @MainActor
   static func partCount(for message: ChatMessage) -> Int {
@@ -2904,7 +2965,7 @@ private struct ToolPreviewDocument: Identifiable {
   var isEditable: Bool = false
 }
 
-struct ToolEntry: Identifiable {
+struct ToolEntry: Identifiable, Sendable {
   let id: String
   let name: String
   let params: String

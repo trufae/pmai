@@ -785,7 +785,7 @@ enum FileWorkspaceTool {
   /// The working folder the Files tools operate in for this conversation:
   /// the chat's own selection, else the chat folder's default, else nil for
   /// the built-in FilesData workspace.
-  static func workingFolderReference(
+  nonisolated static func workingFolderReference(
     for conversation: Conversation,
     settings: AppSettings
   ) -> WorkingFolderReference? {
@@ -798,7 +798,7 @@ enum FileWorkspaceTool {
       ?? FileWorkspaceService.defaultWorkspaceName
   }
 
-  static func context(
+  nonisolated static func context(
     for conversation: Conversation,
     settings: AppSettings
   ) throws -> (context: FileWorkspaceContext, refreshedBookmarkData: Data?) {

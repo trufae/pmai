@@ -80,8 +80,19 @@ struct ChatInputSession {
       var text = prompt
       var invocation: String?
       var skillID: String?
-      let local = store.promptCatalog()
-      if let command = PromptSlashCommand.parse(prompt),
+      let command = PromptSlashCommand.parse(prompt)
+      let local = command == nil ? PromptCatalog(builtins: []) : await store.loadPromptCatalog()
+      let attachmentText = attachments.isEmpty ? "" : await SidebarSearch.prepare {
+        PromptComposer.attachmentPromptText(from: attachments)
+      }
+      guard !Task.isCancelled, canSubmit else { return false }
+      if let remoteHosts,
+        remoteHosts.selectedHostID != remoteChat.bookmark.id
+          || remoteHosts.selectedConversationID != remoteChat.conversation.id
+      {
+        return false
+      }
+      if let command,
         let entry = promptCatalog(local: local).entry(named: command.command)
           ?? (command.command.hasPrefix("remote:")
             ? remoteChat.promptCatalog.entry(named: String(command.command.dropFirst(7))) : nil)
@@ -101,7 +112,6 @@ struct ChatInputSession {
             : entry.message(arguments: command.remainder) ?? prompt
         }
       }
-      let attachmentText = PromptComposer.attachmentPromptText(from: attachments)
       text = [invocation == nil ? remoteChat.conversation.systemPrompt?.text ?? "" : "", text, attachmentText]
         .filter { !$0.isEmpty }.joined(separator: "\n\n")
       return remoteChat.send(text, command: invocation, skillID: skillID)

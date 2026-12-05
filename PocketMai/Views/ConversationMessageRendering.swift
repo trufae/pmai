@@ -78,6 +78,7 @@ struct ConversationMessageRenderWindow {
   private(set) var firstMessageID: UUID?
   private(set) var revision = 0
   private var lastMessageID: UUID?
+  private var lastStartIndex: Int?
   private var renderedCount = Self.batchSize
   private var partStartIndices: [UUID: Int] = [:]
 
@@ -108,6 +109,11 @@ struct ConversationMessageRenderWindow {
 
   func startIndex(in messages: [ChatMessage], conversationID: UUID?) -> Int {
     if self.conversationID == conversationID, let firstMessageID {
+      if let lastStartIndex, messages.indices.contains(lastStartIndex),
+        messages[lastStartIndex].id == firstMessageID
+      {
+        return lastStartIndex
+      }
       if let index = messages.firstIndex(where: { $0.id == firstMessageID }) {
         return index
       }
@@ -172,6 +178,7 @@ struct ConversationMessageRenderWindow {
     if self.conversationID != conversationID { partStartIndices.removeAll() }
     self.conversationID = conversationID
     firstMessageID = messages.indices.contains(start) ? messages[start].id : nil
+    lastStartIndex = firstMessageID == nil ? nil : start
     lastMessageID = messages.last?.id
     renderedCount = messages.count - start
     revision += 1

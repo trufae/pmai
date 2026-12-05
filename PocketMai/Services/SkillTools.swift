@@ -4,11 +4,11 @@ import MaiDocuments
 
 @MainActor
 enum SkillTools {
-  static var directoryURL: URL {
+  nonisolated static var directoryURL: URL {
     PocketMaiDirectories.filesWorkspaceURL.appendingPathComponent(".pmai/skills", isDirectory: true)
   }
 
-  static func catalog(for conversation: Conversation? = nil, settings: AppSettings)
+  nonisolated static func catalog(for conversation: Conversation? = nil, settings: AppSettings)
     -> AgentSkillCatalog
   {
     guard let conversation, settings.toolSettings.filesWorkspaceAccessEnabled,

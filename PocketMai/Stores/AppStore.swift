@@ -2646,6 +2646,17 @@ final class AppStore: ObservableObject {
   }
 
   func promptCatalog(for conversation: Conversation? = nil) -> PromptCatalog {
+    Self.promptCatalog(for: conversation, settings: settings)
+  }
+
+  func loadPromptCatalog(for conversation: Conversation? = nil) async -> PromptCatalog {
+    let settings = settings
+    return await SidebarSearch.prepare { Self.promptCatalog(for: conversation, settings: settings) }
+  }
+
+  nonisolated private static func promptCatalog(
+    for conversation: Conversation?, settings: AppSettings
+  ) -> PromptCatalog {
     PromptCatalog(system: settings.systemPrompts, user: settings.userPrompts, builtins: [],
       skills: SkillTools.catalog(for: conversation, settings: settings).skills)
   }

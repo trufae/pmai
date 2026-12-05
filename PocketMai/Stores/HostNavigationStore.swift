@@ -171,7 +171,9 @@ final class HostNavigationStore {
         newConversation()
       }
     } catch is CancellationError {
-    } catch { self.error = error.localizedDescription }
+    } catch {
+      if selectedHostID == host.id { self.error = error.localizedDescription }
+    }
   }
 
   var selectedHost: RemoteAgentBookmark? { remotes.host(selectedHostID) }
@@ -335,8 +337,11 @@ final class HostNavigationStore {
     guard sourceID == selectedConversationID, hostID == selectedHostID,
       let fork = await source.fork() else { return false }
     guard sourceID == selectedConversationID, hostID == selectedHostID else { return true }
-    let text = [prompt, PromptComposer.attachmentPromptText(from: attachments)]
-      .filter { !$0.isEmpty }.joined(separator: "\n\n")
+    let text = await SidebarSearch.prepare {
+      [prompt, PromptComposer.attachmentPromptText(from: attachments)]
+        .filter { !$0.isEmpty }.joined(separator: "\n\n")
+    }
+    guard sourceID == selectedConversationID, hostID == selectedHostID else { return true }
     if !text.isEmpty {
       let message = [fork.systemPrompt?.text ?? "", text].filter { !$0.isEmpty }.joined(separator: "\n\n")
       initialPrompt = (fork.id, message)

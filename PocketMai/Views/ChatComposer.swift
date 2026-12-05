@@ -65,10 +65,12 @@ struct ChatComposer: View {
   @State private var attachmentError: String?
   @State private var promptAutocompleteSuppressedCommand: String?
   @State private var localPromptCatalog = PromptCatalog(builtins: [])
+  @State private var localPromptCatalogRevision = 0
   @State private var pendingPromptCompletion: String?
   @State private var composerTextFieldRefreshID = UUID()
   @State private var focusComposerAfterTextFieldRefresh = false
   @State private var draftPersistenceTask: Task<Void, Never>?
+  @State private var documentImportTask: Task<Void, Never>?
 
   private var inputSession: ChatInputSession {
     ChatInputSession(store: store, remoteChat: remoteChat, remoteHosts: remoteHosts)
@@ -184,10 +186,6 @@ struct ChatComposer: View {
     }
   }
 
-  private func refreshLocalPromptCatalog() {
-    localPromptCatalog = store.promptCatalog(for: remoteChat == nil ? inputSession.conversation : nil)
-  }
-
   private var canAttachImage: Bool {
     inputSession.supportsImages
   }
@@ -209,14 +207,22 @@ struct ChatComposer: View {
 
   private var composerPromptUpdates: some View {
     composerControls
-      .task(id: conversationID) { refreshLocalPromptCatalog() }
+      .task(id: PromptCatalogRequest(conversationID: conversationID, revision: localPromptCatalogRevision)) {
+        let catalog = await store.loadPromptCatalog(for: remoteChat == nil ? inputSession.conversation : nil)
+        if !Task.isCancelled { localPromptCatalog = catalog }
+      }
       .task(id: remoteChat?.conversation.cwd) { await remoteChat?.refreshPromptCatalog() }
       .task(id: remoteChat?.connected) { await remoteChat?.refreshPromptCatalog() }
       .onChange(of: draftText.first) { _, first in
-        if let first, PromptSlashCommand.prefixes.contains(first) { refreshLocalPromptCatalog() }
+        if let first, PromptSlashCommand.prefixes.contains(first) { localPromptCatalogRevision += 1 }
       }
-      .onChange(of: store.settings.systemPrompts) { _, _ in refreshLocalPromptCatalog() }
-      .onChange(of: store.settings.userPrompts) { _, _ in refreshLocalPromptCatalog() }
+      .onChange(of: store.settings.systemPrompts) { _, _ in localPromptCatalogRevision += 1 }
+      .onChange(of: store.settings.userPrompts) { _, _ in localPromptCatalogRevision += 1 }
+  }
+
+  private struct PromptCatalogRequest: Equatable {
+    let conversationID: UUID?
+    let revision: Int
   }
 
   private var composerAttachmentDialogs: some View {
@@ -349,6 +355,9 @@ struct ChatComposer: View {
       queuedMessagePendingEdit = nil
     }
     .onDisappear {
+      documentImportTask?.cancel()
+      documentImportTask = nil
+      attachmentConversionMessage = nil
       persistDraftTextNow()
       if remoteChat != nil { liveVoiceSession.stop(cancelResponse: false) }
     }
@@ -504,14 +513,18 @@ struct ChatComposer: View {
 
   private func attachHTML(_ pending: PendingDocumentImport, mode: HTMLAttachmentMode) {
     pendingHTMLImport = nil
-    switch appendDocumentAttachment(
-      data: pending.data, filename: pending.filename, mimeType: pending.mimeType, htmlMode: mode)
-    {
-    case .awaitingAnswer: return
-    case .failed(let message): attachmentError = message
-    case .attached: break
+    documentImportTask = Task {
+      defer { if !Task.isCancelled { documentImportTask = nil } }
+      let outcome = await appendDocumentAttachment(
+        data: pending.data, filename: pending.filename, mimeType: pending.mimeType, htmlMode: mode)
+      guard !Task.isCancelled else { return }
+      switch outcome {
+      case .awaitingAnswer: return
+      case .failed(let message): attachmentError = message
+      case .attached: break
+      }
+      resumeSharedImportAfterAnswer()
     }
-    resumeSharedImportAfterAnswer()
   }
 
   private func copyHTMLToWorkspace(_ pending: PendingDocumentImport) {
@@ -983,9 +996,9 @@ struct ChatComposer: View {
         prompt: submitted,
         attachments: submittedAttachments)
       if !sent {
-        draftText = submitted
-        if !submittedIsCommand { pendingAttachments = submittedAttachments }
-        persistDraftTextNow(submitted, for: submittedConversationID)
+        draftText = [submitted, draftText].filter { !$0.isEmpty }.joined(separator: "\n\n")
+        if !submittedIsCommand { pendingAttachments = submittedAttachments + pendingAttachments }
+        persistDraftTextNow(draftText, for: submittedConversationID)
       }
     }
   }
@@ -1406,57 +1419,77 @@ struct ChatComposer: View {
   private static let documentAttachmentTypes: [UTType] = [.data]
 
   private func importTextAttachment(_ result: Result<URL, Error>) {
-    do {
-      let url = try result.get()
-      let access = url.startAccessingSecurityScopedResource()
-      defer {
-        if access { url.stopAccessingSecurityScopedResource() }
+    documentImportTask?.cancel()
+    attachmentConversionMessage = nil
+    documentImportTask = Task {
+      defer { if !Task.isCancelled { documentImportTask = nil } }
+      do {
+        let url = try result.get()
+        let loaded = try await Task.detached(priority: .userInitiated) {
+          let access = url.startAccessingSecurityScopedResource()
+          defer { if access { url.stopAccessingSecurityScopedResource() } }
+          if AudioTranscriptionService.isAudioFile(url) {
+            return PickedComposerAttachment.audio(try AudioTranscriptionService.stagedCopy(of: url))
+          }
+          return .document(try Self.loadDocument(at: url, filename: url.lastPathComponent))
+        }.value
+        switch loaded {
+        case .audio(let staged):
+          await transcribePickedAudio(staged: staged, filename: url.lastPathComponent)
+        case .document(let loaded):
+          guard !Task.isCancelled else { return }
+          if case .failed(let message) = await attachDocument(loaded) {
+            if !Task.isCancelled { attachmentError = message }
+          }
+        }
+      } catch {
+        if !Task.isCancelled { attachmentError = error.localizedDescription }
       }
-      guard !AudioTranscriptionService.isAudioFile(url) else {
-        transcribePickedAudio(at: url, filename: url.lastPathComponent)
-        return
-      }
-      if case .failed(let message) = importDocument(at: url, filename: url.lastPathComponent) {
-        attachmentError = message
-      }
-    } catch {
-      attachmentError = error.localizedDescription
     }
+  }
+
+  nonisolated private static func loadDocument(at url: URL, filename: String) throws -> LoadedComposerDocument {
+    let data = try DocumentAttachmentImporter.data(at: url)
+    let mimeType = (try? url.resourceValues(forKeys: [.contentTypeKey]).contentType)?.preferredMIMEType
+    return .init(data: data, filename: filename, mimeType: mimeType,
+      kind: DocumentAttachmentImporter.kind(for: data, filename: filename, mimeType: mimeType))
   }
 
   /// Converts a document into a text attachment, the same way for a file picked
   /// in the app and for one shared from another app: Word, EPUB and JSON become
   /// Markdown or an outline, text files travel as they are. A PDF is worth
   /// reading either way, so it asks first and the caller waits for the answer.
-  private func importDocument(at url: URL, filename: String) -> DocumentImportOutcome {
+  private func importDocument(at url: URL, filename: String) async -> DocumentImportOutcome {
     do {
-      let data = try DocumentAttachmentImporter.data(at: url)
-      let mimeType = (try? url.resourceValues(forKeys: [.contentTypeKey]).contentType)?
-        .preferredMIMEType
-      switch DocumentAttachmentImporter.kind(
-        for: data, filename: filename, mimeType: mimeType)
-      {
-      case .pdf:
-        let pending = PendingPDFImport(
-          name: (filename as NSString).deletingPathExtension,
-          data: data,
-          canAttachImages: canAttachImage)
-        guard pending.canAttachImages else {
-          convertPDFToMarkdown(pending)
-          return .attached
-        }
-        pendingPDFImport = pending
-        return .awaitingAnswer
-      case .html:
-        pendingHTMLImport = PendingDocumentImport(
-          data: data, filename: filename, mimeType: mimeType)
-        return .awaitingAnswer
-      default:
-        break
-      }
-      return appendDocumentAttachment(data: data, filename: filename, mimeType: mimeType)
+      let loaded = try await Task.detached(priority: .userInitiated) {
+        try Self.loadDocument(at: url, filename: filename)
+      }.value
+      return await attachDocument(loaded)
     } catch {
       return .failed(error.localizedDescription)
+    }
+  }
+
+  private func attachDocument(_ loaded: LoadedComposerDocument) async -> DocumentImportOutcome {
+    guard !Task.isCancelled else { return .attached }
+    switch loaded.kind {
+    case .pdf:
+      let pending = PendingPDFImport(
+        name: (loaded.filename as NSString).deletingPathExtension,
+        data: loaded.data, canAttachImages: canAttachImage)
+      guard pending.canAttachImages else {
+        convertPDFToMarkdown(pending)
+        return .attached
+      }
+      pendingPDFImport = pending
+      return .awaitingAnswer
+    case .html:
+      pendingHTMLImport = PendingDocumentImport(
+        data: loaded.data, filename: loaded.filename, mimeType: loaded.mimeType)
+      return .awaitingAnswer
+    default:
+      return await appendDocumentAttachment(
+        data: loaded.data, filename: loaded.filename, mimeType: loaded.mimeType)
     }
   }
 
@@ -1466,10 +1499,13 @@ struct ChatComposer: View {
     filename: String,
     mimeType: String?,
     htmlMode: HTMLAttachmentMode = .source
-  ) -> DocumentImportOutcome {
+  ) async -> DocumentImportOutcome {
     do {
-      let imported = try DocumentAttachmentImporter.attachment(
-        data: data, filename: filename, mimeType: mimeType, htmlMode: htmlMode)
+      let imported = try await Task.detached(priority: .userInitiated) {
+        try DocumentAttachmentImporter.attachment(
+          data: data, filename: filename, mimeType: mimeType, htmlMode: htmlMode)
+      }.value
+      guard !Task.isCancelled else { return .attached }
       guard case .file(let file) = imported.content, let text = file.text else {
         return .failed("\(filename) does not contain any text.")
       }
@@ -1478,6 +1514,7 @@ struct ChatComposer: View {
       composerFocused = true
       return .attached
     } catch let error as DocumentImportError {
+      guard !Task.isCancelled else { return .attached }
       switch error {
       case .binaryFile, .notUTF8, .textTooLarge:
         if remoteChat == nil, store.currentConversation != nil {
@@ -1498,34 +1535,29 @@ struct ChatComposer: View {
   /// text under the recording's own name, the same way a shared voice message
   /// is handled. The file is copied first: recognition outlives the picker's
   /// access to it.
-  private func transcribePickedAudio(at url: URL, filename: String) {
-    let staged: URL
-    do {
-      staged = try AudioTranscriptionService.stagedCopy(of: url)
-    } catch {
-      attachmentError = error.localizedDescription
-      return
+  private func transcribePickedAudio(staged: URL, filename: String) async {
+    defer {
+      Task.detached(priority: .utility) { try? FileManager.default.removeItem(at: staged) }
     }
+    guard !Task.isCancelled else { return }
     attachmentConversionMessage = "Transcribing audio..."
+    defer { if !Task.isCancelled { attachmentConversionMessage = nil } }
     let localeIdentifier = store.settings.conversation.speechRecognitionLanguageIdentifier
-    Task { @MainActor in
-      defer {
-        attachmentConversionMessage = nil
-        try? FileManager.default.removeItem(at: staged)
-      }
-      do {
-        store.speechTranscriptionPolicy.configure(store.settings)
-        let transcript = try await AudioTranscriptionService.transcribe(
-          fileURL: staged,
-          localeIdentifier: localeIdentifier,
-          policy: store.speechTranscriptionPolicy)
-        pendingAttachments.append(
-          .textFile(
-            filename: transcriptAttachmentFilename(for: filename),
-            text: transcript,
-            mimeType: "text/plain"))
-        composerFocused = true
-      } catch {
+    do {
+      store.speechTranscriptionPolicy.configure(store.settings)
+      let transcript = try await AudioTranscriptionService.transcribe(
+        fileURL: staged,
+        localeIdentifier: localeIdentifier,
+        policy: store.speechTranscriptionPolicy)
+      guard !Task.isCancelled else { return }
+      pendingAttachments.append(
+        .textFile(
+          filename: transcriptAttachmentFilename(for: filename),
+          text: transcript,
+          mimeType: "text/plain"))
+      composerFocused = true
+    } catch {
+      if !Task.isCancelled {
         attachmentError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
       }
     }
@@ -1861,7 +1893,7 @@ struct ChatComposer: View {
         sharedImportFailures.append("\(item.filename) could not be read.")
         return false
       }
-      switch importDocument(at: url, filename: item.filename) {
+      switch await importDocument(at: url, filename: item.filename) {
       case .attached:
         return false
       case .awaitingAnswer:
@@ -1876,7 +1908,9 @@ struct ChatComposer: View {
   @MainActor
   private func collectSharedImage(_ item: SharedInboxItem) async {
     guard let url = SharedInbox.fileURL(for: item),
-      let data = try? Data(contentsOf: url),
+      let data = try? await Task.detached(priority: .userInitiated, operation: {
+        try Data(contentsOf: url)
+      }).value,
       let image = await AttachmentImageLoader.decodeImageData(data)
     else {
       sharedImportFailures.append("\(item.filename) could not be read.")
@@ -1978,6 +2012,18 @@ struct ChatComposer: View {
   private func imageImportFailureMessage(count: Int) -> String {
     count == 1 ? "1 image could not be read." : "\(count) images could not be read."
   }
+}
+
+private enum PickedComposerAttachment: Sendable {
+  case audio(URL)
+  case document(LoadedComposerDocument)
+}
+
+private struct LoadedComposerDocument: Sendable {
+  let data: Data
+  let filename: String
+  let mimeType: String?
+  let kind: DocumentAttachmentKind
 }
 
 /// What happened to a document handed to `importDocument`.
