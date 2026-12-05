@@ -1170,10 +1170,18 @@ public struct MaiConfiguration: Codable, Equatable, Sendable {
 
   public func save(to url: URL, prettyPrinted: Bool = true) throws {
     try validate()
-    try FileManager.default.createDirectory(
-      at: url.deletingLastPathComponent(),
-      withIntermediateDirectories: true)
-    try encoded(prettyPrinted: prettyPrinted).write(to: url, options: .atomic)
+    let directory = url.deletingLastPathComponent()
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let data = try encoded(prettyPrinted: prettyPrinted)
+    #if os(Windows)
+    // Publish from the same directory through the Windows file replacement API.
+    let staging = directory.appendingPathComponent(".pmai-config-\(UUID()).tmp")
+    defer { try? FileManager.default.removeItem(at: staging) }
+    try data.write(to: staging, options: .withoutOverwriting)
+    try MaiFileReplacement.replaceItem(at: url, withItemAt: staging)
+    #else
+    try data.write(to: url, options: .atomic)
+    #endif
   }
 
   public func validate() throws {

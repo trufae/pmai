@@ -7,6 +7,7 @@ final class SVGImageRenderer: NSObject, WKNavigationDelegate {
   private var continuation: CheckedContinuation<UIImage, Error>?
   private var timeout: Task<Void, Never>?
   private var maxDimension: Int?
+  private var source: String?
 
   private override init() {
     let configuration = WKWebViewConfiguration()
@@ -34,15 +35,11 @@ final class SVGImageRenderer: NSObject, WKNavigationDelegate {
       try Task.checkCancellation()
       return try await withCheckedThrowingContinuation { continuation in
         self.continuation = continuation
-        // Loading SVG as an image disables its scripts and external resources.
+        source = data.base64EncodedString()
         webView.loadHTMLString(
           """
-          <!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
-          <meta http-equiv="Content-Security-Policy"
-            content="default-src 'none'; img-src data:; connect-src data:; style-src 'unsafe-inline'">
-          <style>html,body{margin:0;width:100%;height:100%;background:transparent}
-          img{display:block;width:100%;height:100%;object-fit:contain}</style>
-          <img src="data:image/svg+xml;base64,\(data.base64EncodedString())">
+          <!doctype html><meta http-equiv="Content-Security-Policy"
+            content="default-src 'none'; img-src data:">
           """, baseURL: nil)
         timeout = Task { [weak self] in
           do {
@@ -59,17 +56,20 @@ final class SVGImageRenderer: NSObject, WKNavigationDelegate {
   }
 
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+    guard let source else { return }
+    self.source = nil
     Task {
       do {
-        // Canvas rendering waits for decoding and does not depend on a visible
-        // window, display scale, or a pending WebKit screen update.
+        // Decode in image mode, which disables SVG scripts and external resources.
+        // Keep the image detached so rendering only depends on decoding, not page layout.
         let result = try await webView.callAsyncJavaScript(
           """
-          const image = document.images[0];
-          await image.decode();
-          const source = await (await fetch(image.src)).text();
-          const root = new DOMParser().parseFromString(source, 'image/svg+xml').documentElement;
+          const svg = new TextDecoder().decode(Uint8Array.from(atob(source), c => c.charCodeAt(0)));
+          const root = new DOMParser().parseFromString(svg, 'image/svg+xml').documentElement;
           if (root.localName !== 'svg') throw new Error('Invalid SVG');
+          const image = new Image();
+          image.src = 'data:image/svg+xml;base64,' + source;
+          await image.decode();
           const viewBox = root.viewBox.baseVal;
           const length = value => value.baseVal.unitType !== 2 && value.baseVal.value > 0
             ? value.baseVal.value : 0;
@@ -94,7 +94,7 @@ final class SVGImageRenderer: NSObject, WKNavigationDelegate {
           context.drawImage(image, 0, 0, canvas.width, canvas.height);
           return canvas.toDataURL('image/png').split(',')[1];
           """,
-          arguments: ["maxDimension": maxDimension.map { $0 as Any } ?? NSNull()],
+          arguments: ["source": source, "maxDimension": maxDimension.map { $0 as Any } ?? NSNull()],
           in: nil, contentWorld: .defaultClient)
         guard continuation != nil else { return }
         guard let encoded = result as? String,
@@ -126,6 +126,7 @@ final class SVGImageRenderer: NSObject, WKNavigationDelegate {
   private func finish(_ result: Result<UIImage, Error>) {
     guard let continuation else { return }
     self.continuation = nil
+    source = nil
     timeout?.cancel()
     timeout = nil
     webView.navigationDelegate = nil
