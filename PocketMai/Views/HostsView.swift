@@ -290,6 +290,7 @@ struct RemoteConversationsView: View, Equatable {
   let hosts: HostNavigationStore
   let onShowFolders: () -> Void
   let onSelectConversation: (UUID) -> Void
+  let onNewChat: () -> Void
   let onShowSettings: () -> Void
   var isVisible = true
   @State private var keyboardSelection: UUID?
@@ -327,9 +328,10 @@ struct RemoteConversationsView: View, Equatable {
     let previous = preparedRows?.request
     let sameFolder = previous?.hostID == hosts.selectedHostID && previous?.cwd == hosts.selectedFolderID
     let rows = sameFolder ? preparedRows?.rows ?? [] : []
+    let folderName = hosts.selectedFolderID.flatMap { hosts.selectedHost?.folderLabel(for: $0) }
+    let searchControlsExpanded = searchFocused || !search.isEmpty
     SidebarPanel(
-      title: hosts.selectedFolderID.flatMap { hosts.selectedHost?.folderLabel(for: $0) }
-        ?? "Conversations",
+      title: folderName ?? "Conversations",
       backTitle: "Folders", onBack: onShowFolders
     ) {
       conversationList(rows, isPreparing: request != nil && previous != request)
@@ -338,7 +340,15 @@ struct RemoteConversationsView: View, Equatable {
         ConversationSearchControls(
           text: $search, isFocused: $searchFocused, compact: compact,
           onShowSettings: onShowSettings)
+        if !searchControlsExpanded {
+          FloatingActionIcon(
+            systemImage: "square.and.pencil",
+            accessibilityLabel: folderName.map { "New Chat in \($0)" } ?? "New Chat",
+            compact: compact, action: onNewChat)
+          .disabled(hosts.selectedHost?.requiresApproval == true)
+        }
       }
+      .animation(.easeInOut(duration: 0.2), value: searchControlsExpanded)
     }
     .modifier(SidebarKeyboardNavigation(
       items: hosts.selectedHost?.requiresApproval == true || hosts.selectedFolderID == nil

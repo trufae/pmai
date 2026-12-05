@@ -141,6 +141,7 @@ struct ContentView: View {
                 onSelectConversation: { id in
                   closeHistoryPanel { hosts.selectConversation(id) }
                 },
+                onNewChat: newRemoteConversation,
                 onShowSettings: { showingSettings = true },
                 isVisible: historyVisible && !showingFolders)
                 .equatable()
