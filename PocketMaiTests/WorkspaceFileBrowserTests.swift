@@ -20,7 +20,7 @@ final class WorkspaceFileBrowserTests: XCTestCase {
     let width: CGFloat = 340
     let panel = ChatWorkspacePanel(
       store: store, storeObservation: AppStoreViewObservation(scope: .chat),
-      hosts: HostNavigationStore(remotes: RemoteAgentStore(file: storage.appendingPathComponent("hosts.json"))),
+      hosts: HostNavigationStore(remotes: await RemoteAgentStore(file: storage.appendingPathComponent("hosts.json"))),
       locationOverride: .local(.custom(rootURL: folder, displayName: "Project")),
       page: .constant(.files), isVisible: true, onClose: {}, onInsertPath: { _ in }, onInsertText: { _ in })
     let host = UIHostingController(rootView: panel.frame(width: width))

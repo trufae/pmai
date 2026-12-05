@@ -557,7 +557,7 @@ final class RemoteMessageActionTests: XCTestCase {
     defer { RemoteActionURLProtocol.remove(host: host) }
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
-    let store = RemoteAgentStore(file: directory.appendingPathComponent("connections.json"))
+    let store = await RemoteAgentStore(file: directory.appendingPathComponent("connections.json"))
     let connection = try OpenCodeConnection(
       url: XCTUnwrap(URL(string: "https://\(host)")), token: "test", cwd: "/work")
     let id = try await store.add(connection)

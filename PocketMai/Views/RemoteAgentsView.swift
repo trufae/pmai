@@ -56,6 +56,7 @@ struct RemoteAgentsView: View {
       if let error = store.error { Text(error).foregroundStyle(.red) }
     }
     .navigationTitle("Remote Hosts")
+    .task { await store.load() }
     .sheet(isPresented: $adding) { RemoteAgentConnectionView() }
     .sheet(item: $editing) { host in RemoteAgentConnectionView(initialHost: host) }
     .fullScreenCover(item: $terminalLocation) { RemoteTerminalView(location: $0).environmentObject(appStore) }
@@ -328,6 +329,8 @@ struct RemoteAgentConnectionView: View {
       .modifier(
         RemoteHostDeletionModifier(host: $deleting, store: .shared, onDeleted: { dismiss() }))
       .task {
+        await RemoteAgentStore.shared.load()
+        guard !Task.isCancelled else { return }
         if let host = initialHost {
           name = host.name
           address = host.url.absoluteString

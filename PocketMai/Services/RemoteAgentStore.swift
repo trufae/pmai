@@ -174,14 +174,17 @@ struct RemoteUnsentMessage: Codable, Identifiable, Equatable, Sendable {
 
 @MainActor @Observable
 final class RemoteAgentStore {
-  static let shared = RemoteAgentStore()
+  static let shared = RemoteAgentStore(cacheFile: nil)
   private(set) var connections: [RemoteAgentBookmark] = [] {
     didSet { cacheRevision += 1 }
   }
   private(set) var failedHostIDs: Set<UUID> = []
   var error: String?
   @ObservationIgnored private var draftSelections: [UUID: (hostID: UUID, conversationID: UUID)] = [:]
+  @ObservationIgnored private var draftRevision = 0
   @ObservationIgnored private var didPruneStoredDrafts = false
+  @ObservationIgnored private var loadTask: Task<[RemoteAgentBookmark], Error>?
+  private(set) var isLoaded = false
   private(set) var cacheRevision = 0
   @ObservationIgnored private var pendingCacheWrite: DispatchWorkItem?
   private let file: URL
@@ -192,21 +195,45 @@ final class RemoteAgentStore {
     label: "io.github.trufae.mai.remote-keychain", qos: .userInitiated)
   nonisolated private static let keychainService = "io.github.trufae.mai.acp-gateway"
 
-  init(file: URL? = nil) {
+  convenience init(file: URL) async {
+    self.init(cacheFile: file)
+    await load()
+  }
+
+  private init(cacheFile file: URL?) {
     let directory =
       file?.deletingLastPathComponent()
       ?? FileManager.default.urls(
         for: .applicationSupportDirectory, in: .userDomainMask)[0]
       .appendingPathComponent("RemoteAgents", isDirectory: true)
     self.file = file ?? directory.appendingPathComponent("connections.json")
-    do {
-      try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-      if FileManager.default.fileExists(atPath: self.file.path) {
-        connections = try JSONDecoder().decode(
-          [RemoteAgentBookmark].self, from: Data(contentsOf: self.file))
-        migrateConnections()
+  }
+
+  func load() async {
+    guard !isLoaded else { return }
+    let task: Task<[RemoteAgentBookmark], Error>
+    if let loadTask {
+      task = loadTask
+    } else {
+      let file = file
+      let queue = persistenceQueue
+      task = Task {
+        try await withCheckedThrowingContinuation { continuation in
+          queue.async {
+            continuation.resume(with: Result { try Self.read(file) })
+          }
+        }
       }
-    } catch { self.error = error.localizedDescription }
+      loadTask = task
+    }
+    let result = await task.result
+    guard !isLoaded else { return }
+    switch result {
+    case .success(let bookmarks): connections = bookmarks
+    case .failure(let error): self.error = error.localizedDescription
+    }
+    isLoaded = true
+    loadTask = nil
   }
 
   @discardableResult
@@ -283,6 +310,7 @@ final class RemoteAgentStore {
   /// Credential writes and their bookmark updates are one transaction. Other host edits
   /// may proceed while Keychain IPC or the cache write is in flight.
   private func changeCredentials<T>(_ change: () async throws -> T) async throws -> T {
+    await load()
     if changingCredentials {
       await withCheckedContinuation { credentialWaiters.append($0) }
     } else {
@@ -601,9 +629,10 @@ final class RemoteAgentStore {
 
   func selectDraft(_ conversationID: UUID?, hostID: UUID?, owner: UUID) {
     let previous = draftSelections[owner]
+    guard previous?.hostID != hostID || previous?.conversationID != conversationID else { return }
+    draftRevision += 1
     draftSelections[owner] = if let hostID, let conversationID { (hostID, conversationID) } else { nil }
     guard let previous,
-      previous.hostID != hostID || previous.conversationID != conversationID,
       let index = connections.firstIndex(where: { $0.id == previous.hostID })
     else { return }
     let host = connections[index]
@@ -615,17 +644,41 @@ final class RemoteAgentStore {
     saveInBackground()
   }
 
-  func pruneStoredDrafts() {
-    guard !didPruneStoredDrafts else { return }
-    didPruneStoredDrafts = true
+  func pruneStoredDrafts() async {
+    while !didPruneStoredDrafts, !Task.isCancelled {
+      let snapshot = connections
+      let revision = cacheRevision
+      let selectionRevision = draftRevision
+      var selectedByHost: [UUID: Set<UUID>] = [:]
+      for (hostID, conversationID) in draftSelections.values {
+        selectedByHost[hostID, default: []].insert(conversationID)
+      }
+      let selected = selectedByHost
+      let pruned = await Task.detached(priority: .utility) {
+        Self.pruneStoredDrafts(in: snapshot, keeping: selected)
+      }.value
+      guard !didPruneStoredDrafts, !Task.isCancelled else { return }
+      guard cacheRevision == revision, draftRevision == selectionRevision else { continue }
+      didPruneStoredDrafts = true
+      if let pruned {
+        connections = pruned
+        saveInBackground()
+      }
+    }
+  }
+
+  nonisolated private static func pruneStoredDrafts(
+    in bookmarks: [RemoteAgentBookmark], keeping selected: [UUID: Set<UUID>]
+  ) -> [RemoteAgentBookmark]? {
+    var bookmarks = bookmarks
     var changed = false
-    for index in connections.indices {
-      var host = connections[index]
+    for index in bookmarks.indices {
+      var host = bookmarks[index]
       let oldSnapshot = host.workspace
       let oldCount = host.conversations?.count
       host.workspace?.sessions = oldSnapshot?.historySessions ?? []
       if let chats = host.conversations {
-        let kept = Self.prunedConversations(chats, in: host, keeping: selectedDrafts(in: host.id))
+        let kept = prunedConversations(chats, in: host, keeping: selected[host.id] ?? [])
         if kept.count != chats.count, host.workspace == nil {
           // Older offline caches also use chat paths as their folder inventory.
           var known: Set<String> = [""]
@@ -636,10 +689,10 @@ final class RemoteAgentStore {
         host.conversations = kept
       }
       guard host.workspace != oldSnapshot || host.conversations?.count != oldCount else { continue }
-      connections[index] = host
+      bookmarks[index] = host
       changed = true
     }
-    if changed { saveInBackground() }
+    return changed ? bookmarks : nil
   }
 
   private func selectedDrafts(in hostID: UUID) -> Set<UUID> {
@@ -688,9 +741,20 @@ final class RemoteAgentStore {
     saveInBackground()
   }
 
-  private func migrateConnections() {
+  nonisolated private static func read(_ file: URL) throws -> [RemoteAgentBookmark] {
+    try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+    let data: Data
+    do { data = try Data(contentsOf: file) }
+    catch let error as CocoaError where error.code == .fileReadNoSuchFile { return [] }
+    return migrateConnections(try JSONDecoder().decode([RemoteAgentBookmark].self, from: data))
+  }
+
+  nonisolated private static func migrateConnections(_ bookmarks: [RemoteAgentBookmark])
+    -> [RemoteAgentBookmark]
+  {
     var hosts: [RemoteAgentBookmark] = []
-    for var connection in connections {
+    var indices: [URL: Int] = [:]
+    for var connection in bookmarks {
       if connection.conversations == nil {
         connection.conversations = []
         if connection.sessionID != nil || !connection.messages.isEmpty {
@@ -706,7 +770,7 @@ final class RemoteAgentStore {
         connection.sessionID = nil
         connection.messages = []
       }
-      if let index = hosts.firstIndex(where: { $0.url == connection.url }) {
+      if let index = indices[connection.url] {
         if connection.isPinned == true { hosts[index].isPinned = true }
         hosts[index].conversations =
           (hosts[index].conversations ?? []) + (connection.conversations ?? [])
@@ -719,10 +783,11 @@ final class RemoteAgentStore {
           hosts[index].pinnedConversationIDs = (hosts[index].pinnedConversationIDs ?? []) + [id]
         }
       } else {
+        indices[connection.url] = hosts.count
         hosts.append(connection)
       }
     }
-    connections = hosts
+    return hosts
   }
 
   @discardableResult

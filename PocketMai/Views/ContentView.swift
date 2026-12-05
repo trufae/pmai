@@ -532,6 +532,7 @@ struct ContentView: View {
   }
 
   private func updateRemoteConnections() async {
+    await hosts.restoreSelection()
     guard !Task.isCancelled else { return }
     if store.settings.airplaneModeEnabled {
       hosts.suspendConnections()

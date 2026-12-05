@@ -53,6 +53,7 @@ final class HostNavigationStore {
   private var reconnectDelay: Int? = 1
   private var suspended = false
   private var networkOffline = false
+  private var didRestoreSelection = false
 
   init(
     remotes: RemoteAgentStore = .shared, preferences: UserDefaults? = nil,
@@ -61,6 +62,19 @@ final class HostNavigationStore {
     self.remotes = remotes
     self.preferences = preferences
     self.httpConfiguration = httpConfiguration
+    if remotes.isLoaded { restoreSavedSelection() }
+  }
+
+  func restoreSelection() async {
+    await remotes.load()
+    guard !Task.isCancelled else { return }
+    restoreSavedSelection()
+    await remotes.pruneStoredDrafts()
+  }
+
+  private func restoreSavedSelection() {
+    guard !didRestoreSelection else { return }
+    didRestoreSelection = true
     if let saved = preferences?.string(forKey: "remote.selectedHost"),
       let id = UUID(uuidString: saved), let host = remotes.host(id)
     {
@@ -76,7 +90,6 @@ final class HostNavigationStore {
       if selectedConversationID == nil { newConversation() }
     }
     remotes.selectDraft(selectedConversationID, hostID: selectedHostID, owner: draftSelectionID)
-    remotes.pruneStoredDrafts()
   }
 
   deinit {
@@ -205,6 +218,10 @@ final class HostNavigationStore {
   }
 
   func selectHost(_ id: UUID?, isOffline: Bool) {
+    if !didRestoreSelection {
+      didRestoreSelection = true
+      preferences?.set(id?.uuidString, forKey: "remote.selectedHost")
+    }
     let host = remotes.host(id)
     guard selectedHostID != id || selectedHostRevision != host?.revision else {
       resumeConnections(isOffline: isOffline)

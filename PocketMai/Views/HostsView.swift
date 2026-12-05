@@ -57,6 +57,7 @@ struct HostsView: View, Equatable {
         ForEach(online) { host in remoteRow(host) }
       }
       SidebarGroupedRows(items: offline, groupTitle: { _ in "Offline" }, row: remoteRow)
+      if !hosts.remotes.isLoaded { ProgressView("Loading hosts…").sidebarRow() }
     } actions: { _ in
       Button("Add Host") {
         adding = true

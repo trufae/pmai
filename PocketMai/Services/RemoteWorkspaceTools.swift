@@ -12,6 +12,7 @@ enum PocketMaiRemoteTools {
 
   private static func availableHosts() async -> [RemoteWorkspaceHost] {
     let store = RemoteAgentStore.shared
+    await store.load()
     var result: [RemoteWorkspaceHost] = []
     for host in store.connections where host.agentAccess == true {
       guard let token = try? await store.connectionToken(for: host.id),
