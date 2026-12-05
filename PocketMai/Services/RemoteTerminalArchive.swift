@@ -3,7 +3,7 @@ import Foundation
 /// A JSON header followed by raw PTY bytes. The file length determines the
 /// next read offset, even if the app stops partway through appending a chunk.
 struct RemoteTerminalArchive: Sendable {
-  private static let queue = DispatchQueue(label: "io.github.trufae.mai.terminal-cache", qos: .utility)
+  static let queue = DispatchQueue(label: "io.github.trufae.mai.terminal-cache", qos: .utility)
   private static let retainedBytes = 1024 * 1024
   private let file: URL
   private let legacyFile: URL
@@ -32,7 +32,7 @@ struct RemoteTerminalArchive: Sendable {
   }
 
   func load() async throws -> (Cursor?, Data) {
-    try await onDisk {
+    try await Self.onDisk {
       guard FileManager.default.fileExists(atPath: file.path) else {
         guard let data = try? Data(contentsOf: legacyFile),
           let legacy = try? JSONDecoder().decode(Legacy.self, from: data), legacy.offset >= legacy.transcript.count
@@ -52,12 +52,12 @@ struct RemoteTerminalArchive: Sendable {
   }
 
   func begin(remoteID: String) async throws -> Cursor {
-    try await onDisk { try replace(remoteID: remoteID, offset: 0, bytes: Data()) }
+    try await Self.onDisk { try replace(remoteID: remoteID, offset: 0, bytes: Data()) }
   }
 
   func append(_ bytes: Data, after cursor: Cursor) async throws -> Cursor {
     guard !bytes.isEmpty else { return cursor }
-    return try await onDisk {
+    return try await Self.onDisk {
       let output = try FileHandle(forUpdating: file)
       defer { try? output.close() }
       guard try output.seekToEnd() == UInt64(cursor.fileLength) else {
@@ -84,7 +84,7 @@ struct RemoteTerminalArchive: Sendable {
   }
 
   func remove() async throws {
-    try await onDisk {
+    try await Self.onDisk {
       for url in [legacyFile, file] where FileManager.default.fileExists(atPath: url.path) {
         try FileManager.default.removeItem(at: url)
       }
@@ -100,9 +100,9 @@ struct RemoteTerminalArchive: Sendable {
     return Cursor(remoteID: remoteID, offset: offset, fileLength: data.count, byteCount: bytes.count)
   }
 
-  private func onDisk<T: Sendable>(_ operation: @escaping @Sendable () throws -> T) async throws -> T {
+  static func onDisk<T: Sendable>(_ operation: @escaping @Sendable () throws -> T) async throws -> T {
     try await withCheckedThrowingContinuation { continuation in
-      Self.queue.async { continuation.resume(with: Result(catching: operation)) }
+      queue.async { continuation.resume(with: Result(catching: operation)) }
     }
   }
 }

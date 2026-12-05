@@ -637,7 +637,7 @@ struct ContentView: View {
         !store.settings.isOffline else { return }
       hosts.remotes.addFolder(hostID: host.id, cwd: cwd)
       hosts.selectFolder(cwd)
-      hosts.refresh(isOffline: store.settings.isOffline)
+      hosts.resumeConnections(isOffline: store.settings.isOffline)
     }
   }
 

@@ -556,7 +556,7 @@ private struct FileBrowserPreview: View {
   @State private var loadError: String?
   @State private var editing = false
 
-  private enum Content {
+  private enum Content: Sendable {
     case text(String)
     case image(UIImage, Data)
     case quickLook
@@ -648,23 +648,27 @@ private struct FileBrowserPreview: View {
         type?.conforms(to: format) == true
       }
       let canQuickLook = !file.isPartial && QLPreviewController.canPreview(url as NSURL)
+      let next: Content
       if !file.isPartial,
         let image = await AttachmentImageLoader.decodeImageData(data, maxPixelDimension: 4_096)
       {
-        content = .image(image, data)
+        next = .image(image, data)
       } else if prefersQuickLook && canQuickLook {
-        content = .quickLook
-      } else if let text = BrowserFile.textContent(data, isPartial: file.isPartial) {
-        content = .text(text)
-      } else if canQuickLook {
-        content = .quickLook
+        next = .quickLook
       } else {
-        content = .binary(
-          data.prefix(4096).enumerated().map { index, byte in
-            (index % 16 == 0 ? String(format: "\n%08x  ", index) : "")
-              + String(format: "%02x ", byte)
-          }.joined())
+        let isPartial = file.isPartial
+        next = await Task.detached(priority: .userInitiated) {
+          if let text = BrowserFile.textContent(data, isPartial: isPartial) { return Content.text(text) }
+          if canQuickLook { return .quickLook }
+          return .binary(
+            data.prefix(4096).enumerated().map { index, byte in
+              (index % 16 == 0 ? String(format: "\n%08x  ", index) : "")
+                + String(format: "%02x ", byte)
+            }.joined())
+        }.value
       }
+      try Task.checkCancellation()
+      content = next
     } catch is CancellationError {
     } catch {
       loadError = error.localizedDescription

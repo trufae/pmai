@@ -1,7 +1,7 @@
 import Crypto
 import Foundation
 
-public struct RemoteTerminalEntry: Codable, Identifiable, Equatable {
+public struct RemoteTerminalEntry: Codable, Identifiable, Equatable, Sendable {
   public var id = UUID()
   public let command: String
   public var output: String?
@@ -9,7 +9,7 @@ public struct RemoteTerminalEntry: Codable, Identifiable, Equatable {
   public var isComplete = false
 }
 
-public struct RemoteTerminalBuffer: Codable {
+public struct RemoteTerminalBuffer: Codable, Sendable {
   public static let historyLimit = 500
   public static let entryLimit = 200
   public static let outputLimit = 128_000

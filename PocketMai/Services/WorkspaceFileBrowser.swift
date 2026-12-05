@@ -238,8 +238,10 @@ final class WorkspaceFileBrowser: ObservableObject {
     status = "Saving \(file.url.lastPathComponent)…"
     let task = Task {
       let connection = try await self.activeConnection()
+      let data = await Task.detached(priority: .userInitiated) { Data(text.utf8) }.value
+      try Task.checkCancellation()
       let revision = try await connection.write(
-        file.originalPath, data: Data(text.utf8), expectedVersion: version)
+        file.originalPath, data: data, expectedVersion: version)
       if self.preview?.id == file.id {
         self.preview?.version = revision
       }
@@ -268,7 +270,7 @@ final class WorkspaceFileBrowser: ObservableObject {
 
   func close() {
     cancel()
-    for folder in temporaryFolders { try? FileManager.default.removeItem(at: folder) }
+    Self.removeTemporaryFolders(temporaryFolders)
     temporaryFolders.removeAll()
   }
 
@@ -284,8 +286,19 @@ final class WorkspaceFileBrowser: ObservableObject {
   private func release(_ file: BrowserFile?) {
     guard let file else { return }
     let folder = file.url.deletingLastPathComponent()
-    try? FileManager.default.removeItem(at: folder)
+    Self.removeTemporaryFolders([folder])
     temporaryFolders.removeAll { $0 == folder }
+  }
+
+  nonisolated private static func removeTemporaryFolders(_ folders: [URL]) {
+    guard !folders.isEmpty else { return }
+    transferQueue.async {
+      for folder in folders { try? FileManager.default.removeItem(at: folder) }
+    }
+  }
+
+  nonisolated private static func closeFile(_ handle: FileHandle) {
+    transferQueue.async { try? handle.close() }
   }
 
   private func run(_ status: String, _ body: @escaping @MainActor () async throws -> Void) {
@@ -364,7 +377,7 @@ final class WorkspaceFileBrowser: ObservableObject {
     var completed = false
     defer {
       if !completed {
-        try? FileManager.default.removeItem(at: folder)
+        Self.removeTemporaryFolders([folder])
         temporaryFolders.removeAll { $0 == folder }
       }
     }
@@ -375,7 +388,7 @@ final class WorkspaceFileBrowser: ObservableObject {
       }
       return try FileHandle(forWritingTo: destination)
     }
-    defer { try? handle.close() }
+    defer { Self.closeFile(handle) }
     var offset = 0
     var version: String?
     var size = entry.size
@@ -409,7 +422,7 @@ final class WorkspaceFileBrowser: ObservableObject {
       }
       return (try FileHandle(forReadingFrom: url), info.fileSize)
     }
-    defer { try? handle.close() }
+    defer { Self.closeFile(handle) }
     let destination =
       destination ?? URL(fileURLWithPath: path).appendingPathComponent(url.lastPathComponent).path
     let response = try await request(.init(.uploadBegin, path: destination, overwrite: overwrite))

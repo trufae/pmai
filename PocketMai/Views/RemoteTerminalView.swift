@@ -51,6 +51,7 @@ private final class RemoteTerminalController: ObservableObject {
   func start(_ location: RemoteTerminalLocation, offline: Bool) {
     guard reader == nil, workspace == nil, !closed else { return }
     self.location = location
+    fallback = false
     reader = Task { [self] in
       defer { reader = nil }
       do {
@@ -59,7 +60,10 @@ private final class RemoteTerminalController: ObservableObject {
           try Task.checkCancellation()
           cursor = savedCursor
           needsRepaint = savedCursor?.remoteID != nil
-          if !transcript.isEmpty { view?.feed(byteArray: Array(transcript)[...]) }
+          if !transcript.isEmpty {
+            view?.resetToInitialState()
+            try await replay(transcript)
+          }
           loadedArchive = true
         }
         guard !offline else { throw InternetAccessError.offline }
@@ -111,9 +115,9 @@ private final class RemoteTerminalController: ObservableObject {
             }
           }
         } else {
+          try await loadHistory(location)
           fallback = true
           status = "Command mode"
-          loadHistory(location)
           feed("\r\nCommand mode: each command starts in \(location.cwd).\r\nInteractive programs require a pmai host with terminal support.\r\n")
           prompt()
         }
@@ -249,26 +253,53 @@ private final class RemoteTerminalController: ObservableObject {
     outputCursor = output
   }
 
-  private func loadHistory(_ location: RemoteTerminalLocation) {
+  private func loadHistory(_ location: RemoteTerminalLocation) async throws {
     let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
       .appendingPathComponent("RemoteTerminals", isDirectory: true)
     let file = RemoteTerminalBuffer.fileURL(hostID: location.host.id, endpoint: location.host.url,
       cwd: location.cwd, directory: directory)
-    historyFile = file
-    buffer = .load(from: file)
-    for entry in buffer.entries {
-      feed("$ \(entry.command)\r\n")
-      if let output = entry.output { feed(output + "\r\n") }
+    let (buffer, transcript) = try await RemoteTerminalArchive.onDisk {
+      let buffer = RemoteTerminalBuffer.load(from: file)
+      let transcript = buffer.entries.map { entry in
+        let output = entry.output.map { $0 + "\r\n" } ?? ""
+        return Self.terminalText("$ \(entry.command)\r\n" + output)
+      }.joined()
+      return (buffer, Data(transcript.utf8))
     }
+    try Task.checkCancellation()
+    view?.resetToInitialState()
+    try await replay(transcript)
+    historyFile = file
+    self.buffer = buffer
   }
 
   private func saveHistory() {
     guard let historyFile else { return }
-    do { try buffer.save(to: historyFile) } catch { self.error = "Couldn’t save history: \(error.localizedDescription)" }
+    let snapshot = buffer
+    RemoteTerminalArchive.queue.async { [weak self] in
+      do { try snapshot.save(to: historyFile) } catch {
+        let message = error.localizedDescription
+        Task { @MainActor [weak self] in self?.error = "Couldn’t save history: \(message)" }
+      }
+    }
+  }
+
+  private func replay(_ data: Data) async throws {
+    let bytes = await Task.detached(priority: .userInitiated) { Array(data) }.value
+    for offset in stride(from: 0, to: bytes.count, by: 8 * 1024) {
+      try Task.checkCancellation()
+      view?.feed(byteArray: bytes[offset..<min(offset + 8 * 1024, bytes.count)])
+      await Task.yield()
+    }
+    try Task.checkCancellation()
+  }
+
+  nonisolated private static func terminalText(_ text: String) -> String {
+    text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\n", with: "\r\n")
   }
 
   private func feed(_ text: String) {
-    view?.feed(text: text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\n", with: "\r\n"))
+    view?.feed(text: Self.terminalText(text))
   }
   private func prompt() { feed("$ ") }
   private func redrawCommand() { feed("\r\u{1b}[2K$ " + command) }
@@ -330,13 +361,15 @@ private final class RemoteTerminalController: ObservableObject {
 
 @MainActor
 private final class RemoteTerminalDeck: ObservableObject {
-  @Published var tabs: [RemoteTerminalController]
-  @Published var selected: UUID {
+  @Published private(set) var tabs: [RemoteTerminalController] = []
+  @Published private(set) var loaded = false
+  @Published var error: String?
+  @Published var selected = UUID() {
     didSet {
       if tabs.contains(where: { $0.id == selected }) { visited.insert(selected) }
     }
   }
-  private(set) var visited: Set<UUID>
+  private(set) var visited: Set<UUID> = []
   private let index: URL
   private let directory: URL
 
@@ -345,16 +378,25 @@ private final class RemoteTerminalDeck: ObservableObject {
       .appendingPathComponent("RemoteTerminals", isDirectory: true)
     index = RemoteTerminalBuffer.fileURL(hostID: location.host.id, endpoint: location.host.url,
       cwd: location.cwd, directory: directory).appendingPathExtension("tabs")
-    let saved = (try? Data(contentsOf: index)).flatMap { try? JSONDecoder().decode([UUID].self, from: $0) } ?? []
+  }
+
+  func load() async {
+    guard !loaded else { return }
+    let index = index
+    let saved = (try? await RemoteTerminalArchive.onDisk {
+      try JSONDecoder().decode([UUID].self, from: Data(contentsOf: index))
+    }) ?? []
+    guard !Task.isCancelled, !loaded else { return }
     let ids = saved.isEmpty ? [UUID()] : Array(saved.prefix(8))
     let sessionDirectory = directory
     tabs = ids.map { RemoteTerminalController(id: $0, directory: sessionDirectory) }
     visited = [ids[0]]
     selected = ids[0]
-    save()
+    loaded = true
+    if saved.isEmpty { save() }
   }
   func add() {
-    guard tabs.count < 8 else { return }
+    guard loaded, tabs.count < 8 else { return }
     let controller = RemoteTerminalController(id: UUID(), directory: directory)
     tabs.append(controller)
     selected = controller.id
@@ -368,10 +410,18 @@ private final class RemoteTerminalDeck: ObservableObject {
     save()
   }
   private func save() {
-    do {
-      try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-      try JSONEncoder().encode(tabs.map(\.id)).write(to: index, options: .atomic)
-    } catch { tabs.first?.error = "Couldn’t save terminal tabs: \(error.localizedDescription)" }
+    let ids = tabs.map(\.id)
+    let index = index
+    let directory = directory
+    RemoteTerminalArchive.queue.async { [weak self] in
+      do {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try JSONEncoder().encode(ids).write(to: index, options: .atomic)
+      } catch {
+        let message = error.localizedDescription
+        Task { @MainActor [weak self] in self?.error = "Couldn’t save terminal tabs: \(message)" }
+      }
+    }
   }
 }
 
@@ -421,10 +471,13 @@ struct RemoteTerminalView: View {
             if keyboardVisible { _ = view.resignFirstResponder() } else { _ = view.becomeFirstResponder() }
           }
         }
+        .disabled(!deck.loaded)
       }
       .padding(.horizontal, 12).frame(height: 38)
       ZStack {
-        if deck.tabs.isEmpty {
+        if !deck.loaded {
+          ProgressView("Loading terminals…")
+        } else if deck.tabs.isEmpty {
           Button("New Terminal", systemImage: "plus") { deck.add() }
         }
         ForEach(deck.tabs.filter { deck.visited.contains($0.id) }, id: \.id) { tab in
@@ -444,12 +497,14 @@ struct RemoteTerminalView: View {
           pinchFontSize = nil
         })
       if let active { TerminalStatus(controller: active) }
+      if let error = deck.error { Text(error).font(.caption2).foregroundStyle(.red).padding(4) }
     }
     .background(.black).foregroundStyle(.white)
     .buttonStyle(.plain)
     .interactiveDismissDisabled(!embedded)
     .presentationDetents([.large])
     .presentationDragIndicator(.hidden)
+    .task { await deck.load() }
     .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in keyboardVisible = true }
     .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in keyboardVisible = false }
     .onChange(of: scenePhase) { _, phase in
