@@ -55,6 +55,11 @@ struct WorkspaceGitView: View {
       }
       .padding(.horizontal, 16)
       .padding(.vertical, 8)
+      if let current = repository?.currentWorktree {
+        let box = context?.boxID.map { " · Box \($0.prefix(8).lowercased())" } ?? ""
+        Label(current.branchLabel + box, systemImage: "arrow.triangle.branch")
+          .font(.caption).foregroundStyle(.secondary).lineLimit(1).padding(.bottom, 8)
+      }
 
       Group {
         if isOffline {
@@ -170,6 +175,10 @@ struct WorkspaceGitView: View {
     ForEach(repository.worktrees) { worktree in
       Section {
         worktreeRow(worktree, isCurrent: repository.currentWorktree?.id == worktree.id)
+        ForEach(context?.agents(in: worktree) ?? []) { activity in
+          Label("Running · \(activity.agent) · \(activity.title)", systemImage: "bolt.circle")
+            .font(.caption).foregroundStyle(.secondary)
+        }
         ForEach(context?.conversations(in: worktree).filter { $0.isArchived != true } ?? []) { chat in
           Button { onOpenConversation(chat) } label: {
             Label(chat.title, systemImage: chat.fork == nil ? "bubble.left" : "arrow.branch")

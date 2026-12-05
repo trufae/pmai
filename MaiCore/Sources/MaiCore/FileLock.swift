@@ -27,7 +27,7 @@ public enum MaiFileLockError: Error, Equatable, Sendable, LocalizedError {
   }
 }
 
-/// An exclusive, cross-process lock held until this owner is released. The
+/// A cross-process lock held until this owner is released. The
 /// caller creates the parent directory and keeps the sidecar file in place.
 public final class MaiFileLock: @unchecked Sendable {
   #if os(Windows)
@@ -36,7 +36,7 @@ public final class MaiFileLock: @unchecked Sendable {
   private let descriptor: Int32
   #endif
 
-  public init(url: URL, wait: Bool = true) throws {
+  public init(url: URL, wait: Bool = true, shared: Bool = false) throws {
     #if os(Windows)
     guard let native = url.withUnsafeFileSystemRepresentation({ pointer in
       pointer.map { String(cString: $0) }
@@ -60,7 +60,7 @@ public final class MaiFileLock: @unchecked Sendable {
         throw MaiFileLockError.symbolicLink
       }
       var range = OVERLAPPED()
-      let flags = DWORD(LOCKFILE_EXCLUSIVE_LOCK) | (wait ? 0 : DWORD(LOCKFILE_FAIL_IMMEDIATELY))
+      let flags = (shared ? 0 : DWORD(LOCKFILE_EXCLUSIVE_LOCK)) | (wait ? 0 : DWORD(LOCKFILE_FAIL_IMMEDIATELY))
       // The handle is synchronous; the exclusive range may extend past EOF.
       guard LockFileEx(opened, flags, 0, 1, 0, &range) else {
         let code = GetLastError()
@@ -84,7 +84,7 @@ public final class MaiFileLock: @unchecked Sendable {
       if errno == ELOOP { throw MaiFileLockError.symbolicLink }
       throw MaiFileLockError.system(operation: "open", code: Int(errno))
     }
-    while flock(fd, LOCK_EX | (wait ? 0 : LOCK_NB)) != 0 {
+    while flock(fd, (shared ? LOCK_SH : LOCK_EX) | (wait ? 0 : LOCK_NB)) != 0 {
       let code = errno
       if code == EINTR { continue }
       close(fd)

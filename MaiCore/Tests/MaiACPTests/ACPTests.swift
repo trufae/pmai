@@ -1193,6 +1193,7 @@ func acpWorktreeFork() async throws {
   try git(["init", "-q", "-b", "main"])
   try git(["-c", "user.name=Test", "-c", "user.email=test@example.test",
     "commit", "--allow-empty", "-qm", "base"])
+  try git(["branch", "alternative"])
   let outside = temporary.appendingPathComponent("unserved")
   try git(["worktree", "add", "-qb", "private-branch", "--", outside.path, "HEAD"])
 
@@ -1219,6 +1220,26 @@ func acpWorktreeFork() async throws {
   let context = try JSONDecoder().decode(WorkspaceGitContext.self, from: JSONEncoder().encode(listing))
   let checkout = try #require(context.newCheckout)
   #expect(context.repository?.worktrees.map(\.branchLabel) == ["main", "pmai/comparison"])
+
+  func workspaceGit(_ action: String) async throws -> WorkspaceGitContext {
+    let response = try await client.request(ACP.Method.workspaceGit, params: .object([
+      "cwd": .string(checkout), "action": .string(action), "name": .string("alternative"),
+      "includeConversations": .bool(true),
+    ]), timeout: 10)
+    return try JSONDecoder().decode(WorkspaceGitContext.self, from: JSONEncoder().encode(response))
+  }
+  do {
+    let run = try #require(try LocalGitWorkspace(directory: URL(fileURLWithPath: checkout))
+      .registerRun(agent: "builder", title: "Building in the fork", conversationID: original.id.uuidString))
+    defer { withExtendedLifetime(run) {} }
+    let activity = try await workspaceGit("inspect")
+    let current = try #require(activity.repository?.currentWorktree)
+    #expect(activity.agents(in: current).map(\.agent) == ["builder"])
+    await #expect(throws: JSONRPCError.self) { try await workspaceGit("switchBranch") }
+  }
+  let switched = try await workspaceGit("switchBranch")
+  #expect(switched.repository?.currentWorktree?.branchLabel == "alternative")
+  #expect(switched.activeAgents?.isEmpty == true)
 
   func fork(into destination: String) async throws -> JSONValue {
     try await client.request(ACP.Method.sessionForkWorkspace, params: .object([

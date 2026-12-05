@@ -534,6 +534,7 @@ public actor ACPServer {
       }
       let name = fields["name"]?.stringValue ?? ""
       let arguments: [String]
+      let lease: MaiFileLock?
       switch action {
       case .inspect: return .null
       case .switchBranch:
@@ -545,8 +546,10 @@ public actor ACPServer {
           return ($0.busy || !$0.children.isEmpty || $0.voiceBusy)
             && (path == root || path.hasPrefix(root + "/"))
         }) else { throw JSONRPCError.invalidParams("Stop running agents in this checkout before switching branches.") }
+        lease = try git.branchChangeLease()
         arguments = ["switch", "--no-guess", "--no-overwrite-ignore", "--", branch.name]
       case .createWorktree:
+        lease = nil
         let parent = try git.defaultWorktreeParent(in: current).resolvingSymlinksInPath()
         let authorized = try canAccess(parent) ? parent : git.metadataWorktreeParent().resolvingSymlinksInPath()
         guard canAccess(authorized) else {
@@ -556,6 +559,7 @@ public actor ACPServer {
         newCheckout = plan.checkout.path
         arguments = plan.arguments
       }
+      defer { withExtendedLifetime(lease) {} }
       try authorize()
       guard connected else { throw JSONRPCTransportError.closed }
       let command = (["git", "--no-pager"] + arguments).map {
@@ -580,8 +584,17 @@ public actor ACPServer {
           && canAccess(URL(fileURLWithPath: info.cwd).resolvingSymlinksInPath())
       }
     } else { listings = [] }
+    let activeAgents: [WorkspaceGitActivity]?
+    if fields["includeConversations"]?.boolValue == true, let repository {
+      let worktrees = repository.worktrees.filter(\.canBrowse)
+      activeAgents = await Task.detached(priority: .utility) {
+        worktrees.flatMap { worktree in
+          (try? LocalGitWorkspace(directory: URL(fileURLWithPath: worktree.path)).activeRuns()) ?? []
+        }
+      }.value
+    } else { activeAgents = nil }
     let context = WorkspaceGitContext(repository: repository, boxID: git.environment["PMAI_BOX_ID"],
-      conversations: listings, newCheckout: newCheckout)
+      conversations: listings, newCheckout: newCheckout, activeAgents: activeAgents)
     return try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(context))
     #else
     throw JSONRPCError.methodNotFound(ACP.Method.workspaceGit)
@@ -1415,6 +1428,10 @@ public actor ACPServer {
       guard !task.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
         throw JSONRPCError.invalidParams("Enter a task for the subagent")
       }
+      #if !os(iOS)
+      let activity = try LocalGitWorkspace(directory: saved.workingDirectory)
+        .registerRun(agent: saved.definition?.id ?? agent.id, title: task, conversationID: id)
+      #endif
       sessions[id]?.busy = true
       defer { sessions[id]?.busy = false }
       var request = try await sessionRequest(id)
@@ -1433,7 +1450,10 @@ public actor ACPServer {
       let scope = AgentExecutionScope(sessionID: id, workingDirectory: saved.workingDirectory)
       let childRequest = request
       let childTask = Task { [runtime] in
-        try await AgentExecutionScope.$current.withValue(scope) {
+        #if !os(iOS)
+        defer { withExtendedLifetime(activity) {} }
+        #endif
+        return try await AgentExecutionScope.$current.withValue(scope) {
           try await runtime.run(childRequest, process: pid)
         }
       }
@@ -1466,6 +1486,11 @@ public actor ACPServer {
     var settings = ConfiguredVoice()
     if let language = fields["language"]?.stringValue { settings.language = language }
     try settings.validate()
+    #if !os(iOS)
+    let activity = try LocalGitWorkspace(directory: saved.workingDirectory)
+      .registerRun(agent: (saved.definition?.id ?? agent.id) + ".voice", title: saved.displayTitle, conversationID: id)
+    defer { withExtendedLifetime(activity) {} }
+    #endif
     sessions[id]?.voiceBusy = true
     sessions[id]?.voiceTurnID = turnID
     sessions[id]?.voiceCancelled = false
@@ -1556,7 +1581,7 @@ public actor ACPServer {
   }
 
   private func runPrompt(params: JSONValue?) async throws -> JSONValue {
-    guard let id = params?.objectValue?["sessionId"]?.stringValue, sessions[id] != nil else {
+    guard let id = params?.objectValue?["sessionId"]?.stringValue, let saved = sessions[id]?.saved else {
       throw JSONRPCError.invalidParams("unknown sessionId")
     }
     guard sessions[id]?.busy != true, !loadingSessions.contains(id) else {
@@ -1570,6 +1595,13 @@ public actor ACPServer {
     }) else {
       throw JSONRPCError.invalidParams("prompt is empty")
     }
+    #if !os(iOS)
+    let activity = try LocalGitWorkspace(directory: saved.workingDirectory).registerRun(
+      agent: saved.definition?.id ?? agent.id,
+      title: AgentChat.isPlaceholderTitle(saved.displayTitle) ? AgentChat.derivedTitle(from: text) ?? saved.displayTitle : saved.displayTitle,
+      conversationID: id)
+    defer { withExtendedLifetime(activity) {} }
+    #endif
     sessions[id]?.busy = true
     sessions[id]?.liveUpdates = []
     await sessionState(id)

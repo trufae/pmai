@@ -145,6 +145,11 @@ public struct WorkspaceGitContext: Codable, Sendable {
   public let boxID: String?
   public let conversations: [ACPSessionInfo]
   public let newCheckout: String?
+  public var activeAgents: [WorkspaceGitActivity]? = nil
+
+  public func agents(in worktree: WorkspaceGitRepository.Worktree) -> [WorkspaceGitActivity] {
+    (activeAgents ?? []).filter { $0.checkout == worktree.path }
+  }
 
   public func conversations(in worktree: WorkspaceGitRepository.Worktree) -> [ACPSessionInfo] {
     let paths = (repository?.worktrees ?? []).map(\.path).sorted { $0.count > $1.count }

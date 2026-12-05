@@ -41,7 +41,21 @@ public struct LocalGitWorkspace: Sendable {
 
   public func switchBranch(_ branch: WorkspaceGitRepository.Branch) throws {
     guard branch.canSwitch else { throw WorkspaceFileError("Choose a local branch to switch to.") }
+    let lease = try branchChangeLease()
+    defer { withExtendedLifetime(lease) {} }
     _ = try git(["switch", "--no-guess", "--no-overwrite-ignore", "--", branch.name]).checked()
+  }
+
+  func administrativeDirectory() throws -> URL? {
+    let result = try git(["rev-parse", "--absolute-git-dir"], diagnostics: false)
+    guard result.status == 0 else { return nil }
+    return URL(fileURLWithPath: String(decoding: result.data.dropLast(), as: UTF8.self), isDirectory: true)
+  }
+
+  func checkoutRoot() throws -> String? {
+    let result = try git(["rev-parse", "--show-toplevel"], diagnostics: false)
+    guard result.status == 0 else { return nil }
+    return String(decoding: result.data.dropLast(), as: UTF8.self)
   }
 
   /// New worktrees start from a commit. Existing checkout contents stay with their worktree.
