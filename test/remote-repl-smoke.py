@@ -516,6 +516,12 @@ def run():
         client_dir = root / "client"
         for path in projects + [client_dir]:
             path.mkdir()
+        def git(*args):
+            return subprocess.run(["git", *args], cwd=projects[0], env=clean_environment(),
+                                  check=True, capture_output=True, timeout=25)
+        git("init", "-q", "-b", "main")
+        git("-c", "user.name=Smoke Test", "-c", "user.email=smoke@example.test",
+            "commit", "--allow-empty", "-qm", "base")
         config = root / "pmai.json"
         settings = {"defaultAgent": "main", "providers": [{"id": "hello", "kind": "hello"}],
                     "agents": [{"id": "main", "provider": "hello", "model": "hello",
@@ -660,6 +666,25 @@ def run():
             client.wait("took ")
             assert set(chats(projects[0], home)) == source_ids, "restart created another remote conversation"
             assert any("resume remote" in json.dumps(m) for c in chats(projects[0], home).values() for m in c["messages"])
+            client.send("/fork --worktree comparison -- Follow-up on the remote checkout")
+            client.wait("Forked chat in server")
+            checkout = next((root / "one.pmai-worktrees").iterdir())
+            def fork_reply():
+                for chat in chats(checkout, home).values():
+                    if any(m["role"] == "assistant" and "Follow-up on the remote checkout" in json.dumps(m)
+                           for m in chat["messages"]):
+                        return chat
+                return None
+            try:
+                remote_fork = wait_for(fork_reply, "reply saved in the remote worktree fork")
+            except AssertionError:
+                raise AssertionError(client.path.read_text())
+            assert "remote hello" in json.dumps(remote_fork["messages"]), remote_fork
+            assert "Follow-up on the remote checkout" in json.dumps(remote_fork["messages"]), remote_fork
+            assert remote_fork["fork"]["parentID"].lower() in source_ids, remote_fork
+            assert "Follow-up on the remote checkout" not in json.dumps(chats(projects[0], home)), source_ids
+            client.send("/git")
+            client.wait("pmai/comparison ·")
             client.close()
             client = None
             print("Server approval/rejection, CLI pairing, local chat preservation, and remote session recovery across restart: passed", flush=True)

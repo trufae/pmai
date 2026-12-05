@@ -433,6 +433,7 @@ extension MaiCLI {
     var visibleChatID = session.id
     var savedForks: (rootID: UUID, projectID: UUID, entries: [REPLForkTree.Entry])?
     var checkoutBranch: String?
+    var remoteGitStatus: (provider: ProviderID, cwd: String, branch: String?, box: String?)?
     var tabs = [session.id]
     var usesChatTabs = false
     var promptChatScope: UUID? { usesChatTabs ? session.id : nil }
@@ -958,10 +959,15 @@ extension MaiCLI {
         return (modal.status, false)
       }
       var facts: [String] = []
-      if !session.profile.provider.rawValue.hasPrefix("remote."), let checkoutBranch {
-        facts.append("git \(visibleUITitle(checkoutBranch))")
+      let isRemote = session.profile.provider.rawValue.hasPrefix("remote.")
+      if let branch = isRemote ? remoteGitStatus?.branch : checkoutBranch {
+        facts.append("git \(visibleUITitle(branch))")
       }
-      if let box = ProcessInfo.processInfo.environment["PMAI_BOX_ID"] {
+      if isRemote, let name = remoteGitStatus?.provider,
+        let label = configuration?.providers.first(where: { $0.id == name.rawValue })?.displayName {
+        facts.append(visibleUITitle(label))
+      }
+      if let box = isRemote ? remoteGitStatus?.box : ProcessInfo.processInfo.environment["PMAI_BOX_ID"] {
         facts.append("box \(box.prefix(8).lowercased())")
       }
       let offline = await runtime.internetAccessPolicy().isOffline
@@ -1061,7 +1067,7 @@ extension MaiCLI {
       } else if case .agent(let pid) = loop.focus {
         prompt = "#\(pid.rawValue)> "
       } else {
-        let branch = session.profile.provider.rawValue.hasPrefix("remote.") ? nil : checkoutBranch
+        let branch = session.profile.provider.rawValue.hasPrefix("remote.") ? remoteGitStatus?.branch : checkoutBranch
         let location = visibleUITitle(currentDirectoryName())
         prompt = location + (branch.map { " [\(visibleUITitle($0))]" } ?? "") + "> "
       }
@@ -1126,6 +1132,7 @@ extension MaiCLI {
         !loop.drainingThen || duringForeground else { return }
       let git = LocalGitWorkspace(directory: AgentExecutionScope.directory)
       checkoutBranch = await Task.detached(priority: .utility) { try? git.branchLabel() }.value
+      await refreshRemoteGitStatus()
       await refreshTerminalSettings()
       if screen == nil {
         // Announcing while the classic editor owns the row would corrupt it,
@@ -1409,8 +1416,13 @@ extension MaiCLI {
       let voiceSink = pid == voicePID ? voiceSession : nil
       await voiceSink?.beginReply()
       if let chatID { await publishRemoteChat(chatID, running: true) }
+      let localGit = request.provider.rawValue.hasPrefix("remote.") ? nil : LocalGitWorkspace(directory: AgentExecutionScope.directory)
+      let title = session.chat.displayTitle
       let task = Task {
-        try await withTaskCancellationHandler {
+        let activity = try localGit?.registerRun(agent: request.agentID, title: title,
+          conversationID: ownerChatID.uuidString.lowercased())
+        defer { withExtendedLifetime(activity) {} }
+        return try await withTaskCancellationHandler {
           try await REPLChatScope.$id.withValue(ownerChatID) {
             try await FileAccessLog.$current.withValue(fileAccessLog) {
               try await runtime.run(request, process: pid, deliverToParent: notifyParent) { event in
@@ -2574,9 +2586,31 @@ extension MaiCLI {
     func forkChat(_ message: String, into choice: GitWorktreeChoice?) async throws {
       let chatID = session.id
       let title = AgentChat.derivedTitle(from: message) ?? ""
-      if let choice {
+      if let remote = try currentRemoteGit() {
         try await requireIdleWorkspace()
-        try requireLocalGit()
+        guard let provider = await runtime.registeredProvider(session.profile.provider) as? ACPProvider else {
+          throw JSONRPCError.invalidParams("This remote host does not support forking conversations.")
+        }
+        guard var chat = await snapshotFork(title: title) else { return }
+        let cwd: String?
+        if let choice {
+          cwd = try await remoteCheckout(choice, remote: remote)
+        } else { cwd = nil }
+        let directory = AgentExecutionScope.directory
+        let copy = try await provider.forkRemoteChat(sessionID: session.sessionID, localDirectory: directory,
+          options: session.profile.options, destinationCwd: cwd)
+        try await provider.adoptRemoteChat(copy.sessionID, sessionID: chat.sessionID, localDirectory: directory)
+        chat.primaryAgent.options.additional[ACPProvider.remoteCheckoutOption] = .string(copy.cwd)
+        workspace.upsert(chat, selecting: true)
+        openChatTab(chat)
+        await restoreSavedSubagents()
+        await saveWorkspace(&workspace, store: store, terminal: terminal, keepingTabs: tabs)
+        await refreshChatIdentity()
+        await terminal.note("Forked chat in \(remote.host.name) · \(copy.cwd).")
+        if !message.isEmpty { await deliver(message, to: .main, echo: message) }
+        return
+      } else if let choice {
+        try await requireIdleWorkspace()
         guard let chat = await snapshotFork(title: title) else { return }
         let directory = try await resolveWorktree(choice)
         if directory.path == project.workingDirectory {
@@ -2601,10 +2635,51 @@ extension MaiCLI {
       }
     }
 
-    func requireLocalGit() throws {
-      guard !session.profile.provider.rawValue.hasPrefix("remote.") else {
-        throw JSONRPCError.invalidParams("This chat runs on a remote host. Use its remote workspace Git controls.")
+    func currentRemoteGit() throws -> REPLRemoteGit? {
+      let provider = session.profile.provider.rawValue
+      guard provider.hasPrefix("remote.") else { return nil }
+      let name = String(provider.dropFirst("remote.".count))
+      let hosts = remoteServer.hosts
+      let host = try hosts.host(name)
+      let cwd = session.profile.options.additional[ACPProvider.remoteCheckoutOption]?.stringValue ?? host.cwd
+      return REPLRemoteGit(host: try hosts.connection(for: host), cwd: cwd)
+    }
+
+    func refreshRemoteGitStatus() async {
+      guard !(await runtime.internetAccessPolicy().isOffline),
+        let remote = try? currentRemoteGit() else { remoteGitStatus = nil; return }
+      let provider = session.profile.provider
+      if remoteGitStatus?.provider == provider, remoteGitStatus?.cwd == remote.cwd { return }
+      remoteGitStatus = (provider, remote.cwd, nil, nil)
+      if let context = try? await remote.use({ try await $0.gitContext() }) {
+        remoteGitStatus = (provider, remote.cwd, context.repository?.currentWorktree?.branchLabel, context.boxID)
       }
+    }
+
+    func remoteCheckout(_ choice: GitWorktreeChoice, remote: REPLRemoteGit) async throws -> String {
+      guard !(await runtime.internetAccessPolicy().isOffline) else { throw InternetAccessError.offline }
+      return try await remote.use { connection in
+        switch choice {
+        case .existing(let selector):
+          guard let repo = try await WorkspaceGitRepository.load(on: connection) else {
+            throw JSONRPCError.invalidParams("The remote folder is outside a Git repository.")
+          }
+          return try repo.checkout(matching: selector, relativeTo: remote.cwd).path
+        case .new(let name, let base):
+          return try await connection.createWorktree(name: name, base: base)
+        }
+      }
+    }
+
+    func openRemoteWorktree(_ path: String, remote: REPLRemoteGit) async throws {
+      guard remote.host.backend != .openCode else {
+        throw JSONRPCError.invalidParams("Remote worktree selection requires a pmai host.")
+      }
+      try await requireIdleWorkspace()
+      await newChatTab()
+      session.profile.options.additional[ACPProvider.remoteCheckoutOption] = .string(path)
+      await refreshChatIdentity()
+      await terminal.line("Opened worktree on \(remote.host.name) · \(path).")
     }
 
     func resolveWorktree(_ choice: GitWorktreeChoice) async throws -> URL {
@@ -2693,9 +2768,23 @@ extension MaiCLI {
     func handleGit(_ argument: String) async throws {
       let fields = try shellWords(argument)
       if fields == ["help"] { await terminal.line(gitHelp); return }
-      try requireLocalGit()
       let git = LocalGitWorkspace(directory: AgentExecutionScope.directory)
-      guard let repository = try await Task.detached(operation: { try git.repository() }).value else {
+      let remote = try currentRemoteGit()
+      let context: WorkspaceGitContext?
+      let checkout: WorkspaceGitRepository?
+      if let remote {
+        guard !(await runtime.internetAccessPolicy().isOffline) else { throw InternetAccessError.offline }
+        (checkout, context) = try await remote.use { connection in
+          let info = try await connection.gitContext(includeConversations: fields.first == "worktree")
+          if let info { return (info.repository, info) }
+          return (try await WorkspaceGitRepository.load(on: connection), nil)
+        }
+        remoteGitStatus = (session.profile.provider, remote.cwd, checkout?.currentWorktree?.branchLabel, context?.boxID)
+      } else {
+        context = nil
+        checkout = try await Task.detached { try git.repository() }.value
+      }
+      guard let repository = checkout else {
         throw JSONRPCError.invalidParams("This directory is outside a Git repository.")
       }
       let args = Array(fields.dropFirst())
@@ -2726,30 +2815,56 @@ extension MaiCLI {
         }
         if branch.id == repository.currentWorktree?.branch?.id { return }
         try await requireIdleWorkspace()
-        try await Task.detached { try git.switchBranch(branch) }.value
-        checkoutBranch = branch.name
+        if let remote {
+          try await remote.use { try await WorkspaceGitRepository.switchBranch(branch, on: $0) }
+          remoteGitStatus?.branch = branch.name
+        } else {
+          try await Task.detached { try git.switchBranch(branch) }.value
+          checkoutBranch = branch.name
+        }
         await terminal.line("Switched branch to \(branch.name).")
       case "worktree" where args.first == "new":
         try await requireIdleWorkspace()
-        let path = try await resolveWorktree(newGitWorktree(Array(args.dropFirst())))
-        try await openWorkspaceDirectory(path.path)
+        let choice = try newGitWorktree(Array(args.dropFirst()))
+        if let remote {
+          let path = try await remoteCheckout(choice, remote: remote)
+          try await openRemoteWorktree(path, remote: remote)
+        } else {
+          let path = try await resolveWorktree(choice)
+          try await openWorkspaceDirectory(path.path)
+        }
       case "worktree" where args.count <= 1:
         let choices = repository.worktrees.filter(\.canBrowse)
         let items = choices.map { worktree in
           (worktree.path, "\(worktree.branchLabel) · \(worktree.path)")
         }
         if args == ["list"] || args.isEmpty && !canShowPicker {
-          let source = home
-          let chats = try await Task.detached(priority: .utility) {
-            try Self.worktreeConversations(choices, home: source)
-          }.value
-          let live = await runtime.supervisor.liveProcesses()
+          let chats: [String: [String]]
+          if remote != nil {
+            chats = Dictionary(uniqueKeysWithValues: choices.map { worktree in
+              (worktree.path, context?.conversations(in: worktree).filter { $0.isArchived != true }.map(\.title) ?? [])
+            })
+          } else {
+            let source = home
+            chats = try await Task.detached(priority: .utility) {
+              try Self.worktreeConversations(choices, home: source)
+            }.value
+          }
+          let active: [WorkspaceGitActivity]
+          if remote != nil { active = context?.activeAgents ?? [] }
+          else {
+            active = await Task.detached(priority: .utility) {
+              choices.flatMap { worktree in
+                (try? LocalGitWorkspace(directory: URL(fileURLWithPath: worktree.path)).activeRuns()) ?? []
+              }
+            }.value
+          }
           for (path, label) in items {
             let current = path == repository.currentWorktree?.path
             await terminal.line((current ? "* " : "  ") + label)
             for chat in chats[path] ?? [] { await terminal.line("    \(chat)") }
-            if current {
-              for agent in live { await terminal.line("    #\(agent.pid.rawValue) \(agent.displayName) · \(agent.state.shortLabel)") }
+            for agent in active where agent.checkout == path {
+              await terminal.line("    Running · \(agent.agent) · \(agent.title)")
             }
           }
           return
@@ -2758,8 +2873,9 @@ extension MaiCLI {
         if let name = args.first { selector = name }
         else { selector = await pick("Open Git worktree", items: items, current: repository.currentWorktree?.path) }
         guard let selector else { return }
-        let checkout = try repository.checkout(matching: selector, relativeTo: git.directory.path)
-        try await openWorkspaceDirectory(checkout.path)
+        let checkout = try repository.checkout(matching: selector, relativeTo: remote?.cwd ?? git.directory.path)
+        if let remote { try await openRemoteWorktree(checkout.path, remote: remote) }
+        else { try await openWorkspaceDirectory(checkout.path) }
       default: throw JSONRPCError.invalidParams(gitHelp)
       }
     }

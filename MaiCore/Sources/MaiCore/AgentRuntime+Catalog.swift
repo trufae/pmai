@@ -196,6 +196,8 @@ extension AgentRuntime {
     }
   }
 
+  public func registeredProvider(_ id: ProviderID) -> (any ChatProvider)? { providers[id] }
+
   public func availableModels(provider id: ProviderID) async throws -> [ModelDescriptor] {
     guard let provider = providers[id] else {
       throw AgentRuntimeError.providerNotRegistered(id)

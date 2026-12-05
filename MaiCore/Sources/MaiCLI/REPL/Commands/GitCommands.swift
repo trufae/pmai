@@ -7,6 +7,23 @@ enum GitWorktreeChoice: Equatable {
   case new(name: String, base: String)
 }
 
+struct REPLRemoteGit: Sendable {
+  let host: RemoteHostConnection
+  let cwd: String
+
+  func use<Value>(_ operation: (WorkspaceConnection) async throws -> Value) async throws -> Value {
+    let connection = try host.workspace(cwd: cwd)
+    do {
+      let value = try await operation(connection)
+      await connection.close()
+      return value
+    } catch {
+      await connection.close()
+      throw error
+    }
+  }
+}
+
 extension MaiCLI {
   static func worktreeConversations(_ worktrees: [WorkspaceGitRepository.Worktree], home: AgentHome)
     throws -> [String: [String]]

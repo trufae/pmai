@@ -11,6 +11,8 @@ import MaiCore
 /// tool activity, and exposes local runtime tools through MCP.
 public actor ACPProvider: ChatProvider {
   public nonisolated let descriptor: ProviderDescriptor
+  /// A per-chat checkout override for paired pmai hosts.
+  public static let remoteCheckoutOption = "pmai.remoteCheckout"
 
   private let configuration: ACPClient.Configuration
   private let sessionFile: URL?
@@ -60,8 +62,9 @@ public actor ACPProvider: ChatProvider {
     guard configuration.webSocketURL == nil || !internetAccess.isOffline else {
       throw InternetAccessError.offline
     }
+    let workingDirectory = configuration.workingDirectory ?? AgentExecutionScope.directory
     let key = clientKey(
-      for: configuration.workingDirectory ?? AgentExecutionScope.directory,
+      for: workingDirectory,
       sessionID: request.sessionID ?? AgentExecutionScope.current?.sessionID)
     guard activeKeys.insert(key).inserted else {
       throw JSONRPCError.invalidParams("An ACP prompt is already running for this conversation")
@@ -81,7 +84,7 @@ public actor ACPProvider: ChatProvider {
       userHistory[key] = nil
     }
     let client = try await client(
-      key: key, workingDirectory: configuration.workingDirectory ?? AgentExecutionScope.directory,
+      key: key, workingDirectory: workingDirectory, remoteCwd: try remoteCheckout(request.options),
       forwardTools: request.toolChoice != .none && !request.tools.isEmpty,
       systemPrompt: configuration.replacePrompt ? instructions : nil)
     systemPrompts[key] = instructions
@@ -163,12 +166,49 @@ public actor ACPProvider: ChatProvider {
     (workingDirectory?.standardizedFileURL.path ?? ".") + "\u{0}" + (sessionID ?? "default")
   }
 
+  private func remoteCheckout(_ options: GenerationOptions) throws -> String? {
+    guard descriptor.id.rawValue.hasPrefix("remote."), configuration.webSocketURL != nil,
+      let checkout = options.additional[Self.remoteCheckoutOption]?.stringValue else { return nil }
+    guard RemoteWorkspacePath.isAbsolute(checkout) else {
+      throw JSONRPCError.invalidParams("The remote checkout must be an absolute path.")
+    }
+    return checkout
+  }
+
+  public func forkRemoteChat(sessionID: String, localDirectory: URL, options: GenerationOptions,
+    destinationCwd: String?) async throws -> ACPSessionInfo
+  {
+    guard !internetAccess.isOffline, let defaultCwd = configuration.remoteWorkingDirectory else {
+      throw JSONRPCError.invalidParams("Connect to a pmai host to fork its conversation.")
+    }
+    let cwd = try remoteCheckout(options) ?? defaultCwd
+    let key = clientKey(for: localDirectory, sessionID: sessionID)
+    guard activeKeys.insert(key).inserted else {
+      throw JSONRPCError.invalidParams("Wait for the remote chat to finish before forking.")
+    }
+    defer { activeKeys.remove(key) }
+    let client = try await client(key: key, workingDirectory: localDirectory, remoteCwd: cwd,
+      forwardTools: false, systemPrompt: nil)
+    let id = try await client.connect()
+    try saveSession(id, key: key)
+    guard let result = try await client.forkSession(id, cwd: cwd, destinationCwd: destinationCwd ?? cwd),
+      result.sessionID != id else {
+      throw JSONRPCError.invalidParams("The host did not return a new conversation.")
+    }
+    return result
+  }
+
+  public func adoptRemoteChat(_ id: String, sessionID: String, localDirectory: URL) throws {
+    try saveSession(id, key: clientKey(for: localDirectory, sessionID: sessionID))
+  }
+
   private func client(
-    key: String, workingDirectory: URL?, forwardTools: Bool, systemPrompt: String?
+    key: String, workingDirectory: URL?, remoteCwd: String?, forwardTools: Bool, systemPrompt: String?
   ) async throws
     -> ACPClient
   {
     var configuration = self.configuration
+    if let remoteCwd { configuration.remoteWorkingDirectory = remoteCwd }
     if configuration.workingDirectory == nil { configuration.workingDirectory = workingDirectory }
     #if os(macOS) || os(Linux)
     try configuration.restrictProjectBoxAccess()
