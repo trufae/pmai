@@ -416,9 +416,13 @@ final class HostNavigationStore {
           guard generation == attempt, !Task.isCancelled else { return }
         }
         // A selected folder can be valid before it appears in the project inventory.
-        if selectedFolderID?.isEmpty != false, let cwd = folders.first?.cwd
-        {
-          selectFolder(cwd, preservingDraft: true)
+        if selectedFolderID?.isEmpty != false, let current = selectedHost {
+          let remotes = remotes
+          let cwd = await SidebarSearch.prepare { remotes.folders(for: current).first?.cwd }
+          guard generation == attempt, !Task.isCancelled else { return }
+          if selectedFolderID?.isEmpty != false, let cwd {
+            selectFolder(cwd, preservingDraft: true)
+          }
         }
         if !connected { scheduleReconnect() }
       } catch {

@@ -630,6 +630,24 @@ final class RemoteMessageActionTests: XCTestCase {
     }
   }
 
+  func testDiscoveryChoosesADefaultFolderWithoutReplacingTheDraft() async throws {
+    try await withChat { chat, store, _, _ in
+      let profile = try OpenCodeConnection(
+        name: chat.bookmark.name, url: chat.bookmark.url, token: "test", cwd: "")
+      let id = try await store.add(profile, replacing: chat.bookmark.id)
+      let configuration = URLSessionConfiguration.ephemeral
+      configuration.protocolClasses = [RemoteActionURLProtocol.self]
+      let navigation = HostNavigationStore(remotes: store, httpConfiguration: configuration)
+      defer { navigation.suspendConnections() }
+      navigation.selectHost(id, isOffline: false)
+      let draftID = try XCTUnwrap(navigation.selectedConversationID)
+      try await waitForHost(navigation, id: id)
+      XCTAssertEqual(navigation.selectedFolderID, "/work")
+      XCTAssertEqual(navigation.selectedConversation?.cwd, "/work")
+      XCTAssertEqual(navigation.selectedConversationID, draftID)
+    }
+  }
+
   private func waitForHost(_ navigation: HostNavigationStore, id: UUID) async throws {
     for _ in 0..<1000 {
       if navigation.isConnected(id) && !navigation.loading { return }
