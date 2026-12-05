@@ -8,6 +8,7 @@
 - [Feature overview](features.md): models, tools, agents, documents, and device capabilities.
 - [CLI setup and command reference](../MaiCore/README.md).
 - [Remote hosts](remote-hosts.md): share a workstation, pair devices, transfer files, and use remote terminals.
+- [Workspaces, branches, and forks](workspaces.md) for the CLI and remote Apple apps.
 - [Project boxes](boxes.md): Docker/Podman workspaces, shared or private settings, and reviewing changes.
 - [PocketMai on iOS](pocketmai.md): sharing conversations, location, voice setup and privacy, and CarPlay.
 - [PocketMai CarPlay](carplay.md): setup, entitlements, signing, testing, and usage.

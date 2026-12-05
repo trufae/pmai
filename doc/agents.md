@@ -634,6 +634,8 @@ fit. `/help view` lists the selectors and controls.
 `/fork MESSAGE` copies the current tab's chat into a new tab and sends the
 message there. `/fork` opens the copy ready for your next message.
 `/tab fork TITLE` names the copy, and `/chat fork` opens the copy in the same tab.
+Use `/view forks` to see the conversation tree. See
+[Workspaces](workspaces.md#fork-a-conversation) for forking into another checkout.
 To create an idle child, use `/subagents fork [--empty] [TITLE]`. The `--empty`
 option starts it with just the settings and system instructions. Run this
 command from a child to create a nested session.

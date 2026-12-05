@@ -18,6 +18,10 @@ pmai box stop                # stops every process, but keeps boxing enabled
 pmai box off                 # stops the box and restores local execution
 ```
 
+Use `pmai box list` to find box IDs. `pmai --box PROJECT` or
+`pmai --box ID` selects an enabled box from another directory. To work in
+separate Git checkouts inside that box, see [Workspaces](workspaces.md).
+
 To use the same providers, settings, skills and conversations inside and outside
 the box, enable live sharing:
 

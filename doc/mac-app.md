@@ -131,7 +131,11 @@ attachments in local chats.
 
 Remote folders also offer **Changes**, **Review Drafts**, **Untracked Files**,
 **Git**, and **Terminal**, subject to the host's permissions and capabilities.
-Git includes branches, worktrees, and paged commit history. The terminal starts
+Git includes branches, worktrees, and paged commit history. Use the worktree
+menu to browse files or open a fresh chat or fork there.
+[Workspaces](workspaces.md#work-from-a-paired-host)
+
+The terminal starts
 when you click **Open Terminal**. It stays open while you switch workspace
 pages and ends when you hide Workspace Tools or change folders. OpenCode hosts
 run one command at a time in the Terminal page.

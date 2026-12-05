@@ -1,0 +1,114 @@
+[Documentation](README.md) · [Remote hosts](remote-hosts.md) · [Project boxes](boxes.md)
+
+# Choose where your chat works
+
+Start with the machine that has your repository. Use the local CLI on that
+machine or select a paired host in PocketMai. A **project box** runs pmai in a
+Docker or Podman container with its own clone, settings, and permissions. A
+**Git worktree** adds a checkout and branch within the selected environment.
+Use a box for sandboxing and a worktree when you want independent code changes.
+
+## Start the CLI
+
+```sh
+pmai --cd ~/src/project
+pmai --cd ~/src/project --worktree comparison
+pmai --cd ~/src/project --reuse-worktree pmai/comparison -r
+
+pmai box list
+pmai --box ~/src/project --worktree comparison
+```
+
+`--box` takes the project path or an unambiguous ID prefix from `pmai box list`.
+Create and enable the box from the project directory with `pmai box create`.
+When the box is enabled, starting pmai in that project also enters it.
+`--worktree` starts from the checked-out commit and makes a branch named
+`pmai/NAME`. Leave the name out to generate one. Use `--` before an initial
+message if you leave out the name. `--reuse-worktree` accepts the path or branch
+of a checkout already registered with that Git repository. The CLI reports
+the checkout path at startup.
+
+## Change checkouts and branches
+
+| What you want to do | CLI command |
+| --- | --- |
+| See the current branch and checkout path | `/git` |
+| Pick a checkout in the modal list | `/git worktree` |
+| List worktrees, saved chats, and running agents | `/git worktree list` |
+| Open a checkout by path or its checked-out branch | `/git worktree PATH` or `/git worktree BRANCH` |
+| Create a worktree from a branch or commit | `/git worktree new comparison --from main` |
+| Pick a branch in the current checkout | `/git branch` |
+| Switch to a local branch by name | `/git branch BRANCH` |
+
+The modal lists open in buffer mode. In a plain terminal, the same commands
+print choices you can select by name. Quote paths containing spaces. If a
+branch is already checked out elsewhere, open that worktree. Git stops a
+branch switch if it would overwrite edits. PocketMai also stops a switch while
+a pmai agent is using the checkout. The CLI prompt shows the current branch
+or a short commit ID for a detached checkout.
+
+Opening a local worktree brings up that folder's saved chats. Opening a
+worktree from a paired CLI chat starts a fresh chat on the host in the selected
+folder. Run separate CLI sessions or open separate remote chats to work in
+multiple checkouts concurrently.
+
+## Fork a conversation
+
+```text
+/fork Try a second approach
+/fork --worktree experiment --from main -- Try this in isolation
+/fork --reuse pmai/experiment -- Compare this with the first approach
+/view forks
+```
+
+`/fork` copies the conversation into a new chat. Use `--worktree` to create
+a checkout or `--reuse` to select one that already exists. The optional
+message after `--` goes to the fork. A new worktree starts from a commit,
+including the latest committed change at `HEAD` when you omit `--from`.
+Uncommitted edits stay in their original checkout. Reusing an existing
+worktree uses the files already there.
+
+`/view forks` shows the original chat, branches of its conversation, and the
+selected chat marked with `›`. In buffer mode this opens in the split. In a
+plain terminal it prints the tree. Fork relationships are saved with the
+conversation. Copies created before fork ancestry was recorded appear as
+separate roots. Deleting a conversation keeps its Git checkout on disk.
+
+## Work from a paired host
+
+Run `/remote connect HOST` in the CLI after pairing. The same `/git` and
+`/fork` commands then use the host's checkout. Use `/remote disconnect` to
+return to a local chat.
+
+On iOS, open the workspace drawer and choose **Git**. On macOS, choose **Git**
+in the workspace inspector. **Branches** shows the checked-out branch and
+lets you switch local branches. **Worktrees** shows checkouts, conversations,
+and active pmai agents. Open a worktree's menu for **New Chat Here**,
+**Fork Current Chat Here**, or **Browse Files**. Tap or click **New Worktree**
+to choose a name and a base branch or commit. Refresh Git to update the
+activity list.
+
+To pair directly to a box, start pmai with `--box PROJECT` on the host machine.
+Inside that REPL, run `/remote serve --name 'Project Box'` and pair to the
+resulting host. The box needs the network access required by the chosen
+transport and model provider. Keep the serving REPL running while you work
+from another device. For pairing and transport options, see [Remote hosts](remote-hosts.md).
+
+Remote worktree creation and cross-worktree forking require an updated pmai
+host. Git changes follow the host's shell tool permissions. When a remote host
+serves only the repository directory, pmai can create worktrees in
+`.git/pmai-checkouts` so they stay inside the served root. To access an existing
+checkout outside a restricted root, add its path to the host's served paths.
+
+## How this compares
+
+- Claude Code keeps sessions with their working directories and gives forks a
+  separate session ID. PocketMai adds an explicit checkout choice to the fork
+  command and shows the parent relationship in the split. [Claude Code sessions](https://code.claude.com/docs/en/how-claude-code-works#work-with-sessions)
+- Codex Remote lets you choose a branch or create an isolated worktree for a
+  new chat on a connected machine. PocketMai makes the same decisions available
+  from the CLI and the remote Git inspector. [Codex Remote workflow](https://developers.openai.com/blog/mastering-codex-remote-for-engineering)
+- T3 Code treats the server as an environment, with desktop, iOS, and Android
+  clients choosing projects and checkouts there. Threads sharing a checkout
+  share its branch. PocketMai uses paired hosts for the same machine selection
+  and offers a project box for container isolation. [T3 Code environments](https://t3.codes/docs) · [T3 Code threads and worktrees](https://t3.codes/docs/thread-sidebar)

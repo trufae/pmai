@@ -96,3 +96,6 @@ macOS, iOS, Linux, Android and Windows (x64/ARM64). Linux glibc binaries require
 Swift 6.2 or newer (Android and Windows use the project's matching Swift 6.4 SDK). See
 [remote pmai hosts](../MaiCore/README.md#remote-pmai-hosts) for setup and connection
 options, and [file browsing over ACP](acp.md#file-browsing-from-pocketmai).
+
+See [Workspaces, branches, and forks](workspaces.md) to choose a checkout,
+start or fork a chat there, or pair your device directly to a project box.
