@@ -251,6 +251,8 @@ extension MaiCLI {
         await terminal.line(psHelp)
       case "view", "/view":
         await terminal.line(viewHelp)
+      case "git", "/git":
+        await terminal.line(gitHelp)
       case "mcp", "/mcp":
         await terminal.line(mcpCommandHelp)
       #if os(macOS) || os(Linux)

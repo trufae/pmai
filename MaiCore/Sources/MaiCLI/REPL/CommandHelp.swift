@@ -403,6 +403,7 @@ extension MaiCLI {
     /vdb                   Index or search local documentation and code
     /version               Print the pmai version
     /view SOURCE           Read-only split in buffer mode; /help view
+    /git                   Show Git checkout; pick branches and worktrees with /help git
     /voice [MODE]          Voice agent: realtime or walkie-talkie; /voice help
     $NAME [TEXT]           Send a prompt or skill; /prompts lists names
     @PID TEXT              Send a message to an agent; @* TEXT broadcasts

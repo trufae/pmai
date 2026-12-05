@@ -432,6 +432,7 @@ extension MaiCLI {
     var activityWasInterrupted = false
     var visibleChatID = session.id
     var savedForks: (rootID: UUID, projectID: UUID, entries: [REPLForkTree.Entry])?
+    var checkoutBranch: String?
     var tabs = [session.id]
     var usesChatTabs = false
     var promptChatScope: UUID? { usesChatTabs ? session.id : nil }
@@ -791,21 +792,7 @@ extension MaiCLI {
       case .new:
         await newChatTab(title: title)
       case .fork:
-        guard await loadSessionHistory() else { return }
-        await recordSubagents()
-        let source = session.chat
-        var chat = source.forked(title: title)
-        if let turn = activeTurn, let lastSent = turn.sent.last {
-          let transcript = await runtime.supervisor.transcript(turn.pid)
-          // A prompt can arrive while the supervisor still holds the previous turn's transcript.
-          if AgentConversationContext.messages(from: transcript).contains(where: { $0.id == lastSent.id }) {
-            chat.messages = mergedTranscript(current: source.messages, sent: turn.sent,
-              result: turn.redactor?.unredact(transcript) ?? transcript)
-          }
-        }
-        chat.messages = AgentTranscriptEditor.answeringUnansweredToolCalls(
-          in: chat.messages, reason: "forked before the tool finished")
-        workspace.upsert(source)
+        guard let chat = await snapshotFork(title: title) else { return }
         workspace.upsert(chat, selecting: true)
         openChatTab(chat)
         await restoreSavedSubagents()
@@ -971,6 +958,12 @@ extension MaiCLI {
         return (modal.status, false)
       }
       var facts: [String] = []
+      if !session.profile.provider.rawValue.hasPrefix("remote."), let checkoutBranch {
+        facts.append("git \(visibleUITitle(checkoutBranch))")
+      }
+      if let box = ProcessInfo.processInfo.environment["PMAI_BOX_ID"] {
+        facts.append("box \(box.prefix(8).lowercased())")
+      }
       let offline = await runtime.internetAccessPolicy().isOffline
       if offline { facts.append("✈ offline") }
       var liveContext: AgentContextSize?
@@ -1068,7 +1061,9 @@ extension MaiCLI {
       } else if case .agent(let pid) = loop.focus {
         prompt = "#\(pid.rawValue)> "
       } else {
-        prompt = "\(visibleUITitle(currentDirectoryName()))> "
+        let branch = session.profile.provider.rawValue.hasPrefix("remote.") ? nil : checkoutBranch
+        let location = visibleUITitle(currentDirectoryName())
+        prompt = location + (branch.map { " [\(visibleUITitle($0))]" } ?? "") + "> "
       }
       let title = loop.chatTitles[session.id] ?? ""
       let conversationID: String
@@ -1129,6 +1124,8 @@ extension MaiCLI {
       }
       guard loop.readerParked, !loop.readerEnded, !loop.exiting,
         !loop.drainingThen || duringForeground else { return }
+      let git = LocalGitWorkspace(directory: AgentExecutionScope.directory)
+      checkoutBranch = await Task.detached(priority: .utility) { try? git.branchLabel() }.value
       await refreshTerminalSettings()
       if screen == nil {
         // Announcing while the classic editor owns the row would corrupt it,
@@ -2546,12 +2543,225 @@ extension MaiCLI {
       }
     }
 
-    func forkChat(_ message: String) async {
+    func snapshotFork(title: String) async -> AgentChat? {
+      guard await loadSessionHistory() else { return nil }
+      await recordSubagents()
+      let source = session.chat
+      var chat = source.forked(title: title)
+      if let turn = activeTurn, let lastSent = turn.sent.last {
+        let transcript = await runtime.supervisor.transcript(turn.pid)
+        // A prompt can arrive while the supervisor still holds the previous turn's transcript.
+        if AgentConversationContext.messages(from: transcript).contains(where: { $0.id == lastSent.id }) {
+          chat.messages = mergedTranscript(current: source.messages, sent: turn.sent,
+            result: turn.redactor?.unredact(transcript) ?? transcript)
+        }
+      }
+      chat.messages = AgentTranscriptEditor.answeringUnansweredToolCalls(
+        in: chat.messages, reason: "forked before the tool finished")
+      workspace.upsert(source)
+      return chat
+    }
+
+    func forkChat(_ argument: String) async {
+      do {
+        let (choice, message) = try gitForkArguments(argument)
+        try await forkChat(message, into: choice)
+      } catch {
+        await terminal.line("error: \(error.localizedDescription)", to: .standardError)
+      }
+    }
+
+    func forkChat(_ message: String, into choice: GitWorktreeChoice?) async throws {
       let chatID = session.id
-      await switchChatTab(.fork, title: AgentChat.derivedTitle(from: message) ?? "")
+      let title = AgentChat.derivedTitle(from: message) ?? ""
+      if let choice {
+        try await requireIdleWorkspace()
+        try requireLocalGit()
+        guard let chat = await snapshotFork(title: title) else { return }
+        let directory = try await resolveWorktree(choice)
+        if directory.path == project.workingDirectory {
+          workspace.upsert(chat, selecting: true)
+          openChatTab(chat)
+          await restoreSavedSubagents()
+          await saveWorkspace(&workspace, store: store, terminal: terminal, keepingTabs: tabs)
+        } else {
+          try await openWorkspaceDirectory(directory.path, fork: chat)
+        }
+      } else {
+        await switchChatTab(.fork, title: title)
+      }
       guard chatID != session.id else { return }
-      await terminal.note("Forked chat into a new tab.")
+      await terminal.note(choice == nil ? "Forked chat into a new tab." : "Forked chat into \(project.workingDirectory).")
       if !message.isEmpty { await deliver(message, to: .main, echo: message) }
+    }
+
+    func requireIdleWorkspace() async throws {
+      guard !loop.hasTurns, canChangeTab(), await runtime.supervisor.liveProcesses().isEmpty else {
+        throw JSONRPCError.invalidParams("Stop running agents and finish open prompts before changing the workspace.")
+      }
+    }
+
+    func requireLocalGit() throws {
+      guard !session.profile.provider.rawValue.hasPrefix("remote.") else {
+        throw JSONRPCError.invalidParams("This chat runs on a remote host. Use its remote workspace Git controls.")
+      }
+    }
+
+    func resolveWorktree(_ choice: GitWorktreeChoice) async throws -> URL {
+      let git = LocalGitWorkspace(directory: AgentExecutionScope.directory)
+      return try await Task.detached {
+        switch choice {
+        case .existing(let selector):
+          guard let repository = try git.repository() else {
+            throw JSONRPCError.invalidParams("This directory is outside a Git repository.")
+          }
+          let checkout = try repository.checkout(matching: selector, relativeTo: git.directory.path)
+          return URL(fileURLWithPath: checkout.path, isDirectory: true).resolvingSymlinksInPath().standardizedFileURL
+        case .new(let name, let base):
+          return try git.createWorktree(name: name, base: base)
+        }
+      }.value
+    }
+
+    func openWorkspaceDirectory(_ path: String, fork: AgentChat? = nil) async throws {
+      try await requireIdleWorkspace()
+      let directory = try startupDirectory(path, option: "workspace", environment: ProcessInfo.processInfo.environment)
+      #if os(macOS) || os(Linux)
+      if try ProjectBoxes(home: home).find(at: directory)?.enabled == true {
+        throw ProjectBoxes.Failure("This project is boxed. Launch pmai in that directory to enter its environment.")
+      }
+      #endif
+      let target = try home.openProject(atWorkingDirectory: directory)
+      if target.id == project.id {
+        try enterStartupDirectory(directory)
+        await terminal.line("Already in '\(project.displayName)'.")
+        return
+      }
+      let nextStore = home.chatStore(for: target)
+      var nextWorkspace = try nextStore.loadWorkspace(paged: true)
+      let nextChat: AgentChat
+      if var fork {
+        // File approvals belong to the source checkout.
+        fork.accessedFiles = []
+        nextChat = fork
+        nextWorkspace.upsert(fork, selecting: true)
+      } else if let chat = nextWorkspace.orderedChats.first(where: { !$0.isArchived }) ?? nextWorkspace.orderedChats.first {
+        nextChat = try loadWorkspaceChat(chat, from: nextStore)
+        nextWorkspace.upsert(nextChat, selecting: true)
+      } else {
+        let agent = configuration?.agents.first { $0.id == configuration?.defaultAgent } ?? localProfile.agentDefinition
+        nextChat = nextWorkspace.startNewChat(primaryAgent: agent)
+      }
+      await recordSubagents()
+      workspace.upsert(session.chat, selecting: true)
+      let write = await REPLWorkspaceWriter.shared.enqueue(workspace, store: store)
+      workspace = try await write.value
+      let previousSession = session
+      let previousDirectory = FileManager.default.currentDirectoryPath
+      session = REPLSession(chat: nextChat)
+      do {
+        try enterStartupDirectory(directory)
+        try await restoreChatConfiguration(previous: previousSession, isNewChat: nextChat.isDisposable)
+        try await services.approvalHandler.focusProject(home.storageDirectory(for: target).appendingPathComponent("settings.json"))
+        let debugLog = await services.approvalHandler.isDebugEnabled()
+          ? try AgentDebugLog(url: await services.approvalHandler.debugLogURL()) : nil
+        if fork != nil {
+          let write = await REPLWorkspaceWriter.shared.enqueue(nextWorkspace, store: nextStore)
+          nextWorkspace = try await write.value
+        }
+        await runtime.configureDebugLog(debugLog)
+      } catch {
+        let attemptedSession = session
+        session = previousSession
+        _ = FileManager.default.changeCurrentDirectoryPath(previousDirectory)
+        try? await restoreChatConfiguration(previous: attemptedSession, isNewChat: false)
+        try? await services.approvalHandler.focusProject(home.storageDirectory(for: project).appendingPathComponent("settings.json"))
+        throw error
+      }
+      project = target
+      store = nextStore
+      workspace = nextWorkspace
+      remoteReturnChatID = nil
+      services.memory.adopt(project: target, settings: configuration?.memory ?? .init())
+      services.todo.focus(project: target)
+      services.skills.focus(project: target)
+      await restoreSavedSubagents()
+      await refreshChatIdentity()
+      await terminal.line("Opened project '\(target.displayName)' · \(target.workingDirectory) · chat '\(session.title)'.")
+    }
+
+    func handleGit(_ argument: String) async throws {
+      let fields = try shellWords(argument)
+      if fields == ["help"] { await terminal.line(gitHelp); return }
+      try requireLocalGit()
+      let git = LocalGitWorkspace(directory: AgentExecutionScope.directory)
+      guard let repository = try await Task.detached(operation: { try git.repository() }).value else {
+        throw JSONRPCError.invalidParams("This directory is outside a Git repository.")
+      }
+      let args = Array(fields.dropFirst())
+      switch fields.first {
+      case nil:
+        if let checkout = repository.currentWorktree {
+          await terminal.line("\(checkout.branchLabel) · \(checkout.path)")
+        } else { await terminal.line("No checkout is active.") }
+      case "branch" where args.count <= 1:
+        let branches = repository.branches.filter(\.canSwitch)
+        let available = branches.filter { branch in
+          branch.id == repository.currentWorktree?.branch?.id
+            || !repository.worktrees.contains { $0.canBrowse && $0.branch?.id == branch.id }
+        }
+        let selector: String?
+        if let name = args.first { selector = name }
+        else if canShowPicker {
+          selector = await pick("Switch Git branch", items: available.map { ($0.name, $0.name) },
+            current: repository.currentWorktree?.branch?.name)
+        } else {
+          let current = repository.currentWorktree?.branch?.name
+          await terminal.line(branches.map { "\($0.name == current ? "* " : "  ")\($0.name)" }.joined(separator: "\n"))
+          return
+        }
+        guard let selector else { return }
+        guard let branch = branches.first(where: { $0.name == selector }) else {
+          throw JSONRPCError.invalidParams("Unknown local branch '\(selector)'.")
+        }
+        if branch.id == repository.currentWorktree?.branch?.id { return }
+        try await requireIdleWorkspace()
+        try await Task.detached { try git.switchBranch(branch) }.value
+        checkoutBranch = branch.name
+        await terminal.line("Switched branch to \(branch.name).")
+      case "worktree" where args.first == "new":
+        try await requireIdleWorkspace()
+        let path = try await resolveWorktree(newGitWorktree(Array(args.dropFirst())))
+        try await openWorkspaceDirectory(path.path)
+      case "worktree" where args.count <= 1:
+        let choices = repository.worktrees.filter(\.canBrowse)
+        let items = choices.map { worktree in
+          (worktree.path, "\(worktree.branchLabel) · \(worktree.path)")
+        }
+        if args == ["list"] || args.isEmpty && !canShowPicker {
+          let source = home
+          let chats = try await Task.detached(priority: .utility) {
+            try Self.worktreeConversations(choices, home: source)
+          }.value
+          let live = await runtime.supervisor.liveProcesses()
+          for (path, label) in items {
+            let current = path == repository.currentWorktree?.path
+            await terminal.line((current ? "* " : "  ") + label)
+            for chat in chats[path] ?? [] { await terminal.line("    \(chat)") }
+            if current {
+              for agent in live { await terminal.line("    #\(agent.pid.rawValue) \(agent.displayName) · \(agent.state.shortLabel)") }
+            }
+          }
+          return
+        }
+        let selector: String?
+        if let name = args.first { selector = name }
+        else { selector = await pick("Open Git worktree", items: items, current: repository.currentWorktree?.path) }
+        guard let selector else { return }
+        let checkout = try repository.checkout(matching: selector, relativeTo: git.directory.path)
+        try await openWorkspaceDirectory(checkout.path)
+      default: throw JSONRPCError.invalidParams(gitHelp)
+      }
     }
 
     func forkSubagent(_ argument: String) async {
@@ -3114,7 +3324,7 @@ extension MaiCLI {
         let commandFields = text.split(whereSeparator: \Character.isWhitespace).map(String.init)
         let metadataCommands = [
           "/help", "/history", "/version", "/about", "/then", "/unthen", "/stop", "/hurry", "/view", "/highlight",
-          "/projects", "/project", "/box", "/remote", "/shell", "/exit", "/quit", "/fork", "/sessions", "/subagents",
+          "/projects", "/project", "/box", "/git", "/remote", "/shell", "/exit", "/quit", "/fork", "/sessions", "/subagents",
         ]
         let chatNavigation =
           commandFields.first == "/chat"
@@ -3819,6 +4029,13 @@ extension MaiCLI {
             await releaseIfIdle(workspace: workspace)
             return false
           }
+          if name == "/git" {
+            do { try await handleGit(argument) }
+            catch { await terminal.line("error: \(error.localizedDescription)", to: .standardError) }
+            await refreshStatus()
+            await releaseIfIdle(workspace: workspace)
+            return false
+          }
           if ["/fork", "/subagents", "/sessions"].contains(name) {
             if name == "/sessions" { await handleSessions(argument) }
             else if name == "/subagents" { await handleSubagents(argument) }
@@ -4081,66 +4298,10 @@ extension MaiCLI {
                 await terminal.line(projectListing(index, home: home, currentID: project.id, now: Date()))
               case "open":
                 guard arguments.count == 1 else { throw JSONRPCError.invalidParams("Usage: /projects open INDEX|NAME|PATH") }
-                guard activeTurn == nil, await runtime.supervisor.liveProcesses().isEmpty else {
-                  throw JSONRPCError.invalidParams("Stop running agents before switching projects.")
-                }
                 let selector = arguments[0]
                 let directory = resolveProject(selector, in: index)?.workingDirectory
                   ?? AgentProject.standardizedPath(AgentHome.expandUserPath(selector))
-                var isDirectory: ObjCBool = false
-                guard FileManager.default.fileExists(atPath: directory, isDirectory: &isDirectory), isDirectory.boolValue else {
-                  throw JSONRPCError.invalidParams("No project or directory matches '\(selector)'. /projects lists them.")
-                }
-                #if os(macOS) || os(Linux)
-                if let box = try ProjectBoxes(home: home).find(at: URL(fileURLWithPath: directory)), box.enabled {
-                  throw ProjectBoxes.Failure("This project is boxed. Start pmai in that directory to enter its environment.")
-                }
-                #endif
-                let target = try home.openProject(atWorkingDirectory: URL(fileURLWithPath: directory))
-                if target.id == project.id { await terminal.line("Already in '\(project.displayName)'."); break }
-                let nextStore = home.chatStore(for: target)
-                var nextWorkspace = try nextStore.loadWorkspace(paged: true)
-                if let chat = nextWorkspace.orderedChats.first(where: { !$0.isArchived }) ?? nextWorkspace.orderedChats.first {
-                  nextWorkspace.upsert(try loadWorkspaceChat(chat, from: nextStore), selecting: true)
-                } else {
-                  let agent = configuration?.agents.first { $0.id == configuration?.defaultAgent } ?? localProfile.agentDefinition
-                  nextWorkspace.startNewChat(primaryAgent: agent)
-                }
-                await recordSubagents()
-                workspace.upsert(session.chat, selecting: true)
-                let write = await REPLWorkspaceWriter.shared.enqueue(workspace, store: store)
-                workspace = try await write.value
-                let previousSession = session
-                let previousWorkspace = workspace
-                session = REPLSession(chat: nextWorkspace.selectedChat!)
-                do {
-                  try await restoreChatConfiguration(previous: previousSession,
-                    isNewChat: nextWorkspace.selectedChat?.isDisposable == true)
-                  guard FileManager.default.changeCurrentDirectoryPath(directory) else {
-                    throw JSONRPCError.invalidParams("Cannot open directory '\(directory)'.")
-                  }
-                  try await services.approvalHandler.focusProject(home.storageDirectory(for: target).appendingPathComponent("settings.json"))
-                  let debugLog = await services.approvalHandler.isDebugEnabled()
-                    ? try AgentDebugLog(url: await services.approvalHandler.debugLogURL()) : nil
-                  await runtime.configureDebugLog(debugLog)
-                } catch {
-                  let attemptedSession = session
-                  session = previousSession
-                  workspace = previousWorkspace
-                  _ = FileManager.default.changeCurrentDirectoryPath(project.workingDirectory)
-                  try? await restoreChatConfiguration(previous: attemptedSession, isNewChat: false)
-                  try? await services.approvalHandler.focusProject(home.storageDirectory(for: project).appendingPathComponent("settings.json"))
-                  throw error
-                }
-                project = target
-                store = nextStore
-                workspace = nextWorkspace
-                remoteReturnChatID = nil
-                services.memory.adopt(project: target, settings: configuration?.memory ?? .init())
-                services.todo.focus(project: target)
-                services.skills.focus(project: target)
-                await restoreSavedSubagents()
-                await terminal.line("Opened project '\(target.displayName)' · \(target.workingDirectory) · chat '\(session.title)'.")
+                try await openWorkspaceDirectory(directory)
               case "rename", "name", "tint", "color", "colour":
                 guard arguments.count >= 2, var target = resolveProject(arguments[0], in: index) else {
                   throw JSONRPCError.invalidParams("Usage: /projects \(action) INDEX|NAME|PATH VALUE")

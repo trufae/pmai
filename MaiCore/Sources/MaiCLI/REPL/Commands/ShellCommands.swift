@@ -80,7 +80,7 @@ extension MaiCLI {
   }
 
   static func shellWords(
-    _ input: String, remainderAfter: Int = .max, shellEscapes: Bool? = nil
+    _ input: String, remainderAfter: Int = .max, shellEscapes: Bool? = nil, stopAtDoubleDash: Bool = false
   ) throws -> [String] {
     #if os(Windows)
       let shellEscapes = shellEscapes ?? false
@@ -120,7 +120,7 @@ extension MaiCLI {
       if character.isWhitespace, quote == nil {
         if started {
           words.append(word)
-          if words.count == remainderAfter {
+          if words.count == remainderAfter || stopAtDoubleDash && word == "--" {
             let remainder = input[index...].trimmingCharacters(in: .whitespacesAndNewlines)
             return remainder.isEmpty ? words : words + [remainder]
           }

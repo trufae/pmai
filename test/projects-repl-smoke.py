@@ -8,7 +8,43 @@ import subprocess
 import sys
 import tempfile
 import uuid
-from smoke import project_storage, clean_environment, run_repl
+from smoke import project_storage, clean_environment, read_chat, run_repl
+
+
+def verify_worktrees(command, home, root):
+    repo = root / "git project"
+    repo.mkdir()
+
+    def git(*args):
+        return subprocess.run(["git", *args], cwd=repo, env=clean_environment(), check=True,
+                              text=True, capture_output=True, timeout=25).stdout
+
+    git("init", "-q", "-b", "main")
+    git("-c", "user.name=Smoke Test", "-c", "user.email=smoke@example.test",
+        "commit", "--allow-empty", "-qm", "base")
+    git("branch", "alternate")
+    (repo / "uncommitted.txt").write_text("Only in main.\n")
+    output = run_repl(command, ["/chat rename Source", "Shared context",
+                               "/fork --worktree comparison -- Follow-up on the fork",
+                               "/git worktree list", "/view forks", "/git worktree main",
+                               "/git branch alternate", "/git",
+                               "/fork --reuse pmai/comparison -- Reuse the checkout",
+                               "/git"], cwd=repo, env=clean_environment())
+    assert "Switched branch to alternate." in output, output
+    assert f"alternate · {repo}" in output, output
+    assert "└─ › Follow-up on the fork" in output, output
+    worktree = next((root / "git project.pmai-worktrees").iterdir())
+    assert f"pmai/comparison · {worktree}" in output, output
+    assert not (worktree / "uncommitted.txt").exists()
+    original = next(read_chat(path) for path in (project_storage(home, repo) / "chats").glob("*.json")
+                    if read_chat(path)["title"] == "Source")
+    copies = [read_chat(path) for path in (project_storage(home, worktree) / "chats").glob("*.json")]
+    assert {chat["title"] for chat in copies} == {"Follow-up on the fork", "Reuse the checkout"}, copies
+    assert all(chat["fork"]["parentID"] == original["id"] for chat in copies), copies
+    assert "Follow-up on the fork" not in json.dumps(original["messages"]), original
+    assert "Reuse the checkout" not in json.dumps(original["messages"]), original
+    assert (repo / "uncommitted.txt").read_text() == "Only in main.\n"
+    print("Worktree forks retain conversation history and run in the chosen checkout; branches switch independently.")
 
 
 def run():
@@ -122,6 +158,7 @@ def run():
             assert re.search(r"^\s*\d+\s+missing\s+-\s", listing, re.MULTILINE), listing
             print("Project disk usage matches du, includes fallback storage, and handles missing storage: passed")
         print("/projects lists, switches chats and cwd, renames, colors, opens new directories, and forgets without deleting data: passed")
+        verify_worktrees(command, home, root)
 
 
 if __name__ == "__main__":

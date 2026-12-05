@@ -21,6 +21,9 @@ public struct WorkspaceGitRepository: Sendable {
 
     public var id: String { path }
     public var canBrowse: Bool { !isBare && !isPrunable }
+    public var branchLabel: String {
+      branch?.name ?? commit.map { "detached @\($0.prefix(7))" } ?? "No branch"
+    }
   }
 
   public let root: String?
@@ -28,6 +31,18 @@ public struct WorkspaceGitRepository: Sendable {
   public let branches: [Branch]
   public let worktrees: [Worktree]
   public let currentWorktree: Worktree?
+
+  public func checkout(matching selector: String, relativeTo cwd: String) throws -> Worktree {
+    let path = RemoteWorkspacePath.resolve(selector, relativeTo: cwd)
+    if let match = worktrees.first(where: { $0.canBrowse && $0.path == path }) { return match }
+    let matches = worktrees.filter {
+      $0.canBrowse && ($0.branch?.name == selector || $0.branch?.ref == selector)
+    }
+    guard let match = matches.first, matches.count == 1 else {
+      throw WorkspaceFileError("Choose an available worktree by path or branch. No unique match for '\(selector)'.")
+    }
+    return match
+  }
 
   private static let git = """
     export LC_ALL=C
