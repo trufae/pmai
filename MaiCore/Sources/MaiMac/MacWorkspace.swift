@@ -32,11 +32,15 @@ final class MacWorkspace {
   var sidebarSection: MacSidebarSection? = .folders
   var showArchived = false
   var busy = false
+  var isRefreshing: Bool { refreshRequest != nil }
   var error: String?
   var showConnection = false
   var showInspector = false
   private var restored = false
   private let inheritedLocation: Bool
+  private var refreshRequest: (id: UUID, hostID: UUID?)?
+  private var selectionRefresh: Task<Void, Never>?
+  private var navigationRevision = 0
 
   init(backend: MacBackend, inheriting source: MacWorkspace? = nil) {
     self.backend = backend
@@ -50,25 +54,14 @@ final class MacWorkspace {
     }
   }
 
-  var hostStore: ACPRemoteHostStore { backend.hostStore }
   var selected: MacConversation? { conversations.first { $0.id == selectedID } }
   var host: ACPRemoteHost? { hosts.first { $0.id == hostID } }
   var hostName: String { host?.name ?? "This Mac" }
-  var sessions: [ACPSessionInfo] {
-    snapshot.sessions.filter {
-      $0.cwd == cwd && ($0.isArchived == true) == showArchived
-        && (search.isEmpty || $0.title.localizedCaseInsensitiveContains(search))
-    }.sorted {
-      if ($0.isPinned == true) != ($1.isPinned == true) { return $0.isPinned == true }
-      return ($0.updatedAt ?? .distantPast) > ($1.updatedAt ?? .distantPast)
-    }
-  }
-
-  var unlistedConversations: [MacConversation] {
+  func unlistedConversations(listed: Set<String>) -> [MacConversation] {
     guard !showArchived else { return [] }
     return conversations.filter { chat in
       chat.hostID == hostID && chat.cwd == cwd
-        && !snapshot.sessions.contains { $0.sessionID == chat.sessionID && $0.cwd == chat.cwd }
+        && chat.sessionID.map { !listed.contains($0) } != false
         && (search.isEmpty || chat.title.localizedCaseInsensitiveContains(search))
     }
   }
@@ -89,47 +82,65 @@ final class MacWorkspace {
       return
     }
     busy = true
-    defer { busy = false }
     do {
       try await backend.prepare()
-      hosts = try hostStore.hosts()
+      try await backend.readHosts()
+    } catch {
+      busy = false
+      self.error = error.localizedDescription
+      return
+    }
+    busy = false
+    do {
       if !inheritedLocation {
         hostID = UserDefaults.standard.string(forKey: "mac.host").flatMap(UUID.init(uuidString:))
         cwd = UserDefaults.standard.string(forKey: "mac.cwd") ?? ""
       }
       if host == nil { hostID = nil }
-      try await refreshLocation()
+      let revision = navigationRevision
+      await refresh()
+      guard revision == navigationRevision, selectedID == nil else { return }
       if hostID == nil, cwd.isEmpty {
-        let project = try home.openProject(atWorkingDirectory: AgentHome.userHomeDirectory())
+        let home = home
+        let project = try await backend.withHostStore { _ in
+          try home.openProject(atWorkingDirectory: AgentHome.userHomeDirectory())
+        }
+        guard revision == navigationRevision, selectedID == nil else { return }
         cwd = project.workingDirectory
-        try await refreshLocation()
+        await refresh()
+        guard revision == navigationRevision, selectedID == nil else { return }
       }
-      busy = false
       newChat()
     } catch { self.error = error.localizedDescription }
   }
 
-  func refresh() async {
+  func refresh(force: Bool = false) async {
     guard restored, !busy else { return }
-    busy = true
-    defer { busy = false }
-    do { try await refreshLocation() }
-    catch { self.error = error.localizedDescription }
-  }
-
-  private func refreshLocation() async throws {
-    try await backend.refresh(hostID: hostID)
-    if hostID != nil, host == nil {
-      hostID = nil
-      cwd = ""
-      selectedID = nil
-      try await backend.refresh(hostID: nil)
+    if !force, let refreshRequest, refreshRequest.hostID == hostID { return }
+    let request = UUID()
+    let target = hostID
+    let revision = navigationRevision
+    refreshRequest = (request, target)
+    defer { if refreshRequest?.id == request { refreshRequest = nil } }
+    do {
+      try await backend.refresh(hostID: target)
+      guard refreshRequest?.id == request, revision == navigationRevision else { return }
+      if target != nil, host == nil {
+        hostID = nil
+        cwd = ""
+        selectedID = nil
+        try await backend.refresh(hostID: nil)
+        guard refreshRequest?.id == request, revision == navigationRevision else { return }
+      }
+      if selectedID == nil, !snapshot.folders.contains(where: { $0.cwd == cwd }) {
+        cwd = snapshot.folders.first?.cwd ?? host?.cwd ?? ""
+      }
+      remember()
+    } catch {
+      if !Task.isCancelled, refreshRequest?.id == request, revision == navigationRevision {
+        self.error = error.localizedDescription
+      }
     }
-    if !snapshot.folders.contains(where: { $0.cwd == cwd }) {
-      cwd = snapshot.folders.first?.cwd ?? host?.cwd ?? ""
-      selectedID = nil
-    }
-    remember()
   }
 
   func selectHost(_ id: UUID?) {
@@ -138,10 +149,13 @@ final class MacWorkspace {
     search = ""
     showArchived = false
     if hostID == id { return }
+    navigationRevision += 1
     hostID = id
-    cwd = ""
+    cwd = snapshot.folders.first?.cwd ?? host?.cwd ?? ""
     selectedID = nil
-    Task { await refresh() }
+    remember()
+    selectionRefresh?.cancel()
+    selectionRefresh = Task { [weak self] in await self?.refresh(force: true) }
   }
 
   func selectFolder(_ path: String) {
@@ -150,6 +164,7 @@ final class MacWorkspace {
     search = ""
     showArchived = false
     if cwd == path { return }
+    navigationRevision += 1
     cwd = path
     selectedID = nil
     remember()
@@ -164,6 +179,7 @@ final class MacWorkspace {
     guard !busy else { return }
     do {
       _ = try home.openProject(atWorkingDirectory: url)
+      navigationRevision += 1
       hostID = nil
       cwd = url.path
       sidebarSection = .conversations
@@ -185,28 +201,32 @@ final class MacWorkspace {
       remember()
       return
     }
-    do {
-      let conversation = MacConversation(hostID: hostID, hostName: hostName,
-        cwd: info?.cwd ?? cwd, sessionID: info?.sessionID, title: info?.title ?? "New Chat", home: home)
-      let profile = try host.map { try hostStore.connection(for: $0) }
-      conversation.client = try makeClient(profile: profile, conversation: conversation)
-      let backend = backend
-      let hostID = hostID
-      conversation.didChange = { [weak self, weak backend] in
-        self?.remember()
-        Task {
-          do { try await backend?.refresh(hostID: hostID) }
-          catch { self?.error = error.localizedDescription }
-        }
+    let conversation = MacConversation(hostID: hostID, hostName: hostName,
+      cwd: info?.cwd ?? cwd, sessionID: info?.sessionID, title: info?.title ?? "New Chat", home: home)
+    let prepare: @MainActor () async throws -> any RemoteSessionClient = { [weak conversation, backend, host] in
+      guard let conversation else { throw CancellationError() }
+      let profile: RemoteHostConnection?
+      if let host { profile = try await backend.withHostStore { try $0.connection(for: host) } }
+      else { profile = nil }
+      try Task.checkCancellation()
+      return try self.makeClient(profile: profile, conversation: conversation)
+    }
+    let backend = backend
+    let hostID = hostID
+    conversation.didChange = { [weak self, weak backend] in
+      self?.remember()
+      Task {
+        do { try await backend?.refresh(hostID: hostID) }
+        catch { self?.error = error.localizedDescription }
       }
-      conversations.append(conversation)
-      selectedID = conversation.id
-      if let forkPrompt {
-        conversation.connectFork(prompt: forkPrompt, attachments: attachments)
-      } else {
-        conversation.connect()
-      }
-    } catch { self.error = error.localizedDescription }
+    }
+    conversations.append(conversation)
+    selectedID = conversation.id
+    if let forkPrompt {
+      conversation.connectFork(prompt: forkPrompt, attachments: attachments, preparing: prepare)
+    } else {
+      conversation.connect(preparing: prepare)
+    }
   }
 
   func newChat() { open() }
@@ -248,7 +268,7 @@ final class MacWorkspace {
             client = active
           } else {
             if let host {
-              client = try hostStore.connection(for: host).makeSession(cwd: session.cwd)
+              client = try await backend.withHostStore { try $0.connection(for: host).makeSession(cwd: session.cwd) }
             } else {
               client = ACPClient(configuration: try localConfiguration(cwd: session.cwd))
             }
@@ -273,7 +293,7 @@ final class MacWorkspace {
         await temporaryClient?.disconnect()
       }
       busy = false
-      await refresh()
+      await refresh(force: true)
       if let fork { open(fork) }
       if !failures.isEmpty { self.error = failures.joined(separator: "\n") }
       remember()
@@ -293,11 +313,13 @@ final class MacWorkspace {
   }
 
   func renameHost(_ host: ACPRemoteHost, to name: String) {
-    do {
-      try hostStore.rename(host, to: name)
-      hosts = try hostStore.hosts()
-      for chat in conversations where chat.hostID == host.id { chat.hostName = name }
-    } catch { self.error = error.localizedDescription }
+    Task {
+      do {
+        try await backend.withHostStore { try $0.rename(host, to: name) }
+        try await backend.readHosts()
+        for chat in conversations where chat.hostID == host.id { chat.hostName = name }
+      } catch { self.error = error.localizedDescription }
+    }
   }
 
   func removeHost(_ host: ACPRemoteHost, onError: ((String) -> Void)? = nil) {
@@ -306,7 +328,8 @@ final class MacWorkspace {
     Task {
       do {
         for chat in conversations where chat.hostID == host.id { await chat.close() }
-        try hostStore.remove(host)
+        try await backend.withHostStore { try $0.remove(host) }
+        backend.snapshots[host.id] = nil
         conversations.removeAll { $0.hostID == host.id }
         if hostID == host.id {
           hostID = nil
@@ -319,7 +342,7 @@ final class MacWorkspace {
         else { self.error = error.localizedDescription }
       }
       busy = false
-      await refresh()
+      await refresh(force: true)
     }
   }
 
@@ -446,8 +469,9 @@ final class MacWorkspace {
         profile.requiresApproval = false
       }
     }
-    let host = try hostStore.pair(profile, name: name.isEmpty ? nil : name)
-    hosts = try hostStore.hosts()
+    let pairedProfile = profile
+    let host = try await backend.withHostStore { try $0.pair(pairedProfile, name: name.isEmpty ? nil : name) }
+    try await backend.readHosts()
     hostID = host.id
     cwd = host.cwd
     selectedID = nil

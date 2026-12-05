@@ -3,7 +3,7 @@ import MaiACP
 import MaiUI
 import SwiftUI
 
-struct MacMessageRun: Identifiable, Equatable {
+struct MacMessageRun: Identifiable, Equatable, Sendable {
   var id: UUID { messages[0].id }
   var messages: [ACPConversationMessage]
   let isActivity: Bool
@@ -11,6 +11,7 @@ struct MacMessageRun: Identifiable, Equatable {
   static func grouped(_ messages: [ACPConversationMessage]) -> [Self] {
     var runs: [Self] = []
     for message in messages {
+      if Task.isCancelled { break }
       let activity = message.role == "tool" || message.role == "thought"
       if activity, runs.last?.isActivity == true {
         runs[runs.count - 1].messages.append(message)

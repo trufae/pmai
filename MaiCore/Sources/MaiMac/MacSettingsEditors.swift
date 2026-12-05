@@ -10,10 +10,11 @@ extension Binding where Value == String? {
 
 struct MacSettingsSheet<Content: View>: View {
   let title: String
-  let save: () throws -> Void
+  let save: @MainActor () async throws -> Void
   @ViewBuilder let content: Content
   @Environment(\.dismiss) private var dismiss
   @State private var error: String?
+  @State private var saving = false
 
   var body: some View {
     VStack(spacing: 0) {
@@ -24,8 +25,12 @@ struct MacSettingsSheet<Content: View>: View {
         Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
         Spacer()
         Button("Save") {
-          do { try save(); dismiss() } catch { self.error = error.localizedDescription }
-        }.keyboardShortcut(.defaultAction)
+          saving = true
+          Task {
+            defer { saving = false }
+            do { try await save(); dismiss() } catch { self.error = error.localizedDescription }
+          }
+        }.keyboardShortcut(.defaultAction).disabled(saving)
       }.padding(20)
     }.frame(width: 640, height: 640)
   }

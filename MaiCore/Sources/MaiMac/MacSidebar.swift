@@ -9,8 +9,40 @@ struct MacSidebar: View {
   @State private var confirmation: SidebarConfirmation?
   @State private var selectedSessionIDs = Set<String>()
   @FocusState private var searchFocused: Bool
+  @State private var prepared: (request: SessionRequest, results: SessionResults)?
+
+  private struct SessionScope: Equatable, Sendable {
+    let host: UUID?
+    let cwd: String
+    let archived: Bool
+  }
+
+  private struct SessionRequest: Equatable, Sendable {
+    let scope: SessionScope
+    let search: String
+    let revision: Int
+  }
+
+  private struct SessionResults: Sendable {
+    let listed: Set<String>
+    let visible: [ACPSessionInfo]
+    let visibleIDs: [String]
+  }
+
+  private var scope: SessionScope {
+    .init(host: workspace.hostID, cwd: workspace.cwd, archived: workspace.showArchived)
+  }
+
+  private var request: SessionRequest? {
+    guard workspace.sidebarSection == .conversations, !workspace.cwd.isEmpty else { return nil }
+    return .init(scope: scope, search: workspace.search, revision: workspace.backend.snapshotRevision)
+  }
+
+  private var results: SessionResults? { prepared?.request.scope == scope ? prepared?.results : nil }
+  private var sessions: [ACPSessionInfo] { results?.visible ?? [] }
 
   var body: some View {
+    let request = request
     VStack(spacing: 0) {
       List(selection: conversationSelection) {
         section(.hosts, subtitle: workspace.hostName) { hosts.selectionDisabled() }
@@ -22,7 +54,7 @@ struct MacSidebar: View {
       .buttonStyle(.plain)
       .disabled(workspace.busy)
       .contextMenu(forSelectionType: String.self) { ids in
-        let sessions = workspace.sessions.filter { ids.contains($0.sessionID) }
+        let sessions = self.sessions.filter { ids.contains($0.sessionID) }
         if sessions.count == 1, let session = sessions.first {
           sessionActions(session, chat: workspace.conversation(for: session))
         } else if !sessions.isEmpty {
@@ -45,7 +77,7 @@ struct MacSidebar: View {
         Label(workspace.hostName, systemImage: workspace.hostID == nil ? "desktopcomputer" : "network")
           .font(.caption).foregroundStyle(.secondary).lineLimit(1)
         Spacer()
-        if workspace.busy { ProgressView().controlSize(.small) }
+        if workspace.busy || workspace.isRefreshing { ProgressView().controlSize(.small) }
         SettingsLink { Image(systemName: "gearshape") }.help("Settings (⌘,)")
       }.padding(12)
     }
@@ -65,9 +97,11 @@ struct MacSidebar: View {
         syncSelection()
       }
     }
-    .onChange(of: workspace.sessions.map(\.sessionID)) { _, ids in
+    .onChange(of: results?.visibleIDs ?? []) { _, ids in
       selectedSessionIDs.formIntersection(ids)
+      if selectedSessionIDs.isEmpty { syncSelection() }
     }
+    .task(id: request) { await prepareSessions(for: request) }
     .onChange(of: selectionContext) { _, _ in syncSelection() }
     .onAppear { syncSelection() }
     .onChange(of: workspace.focusConversationSearch, initial: true) { _, requested in
@@ -79,8 +113,39 @@ struct MacSidebar: View {
     }
   }
 
+  private func prepareSessions(for request: SessionRequest?) async {
+    guard let request, self.request == request else { return }
+    let snapshot = workspace.snapshot
+    if !request.search.isEmpty {
+      do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
+    }
+    let worker = Task.detached(priority: .userInitiated) {
+      var listed: Set<String> = []
+      var visible: [ACPSessionInfo] = []
+      for session in snapshot.sessions where session.cwd == request.scope.cwd {
+        if Task.isCancelled { break }
+        listed.insert(session.sessionID)
+        if (session.isArchived == true) == request.scope.archived,
+          request.search.isEmpty || session.title.localizedCaseInsensitiveContains(request.search)
+        {
+          visible.append(session)
+        }
+      }
+      visible.sort {
+        if ($0.isPinned == true) != ($1.isPinned == true) { return $0.isPinned == true }
+        return ($0.updatedAt ?? .distantPast) > ($1.updatedAt ?? .distantPast)
+      }
+      return SessionResults(listed: listed, visible: visible, visibleIDs: visible.map(\.sessionID))
+    }
+    let results = await withTaskCancellationHandler {
+      await worker.value
+    } onCancel: { worker.cancel() }
+    guard !Task.isCancelled, self.request == request else { return }
+    prepared = (request, results)
+  }
+
   private var selectedSessions: [ACPSessionInfo] {
-    workspace.sessions.filter { selectedSessionIDs.contains($0.sessionID) }
+    sessions.filter { selectedSessionIDs.contains($0.sessionID) }
   }
 
   private var selectionContext: [String] {
@@ -91,7 +156,7 @@ struct MacSidebar: View {
   private var conversationSelection: Binding<Set<String>> {
     Binding(get: { selectedSessionIDs }, set: { ids in
       selectedSessionIDs = ids
-      if ids.count == 1, let session = workspace.sessions.first(where: { ids.contains($0.sessionID) }) {
+      if ids.count == 1, let session = sessions.first(where: { ids.contains($0.sessionID) }) {
         workspace.open(session)
       }
     })
@@ -99,7 +164,7 @@ struct MacSidebar: View {
 
   private func syncSelection() {
     if workspace.sidebarSection == .conversations, let chat = workspace.selected,
-      let session = workspace.sessions.first(where: {
+      let session = sessions.first(where: {
         chat.hostID == workspace.hostID && chat.cwd == $0.cwd && chat.sessionID == $0.sessionID
       }) {
       selectedSessionIDs = [session.sessionID]
@@ -257,6 +322,7 @@ struct MacSidebar: View {
         Button("Choose a Folder…") { workspace.sidebarSection = .folders }.selectionDisabled()
           .messageScrollBounce()
       } else {
+        let unlisted = results.map { workspace.unlistedConversations(listed: $0.listed) } ?? []
         HStack(spacing: 8) {
           TextField("Find a conversation", text: $workspace.search)
             .textFieldStyle(.roundedBorder).frame(maxWidth: .infinity)
@@ -268,7 +334,7 @@ struct MacSidebar: View {
               .help(workspace.showArchived ? "Showing archived conversations. Switch to active." : "Showing active conversations. Switch to archived.")
           }
         }.selectionDisabled().messageScrollBounce()
-        ForEach(workspace.unlistedConversations) { chat in
+        ForEach(unlisted) { chat in
           Button { selectedSessionIDs = []; workspace.select(chat) } label: {
             chatRow(title: chat.title, chat: chat)
           }
@@ -276,14 +342,15 @@ struct MacSidebar: View {
           .selectionDisabled()
           .messageScrollBounce()
         }
-        ForEach(workspace.sessions) { session in
+        ForEach(sessions) { session in
           let chat = workspace.conversation(for: session)
           chatRow(title: session.title, chat: chat, pinned: session.isPinned == true, date: session.updatedAt)
             .messageScrollBounce()
             .tag(session.sessionID)
         }
-        if workspace.sessions.isEmpty && workspace.unlistedConversations.isEmpty {
-          Text(workspace.search.isEmpty ? "No \(workspace.showArchived ? "archived" : "active") conversations." : "No matching conversations.")
+        if sessions.isEmpty && unlisted.isEmpty {
+          Text(workspace.isRefreshing || prepared?.request != request ? "Loading conversations…"
+            : workspace.search.isEmpty ? "No \(workspace.showArchived ? "archived" : "active") conversations." : "No matching conversations.")
             .foregroundStyle(.secondary)
             .selectionDisabled()
             .messageScrollBounce()

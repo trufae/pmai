@@ -65,7 +65,7 @@ struct MacSettingsView: View {
     .task {
       workspace.backend.servers.prepare(cwd: workspace.hostID == nil ? workspace.cwd : nil)
       store.prepare(cwd: workspace.hostID == nil ? workspace.cwd : nil)
-      do { workspace.hosts = try workspace.hostStore.hosts() }
+      do { try await workspace.backend.readHosts() }
       catch { store.error = error.localizedDescription }
     }
     .sheet(item: $editor) { selection in
@@ -357,8 +357,12 @@ private struct MacHostEditor: View {
   var body: some View {
     MacSettingsSheet(title: "Edit Host", save: {
       guard let endpoint = try MacSettingsValues.url(url) else { throw JSONRPCError.invalidParams("Enter the host endpoint") }
-      try workspace.hostStore.update(host, name: name, url: endpoint, cwd: cwd, agentAccess: agentAccess)
-      workspace.hosts = try workspace.hostStore.hosts()
+      let (name, cwd, agentAccess) = (name, cwd, agentAccess)
+      let host = host
+      try await workspace.backend.withHostStore {
+        try $0.update(host, name: name, url: endpoint, cwd: cwd, agentAccess: agentAccess)
+      }
+      try await workspace.backend.readHosts()
       for chat in workspace.conversations where chat.hostID == host.id { chat.hostName = name }
     }) {
       Form {

@@ -6,6 +6,8 @@ import Observation
 /// Connections and transcripts belong to the app, independently of its windows.
 @MainActor @Observable
 final class MacBackend {
+  nonisolated private static let hostIO = DispatchQueue(
+    label: "io.github.trufae.mai.mac-hosts", qos: .userInitiated)
   let home: AgentHome
   let servers: MacServerStore
   let reminders: AppleReminderNotifications
@@ -13,7 +15,12 @@ final class MacBackend {
   var boxes: [ProjectBox] = []
   private var boxSessions: [UUID: [ACPSessionInfo]] = [:]
   var conversations: [MacConversation] = []
-  var snapshots: [UUID?: ACPWorkspaceSnapshot] = [:]
+  var snapshots: [UUID?: ACPWorkspaceSnapshot] = [:] {
+    didSet { snapshotRevision += 1 }
+  }
+  private(set) var snapshotRevision = 0
+  private var remoteRefreshIDs: [UUID: UUID] = [:]
+  private var hostReadRevision = 0
   weak var activeWorkspace: MacWorkspace?
   private var preparation: Task<Void, Error>?
 
@@ -24,7 +31,26 @@ final class MacBackend {
     reminders = AppleReminderNotifications(store: ReminderStore(directory: home.rootURL))
   }
 
+  @discardableResult
+  func readHosts() async throws -> [ACPRemoteHost] {
+    hostReadRevision += 1
+    let revision = hostReadRevision
+    let loaded = try await withHostStore { try $0.hosts() }
+    if revision == hostReadRevision { hosts = loaded }
+    return loaded
+  }
+
   var hostStore: ACPRemoteHostStore { .init(directory: home.rootURL.appendingPathComponent("remotes")) }
+
+  func withHostStore<T: Sendable>(
+    _ operation: @escaping @Sendable (ACPRemoteHostStore) throws -> T
+  ) async throws -> T {
+    let store = hostStore
+    try Task.checkCancellation()
+    return try await withCheckedThrowingContinuation { continuation in
+      Self.hostIO.async { continuation.resume(with: Result { try operation(store) }) }
+    }
+  }
 
   func prepare() async throws {
     if preparation == nil {
@@ -37,14 +63,21 @@ final class MacBackend {
   }
 
   func refresh(hostID: UUID?) async throws {
-    hosts = try hostStore.hosts()
+    let request = UUID()
+    if let hostID { remoteRefreshIDs[hostID] = request }
+    let loadedHosts = try await readHosts()
     if let hostID {
-      guard let host = hosts.first(where: { $0.id == hostID }) else {
+      guard remoteRefreshIDs[hostID] == request, !Task.isCancelled else { return }
+      guard let host = loadedHosts.first(where: { $0.id == hostID }) else {
         snapshots[hostID] = nil
         return
       }
-      let client = try hostStore.connection(for: host).makeSession()
-      do { snapshots[hostID] = try await client.workspace() ?? .init() }
+      let client = try await withHostStore { try $0.connection(for: host).makeSession() }
+      do {
+        let snapshot = try await client.workspace() ?? .init()
+        try Task.checkCancellation()
+        if remoteRefreshIDs[hostID] == request, hosts.contains(host) { snapshots[hostID] = snapshot }
+      }
       catch { await client.disconnect(); throw error }
       await client.disconnect()
     } else {

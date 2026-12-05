@@ -13,7 +13,7 @@ final class MacConversation: Identifiable {
   var sessionID: String?
   var title: String
   var messages: [ACPConversationMessage] = [] {
-    didSet { messageRuns = MacMessageRun.grouped(messages); find.update(messages) }
+    didSet { prepareMessageRuns() }
   }
   let find = MacConversationSearch()
   let voice = MacVoice()
@@ -33,6 +33,8 @@ final class MacConversation: Identifiable {
     showWebXDC = false
   }
   private(set) var messageRuns: [MacMessageRun] = []
+  @ObservationIgnored private var messageRevision = 0
+  @ObservationIgnored private var messagePreparation: Task<Void, Never>?
   var options: [RemoteSessionOption] = []
   var modelName: String? {
     guard let model = options.first(where: { $0.category == "model" }) else { return nil }
@@ -90,9 +92,34 @@ final class MacConversation: Identifiable {
     if let draftKey { draft = UserDefaults.standard.string(forKey: draftKey) ?? "" }
   }
 
-  func connect() {
-    guard !connected, let client else { return }
+  private func prepareMessageRuns() {
+    messageRevision += 1
+    guard messagePreparation == nil else { return }
+    messagePreparation = Task { [weak self] in
+      while !Task.isCancelled, let messages = self?.messages, let revision = self?.messageRevision {
+        let worker = Task.detached(priority: .userInitiated) { MacMessageRun.grouped(messages) }
+        let runs = await withTaskCancellationHandler {
+          await worker.value
+        } onCancel: { worker.cancel() }
+        guard !Task.isCancelled, let self else { return }
+        guard messageRevision == revision else { continue }
+        messageRuns = runs
+        find.update(messages)
+        messagePreparation = nil
+        return
+      }
+    }
+  }
+
+  func connect(preparing prepareClient: @escaping @MainActor () async throws -> any RemoteSessionClient) {
+    guard !connected else { return }
     perform {
+      let client = try await prepareClient()
+      guard !self.closing, !Task.isCancelled else {
+        await client.disconnect()
+        throw CancellationError()
+      }
+      self.client = client
       // Session loading replays history through the same callback as live
       // replies. Publish it once so the view starts at the completed tail.
       self.loadingMessages = client is OpenCodeClient ? self.messages : []
@@ -114,10 +141,11 @@ final class MacConversation: Identifiable {
     }
   }
 
-  func connectFork(prompt: String, attachments: [MacAttachment]) {
+  func connectFork(prompt: String, attachments: [MacAttachment],
+    preparing prepareClient: @escaping @MainActor () async throws -> any RemoteSessionClient) {
     draft = prompt
     self.attachments = attachments
-    connect()
+    connect(preparing: prepareClient)
     guard !prompt.isEmpty || !attachments.isEmpty, let operation else { return }
     Task {
       await operation.value
@@ -343,17 +371,29 @@ final class MacConversation: Identifiable {
     }
   }
 
-  func receive(_ update: JSONValue) {
-    if update.objectValue?["sessionUpdate"]?.stringValue == "_pmai/voice" {
+  func receive(_ update: JSONValue) async {
+    let kind = update.objectValue?["sessionUpdate"]?.stringValue
+    if kind == "_pmai/voice" {
       voice.receive(update)
       return
     }
-    if loadingMessages != nil {
+    if kind == "_pmai/message_snapshot" {
+      let loading = loadingMessages != nil
+      let previous = loadingMessages ?? messages
+      let restored = await Task.detached(priority: .userInitiated) {
+        var result = previous
+        ACPConversationTranscript.apply(update, to: &result)
+        return result
+      }.value
+      guard !closing, !Task.isCancelled else { return }
+      if loading { loadingMessages = restored }
+      else { messages = restored }
+    } else if loadingMessages != nil {
       ACPConversationTranscript.apply(update, to: &loadingMessages!)
     } else {
       ACPConversationTranscript.apply(update, to: &messages)
     }
-    if update.objectValue?["sessionUpdate"]?.stringValue == "config_option_update" {
+    if kind == "config_option_update" {
       options = RemoteSessionOption.parse(update.objectValue?["configOptions"])
     }
   }
@@ -412,6 +452,12 @@ final class MacConversation: Identifiable {
     stopWebXDC()
     defer { closing = false }
     dismissPermissions()
+    messagePreparation?.cancel()
+    messagePreparation = nil
+    if client == nil {
+      operation?.cancel()
+      return
+    }
     let client = client
     // Give the host a bounded opportunity to checkpoint interrupted work.
     // A broken transport must never hold up application termination forever.
