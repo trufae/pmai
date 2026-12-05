@@ -62,12 +62,39 @@ extension MaiCLI {
         ?? AgentHome.resolve(environment: boxEnvironment)
       let directory = AgentExecutionScope.directory
       let boxes = ProjectBoxes(home: home, environment: environment)
-      if let box = try boxes.find(at: directory), box.enabled, !showHelp, !showVersion {
-        let handled = launchOptions?.workingDirectoryArguments ?? IndexSet()
+      let box: ProjectBox?
+      let boxDirectory: URL
+      if let selector = launchOptions?.box {
+        guard environment["PMAI_BOX_ID"] == nil else {
+          throw ProjectBoxes.Failure("Select a different box from the host terminal.")
+        }
+        let selected = try boxes.select(selector, relativeTo: directory)
+        guard selected.enabled else {
+          throw ProjectBoxes.Failure("The selected box is disabled. Run pmai box on from its project directory.")
+        }
+        if launchOptions?.workingDirectory != nil {
+          guard try boxes.find(at: directory)?.id == selected.id else {
+            throw ProjectBoxes.Failure("--cd must point inside the selected box's project.")
+          }
+          boxDirectory = directory
+        } else {
+          boxDirectory = URL(fileURLWithPath: selected.project, isDirectory: true)
+        }
+        box = selected
+      } else {
+        box = environment["PMAI_BOX_ID"] == nil && !showHelp && !showVersion ? try boxes.find(at: directory) : nil
+        boxDirectory = directory
+      }
+      if let box, box.enabled {
+        let handled = launchOptions?.launchRoutingArguments ?? IndexSet()
         let forwarded = arguments.enumerated().compactMap { handled.contains($0.offset) ? nil : $0.element }
-        try await BoxCLI.launch(box, boxes: boxes, arguments: forwarded, cwd: directory,
+        try await BoxCLI.launch(box, boxes: boxes, arguments: forwarded, cwd: boxDirectory,
           tty: isatty(STDIN_FILENO) != 0 && !flags.contains("--acp") && !flags.contains("--mcp"))
         return
+      }
+      #else
+      if launchOptions?.box != nil {
+        throw CLIError.unknownOption("--box requires macOS or Linux")
       }
       #endif
     } catch {
@@ -144,31 +171,26 @@ extension MaiCLI {
         print(projectListing(try home.loadProjectIndex(), home: home, currentID: nil, now: Date()))
         return
       }
-      if options.listChats {
-        let home = resolvedHome(options: options, environment: environment)
-        let project = try home.openProject(
-          atWorkingDirectory: URL(
-            fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true))
-        let store = resolvedChatStore(
-          options: options, home: home, project: project, environment: environment)
-        let workspace = try store.loadWorkspace { error in
-          FileHandle.standardError.write(
-            Data("warning: skipped a chat file. \(error.localizedDescription)\n".utf8))
-        }
-        print(await chatListing(workspace, scope: .all, selectedID: nil, terminal: TerminalWriter()))
-        return
-      }
-
       let home = resolvedHome(options: options, environment: environment)
       var seenDirectories = Set<String>()
       let additionalDirectories = try options.additionalDirectories.map {
         try startupDirectory($0, option: "--add-dir", environment: environment)
       }.filter { seenDirectories.insert($0.path).inserted }
-      if let name = options.worktree {
+      if options.worktree != nil || options.reuseWorktree != nil {
         options.resolveWorktreeLaunchPaths(home: home, environment: environment)
-        let checkout = try createStartupWorktree(name: name, environment: environment)
+        let checkout = try selectStartupWorktree(options, home: home, environment: environment)
         try enterStartupDirectory(checkout)
-        FileHandle.standardError.write(Data("Created worktree at \(checkout.path)\n".utf8))
+        let action = options.worktree == nil ? "Opened" : "Created"
+        FileHandle.standardError.write(Data("\(action) worktree at \(checkout.path)\n".utf8))
+      }
+      if options.listChats {
+        let project = try home.openProject(atWorkingDirectory: AgentExecutionScope.directory)
+        let store = resolvedChatStore(options: options, home: home, project: project, environment: environment)
+        let workspace = try store.loadWorkspace { error in
+          FileHandle.standardError.write(Data("warning: skipped a chat file. \(error.localizedDescription)\n".utf8))
+        }
+        print(await chatListing(workspace, scope: .all, selectedID: nil, terminal: TerminalWriter()))
+        return
       }
       let loaded = try loadConfiguration(options: options, environment: environment)
       let configurationPath = loaded?.path ?? defaultConfigurationPath(environment: environment, home: home)

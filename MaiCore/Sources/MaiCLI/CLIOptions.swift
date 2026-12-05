@@ -42,10 +42,12 @@ struct CLIOptions {
   var statePath: String?
   var historyPath: String?
   var workingDirectory: String?
-  var workingDirectoryArguments = IndexSet()
+  var launchRoutingArguments = IndexSet()
+  var box: String?
   var additionalDirectories: [String] = []
   /// Nil disables worktree creation; an empty name requests a generated name.
   var worktree: String?
+  var reuseWorktree: String?
   var agentOverride: String?
   var providerOverride: ProviderID?
   var modelOverride: String?
@@ -115,7 +117,11 @@ struct CLIOptions {
       case "-C", "--cd":
         let optionIndex = index
         workingDirectory = try Self.directory(after: argument, in: arguments, index: &index)
-        workingDirectoryArguments.insert(integersIn: optionIndex..<(index + 1))
+        launchRoutingArguments.insert(integersIn: optionIndex..<(index + 1))
+      case "--box":
+        let optionIndex = index
+        box = try Self.value(after: argument, in: arguments, index: &index)
+        launchRoutingArguments.insert(integersIn: optionIndex..<(index + 1))
       case "--add-dir":
         additionalDirectories.append(try Self.directory(after: argument, in: arguments, index: &index))
       case "-w", "--worktree":
@@ -126,6 +132,8 @@ struct CLIOptions {
         }
       case let option where option.hasPrefix("--worktree="):
         worktree = String(option.dropFirst("--worktree=".count))
+      case "--reuse-worktree":
+        reuseWorktree = try Self.value(after: argument, in: arguments, index: &index)
       case "--projects":
         listProjects = true
       case "-l", "--list":
@@ -247,8 +255,12 @@ struct CLIOptions {
       throw CLIError.unknownOption("--outcome-json requires a one-shot prompt")
     }
     if readStdin, serve != nil { throw CLIError.stdinServesProtocol }
+    if worktree != nil, reuseWorktree != nil {
+      throw CLIError.conflictingWorktrees
+    }
     if serve != nil {
       if worktree != nil { throw CLIError.replOnlyOption("--worktree") }
+      if reuseWorktree != nil { throw CLIError.replOnlyOption("--reuse-worktree") }
       if !additionalDirectories.isEmpty { throw CLIError.replOnlyOption("--add-dir") }
     }
     if vimDirectory != nil, vimAction == nil {
@@ -333,8 +345,7 @@ enum CLIError: LocalizedError {
   case missingFolder(String)
   case notDirectory(String, String)
   case cannotChangeDirectory(String)
-  case invalidWorktreeName(String)
-  case worktreeFailed(Int32)
+  case conflictingWorktrees
   case replOnlyOption(String)
   case stdinServesProtocol
   case stdinWithoutTerminal
@@ -364,9 +375,7 @@ enum CLIError: LocalizedError {
     case .missingFolder(let path): "The folder \(path) does not exist; create it first."
     case .notDirectory(let option, let path): "\(option) expects an existing directory: \(path)"
     case .cannotChangeDirectory(let path): "Could not change directory to \(path)."
-    case .invalidWorktreeName(let name):
-      "Invalid worktree name '\(name)'. Start with a letter or digit and use letters, digits, dots, underscores, or hyphens (up to 64 characters)."
-    case .worktreeFailed(let status): "git worktree add failed (exit \(status))."
+    case .conflictingWorktrees: "Choose --worktree to create a checkout or --reuse-worktree to open one."
     case .replOnlyOption(let option): "\(option) cannot be combined with --acp or --mcp."
     }
   }

@@ -6,6 +6,8 @@ import MaiACP
 public enum BoxCLI {
   public static let help = """
     Project boxes (off until explicitly created):
+      pmai box list
+      pmai --box PROJECT|ID
       pmai box create [--binary LINUX_PMAI] [--engine docker|podman]
                       [--image ubuntu:24.04] [--network bridge|none]
                       [--port HOST:GUEST] [--debug] [--memory 4g] [--cpus 2]
@@ -38,8 +40,16 @@ public enum BoxCLI {
     let action = arguments.first ?? "status"
     if ["help", "--help", "-h"].contains(action) { return help }
     if let id = environment["PMAI_BOX_ID"] {
-      if action == "status" { return "Running inside project box \(id). Manage its lifecycle from a host terminal." }
+      if action == "status" || action == "list" {
+        return "Running inside project box \(id). Manage its lifecycle from a host terminal."
+      }
       throw ProjectBoxes.Failure("Manage boxes from a host terminal. This worker cannot change host box policy.")
+    }
+    if action == "list", arguments.count == 1 {
+      let list = try boxes.list().sorted { $0.project < $1.project }.map {
+        "\($0.id.uuidString.lowercased()) · \($0.enabled ? "enabled" : "disabled") · \($0.project)"
+      }
+      return list.isEmpty ? "No project boxes. Run pmai box create in a Git project." : list.joined(separator: "\n")
     }
     if action == "create" {
       let project = try await boxes.gitRoot(at: directory)

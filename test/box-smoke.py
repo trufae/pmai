@@ -78,6 +78,12 @@ if sys.argv[1] == "exec":
     record = json.loads(manifests[0].read_text())
     checkout = root / 'home' / 'worktree' / record['id'].lower()
     assert (checkout / 'tracked').read_text() == 'base\n'
+    assert record['id'].lower() in run('box', 'list', cwd=root)
+    worker = json.loads(run('--box', record['id'][:8].lower(), '--worktree', 'example',
+                            cwd=root).split('BOX_WORKER ', 1)[1])
+    assert Path(worker[worker.index('--workdir') + 1]).samefile(project), worker
+    assert worker[-3:] == ['/opt/pmai/pmai', '--worktree', 'example'], worker
+    assert 'BOX_WORKER' not in run('--box', record['id'], '--cd', str(root), cwd=root, success=False)
     # Host configuration must not load before routing into the worker.
     (project / 'pmai.json').write_text('{invalid host configuration')
     assert 'BOX_WORKER' in run('hello')
@@ -142,6 +148,7 @@ if sys.argv[1] == "exec":
     run('box', 'off')
     assert not json.loads(manifests[0].read_text())['enabled']
     run('hello', success=False)  # Normal local configuration loading resumes.
+    assert 'BOX_WORKER' not in run('--box', str(project), cwd=root, success=False)
     run('box', 'on')
     assert 'BOX_WORKER' in run('hello')
 

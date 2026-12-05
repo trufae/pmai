@@ -44,6 +44,11 @@ def verify_worktrees(command, home, root):
     assert "Follow-up on the fork" not in json.dumps(original["messages"]), original
     assert "Reuse the checkout" not in json.dumps(original["messages"]), original
     assert (repo / "uncommitted.txt").read_text() == "Only in main.\n"
+    listing = subprocess.run(command + ["--reuse-worktree", "pmai/comparison", "-l"], cwd=repo,
+                             env=clean_environment(), check=True, text=True, capture_output=True, timeout=25)
+    assert "Follow-up on the fork" in listing.stdout and "Reuse the checkout" in listing.stdout, listing.stdout
+    assert listing.stderr.startswith("Opened worktree at "), listing.stderr
+    assert Path(listing.stderr.strip().removeprefix("Opened worktree at ")).samefile(worktree), listing.stderr
     print("Worktree forks retain conversation history and run in the chosen checkout; branches switch independently.")
 
 

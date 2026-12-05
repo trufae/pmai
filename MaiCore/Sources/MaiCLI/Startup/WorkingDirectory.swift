@@ -1,5 +1,6 @@
 import Foundation
 import MaiCore
+import MaiACP
 
 extension MaiCLI {
   static func startupDirectory(
@@ -21,39 +22,23 @@ extension MaiCLI {
     }
   }
 
-  static func createStartupWorktree(name: String, environment: [String: String]) throws -> URL {
-    guard name.isEmpty || name.range(of: #"\A[A-Za-z0-9][A-Za-z0-9._-]{0,63}\z"#,
-      options: .regularExpression) != nil
-    else { throw CLIError.invalidWorktreeName(name) }
-
-    let root = try runWorktreeGit(["rev-parse", "--show-toplevel"], environment: environment)
-    let repository = URL(fileURLWithPath: root, isDirectory: true)
-    // The checkout is a sibling so it does not appear as an untracked directory.
-    let parent = environment["PMAI_BOX_ID"] == nil ? repository.deletingLastPathComponent()
-      : AgentHome.userHomeDirectory(environment: environment)
-    let worktrees = parent.appendingPathComponent(repository.lastPathComponent + ".pmai-worktrees", isDirectory: true)
-    let id = UUID().uuidString.lowercased()
-    let checkout = worktrees.appendingPathComponent(name.isEmpty ? id : "\(name)-\(id)", isDirectory: true)
-    let branch = "pmai/" + (name.isEmpty ? id : name)
-    _ = try runWorktreeGit(["worktree", "add", "--quiet", "-b", branch, "--", checkout.path, "HEAD"],
-      environment: environment)
-    return checkout
-  }
-
-  private static func runWorktreeGit(_ arguments: [String], environment: [String: String]) throws -> String {
-    let process = Process()
-    try LocalProcess.configure(process, command: "git", arguments: arguments, environment: environment)
-    let output = Pipe()
-    process.standardOutput = output
-    process.standardError = FileHandle.standardError
-    process.standardInput = FileHandle.nullDevice
-    try process.run()
-    let data = output.fileHandleForReading.readDataToEndOfFile()
-    process.waitUntilExit()
-    guard process.terminationReason == .exit, process.terminationStatus == 0 else {
-      throw CLIError.worktreeFailed(process.terminationStatus)
+  static func selectStartupWorktree(
+    _ options: CLIOptions, home: AgentHome, environment: [String: String]
+  ) throws -> URL {
+    let git = LocalGitWorkspace(directory: AgentExecutionScope.directory, environment: environment)
+    if let name = options.worktree { return try git.createWorktree(name: name) }
+    guard let selector = options.reuseWorktree, let repository = try git.repository() else {
+      throw JSONRPCError.invalidParams("Start inside the Git repository whose worktree you want to open.")
     }
-    return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .newlines)
+    let checkout = try repository.checkout(matching: selector, relativeTo: git.directory.path)
+    let directory = URL(fileURLWithPath: checkout.path, isDirectory: true).resolvingSymlinksInPath().standardizedFileURL
+    #if os(macOS) || os(Linux)
+    if environment["PMAI_BOX_ID"] == nil,
+      try ProjectBoxes(home: home, environment: environment).find(at: directory)?.enabled == true {
+      throw ProjectBoxes.Failure("This checkout is boxed. Start pmai with --cd or --box to enter its environment.")
+    }
+    #endif
+    return directory
   }
 }
 

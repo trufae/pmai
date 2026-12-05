@@ -1222,6 +1222,8 @@ extension MaiCLI {
         --vim ACTION        install, update, or uninstall the bundled Vim integration
         --vim-dir DIR       Vim runtime directory (default: ~/.vim; ~/vimfiles on Windows)
         -w, --worktree [NAME]  start in a new Git worktree at HEAD; use -- before a prompt
+        --reuse-worktree PATH|BRANCH  start in an existing worktree of the selected repository
+        --box PROJECT|ID    run in an enabled project box on macOS or Linux
         -v, --version       print the pmai version
         --tool-approval MODE yolo, ask, or smart for this run; /set tool.approval saves the project default
 

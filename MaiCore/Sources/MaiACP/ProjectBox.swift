@@ -66,6 +66,16 @@ public struct ProjectBoxes: Sendable {
     }
       .max { $0.project.count < $1.project.count }
   }
+  public func select(_ selector: String, relativeTo directory: URL) throws -> ProjectBox {
+    let path = AgentHome.expandUserPath(selector, environment: environment)
+    if let box = try find(at: URL(fileURLWithPath: path, relativeTo: directory)) { return box }
+    let prefix = selector.lowercased()
+    let matches = try list().filter { !prefix.isEmpty && $0.id.uuidString.lowercased().hasPrefix(prefix) }
+    guard let box = matches.first, matches.count == 1 else {
+      throw Failure("No unique box matches '\(selector)'. Use pmai box list to find its project or ID.")
+    }
+    return box
+  }
   public func save(_ box: ProjectBox) throws {
     try Self.validate(box)
     try Self.mkdir(directory(box))
