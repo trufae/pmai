@@ -39,7 +39,7 @@ import Observation
     self.tools = tools
     chat = try PortableChat(directory: directory, makeProvider: makeProvider,
       runTurn: { request, provider, emit in try await tools.run(request, provider: provider, emit: emit) })
-    remote = try RemoteState(directory: directory.appendingPathComponent("remotes"), clientName: clientName)
+    remote = RemoteState(directory: directory.appendingPathComponent("remotes"), clientName: clientName)
     self.update = update
     pebble = PebbleBridge(preferences: preferences)
     if let data = preferences.data(forKey: "pebble.prompts") {
@@ -254,7 +254,7 @@ import Observation
       case "terminalClose": remote.terminal.close()
       case "browse": remote.browse(value("path").isEmpty ? "." : value("path"))
       case "downloadXdc": try remote.prepareWorkspace(); remote.workspace.open(value("path"), archive: true)
-      case "consumeDownload": try remote.workspace.consumeDownload()
+      case "consumeDownload": remote.workspace.consumeDownload()
       case "workspaceOpen": try remote.prepareWorkspace(); remote.workspace.show(console: value("kind") == "console")
       case "workspaceDismiss": remote.workspace.hide()
       case "workspaceClose": remote.workspace.close()
@@ -268,9 +268,9 @@ import Observation
       case "consoleRun": try remote.prepareWorkspace(); remote.workspace.execute(value("command"))
       case "consoleStop": remote.workspace.stop()
       case "consoleClear": remote.workspace.clear(history: value("history") == "true")
-      case "renameHost": try remote.editHost(value("id"), name: value("name"))
-      case "pinHost": try remote.editHost(value("id"), name: nil, pin: true)
-      case "removeHost": try remote.editHost(value("id"), name: nil, remove: true)
+      case "renameHost": remote.editHost(value("id"), name: value("name"))
+      case "pinHost": remote.editHost(value("id"), name: nil, pin: true)
+      case "removeHost": remote.editHost(value("id"), name: nil, remove: true)
       case "permission": remote.answer(value("option").isEmpty ? nil : value("option"))
       case "remoteOption": remote.setOption(value("id"), value: value("value"))
       case "provider":

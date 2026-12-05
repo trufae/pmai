@@ -241,7 +241,7 @@ private enum class Destination(val label: String, val icon: ImageVector) {
                     }
                 }
                 LazyRowFolders(state.remote, onSelect = { model.command("folder", "cwd" to it) })
-                if (state.remote.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (state.remote.busy || state.remote.discovering) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (state.remote.status.isNotEmpty()) Text(state.remote.status,
                     Modifier.padding(horizontal = 20.dp, vertical = 6.dp), style = MaterialTheme.typography.labelMedium)
             }
@@ -523,11 +523,11 @@ private enum class Destination(val label: String, val icon: ImageVector) {
                 EmptyState(Icons.Outlined.Devices, "Your agents, wherever they run",
                     "Pair with pmai on your computer using its connection link. Forwiroh connects securely across networks.")
             }
-            if (state.remote.busy || state.remote.status.isNotEmpty()) item {
+            if (state.remote.busy || state.remote.discovering || state.remote.status.isNotEmpty()) item {
                 Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (state.remote.busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                    if (state.remote.busy || state.remote.discovering) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                     Text(state.remote.status, Modifier.weight(1f).padding(horizontal = 12.dp))
-                    if (state.remote.busy) TextButton(onClick = { model.command("disconnect") }) { Text("Cancel") }
+                    if (state.remote.busy || state.remote.discovering) TextButton(onClick = { model.command("disconnect") }) { Text("Cancel") }
                 }
             }
         }

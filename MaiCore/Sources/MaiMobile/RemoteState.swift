@@ -4,7 +4,7 @@ import MaiCore
 import MaiStandardTools
 import Observation
 
-private struct RemoteBookmark: Codable, Identifiable {
+private struct RemoteBookmark: Codable, Identifiable, Sendable {
   var id = UUID().uuidString
   var profile: RemoteHostConnection
   var pinned = false
@@ -12,7 +12,7 @@ private struct RemoteBookmark: Codable, Identifiable {
   var sessions: [RemoteConversation] = []
 }
 
-private struct RemoteConversation: Codable, Identifiable {
+private struct RemoteConversation: Codable, Identifiable, Sendable {
   var id = UUID().uuidString
   var sessionID: String?
   var cwd: String
@@ -26,12 +26,14 @@ private typealias RemoteMessage = ACPConversationMessage
 /// Host → workspace → conversation mirrors iOS navigation. ACP owns all
 /// transport, Forwiroh pairing, streaming and session protocol behavior.
 @MainActor @Observable final class RemoteState {
-  private var bookmarks: [RemoteBookmark]
+  private var bookmarks: [RemoteBookmark] = []
+  @ObservationIgnored private var bookmarksLoad: Task<[RemoteBookmark], Error>?
   var selectedHostID = ""
   var selectedFolder = ""
   var conversationID = ""
   var connected = false
   var busy = false
+  private(set) var discovering = false
   var status = ""
   var error = ""
   let workspace: RemoteWorkspaceState
@@ -48,13 +50,30 @@ private typealias RemoteMessage = ACPConversationMessage
   private var preparation: Task<Void, Error>?
   private var generation = 0
 
-  init(directory: URL, clientName: String = "PocketMai") throws {
+  init(directory: URL, clientName: String = "PocketMai") {
     workspace = RemoteWorkspaceState(directory: directory)
     self.directory = directory
     self.clientName = clientName
     let file = directory.appendingPathComponent("bookmarks.json")
-    bookmarks = FileManager.default.fileExists(atPath: file.path)
-      ? try JSONDecoder().decode([RemoteBookmark].self, from: Data(contentsOf: file)) : []
+    bookmarksLoad = Task {
+      try await MobileRemoteDisk.run {
+        do {
+          return try JSONDecoder().decode([RemoteBookmark].self, from: Data(contentsOf: file))
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile { return [] }
+      }
+    }
+    Task { [weak self] in await self?.loadBookmarks() }
+  }
+
+  private func loadBookmarks() async {
+    guard let load = bookmarksLoad else { return }
+    let result = await load.result
+    guard bookmarksLoad != nil else { return }
+    bookmarksLoad = nil
+    switch result {
+    case .success(let bookmarks): self.bookmarks = bookmarks
+    case .failure(let error): self.error = error.localizedDescription
+    }
   }
 
   func configure(identity: Data?) {
@@ -95,7 +114,7 @@ private typealias RemoteMessage = ACPConversationMessage
         self.selectedHostID = host.id
       }
       self.selectedFolder = profile.cwd
-      try self.persist()
+      try await self.persist()
       try await self.discover()
     }
   }
@@ -107,33 +126,45 @@ private typealias RemoteMessage = ACPConversationMessage
     messages = []
     guard let index else { return }
     selectedFolder = bookmarks[index].profile.cwd
-    run { try await self.discover() }
+    run(discovery: true) { try await self.discover() }
   }
 
   private func discover() async throws {
     guard let index else { return }
-    let profile = bookmarks[index].profile
-    let client = try makeClient(profile, generation: generation)
+    let bookmark = bookmarks[index]
+    let profile = bookmark.profile
+    let attempt = generation
+    let client = try makeClient(profile, generation: attempt)
     self.client = client
     status = "Connecting to \(profile.name)…"
     let workspace = try await client.workspace()
-    try Task.checkCancellation()
     if let workspace {
-      bookmarks[index].folders = workspace.folders
-      if selectedFolder.isEmpty { selectedFolder = workspace.folders.first?.cwd ?? "" }
-      for session in workspace.sessions {
-        if let existing = bookmarks[index].sessions.firstIndex(where: { $0.sessionID == session.sessionID }) {
-          bookmarks[index].sessions[existing].title = session.title
-        } else {
-          bookmarks[index].sessions.append(RemoteConversation(
-            sessionID: session.sessionID, cwd: session.cwd, title: session.title,
-            updatedAt: session.updatedAt ?? .distantPast))
+      let sessions = await Task.detached(priority: .userInitiated) {
+        var sessions = bookmark.sessions
+        var indices = Dictionary(sessions.enumerated().compactMap { index, session in
+          session.sessionID.map { ($0, index) }
+        }, uniquingKeysWith: { first, _ in first })
+        for session in workspace.sessions {
+          if let index = indices[session.sessionID] { sessions[index].title = session.title }
+          else {
+            indices[session.sessionID] = sessions.count
+            sessions.append(.init(sessionID: session.sessionID, cwd: session.cwd, title: session.title,
+              updatedAt: session.updatedAt ?? .distantPast))
+          }
         }
-      }
+        return sessions
+      }.value
+      try Task.checkCancellation()
+      guard generation == attempt, let current = self.index, bookmarks[current].id == bookmark.id else { return }
+      bookmarks[current].folders = workspace.folders
+      bookmarks[current].sessions = sessions
+      if selectedFolder.isEmpty { selectedFolder = workspace.folders.first?.cwd ?? "" }
     }
+    try Task.checkCancellation()
+    guard generation == attempt else { return }
     connected = true
     status = "Connected"
-    try persist()
+    try await persist()
   }
 
   func open(_ id: String, cwd: String) {
@@ -147,22 +178,27 @@ private typealias RemoteMessage = ACPConversationMessage
     guard let session = bookmarks[index].sessions.first(where: { $0.id == conversationID }) else { return }
     messages = session.messages
     selectedFolder = session.cwd
+    let profile = bookmarks[index].profile
     run {
       let attempt = self.generation
-      let client = try self.makeClient(self.bookmarks[index].profile,
+      let client = try self.makeClient(profile,
         cwd: session.cwd, session: session.sessionID, updates: true, generation: attempt)
       self.client = client
       self.status = "Opening chat…"
       let sessionID = try await client.connect()
       try Task.checkCancellation()
-      if let current = self.bookmarks[index].sessions.firstIndex(where: { $0.id == self.conversationID }) {
+      guard self.generation == attempt, let index = self.index else { return }
+      if let current = self.bookmarks[index].sessions.firstIndex(where: { $0.id == session.id }) {
         self.bookmarks[index].sessions[current].sessionID = sessionID
       }
       self.connected = true
-      self.canRewind = await client.historyRewindSupported()
-      self.options = try await client.configurationOptions()
+      let canRewind = await client.historyRewindSupported()
+      let options = try await client.configurationOptions()
+      guard self.generation == attempt, !Task.isCancelled else { return }
+      self.canRewind = canRewind
+      self.options = options
       self.status = "Connected"
-      try self.persistConversation()
+      try await self.persistConversation()
     }
   }
 
@@ -176,11 +212,11 @@ private typealias RemoteMessage = ACPConversationMessage
     }
     run {
       self.status = "Replying…"
-      try self.persistConversation()
+      try await self.persistConversation()
       _ = try await client.prompt(text) { _ in }
       try Task.checkCancellation()
       self.status = "Connected"
-      try self.persistConversation()
+      try await self.persistConversation()
     }
   }
 
@@ -206,7 +242,7 @@ private typealias RemoteMessage = ACPConversationMessage
         self.messages.append(RemoteMessage(role: "user", text: text))
         _ = try await client.prompt(text) { _ in }
       }
-      try self.persistConversation()
+      try await self.persistConversation()
     }
   }
 
@@ -276,6 +312,7 @@ private typealias RemoteMessage = ACPConversationMessage
     let old = client
     client = nil
     busy = false
+    discovering = false
     connected = false
     options = []
     canRewind = false
@@ -283,7 +320,7 @@ private typealias RemoteMessage = ACPConversationMessage
     Task { await old?.disconnect() }
   }
 
-  func editHost(_ id: String, name: String?, remove: Bool = false, pin: Bool = false) throws {
+  func editHost(_ id: String, name: String?, remove: Bool = false, pin: Bool = false) {
     guard let i = bookmarks.firstIndex(where: { $0.id == id }) else { return }
     if remove {
       if selectedHostID == id { disconnect(); selectedHostID = ""; conversationID = ""; messages = [] }
@@ -292,7 +329,14 @@ private typealias RemoteMessage = ACPConversationMessage
     else if let name, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
       bookmarks[i].profile.name = name
     }
-    try persist()
+    let bookmarks = bookmarks
+    let file = directory.appendingPathComponent("bookmarks.json")
+    MobileRemoteDisk.queue.async { [weak self] in
+      do { try ACPStateFiles.write(bookmarks, to: file) } catch {
+        let message = error.localizedDescription
+        Task { @MainActor [weak self] in self?.error = message }
+      }
+    }
   }
 
   func answer(_ option: String?) {
@@ -337,23 +381,34 @@ private typealias RemoteMessage = ACPConversationMessage
     answer(nil)
   }
 
-  private func receive(_ value: JSONValue, generation attempt: Int) {
+  private func receive(_ value: JSONValue, generation attempt: Int) async {
     guard generation == attempt, let fields = value.objectValue,
       let kind = fields["sessionUpdate"]?.stringValue else { return }
     if kind == "config_option_update" {
       options = RemoteSessionOption.parse(fields["configOptions"])
+    } else if kind == "_pmai/message_snapshot" {
+      let previous = messages
+      let restored = await Task.detached(priority: .userInitiated) {
+        var messages = previous
+        ACPConversationTranscript.apply(value, to: &messages)
+        return messages
+      }.value
+      guard generation == attempt, !Task.isCancelled else { return }
+      messages = restored
     } else {
       ACPConversationTranscript.apply(value, to: &messages)
     }
   }
 
-  private func run(_ body: @escaping @MainActor () async throws -> Void) {
-    guard !busy else { return }
-    busy = true
+  private func run(discovery: Bool = false, _ body: @escaping @MainActor () async throws -> Void) {
+    guard operation == nil else { return }
+    busy = !discovery
+    discovering = discovery
     error = ""
     let attempt = generation
     operation = Task {
       do {
+        await loadBookmarks()
         try await preparation?.value
         try Task.checkCancellation()
         try await body()
@@ -363,32 +418,39 @@ private typealias RemoteMessage = ACPConversationMessage
         connected = false
         status = error is CancellationError ? "Stopped" : "Connection failed"
         await client?.disconnect()
-        do { try persistConversation() } catch { self.error = error.localizedDescription }
+        guard generation == attempt else { return }
+        do { try await persistConversation() } catch {
+          if generation == attempt { self.error = error.localizedDescription }
+        }
       }
       guard generation == attempt else { return }
       answer(nil)
       busy = false
+      discovering = false
       operation = nil
     }
   }
 
-  private func persistConversation() throws {
+  private func persistConversation() async throws {
     if let index, let c = bookmarks[index].sessions.firstIndex(where: { $0.id == conversationID }) {
       bookmarks[index].sessions[c].messages = messages
       bookmarks[index].sessions[c].updatedAt = Date()
     }
-    try persist()
+    try await persist()
   }
 
-  private func persist() throws {
-    try ACPStateFiles.write(bookmarks, to: directory.appendingPathComponent("bookmarks.json"))
+  private func persist() async throws {
+    let bookmarks = bookmarks
+    let file = directory.appendingPathComponent("bookmarks.json")
+    try await MobileRemoteDisk.run { try ACPStateFiles.write(bookmarks, to: file) }
   }
 
   var snapshot: [String: Any] {
     let selected = index.map { bookmarks[$0] }
     var folders = selected?.folders ?? []
+    var knownPaths = Set(folders.map(\.cwd))
     for cwd in (selected?.sessions.map(\.cwd) ?? []) + [selected?.profile.cwd ?? ""] where !cwd.isEmpty {
-      if !folders.contains(where: { $0.cwd == cwd }) {
+      if knownPaths.insert(cwd).inserted {
         folders.append(.init(cwd: cwd, name: URL(fileURLWithPath: cwd).lastPathComponent))
       }
     }
@@ -398,7 +460,7 @@ private typealias RemoteMessage = ACPConversationMessage
       .flatMap { try? JSONSerialization.jsonObject(with: $0) } ?? []
     return workspace.snapshot.merging([
       "selectedHostID": selectedHostID, "selectedFolder": selectedFolder,
-      "conversationID": conversationID, "connected": connected, "busy": busy,
+      "conversationID": conversationID, "connected": connected, "busy": busy, "discovering": discovering,
       "canRewind": canRewind, "terminal": terminal.snapshot,
       "status": status, "error": error, "permission": permissionObject ?? NSNull(),
       "options": optionsObject,

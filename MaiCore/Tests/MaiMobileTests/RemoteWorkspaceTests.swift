@@ -37,7 +37,7 @@ func sharedWorkspaceTransfers() async throws {
 }
 
 @Test("Switching remote workspaces restores only that host and folder's terminal history")
-@MainActor func remoteWorkspaceHistoryIsolation() throws {
+@MainActor func remoteWorkspaceHistoryIsolation() async throws {
   let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
   defer { try? FileManager.default.removeItem(at: root) }
   let id = UUID()
@@ -52,15 +52,20 @@ func sharedWorkspaceTransfers() async throws {
   let workspace = RemoteWorkspaceState(directory: root)
   workspace.configure(hostID: id.uuidString, profile: profile, cwd: "/work")
   workspace.show(console: true)
+  await workspace.waitForTerminalHistory()
   #expect(workspace.snapshot["terminalHistory"] as? [String] == ["pwd"])
   workspace.configure(hostID: id.uuidString, profile: profile, cwd: "/other")
+  workspace.show(console: true)
+  await workspace.waitForTerminalHistory()
   #expect(workspace.snapshot["terminalHistory"] as? [String] == [])
   workspace.configure(hostID: id.uuidString, profile: profile, cwd: "/work")
   workspace.show(console: true)
+  await workspace.waitForTerminalHistory()
   #expect(workspace.snapshot["terminalHistory"] as? [String] == ["pwd"])
   workspace.hide()
   #expect(workspace.snapshot["terminalHistory"] as? [String] == [])
   workspace.show(console: true)
   #expect(workspace.snapshot["terminalHistory"] as? [String] == ["pwd"])
   workspace.close()
+  try await MobileRemoteDisk.run {}
 }

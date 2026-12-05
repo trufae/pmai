@@ -34,7 +34,7 @@ data class AgentState(val enabled: Boolean = false, val loading: Boolean = false
     val remindersWriteEnabled: Boolean = true)
 data class RemoteState(
     val hostID: String = "", val folder: String = "", val conversationID: String = "",
-    val connected: Boolean = false, val busy: Boolean = false, val status: String = "",
+    val connected: Boolean = false, val busy: Boolean = false, val discovering: Boolean = false, val status: String = "",
     val error: String = "", val hosts: List<Host> = emptyList(), val folders: List<Folder> = emptyList(),
     val sessions: List<ChatSummary> = emptyList(), val messages: List<Message> = emptyList(),
     val permission: JSONObject? = null,
@@ -93,7 +93,8 @@ data class AppState(
                 },
                 remote = RemoteState(
                     hostID = r.optString("selectedHostID"), folder = r.optString("selectedFolder"), conversationID = r.optString("conversationID"),
-                    connected = r.optBoolean("connected"), busy = r.optBoolean("busy"), status = r.optString("status"), error = r.optString("error"),
+                    connected = r.optBoolean("connected"), busy = r.optBoolean("busy"), discovering = r.optBoolean("discovering"),
+                    status = r.optString("status"), error = r.optString("error"),
                     hosts = r.optJSONArray("hosts").objects().map { Host(it.getString("id"), it.getString("name"), it.getString("address"), it.getBoolean("pinned"), it.getBoolean("connected")) },
                     folders = r.optJSONArray("folders").objects().map { Folder(it.getString("cwd"), it.getString("name")) },
                     sessions = r.optJSONArray("sessions").objects().map { ChatSummary(it.getString("id"), it.getString("title"), it.getString("cwd"), (it.optDouble("updatedAt") * 1000).toLong(), it.getString("cwd")) },

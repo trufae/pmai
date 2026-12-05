@@ -3,6 +3,21 @@ import MaiACP
 import MaiStandardTools
 import Observation
 
+enum MobileRemoteDisk {
+  static let queue = DispatchQueue(label: "io.github.trufae.mai.mobile-remote-cache", qos: .utility)
+
+  static func run<T: Sendable>(_ operation: @escaping @Sendable () throws -> T) async throws -> T {
+    try await withCheckedThrowingContinuation { continuation in
+      queue.async { continuation.resume(with: Result(catching: operation)) }
+    }
+  }
+
+  static func remove(_ path: String) {
+    guard !path.isEmpty else { return }
+    queue.async { try? FileManager.default.removeItem(atPath: path) }
+  }
+}
+
 /// File/console work has its own connection and cancellation scope; chat stays usable.
 @MainActor @Observable final class RemoteWorkspaceState {
   private let directory: URL
@@ -15,6 +30,7 @@ import Observation
   private var terminalOperation: Task<Void, Never>?
   private var generation = 0
   private var terminalURL: URL?
+  private var terminalLoad: Task<Void, Never>?
   private var buffer = RemoteTerminalBuffer()
   private var entries: [WorkspaceFileEntry] = []
   private var root = ""
@@ -49,7 +65,13 @@ import Observation
       let url = RemoteTerminalBuffer.fileURL(hostID: id, endpoint: profile.url, cwd: cwd,
         directory: directory.appendingPathComponent("terminals"))
       terminalURL = url
-      buffer = .load(from: url)
+      let attempt = generation
+      terminalLoad = Task { [weak self] in
+        let history = try? await MobileRemoteDisk.run { RemoteTerminalBuffer.load(from: url) }
+        guard let self, generation == attempt, !Task.isCancelled else { return }
+        if let history { buffer = history }
+        terminalLoad = nil
+      }
     }
   }
 
@@ -70,7 +92,7 @@ import Observation
       try await self.load(directory, append: append, connection: connection)
       self.previewPath = ""
       self.previewText = nil
-      if !self.filePath.isEmpty { try? FileManager.default.removeItem(atPath: self.filePath) }
+      MobileRemoteDisk.remove(self.filePath)
       self.filePath = ""
     }
   }
@@ -85,19 +107,26 @@ import Observation
       let data = try await connection.read(path, maximumSize: 32_000_000)
       try Task.checkCancellation()
       let folder = self.directory.appendingPathComponent("downloads")
-      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
       let name = URL(fileURLWithPath: path).lastPathComponent
       guard !name.isEmpty, name != ".", name != "..", !name.contains("\\") else {
         throw WorkspaceFileError("Invalid filename.")
       }
       let output = folder.appendingPathComponent(UUID().uuidString + "-" + name)
-      try data.write(to: output, options: .atomic)
+      let preview = try await MobileRemoteDisk.run {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try data.write(to: output, options: .atomic)
+        return archive || data.count > 1_000_000 || data.contains(0) ? nil : String(data: data, encoding: .utf8)
+      }
+      if Task.isCancelled {
+        MobileRemoteDisk.remove(output.path)
+        throw CancellationError()
+      }
       if archive { self.downloadPath = output.path }
       else {
-        if !self.filePath.isEmpty { try? FileManager.default.removeItem(atPath: self.filePath) }
+        MobileRemoteDisk.remove(self.filePath)
         self.filePath = output.path
         self.previewPath = path
-        self.previewText = data.count <= 1_000_000 && !data.contains(0) ? String(data: data, encoding: .utf8) : nil
+        self.previewText = preview
       }
     }
   }
@@ -105,11 +134,14 @@ import Observation
   func save(_ text: String) {
     guard writeEnabled, previewText != nil, !previewPath.isEmpty else { return }
     let path = previewPath
+    let url = URL(fileURLWithPath: filePath)
     run { connection in
-      try await connection.write(path, data: Data(text.utf8))
+      let data = await Task.detached { Data(text.utf8) }.value
+      try await connection.write(path, data: data)
+      try Task.checkCancellation()
+      try await MobileRemoteDisk.run { try data.write(to: url, options: .atomic) }
       try Task.checkCancellation()
       self.previewText = text
-      try Data(text.utf8).write(to: URL(fileURLWithPath: self.filePath), options: .atomic)
     }
   }
 
@@ -128,18 +160,20 @@ import Observation
       !name.contains("/"), !name.contains("\\"), !name.contains("\0") else { return }
     let destination = URL(fileURLWithPath: path).appendingPathComponent(name).path
     run { connection in
-      defer { try? FileManager.default.removeItem(atPath: source) }
+      defer { MobileRemoteDisk.remove(source) }
       let url = URL(fileURLWithPath: source)
-      let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? Int.max
-      guard size <= 32_000_000 else { throw WorkspaceFileError("Files are limited to 32 MB.") }
-      try await connection.write(destination, data: Data(contentsOf: url), overwrite: false)
+      let data = try await MobileRemoteDisk.run {
+        let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? Int.max
+        guard size <= 32_000_000 else { throw WorkspaceFileError("Files are limited to 32 MB.") }
+        return try Data(contentsOf: url)
+      }
+      try await connection.write(destination, data: data, overwrite: false)
       try await self.load(self.path, connection: connection)
     }
   }
 
-  func consumeDownload() throws {
-    guard !downloadPath.isEmpty else { return }
-    try FileManager.default.removeItem(atPath: downloadPath)
+  func consumeDownload() {
+    MobileRemoteDisk.remove(downloadPath)
     downloadPath = ""
   }
 
@@ -173,9 +207,16 @@ import Observation
     running = true
     error = ""
     let attempt = generation
-    let id = buffer.append(command)
-    persist()
     terminalOperation = Task { [self] in
+      await waitForTerminalHistory()
+      guard generation == attempt else { return }
+      if Task.isCancelled {
+        running = false
+        terminalOperation = nil
+        return
+      }
+      let id = buffer.append(command)
+      persist()
       do {
         if profile.backend != .openCode { try await preparation?.value }
         try Task.checkCancellation()
@@ -202,6 +243,8 @@ import Observation
     }
   }
 
+  func waitForTerminalHistory() async { await terminalLoad?.value }
+
   private func output(_ id: UUID, text: String, generation attempt: Int) {
     guard generation == attempt else { return }
     buffer.update(id, output: text, isError: false, isComplete: false)
@@ -220,15 +263,32 @@ import Observation
 
   func stop() { terminalOperation?.cancel() }
   func clear(history: Bool) {
+    if let terminalLoad {
+      let attempt = generation
+      Task {
+        await terminalLoad.value
+        if generation == attempt { clear(history: history) }
+      }
+      return
+    }
     if history { buffer.clearHistory() }
     else if !running { buffer.clearScrollback() }
     persist()
   }
 
   private func persist() {
-    guard let terminalURL else { return }
-    do { try buffer.save(to: terminalURL) }
-    catch { self.error = "Could not save terminal history: \(error.localizedDescription)" }
+    guard let terminalURL, terminalLoad == nil else { return }
+    let snapshot = buffer
+    let attempt = generation
+    MobileRemoteDisk.queue.async { [weak self] in
+      do { try snapshot.save(to: terminalURL) } catch {
+        let message = error.localizedDescription
+        Task { @MainActor [weak self] in
+          guard let self, generation == attempt else { return }
+          error = "Could not save terminal history: \(message)"
+        }
+      }
+    }
   }
 
   func close() {
@@ -237,6 +297,8 @@ import Observation
     terminalOperation?.cancel()
     buffer.interruptPending()
     persist()
+    terminalLoad?.cancel()
+    terminalLoad = nil
     let files = connection, terminal = console, operation = terminalOperation
     Task {
       await files?.close()
@@ -260,7 +322,7 @@ import Observation
     nextOffset = nil
     previewPath = ""
     previewText = nil
-    if !filePath.isEmpty { try? FileManager.default.removeItem(atPath: filePath) }
+    MobileRemoteDisk.remove(filePath)
     filePath = ""
     busy = false
     running = false
