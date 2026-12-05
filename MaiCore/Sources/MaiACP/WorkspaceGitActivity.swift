@@ -41,7 +41,8 @@ extension LocalGitWorkspace {
     catch MaiFileLockError.busy { throw JSONRPCError.invalidParams("This checkout is switching branches. Try again when it finishes.") }
     catch { return nil }
     let directory = metadata.appendingPathComponent("pmai-activity", isDirectory: true)
-    let activity = WorkspaceGitActivity(id: UUID(), checkout: root, agent: agent, title: title, conversationID: conversationID)
+    let activity = WorkspaceGitActivity(id: UUID(), checkout: root, agent: agent,
+      title: AgentProcessInfo.oneLine(title, limit: 80), conversationID: conversationID)
     let file = directory.appendingPathComponent(activity.id.uuidString + ".json")
     let lockFile = file.appendingPathExtension("lock")
     do {

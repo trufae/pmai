@@ -1,4 +1,5 @@
 import Foundation
+import MaiACP
 import MaiCore
 
 extension MaiCLI {
@@ -36,6 +37,10 @@ extension MaiCLI {
     session.refreshTitle(from: text)
     await terminal.resetResponse()
     do {
+      let git = LocalGitWorkspace(directory: AgentExecutionScope.directory, environment: environment)
+      let activity = session.profile.provider.rawValue.hasPrefix("remote.") ? nil : try git.registerRun(
+        agent: session.profile.agentID, title: session.chat.displayTitle, conversationID: session.id.uuidString.lowercased())
+      defer { withExtendedLifetime(activity) {} }
       session.touch()
       try checkpoint(session.chat)
       let profile = session.profile
@@ -44,7 +49,7 @@ extension MaiCLI {
         provider: profile.provider,
         model: profile.model,
         messages: session.history.messages,
-        systemContext: profile.systemContext,
+        systemContext: profile.provider.rawValue.hasPrefix("remote.") ? false : profile.systemContext,
         toolNames: profile.toolNames,
         toolGroupNames: profile.toolGroupNames,
         subagentNames: profile.subagentNames,

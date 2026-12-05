@@ -681,13 +681,27 @@ def run():
                 raise AssertionError(client.path.read_text())
             assert "remote hello" in json.dumps(remote_fork["messages"]), remote_fork
             assert "Follow-up on the remote checkout" in json.dumps(remote_fork["messages"]), remote_fork
+            assert str(client_dir) not in json.dumps(remote_fork["messages"]), "CLI working directory was sent to the remote agent"
             assert remote_fork["fork"]["parentID"].lower() in source_ids, remote_fork
             assert "Follow-up on the remote checkout" not in json.dumps(chats(projects[0], home)), source_ids
             client.send("/git")
             client.wait("pmai/comparison ·")
+            local_fork = next(chat for chat in chats(client_dir, client_home).values()
+                              if chat["title"] == "Follow-up on the remote checkout")
+            client.close()
+            client = REPL(client_dir, client_home, client_config, root / "resume-fork.log",
+                          ["--resume", local_fork["id"]])
+            client.send("/git")
+            client.wait("pmai/comparison ·")
+            client.send("Continue in the same remote worktree")
+            client.wait("took ")
+            reopened = chats(checkout, home)
+            assert list(reopened) == [remote_fork["id"].lower()], reopened.keys()
+            assert "Continue in the same remote worktree" in json.dumps(next(iter(reopened.values()))["messages"])
             client.close()
             client = None
             print("Server approval/rejection, CLI pairing, local chat preservation, and remote session recovery across restart: passed", flush=True)
+            print("Remote worktree forks retain history and resume the same host checkout: passed", flush=True)
 
             server.send("/projects del two")
             server.wait("Forgot 'two'")

@@ -562,11 +562,10 @@ public actor ACPServer {
       defer { withExtendedLifetime(lease) {} }
       try authorize()
       guard connected else { throw JSONRPCTransportError.closed }
-      let command = (["git", "--no-pager"] + arguments).map {
-        "'" + $0.replacingOccurrences(of: "'", with: "'\\''") + "'"
-      }.joined(separator: " ")
       let call = ToolCall(id: UUID().uuidString.lowercased(), name: MaiRunTool.name,
-        arguments: .object(["script": .string(command), "cwd": .string(cwd.path)]))
+        arguments: .object([
+          "args": .array((["git", "--no-pager"] + arguments).map(JSONValue.string)), "cwd": .string(cwd.path),
+        ]))
       let result = try await workspaceTool(call, cwd: cwd)
       guard !result.isError else { throw WorkspaceFileError(result.text) }
       repository = try await Task.detached { try git.repository() }.value

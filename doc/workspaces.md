@@ -102,12 +102,14 @@ checkout outside a restricted root, add its path to the host's served paths.
 
 ## How this compares
 
-- Claude Code keeps sessions with their working directories and gives forks a
-  separate session ID. PocketMai adds an explicit checkout choice to the fork
-  command and shows the parent relationship in the split. [Claude Code sessions](https://code.claude.com/docs/en/how-claude-code-works#work-with-sessions)
+- Claude Code keeps sessions with their working directories. Its resume picker
+  starts with the current worktree, and `/branch` gives a copy of the chat its
+  own session ID. PocketMai includes the checkout choice in the fork command
+  and shows the parent relationship in the split. [Claude Code sessions](https://code.claude.com/docs/en/how-claude-code-works#work-with-sessions)
 - Codex Remote lets you choose a branch or create an isolated worktree for a
-  new chat on a connected machine. PocketMai makes the same decisions available
-  from the CLI and the remote Git inspector. [Codex Remote workflow](https://developers.openai.com/blog/mastering-codex-remote-for-engineering)
+  new chat on a connected machine. Its `/fork` copies the current history and
+  `/status` shows the session's workspace. PocketMai puts the branch in the
+  CLI prompt and checkout choices in the remote Git inspector. [Codex Remote workflow](https://developers.openai.com/blog/mastering-codex-remote-for-engineering)
 - T3 Code treats the server as an environment, with desktop, iOS, and Android
   clients choosing projects and checkouts there. Threads sharing a checkout
   share its branch. PocketMai uses paired hosts for the same machine selection

@@ -959,6 +959,7 @@ extension MaiCLI {
         return (modal.status, false)
       }
       var facts: [String] = []
+      if session.fork != nil { facts.append("fork") }
       let isRemote = session.profile.provider.rawValue.hasPrefix("remote.")
       if let branch = isRemote ? remoteGitStatus?.branch : checkoutBranch {
         facts.append("git \(visibleUITitle(branch))")
@@ -1617,7 +1618,7 @@ extension MaiCLI {
         provider: profile.provider,
         model: profile.model,
         messages: session.history.messages,
-        systemContext: profile.systemContext,
+        systemContext: profile.provider.rawValue.hasPrefix("remote.") ? false : profile.systemContext,
         toolNames: profile.toolNames,
         toolGroupNames: profile.toolGroupNames,
         subagentNames: profile.subagentNames,
@@ -4070,7 +4071,8 @@ extension MaiCLI {
                   draft.providers.removeAll { $0.id == provider.id }
                   draft.providers.append(provider)
                   let agent = AgentDefinition(id: host.providerID, displayName: host.name,
-                    description: "Remote agent on \(host.name)", instructions: "", provider: .init(host.providerID), model: host.providerID)
+                    description: "Remote agent on \(host.name)", instructions: "", systemContext: false,
+                    provider: .init(host.providerID), model: host.providerID)
                   draft.upsertAgent(agent)
                   let built = try await plugins.makeProvider(from: provider, environment: ProcessInfo.processInfo.environment)
                   try draft.save(to: URL(fileURLWithPath: configPath))
@@ -4794,6 +4796,7 @@ extension MaiCLI {
         let turn = loop.chatTurns.removeValue(forKey: pid)
           ?? loop.btwTurns.removeValue(forKey: pid)
           ?? loop.conversationTurns.removeValue(forKey: pid)
+        if turn?.chatID == session.id, remoteGitStatus?.branch != nil { remoteGitStatus = nil }
         await adoptPmaiToolChanges(for: turn?.ownerChatID)
         if pid == voicePID {
           switch outcome {
