@@ -10,7 +10,7 @@ enum ChatWorkspacePage: String, Identifiable {
 
   static func available(isRemote: Bool) -> [Self] {
     isRemote ? [.files, .changes, .unstaged, .untracked, .agents, .todos, .terminal]
-      : [.files, .unstaged, .attachments, .agents, .todos]
+      : [.files, .attachments, .agents, .todos]
   }
 
   var title: String {
@@ -166,15 +166,11 @@ struct ChatWorkspacePanel: View {
         ContentUnavailableView("No Workspace Selected", systemImage: "arrow.triangle.branch")
       }
     case .unstaged:
-      let conversation = isRemote ? selectedRemoteConversation : store.currentConversation
-      if let conversation {
-        let responding = isRemote
-          ? hosts.activeChat?.responding == true && hosts.activeChat?.conversation.id == conversation.id
-          : store.isResponding(in: conversation.id)
+      if let conversation = selectedRemoteConversation {
+        let responding = hosts.activeChat?.responding == true && hosts.activeChat?.conversation.id == conversation.id
         WorkspaceReviewsView(conversation: conversation, isResponding: responding,
           remoteLocation: location?.isRemote == true && location?.root.isEmpty == false ? location : nil,
           isOffline: store.settings.isOffline,
-          earlierMessages: isRemote ? nil : { try await store.conversationPreview(id: conversation.id).messages },
           appearance: store.settings.appearance, onReview: onInsertText)
           .id(conversation.id)
           .id(location?.id)

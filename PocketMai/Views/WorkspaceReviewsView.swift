@@ -6,13 +6,11 @@ struct WorkspaceReviewsView: View {
   let isResponding: Bool
   let remoteLocation: FileBrowserLocation?
   let isOffline: Bool
-  let earlierMessages: (() async throws -> [ChatMessage])?
   let appearance: AppearanceSettings
   let onReview: (String) -> Void
   @State private var selectedDraft: WorkspaceReviewDraft?
   @State private var showingNewReview = false
   @State private var targetURL = ""
-  @State private var history: [ChatMessage] = []
   @State private var hostDrafts: [WorkspaceReviewDraft] = []
   @State private var loadError: String?
   @State private var refreshID = 0
@@ -24,9 +22,7 @@ struct WorkspaceReviewsView: View {
   }
 
   private var drafts: [WorkspaceReviewDraft] {
-    let start = conversation.historyWindow?.range.lowerBound ?? 0
-    let messages = Array(history.prefix(start)) + conversation.messages
-    let chatDrafts = WorkspaceReviewDraft.collect(from: messages, isResponding: isResponding)
+    let chatDrafts = WorkspaceReviewDraft.collect(from: conversation.messages, isResponding: isResponding)
     return (chatDrafts + hostDrafts).sorted { $0.date > $1.date }
   }
 
@@ -72,17 +68,6 @@ struct WorkspaceReviewsView: View {
           }
         }
         .listStyle(.plain)
-      }
-    }
-    .task(id: conversation.historyWindow?.range.lowerBound) {
-      guard conversation.historyWindow != nil, let earlierMessages else { return }
-      do {
-        let messages = try await earlierMessages()
-        try Task.checkCancellation()
-        history = messages
-      } catch is CancellationError {
-      } catch {
-        loadError = error.localizedDescription
       }
     }
     .task(id: Refresh(count: refreshID, location: remoteLocation?.id, offline: isOffline)) {
