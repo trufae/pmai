@@ -36,16 +36,17 @@ public final class MaiFileLock: @unchecked Sendable {
   private let descriptor: Int32
   #endif
 
-  public init(url: URL, wait: Bool = true, shared: Bool = false) throws {
+  public init(url: URL, wait: Bool = true, shared: Bool = false, allowDeletion: Bool = false) throws {
     #if os(Windows)
     guard let native = url.withUnsafeFileSystemRepresentation({ pointer in
       pointer.map { String(cString: $0) }
     }) else { throw MaiFileLockError.system(operation: "open", code: Int(ERROR_INVALID_NAME)) }
     // A nil security descriptor makes this handle noninheritable. Do not share
-    // deletion: replacing a sidecar would let two owners lock different files.
+    // deletion by default: replacing a sidecar would let two owners lock different files.
     let access = DWORD(GENERIC_READ) | DWORD(GENERIC_WRITE)
+    let sharing = DWORD(FILE_SHARE_READ) | DWORD(FILE_SHARE_WRITE) | (allowDeletion ? DWORD(FILE_SHARE_DELETE) : 0)
     let opened = native.withCString(encodedAs: UTF16.self) {
-      CreateFileW($0, access, DWORD(FILE_SHARE_READ | FILE_SHARE_WRITE),
+      CreateFileW($0, access, sharing,
         nil, DWORD(OPEN_ALWAYS), DWORD(FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT), nil)
     }
     guard let opened, opened != INVALID_HANDLE_VALUE else {

@@ -541,12 +541,9 @@ public actor ACPServer {
         guard let branch = current.branches.first(where: { $0.canSwitch && $0.name == name }) else {
           throw JSONRPCError.invalidParams("Choose a local branch.")
         }
-        guard !sessions.values.contains(where: {
-          let path = $0.saved.workingDirectory.path
-          return ($0.busy || !$0.children.isEmpty || $0.voiceBusy)
-            && (path == root || path.hasPrefix(root + "/"))
-        }) else { throw JSONRPCError.invalidParams("Stop running agents in this checkout before switching branches.") }
-        lease = try git.branchChangeLease()
+        let activityError = "Stop running agents in this checkout before switching branches."
+        guard !hasRunningSessions(under: root) else { throw JSONRPCError.invalidParams(activityError) }
+        lease = try git.checkoutChangeLease(activityError: activityError)
         arguments = ["switch", "--no-guess", "--no-overwrite-ignore", "--", branch.name]
       case .createWorktree:
         lease = nil
@@ -558,6 +555,27 @@ public actor ACPServer {
         let plan = try git.worktreePlan(name: name, base: fields["base"]?.stringValue ?? "HEAD", parent: authorized)
         newCheckout = plan.checkout.path
         arguments = plan.arguments
+      case .removeWorktree:
+        guard let path = fields["path"]?.stringValue, RemoteWorkspacePath.isLocalAbsolute(path) else {
+          throw JSONRPCError.invalidParams("Provide an absolute worktree path.")
+        }
+        let target = URL(fileURLWithPath: path, isDirectory: true).resolvingSymlinksInPath()
+        guard let worktree = removableWorktrees(in: current).first(where: {
+          $0.path == path || URL(fileURLWithPath: $0.path, isDirectory: true).resolvingSymlinksInPath() == target
+        }) else {
+          throw JSONRPCError.invalidParams("Choose an unlocked linked worktree outside the current checkout.")
+        }
+        let activityError = "Stop running agents in this worktree before removing it."
+        guard !hasRunningSessions(under: target.path) else { throw JSONRPCError.invalidParams(activityError) }
+        lease = try worktree.isPrunable ? nil : LocalGitWorkspace(directory: target)
+          .checkoutChangeLease(activityError: activityError, removing: true)
+        arguments = ["worktree", "remove", "--", worktree.path]
+      case .deleteBranch:
+        guard let branch = deletableBranches(in: current).first(where: { $0.name == name }) else {
+          throw JSONRPCError.invalidParams("Choose a local branch that is not checked out in a worktree.")
+        }
+        lease = nil
+        arguments = ["branch", "--delete", "--", branch.name]
       }
       defer { withExtendedLifetime(lease) {} }
       try authorize()
@@ -569,7 +587,15 @@ public actor ACPServer {
       let result = try await workspaceTool(call, cwd: cwd)
       guard !result.isError else { throw WorkspaceFileError(result.text) }
       repository = try await Task.detached { try git.repository() }.value
+      if let path = newCheckout {
+        let target = URL(fileURLWithPath: path, isDirectory: true).resolvingSymlinksInPath()
+        newCheckout = repository?.worktrees.first {
+          URL(fileURLWithPath: $0.path, isDirectory: true).resolvingSymlinksInPath() == target
+        }?.path ?? path
+      }
     }
+    let removablePaths = repository.map { removableWorktrees(in: $0).map(\.path) } ?? []
+    let deletableRefs = repository.map { deletableBranches(in: $0).map(\.ref) } ?? []
     if let current = repository {
       let worktrees = current.worktrees.filter { canAccess(URL(fileURLWithPath: $0.path).resolvingSymlinksInPath()) }
       repository = .init(root: current.root, head: current.head, branches: current.branches,
@@ -593,12 +619,47 @@ public actor ACPServer {
       }.value
     } else { activeAgents = nil }
     let context = WorkspaceGitContext(repository: repository, boxID: git.environment["PMAI_BOX_ID"],
-      conversations: listings, newCheckout: newCheckout, activeAgents: activeAgents)
+      conversations: listings, newCheckout: newCheckout, activeAgents: activeAgents,
+      removableWorktreePaths: removablePaths, deletableBranchRefs: deletableRefs)
     return try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(context))
     #else
     throw JSONRPCError.methodNotFound(ACP.Method.workspaceGit)
     #endif
   }
+
+  #if !os(iOS)
+  private func hasRunningSessions(under root: String) -> Bool {
+    sessions.values.contains {
+      let path = $0.saved.workingDirectory.path
+      return ($0.busy || !$0.children.isEmpty || $0.voiceBusy)
+        && (path == root || path.hasPrefix(root + "/"))
+    }
+  }
+
+  private func removableWorktrees(in repository: WorkspaceGitRepository) -> [WorkspaceGitRepository.Worktree] {
+    guard let root = repository.root else { return [] }
+    var parents = Set<String>()
+    for worktree in repository.worktrees {
+      var path = worktree.path
+      while let parent = RemoteWorkspacePath.parent(of: path), parents.insert(parent).inserted {
+        path = parent
+      }
+    }
+    return repository.worktrees.dropFirst().filter { worktree in
+      guard worktree.path != repository.currentWorktree?.path, !worktree.isBare, !worktree.isLocked,
+        !parents.contains(worktree.path) else { return false }
+      let target = URL(fileURLWithPath: worktree.path, isDirectory: true).resolvingSymlinksInPath()
+      return target.path != root && canAccess(target)
+        && (!worktree.isPrunable || !FileManager.default.fileExists(atPath: target.path))
+    }
+  }
+
+  private func deletableBranches(in repository: WorkspaceGitRepository) -> [WorkspaceGitRepository.Branch] {
+    guard repository.root != nil else { return [] }
+    let checkedOut = Set(repository.worktrees.compactMap { $0.branch?.id })
+    return repository.branches.filter { $0.canSwitch && !checkedOut.contains($0.id) }
+  }
+  #endif
 
   /// `_pmai/status`: the limits `/status` prints on this host, so a client
   /// shows them instead of calling the provider with the host's key.

@@ -68,6 +68,18 @@ public enum WorkspaceConnection: Sendable {
     return checkout
   }
 
+  public func removeWorktree(at path: String) async throws {
+    guard case .remote(let client, let cwd) = self,
+      try await client.workspaceGit(cwd: cwd, action: .removeWorktree, path: path) != nil
+    else { throw WorkspaceFileError("Update the remote pmai host to remove worktrees.") }
+  }
+
+  public func deleteBranch(_ branch: WorkspaceGitRepository.Branch) async throws {
+    guard case .remote(let client, let cwd) = self,
+      try await client.workspaceGit(cwd: cwd, action: .deleteBranch, name: branch.name) != nil
+    else { throw WorkspaceFileError("Update the remote pmai host to delete branches.") }
+  }
+
   /// The picker can change the browse scope. ACP still authorizes each scope on the host.
   public func listFolders(path: String, scope: String, offset: Int, showHidden: Bool)
     async throws -> WorkspaceFileListing

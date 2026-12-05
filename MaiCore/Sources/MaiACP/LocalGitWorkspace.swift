@@ -41,7 +41,7 @@ public struct LocalGitWorkspace: Sendable {
 
   public func switchBranch(_ branch: WorkspaceGitRepository.Branch) throws {
     guard branch.canSwitch else { throw WorkspaceFileError("Choose a local branch to switch to.") }
-    let lease = try branchChangeLease()
+    let lease = try checkoutChangeLease(activityError: "Stop running agents in this checkout before switching branches.")
     defer { withExtendedLifetime(lease) {} }
     _ = try git(["switch", "--no-guess", "--no-overwrite-ignore", "--", branch.name]).checked()
   }

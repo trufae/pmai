@@ -137,7 +137,7 @@ public struct WorkspaceGitRepository: Codable, Sendable {
 }
 
 public enum WorkspaceGitAction: String, Sendable {
-  case inspect, switchBranch, createWorktree
+  case inspect, switchBranch, createWorktree, removeWorktree, deleteBranch
 }
 
 public struct WorkspaceGitContext: Codable, Sendable {
@@ -146,6 +146,8 @@ public struct WorkspaceGitContext: Codable, Sendable {
   public let conversations: [ACPSessionInfo]
   public let newCheckout: String?
   public var activeAgents: [WorkspaceGitActivity]? = nil
+  public var removableWorktreePaths: [String]? = nil
+  public var deletableBranchRefs: [String]? = nil
 
   public func agents(in worktree: WorkspaceGitRepository.Worktree) -> [WorkspaceGitActivity] {
     (activeAgents ?? []).filter { $0.checkout == worktree.path }

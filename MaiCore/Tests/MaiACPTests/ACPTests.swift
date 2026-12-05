@@ -1182,9 +1182,9 @@ func acpWorktreeFork() async throws {
   let repo = temporary.appendingPathComponent("repository")
   try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
   defer { try? FileManager.default.removeItem(at: temporary) }
-  func git(_ arguments: [String]) throws {
+  func git(_ arguments: [String], at directory: URL? = nil) throws {
     let process = Process()
-    try LocalProcess.configure(process, command: "git", arguments: arguments, workingDirectory: repo)
+    try LocalProcess.configure(process, command: "git", arguments: arguments, workingDirectory: directory ?? repo)
     process.standardOutput = FileHandle.nullDevice
     try process.run()
     process.waitUntilExit()
@@ -1221,21 +1221,38 @@ func acpWorktreeFork() async throws {
   let checkout = try #require(context.newCheckout)
   #expect(context.repository?.worktrees.map(\.branchLabel) == ["main", "pmai/comparison"])
 
-  func workspaceGit(_ action: String) async throws -> WorkspaceGitContext {
+  func workspaceGit(_ action: String, cwd: String? = nil, name: String = "alternative", path: String? = nil)
+    async throws -> WorkspaceGitContext
+  {
     let response = try await client.request(ACP.Method.workspaceGit, params: .object([
-      "cwd": .string(checkout), "action": .string(action), "name": .string("alternative"),
+      "cwd": .string(cwd ?? checkout), "action": .string(action), "name": .string(name),
+      "path": path.map(JSONValue.string) ?? .null,
       "includeConversations": .bool(true),
     ]), timeout: 10)
     return try JSONDecoder().decode(WorkspaceGitContext.self, from: JSONEncoder().encode(response))
   }
+  let checkoutURL = URL(fileURLWithPath: checkout, isDirectory: true)
+  let root = try #require(context.repository?.root)
+  #expect(context.removableWorktreePaths == [checkout])
+  await #expect(throws: JSONRPCError.self) { try await workspaceGit("removeWorktree", path: checkout) }
+  await #expect(throws: JSONRPCError.self) { try await workspaceGit("removeWorktree", path: root) }
+  await #expect(throws: JSONRPCError.self) {
+    try await workspaceGit("removeWorktree", cwd: root, path: outside.resolvingSymlinksInPath().path)
+  }
+  await #expect(throws: JSONRPCError.self) {
+    try await workspaceGit("deleteBranch", cwd: root, name: "pmai/comparison")
+  }
   do {
-    let run = try #require(try LocalGitWorkspace(directory: URL(fileURLWithPath: checkout))
+    let run = try #require(try LocalGitWorkspace(directory: checkoutURL)
       .registerRun(agent: "builder", title: "Building in the fork", conversationID: original.id.uuidString))
     defer { withExtendedLifetime(run) {} }
     let activity = try await workspaceGit("inspect")
     let current = try #require(activity.repository?.currentWorktree)
     #expect(activity.agents(in: current).map(\.agent) == ["builder"])
     await #expect(throws: JSONRPCError.self) { try await workspaceGit("switchBranch") }
+    await #expect(throws: JSONRPCError.self) {
+      try await workspaceGit("removeWorktree", cwd: root, path: checkout)
+    }
   }
   let switched = try await workspaceGit("switchBranch")
   #expect(switched.repository?.currentWorktree?.branchLabel == "alternative")
@@ -1257,6 +1274,24 @@ func acpWorktreeFork() async throws {
   #expect(copy.sessionID != original.sessionID)
   #expect(try home.chatStore(for: project).loadChat(id: id) == nil)
   #expect(try home.chatStore(for: project).loadChat(id: original.id)?.messages == original.messages)
+
+  let draft = checkoutURL.appendingPathComponent("draft.txt")
+  try "Keep this draft".write(to: draft, atomically: true, encoding: .utf8)
+  await #expect(throws: JSONRPCError.self) { try await workspaceGit("removeWorktree", cwd: root, path: checkout) }
+  #expect(try String(contentsOf: draft, encoding: .utf8) == "Keep this draft")
+  try git(["add", "--", "draft.txt"], at: checkoutURL)
+  try git(["-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-qm", "Worktree changes"],
+    at: checkoutURL)
+  let removed = try await workspaceGit("removeWorktree", cwd: root, path: checkout)
+  #expect(removed.repository?.worktrees.map(\.path) == [root])
+  #expect(!FileManager.default.fileExists(atPath: checkout))
+  #expect(FileManager.default.fileExists(atPath: outside.path))
+  #expect(removed.repository?.branches.contains { $0.name == "alternative" } == true)
+  #expect(try home.chatStore(for: destination).loadChat(id: id)?.messages == original.messages)
+  await #expect(throws: JSONRPCError.self) { try await workspaceGit("deleteBranch", cwd: root) }
+  let deleted = try await workspaceGit("deleteBranch", cwd: root, name: "pmai/comparison")
+  #expect(deleted.repository?.branches.contains { $0.name == "pmai/comparison" } == false)
+  #expect(deleted.repository?.branches.contains { $0.name == "alternative" } == true)
   await client.close()
   await serving.value
 }

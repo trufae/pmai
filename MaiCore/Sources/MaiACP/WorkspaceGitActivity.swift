@@ -38,7 +38,7 @@ extension LocalGitWorkspace {
     guard let metadata = try? administrativeDirectory(), let root = try? checkoutRoot() else { return nil }
     let checkoutLease: MaiFileLock
     do { checkoutLease = try MaiFileLock(url: metadata.appendingPathComponent("pmai-checkout.lock"), wait: false, shared: true) }
-    catch MaiFileLockError.busy { throw JSONRPCError.invalidParams("This checkout is switching branches. Try again when it finishes.") }
+    catch MaiFileLockError.busy { throw JSONRPCError.invalidParams("A Git operation is updating this checkout. Try again when it finishes.") }
     catch { return nil }
     let directory = metadata.appendingPathComponent("pmai-activity", isDirectory: true)
     let activity = WorkspaceGitActivity(id: UUID(), checkout: root, agent: agent,
@@ -57,13 +57,16 @@ extension LocalGitWorkspace {
     }
   }
 
-  func branchChangeLease() throws -> MaiFileLock {
+  func checkoutChangeLease(activityError: String, removing: Bool = false) throws -> MaiFileLock {
     guard let metadata = try administrativeDirectory() else {
       throw JSONRPCError.invalidParams("Choose a Git checkout.")
     }
-    do { return try MaiFileLock(url: metadata.appendingPathComponent("pmai-checkout.lock"), wait: false) }
+    do {
+      return try MaiFileLock(url: metadata.appendingPathComponent("pmai-checkout.lock"), wait: false,
+        allowDeletion: removing)
+    }
     catch MaiFileLockError.busy {
-      throw JSONRPCError.invalidParams("Stop running agents in this checkout before switching branches.")
+      throw JSONRPCError.invalidParams(activityError)
     }
   }
 

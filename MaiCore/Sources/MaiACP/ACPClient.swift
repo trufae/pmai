@@ -378,14 +378,18 @@ public actor ACPClient {
 
   /// Newer pmai workers expose Git metadata and checkout actions by workspace.
   public func workspaceGit(cwd: String, action: WorkspaceGitAction = .inspect,
-    name: String = "", base: String = "HEAD", includeConversations: Bool = false) async throws -> WorkspaceGitContext?
+    name: String = "", base: String = "HEAD", path: String? = nil, includeConversations: Bool = false)
+    async throws -> WorkspaceGitContext?
   {
     let peer = try await connectedPeer()
     do {
-      let result = try await peer.request(ACP.Method.workspaceGit, params: .object([
+      var fields: [String: JSONValue] = [
         "cwd": .string(cwd), "action": .string(action.rawValue),
         "name": .string(name), "base": .string(base), "includeConversations": .bool(includeConversations),
-      ]), timeout: MaiRunConfiguration.maximumTimeout + 10)
+      ]
+      if let path { fields["path"] = .string(path) }
+      let result = try await peer.request(ACP.Method.workspaceGit, params: .object(fields),
+        timeout: MaiRunConfiguration.maximumTimeout + 10)
       return try JSONDecoder().decode(WorkspaceGitContext.self, from: JSONEncoder().encode(result))
     } catch let error as JSONRPCError where error.code == JSONRPCError.methodNotFound {
       return nil
