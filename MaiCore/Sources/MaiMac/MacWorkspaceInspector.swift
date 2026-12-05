@@ -239,7 +239,19 @@ struct MacWorkspaceInspector: View {
           }
           .id(location.id)
         case .git:
-          MacWorkspaceGit(location: location) { root in browse(root, from: location) }
+          MacWorkspaceGit(location: location, browse: { root in browse(root, from: location) },
+            openWorktree: { path in
+              workspace.selectFolder(path)
+              workspace.newChat()
+            }, forkWorktree: workspace.selected?.canSend == true && location.host?.backend != .openCode ? { path in
+              workspace.selected?.fork(prompt: "", destinationCwd: path) { info, prompt, attachments in
+                workspace.selectFolder(info.cwd)
+                workspace.open(info, forkPrompt: prompt, attachments: attachments)
+              }
+            } : nil, openConversation: { info in
+              workspace.selectFolder(info.cwd)
+              workspace.open(info)
+            })
             .id(location.id)
         case .reviews:
           MacWorkspaceReviews(location: location, conversation: workspace.selected)

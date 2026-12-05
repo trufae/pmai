@@ -156,12 +156,14 @@ final class MacConversation: Identifiable {
     }
   }
 
-  func fork(prompt: String, open: @escaping (ACPSessionInfo, String, [MacAttachment]) -> Void) {
+  func fork(prompt: String, destinationCwd: String? = nil,
+    open: @escaping (ACPSessionInfo, String, [MacAttachment]) -> Void)
+  {
     guard canSend, let client, let sessionID else { return }
     let submittedDraft = draft
     let submittedAttachments = attachments
     perform {
-      guard let result = try await client.manageSession(sessionID, cwd: self.cwd, action: .fork, title: nil),
+      guard let result = try await client.forkSession(sessionID, cwd: self.cwd, destinationCwd: destinationCwd ?? self.cwd),
         result.sessionID != sessionID else {
         throw JSONRPCError.invalidParams("The host did not return a new conversation.")
       }
