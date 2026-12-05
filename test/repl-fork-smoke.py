@@ -92,8 +92,9 @@ def main():
             for index in range(32) for message in pair
         ]
         chat_file('From archive').write_text(json.dumps(paged))
-        output = run(['/tab fork', '/tab list', '/help tab'], ['-r', 'From archive'])
+        output = run(['/tab fork', '/tab list', '/view forks', '/help tab'], ['-r', 'From archive'])
         assert '1. From archive\n2. * From archive (fork)' in output, output
+        assert '└─ From archive\n   └─ › From archive (fork)' in output, output
         assert '/tab fork [TITLE]' in output, output
         tab_fork = chat('From archive (fork)')
         assert tab_fork['id'] != paged['id'] and tab_fork['sessionID'] != paged['sessionID']

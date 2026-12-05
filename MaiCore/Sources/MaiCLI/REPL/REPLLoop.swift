@@ -431,6 +431,7 @@ extension MaiCLI {
     }
     var activityWasInterrupted = false
     var visibleChatID = session.id
+    var savedForks: (rootID: UUID, projectID: UUID, entries: [REPLForkTree.Entry])?
     var tabs = [session.id]
     var usesChatTabs = false
     var promptChatScope: UUID? { usesChatTabs ? session.id : nil }
@@ -591,6 +592,7 @@ extension MaiCLI {
       guard let screen else { return }
       screen.setChatTabs(tabBar(), selected: session.id)
       if screen.viewShowsSessions { screen.updateViewSessions(await sessionTree()) }
+      if screen.viewShowsForks { screen.updateViewForks(await forkTree()) }
       if !screen.viewNeedsMessages || session.historyWindow == nil { messageViewHistory = nil }
       if let window = session.historyWindow, window.range.isEmpty {
         let currentStore = store
@@ -685,6 +687,29 @@ extension MaiCLI {
       let title = AgentChat.isPlaceholderTitle(session.title) ? AgentChat.placeholderTitle : session.title
       return TerminalSessionTree(chatID: session.id, title: title,
         processes: await conversationTabs(), focusedPID: focusedPID)
+    }
+
+    func forkTree() async -> String {
+      let rootID = session.fork?.rootID ?? session.id
+      let projectID = project.id
+      if savedForks?.rootID != rootID || savedForks?.projectID != projectID {
+        let source = home
+        do {
+          let entries = try await Task.detached(priority: .utility) {
+            try REPLForkTree.savedEntries(home: source, rootID: rootID, excluding: projectID)
+          }.value
+          savedForks = (rootID, projectID, entries)
+        } catch { return "Could not load forks. \(error.localizedDescription)" }
+      }
+      let cwd = project.workingDirectory
+      let current = REPLForkTree.Entry(id: session.id, fork: session.fork, title: session.title,
+        cwd: cwd, createdAt: session.createdAt)
+      let local = workspace.chats.compactMap { chat -> REPLForkTree.Entry? in
+        guard chat.id == rootID || chat.fork?.rootID == rootID else { return nil }
+        return .init(id: chat.id, fork: chat.fork, title: chat.displayTitle, cwd: cwd, createdAt: chat.createdAt)
+      }
+      return REPLForkTree.render([current] + local + (savedForks?.entries ?? []),
+        selected: session.id, root: rootID, cwd: cwd)
     }
 
     func selectChatTab(_ id: UUID) async {
@@ -3472,6 +3497,16 @@ extension MaiCLI {
             return false
           }
           if name == "/view" {
+            if argument.lowercased() == "forks" {
+              savedForks = nil
+              let tree = await forkTree()
+              if let screen, screen.isBufferMode {
+                screen.setView(.forks, title: "conversation forks")
+                screen.updateViewForks(tree)
+              } else { await terminal.line(tree) }
+              await releaseIfIdle(workspace: workspace)
+              return false
+            }
             if let screen, screen.isBufferMode {
               if argument.isEmpty || argument == "help" {
                 await terminal.line(viewHelp)

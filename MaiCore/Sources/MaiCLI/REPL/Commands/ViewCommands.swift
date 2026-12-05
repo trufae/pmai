@@ -23,6 +23,7 @@ extension MaiCLI {
     case "todo" where rest.isEmpty: return (.todo, "project todo")
     case "jobs" where rest.isEmpty: return (.jobs, "jobs · live 2s")
     case "sessions" where rest.isEmpty: return (.sessions, "sessions")
+    case "forks" where rest.isEmpty: return (.forks, "conversation forks")
     case "iconlog" where rest.isEmpty: return (.iconlog, "tool icons")
     case "thinking" where rest.isEmpty, "reasoning" where rest.isEmpty:
       return (.thinking, "thinking")
@@ -39,7 +40,7 @@ extension MaiCLI {
     let target = name == "agent" ? rest : argument
     guard !target.isEmpty else {
       throw JSONRPCError.invalidParams(
-        "Usage: /view <off|clear|current|pins|log|history|todo|jobs|sessions|iconlog|thinking|voice|tools [NAME]|diffs|prompt TEXT|agents|AGENT>. /help view")
+        "Usage: /view <off|clear|current|pins|log|history|todo|jobs|sessions|forks|iconlog|thinking|voice|tools [NAME]|diffs|prompt TEXT|agents|AGENT>. /help view")
     }
     let rawPID = target.replacingOccurrences(of: "agent#", with: "")
       .trimmingCharacters(in: CharacterSet(charactersIn: "#@"))
@@ -88,6 +89,7 @@ extension MaiCLI {
     /view todo             Show the project's todo list, as in /todo
     /view jobs             Watch jobs, states, elapsed time and usage, refreshed every 2 seconds
     /view sessions         Show this tab's session tree in a clickable sidebar
+    /view forks            Show the parent chat and related conversation forks
     /view iconlog          Show tool calls as a continuous row of emojis
     /view thinking         Show the current agent's full retained reasoning
     /view voice            Show voice animation, input, replies and tool calls/results

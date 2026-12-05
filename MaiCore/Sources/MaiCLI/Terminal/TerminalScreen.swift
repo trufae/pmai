@@ -606,11 +606,11 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       aggregateOrder = []
       let previous = view
       view = source.map {
-        let sessions = $0 == .sessions
+        let sidebar = $0 == .sessions || $0 == .forks
         return TerminalView(source: $0, title: label, preferredHeight: previous?.preferredHeight,
-          preferredWidth: sessions ? min(36, columns / 2) : previous?.preferredWidth,
-          vertical: sessions || previous?.vertical == true,
-          fullscreen: !sessions && previous?.fullscreen == true, markdown: markdownTemplate)
+          preferredWidth: sidebar ? min(36, columns / 2) : previous?.preferredWidth,
+          vertical: sidebar || previous?.vertical == true,
+          fullscreen: !sidebar && previous?.fullscreen == true, markdown: markdownTemplate)
       }
       evictArchivedConversations()
       viewSeparatorDrag = nil
@@ -624,6 +624,15 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
   }
 
   var viewShowsSessions: Bool { lock.withLock { view?.source == .sessions } }
+  var viewShowsForks: Bool { lock.withLock { view?.source == .forks } }
+
+  func updateViewForks(_ text: String) {
+    lock.withLock {
+      guard view?.source == .forks, view?.text != text else { return }
+      view?.updateText(text)
+      if active { drawViewRows(); placeCaret() }
+    }
+  }
 
   func updateViewSessions(_ tree: TerminalSessionTree) {
     lock.withLock {
@@ -646,7 +655,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       guard ui.mode == .buffer, let source = view?.source else { return }
       let ids: [String]
       switch source {
-      case .sessions: return
+      case .sessions, .forks: return
       case .conversations:
         ids = conversations.keys.filter { $0 != "initial" && $0 != selectedConversation }
       case .conversation(let id): ids = [id]
@@ -1983,7 +1992,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
 
   private func updateViewBuffer() {
     guard let source = view?.source else { return }
-    if view?.needsMessages == true || source == .todo || source == .jobs || source == .history || source == .diffs || source == .prompt || source == .sessions { return }
+    if view?.needsMessages == true || source == .todo || source == .jobs || source == .history || source == .diffs || source == .prompt || source == .sessions || source == .forks { return }
     if source == .conversations {
       let ids = Set(conversations.keys.filter { $0 != "initial" && $0 != selectedConversation })
       if aggregateOrder.contains(where: { !ids.contains($0) }) {

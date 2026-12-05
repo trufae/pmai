@@ -42,6 +42,7 @@ struct REPLSession: Sendable {
   var runtimeConfiguration: AgentChatConfiguration?
   var redactor: ContentRedactor?
   var goal: AgentGoal? = nil
+  var fork: AgentChatFork? = nil
 
   init(
     id: UUID = UUID(),
@@ -88,6 +89,7 @@ struct REPLSession: Sendable {
     diagnostics = chat.diagnostics
     runtimeConfiguration = chat.runtimeConfiguration
     goal = chat.goal
+    fork = chat.fork
     redactor = nil
   }
 
@@ -108,7 +110,7 @@ struct REPLSession: Sendable {
       commands: commands,
       diagnostics: diagnostics,
       runtimeConfiguration: runtimeConfiguration,
-      historyWindow: historyWindow)
+      historyWindow: historyWindow, fork: fork)
     result.historyChanges = historyChanges
     result.goal = goal
     return result

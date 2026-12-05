@@ -8,6 +8,7 @@ enum TerminalViewSource: Equatable {
   case conversation(String)
   case conversations
   case sessions
+  case forks
   case thinking
   case voice
   case pins
@@ -110,7 +111,7 @@ struct TerminalView {
   mutating func updateText(_ text: String) {
     guard self.text != text else { return }
     self.text = text
-    let anchor = source == .diffs || source == .jobs || source == .sessions
+    let anchor = source == .diffs || source == .jobs || source == .sessions || source == .forks
       ? buffer.viewportAnchor : buffer.readingAnchor
     var output = TerminalOutputBuffer()
     if source == .prompt {
@@ -128,7 +129,7 @@ struct TerminalView {
       output.append(text)
     }
     buffer.updateView(from: output, selection: .all)
-    if source == .diffs || source == .jobs || source == .prompt || source == .sessions {
+    if source == .diffs || source == .jobs || source == .prompt || source == .sessions || source == .forks {
       buffer.restoreAnchor(line: anchor?.line ?? 0, glyph: anchor?.glyph ?? 0)
     }
   }
