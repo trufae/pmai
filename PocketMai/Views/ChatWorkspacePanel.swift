@@ -203,6 +203,23 @@ struct ChatWorkspacePanel: View {
                 onBrowseWorktree(.remote(host, cwd: path))
               }
             },
+            onOpenWorktree: { path in
+              guard hosts.selectedHostID == host.id else { return }
+              hosts.selectFolder(path)
+              onClose()
+            },
+            onForkWorktree: hosts.activeChat?.supportsFork == true ? { path in
+              guard let source = hosts.activeChat, source.bookmark.id == host.id else { return }
+              Task {
+                if await hosts.forkConversation(from: source, prompt: "", attachments: [], destinationCwd: path) {
+                  onClose()
+                }
+              }
+            } : nil,
+            onOpenConversation: { info in
+              hosts.openWorkspaceConversation(info, hostID: host.id)
+              onClose()
+            },
             onSwitchBranch: {
               fileNavigation = nil
               visitedPages.remove(.files)

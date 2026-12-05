@@ -6,15 +6,23 @@ struct WorkspaceGitView: View {
   let location: FileBrowserLocation
   let isOffline: Bool
   let onBrowseWorktree: (String) -> Void
+  let onOpenWorktree: (String) -> Void
+  let onForkWorktree: ((String) -> Void)?
+  let onOpenConversation: (ACPSessionInfo) -> Void
   let onSwitchBranch: () -> Void
 
   @State private var section = SectionChoice.branches
   @State private var repository: WorkspaceGitRepository?
+  @State private var context: WorkspaceGitContext?
   @State private var isLoading = true
   @State private var error: String?
   @State private var switchError: String?
   @State private var pendingBranch: WorkspaceGitRepository.Branch?
   @State private var refreshID = 0
+  @State private var newWorktree = false
+  @State private var worktreeName = ""
+  @State private var base = ""
+  @State private var creation: (name: String, base: String, fork: Bool)?
 
   private enum SectionChoice: Hashable { case branches, worktrees, commits }
 
@@ -32,6 +40,15 @@ struct WorkspaceGitView: View {
           Text("Commits").tag(SectionChoice.commits)
         }
         .pickerStyle(.segmented)
+        if section == .worktrees, context?.repository?.root != nil {
+          Button("New Worktree", systemImage: "plus") {
+            worktreeName = ""
+            base = ""
+            newWorktree = true
+          }
+          .labelStyle(.iconOnly)
+          .disabled(isOffline || isLoading)
+        }
         Button("Refresh Git", systemImage: "arrow.clockwise") { reload() }
           .labelStyle(.iconOnly)
           .disabled(isOffline || isLoading)
@@ -58,7 +75,16 @@ struct WorkspaceGitView: View {
       .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
     .task(id: Refresh(id: refreshID, offline: isOffline)) { await load() }
-    .alert("Could Not Switch Branch", isPresented: Binding(
+    .alert("New Worktree", isPresented: $newWorktree) {
+      TextField("Name (optional)", text: $worktreeName)
+        .textInputAutocapitalization(.never).autocorrectionDisabled()
+      TextField("Base branch or commit (HEAD)", text: $base)
+        .textInputAutocapitalization(.never).autocorrectionDisabled()
+      Button("Start New Chat") { create(fork: false) }
+      if onForkWorktree != nil { Button("Fork Current Chat") { create(fork: true) } }
+      Button("Cancel", role: .cancel) {}
+    }
+    .alert("Git Operation Failed", isPresented: Binding(
       get: { switchError != nil }, set: { if !$0 { switchError = nil } }
     )) {
       Button("OK") { switchError = nil }
@@ -140,9 +166,21 @@ struct WorkspaceGitView: View {
     }
   }
 
-  private func worktreeList(_ repository: WorkspaceGitRepository) -> some View {
+  @ViewBuilder private func worktreeList(_ repository: WorkspaceGitRepository) -> some View {
     ForEach(repository.worktrees) { worktree in
-      let isCurrent = repository.currentWorktree?.id == worktree.id
+      Section {
+        worktreeRow(worktree, isCurrent: repository.currentWorktree?.id == worktree.id)
+        ForEach(context?.conversations(in: worktree).filter { $0.isArchived != true } ?? []) { chat in
+          Button { onOpenConversation(chat) } label: {
+            Label(chat.title, systemImage: chat.fork == nil ? "bubble.left" : "arrow.branch")
+              .font(.subheadline)
+          }
+        }
+      }
+    }
+  }
+
+  private func worktreeRow(_ worktree: WorkspaceGitRepository.Worktree, isCurrent: Bool) -> some View {
       HStack(spacing: 12) {
         VStack(alignment: .leading, spacing: 3) {
           Text(verbatim: worktree.path).lineLimit(3).truncationMode(.middle)
@@ -162,17 +200,28 @@ struct WorkspaceGitView: View {
         }
         Spacer()
         if worktree.canBrowse {
-          Button { onBrowseWorktree(worktree.path) } label: {
-            Image(systemName: "folder").frame(width: 44, height: 44)
+          Menu {
+            Button("New Chat Here", systemImage: "square.and.pencil") { onOpenWorktree(worktree.path) }
+            if let onForkWorktree, context != nil || isCurrent {
+              Button("Fork Current Chat Here", systemImage: "arrow.branch") { onForkWorktree(worktree.path) }
+            }
+            Button("Browse Files", systemImage: "folder") { onBrowseWorktree(worktree.path) }
+          } label: {
+            Image(systemName: "ellipsis.circle").frame(width: 44, height: 44)
           }
           .buttonStyle(.borderless)
-          .accessibilityLabel("Browse Files")
+          .accessibilityLabel("Worktree Actions")
         }
       }
       .contextMenu {
         Button("Copy Worktree Path", systemImage: "doc.on.doc") { UIPasteboard.general.string = worktree.path }
       }
-    }
+  }
+
+  private func create(fork: Bool) {
+    creation = (worktreeName.trimmingCharacters(in: .whitespacesAndNewlines),
+      base.trimmingCharacters(in: .whitespacesAndNewlines), fork)
+    reload()
   }
 
   private func reload(switchingTo branch: WorkspaceGitRepository.Branch? = nil) {
@@ -186,6 +235,8 @@ struct WorkspaceGitView: View {
     guard !Task.isCancelled else { return }
     let branch = pendingBranch
     pendingBranch = nil
+    let request = creation
+    creation = nil
     guard !isOffline else { return }
     isLoading = true
     error = nil
@@ -194,6 +245,16 @@ struct WorkspaceGitView: View {
     do {
       let opened = try await location.connection()
       connection = opened
+      if let request {
+        do {
+          let path = try await opened.createWorktree(name: request.name, base: request.base.isEmpty ? "HEAD" : request.base)
+          try Task.checkCancellation()
+          if request.fork { onForkWorktree?(path) }
+          else { onOpenWorktree(path) }
+        } catch {
+          if !Task.isCancelled { switchError = error.localizedDescription }
+        }
+      }
       if let branch {
         do {
           try await WorkspaceGitRepository.switchBranch(branch, on: opened)
@@ -203,9 +264,11 @@ struct WorkspaceGitView: View {
           if !Task.isCancelled { switchError = error.localizedDescription }
         }
       }
-      let updated = try await WorkspaceGitRepository.load(on: opened)
+      let currentContext = try await opened.gitContext(includeConversations: true)
+      let updated = if let currentContext { currentContext.repository } else { try await WorkspaceGitRepository.load(on: opened) }
       try Task.checkCancellation()
       repository = updated
+      context = currentContext
     } catch {
       if !Task.isCancelled { self.error = error.localizedDescription }
     }

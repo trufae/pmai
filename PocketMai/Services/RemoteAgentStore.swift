@@ -1463,7 +1463,7 @@ final class RemoteAgentChat {
     }
   }
 
-  func fork() async -> RemoteAgentConversation? {
+  func fork(destinationCwd: String? = nil) async -> RemoteAgentConversation? {
     guard supportsFork else {
       error = "This host does not support forking conversations."
       return nil
@@ -1479,8 +1479,8 @@ final class RemoteAgentChat {
     error = nil
     defer { if generation == attempt { busy = false } }
     do {
-      guard let result = try await client.manageSession(
-        sessionID, cwd: conversation.cwd, action: .fork, title: nil),
+      guard let result = try await client.forkSession(
+        sessionID, cwd: conversation.cwd, destinationCwd: destinationCwd ?? conversation.cwd),
         result.sessionID != sessionID else {
         throw JSONRPCError.invalidParams("The host did not return a new conversation.")
       }

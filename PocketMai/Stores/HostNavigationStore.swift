@@ -329,13 +329,26 @@ final class HostNavigationStore {
     initialPrompt = (draft.id, prompt)
   }
 
-  func forkConversation(from source: RemoteAgentChat, prompt: String, attachments: [ChatAttachment])
+  func openWorkspaceConversation(_ info: ACPSessionInfo, hostID: UUID) {
+    guard let host = selectedHost, host.id == hostID else { return }
+    if let cached = host.conversations?.first(where: { $0.sessionID == info.sessionID && $0.cwd == info.cwd }) {
+      selectConversation(cached.id)
+    } else {
+      let chat = RemoteAgentConversation(id: UUID(uuidString: info.sessionID) ?? UUID(),
+        cwd: info.cwd, sessionID: info.sessionID, title: info.title, updatedAt: info.updatedAt ?? Date())
+      remotes.update(hostID, conversation: chat)
+      selectConversation(chat.id)
+    }
+  }
+
+  func forkConversation(from source: RemoteAgentChat, prompt: String, attachments: [ChatAttachment],
+    destinationCwd: String? = nil)
     async -> Bool
   {
     let sourceID = source.conversation.id
     let hostID = source.bookmark.id
     guard sourceID == selectedConversationID, hostID == selectedHostID,
-      let fork = await source.fork() else { return false }
+      let fork = await source.fork(destinationCwd: destinationCwd) else { return false }
     guard sourceID == selectedConversationID, hostID == selectedHostID else { return true }
     let text = await SidebarSearch.prepare {
       [prompt, PromptComposer.attachmentPromptText(from: attachments)]
