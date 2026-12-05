@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 import org.mai.kotlin.generated.MaiKotlinBridge
+import java.util.concurrent.Executors
 
 data class Message(val id: String, val role: String, val text: String, val status: String = "", val attachments: List<Attachment> = emptyList(), val remoteID: String = "")
 data class ChatSummary(val id: String, val title: String, val subtitle: String, val updated: Long, val cwd: String = "", val folderID: String = "unfiled")
@@ -67,8 +68,7 @@ data class AppState(
     val activeTitle get() = if (isRemote) remote.sessions.firstOrNull { it.id == remote.conversationID }?.title ?: "Remote chat" else title
 
     companion object {
-        fun decode(json: String): AppState {
-            val j = JSONObject(json)
+        fun decode(j: JSONObject): AppState {
             val r = j.optJSONObject("remote") ?: JSONObject()
             val a = j.optJSONObject("agent") ?: JSONObject()
             val terminal = r.optJSONObject("terminal") ?: JSONObject()
@@ -149,6 +149,7 @@ class MaiRepository(application: Application) {
     private val mutableState = MutableStateFlow(AppState())
     val state = mutableState.asStateFlow()
     private val main = Handler(Looper.getMainLooper())
+    private val snapshots = Executors.newSingleThreadExecutor()
     internal val terminals = TerminalSessions(application) { action, fields -> execute(action, *fields) }
     init {
         try {
@@ -156,12 +157,16 @@ class MaiRepository(application: Application) {
             System.loadLibrary("MaiKotlinBridge")
             val identity = ForwirohIdentity.load(application)
             MaiKotlinBridge.maiStart(application, application.filesDir.resolve("pocketmai").path, identity) { json ->
-                main.post {
+                snapshots.execute {
                     try {
-                        val decoded = AppState.decode(json)
+                        val payload = JSONObject(json)
+                        val decoded = AppState.decode(payload)
+                        val shells = payload.optJSONArray("shells")
                         mutableState.value = decoded
-                        terminals.restore()
-                        terminals.receive(JSONObject(json).optJSONArray("shells"))
+                        main.post {
+                            terminals.restore()
+                            terminals.receive(shells)
+                        }
                     }
                     catch (error: Exception) { mutableState.value = AppState(error = "Cannot read application state: ${error.localizedMessage}") }
                 }

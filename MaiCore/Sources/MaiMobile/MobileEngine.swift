@@ -20,6 +20,8 @@ import Observation
   private let makeProvider: @Sendable (ConfiguredProvider) throws -> any ChatProvider
   private var shells: [String: MobileShell] = [:]
   private var catalogRequested = false
+  @ObservationIgnored private var pendingSnapshot: (@Sendable () -> String)?
+  @ObservationIgnored private var snapshotTask: Task<Void, Never>?
   private var webTasks: [String: Task<Void, Never>] = [:]
   private let pebble: PebbleBridge
   private var pebblePrompts: [UserPrompt] = []
@@ -153,12 +155,20 @@ import Observation
       catalogRequested = true
       Task { await tools.loadCatalog() }
     }
-    let snapshot = withObservationTracking {
-      snapshotJSON()
+    pendingSnapshot = withObservationTracking {
+      snapshotBuilder()
     } onChange: { [weak self] in
       Task { @MainActor in self?.observe() }
     }
-    update(snapshot)
+    guard snapshotTask == nil else { return }
+    snapshotTask = Task { [weak self] in
+      while let build = self?.pendingSnapshot {
+        self?.pendingSnapshot = nil
+        let json = await Task.detached(priority: .userInitiated, operation: build).value
+        self?.update(json)
+      }
+      self?.snapshotTask = nil
+    }
   }
 
   public func execute(_ json: String) {
@@ -309,7 +319,14 @@ import Observation
   }
 
   public func snapshotJSON() -> String {
-    let snapshot: [String: Any] = [
+    snapshotBuilder()()
+  }
+
+  private func snapshotBuilder() -> @Sendable () -> String {
+    let remote = remote.snapshotBuilder()
+    let messages = chat.messages
+    let directory = directory
+    let snapshot = MobileSnapshotFields(values: [
       "ready": true, "awake": awake.isEnabled,
       "pebble": ["enabled": pebble.enabled, "listening": pebble.listening, "paired": pebble.paired,
         "pairing": pebble.pairing, "code": pebble.pairingCode ?? "", "error": pebble.error,
@@ -325,13 +342,21 @@ import Observation
       "providers": chat.providers.map { ["id": $0.id, "name": $0.displayName ?? $0.id,
         "baseURL": $0.baseURL?.absoluteString ?? "", "apiKey": $0.apiKey ?? "", "model": $0.defaultModel ?? ""] },
       "organization": folders.snapshot,
-      "remote": remote.snapshot,
       "agent": tools.snapshot,
       "models": chat.models.map { ["id": $0.id] },
       "prompts": chat.prompts.map {
         ["id": $0.id.uuidString, "name": $0.name, "text": $0.text]
       },
-      "messages": chat.messages.map { message -> [String: Any] in
+      "chats": chat.chats.map {
+        ["id": $0.id.uuidString, "title": $0.displayTitle,
+          "model": $0.primaryAgent.model, "updatedAt": $0.updatedAt.timeIntervalSince1970,
+          "folderID": folders.folder(for: $0.id.uuidString)]
+      },
+    ])
+    return {
+      var values = snapshot.values
+      values["remote"] = remote()
+      values["messages"] = messages.map { message -> [String: Any] in
         let calls = message.toolCalls.map { $0.name + "\n" + $0.arguments.compactJSONString }
         let results = message.toolResults.map(\.text)
         let text = message.content.compactMap { part -> String? in
@@ -339,19 +364,13 @@ import Observation
         }.joined(separator: "\n")
         return ["id": message.id, "role": calls.isEmpty && results.isEmpty ? message.role.rawValue : "tool",
           "text": ([text] + calls + results).filter { !$0.isEmpty }.joined(separator: "\n\n"),
-          "attachments": attachmentSummaries(message)]
-      },
-      "chats": chat.chats.map {
-        ["id": $0.id.uuidString, "title": $0.displayTitle,
-          "model": $0.primaryAgent.model, "updatedAt": $0.updatedAt.timeIntervalSince1970,
-          "folderID": folders.folder(for: $0.id.uuidString)]
-      },
-    ]
-    do {
-      return String(decoding: try JSONSerialization.data(withJSONObject: snapshot), as: UTF8.self)
-    } catch {
-      // All values above are JSON primitives; still surface a serialization failure.
-      return "{\"ready\":false,\"error\":\"Cannot encode application state\"}"
+          "attachments": Self.attachmentSummaries(message, directory: directory)]
+      }
+      do {
+        return String(decoding: try JSONSerialization.data(withJSONObject: values), as: UTF8.self)
+      } catch {
+        return "{\"ready\":false,\"error\":\"Cannot encode application state\"}"
+      }
     }
   }
 
@@ -374,7 +393,7 @@ import Observation
     }
   }
 
-  private func attachmentSummaries(_ message: AgentMessage) -> [[String: String]] {
+  nonisolated private static func attachmentSummaries(_ message: AgentMessage, directory: URL) -> [[String: String]] {
     message.content.enumerated().compactMap { index, part in
       switch part {
       case .file(let file): return ["name": file.name, "mime": file.mimeType, "path": ""]
@@ -391,6 +410,12 @@ import Observation
       }
     }
   }
+}
+
+/// Snapshot builders capture only immutable JSON primitives and value collections.
+/// The erased JSON dictionary is read on a worker and never mutated across executors.
+struct MobileSnapshotFields: @unchecked Sendable {
+  let values: [String: Any]
 }
 
 private actor WebReplyText {

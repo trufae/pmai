@@ -284,8 +284,8 @@ enum MobileRemoteDisk {
       do { try snapshot.save(to: terminalURL) } catch {
         let message = error.localizedDescription
         Task { @MainActor [weak self] in
-          guard let self, generation == attempt else { return }
-          error = "Could not save terminal history: \(message)"
+          guard let self, self.generation == attempt else { return }
+          self.error = "Could not save terminal history: \(message)"
         }
       }
     }

@@ -445,34 +445,45 @@ private typealias RemoteMessage = ACPConversationMessage
     try await MobileRemoteDisk.run { try ACPStateFiles.write(bookmarks, to: file) }
   }
 
-  var snapshot: [String: Any] {
+  func snapshotBuilder() -> @Sendable () -> [String: Any] {
     let selected = index.map { bookmarks[$0] }
-    var folders = selected?.folders ?? []
-    var knownPaths = Set(folders.map(\.cwd))
-    for cwd in (selected?.sessions.map(\.cwd) ?? []) + [selected?.profile.cwd ?? ""] where !cwd.isEmpty {
-      if knownPaths.insert(cwd).inserted {
-        folders.append(.init(cwd: cwd, name: URL(fileURLWithPath: cwd).lastPathComponent))
-      }
-    }
-    let permissionObject = permission.flatMap { try? JSONEncoder().encode($0) }
-      .flatMap { try? JSONSerialization.jsonObject(with: $0) }
-    let optionsObject = (try? JSONEncoder().encode(options.map(\.json)))
-      .flatMap { try? JSONSerialization.jsonObject(with: $0) } ?? []
-    return workspace.snapshot.merging([
+    let bookmarks = bookmarks
+    let selectedHostID = selectedHostID
+    let connected = connected
+    let permission = permission
+    let options = options
+    let messages = messages
+    let state = MobileSnapshotFields(values: workspace.snapshot.merging([
       "selectedHostID": selectedHostID, "selectedFolder": selectedFolder,
       "conversationID": conversationID, "connected": connected, "busy": busy, "discovering": discovering,
       "canRewind": canRewind, "terminal": terminal.snapshot,
-      "status": status, "error": error, "permission": permissionObject ?? NSNull(),
-      "options": optionsObject,
-      "hosts": bookmarks.sorted { $0.pinned && !$1.pinned }.map {
-        ["id": $0.id, "name": $0.profile.name, "address": $0.profile.url.absoluteString,
-          "pinned": $0.pinned, "connected": $0.id == selectedHostID && connected] as [String: Any]
-      },
-      "folders": folders.map { ["cwd": $0.cwd, "name": $0.name] },
-      "sessions": (selected?.sessions ?? []).sorted { $0.updatedAt > $1.updatedAt }.map {
-        ["id": $0.id, "title": $0.title, "cwd": $0.cwd, "updatedAt": $0.updatedAt.timeIntervalSince1970] as [String: Any]
-      },
-      "messages": messages.map { ["id": $0.id.uuidString, "role": $0.role, "text": $0.text, "status": $0.status ?? "", "remoteID": $0.remoteID ?? ""] },
-    ]) { _, value in value }
+      "status": status, "error": error,
+    ]) { _, value in value })
+    return {
+      var folders = selected?.folders ?? []
+      var knownPaths = Set(folders.map(\.cwd))
+      for cwd in (selected?.sessions.map(\.cwd) ?? []) + [selected?.profile.cwd ?? ""]
+        where !cwd.isEmpty && knownPaths.insert(cwd).inserted
+      {
+        folders.append(.init(cwd: cwd, name: URL(fileURLWithPath: cwd).lastPathComponent))
+      }
+      let permissionObject = permission.flatMap { try? JSONEncoder().encode($0) }
+        .flatMap { try? JSONSerialization.jsonObject(with: $0) }
+      let optionsObject = (try? JSONEncoder().encode(options.map(\.json)))
+        .flatMap { try? JSONSerialization.jsonObject(with: $0) } ?? []
+      return state.values.merging([
+        "permission": permissionObject ?? NSNull(), "options": optionsObject,
+        "hosts": bookmarks.sorted { $0.pinned && !$1.pinned }.map {
+          ["id": $0.id, "name": $0.profile.name, "address": $0.profile.url.absoluteString,
+            "pinned": $0.pinned, "connected": $0.id == selectedHostID && connected] as [String: Any]
+        },
+        "folders": folders.map { ["cwd": $0.cwd, "name": $0.name] },
+        "sessions": (selected?.sessions ?? []).sorted { $0.updatedAt > $1.updatedAt }.map {
+          ["id": $0.id, "title": $0.title, "cwd": $0.cwd, "updatedAt": $0.updatedAt.timeIntervalSince1970] as [String: Any]
+        },
+        "messages": messages.map { ["id": $0.id.uuidString, "role": $0.role, "text": $0.text,
+          "status": $0.status ?? "", "remoteID": $0.remoteID ?? ""] },
+      ]) { _, value in value }
+    }
   }
 }
