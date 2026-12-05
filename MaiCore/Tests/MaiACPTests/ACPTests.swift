@@ -1175,6 +1175,72 @@ func acpLegacyWorkspaceMigration() async throws {
   await serving.value
 }
 
+#if os(macOS) || os(Linux)
+@Test("Remote Git creates and forks into a served worktree without exposing sibling checkouts")
+func acpWorktreeFork() async throws {
+  let temporary = FileManager.default.temporaryDirectory.appendingPathComponent("acp-git-\(UUID())")
+  let repo = temporary.appendingPathComponent("repository")
+  try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: temporary) }
+  func git(_ arguments: [String]) throws {
+    let process = Process()
+    try LocalProcess.configure(process, command: "git", arguments: arguments, workingDirectory: repo)
+    process.standardOutput = FileHandle.nullDevice
+    try process.run()
+    process.waitUntilExit()
+    try #require(process.terminationStatus == 0)
+  }
+  try git(["init", "-q", "-b", "main"])
+  try git(["-c", "user.name=Test", "-c", "user.email=test@example.test",
+    "commit", "--allow-empty", "-qm", "base"])
+  let outside = temporary.appendingPathComponent("unserved")
+  try git(["worktree", "add", "-qb", "private-branch", "--", outside.path, "HEAD"])
+
+  let home = AgentHome(rootURL: temporary.appendingPathComponent("home"))
+  let project = try home.openProject(atWorkingDirectory: repo)
+  let agent = AgentDefinition(id: "main", instructions: "", provider: .hello, model: "hello",
+    toolNames: [MaiRunTool.name])
+  let original = AgentChat(title: "Source discussion", primaryAgent: agent, messages: [.user("Shared context")])
+  try home.chatStore(for: project).save(original)
+  let runtime = AgentRuntime(approvalHandler: AllowAllApprovals())
+  try await runtime.register(tool: MaiRunTool(configuration: .init()))
+  let (clientTransport, serverTransport) = PipeTransport.pair()
+  let server = ACPServer(runtime: runtime, agent: agent, bridge: ACPPermissionBridge(),
+    sessionDirectory: temporary.appendingPathComponent("sessions"), workspaceRoot: repo,
+    workspace: AgentHomeACPWorkspace(home: home))
+  let serving = Task { await server.serve(on: serverTransport) }
+  let client = JSONRPCPeer(transport: clientTransport)
+  await client.start()
+  _ = try await client.request("initialize", params: .object(["protocolVersion": .integer(1)]), timeout: 10)
+
+  let listing = try await client.request(ACP.Method.workspaceGit, params: .object([
+    "cwd": .string(repo.path), "action": .string("createWorktree"), "name": .string("comparison"),
+  ]), timeout: 30)
+  let context = try JSONDecoder().decode(WorkspaceGitContext.self, from: JSONEncoder().encode(listing))
+  let checkout = try #require(context.newCheckout)
+  #expect(context.repository?.worktrees.map(\.branchLabel) == ["main", "pmai/comparison"])
+
+  func fork(into destination: String) async throws -> JSONValue {
+    try await client.request(ACP.Method.sessionForkWorkspace, params: .object([
+      "sessionId": .string(original.id.uuidString.lowercased()), "cwd": .string(repo.path),
+      "destinationCwd": .string(destination),
+    ]), timeout: 10)
+  }
+  await #expect(throws: JSONRPCError.self) { try await fork(into: outside.path) }
+  let result = try await fork(into: checkout)
+  let id = try #require(result.objectValue?["sessionId"]?.stringValue.flatMap(UUID.init(uuidString:)))
+  let destination = try #require(try home.loadProject(atWorkingDirectory: URL(fileURLWithPath: checkout)))
+  let copy = try #require(try home.chatStore(for: destination).loadChat(id: id))
+  #expect(copy.messages == original.messages)
+  #expect(copy.fork == .init(parentID: original.id, rootID: original.id))
+  #expect(copy.sessionID != original.sessionID)
+  #expect(try home.chatStore(for: project).loadChat(id: id) == nil)
+  #expect(try home.chatStore(for: project).loadChat(id: original.id)?.messages == original.messages)
+  await client.close()
+  await serving.value
+}
+#endif
+
 @Test("ACP sessions persist across connections, replay history, and hold exclusive leases")
 func acpSessionRecovery() async throws {
   let root = FileManager.default.temporaryDirectory.appendingPathComponent("acp-session-\(UUID())")

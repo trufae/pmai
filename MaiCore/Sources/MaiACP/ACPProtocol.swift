@@ -17,6 +17,8 @@ public enum ACP {
     public static let sessionLoad = "session/load"
     public static let sessionList = "session/list"
     public static let sessionManage = "_pmai/session/manage"
+    public static let sessionForkWorkspace = "_pmai/session/fork-workspace"
+    public static let workspaceGit = "_pmai/workspace/git"
     /// Removes one message and everything after it from a pmai session while
     /// preserving the workspace.
     public static let sessionRewind = "_pmai/session/rewind"

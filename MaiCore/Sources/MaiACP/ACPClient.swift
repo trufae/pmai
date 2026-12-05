@@ -376,6 +376,22 @@ public actor ACPClient {
     return try JSONDecoder().decode(ACPWorkspaceTodos.self, from: JSONEncoder().encode(result))
   }
 
+  /// Newer pmai workers expose Git metadata and checkout actions by workspace.
+  public func workspaceGit(cwd: String, action: WorkspaceGitAction = .inspect,
+    name: String = "", base: String = "HEAD", includeConversations: Bool = false) async throws -> WorkspaceGitContext?
+  {
+    let peer = try await connectedPeer()
+    do {
+      let result = try await peer.request(ACP.Method.workspaceGit, params: .object([
+        "cwd": .string(cwd), "action": .string(action.rawValue),
+        "name": .string(name), "base": .string(base), "includeConversations": .bool(includeConversations),
+      ]), timeout: MaiRunConfiguration.maximumTimeout + 10)
+      return try JSONDecoder().decode(WorkspaceGitContext.self, from: JSONEncoder().encode(result))
+    } catch let error as JSONRPCError where error.code == JSONRPCError.methodNotFound {
+      return nil
+    }
+  }
+
   /// Runs one enabled host tool without opening an ACP chat session. The
   /// caller chooses `cwd`; the server validates it against its served roots.
   public func runTool(cwd: String, call: ToolCall) async throws -> ToolResult {
@@ -454,17 +470,36 @@ public actor ACPClient {
     ])
   }
 
-  private func manageSession(fields: [String: JSONValue]) async throws -> ACPSessionInfo? {
+  public func forkSession(_ id: String, cwd: String, destinationCwd: String) async throws -> ACPSessionInfo? {
+    if cwd == destinationCwd { return try await manageSession(id, cwd: cwd, action: .fork, title: nil) }
+    do {
+      return try await manageSession(fields: [
+        "sessionId": .string(id), "cwd": .string(cwd), "destinationCwd": .string(destinationCwd),
+      ], method: ACP.Method.sessionForkWorkspace)
+    } catch let error as JSONRPCError where error.code == JSONRPCError.methodNotFound {
+      throw JSONRPCError.invalidParams("Update the remote pmai host to fork into another worktree.")
+    }
+  }
+
+  private func manageSession(fields: [String: JSONValue], method: String = ACP.Method.sessionManage) async throws -> ACPSessionInfo? {
     guard !busy else { throw JSONRPCError.invalidParams("Session is busy") }
     busy = true
     defer { busy = false }
     let result = try await connectedPeer().request(
-      ACP.Method.sessionManage,
+      method,
       params: .object(fields), timeout: 60)
     guard let info = result.objectValue, let sessionID = info["sessionId"]?.stringValue,
       let cwd = info["cwd"]?.stringValue, let title = info["title"]?.stringValue else { return nil }
     return .init(sessionID: sessionID, cwd: cwd, title: title, updatedAt: Self.parseDate(info["updatedAt"]),
-      isPinned: info["isPinned"]?.boolValue, isArchived: info["isArchived"]?.boolValue)
+      isPinned: info["isPinned"]?.boolValue, isArchived: info["isArchived"]?.boolValue,
+      fork: Self.parseFork(info["fork"]))
+  }
+
+  private static func parseFork(_ value: JSONValue?) -> AgentChatFork? {
+    guard let parent = value?.objectValue?["parentID"]?.stringValue.flatMap(UUID.init(uuidString:)),
+      let root = value?.objectValue?["rootID"]?.stringValue.flatMap(UUID.init(uuidString:))
+    else { return nil }
+    return .init(parentID: parent, rootID: root)
   }
 
   /// Redeems a server's pairing invitation. Invitations cannot initialize ACP
@@ -543,7 +578,8 @@ public actor ACPClient {
             .init(
               sessionID: id, cwd: cwd,
               title: entry["title"]?.stringValue ?? AgentChat.placeholderTitle, updatedAt: date,
-              isPinned: entry["isPinned"]?.boolValue, isArchived: entry["isArchived"]?.boolValue))
+              isPinned: entry["isPinned"]?.boolValue, isArchived: entry["isArchived"]?.boolValue,
+              fork: Self.parseFork(entry["fork"])))
         }
       }
       let folders = fields["_meta"]?.objectValue?["pmai"]?.objectValue?["folders"]?.arrayValue ?? []

@@ -213,6 +213,8 @@ public actor ACPServer {
       return try await listSessions(params: params)
     case ACP.Method.sessionManage:
       return try await manageSession(params: params)
+    case ACP.Method.sessionForkWorkspace:
+      return try await manageSession(params: params, forkInWorktree: true)
     case ACP.Method.sessionRewind:
       return try await rewindSession(params: params)
     case ACP.Method.sessionEditMessage:
@@ -223,6 +225,8 @@ public actor ACPServer {
       return try await workspaceFiles(params: params)
     case ACP.Method.workspaceTodos:
       return try await workspaceTodos(params: params)
+    case ACP.Method.workspaceGit:
+      return try await workspaceGit(params: params)
     case ACP.Method.workspaceTerminal:
       return try await workspaceTerminal(params: params)
     case ACP.Method.workspacePrompts:
@@ -503,11 +507,85 @@ public actor ACPServer {
     arguments["cwd"] = .string(cwd.path)
     let call = ToolCall(
       id: UUID().uuidString.lowercased(), name: MaiRunTool.name, arguments: .object(arguments))
+    let result = try await workspaceTool(call, cwd: cwd)
+    return try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(result))
+  }
+
+  private func workspaceTool(_ call: ToolCall, cwd: URL) async throws -> ToolResult {
     let scope = AgentExecutionScope(sessionID: "terminal:\(call.id)", workingDirectory: cwd)
-    let result = try await AgentExecutionScope.$current.withValue(scope) {
+    return try await AgentExecutionScope.$current.withValue(scope) {
       try await runtime.runTool(call, for: agent)
     }
-    return try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(result))
+  }
+
+  private func workspaceGit(params: JSONValue?) async throws -> JSONValue {
+    #if !os(iOS)
+    let cwd = try directory(params: params)
+    let fields = params?.objectValue ?? [:]
+    guard let action = WorkspaceGitAction(rawValue: fields["action"]?.stringValue ?? "inspect") else {
+      throw JSONRPCError.invalidParams("Unknown workspace Git action")
+    }
+    let git = LocalGitWorkspace(directory: cwd)
+    var repository = try await Task.detached { try git.repository() }.value
+    var newCheckout: String?
+    if action != .inspect {
+      guard let current = repository, let root = current.root else {
+        throw JSONRPCError.invalidParams("Choose a Git checkout.")
+      }
+      let name = fields["name"]?.stringValue ?? ""
+      let arguments: [String]
+      switch action {
+      case .inspect: return .null
+      case .switchBranch:
+        guard let branch = current.branches.first(where: { $0.canSwitch && $0.name == name }) else {
+          throw JSONRPCError.invalidParams("Choose a local branch.")
+        }
+        guard !sessions.values.contains(where: {
+          let path = $0.saved.workingDirectory.path
+          return ($0.busy || !$0.children.isEmpty || $0.voiceBusy)
+            && (path == root || path.hasPrefix(root + "/"))
+        }) else { throw JSONRPCError.invalidParams("Stop running agents in this checkout before switching branches.") }
+        arguments = ["switch", "--no-guess", "--no-overwrite-ignore", "--", branch.name]
+      case .createWorktree:
+        let parent = try git.defaultWorktreeParent(in: current).resolvingSymlinksInPath()
+        let authorized = try canAccess(parent) ? parent : git.metadataWorktreeParent().resolvingSymlinksInPath()
+        guard canAccess(authorized) else {
+          throw JSONRPCError.invalidParams("This host does not serve a location for new worktrees.")
+        }
+        let plan = try git.worktreePlan(name: name, base: fields["base"]?.stringValue ?? "HEAD", parent: authorized)
+        newCheckout = plan.checkout.path
+        arguments = plan.arguments
+      }
+      try authorize()
+      guard connected else { throw JSONRPCTransportError.closed }
+      let command = (["git", "--no-pager"] + arguments).map {
+        "'" + $0.replacingOccurrences(of: "'", with: "'\\''") + "'"
+      }.joined(separator: " ")
+      let call = ToolCall(id: UUID().uuidString.lowercased(), name: MaiRunTool.name,
+        arguments: .object(["script": .string(command), "cwd": .string(cwd.path)]))
+      let result = try await workspaceTool(call, cwd: cwd)
+      guard !result.isError else { throw WorkspaceFileError(result.text) }
+      repository = try await Task.detached { try git.repository() }.value
+    }
+    if let current = repository {
+      let worktrees = current.worktrees.filter { canAccess(URL(fileURLWithPath: $0.path).resolvingSymlinksInPath()) }
+      repository = .init(root: current.root, head: current.head, branches: current.branches,
+        worktrees: worktrees, currentWorktree: current.currentWorktree)
+    }
+    let listings: [ACPSessionInfo]
+    if fields["includeConversations"]?.boolValue == true, let repository, let workspace {
+      let paths = repository.worktrees.filter(\.canBrowse).map(\.path)
+      listings = try await workspace.snapshot().sessions.filter { info in
+        paths.contains(where: { info.cwd == $0 || info.cwd.hasPrefix($0 + "/") })
+          && canAccess(URL(fileURLWithPath: info.cwd).resolvingSymlinksInPath())
+      }
+    } else { listings = [] }
+    let context = WorkspaceGitContext(repository: repository, boxID: git.environment["PMAI_BOX_ID"],
+      conversations: listings, newCheckout: newCheckout)
+    return try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(context))
+    #else
+    throw JSONRPCError.methodNotFound(ACP.Method.workspaceGit)
+    #endif
   }
 
   /// `_pmai/status`: the limits `/status` prints on this host, so a client
@@ -673,10 +751,12 @@ public actor ACPServer {
     return .object(["sessionId": .string(id), "configOptions": .array(options.map(\.json))])
   }
 
-  private func manageSession(params: JSONValue?) async throws -> JSONValue {
+  private func manageSession(params: JSONValue?, forkInWorktree: Bool = false) async throws -> JSONValue {
     let title = params?.objectValue?["title"]
     let action: ACPSessionAction
-    if let value = params?.objectValue?["action"] {
+    if forkInWorktree {
+      action = .fork
+    } else if let value = params?.objectValue?["action"] {
       guard let raw = value.stringValue, let parsed = ACPSessionAction(rawValue: raw) else {
         throw JSONRPCError.invalidParams("Unknown conversation action")
       }
@@ -689,7 +769,7 @@ public actor ACPServer {
       throw JSONRPCError.invalidParams("Provide a nonempty title")
     }
     let destination: URL?
-    if action == .move {
+    if action == .move || forkInWorktree {
       destination = try directory(params: .object([
         "cwd": params?.objectValue?["destinationCwd"] ?? .null,
       ]))
@@ -705,7 +785,7 @@ public actor ACPServer {
     guard var saved = sessions[id]?.saved else {
       throw JSONRPCError.invalidParams("Unknown session")
     }
-    if let destination {
+    if action == .move, let destination {
       guard let workspace else { throw JSONRPCError.methodNotFound(ACP.Method.sessionManage) }
       guard sessions[id]?.children.isEmpty != false else {
         throw JSONRPCError.invalidParams("Stop running subagents before moving this conversation")
@@ -734,6 +814,19 @@ public actor ACPServer {
     }
     if action != .rename && action != .delete {
       guard let workspace else { throw JSONRPCError.methodNotFound(ACP.Method.sessionManage) }
+      let forkCwd = destination ?? saved.workingDirectory
+      if forkInWorktree {
+        #if !os(iOS)
+        let git = LocalGitWorkspace(directory: saved.workingDirectory)
+        let repository = try await Task.detached { try git.repository() }.value
+        guard repository?.worktrees.contains(where: {
+          $0.canBrowse && URL(fileURLWithPath: $0.path, isDirectory: true).resolvingSymlinksInPath() == forkCwd
+        }) == true else { throw JSONRPCError.invalidParams("Choose a worktree of this repository.") }
+        try authorize()
+        #else
+        throw JSONRPCError.methodNotFound(ACP.Method.sessionForkWorkspace)
+        #endif
+      }
       // The workspace omits untouched placeholders, but ACP can still fork an open one.
       if action == .fork, let chatID = UUID(uuidString: id),
         AgentChat.isDisposable(
@@ -748,12 +841,15 @@ public actor ACPServer {
           messages: saved.transcript, subagents: saved.subagents ?? []
         ).forked()
         let info = ACPSessionInfo(
-          sessionID: fork.id.uuidString.lowercased(), cwd: saved.workingDirectory.path,
-          title: fork.displayTitle, updatedAt: fork.updatedAt)
+          sessionID: fork.id.uuidString.lowercased(), cwd: forkCwd.path,
+          title: fork.displayTitle, updatedAt: fork.updatedAt, fork: fork.fork)
         try await workspace.save(.init(
           info: info, agent: fork.primaryAgent, transcript: fork.messages, createdAt: fork.createdAt,
           providerSessionID: fork.sessionID, subagents: fork.subagents))
         return info.json
+      }
+      if action == .fork {
+        return try await workspace.fork(sessionID: id, cwd: saved.workingDirectory.path, destinationCwd: forkCwd.path).json
       }
       return try await workspace.organize(sessionID: id, cwd: saved.workingDirectory.path, action: action).json
     }

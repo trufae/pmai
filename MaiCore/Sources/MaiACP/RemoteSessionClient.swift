@@ -49,6 +49,7 @@ public protocol RemoteSessionClient: AnyObject, Sendable {
   func manageSession(_ id: String, cwd: String, title: String?) async throws
   func manageSession(_ id: String, cwd: String, action: ACPSessionAction, title: String?) async throws -> ACPSessionInfo?
   func moveSession(_ id: String, cwd: String, destinationCwd: String) async throws -> ACPSessionInfo?
+  func forkSession(_ id: String, cwd: String, destinationCwd: String) async throws -> ACPSessionInfo?
   func configurationOptions() async throws -> [RemoteSessionOption]
   func promptCatalog() async throws -> PromptCatalog
   func setConfigurationOption(id: String, value: JSONValue) async throws -> [RemoteSessionOption]
@@ -66,6 +67,13 @@ public protocol RemoteSessionClient: AnyObject, Sendable {
 }
 
 extension RemoteSessionClient {
+  public func forkSession(_ id: String, cwd: String, destinationCwd: String) async throws -> ACPSessionInfo? {
+    guard cwd == destinationCwd else {
+      throw JSONRPCError.invalidParams("This host does not support forking into another checkout")
+    }
+    return try await manageSession(id, cwd: cwd, action: .fork, title: nil)
+  }
+
   public func moveSession(_ id: String, cwd: String, destinationCwd: String) async throws -> ACPSessionInfo? {
     throw JSONRPCError.invalidParams("This host does not support moving conversations")
   }

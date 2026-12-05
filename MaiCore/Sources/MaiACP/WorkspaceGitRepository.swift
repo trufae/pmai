@@ -1,8 +1,8 @@
 import Foundation
 import MaiStandardTools
 
-public struct WorkspaceGitRepository: Sendable {
-  public struct Branch: Identifiable, Sendable {
+public struct WorkspaceGitRepository: Codable, Sendable {
+  public struct Branch: Codable, Identifiable, Sendable {
     public let ref: String
 
     public var id: String { ref }
@@ -11,7 +11,7 @@ public struct WorkspaceGitRepository: Sendable {
     public var canSwitch: Bool { !isRemote && !name.isEmpty && !name.hasPrefix("-") && !name.contains("\0") }
   }
 
-  public struct Worktree: Identifiable, Sendable {
+  public struct Worktree: Codable, Identifiable, Sendable {
     public let path: String
     public let branch: Branch?
     public let commit: String?
@@ -63,11 +63,15 @@ public struct WorkspaceGitRepository: Sendable {
     """
 
   public static func load(on connection: WorkspaceConnection) async throws -> Self? {
-    try parse(await WorkspaceCommandOutput.read(git, on: connection))
+    if case .remote(let client, let cwd) = connection,
+      let context = try await client.workspaceGit(cwd: cwd) { return context.repository }
+    return try parse(await WorkspaceCommandOutput.read(git, on: connection))
   }
 
   public static func switchBranch(_ branch: Branch, on connection: WorkspaceConnection) async throws {
     guard branch.canSwitch else { throw WorkspaceFileError("Choose a local branch to switch to.") }
+    if case .remote(let client, let cwd) = connection,
+      try await client.workspaceGit(cwd: cwd, action: .switchBranch, name: branch.name) != nil { return }
     let name = "'" + branch.name.replacingOccurrences(of: "'", with: "'\\''") + "'"
     let result = try await connection.run("git --no-pager switch --no-guess --no-overwrite-ignore -- \(name)")
     guard !result.isError else { throw WorkspaceFileError(result.text) }
@@ -129,6 +133,24 @@ public struct WorkspaceGitRepository: Sendable {
     }
     return Self(root: root, head: head.isEmpty ? nil : head, branches: branches, worktrees: worktrees,
       currentWorktree: currentWorktree)
+  }
+}
+
+public enum WorkspaceGitAction: String, Sendable {
+  case inspect, switchBranch, createWorktree
+}
+
+public struct WorkspaceGitContext: Codable, Sendable {
+  public let repository: WorkspaceGitRepository?
+  public let boxID: String?
+  public let conversations: [ACPSessionInfo]
+  public let newCheckout: String?
+
+  public func conversations(in worktree: WorkspaceGitRepository.Worktree) -> [ACPSessionInfo] {
+    let paths = (repository?.worktrees ?? []).map(\.path).sorted { $0.count > $1.count }
+    return conversations.filter { chat in
+      paths.first(where: { chat.cwd == $0 || chat.cwd.hasPrefix($0 + "/") }) == worktree.path
+    }.sorted { ($0.updatedAt ?? .distantPast) > ($1.updatedAt ?? .distantPast) }
   }
 }
 

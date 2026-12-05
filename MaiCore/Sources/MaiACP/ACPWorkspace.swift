@@ -44,15 +44,17 @@ public struct ACPSessionInfo: Codable, Identifiable, Equatable, Sendable {
   public var updatedAt: Date?
   public var isPinned: Bool?
   public var isArchived: Bool?
+  public var fork: AgentChatFork?
 
   public init(sessionID: String, cwd: String, title: String, updatedAt: Date? = nil,
-    isPinned: Bool? = nil, isArchived: Bool? = nil) {
+    isPinned: Bool? = nil, isArchived: Bool? = nil, fork: AgentChatFork? = nil) {
     self.sessionID = sessionID
     self.cwd = cwd
     self.title = title
     self.updatedAt = updatedAt
     self.isPinned = isPinned
     self.isArchived = isArchived
+    self.fork = fork
   }
 
   var json: JSONValue {
@@ -64,6 +66,9 @@ public struct ACPSessionInfo: Codable, Identifiable, Equatable, Sendable {
     }
     if let isPinned { fields["isPinned"] = .bool(isPinned) }
     if let isArchived { fields["isArchived"] = .bool(isArchived) }
+    if let fork {
+      fields["fork"] = .object(["parentID": .string(fork.parentID.uuidString), "rootID": .string(fork.rootID.uuidString)])
+    }
     return .object(fields)
   }
 }
@@ -116,14 +121,21 @@ public protocol ACPWorkspaceRepository: Sendable {
   func delete(sessionID: String, cwd: String) async throws
   func organize(sessionID: String, cwd: String, action: ACPSessionAction) async throws -> ACPSessionInfo
   func move(sessionID: String, cwd: String, destinationCwd: String) async throws -> ACPSessionInfo
+  func fork(sessionID: String, cwd: String, destinationCwd: String) async throws -> ACPSessionInfo
 }
 
 extension ACPWorkspaceRepository {
+  public func fork(sessionID: String, cwd: String, destinationCwd: String) async throws -> ACPSessionInfo {
+    guard cwd == destinationCwd else { throw JSONRPCError.methodNotFound(ACP.Method.sessionForkWorkspace) }
+    return try await organize(sessionID: sessionID, cwd: cwd, action: .fork)
+  }
+
   public func move(sessionID: String, cwd: String, destinationCwd: String) async throws -> ACPSessionInfo {
     throw JSONRPCError.methodNotFound(ACP.Method.sessionManage)
   }
 
   public func organize(sessionID: String, cwd: String, action: ACPSessionAction) async throws -> ACPSessionInfo {
+    if action == .fork { return try await fork(sessionID: sessionID, cwd: cwd, destinationCwd: cwd) }
     throw JSONRPCError.methodNotFound(ACP.Method.sessionManage)
   }
 
@@ -162,16 +174,28 @@ public struct AgentHomeACPWorkspace: ACPWorkspaceRepository {
       guard !chat.isDisposable else { throw JSONRPCError.invalidParams("This conversation is empty; there is nothing to archive") }
       chat.isArchived = true
     case .restore: chat.isArchived = false
-    case .fork:
-      chat = chat.forked()
-      chat.messages = AgentTranscriptEditor.answeringUnansweredToolCalls(
-        in: chat.messages, reason: "forked before the tool finished")
-    case .rename, .delete, .move: throw JSONRPCError.invalidParams("Use conversation management to rename, delete or move")
+    case .fork, .rename, .delete, .move: throw JSONRPCError.invalidParams("Use conversation management for this action")
     }
     chat.touch()
     try chatStore(for: project).save(chat)
     return .init(sessionID: chat.id.uuidString.lowercased(), cwd: cwd, title: chat.displayTitle,
-      updatedAt: chat.updatedAt, isPinned: chat.isPinned, isArchived: chat.isArchived)
+      updatedAt: chat.updatedAt, isPinned: chat.isPinned, isArchived: chat.isArchived, fork: chat.fork)
+  }
+
+  public func fork(sessionID: String, cwd: String, destinationCwd: String) async throws -> ACPSessionInfo {
+    guard let id = UUID(uuidString: sessionID),
+      let source = try home.loadProject(atWorkingDirectory: URL(fileURLWithPath: cwd)),
+      let chat = try chatStore(for: source).loadChat(id: id)
+    else { throw JSONRPCError.invalidParams("Unknown conversation") }
+    let destination = cwd == destinationCwd ? source
+      : try home.openProject(atWorkingDirectory: URL(fileURLWithPath: destinationCwd))
+    var copy = chat.forked()
+    if source.id != destination.id { copy.accessedFiles = [] }
+    copy.messages = AgentTranscriptEditor.answeringUnansweredToolCalls(
+      in: copy.messages, reason: "forked before the tool finished")
+    try chatStore(for: destination).save(copy)
+    return .init(sessionID: copy.id.uuidString.lowercased(), cwd: destinationCwd, title: copy.displayTitle,
+      updatedAt: copy.updatedAt, fork: copy.fork)
   }
 
   public func delete(sessionID: String, cwd: String) async throws {
@@ -197,7 +221,7 @@ public struct AgentHomeACPWorkspace: ACPWorkspaceRepository {
     try target.save(chat, evenIfDisposable: true)
     try chatStore(for: source).delete(id: id)
     return .init(sessionID: sessionID, cwd: destinationCwd, title: chat.displayTitle,
-      updatedAt: chat.updatedAt, isPinned: chat.isPinned, isArchived: chat.isArchived)
+      updatedAt: chat.updatedAt, isPinned: chat.isPinned, isArchived: chat.isArchived, fork: chat.fork)
   }
 
   public func snapshot() async throws -> ACPWorkspaceSnapshot {
@@ -216,7 +240,7 @@ public struct AgentHomeACPWorkspace: ACPWorkspaceRepository {
       sessions += summaries.map {
         ACPSessionInfo(
           sessionID: $0.id.uuidString.lowercased(), cwd: project.workingDirectory,
-          title: $0.displayTitle, updatedAt: $0.updatedAt, isPinned: $0.isPinned, isArchived: $0.isArchived)
+          title: $0.displayTitle, updatedAt: $0.updatedAt, isPinned: $0.isPinned, isArchived: $0.isArchived, fork: $0.fork)
       }
     }
     var snapshot = ACPWorkspaceSnapshot(folders: folders, sessions: sessions)
@@ -234,7 +258,7 @@ public struct AgentHomeACPWorkspace: ACPWorkspaceRepository {
     return .init(
       info: .init(
         sessionID: sessionID, cwd: cwd, title: chat.displayTitle,
-        updatedAt: chat.updatedAt), agent: chat.primaryAgent, transcript: chat.messages,
+        updatedAt: chat.updatedAt, fork: chat.fork), agent: chat.primaryAgent, transcript: chat.messages,
       createdAt: chat.createdAt, providerSessionID: chat.sessionID, subagents: chat.subagents)
   }
 
@@ -257,6 +281,7 @@ public struct AgentHomeACPWorkspace: ACPWorkspaceRepository {
     if let subagents = conversation.subagents { chat.subagents = subagents }
     chat.messages = conversation.transcript
     chat.title = conversation.info.title
+    if let fork = conversation.info.fork { chat.fork = fork }
     chat.updatedAt = conversation.info.updatedAt ?? Date()
     try store.save(chat)
   }

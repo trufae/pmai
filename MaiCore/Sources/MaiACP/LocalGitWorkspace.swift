@@ -46,24 +46,44 @@ public struct LocalGitWorkspace: Sendable {
 
   /// New worktrees start from a commit. Existing checkout contents stay with their worktree.
   public func createWorktree(name: String = "", base: String = "HEAD", in parent: URL? = nil) throws -> URL {
+    let plan = try worktreePlan(name: name, base: base, parent: parent)
+    _ = try git(plan.arguments).checked()
+    return plan.checkout.resolvingSymlinksInPath().standardizedFileURL
+  }
+
+  func defaultWorktreeParent(in repository: WorkspaceGitRepository) throws -> URL {
+    guard let primary = repository.worktrees.first?.path else {
+      throw WorkspaceFileError("Open a Git checkout to create a worktree.")
+    }
+    let primaryURL = URL(fileURLWithPath: primary, isDirectory: true)
+    let parent = environment["PMAI_BOX_ID"] == nil
+      ? primaryURL.deletingLastPathComponent() : AgentHome.userHomeDirectory(environment: environment)
+    return parent.appendingPathComponent(primaryURL.lastPathComponent + ".pmai-worktrees", isDirectory: true)
+  }
+
+  func metadataWorktreeParent() throws -> URL {
+    let path = try git(["rev-parse", "--path-format=absolute", "--git-common-dir"])
+    let data = try path.checked()
+    let directory = URL(fileURLWithPath: String(decoding: data.dropLast(), as: UTF8.self), isDirectory: true)
+      .resolvingSymlinksInPath().standardizedFileURL
+    return directory.appendingPathComponent("pmai-checkouts", isDirectory: true)
+  }
+
+  func worktreePlan(name: String, base: String, parent: URL?) throws -> (checkout: URL, arguments: [String]) {
     guard name.isEmpty || name.range(of: #"\A[A-Za-z0-9][A-Za-z0-9._-]{0,63}\z"#,
       options: .regularExpression) != nil
     else { throw WorkspaceFileError("Use up to 64 letters, digits, dots, underscores or hyphens in a worktree name, starting with a letter or digit.") }
-    guard let repository = try repository(), let primary = repository.worktrees.first?.path else {
+    guard let repository = try repository(), repository.root != nil else {
       throw WorkspaceFileError("Open a Git checkout to create a worktree.")
     }
     let commit = try git(["rev-parse", "--verify", "--end-of-options", base + "^{commit}"]).checked()
     let objectID = String(decoding: commit.dropLast(), as: UTF8.self)
     guard WorkspaceGitCommit.isObjectID(objectID) else { throw WorkspaceFileError("Choose a valid Git base commit or branch.") }
-    let primaryURL = URL(fileURLWithPath: primary, isDirectory: true)
-    let defaultParent = environment["PMAI_BOX_ID"] == nil
-      ? primaryURL.deletingLastPathComponent() : AgentHome.userHomeDirectory(environment: environment)
-    let worktrees = parent ?? defaultParent.appendingPathComponent(primaryURL.lastPathComponent + ".pmai-worktrees", isDirectory: true)
+    let worktrees = try parent ?? defaultWorktreeParent(in: repository)
     let id = UUID().uuidString.lowercased()
     let checkout = worktrees.appendingPathComponent(name.isEmpty ? id : "\(name)-\(id)", isDirectory: true)
     let branch = "pmai/" + (name.isEmpty ? id : name)
-    _ = try git(["worktree", "add", "--quiet", "-b", branch, "--", checkout.path, objectID]).checked()
-    return checkout.resolvingSymlinksInPath().standardizedFileURL
+    return (checkout, ["worktree", "add", "--quiet", "-b", branch, "--", checkout.path, objectID])
   }
 
   private struct Output {
