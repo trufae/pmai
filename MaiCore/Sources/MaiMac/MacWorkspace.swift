@@ -36,6 +36,7 @@ final class MacWorkspace {
   var error: String?
   var showConnection = false
   var showInspector = false
+  var inspectorPage = MacWorkspacePage.files
   private var restored = false
   private let inheritedLocation: Bool
   private var refreshRequest: (id: UUID, hostID: UUID?)?
@@ -51,12 +52,27 @@ final class MacWorkspace {
       cwd = source.cwd
       sidebarSection = source.sidebarSection
       showArchived = source.showArchived
+      inspectorPage = source.inspectorPage
     }
   }
 
   var selected: MacConversation? { conversations.first { $0.id == selectedID } }
   var host: ACPRemoteHost? { hosts.first { $0.id == hostID } }
   var hostName: String { host?.name ?? "This Mac" }
+  var inspectorLocation: MacWorkspaceLocation? {
+    let path = selected?.cwd ?? cwd
+    guard !path.isEmpty, hostID == nil || host != nil else { return nil }
+    return MacWorkspaceLocation(host: host, hostStore: backend.hostStore, cwd: path)
+  }
+  var inspectorPages: [MacWorkspacePage] {
+    MacWorkspacePage.available(isRemote: hostID != nil)
+  }
+
+  func showWorkspacePage(_ page: MacWorkspacePage) {
+    inspectorPage = page
+    showInspector = true
+  }
+
   func unlistedConversations(listed: Set<String>) -> [MacConversation] {
     guard !showArchived else { return [] }
     return conversations.filter { chat in
@@ -203,14 +219,7 @@ final class MacWorkspace {
     }
     let conversation = MacConversation(hostID: hostID, hostName: hostName,
       cwd: info?.cwd ?? cwd, sessionID: info?.sessionID, title: info?.title ?? "New Chat", home: home)
-    let prepare: @MainActor () async throws -> any RemoteSessionClient = { [weak conversation, backend, host] in
-      guard let conversation else { throw CancellationError() }
-      let profile: RemoteHostConnection?
-      if let host { profile = try await backend.withHostStore { try $0.connection(for: host) } }
-      else { profile = nil }
-      try Task.checkCancellation()
-      return try self.makeClient(profile: profile, conversation: conversation)
-    }
+    let prepare = prepareConnection(for: conversation)
     let backend = backend
     let hostID = hostID
     conversation.didChange = { [weak self, weak backend] in
@@ -230,6 +239,10 @@ final class MacWorkspace {
   }
 
   func newChat() { open() }
+
+  func reconnect(_ conversation: MacConversation) {
+    conversation.connect(preparing: prepareConnection(for: conversation))
+  }
 
   func select(_ conversation: MacConversation) {
     guard !busy else { return }
@@ -416,6 +429,23 @@ final class MacWorkspace {
       } catch { self.error = error.localizedDescription }
       busy = false
       await refresh()
+    }
+  }
+
+  private func prepareConnection(for conversation: MacConversation) -> @MainActor () async throws -> any RemoteSessionClient {
+    { [weak self, weak conversation] in
+      guard let self, let conversation else { throw CancellationError() }
+      let profile: RemoteHostConnection?
+      if let hostID = conversation.hostID {
+        guard let host = hosts.first(where: { $0.id == hostID }) else {
+          throw JSONRPCError.invalidParams("This remote host is no longer saved.")
+        }
+        profile = try await backend.withHostStore { try $0.connection(for: host) }
+      } else {
+        profile = nil
+      }
+      try Task.checkCancellation()
+      return try makeClient(profile: profile, conversation: conversation)
     }
   }
 

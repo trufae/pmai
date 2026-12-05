@@ -62,7 +62,10 @@ class DownloadProfiles(unittest.TestCase):
         self.assertEqual(local['dependencies'], [{'byName': ['MaiCore', None]}])
         dependencies = {d['sourceControl'][0]['identity'] for d in package['dependencies']
                         if 'sourceControl' in d}
-        self.assertEqual(dependencies, {'swift-crypto', 'swift-nio', 'xylem', 'swift-qrcode-generator'})
+        expected = {'swift-crypto', 'swift-nio', 'xylem', 'swift-qrcode-generator'}
+        if sys.platform == 'darwin':
+            expected.add('swiftterm')
+        self.assertEqual(dependencies, expected)
 
 
 if __name__ == '__main__':

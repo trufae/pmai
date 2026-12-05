@@ -3,9 +3,8 @@ import MaiACP
 import MaiCore
 import SwiftUI
 
-struct MacInspector: View {
+struct MacConversationDetails: View {
   @Bindable var conversation: MacConversation
-  @State private var task = ""
   @State private var toolSearch = ""
   @State private var edit: MacAgentEdit?
   @State private var deleting: AgentDefinition?
@@ -102,46 +101,6 @@ struct MacInspector: View {
             }
           }.disabled(unavailable)
         }
-        if conversation.canManageAgents {
-          Section {
-            DisclosureGroup {
-              TextField("Describe a self-contained task…", text: $task, axis: .vertical).lineLimit(3...8)
-              Button("Launch Subagent", systemImage: "person.badge.plus") {
-                conversation.launchAgent(task)
-                task = ""
-              }.disabled(unavailable || task.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-              Text("Uses this chat’s model, tools, and approval rules.").font(.caption).foregroundStyle(.secondary)
-              ForEach(conversation.agents) { agent in
-                DisclosureGroup {
-                  ForEach(Array(agent.messages.enumerated()), id: \.offset) { _, message in
-                    VStack(alignment: .leading, spacing: 6) {
-                      Text(message.role.rawValue.capitalized).font(.caption).foregroundStyle(.secondary)
-                      MacMarkdown(text: message.text, role: message.role.rawValue)
-                    }.padding(.vertical, 5)
-                  }
-                  if let failure = agent.failure { Text(failure).foregroundStyle(.red).textSelection(.enabled) }
-                  if !agent.state.isTerminal {
-                    Button("Stop Agent", role: .destructive) { conversation.stopAgent(agent.pid) }
-                  }
-                } label: {
-                  VStack(alignment: .leading, spacing: 4) {
-                    Text(agent.task.isEmpty ? agent.displayName : agent.task).lineLimit(2)
-                    Text(agent.state.rawValue.capitalized).font(.caption).foregroundStyle(.secondary)
-                  }
-                }
-              }
-            } label: {
-              HStack {
-                Text("Subagents")
-                Spacer()
-                if !conversation.agents.isEmpty {
-                  Text("\(conversation.agents.filter { !$0.state.isTerminal }.count) running")
-                    .font(.caption).foregroundStyle(.secondary)
-                }
-              }
-            }
-          }
-        }
         Section {
           DisclosureGroup("Workspace") {
             LabeledContent("Host", value: conversation.hostName)
@@ -159,12 +118,6 @@ struct MacInspector: View {
       Button("Cancel", role: .cancel) { deleting = nil }
     } message: {
       Text("Remove \(deleting?.displayName ?? "this agent") from saved agents? Existing chats keep their settings. Task assignments using this agent will return to the conversation agent.")
-    }
-    .task(id: conversation.id) {
-      while !Task.isCancelled {
-        await conversation.refreshAgents()
-        do { try await Task.sleep(for: .seconds(2)) } catch { return }
-      }
     }
   }
 

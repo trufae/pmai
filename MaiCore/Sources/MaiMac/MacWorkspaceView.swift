@@ -16,39 +16,14 @@ struct MacWorkspaceView: View {
     NavigationSplitView(columnVisibility: $columns) {
       MacSidebar(workspace: workspace).navigationSplitViewColumnWidth(min: 220, ideal: 270, max: 360)
     } detail: {
-      Group {
-        if let conversation = workspace.selected {
-          MacChatView(conversation: conversation) { info, prompt, attachments in
-            openFork(conversation, info, prompt, attachments)
-          }.id(conversation.id)
-        } else {
-          MacWelcomeView(workspace: workspace)
+      detail
+        .navigationTitle(workspace.selected?.title ?? "pmai")
+        .navigationSubtitle(subtitle)
+        .toolbar { workspaceToolbar }
+        .inspector(isPresented: $workspace.showInspector) {
+          MacWorkspaceInspector(workspace: workspace)
+            .inspectorColumnWidth(min: 260, ideal: 320, max: 560)
         }
-      }
-      .navigationTitle(workspace.selected?.title ?? "pmai")
-      .navigationSubtitle(subtitle)
-      .toolbar {
-        ToolbarItemGroup {
-          Button { openWindow(id: "servers") } label: {
-            Label(workspace.backend.servers.attentionCount > 0
-              ? "\(workspace.backend.servers.attentionCount) Pending Requests" : "Servers",
-              systemImage: workspace.backend.servers.attentionCount > 0 ? "person.badge.key.fill" : "server.rack")
-          }.help("Manage servers and remote clients")
-          if let conversation = workspace.selected, !conversation.connected && !conversation.busy {
-            Button("Reconnect", systemImage: "arrow.clockwise", action: conversation.connect)
-          }
-          Button(action: workspace.newChat) { Label("New Chat", systemImage: "square.and.pencil") }
-            .help("New Chat (⌘N)").disabled(workspace.cwd.isEmpty || workspace.busy)
-          Button { workspace.showInspector.toggle() } label: {
-            Label("Conversation Details", systemImage: "sidebar.right")
-          }
-          .help("Show settings and subagents (⌘O)").disabled(workspace.selected == nil)
-        }
-      }
-      .inspector(isPresented: $workspace.showInspector) {
-        if let conversation = workspace.selected { MacInspector(conversation: conversation) }
-      }
-      .inspectorColumnWidth(min: 280, ideal: 320, max: 440)
     }
     .focusedSceneValue(\.macSidebarVisibility, $columns)
     .sheet(isPresented: $workspace.showConnection) { MacConnectionSheet(workspace: workspace) }
@@ -70,6 +45,36 @@ struct MacWorkspaceView: View {
       if workspace.hostID != nil, workspace.host == nil {
         Task { await workspace.refresh() }
       }
+    }
+  }
+
+  @ViewBuilder private var detail: some View {
+    if let conversation = workspace.selected {
+      MacChatView(conversation: conversation) { info, prompt, attachments in
+        openFork(conversation, info, prompt, attachments)
+      }.id(conversation.id)
+    } else {
+      MacWelcomeView(workspace: workspace)
+    }
+  }
+
+  @ToolbarContentBuilder private var workspaceToolbar: some ToolbarContent {
+    ToolbarItemGroup {
+      let pending = workspace.backend.servers.attentionCount
+      let serverTitle = pending > 0 ? "\(pending) Pending Requests" : "Servers"
+      let serverIcon = pending > 0 ? "person.badge.key.fill" : "server.rack"
+      Button(serverTitle, systemImage: serverIcon) { openWindow(id: "servers") }
+        .help("Manage servers and remote clients")
+      if let conversation = workspace.selected, !conversation.connected && !conversation.busy {
+        Button("Reconnect", systemImage: "arrow.clockwise") { workspace.reconnect(conversation) }
+      }
+      Button("New Chat", systemImage: "square.and.pencil", action: workspace.newChat)
+        .help("New Chat (⌘N)").disabled(workspace.cwd.isEmpty || workspace.busy)
+    }
+    ToolbarItem {
+      let title = workspace.showInspector ? "Hide Workspace Tools" : "Show Workspace Tools"
+      Button(title, systemImage: "sidebar.right") { workspace.showInspector.toggle() }
+        .help("\(title) (⌘O)")
     }
   }
 

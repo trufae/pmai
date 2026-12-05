@@ -57,10 +57,11 @@ to type. On first launch, it uses an existing CLI project or your home folder if
 there are no projects yet. Previous conversations remain available in the sidebar.
 Use **Open Workspace** (⇧⌘O) to select another folder. Existing CLI projects and chats
 appear automatically. **New Chat** is ⌘N; **Send** is Return (or ⌘Return);
-Shift-Return inserts a newline; **Stop** is ⌘. The conversation inspector contains provider, model,
-reasoning, tool settings, and subagents. Running conversations remain open when
-switching folders or hosts. Permission requests are attached to the conversation
-that requested them, with an attention icon in the conversation list.
+Shift-Return inserts a newline; **Stop** is ⌘. **Conversation Details** in
+Workspace Tools contains provider, model, reasoning, and tool settings. Running
+conversations remain open when switching folders or hosts. Permission requests
+are attached to the conversation that requested them, with an attention icon
+in the conversation list.
 
 **New Window** (⌘⇧N) starts a fresh chat on the current host and folder. Each
 window navigates independently, while open conversations and their backend
@@ -116,8 +117,24 @@ before changing protocols or settings. The app and CLI use the same host
 identity and client store, so only one can serve from a given pmai home at a time.
 
 **⌘S** toggles the left sidebar in the active window, also available as
-**View → Toggle Sidebar**. **⌘O** toggles the right conversation options sidebar,
-also available as **View → Toggle Conversation Details** when a chat is selected.
+**View → Toggle Sidebar**. **⌘O** or the trailing toolbar button shows or hides
+**Workspace Tools**. Drag its divider to resize it. Use the pop-up at the top
+of the sidebar or choose a page directly from **View → Workspace Tools**.
+
+**Files** browses the selected folder and previews documents and images.
+Right-click a file to copy its path, insert the path into the chat draft,
+reveal a local file in Finder, or download a remote file. **Todos** uses the
+project's shared task list.
+**Subagents** shows the selected chat's agents and lets you launch or stop
+them when the host supports it. **Attachments** shows draft and sent
+attachments in local chats.
+
+Remote folders also offer **Changes**, **Review Drafts**, **Untracked Files**,
+**Git**, and **Terminal**, subject to the host's permissions and capabilities.
+Git includes branches, worktrees, and paged commit history. The terminal starts
+when you click **Open Terminal**. It stays open while you switch workspace
+pages and ends when you hide Workspace Tools or change folders. OpenCode hosts
+run one command at a time in the Terminal page.
 
 **⌘+** and **⌘−** resize conversation text, Markdown, and the message composer;
 **⌘0** restores the default size. These commands also appear in the View menu.

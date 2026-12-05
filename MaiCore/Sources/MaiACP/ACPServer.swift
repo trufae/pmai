@@ -483,23 +483,8 @@ public actor ACPServer {
     let canEdit = try await runtime.isToolEnabled(MaiTodoTools.doneName, for: definition)
     try authorize()
     guard connected else { throw JSONRPCTransportError.closed }
-    let list: AgentTodoList
-    if request.action == .list {
-      list = try todoHome.todoURL(atWorkingDirectory: cwd, createProject: false)
-        .map(AgentTodoList.load(from:)) ?? .init()
-    } else {
-      guard request.action == .add ? canAdd : canEdit else {
-        throw JSONRPCError.invalidParams("The requested Todo action is disabled on this host")
-      }
-      guard let url = try todoHome.todoURL(atWorkingDirectory: cwd, createProject: request.action == .add) else {
-        throw JSONRPCError.invalidParams("This workspace has no todo list")
-      }
-      list = try await AgentTodoList.updateFile(at: url) { list in
-        try request.apply(to: &list)
-        return list
-      }
-    }
-    let snapshot = ACPWorkspaceTodos(list: list, canAdd: canAdd, canEdit: canEdit)
+    let snapshot = try await ACPWorkspaceTodos.local(home: todoHome, cwd: cwd,
+      request: request, canAdd: canAdd, canEdit: canEdit)
     return try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(snapshot))
   }
 

@@ -207,9 +207,11 @@ let package = Package(
 
 #if os(macOS)
 if !focusedTests {
+  package.dependencies.append(.package(url: "https://github.com/migueldeicaza/SwiftTerm", exact: "1.99.5"))
   package.products.append(.executable(name: "pmai-mac", targets: ["MaiMac"]))
   package.targets.append(.executableTarget(name: "MaiMac",
-    dependencies: ["MaiCLI", "MaiCore", "MaiACP", "MaiMarkdown", "MaiUI", "MaiStandardTools", "MaiDocuments", "MaiVoice"]))
+    dependencies: ["MaiCLI", "MaiCore", "MaiACP", "MaiMarkdown", "MaiUI", "MaiStandardTools", "MaiDocuments", "MaiVoice",
+      .product(name: "SwiftTerm", package: "SwiftTerm")]))
 }
 #endif
 

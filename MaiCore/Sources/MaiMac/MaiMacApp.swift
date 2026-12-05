@@ -190,11 +190,19 @@ private struct MacWorkspaceCommands: Commands {
       }
       .keyboardShortcut("s", modifiers: .command)
       .disabled(sidebarVisibility == nil)
-      Button("Toggle Conversation Details") {
+      Button(workspace?.showInspector == true ? "Hide Workspace Tools" : "Show Workspace Tools") {
         withAnimation { workspace?.showInspector.toggle() }
       }
       .keyboardShortcut("o", modifiers: .command)
-      .disabled(workspace?.selected == nil)
+      .disabled(workspace == nil)
+      Menu("Workspace Tools") {
+        ForEach(workspace?.inspectorPages ?? MacWorkspacePage.available(isRemote: false)) { page in
+          Button(page.title, systemImage: page.icon) {
+            withAnimation { workspace?.showWorkspacePage(page) }
+          }
+        }
+      }
+      .disabled(workspace == nil)
     }
     CommandGroup(before: .windowList) {
       ForEach(1...9, id: \.self) { number in
