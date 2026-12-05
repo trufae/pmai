@@ -3,6 +3,7 @@ import PackageDescription
 
 let package = Package(
   name: "MaiGNOME",
+  platforms: [.macOS(.v15)],
   products: [.executable(name: "pmai-gnome", targets: ["MaiGNOME"])],
   dependencies: [.package(path: "../MaiCore")],
   targets: [

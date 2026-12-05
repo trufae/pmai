@@ -4,7 +4,7 @@ import MaiACP
 import MaiCore
 
 final class SettingsWindow: @unchecked Sendable {
-  enum Change {
+  enum Change: Sendable {
     case configuration, hosts, paired(ACPRemoteHost)
 
     var pairedHost: ACPRemoteHost? {
@@ -31,6 +31,7 @@ final class SettingsWindow: @unchecked Sendable {
   private let prompts = gtk_box_new(GTK_ORIENTATION_VERTICAL, 5)!
   private let hosts = gtk_box_new(GTK_ORIENTATION_VERTICAL, 5)!
   private var document: ConfigurationDocument?
+  private var hostListRequest = UUID()
 
   init(parent: Widget, launch: LaunchOptions, cwd: String?, remoteSetup: Task<Void, any Error>,
     onSaved: @escaping (Change) -> Void, onClose: @escaping () -> Void
@@ -318,11 +319,33 @@ final class SettingsWindow: @unchecked Sendable {
     action("Import Pairing Link", in: actions) { [weak self] in self?.pairHost() }
     action("Add Host Manually", in: actions) { [weak self] in self?.editHost(nil) }
     append(hosts, actions)
-    do {
-      for host in try launch.hostStore.hosts() {
-        item(host.name, detail: host.url.host ?? host.cwd, in: hosts) { [weak self] in self?.editHost(host) }
+    let launch = launch
+    let request = UUID()
+    hostListRequest = request
+    Task { [weak self] in
+      let result = Result { try launch.hostStore.hosts() }
+      onGTK { [weak self] in
+        guard let self, self.hostListRequest == request else { return }
+        switch result {
+        case .success(let hosts):
+          for host in hosts {
+            self.item(host.name, detail: host.url.host ?? host.cwd, in: self.hosts) { [weak self] in
+              self?.editHost(host)
+            }
+          }
+        case .failure(let error): setLabel(self.status, error.localizedDescription)
+        }
       }
-    } catch { setLabel(status, error.localizedDescription) }
+    }
+  }
+
+  private struct HostFields: Sendable {
+    let name: String
+    let endpoint: String
+    let cwd: String
+    let backend: String
+    let token: String
+    let agentAccess: Bool
   }
 
   private func editHost(_ host: ACPRemoteHost?) {
@@ -338,36 +361,38 @@ final class SettingsWindow: @unchecked Sendable {
         guard let self, let form else { return }
         let confirmation = SettingsForm(parent: form.window, title: "Forget " + host.name)
         confirmation.note("Remove this saved connection and its token from this computer?")
-        confirmation.present(button: "Forget Host") { [weak form] in
-          try self.launch.hostStore.remove(host)
-          self.renderHosts()
-          self.onSaved(.hosts)
-          onGTK { [weak form] in form?.close() }
+        confirmation.presentAsync(button: "Forget Host", status: "Removing host…", destructive: true,
+          work: { [launch = self.launch] _ in try launch.hostStore.remove(host) }, input: { () }
+        ) { [weak self, weak form] _ in
+          self?.renderHosts()
+          self?.onSaved(.hosts)
+          form?.close()
         }
       }
     }
-    form.present { [self] in
-      guard let endpoint = try settingURL(entryText(url)) else { throw AppError("Enter the host endpoint.") }
-      let title = entryText(name)
-      let directory = entryText(cwd)
-      if let host, let access {
-        try launch.hostStore.update(host, name: title, url: endpoint, cwd: directory,
-          agentAccess: gtk_check_button_get_active(cast(access, GtkCheckButton.self)) != 0)
-        onSaved(.hosts)
-      } else {
-        let secret = token.map(entryText) ?? ""
-        let profile: RemoteHostConnection
-        switch RemoteAgentBackend(rawValue: entryText(backend).lowercased()) {
-        case .acp:
-          profile = .init(try ACPRemoteConnection(name: title, url: endpoint, token: secret, cwd: directory))
-        case .openCode:
-          profile = .init(try OpenCodeConnection(name: title, url: endpoint, token: secret, cwd: directory))
-        default: throw AppError("Enter acp or opencode as the backend.")
-        }
-        let paired = try launch.hostStore.pair(profile)
-        onSaved(.paired(paired))
+    form.presentAsync(button: "Save", status: "Saving host…", work: { [launch] (fields: HostFields) -> Change in
+      guard let endpoint = try settingURL(fields.endpoint) else { throw AppError("Enter the host endpoint.") }
+      if let host {
+        try launch.hostStore.update(host, name: fields.name, url: endpoint, cwd: fields.cwd,
+          agentAccess: fields.agentAccess)
+        return .hosts
       }
-      renderHosts()
+      let profile: RemoteHostConnection
+      switch RemoteAgentBackend(rawValue: fields.backend.lowercased()) {
+      case .acp:
+        profile = .init(try ACPRemoteConnection(name: fields.name, url: endpoint, token: fields.token, cwd: fields.cwd))
+      case .openCode:
+        profile = .init(try OpenCodeConnection(name: fields.name, url: endpoint, token: fields.token, cwd: fields.cwd))
+      default: throw AppError("Enter acp or opencode as the backend.")
+      }
+      return .paired(try launch.hostStore.pair(profile))
+    }, input: {
+      HostFields(name: entryText(name), endpoint: entryText(url), cwd: entryText(cwd),
+        backend: entryText(backend), token: token.map(entryText) ?? "",
+        agentAccess: access.map { gtk_check_button_get_active(cast($0, GtkCheckButton.self)) != 0 } ?? false)
+    }) { [weak self] change in
+      self?.onSaved(change)
+      self?.renderHosts()
     }
   }
 
@@ -375,9 +400,9 @@ final class SettingsWindow: @unchecked Sendable {
     let form = SettingsForm(parent: window, title: "Import Remote Host")
     let invitation = form.entry("Pairing link", secret: true)
     let name = form.entry("Name override")
-    form.presentAsync(button: "Pair", work: { [launch, remoteSetup] in
+    form.presentAsync(button: "Pair", status: "Waiting for pairing…", work: { [launch, remoteSetup] fields in
       try await remoteSetup.value
-      return try await launch.pairHost(invitation: $0, name: $1)
+      return try await launch.pairHost(invitation: fields.0, name: fields.1)
     }, input: { (entryText(invitation), entryText(name)) }) { [weak self] host in
       self?.renderHosts()
       self?.onSaved(.paired(host))
@@ -480,18 +505,18 @@ final class SettingsForm: @unchecked Sendable {
     }
   }
 
-  func presentAsync<Value: Sendable>(button: String,
-    work: @escaping @Sendable (String, String) async throws -> Value,
-    input: @escaping () -> (String, String), completed: @escaping @Sendable (Value) -> Void
+  func presentAsync<Input: Sendable, Value: Sendable>(button: String, status pending: String,
+    destructive: Bool = false, work: @escaping @Sendable (Input) async throws -> Value,
+    input: @escaping () -> Input, completed: @escaping @Sendable (Value) -> Void
   ) {
-    show(button: button) { [self] in
+    show(button: button, destructive: destructive) { [self] in
       guard task == nil else { return }
-      let (first, second) = input()
+      let fields = input()
       gtk_widget_set_sensitive(save, 0)
-      setLabel(status, "Waiting for pairing…")
+      setLabel(status, pending)
       task = Task { [weak self] in
         let result: Result<Value, any Error>
-        do { result = .success(try await work(first, second)) }
+        do { result = .success(try await work(fields)) }
         catch { result = .failure(error) }
         onGTK { [weak self] in
           guard let self, !self.closed else { return }

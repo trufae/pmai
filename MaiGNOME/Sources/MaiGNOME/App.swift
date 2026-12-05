@@ -1,6 +1,10 @@
 import CGNOME
 import Foundation
+#if canImport(Glibc)
 import Glibc
+#else
+import Darwin
+#endif
 import MaiACP
 import MaiCore
 
@@ -97,10 +101,16 @@ final class GNOMEWindow: @unchecked Sendable {
   }
 
   private var snapshot = ACPWorkspaceSnapshot()
+  private var cachedSnapshots: [UUID?: ACPWorkspaceSnapshot] = [:]
   private var hosts: [ACPRemoteHost] = []
   private var host: ACPRemoteHost?
   private var settings: SettingsWindow?
   private var refreshID = UUID()
+  private var refreshTask: Task<Void, Never>?
+  private var hostReloadID = UUID()
+  private var sidebarTask: Task<Void, Never>?
+  private var sidebarID = UUID()
+  private var sidebarScope: SidebarScope?
   private var project: String
   private var selection: Selection?
   private var recordedSelection = false
@@ -318,16 +328,19 @@ final class GNOMEWindow: @unchecked Sendable {
     let remoteSetup = self.remoteSetup
     let id = UUID()
     refreshID = id
-    Task { [weak self] in
+    refreshTask?.cancel()
+    refreshTask = Task { [weak self] in
       let result = await Result.async {
         if host != nil { try await remoteSetup.value }
         return try await launch.snapshot(for: host)
       }
       onGTK { [weak self] in
         guard let self, self.refreshID == id, !self.closing else { return }
+        self.refreshTask = nil
         switch result {
         case .success(let snapshot):
           self.snapshot = snapshot
+          self.cachedSnapshots[host?.id] = snapshot
           if host != nil, self.selection == nil { self.setStatus("") }
           if self.selection == nil, host == nil, self.project == self.launch.directory.path,
             !snapshot.folders.contains(where: { $0.cwd == self.project }),
@@ -347,16 +360,27 @@ final class GNOMEWindow: @unchecked Sendable {
   }
 
   private func reloadHosts() {
-    do {
-      hosts = try launch.hostStore.hosts()
-      if let host, let updated = hosts.first(where: { $0.id == host.id }) {
-        self.host = updated
-        if project == host.cwd { project = updated.cwd }
-      } else if host != nil, !busy {
-        selectHost(nil)
+    let launch = launch
+    let request = UUID()
+    hostReloadID = request
+    Task { [weak self] in
+      let result = Result { try launch.hostStore.hosts() }
+      onGTK { [weak self] in
+        guard let self, !self.closing, self.hostReloadID == request else { return }
+        switch result {
+        case .success(let hosts):
+          self.hosts = hosts
+          if let host = self.host, let updated = hosts.first(where: { $0.id == host.id }) {
+            self.host = updated
+            if self.project == host.cwd { self.project = updated.cwd }
+          } else if self.host != nil, !self.busy {
+            self.selectHost(nil)
+          }
+          self.renderHosts()
+        case .failure(let error): self.setStatus(error.localizedDescription)
+        }
       }
-      renderHosts()
-    } catch { setStatus(error.localizedDescription) }
+    }
   }
 
   private func renderHosts() {
@@ -375,11 +399,11 @@ final class GNOMEWindow: @unchecked Sendable {
   private func selectHost(_ host: ACPRemoteHost?) {
     gtk_menu_button_popdown(OpaquePointer(hostMenu))
     guard self.host?.id != host?.id else { return }
-    guard !busy else { setStatus("Wait for the current operation to finish before switching hosts."); return }
+    guard !busy || connecting else { setStatus("Wait for the current operation to finish before switching hosts."); return }
     select(nil, title: "PocketMai")
     self.host = host
     project = host?.cwd ?? launch.directory.path
-    snapshot = .init()
+    snapshot = cachedSnapshots[host?.id] ?? .init()
     gtk_editable_set_text(OpaquePointer(search), "")
     gtk_toggle_button_set_active(cast(archived, GtkToggleButton.self), 0)
     renderHosts()
@@ -451,27 +475,69 @@ final class GNOMEWindow: @unchecked Sendable {
     }
   }
 
+  private struct SidebarScope: Equatable, Sendable {
+    let host: UUID?
+    let project: String
+  }
+
+  private struct SidebarChat: Sendable {
+    let session: ACPSessionInfo
+    let folderName: String?
+  }
+
   private func renderChatList() {
-    clear(chatList)
     let query = gtk_editable_get_text(OpaquePointer(search)).map { String(cString: $0) } ?? ""
     let includeArchived = gtk_toggle_button_get_active(cast(archived, GtkToggleButton.self)) != 0
-    let folders = Dictionary(snapshot.folders.map { ($0.cwd, $0.name) }, uniquingKeysWith: { first, _ in first })
-    let sessions = snapshot.sessions.filter { session in
-      guard includeArchived || session.isArchived != true else { return false }
-      if query.isEmpty { return session.cwd == project }
-      return [session.title, session.cwd, folders[session.cwd] ?? ""].contains {
-        $0.localizedCaseInsensitiveContains(query)
-      }
-    }.sorted { lhs, rhs in
-      if (lhs.isPinned == true) != (rhs.isPinned == true) { return lhs.isPinned == true }
-      return (lhs.updatedAt ?? .distantPast) > (rhs.updatedAt ?? .distantPast)
+    let scope = SidebarScope(host: host?.id, project: project)
+    let snapshot = snapshot
+    if scope != sidebarScope {
+      sidebarScope = scope
+      clear(chatList)
     }
-    for session in sessions {
+    let request = UUID()
+    sidebarID = request
+    sidebarTask?.cancel()
+    sidebarTask = Task { [weak self] in
+      if !query.isEmpty {
+        do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
+      }
+      let folders = Dictionary(snapshot.folders.map { ($0.cwd, $0.name) }, uniquingKeysWith: { first, _ in first })
+      let sessions = snapshot.sessions.filter { session in
+        guard !Task.isCancelled, includeArchived || session.isArchived != true else { return false }
+        if query.isEmpty { return session.cwd == scope.project }
+        return [session.title, session.cwd, folders[session.cwd] ?? ""].contains {
+          $0.localizedCaseInsensitiveContains(query)
+        }
+      }.sorted { lhs, rhs in
+        if (lhs.isPinned == true) != (rhs.isPinned == true) { return lhs.isPinned == true }
+        return (lhs.updatedAt ?? .distantPast) > (rhs.updatedAt ?? .distantPast)
+      }.map { SidebarChat(session: $0, folderName: query.isEmpty ? nil : folders[$0.cwd]) }
+      guard !Task.isCancelled else { return }
+      onGTK { [weak self] in
+        guard let self, self.sidebarID == request, !self.closing else { return }
+        self.sidebarTask = nil
+        clear(self.chatList)
+        if sessions.isEmpty {
+          let empty = label(query.isEmpty ? "No saved conversations" : "No matching conversations")
+          gtk_widget_add_css_class(empty, "dim-label")
+          margins(empty, 10)
+          append(self.chatList, empty)
+        } else {
+          self.appendChats(sessions, from: 0, request: request)
+        }
+      }
+    }
+  }
+
+  private func appendChats(_ chats: [SidebarChat], from offset: Int, request: UUID) {
+    guard sidebarID == request, !closing else { return }
+    let end = min(offset + 40, chats.count)
+    for chat in chats[offset..<end] {
+      let session = chat.session
       let item = Selection(cwd: session.cwd, sessionID: session.sessionID, hostID: host?.id)
       let isArchived = session.isArchived == true
       let name = (session.isPinned == true ? "★ " : "") + session.title
-      let detail = query.isEmpty ? nil : folders[session.cwd]
-      let row = menuRow(name, detail: isArchived ? "Archived" : detail)
+      let row = menuRow(name, detail: isArchived ? "Archived" : chat.folderName)
       if selection == item { gtk_widget_add_css_class(row, "accent") }
       signal(row, "clicked") { [weak self] in self?.select(item, title: session.title) }
       contextClick(row) { [weak self] x, y in
@@ -479,11 +545,8 @@ final class GNOMEWindow: @unchecked Sendable {
       }
       append(chatList, row)
     }
-    if sessions.isEmpty {
-      let empty = label(query.isEmpty ? "No saved conversations" : "No matching conversations")
-      gtk_widget_add_css_class(empty, "dim-label")
-      margins(empty, 10)
-      append(chatList, empty)
+    if end < chats.count {
+      onGTK { [weak self] in self?.appendChats(chats, from: end, request: request) }
     }
   }
 
@@ -528,13 +591,18 @@ final class GNOMEWindow: @unchecked Sendable {
   }
 
   private func select(_ item: Selection?, title name: String) {
-    if busy {
+    if busy && !connecting {
       setStatus(sending ? "Stop the current reply before switching conversations." : "Wait for the current operation to finish.")
       return
     }
     if item == selection || (item != nil && item?.sessionID == nil && item?.cwd == selection?.cwd && savedSelection == nil) {
       if item != nil { showConversation() }
       return
+    }
+    if connecting {
+      operation?.cancel()
+      operation = nil
+      connecting = false
     }
     if let selection {
       let key = savedSelection ?? Selection(cwd: selection.cwd, sessionID: nil, hostID: selection.hostID)
@@ -613,7 +681,7 @@ final class GNOMEWindow: @unchecked Sendable {
       let worker: any RemoteSessionClient
       do {
         let update: @Sendable (JSONValue) async -> Void = { [weak self] value in
-          onGTK { [weak self] in self?.receive(value, session: id) }
+          await self?.receiveOffGTK(value, session: id)
         }
         let permission: @Sendable (JSONValue) async throws -> String? = { [weak self] request in
           await withCheckedContinuation { answer in
@@ -725,14 +793,47 @@ final class GNOMEWindow: @unchecked Sendable {
       ACPConversationTranscript.apply(update, to: &loading)
     } else {
       ACPConversationTranscript.apply(update, to: &messages)
-      if !renderPending {
-        renderPending = true
-        onGTK(after: 40) { [weak self] in
-          guard let self, !self.closing else { return }
-          self.renderPending = false
-          self.transcript.render(self.messages, showWelcome: self.selection == nil)
+      scheduleTranscriptRender()
+    }
+  }
+
+  private func receiveOffGTK(_ update: JSONValue, session: UUID) async {
+    guard update.objectValue?["sessionUpdate"]?.stringValue == "_pmai/message_snapshot" else {
+      onGTK { [weak self] in self?.receive(update, session: session) }
+      return
+    }
+    let previous: [ACPConversationMessage]? = await withCheckedContinuation { reply in
+      onGTK { [weak self] in
+        guard let self, self.generation == session, !self.closing else {
+          reply.resume(returning: nil)
+          return
+        }
+        reply.resume(returning: self.connecting ? self.loading : self.messages)
+      }
+    }
+    guard var messages = previous, !Task.isCancelled else { return }
+    ACPConversationTranscript.apply(update, to: &messages)
+    let restored = messages
+    await withCheckedContinuation { (reply: CheckedContinuation<Void, Never>) in
+      onGTK { [weak self] in
+        defer { reply.resume() }
+        guard let self, self.generation == session, !self.closing else { return }
+        if self.connecting { self.loading = restored }
+        else {
+          self.messages = restored
+          self.scheduleTranscriptRender()
         }
       }
+    }
+  }
+
+  private func scheduleTranscriptRender() {
+    guard !renderPending else { return }
+    renderPending = true
+    onGTK(after: 40) { [weak self] in
+      guard let self, !self.closing else { return }
+      self.renderPending = false
+      self.transcript.render(self.messages, showWelcome: self.selection == nil)
     }
   }
 
@@ -1281,6 +1382,8 @@ final class GNOMEWindow: @unchecked Sendable {
   private func close() {
     guard !closing else { return }
     closing = true
+    refreshTask?.cancel()
+    sidebarTask?.cancel()
     completion.detach()
     contextMenu.detach()
     finishPermissions()

@@ -15,6 +15,8 @@ final class TranscriptView: @unchecked Sendable {
   private var displayed: [ACPConversationMessage] = []
   private var limit = 80
   private var scrollTarget: ScrollTarget?
+  private var grouping: Task<Void, Never>?
+  private var renderID = UUID()
 
   private enum ScrollTarget {
     case bottom
@@ -64,6 +66,41 @@ final class TranscriptView: @unchecked Sendable {
   }
 
   func render(_ transcript: [ACPConversationMessage], showWelcome: Bool, prepending: Bool = false) {
+    displayed = transcript
+    let request = UUID()
+    renderID = request
+    grouping?.cancel()
+    if transcript.isEmpty {
+      grouping = nil
+      apply([], hasEarlier: false, showWelcome: showWelcome, prepending: prepending)
+      return
+    }
+    let limit = limit
+    grouping = Task { [weak self] in
+      var index = transcript.endIndex
+      var groups: [[ACPConversationMessage]] = []
+      while index > transcript.startIndex, groups.count < limit, !Task.isCancelled {
+        let end = index
+        index -= 1
+        if transcript[index].role == "tool" {
+          while index > transcript.startIndex, transcript[index - 1].role == "tool", !Task.isCancelled {
+            index -= 1
+          }
+        }
+        groups.append(Array(transcript[index..<end]))
+      }
+      guard !Task.isCancelled else { return }
+      let visible = Array(groups.reversed())
+      let hasEarlier = index > transcript.startIndex
+      onGTK { [weak self] in
+        guard let self, self.renderID == request else { return }
+        self.grouping = nil
+        self.apply(visible, hasEarlier: hasEarlier, showWelcome: showWelcome, prepending: prepending)
+      }
+    }
+  }
+
+  private func apply(_ visible: [[ACPConversationMessage]], hasEarlier: Bool, showWelcome: Bool, prepending: Bool) {
     let adjustment = self.adjustment
     let top = gtk_adjustment_get_value(adjustment)
     let upper = gtk_adjustment_get_upper(adjustment)
@@ -73,16 +110,6 @@ final class TranscriptView: @unchecked Sendable {
     } else if upper - top - page < 60 {
       scrollTarget = .bottom
     }
-    displayed = transcript
-    var grouped: [[ACPConversationMessage]] = []
-    for entry in transcript {
-      if entry.role == "tool", let last = grouped.indices.last, grouped[last][0].role == "tool" {
-        grouped[last].append(entry)
-      } else {
-        grouped.append([entry])
-      }
-    }
-    let visible = grouped.suffix(limit)
     let visibleIDs = Set(visible.map { $0[0].id })
     for id in rows.keys.filter({ !visibleIDs.contains($0) }) {
       if let row = rows.removeValue(forKey: id) {
@@ -113,7 +140,7 @@ final class TranscriptView: @unchecked Sendable {
       }
       previous = row.widget
     }
-    gtk_widget_set_visible(more, visible.count < grouped.count ? 1 : 0)
+    gtk_widget_set_visible(more, hasEarlier ? 1 : 0)
     gtk_widget_set_visible(welcome, showWelcome ? 1 : 0)
     // "changed" usually arrives during layout. Clear any pending scroll when a
     // text update changes no geometry, so a later resize cannot jump the view.
@@ -133,11 +160,14 @@ final class TranscriptView: @unchecked Sendable {
     }
   }
 
-  private final class Row {
+  // GTK owns the widgets. Markdown workers only send prepared text to GTK.
+  private final class Row: @unchecked Sendable {
     let widget: Widget
     let body: Widget
     let title: Widget
     var entries: [ACPConversationMessage]
+    private var markdownTask: Task<Void, Never>?
+    private var markdownID = UUID()
 
     init(_ entries: [ACPConversationMessage]) {
       self.entries = entries
@@ -175,6 +205,8 @@ final class TranscriptView: @unchecked Sendable {
       }
     }
 
+    deinit { markdownTask?.cancel() }
+
     func update(_ entries: [ACPConversationMessage]) {
       self.entries = entries
       let entry = entries[0]
@@ -198,10 +230,25 @@ final class TranscriptView: @unchecked Sendable {
         setLabel(body, entry.text)
       case "assistant":
         setLabel(title, "Assistant")
-        renderMarkdown(entry.text, in: body)
+        prepareMarkdown(entry.text)
       default:
         setLabel(title, entry.role.capitalized)
         setLabel(body, entry.text)
+      }
+    }
+
+    private func prepareMarkdown(_ text: String) {
+      let request = UUID()
+      markdownID = request
+      markdownTask?.cancel()
+      markdownTask = Task { [weak self] in
+        let sections = markdownSections(text)
+        guard !Task.isCancelled else { return }
+        onGTK { [weak self] in
+          guard let self, self.markdownID == request else { return }
+          self.markdownTask = nil
+          renderMarkdown(sections, in: self.body)
+        }
       }
     }
 
@@ -258,31 +305,47 @@ private func consoleBlock(_ text: String) -> Widget {
   return output
 }
 
-private func renderMarkdown(_ text: String, in body: Widget) {
-  clear(body)
+private enum MarkdownSection: Sendable { case prose(String), code(language: String, text: String) }
+
+private func markdownSections(_ text: String) -> [MarkdownSection] {
+  var sections: [MarkdownSection] = []
   var prose: [String] = []
   func flushProse() {
     guard !prose.isEmpty else { return }
-    let output = label("")
-    gtk_label_set_selectable(OpaquePointer(output), 1)
-    gtk_label_set_markup(OpaquePointer(output), prose.joined(separator: "\n\n"))
-    append(body, output)
+    sections.append(.prose(prose.joined(separator: "\n\n")))
     prose.removeAll(keepingCapacity: true)
   }
   for block in MarkdownBlockParser.blocks(from: text) {
+    if Task.isCancelled { return [] }
     if case .code(let language, let code) = block {
       flushProse()
+      sections.append(.code(language: language, text: code))
+    } else {
+      prose.append(markdownMarkup(block))
+    }
+  }
+  flushProse()
+  return sections
+}
+
+private func renderMarkdown(_ sections: [MarkdownSection], in body: Widget) {
+  clear(body)
+  for section in sections {
+    switch section {
+    case .prose(let markup):
+      let output = label("")
+      gtk_label_set_selectable(OpaquePointer(output), 1)
+      gtk_label_set_markup(OpaquePointer(output), markup)
+      append(body, output)
+    case .code(let language, let code):
       if !language.isEmpty {
         let title = label(language)
         gtk_widget_add_css_class(title, "dim-label")
         append(body, title)
       }
       append(body, consoleBlock(code))
-    } else {
-      prose.append(markdownMarkup(block))
     }
   }
-  flushProse()
 }
 
 private func markdownMarkup(_ block: MarkdownBlock) -> String {
