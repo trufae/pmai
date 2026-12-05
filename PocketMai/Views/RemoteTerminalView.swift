@@ -122,7 +122,7 @@ private final class RemoteTerminalController: ObservableObject {
         await workspace?.close()
         workspace = nil
         shell = nil
-        if !closed && !Task.isCancelled {
+        if !offline && !closed && !Task.isCancelled {
           retry?.cancel()
           retry = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(2)) } catch { return }
@@ -274,7 +274,7 @@ private final class RemoteTerminalController: ObservableObject {
   private func redrawCommand() { feed("\r\u{1b}[2K$ " + command) }
 
   func reconnect(offline: Bool) {
-    guard let location, !ending else { return }
+    guard let location, !ending, !offline else { return }
     closed = false
     error = nil
     if let reader, reader.isCancelled {
@@ -455,8 +455,11 @@ struct RemoteTerminalView: View {
     .onChange(of: scenePhase) { _, phase in
       if phase == .active { for tab in deck.tabs { tab.reconnect(offline: appStore.settings.isOffline) } }
     }
+    .onChange(of: appStore.settings.airplaneModeEnabled) { _, enabled in
+      if enabled { for tab in deck.tabs { tab.close() } }
+    }
     .onChange(of: appStore.settings.isOffline) { _, offline in
-      for tab in deck.tabs { if offline { tab.close() } else { tab.reconnect(offline: false) } }
+      if !offline { for tab in deck.tabs { tab.reconnect(offline: false) } }
     }
     .onDisappear { for tab in deck.tabs { tab.close() } }
   }

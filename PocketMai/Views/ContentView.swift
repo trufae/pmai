@@ -38,12 +38,12 @@ struct ContentView: View {
 
   private struct RemoteConnectionLifecycle: Equatable {
     let phase: ScenePhase
-    let isOffline: Bool
+    let airplaneModeEnabled: Bool
     let networkPathRevision: Int
   }
 
   private var remoteConnectionLifecycle: RemoteConnectionLifecycle {
-    .init(phase: scenePhase, isOffline: store.settings.isOffline,
+    .init(phase: scenePhase, airplaneModeEnabled: store.settings.airplaneModeEnabled,
       networkPathRevision: store.networkPathRevision)
   }
 
@@ -532,15 +532,16 @@ struct ContentView: View {
 
   private func updateRemoteConnections() async {
     guard !Task.isCancelled else { return }
-    if store.settings.isOffline {
+    if store.settings.airplaneModeEnabled {
       hosts.suspendConnections()
       await ForwirohRemote.shared.closeWhenOffline()
     } else if scenePhase == .background {
       hosts.suspendConnections()
     } else if scenePhase == .active {
+      // A transient NWPath update can recover without closing the endpoint.
       await ForwirohRemote.shared.networkChanged()
-      guard !Task.isCancelled, !store.settings.isOffline else { return }
-      hosts.resumeConnections(isOffline: false)
+      guard !Task.isCancelled else { return }
+      hosts.resumeConnections(isOffline: store.settings.isOffline)
     }
   }
 

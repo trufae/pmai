@@ -50,8 +50,9 @@ final class HostNavigationStore {
   private let preferences: UserDefaults?
   private let httpConfiguration: URLSessionConfiguration
   private var reconnectTask: Task<Void, Never>?
-  private var reconnectDelay = 1
+  private var reconnectDelay: Int? = 1
   private var suspended = false
+  private var networkOffline = false
 
   init(
     remotes: RemoteAgentStore = .shared, preferences: UserDefaults? = nil,
@@ -116,6 +117,7 @@ final class HostNavigationStore {
   }
 
   func resumeConnections(isOffline: Bool) {
+    networkOffline = isOffline
     guard !isOffline else { return }
     suspended = false
     if let id = selectedHostID, !isConnected(id), !loading { refresh(isOffline: false) }
@@ -313,9 +315,9 @@ final class HostNavigationStore {
   }
 
   private func refresh(isOffline: Bool, automatically: Bool) {
+    networkOffline = isOffline
     guard let host = selectedHost, !loading else { return }
     guard !isOffline else {
-      suspendConnections()
       error = "Turn off Airplane Mode in Settings to refresh this host."
       return
     }
@@ -368,6 +370,7 @@ final class HostNavigationStore {
         {
           selectFolder(cwd, preservingDraft: true)
         }
+        if !connected { scheduleReconnect() }
       } catch {
         guard generation == attempt else { return }
         self.error = error.localizedDescription
@@ -412,14 +415,14 @@ final class HostNavigationStore {
   }
 
   private func scheduleReconnect() {
-    guard !suspended, selectedHostID != nil, reconnectTask == nil,
-      reconnectDelay <= RemoteConnectionRecovery.maximumReconnectDelay else { return }
-    let delay = reconnectDelay
-    reconnectDelay *= 2
+    guard !suspended, !networkOffline, let host = selectedHost, reconnectTask == nil,
+      let delay = reconnectDelay else { return }
+    reconnectDelay = RemoteConnectionRecovery.nextReconnectDelay(after: delay, for: host.url)
     reconnectTask = Task { [weak self] in
       do { try await Task.sleep(for: .seconds(delay)) } catch { return }
       guard let self, !Task.isCancelled, !suspended else { return }
       reconnectTask = nil
+      guard !networkOffline else { return }
       refresh(isOffline: false, automatically: true)
     }
   }

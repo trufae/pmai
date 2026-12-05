@@ -193,8 +193,11 @@ struct ChatView: View {
         if phase == .background { remoteChat?.disconnect() }
         if phase == .active { reconnectRemoteChat() }
       }
-      .onChange(of: store.settings.isOffline) { _, enabled in
-        if enabled { remoteChat?.disconnect() } else { reconnectRemoteChat() }
+      .onChange(of: store.settings.airplaneModeEnabled) { _, enabled in
+        if enabled { remoteChat?.disconnect() }
+      }
+      .onChange(of: store.settings.isOffline) { _, offline in
+        if !offline { reconnectRemoteChat() }
       }
   }
 
