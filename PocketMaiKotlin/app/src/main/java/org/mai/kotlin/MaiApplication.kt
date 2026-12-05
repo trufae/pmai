@@ -160,7 +160,14 @@ class MaiRepository(application: Application) {
                 snapshots.execute {
                     try {
                         val payload = JSONObject(json)
-                        val decoded = AppState.decode(payload)
+                        val incoming = AppState.decode(payload)
+                        val previous = mutableState.value
+                        val decoded = incoming.copy(
+                            chats = incoming.chats.takeUnless { it == previous.chats } ?: previous.chats,
+                            remote = incoming.remote.copy(
+                                sessions = incoming.remote.sessions.takeUnless { it == previous.remote.sessions } ?: previous.remote.sessions
+                            )
+                        )
                         val shells = payload.optJSONArray("shells")
                         mutableState.value = decoded
                         main.post {

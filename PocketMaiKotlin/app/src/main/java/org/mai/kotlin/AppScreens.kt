@@ -52,6 +52,9 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.FileProvider
 import io.noties.markwon.Markwon
 import io.noties.markwon.ext.tables.TablePlugin
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.time.Instant
 import java.time.LocalDate
@@ -199,13 +202,31 @@ private enum class Destination(val label: String, val icon: ImageVector) {
     }
 }
 
+private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
+
 @Composable private fun ChatList(state: AppState, model: MaiViewModel, modifier: Modifier, onOpen: () -> Unit, onHosts: () -> Unit, onWorkspace: (String) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     var moving by remember { mutableStateOf<ChatSummary?>(null) }
     val host = state.remote.hosts.firstOrNull { it.id == state.remote.hostID }
-    val chats = (if (state.isRemote) state.remote.sessions.filter { it.cwd == state.remote.folder }
-        else state.chats.filter { state.folderID == "all" || it.folderID == state.folderID })
-        .filter { it.title.contains(query, ignoreCase = true) || it.subtitle.contains(query, ignoreCase = true) }
+    val remote = state.isRemote
+    val folder = if (remote) state.remote.folder else state.folderID
+    val source = if (remote) state.remote.sessions else state.chats
+    var chats by remember(state.remote.hostID, folder) { mutableStateOf(emptyList<SidebarChatRow>()) }
+    LaunchedEffect(source, state.remote.hostID, folder, query) {
+        chats = withContext(Dispatchers.Default) {
+            var previous: String? = null
+            buildList {
+                for (chat in source) {
+                    ensureActive()
+                    if (if (remote) chat.cwd != folder else folder != "all" && chat.folderID != folder) continue
+                    if (!chat.title.contains(query, ignoreCase = true) && !chat.subtitle.contains(query, ignoreCase = true)) continue
+                    val group = dateGroup(chat.updated)
+                    add(SidebarChatRow(chat, group.takeIf { it != previous }))
+                    previous = group
+                }
+            }
+        }
+    }
     Scaffold(modifier.fillMaxHeight(), topBar = {
         TopAppBar(title = { AwakeTitle(state.awake, onToggle = {
             model.command("awake", "enabled" to (!state.awake).toString())
@@ -252,10 +273,8 @@ private enum class Destination(val label: String, val icon: ImageVector) {
                         if (state.isRemote) "Choose a workspace or start a chat with this host." else "Start a conversation. Your chats are saved on this device.")
                 }
             } else LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 100.dp)) {
-                var previous = ""
-                chats.forEach { chat ->
-                    val group = dateGroup(chat.updated)
-                    if (previous != group) { item(key = "group-$group") { SectionLabel(group) }; previous = group }
+                chats.forEach { (chat, heading) ->
+                    if (heading != null) item(key = "group-${chat.id}") { SectionLabel(heading) }
                     item(key = chat.id) {
                         val selected = chat.id == if (state.isRemote) state.remote.conversationID else state.chatID
                         Surface(onClick = {
