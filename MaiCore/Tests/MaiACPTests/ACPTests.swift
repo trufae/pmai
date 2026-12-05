@@ -5,6 +5,9 @@ import MaiStandardTools
 @testable import MaiACP
 @testable import MaiCore
 
+// Scripted prompts still run the full agent loop while the unit suite runs in parallel.
+private let promptReplyTimeout: TimeInterval = 30
+
 @Test("ACP state leases report contention and release after their owner leaves scope")
 func acpFileLockContention() throws {
   let directory = FileManager.default.temporaryDirectory.appendingPathComponent("acp-lock-\(UUID())")
@@ -591,7 +594,7 @@ func acpServerServesARuntime() async throws {
         .image(.init(source: .data(Data([1, 2, 3])), mimeType: "image/png", name: "fixture.png"))
       ])),
     ]),
-    timeout: 5)
+    timeout: promptReplyTimeout)
   #expect(result.objectValue?["stopReason"]?.stringValue == ACP.StopReason.endTurn.rawValue)
   #expect(await chunks.joined == "Hello from pmai")
   #expect(await provider.requests.last?.messages.contains { message in
@@ -752,7 +755,7 @@ func mcpServerExposesAgent() async throws {
       "name": .string("oracle"),
       "arguments": .object(["prompt": .string("what is the answer?")]),
     ]),
-    timeout: 5)
+    timeout: promptReplyTimeout)
   let text = call.objectValue?["content"]?.arrayValue?.first?.objectValue?["text"]?.stringValue
   #expect(text == "42")
 
@@ -1325,7 +1328,7 @@ func acpSessionRecovery() async throws {
   let id = try #require(created.objectValue?["sessionId"]?.stringValue)
   _ = try await first.request("session/prompt", params: .object([
     "sessionId": .string(id), "prompt": .array([ACP.ContentBlock.text("remember this").json])
-  ]), timeout: 5)
+  ]), timeout: promptReplyTimeout)
   let (second, secondServer, replay) = await connection()
   _ = try await second.request("initialize", params: .object(["protocolVersion": .integer(1)]), timeout: 5)
   let load: JSONValue = .object(["sessionId": .string(id), "cwd": .string(root.path)])
@@ -1386,7 +1389,7 @@ func acpSessionIsolation() async throws {
       group.addTask {
         _ = try await client.request("session/prompt", params: .object([
           "sessionId": .string(id), "prompt": .array([ACP.ContentBlock.text(id).json])
-        ]), timeout: 5)
+        ]), timeout: promptReplyTimeout)
       }
     }
     try await group.waitForAll()
@@ -1521,10 +1524,10 @@ func acpCancellationRecovery() async throws {
   let created = try await client.request("session/new", params: .object(["cwd": .string("/tmp")]), timeout: 5)
   let id = try #require(created.objectValue?["sessionId"]?.stringValue)
   let params: JSONValue = .object(["sessionId": .string(id), "prompt": .array([ACP.ContentBlock.text("wait").json])])
-  let prompt = Task { try await client.request("session/prompt", params: params, timeout: 5) }
+  let prompt = Task { try await client.request("session/prompt", params: params, timeout: promptReplyTimeout) }
   while !(await provider.started) { await Task.yield() }
   await #expect(throws: JSONRPCError.self) {
-    _ = try await client.request("session/prompt", params: params, timeout: 5)
+    _ = try await client.request("session/prompt", params: params, timeout: promptReplyTimeout)
   }
   try client.notify("session/cancel", params: .object(["sessionId": .string(id)]))
   #expect(try await prompt.value.objectValue?["stopReason"]?.stringValue == "cancelled")
