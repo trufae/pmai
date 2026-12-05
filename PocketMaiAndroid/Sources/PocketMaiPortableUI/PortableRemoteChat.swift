@@ -21,13 +21,15 @@ public final class PortableRemoteChat {
   private var client: ACPClient?
   private var operation: Task<Void, Never>?
   private var generation = 0
+  nonisolated private static let disk = DispatchQueue(
+    label: "io.github.trufae.mai.portable-remotes", qos: .utility)
 
-  public struct Message: Codable, Identifiable {
+  public struct Message: Codable, Identifiable, Sendable {
     public var id = UUID()
     public let role: String
     public var text: String
   }
-  private struct Conversation: Codable {
+  private struct Conversation: Codable, Sendable {
     var sessionID: String
     var messages: [Message]
   }
@@ -35,7 +37,16 @@ public final class PortableRemoteChat {
   public init(directory: URL, preparation: Task<Void, any Error>? = nil) {
     self.preparation = preparation
     store = ACPRemoteHostStore(directory: directory)
-    do { hosts = try store.hosts() } catch { self.error = error.localizedDescription }
+    let store = store
+    Task { [weak self] in
+      do {
+        let hosts = try await Self.onDisk { try store.hosts() }
+        guard let self, self.hosts.isEmpty else { return }
+        self.hosts = hosts
+      } catch {
+        if self?.generation == 0 { self?.error = error.localizedDescription }
+      }
+    }
   }
 
   public func pair() {
@@ -57,8 +68,14 @@ public final class PortableRemoteChat {
         profile.requiresApproval = false
       }
       try Task.checkCancellation()
-      let host = try self.store.pair(profile)
-      self.hosts = try self.store.hosts()
+      let approved = profile
+      let store = self.store
+      let (host, hosts) = try await Self.onDisk {
+        let host = try store.pair(approved)
+        return (host, try store.hosts())
+      }
+      self.hosts = hosts
+      try Task.checkCancellation()
       self.invitation = ""
       try await self.open(host)
     }
@@ -73,9 +90,14 @@ public final class PortableRemoteChat {
     await client?.disconnect()
     connected = false
     selected = host
-    let saved = try conversation(host)
+    let store = store
+    let (saved, token) = try await Self.onDisk {
+      let saved = try Self.conversation(in: store.sessionFile(for: host))
+      let token = try String(contentsOf: store.tokenFile(for: host), encoding: .utf8)
+      return (saved, token)
+    }
+    try Task.checkCancellation()
     messages = saved?.messages ?? []
-    let token = try String(contentsOf: store.tokenFile(for: host), encoding: .utf8)
     let client = ACPClient(
       configuration: .init(
         command: host.name, permission: .reject,
@@ -85,7 +107,8 @@ public final class PortableRemoteChat {
     status = "Connecting to \(host.name)…"
     let session = try await client.connect()
     try Task.checkCancellation()
-    try save(Conversation(sessionID: session, messages: messages), host: host)
+    try await save(Conversation(sessionID: session, messages: messages), host: host)
+    try Task.checkCancellation()
     connected = true
     status = "Connected to \(host.name) · \(host.cwd)"
   }
@@ -103,7 +126,7 @@ public final class PortableRemoteChat {
       }
       self.messages.append(Message(role: "assistant", text: self.streamed))
       self.streamed = ""
-      try self.save(Conversation(sessionID: session, messages: self.messages), host: host)
+      try await self.save(Conversation(sessionID: session, messages: self.messages), host: host)
     }
   }
 
@@ -145,12 +168,21 @@ public final class PortableRemoteChat {
     }
   }
 
-  private func conversation(_ host: ACPRemoteHost) throws -> Conversation? {
-    let file = store.sessionFile(for: host)
-    guard FileManager.default.fileExists(atPath: file.path) else { return nil }
-    return try JSONDecoder().decode(Conversation.self, from: Data(contentsOf: file))
+  nonisolated private static func conversation(in file: URL) throws -> Conversation? {
+    do { return try JSONDecoder().decode(Conversation.self, from: Data(contentsOf: file)) }
+    catch let error as CocoaError where error.code == .fileReadNoSuchFile { return nil }
   }
-  private func save(_ conversation: Conversation, host: ACPRemoteHost) throws {
-    try ACPStateFiles.write(conversation, to: store.sessionFile(for: host))
+  private func save(_ conversation: Conversation, host: ACPRemoteHost) async throws {
+    let file = store.sessionFile(for: host)
+    try await Self.onDisk { try ACPStateFiles.write(conversation, to: file) }
+  }
+
+  nonisolated private static func onDisk<T: Sendable>(
+    _ operation: @escaping @Sendable () throws -> T
+  ) async throws -> T {
+    try Task.checkCancellation()
+    return try await withCheckedThrowingContinuation { continuation in
+      disk.async { continuation.resume(with: Result(catching: operation)) }
+    }
   }
 }
