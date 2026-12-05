@@ -25,7 +25,7 @@ internal class TerminalModifiers : ModifierManager {
 
 // Process-owned emulators survive Activity recreation, navigation and tab switches.
 internal class TerminalSessions(private val app: Application, private val execute: (String, Array<out Pair<String, String>>) -> Unit) {
-    private val root = app.filesDir.resolve("terminals").apply { mkdirs() }
+    private val root = app.filesDir.resolve("terminals")
     private val index = AtomicFile(root.resolve("tabs.json"))
     private val main = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -34,24 +34,36 @@ internal class TerminalSessions(private val app: Application, private val execut
     var selected by mutableStateOf("")
     var storageError by mutableStateOf("")
     private var restored = false
+    private var indexWrite: Job? = null
+    private data class SavedTab(val id: String, val location: TerminalLocation)
     private fun command(action: String, vararg fields: Pair<String, String>) = execute(action, fields)
 
     fun restore() {
         if (restored) return
         restored = true
-        try {
-            if (index.baseFile.exists()) {
-                val saved = JSONArray(index.openRead().use { it.readBytes().toString(Charsets.UTF_8) })
-                for (i in 0 until saved.length()) {
-                    val tab = saved.getJSONObject(i)
-                    val hostID = tab.getString("hostID")
-                    require(UUID.fromString(tab.getString("id")).toString() == tab.getString("id"))
-                    // Local processes cannot survive app death. Restore their scrollback on demand.
-                    add(TerminalLocation(hostID, tab.getString("name"), tab.getString("endpoint"), tab.getString("cwd")),
-                        tab.getString("id"), start = hostID.isNotEmpty())
+        scope.launch {
+            try {
+                val saved = withContext(Dispatchers.IO) {
+                    if (!index.baseFile.exists()) return@withContext emptyList()
+                    val records = JSONArray(index.openRead().use { it.readBytes().toString(Charsets.UTF_8) })
+                    List(records.length()) { i ->
+                        val tab = records.getJSONObject(i)
+                        val id = tab.getString("id")
+                        require(UUID.fromString(id).toString() == id)
+                        SavedTab(id, TerminalLocation(tab.getString("hostID"), tab.getString("name"),
+                            tab.getString("endpoint"), tab.getString("cwd")))
+                    }
                 }
-            }
-        } catch (error: Exception) { storageError = "Could not restore terminals: ${error.localizedMessage}" }
+                val active = selected
+                val openedLocations = tabs.map { it.location }.toSet()
+                for (tab in saved) {
+                    if (tab.location in openedLocations || tabs.any { it.id == tab.id }) continue
+                    // Local processes cannot survive app death. Restore their scrollback on demand.
+                    add(tab.location, tab.id, start = tab.location.hostID.isNotEmpty())
+                }
+                if (tabs.any { it.id == active }) selected = active
+            } catch (error: Exception) { storageError = "Could not restore terminals: ${error.localizedMessage}" }
+        }
     }
 
     fun open(state: AppState) {
@@ -85,8 +97,10 @@ internal class TerminalSessions(private val app: Application, private val execut
         tabs.remove(tab)
         if (selected == tab.id) selected = tabs.firstOrNull()?.id.orEmpty()
         saveIndex()
-        tab.archive.baseFile.delete()
-        tab.historyFile.delete()
+        scope.launch(Dispatchers.IO) {
+            tab.archive.baseFile.delete()
+            tab.historyFile.delete()
+        }
         command("shellForget", "id" to tab.id)
     }
 
@@ -103,14 +117,24 @@ internal class TerminalSessions(private val app: Application, private val execut
     }
 
     private fun saveIndex() {
-        try {
-            val data = JSONArray()
-            tabs.forEach { tab -> data.put(JSONObject().put("id", tab.id).put("hostID", tab.location.hostID)
-                .put("name", tab.location.name).put("endpoint", tab.location.endpoint).put("cwd", tab.location.cwd)) }
-            index.writeBytes(data.toString().toByteArray())
-            storageError = ""
-        } catch (error: Exception) { storageError = "Could not save terminals: ${error.localizedMessage}" }
+        val saved = tabs.map { SavedTab(it.id, it.location) }
+        val previous = indexWrite
+        indexWrite = scope.launch {
+            previous?.join()
+            try {
+                withContext(Dispatchers.IO) {
+                    root.mkdirs()
+                    val data = JSONArray()
+                    saved.forEach { tab -> data.put(JSONObject().put("id", tab.id).put("hostID", tab.location.hostID)
+                        .put("name", tab.location.name).put("endpoint", tab.location.endpoint).put("cwd", tab.location.cwd)) }
+                    index.writeBytes(data.toString().toByteArray())
+                }
+                storageError = ""
+            } catch (error: Exception) { storageError = "Could not save terminals: ${error.localizedMessage}" }
+        }
     }
+
+    private data class SavedHistory(val buffer: TerminalBuffer, val remoteID: String, val offset: Int, val output: ByteArray)
 
     inner class ShellSession(val id: String, val location: TerminalLocation) {
         var status by mutableStateOf("Connecting…")
@@ -133,6 +157,8 @@ internal class TerminalSessions(private val app: Application, private val execut
         private var resultID = ""
         private var resultOutput = ""
         private var started = false
+        private var starting: Job? = null
+        private var historyLoaded = false
         val canInput get() = started && status != "Disconnected" && status != "Connecting…" &&
             status != "Closing…" && !status.startsWith("Exited")
         private var termux: TermuxShell? = null
@@ -151,22 +177,42 @@ internal class TerminalSessions(private val app: Application, private val execut
                 termux?.resize(columns, rows)
                 if (started && termux == null) command("shellResize", "id" to id, "columns" to columns.toString(), "rows" to rows.toString())
             } })
-        init {
+        private val historyLoad = scope.launch {
             try {
-                buffer = TerminalBuffer.load(if (historyFile.exists()) historyFile else location.file(root))
-                if (archive.baseFile.exists()) {
-                    val saved = JSONObject(archive.openRead().use { it.readBytes().toString(Charsets.UTF_8) })
-                    remoteID = saved.optString("remoteID")
-                    offset = saved.optInt("offset")
-                    output = Base64.decode(saved.optString("data"), Base64.NO_WRAP)
-                    emulator.writeInput(output)
-                    modes.feed(output)
-                    applicationGestures = modes.application
+                val history = withContext(Dispatchers.IO) {
+                    val buffer = TerminalBuffer.load(if (historyFile.exists()) historyFile else location.file(root))
+                    val saved = if (archive.baseFile.exists()) {
+                        JSONObject(archive.openRead().use { it.readBytes().toString(Charsets.UTF_8) })
+                    } else JSONObject()
+                    SavedHistory(buffer, saved.optString("remoteID"), saved.optInt("offset"),
+                        Base64.decode(saved.optString("data"), Base64.NO_WRAP))
                 }
-            } catch (failure: Exception) { error = "Could not load terminal history: ${failure.localizedMessage}" }
+                if (removed) return@launch
+                buffer = history.buffer
+                remoteID = history.remoteID
+                offset = history.offset
+                output = history.output
+                for (start in output.indices step 8192) {
+                    val bytes = output.copyOfRange(start, minOf(start + 8192, output.size))
+                    emulator.writeInput(bytes)
+                    modes.feed(bytes)
+                    yield()
+                }
+                applicationGestures = modes.application
+            } catch (failure: CancellationException) { throw failure }
+            catch (failure: Exception) { error = "Could not load terminal history: ${failure.localizedMessage}" }
+            historyLoaded = true
         }
         fun start() {
-            if (started) return
+            if (started || starting != null || removed) return
+            if (!historyLoaded) {
+                starting = scope.launch {
+                    historyLoad.join()
+                    starting = null
+                    start()
+                }
+                return
+            }
             if (location.hostID.isEmpty() && TermuxShell.installed(app)) {
                 status = "Termux"
                 if (!TermuxShell.permitted(app)) {
@@ -202,6 +248,8 @@ internal class TerminalSessions(private val app: Application, private val execut
         }
         private fun forget() {
             removed = true
+            starting?.cancel()
+            historyLoad.cancel()
             checkpoint?.cancel(); checkpoint = null
             scope.launch { storage.join(); remove(this@ShellSession) }
         }
@@ -279,6 +327,7 @@ internal class TerminalSessions(private val app: Application, private val execut
         private fun feedText(text: String) = feed(text.replace("\r\n", "\n").replace("\n", "\r\n").toByteArray())
         fun persist() { checkpoint?.cancel(); checkpoint = null; saveHistory() }
         private fun saveHistory(includeHistory: Boolean = true, onSaved: () -> Unit = {}) {
+            if (!historyLoaded) return
             val saved = buffer
             // feed() replaces the byte array, so these references form a
             // consistent data/offset checkpoint without encoding on the UI thread.
@@ -289,6 +338,7 @@ internal class TerminalSessions(private val app: Application, private val execut
             storage = scope.launch {
                 previous.join()
                 try { withContext(Dispatchers.IO) {
+                    root.mkdirs()
                     if (includeHistory) saved.save(historyFile)
                     val data = JSONObject().put("remoteID", savedRemoteID).put("offset", savedOffset)
                         .put("data", Base64.encodeToString(savedOutput, Base64.NO_WRAP)).toString().toByteArray()
