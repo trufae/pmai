@@ -211,15 +211,16 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
     val remote = state.isRemote
     val folder = if (remote) state.remote.folder else state.folderID
     val source = if (remote) state.remote.sessions else state.chats
+    val search = query
     var chats by remember(state.remote.hostID, folder) { mutableStateOf(emptyList<SidebarChatRow>()) }
-    LaunchedEffect(source, state.remote.hostID, folder, query) {
+    LaunchedEffect(source, state.remote.hostID, folder, search) {
         chats = withContext(Dispatchers.Default) {
             var previous: String? = null
             buildList {
                 for (chat in source) {
                     ensureActive()
                     if (if (remote) chat.cwd != folder else folder != "all" && chat.folderID != folder) continue
-                    if (!chat.title.contains(query, ignoreCase = true) && !chat.subtitle.contains(query, ignoreCase = true)) continue
+                    if (!chat.title.contains(search, ignoreCase = true) && !chat.subtitle.contains(search, ignoreCase = true)) continue
                     val group = dateGroup(chat.updated)
                     add(SidebarChatRow(chat, group.takeIf { it != previous }))
                     previous = group
