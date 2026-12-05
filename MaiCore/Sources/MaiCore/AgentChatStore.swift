@@ -14,6 +14,7 @@ public struct AgentChatSummary: ChatRecord, Decodable, Equatable, Sendable {
   /// Messages exchanged with the model, excluding configured instructions.
   public var messageCount: Int
   public var hasPendingContent: Bool
+  public var fork: AgentChatFork?
 
   public init(chat: AgentChat) {
     id = chat.id
@@ -27,12 +28,13 @@ public struct AgentChatSummary: ChatRecord, Decodable, Equatable, Sendable {
     isPinned = chat.isPinned
     messageCount = chat.conversationMessages.count
     hasPendingContent = !chat.pendingContent.isEmpty
+    fork = chat.fork
   }
 
   private enum CodingKeys: String, CodingKey {
     case id, title, primaryAgent, messages, pendingContent, createdAt, updatedAt, isArchived
     case storedMessageCount = "_pmaiMessageCount"
-    case isPinned
+    case isPinned, fork
   }
 
   private enum AgentKeys: String, CodingKey {
@@ -56,6 +58,7 @@ public struct AgentChatSummary: ChatRecord, Decodable, Equatable, Sendable {
     updatedAt = try container.decode(Date.self, forKey: .updatedAt)
     isArchived = try container.decodeIfPresent(Bool.self, forKey: .isArchived) ?? false
     isPinned = try container.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
+    fork = try container.decodeIfPresent(AgentChatFork.self, forKey: .fork)
     if let count = try container.decodeIfPresent(Int.self, forKey: .storedMessageCount) {
       messageCount = count
     } else {

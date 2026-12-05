@@ -69,6 +69,24 @@ func pinnedChatPersistence() throws {
   #expect(try MaiJSONCoding.default.makeDecoder().decode(AgentChatSummary.self, from: legacy).isPinned == false)
 }
 
+@Test("A nested fork can find its parent and original chat after reopening the workspace")
+func forkLineagePersists() throws {
+  let directory = scratchDirectory("fork-lineage")
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let store = AgentChatStore(directoryURL: directory)
+  let root = AgentChat(title: "Original", primaryAgent: storeAgent, messages: [.user("Original question")])
+  let child = root.forked()
+  let grandchild = child.forked()
+  for chat in [root, child, grandchild] { try store.save(chat) }
+
+  let workspace = try store.loadWorkspace(selecting: grandchild.id, paged: true)
+  #expect(workspace.selectedChat?.fork == .init(parentID: child.id, rootID: root.id))
+  let summaries = try store.loadSummaries()
+  #expect(summaries.first { $0.id == child.id }?.fork == .init(parentID: root.id, rootID: root.id))
+  #expect(try store.loadChat(id: grandchild.id)?.fork == workspace.selectedChat?.fork)
+  #expect(try store.loadChat(id: root.id)?.fork == nil)
+}
+
 @Test("The disposable rule is shared: untouched placeholders only")
 func sharedDisposableRule() {
   #expect(AgentChat.isDisposable(

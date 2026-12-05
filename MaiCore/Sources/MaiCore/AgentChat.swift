@@ -19,6 +19,17 @@ public enum ChatSession {
   }
 }
 
+/// A conversation's links to its parent and the original chat.
+public struct AgentChatFork: Codable, Equatable, Sendable {
+  public let parentID: UUID
+  public let rootID: UUID
+
+  public init(parentID: UUID, rootID: UUID) {
+    self.parentID = parentID
+    self.rootID = rootID
+  }
+}
+
 /// A durable chat transcript associated with one primary agent definition.
 /// Hosts can snapshot the inference setup so changes to installation defaults
 /// do not change the models or endpoints of a resumed chat.
@@ -61,6 +72,7 @@ public struct AgentChat: PagedStoredChat, Equatable {
   public var diagnostics: [AgentDiagnosticRecord]
   public var runtimeConfiguration: AgentChatConfiguration?
   public var goal: AgentGoal? = nil
+  public var fork: AgentChatFork? = nil
 
   public init(
     id: UUID = UUID(),
@@ -78,7 +90,8 @@ public struct AgentChat: PagedStoredChat, Equatable {
     commands: [AgentCommandRecord] = [],
     diagnostics: [AgentDiagnosticRecord] = [],
     runtimeConfiguration: AgentChatConfiguration? = nil,
-    historyWindow: ChatHistoryWindow? = nil
+    historyWindow: ChatHistoryWindow? = nil,
+    fork: AgentChatFork? = nil
   ) {
     self.id = id
     self.title = title
@@ -96,12 +109,13 @@ public struct AgentChat: PagedStoredChat, Equatable {
     self.commands = commands
     self.diagnostics = diagnostics
     self.runtimeConfiguration = runtimeConfiguration
+    self.fork = fork
   }
 
   private enum CodingKeys: String, CodingKey {
     case id, title, primaryAgent, messages, pendingContent, createdAt, updatedAt, isArchived
     case sessionID, subagents, commands, runtimeConfiguration, accessedFiles, isPinned
-    case goal, diagnostics
+    case goal, diagnostics, fork
   }
 
   /// Workspace rows use the saved identity and the tool names used by completion.
@@ -127,7 +141,7 @@ public struct AgentChat: PagedStoredChat, Equatable {
         createdAt: summary.createdAt, updatedAt: summary.updatedAt,
         isArchived: summary.isArchived, isPinned: summary.isPinned,
         sessionID: try container.decodeIfPresent(String.self, forKey: .sessionID)
-          ?? ChatSession.legacyID(for: summary.id))
+          ?? ChatSession.legacyID(for: summary.id), fork: summary.fork)
       inlineMessageCount = try container.nestedUnkeyedContainer(forKey: .messages).count
         ?? summary.messageCount
       conversationCount = summary.messageCount
@@ -168,6 +182,7 @@ public struct AgentChat: PagedStoredChat, Equatable {
     runtimeConfiguration = try container.decodeIfPresent(
       AgentChatConfiguration.self, forKey: .runtimeConfiguration)
     goal = try container.decodeIfPresent(AgentGoal.self, forKey: .goal)
+    fork = try container.decodeIfPresent(AgentChatFork.self, forKey: .fork)
     diagnostics = try container.decodeIfPresent([AgentDiagnosticRecord].self, forKey: .diagnostics) ?? []
   }
 
@@ -189,6 +204,7 @@ public struct AgentChat: PagedStoredChat, Equatable {
     try container.encode(accessedFiles, forKey: .accessedFiles)
     try container.encodeIfPresent(runtimeConfiguration, forKey: .runtimeConfiguration)
     try container.encodeIfPresent(goal, forKey: .goal)
+    try container.encodeIfPresent(fork, forKey: .fork)
     if !diagnostics.isEmpty { try container.encode(diagnostics, forKey: .diagnostics) }
   }
 
@@ -297,6 +313,7 @@ public struct AgentChat: PagedStoredChat, Equatable {
   /// Saved agent runs remain history; the copy gets its own provider session.
   public func forked(title: String? = nil, at date: Date = Date()) -> AgentChat {
     var chat = self
+    chat.fork = .init(parentID: id, rootID: fork?.rootID ?? id)
     chat.id = UUID()
     chat.sessionID = ChatSession.newID()
     chat.historyChanges = ChatHistoryChanges()
