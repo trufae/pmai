@@ -1,0 +1,158 @@
+import Foundation
+import MaiACP
+import MaiStandardTools
+
+struct WorkspaceGitRepository {
+  struct Branch: Identifiable {
+    let ref: String
+
+    var id: String { ref }
+    var isRemote: Bool { ref.hasPrefix("refs/remotes/") }
+    var name: String { String(ref.dropFirst(isRemote ? "refs/remotes/".count : "refs/heads/".count)) }
+    var canSwitch: Bool { !isRemote && !name.isEmpty && !name.hasPrefix("-") && !name.contains("\0") }
+  }
+
+  struct Worktree: Identifiable {
+    let path: String
+    let branch: Branch?
+    let commit: String?
+    let isBare: Bool
+    let isLocked: Bool
+    let isPrunable: Bool
+
+    var id: String { path }
+    var canBrowse: Bool { !isBare && !isPrunable }
+  }
+
+  let root: String?
+  let head: String?
+  let branches: [Branch]
+  let worktrees: [Worktree]
+  let currentWorktree: Worktree?
+
+  private static let git = """
+    export LC_ALL=C
+    if inside=$(git rev-parse --is-inside-work-tree 2>&1); then
+      if [ "$inside" = true ]; then git rev-parse --show-toplevel || exit $?; fi
+      printf '\\000' &&
+      (git rev-parse --verify -q HEAD || [ "$?" = 1 ]) &&
+      printf '\\000' &&
+      git --no-pager for-each-ref --sort=refname --format='%(refname)%09%(symref)' refs/heads/ refs/remotes/ &&
+      printf '\\000' &&
+      git --no-pager worktree list --porcelain -z
+    else
+      case "$inside" in
+        "fatal: not a git repository"*) printf 'not-repository\\000' ;;
+        *) printf '%s\\n' "$inside" >&2; exit 1 ;;
+      esac
+    fi
+    """
+
+  static func load(on connection: WorkspaceConnection) async throws -> Self? {
+    try parse(await WorkspaceCommandOutput.read(git, on: connection))
+  }
+
+  static func switchBranch(_ branch: Branch, on connection: WorkspaceConnection) async throws {
+    guard branch.canSwitch else { throw WorkspaceFileError("Choose a local branch to switch to.") }
+    let name = "'" + branch.name.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    let result = try await connection.run("git --no-pager switch --no-guess --no-overwrite-ignore -- \(name)")
+    guard !result.isError else { throw WorkspaceFileError(result.text) }
+  }
+
+  static func parse(_ data: Data) throws -> Self? {
+    if data == Data("not-repository\0".utf8) { return nil }
+    let invalid = WorkspaceFileError("The host returned an invalid Git repository listing.")
+    let fields = data.split(separator: 0, maxSplits: 3, omittingEmptySubsequences: false)
+    guard fields.count == 4, let rawRoot = String(bytes: fields[0], encoding: .utf8),
+      rawRoot.isEmpty || fields[0].last == 10, fields[3].suffix(2).elementsEqual([0, 0])
+    else { throw invalid }
+    let path = rawRoot.isEmpty ? "" : String(decoding: fields[0].dropLast(), as: UTF8.self)
+    let root = RemoteWorkspacePath.resolve(path, relativeTo: path)
+    guard path.isEmpty || root != nil else { throw invalid }
+    let head = String(decoding: fields[1].dropLast(), as: UTF8.self)
+    guard fields[1].isEmpty || (fields[1].last == 10 && WorkspaceGitCommit.isObjectID(head)) else { throw invalid }
+
+    var branches = fields[2].split(separator: 10).compactMap { row -> Branch? in
+      let columns = row.split(separator: 9, omittingEmptySubsequences: false)
+      guard columns.count == 2, columns[1].isEmpty,
+        let ref = String(bytes: columns[0], encoding: .utf8),
+        ref.hasPrefix("refs/heads/") || ref.hasPrefix("refs/remotes/")
+      else { return nil }
+      return Branch(ref: ref)
+    }
+
+    // Both attributes and record separators are NUL-delimited, so a path
+    // containing a newline stays in the same worktree record.
+    let records = fields[3].split(separator: 0, omittingEmptySubsequences: false)
+      .split(whereSeparator: \.isEmpty)
+    let worktrees = try records.map { record -> Worktree in
+      guard let first = record.first.flatMap({ String(bytes: $0, encoding: .utf8) }),
+        first.hasPrefix("worktree ") else { throw invalid }
+      let path = String(first.dropFirst("worktree ".count))
+      guard RemoteWorkspacePath.isAbsolute(path) else { throw invalid }
+
+      var attributes: [String: String] = [:]
+      for field in record.dropFirst() {
+        let parts = String(decoding: field, as: UTF8.self).split(separator: " ", maxSplits: 1)
+        if let key = parts.first {
+          attributes[String(key)] = parts.dropFirst().first.map(String.init) ?? ""
+        }
+      }
+      let branch = attributes["branch"].flatMap { ref in
+        ref.hasPrefix("refs/heads/") ? Branch(ref: ref) : nil
+      }
+      return Worktree(path: path, branch: branch, commit: attributes["HEAD"],
+        isBare: attributes["bare"] != nil, isLocked: attributes["locked"] != nil,
+        isPrunable: attributes["prunable"] != nil)
+    }
+    let currentWorktree = root.flatMap { root in
+      worktrees.first { RemoteWorkspacePath.resolve($0.path, relativeTo: $0.path) == root }
+    }
+    // An unborn branch is reported by worktree list before its ref exists.
+    if let current = currentWorktree?.branch,
+      !branches.contains(where: { $0.id == current.id }) {
+      branches.insert(current, at: 0)
+    }
+    return Self(root: root, head: head.isEmpty ? nil : head, branches: branches, worktrees: worktrees,
+      currentWorktree: currentWorktree)
+  }
+}
+
+struct WorkspaceGitCommit: Identifiable {
+  let id: String
+  let subject: String
+  let author: String
+  let date: Date
+
+  static func isObjectID(_ value: String) -> Bool {
+    let bytes = value.utf8
+    return (bytes.count == 40 || bytes.count == 64)
+      && bytes.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+  }
+
+  static func loadPage(head: String, offset: Int, on connection: WorkspaceConnection)
+    async throws -> (commits: [Self], hasMore: Bool)
+  {
+    let pageSize = 50
+    let invalid = WorkspaceFileError("The host returned an invalid Git commit listing.")
+    guard isObjectID(head), offset >= 0 else { throw invalid }
+    let data = try await WorkspaceCommandOutput.read("""
+      git --no-pager log --no-color --no-decorate --no-show-signature --no-notes --no-patch \
+        --date-order --encoding=UTF-8 --max-count=\(pageSize + 1) --skip=\(offset) \
+        -z --format='%H%x00%an%x00%at%x00%s' \(head) --
+      """, on: connection)
+    if data.isEmpty { return ([], false) }
+    let fields = data.split(separator: 0, omittingEmptySubsequences: false)
+    let count = fields.count - 1
+    guard fields.last?.isEmpty == true, count.isMultiple(of: 4), count / 4 <= pageSize + 1 else { throw invalid }
+    let commits = try stride(from: 0, to: count, by: 4).map { index -> Self in
+      let id = String(decoding: fields[index], as: UTF8.self)
+      guard isObjectID(id), let seconds = Int64(String(decoding: fields[index + 2], as: UTF8.self))
+      else { throw invalid }
+      return Self(id: id, subject: String(decoding: fields[index + 3], as: UTF8.self),
+        author: String(decoding: fields[index + 1], as: UTF8.self),
+        date: Date(timeIntervalSince1970: TimeInterval(seconds)))
+    }
+    return (Array(commits.prefix(pageSize)), commits.count > pageSize)
+  }
+}

@@ -7,8 +7,9 @@ import UIKit
 struct WorkspaceChangesView: View {
   let location: FileBrowserLocation
   let isOffline: Bool
-  let onInsertPath: (String) -> Void
-  let onShowInFiles: (FileBrowserNavigation) -> Void
+  var onInsertPath: ((String) -> Void)? = nil
+  var onShowInFiles: ((FileBrowserNavigation) -> Void)? = nil
+  var commit: WorkspaceGitCommit? = nil
   @State private var changes: WorkspaceChanges?
   @State private var error: String?
   @State private var selection: SourceSelection?
@@ -51,8 +52,8 @@ struct WorkspaceChangesView: View {
             description: Text(error))
         } else if let changes {
           if changes.patch.isEmpty {
-            ContentUnavailableView("No Unstaged Changes", systemImage: "checkmark.circle",
-              description: Text("Git diff is empty."))
+            ContentUnavailableView(commit == nil ? "No Unstaged Changes" : "No File Changes",
+              systemImage: "checkmark.circle")
           } else {
             patchView(changes)
           }
@@ -124,13 +125,15 @@ struct WorkspaceChangesView: View {
       Button("Copy Line", systemImage: "doc.on.doc") { UIPasteboard.general.string = code }
       Button("Copy Diff Line", systemImage: "plus.forwardslash.minus") { UIPasteboard.general.string = line.raw }
     }
-    if let path = RemoteWorkspacePath.resolve(source.path, relativeTo: root) {
+    if commit == nil, let path = RemoteWorkspacePath.resolve(source.path, relativeTo: root) {
       let reference = source.line.map { "\(path):\($0)" } ?? path
       Button(source.line == nil ? "Copy Path" : "Copy Line Reference", systemImage: "link") {
         UIPasteboard.general.string = reference
       }
-      Button("Insert in Chat", systemImage: "text.append") { onInsertPath(reference) }
-      if let navigation = fileNavigation(for: source, root: root) {
+      if let onInsertPath {
+        Button("Insert in Chat", systemImage: "text.append") { onInsertPath(reference) }
+      }
+      if let navigation = fileNavigation(for: source, root: root), let onShowInFiles {
         Button("Show in Files", systemImage: "folder") { onShowInFiles(navigation) }
         if line.code == nil {
           Button("Preview", systemImage: "eye") { openSource(source, root: root) }
@@ -158,13 +161,13 @@ struct WorkspaceChangesView: View {
   private func showInFiles(_ destination: FileBrowserNavigation, action: FileBrowserNavigation.Action) {
     var navigation = destination
     navigation.action = action
-    onShowInFiles(navigation)
+    onShowInFiles?(navigation)
   }
 
   private func fileNavigation(for source: SourceSelection, root: String)
     -> FileBrowserNavigation?
   {
-    guard let name = source.file.newPath,
+    guard commit == nil, let name = source.file.newPath,
       let path = RemoteWorkspacePath.resolve(name, relativeTo: root),
       let parent = RemoteWorkspacePath.parent(of: path), isInWorkspace(parent) else { return nil }
     return FileBrowserNavigation(directory: parent, filePath: path)
@@ -197,10 +200,10 @@ struct WorkspaceChangesView: View {
     do {
       let connection = try await location.connection()
       do {
-        let updated = try await WorkspaceChanges.load(on: connection)
+        let updated = try await WorkspaceChanges.load(on: connection, commit: commit)
         try Task.checkCancellation()
         changes = updated
-        if case .remote = connection {
+        if commit == nil, case .remote = connection {
           let listing = try? await connection.request(.init(.list, limit: 1)).listing
           if !Task.isCancelled {
             canManageFiles = listing?.writeEnabled == true && listing?.supportsFileManagement == true

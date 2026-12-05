@@ -322,7 +322,7 @@ final class RemoteMessageActionTests: XCTestCase {
     }
   }
 
-  func testWorkspaceLoadsChangedAndUntrackedFilesFromTheRemoteFolder() async throws {
+  func testWorkspaceLoadsGitDetailsFromTheRemoteFolder() async throws {
     let fixture = RemoteActionEndpoint()
     let host = "changes-\(UUID().uuidString.lowercased()).example"
     RemoteActionURLProtocol.install(fixture, host: host)
@@ -343,6 +343,26 @@ final class RemoteMessageActionTests: XCTestCase {
     let draft = try XCTUnwrap(drafts.first)
     XCTAssertEqual(draft.target.url.absoluteString, "https://gitlab.example/team/repo/-/merge_requests/8")
     XCTAssertEqual(draft.text, "Cover the empty result.")
+    let loaded = try await WorkspaceGitRepository.load(on: connection)
+    let repository = try XCTUnwrap(loaded)
+    XCTAssertEqual(repository.currentWorktree?.branch?.name, "topic")
+    XCTAssertEqual(repository.worktrees.map(\.path), ["/main repo\ncopy", "/work"])
+    XCTAssertEqual(repository.worktrees.first?.branch?.name, "main")
+    XCTAssertEqual(repository.branches.filter(\.isRemote).map(\.name), ["origin/main"])
+    let head = try XCTUnwrap(repository.head)
+    let history = try await WorkspaceGitCommit.loadPage(head: head, offset: 0, on: connection)
+    XCTAssertFalse(history.hasMore)
+    let commit = try XCTUnwrap(history.commits.first)
+    XCTAssertEqual(commit.id, head)
+    XCTAssertEqual(commit.subject, "Add release notes")
+    XCTAssertEqual(commit.author, "Sam")
+    let committed = try await WorkspaceChanges.load(on: connection, commit: commit)
+    XCTAssertEqual(committed.files.map(\.path), ["Notes.md"])
+    XCTAssertTrue(committed.patch.contains("+First release"))
+    let ready = try XCTUnwrap(repository.branches.first { $0.name == "ready" })
+    try await WorkspaceGitRepository.switchBranch(ready, on: connection)
+    let switched = try await WorkspaceGitRepository.load(on: connection)
+    XCTAssertEqual(switched?.currentWorktree?.branch?.name, "ready")
     await connection.close()
   }
 
@@ -617,6 +637,8 @@ private final class RemoteActionEndpoint: @unchecked Sendable {
   private var model = "original"
   private var recordedCatalogRequests = 0
   private var shellOutput = ""
+  private var currentBranch = "topic"
+  private let commitID = String(repeating: "a", count: 40)
   var catalogRequests: Int { lock.withLock { recordedCatalogRequests } }
   func changeModelExternally(_ value: String) { lock.withLock { model = value } }
   var boundaries: [String] { lock.withLock { recordedBoundaries } }
@@ -678,6 +700,25 @@ private final class RemoteActionEndpoint: @unchecked Sendable {
           shellOutput = #"[{"url":"https://gitlab.example/team/repo/-/merge_requests/8","body":"Cover the empty result.","updated":1800000000000}]"#
         } else if command.contains(" ls-files ") {
           shellOutput = ".draft notes.md\0nested/new\nfile.swift\0"
+        } else if command.contains(" worktree list ") {
+          shellOutput = "/work\n\0\(commitID)\n\0refs/heads/main\t\nrefs/heads/ready\t\nrefs/heads/topic\t\n"
+            + "refs/remotes/origin/HEAD\trefs/remotes/origin/main\nrefs/remotes/origin/main\t\n\0"
+            + "worktree /main repo\ncopy\0HEAD \(commitID)\0branch refs/heads/main\0\0"
+            + "worktree /work\0HEAD \(commitID)\0branch refs/heads/\(currentBranch)\0\0"
+        } else if command.contains(" log "), command.hasSuffix("\(commitID) --") {
+          shellOutput = "\(commitID)\0Sam\0" + "1800000000\0Add release notes\0"
+        } else if command.contains(" show "), command.hasSuffix("\(commitID) --") {
+          shellOutput = """
+            diff --git a/Notes.md b/Notes.md
+            new file mode 100644
+            --- /dev/null
+            +++ b/Notes.md
+            @@ -0,0 +1 @@
+            +First release
+            """ + "\n"
+        } else if command.contains(" switch "), command.hasSuffix("'ready'") {
+          currentBranch = "ready"
+          shellOutput = ""
         } else {
           guard command.contains(" diff "), command.contains("--unified="), !command.contains("--cached")
           else { throw URLError(.unsupportedURL) }

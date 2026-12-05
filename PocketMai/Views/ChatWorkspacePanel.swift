@@ -4,12 +4,12 @@ import SwiftUI
 import UIKit
 
 enum ChatWorkspacePage: String, Identifiable {
-  case files, changes, unstaged, untracked, agents, terminal, attachments, todos
+  case files, changes, unstaged, untracked, git, agents, terminal, attachments, todos
 
   var id: Self { self }
 
   static func available(isRemote: Bool) -> [Self] {
-    isRemote ? [.files, .changes, .unstaged, .untracked, .agents, .todos, .terminal]
+    isRemote ? [.files, .changes, .unstaged, .untracked, .git, .agents, .todos, .terminal]
       : [.files, .attachments, .agents, .todos]
   }
 
@@ -19,6 +19,7 @@ enum ChatWorkspacePage: String, Identifiable {
     case .changes: "Changes"
     case .unstaged: "Unstaged"
     case .untracked: "Untracked Files"
+    case .git: "Git"
     case .agents: "Subagents"
     case .terminal: "Terminal"
     case .attachments: "Attachments"
@@ -32,6 +33,7 @@ enum ChatWorkspacePage: String, Identifiable {
     case .changes: "arrow.triangle.branch"
     case .unstaged: "text.badge.checkmark"
     case .untracked: "doc.badge.plus"
+    case .git: "arrow.triangle.branch"
     case .agents: "person.2"
     case .terminal: "terminal"
     case .attachments: "paperclip"
@@ -50,6 +52,7 @@ struct ChatWorkspacePanel: View {
   let onClose: () -> Void
   let onInsertPath: (String) -> Void
   let onInsertText: (String) -> Void
+  let onBrowseWorktree: (FileBrowserLocation) -> Void
   @State private var fileNavigation: FileBrowserNavigation?
   @State private var visitedPages: Set<ChatWorkspacePage> = []
 
@@ -182,6 +185,29 @@ struct ChatWorkspacePanel: View {
         WorkspaceUntrackedFilesView(
           location: location, isOffline: store.settings.isOffline, onShowInFiles: showInFiles)
           .id(location.id)
+      } else {
+        ContentUnavailableView("No Workspace Selected", systemImage: page.icon)
+      }
+    case .git:
+      if let location, case .remote(let host, let cwd) = location, !cwd.isEmpty {
+        if host.requiresApproval == true {
+          ContentUnavailableView("Approval Required", systemImage: "lock",
+            description: Text("Approve this device on the host to browse its Git repository."))
+        } else {
+          WorkspaceGitView(location: location, isOffline: store.settings.isOffline,
+            onBrowseWorktree: { path in
+              if path == cwd {
+                showInFiles(FileBrowserNavigation(directory: path))
+              } else {
+                onBrowseWorktree(.remote(host, cwd: path))
+              }
+            },
+            onSwitchBranch: {
+              fileNavigation = nil
+              visitedPages.remove(.files)
+            })
+            .id(location.id)
+        }
       } else {
         ContentUnavailableView("No Workspace Selected", systemImage: page.icon)
       }

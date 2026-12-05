@@ -27,15 +27,24 @@ struct WorkspaceChanges {
     var newNumber: Int?
   }
 
+  private static let diffOptions = """
+    --no-ext-diff --no-textconv --no-color --no-relative --src-prefix=a/ --dst-prefix=b/ --unified=2147483647
+    """
+
   private static let git = """
     git rev-parse --show-toplevel &&
     printf '\\000' &&
-    git -c core.quotePath=true --no-pager --no-optional-locks diff --no-ext-diff --no-textconv \
-      --no-color --no-relative --src-prefix=a/ --dst-prefix=b/ --unified=2147483647
+    git -c core.quotePath=true --no-pager --no-optional-locks diff \(diffOptions)
     """
 
-  static func load(on connection: WorkspaceConnection) async throws -> Self {
-    try parse(await WorkspaceCommandOutput.read(git, on: connection))
+  static func load(on connection: WorkspaceConnection, commit: WorkspaceGitCommit? = nil) async throws -> Self {
+    guard let commit else { return try parse(await WorkspaceCommandOutput.read(git, on: connection)) }
+    guard WorkspaceGitCommit.isObjectID(commit.id) else { throw WorkspaceFileError("Invalid Git commit ID.") }
+    let data = try await WorkspaceCommandOutput.read("""
+      git -c core.quotePath=true --no-pager show --format= --no-notes --no-show-signature \
+        --root --diff-merges=first-parent --patch \(diffOptions) \(commit.id) --
+      """, on: connection)
+    return parsePatch(String(decoding: data, as: UTF8.self), root: "")
   }
 
   static func parse(_ data: Data) throws -> Self {
@@ -44,7 +53,10 @@ struct WorkspaceChanges {
     }
     let root = String(decoding: data[..<separator], as: UTF8.self)
     guard root.hasSuffix("\n") else { throw WorkspaceFileError("The Git diff has no repository root.") }
-    let patch = String(decoding: data[(separator + 1)...], as: UTF8.self)
+    return parsePatch(String(decoding: data[(separator + 1)...], as: UTF8.self), root: String(root.dropLast()))
+  }
+
+  private static func parsePatch(_ patch: String, root: String) -> Self {
     var files: [File] = []
     var file = File(id: 0)
     var hunk: Hunk?
@@ -80,7 +92,7 @@ struct WorkspaceChanges {
       }
     }
     if !file.lines.isEmpty { files.append(file) }
-    return Self(root: String(root.dropLast()), patch: patch, files: files)
+    return Self(root: root, patch: patch, files: files)
   }
 
   private struct Hunk {
