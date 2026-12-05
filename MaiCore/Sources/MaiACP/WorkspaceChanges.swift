@@ -1,30 +1,29 @@
 import Foundation
-import MaiACP
 import MaiStandardTools
 
-struct WorkspaceChanges {
-  let root: String
-  let patch: String
-  let files: [File]
+public struct WorkspaceChanges: Sendable {
+  public let root: String
+  public let patch: String
+  public let files: [File]
 
-  struct File: Identifiable {
-    let id: Int
-    var oldPath: String?
-    var newPath: String?
-    var lines: [Line] = []
+  public struct File: Identifiable, Sendable {
+    public let id: Int
+    public fileprivate(set) var oldPath: String?
+    public fileprivate(set) var newPath: String?
+    public fileprivate(set) var lines: [Line] = []
 
-    var path: String? { newPath ?? oldPath }
+    public var path: String? { newPath ?? oldPath }
   }
 
-  struct Line: Identifiable {
-    enum Kind { case fileHeader, hunk, metadata, context, addition, deletion }
+  public struct Line: Identifiable, Sendable {
+    public enum Kind: Sendable { case fileHeader, hunk, metadata, context, addition, deletion }
 
-    let id: Int
-    let raw: String
-    let kind: Kind
-    var code: String?
-    var oldNumber: Int?
-    var newNumber: Int?
+    public let id: Int
+    public let raw: String
+    public let kind: Kind
+    public fileprivate(set) var code: String?
+    public fileprivate(set) var oldNumber: Int?
+    public fileprivate(set) var newNumber: Int?
   }
 
   private static let diffOptions = """
@@ -37,7 +36,7 @@ struct WorkspaceChanges {
     git -c core.quotePath=true --no-pager --no-optional-locks diff \(diffOptions)
     """
 
-  static func load(on connection: WorkspaceConnection, commit: WorkspaceGitCommit? = nil) async throws -> Self {
+  public static func load(on connection: WorkspaceConnection, commit: WorkspaceGitCommit? = nil) async throws -> Self {
     guard let commit else { return try parse(await WorkspaceCommandOutput.read(git, on: connection)) }
     guard WorkspaceGitCommit.isObjectID(commit.id) else { throw WorkspaceFileError("Invalid Git commit ID.") }
     let data = try await WorkspaceCommandOutput.read("""
@@ -47,7 +46,7 @@ struct WorkspaceChanges {
     return parsePatch(String(decoding: data, as: UTF8.self), root: "")
   }
 
-  static func parse(_ data: Data) throws -> Self {
+  public static func parse(_ data: Data) throws -> Self {
     guard let separator = data.firstIndex(of: 0) else {
       throw WorkspaceFileError("The host returned an invalid Git diff.")
     }
@@ -206,8 +205,8 @@ struct WorkspaceChanges {
   }
 }
 
-enum WorkspaceUntrackedFiles {
-  static func load(on connection: WorkspaceConnection) async throws -> [String] {
+public enum WorkspaceUntrackedFiles {
+  public static func load(on connection: WorkspaceConnection) async throws -> [String] {
     let data = try await WorkspaceCommandOutput.read(
       "git --no-pager --no-optional-locks ls-files --others --exclude-standard -z", on: connection)
     guard data.isEmpty || data.last == 0 else {

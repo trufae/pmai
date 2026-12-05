@@ -1,34 +1,33 @@
 import Foundation
-import MaiACP
 import MaiStandardTools
 
-struct WorkspaceGitRepository {
-  struct Branch: Identifiable {
-    let ref: String
+public struct WorkspaceGitRepository: Sendable {
+  public struct Branch: Identifiable, Sendable {
+    public let ref: String
 
-    var id: String { ref }
-    var isRemote: Bool { ref.hasPrefix("refs/remotes/") }
-    var name: String { String(ref.dropFirst(isRemote ? "refs/remotes/".count : "refs/heads/".count)) }
-    var canSwitch: Bool { !isRemote && !name.isEmpty && !name.hasPrefix("-") && !name.contains("\0") }
+    public var id: String { ref }
+    public var isRemote: Bool { ref.hasPrefix("refs/remotes/") }
+    public var name: String { String(ref.dropFirst(isRemote ? "refs/remotes/".count : "refs/heads/".count)) }
+    public var canSwitch: Bool { !isRemote && !name.isEmpty && !name.hasPrefix("-") && !name.contains("\0") }
   }
 
-  struct Worktree: Identifiable {
-    let path: String
-    let branch: Branch?
-    let commit: String?
-    let isBare: Bool
-    let isLocked: Bool
-    let isPrunable: Bool
+  public struct Worktree: Identifiable, Sendable {
+    public let path: String
+    public let branch: Branch?
+    public let commit: String?
+    public let isBare: Bool
+    public let isLocked: Bool
+    public let isPrunable: Bool
 
-    var id: String { path }
-    var canBrowse: Bool { !isBare && !isPrunable }
+    public var id: String { path }
+    public var canBrowse: Bool { !isBare && !isPrunable }
   }
 
-  let root: String?
-  let head: String?
-  let branches: [Branch]
-  let worktrees: [Worktree]
-  let currentWorktree: Worktree?
+  public let root: String?
+  public let head: String?
+  public let branches: [Branch]
+  public let worktrees: [Worktree]
+  public let currentWorktree: Worktree?
 
   private static let git = """
     export LC_ALL=C
@@ -48,11 +47,11 @@ struct WorkspaceGitRepository {
     fi
     """
 
-  static func load(on connection: WorkspaceConnection) async throws -> Self? {
+  public static func load(on connection: WorkspaceConnection) async throws -> Self? {
     try parse(await WorkspaceCommandOutput.read(git, on: connection))
   }
 
-  static func switchBranch(_ branch: Branch, on connection: WorkspaceConnection) async throws {
+  public static func switchBranch(_ branch: Branch, on connection: WorkspaceConnection) async throws {
     guard branch.canSwitch else { throw WorkspaceFileError("Choose a local branch to switch to.") }
     let name = "'" + branch.name.replacingOccurrences(of: "'", with: "'\\''") + "'"
     let result = try await connection.run("git --no-pager switch --no-guess --no-overwrite-ignore -- \(name)")
@@ -118,11 +117,11 @@ struct WorkspaceGitRepository {
   }
 }
 
-struct WorkspaceGitCommit: Identifiable {
-  let id: String
-  let subject: String
-  let author: String
-  let date: Date
+public struct WorkspaceGitCommit: Identifiable, Sendable {
+  public let id: String
+  public let subject: String
+  public let author: String
+  public let date: Date
 
   static func isObjectID(_ value: String) -> Bool {
     let bytes = value.utf8
@@ -130,7 +129,7 @@ struct WorkspaceGitCommit: Identifiable {
       && bytes.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
   }
 
-  static func loadPage(head: String, offset: Int, on connection: WorkspaceConnection)
+  public static func loadPage(head: String, offset: Int, on connection: WorkspaceConnection)
     async throws -> (commits: [Self], hasMore: Bool)
   {
     let pageSize = 50
