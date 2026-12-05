@@ -105,6 +105,7 @@ struct ChatView: View {
   @State private var pendingScrollToMessageID: UUID?
   @State private var showingWebXDCOptions = false
   @State private var chatSearch = ChatSearchState()
+  @State private var remoteRecents: (hostID: UUID, suggestions: [RemoteAgentConversation])?
   @State private var messageFontPinchSession = MessageFontPinchSession()
   @State private var messageRenderWindow = ConversationMessageRenderWindow()
   @State private var historyScrollSession = ConversationHistoryScrollSession()
@@ -137,7 +138,21 @@ struct ChatView: View {
   var onShowRemoteFolders: () -> Void = {}
   var onShowWorkspace: (ChatWorkspacePage) -> Void = { _ in }
 
+  private struct RemoteRecentsRequest: Equatable {
+    let hostID: UUID
+    let selectedID: UUID?
+    let revision: Int
+  }
+
+  private var remoteRecentsRequest: RemoteRecentsRequest? {
+    guard let remoteHosts, let hostID = remoteHosts.selectedHostID,
+      remoteChat?.presentation.messages.isEmpty == true else { return nil }
+    return .init(hostID: hostID, selectedID: remoteHosts.selectedConversationID,
+      revision: remoteHosts.remotes.cacheRevision)
+  }
+
   var body: some View {
+    let recents = remoteRecentsRequest
     chatViewWithAlerts
       .background { chatKeyboardShortcuts }
       .task(id: conversationActivitySnapshot) {
@@ -179,16 +194,24 @@ struct ChatView: View {
       .task(id: remoteChat?.connected) {
         await remoteChat?.refreshConfiguration()
       }
+      .task(id: remoteChat.map(ObjectIdentifier.init)) {
+        await remoteChat?.preparePresentation()
+      }
+      .task(id: recents) { await prepareRemoteRecents(for: recents) }
       .onChange(of: remoteHosts?.selectedConversation?.cwd) { _, _ in
         guard let remoteHosts, let host = remoteHosts.selectedHost,
           let draft = remoteHosts.selectedConversation, let chat = remoteChat,
           chat.conversation.sessionID == nil, !chat.busy, chat.messages.isEmpty
         else { return }
+        chat.stopPreparingPresentation()
         remoteChat = RemoteAgentChat(
           bookmark: host, conversation: draft, isOffline: { store.settings.isOffline })
         if let remoteChat { onRemoteChatReady(remoteChat) }
       }
-      .onDisappear { remoteChat?.disconnect() }
+      .onDisappear {
+        remoteChat?.stopPreparingPresentation()
+        remoteChat?.disconnect()
+      }
       .onChange(of: scenePhase) { _, phase in
         if phase == .background { remoteChat?.disconnect() }
         if phase == .active { reconnectRemoteChat() }
@@ -696,11 +719,11 @@ struct ChatView: View {
       .disabled(currentConversationIsEmpty || liveVoiceSession.isActive)
     ConversationShareButton(
       conversationID: currentConversation?.id,
-      conversation: remoteChat?.presentation,
+      conversationProvider: remoteChat.map { chat in { await chat.presentationForExport() } },
       coordinator: exportCoordinator)
     ConversationExportMenu(
       conversationID: currentConversation?.id,
-      conversation: remoteChat?.presentation,
+      conversationProvider: remoteChat.map { chat in { await chat.presentationForExport() } },
       coordinator: exportCoordinator)
     Divider()
     Toggle(isOn: $keepAwake) { Label("Keep Awake", systemImage: "sun.max") }
@@ -1101,7 +1124,8 @@ struct ChatView: View {
             {
               ConversationTimelineTimestamp(label: "Chat Started", date: startedAt)
             }
-            if isPreviewingConversation && renderedMessages.isEmpty {
+            if remoteChat?.isPreparingPresentation == true
+              || (isPreviewingConversation && renderedMessages.isEmpty) {
               compactLoadingState
             } else if !isPreviewingConversation && currentConversationIsEmpty
               && liveVoiceSession.previewMessage == nil
@@ -1735,7 +1759,8 @@ struct ChatView: View {
   }
 
   private var currentUserMessageIDs: [UUID] {
-    (currentConversation?.messages
+    if let remoteChat { return remoteChat.presentedUserMessageIDs }
+    return (currentConversation?.messages
       ?? store.selectedConversationPreviewMessages)
       .filter { $0.role == .user }
       .map(\.id)
@@ -1781,7 +1806,7 @@ struct ChatView: View {
   }
 
   private var currentMessageIDs: [UUID] {
-    currentConversation?.messages.map(\.id) ?? []
+    remoteChat?.presentedMessageIDs ?? currentConversation?.messages.map(\.id) ?? []
   }
 
   private var presentationMessages: [ChatMessage] {
@@ -1793,7 +1818,8 @@ struct ChatView: View {
       conversationID: currentConversationID,
       firstMessageID: presentationMessages.first?.id,
       lastMessageID: presentationMessages.last?.id,
-      isPreview: isLoadingConversation && currentConversation == nil)
+      isPreview: remoteChat?.isPreparingPresentation == true
+        || (isLoadingConversation && currentConversation == nil))
   }
 
   @MainActor
@@ -2467,9 +2493,10 @@ struct ChatView: View {
 
   private func emptyState(in viewport: CGSize) -> some View {
     let suggestions = remoteChat == nil ? store.previousConversationSuggestions : []
-    let hasRemoteSuggestions = remoteHosts?.recentConversations.isEmpty == false
+    let remoteSuggestions = remoteRecents?.hostID == remoteHosts?.selectedHostID
+      ? remoteRecents?.suggestions ?? [] : []
     let hasRemoteStatus = remoteHosts.map { $0.waitingApproval || $0.loading || $0.error != nil } ?? false
-    let showsRemoteContent = remoteChat != nil && (hasRemoteSuggestions || hasRemoteStatus)
+    let showsRemoteContent = remoteChat != nil && (!remoteSuggestions.isEmpty || hasRemoteStatus)
     let showsColumns = viewport.width >= 700 && !dynamicTypeSize.isAccessibilitySize
       && (!suggestions.isEmpty || showsRemoteContent)
     let layout = showsColumns
@@ -2482,8 +2509,8 @@ struct ChatView: View {
           if hasRemoteStatus {
             remoteStartupStatus(hosts: remoteHosts)
           }
-          if hasRemoteSuggestions {
-            remoteConversationSuggestions(hosts: remoteHosts)
+          if !remoteSuggestions.isEmpty {
+            remoteConversationSuggestions(remoteSuggestions, hosts: remoteHosts)
           }
         }
         .frame(maxWidth: showsColumns ? .infinity : nil)
@@ -2520,17 +2547,29 @@ struct ChatView: View {
     }
   }
 
-  private func remoteConversationSuggestions(hosts: HostNavigationStore) -> some View {
+  private func prepareRemoteRecents(for request: RemoteRecentsRequest?) async {
+    guard let request, remoteRecentsRequest == request, let host = remoteHosts?.selectedHost else { return }
+    let selectedID = request.selectedID
+    let suggestions = await SidebarSearch.prepare {
+      HostNavigationStore.recentConversations(for: host, excluding: selectedID)
+    }
+    guard !Task.isCancelled, remoteRecentsRequest == request else { return }
+    remoteRecents = (host.id, suggestions)
+  }
+
+  private func remoteConversationSuggestions(
+    _ suggestions: [RemoteAgentConversation], hosts: HostNavigationStore
+  ) -> some View {
     VStack(alignment: .leading, spacing: 8) {
       Text("Pick up where you left off")
         .font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
         .padding(.horizontal, 4)
-      ForEach(hosts.recentConversations) { chat in
+      ForEach(suggestions) { chat in
         PreviousConversationSuggestionButton(
           title: chat.title, updatedAt: chat.updatedAt,
           folderName: hosts.selectedHost?.folderLabel(for: chat.cwd) ?? "No folder selected",
           systemImage: "folder", tint: .accentColor,
-          isMostRecent: hosts.recentConversations.last?.id == chat.id
+          isMostRecent: suggestions.last?.id == chat.id
         ) {
           hosts.selectConversation(chat.id)
         }

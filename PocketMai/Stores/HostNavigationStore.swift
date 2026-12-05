@@ -259,8 +259,19 @@ final class HostNavigationStore {
 
   var recentConversations: [RemoteAgentConversation] {
     guard let host = selectedHost else { return [] }
-    return Array(remotes.conversations(for: host)
-      .filter { $0.id != selectedConversationID }
+    return Self.recentConversations(for: host, excluding: selectedConversationID)
+  }
+
+  nonisolated static func recentConversations(
+    for host: RemoteAgentBookmark, excluding selectedID: UUID?
+  ) -> [RemoteAgentConversation] {
+    let listed = Set(host.workspace?.sessions.map(\.sessionID) ?? [])
+    let pinned = Set(host.pinnedConversationIDs ?? [])
+    return Array((host.conversations ?? [])
+      .filter {
+        $0.id != selectedID && (!$0.isDisposable || pinned.contains($0.id)
+          || $0.sessionID.map { listed.contains($0) } == true)
+      }
       .sorted { $0.updatedAt > $1.updatedAt }
       .prefix(ConversationSummary.recentCacheLimit).reversed())
   }

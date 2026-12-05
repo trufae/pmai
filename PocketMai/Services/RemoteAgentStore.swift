@@ -109,13 +109,22 @@ struct RemoteAgentConversation: Codable, Identifiable, Equatable, Sendable {
   }
 
   var presentation: Conversation {
+    var result = presentationMetadata
+    result.messages = Array(displayMessages)
+    return result
+  }
+
+  fileprivate var presentationMetadata: Conversation {
     var result = Conversation()
     result.id = self.id
     result.title = self.title
     result.createdAt = self.createdAt ?? self.updatedAt
     result.updatedAt = self.updatedAt
-    result.messages = Array(displayMessages)
     return result
+  }
+
+  nonisolated func presentationForExport() async -> Conversation {
+    await Task.detached(priority: .userInitiated) { presentation }.value
   }
 }
 
@@ -888,16 +897,55 @@ struct RemoteAgentPermission: Identifiable {
   }
 }
 
+private struct RemoteChatTimeline: Sendable {
+  let source: [RemoteAgentMessage]
+  let messages: [ChatMessage]
+  let messageIDs: [UUID]
+  let userMessageIDs: [UUID]
+
+  init(_ snapshot: RemoteAgentConversation, reusing previous: Self?) {
+    let pending = (snapshot.unsentMessages ?? []).map(\.displayMessage)
+    let source = pending.isEmpty ? snapshot.messages : snapshot.messages + pending
+    self.source = source
+    let createdAt = snapshot.createdAt ?? snapshot.updatedAt
+    let unchanged = previous.map { previous in
+      zip(previous.source, source).prefix(while: { !Task.isCancelled && $0.0 == $0.1 }).count
+    } ?? 0
+    var rendered = previous.map { Array($0.messages.prefix(unchanged)) } ?? []
+    rendered.reserveCapacity(source.count)
+    for message in source.dropFirst(unchanged) {
+      if Task.isCancelled { break }
+      rendered.append(message.presentation(createdAt: createdAt))
+    }
+    messages = rendered
+    if let previous, !Task.isCancelled, previous.source.count == source.count,
+      zip(previous.source.dropFirst(unchanged), source.dropFirst(unchanged))
+        .allSatisfy({ $0.0.id == $0.1.id && $0.0.role == $0.1.role })
+    {
+      messageIDs = previous.messageIDs
+      userMessageIDs = previous.userMessageIDs
+    } else {
+      messageIDs = rendered.map(\.id)
+      userMessageIDs = Array(rendered.lazy.filter { $0.role == .user }.map(\.id))
+    }
+  }
+}
+
 @MainActor @Observable
 final class RemoteAgentChat {
   let bookmark: RemoteAgentBookmark
   private(set) var conversation: RemoteAgentConversation {
-    didSet { cachedPresentation = nil }
+    didSet {
+      if oldValue.unsentMessages != conversation.unsentMessages { timelineNeedsUpdate() }
+    }
   }
   var messages: [RemoteAgentMessage] {
-    didSet { cachedPresentation = nil }
+    didSet { timelineNeedsUpdate() }
   }
-  @ObservationIgnored private var cachedPresentation: Conversation?
+  private var timeline: RemoteChatTimeline?
+  @ObservationIgnored private var presenting = false
+  @ObservationIgnored private var timelineRevision = 0
+  @ObservationIgnored private var timelineTask: Task<Void, Never>?
   var contextUsage: ContextUsage?
   var status = "Disconnected"
   var error: String?
@@ -960,15 +1008,66 @@ final class RemoteAgentChat {
   }
 
   var presentation: Conversation {
-    // Keep observation on the source even when the converted timeline is cached.
-    _ = messages
-    _ = conversation
-    if let cachedPresentation { return cachedPresentation }
+    var result = conversation.presentationMetadata
+    result.messages = timeline?.messages ?? []
+    return result
+  }
+
+  var isPreparingPresentation: Bool {
+    timeline == nil && (!messages.isEmpty || conversation.unsentMessages?.isEmpty == false)
+  }
+
+  var presentedMessageIDs: [UUID] { timeline?.messageIDs ?? [] }
+  var presentedUserMessageIDs: [UUID] { timeline?.userMessageIDs ?? [] }
+
+  func preparePresentation() async {
+    if !presenting {
+      presenting = true
+      timelineNeedsUpdate()
+    }
+    await timelineTask?.value
+  }
+
+  func stopPreparingPresentation() {
+    presenting = false
+    timelineTask?.cancel()
+    timelineTask = nil
+  }
+
+  func presentationForExport() async -> Conversation {
+    await presentationSnapshot.presentationForExport()
+  }
+
+  private var presentationSnapshot: RemoteAgentConversation {
     var snapshot = conversation
     snapshot.messages = messages
-    let presentation = snapshot.presentation
-    cachedPresentation = presentation
-    return presentation
+    return snapshot
+  }
+
+  private func timelineNeedsUpdate() {
+    timelineRevision += 1
+    guard presenting, timelineTask == nil else { return }
+    timelineTask = Task { [weak self] in
+      var previous = self?.timeline
+      while !Task.isCancelled, let snapshot = self?.presentationSnapshot,
+        let revision = self?.timelineRevision
+      {
+        let base = previous
+        let worker = Task.detached(priority: .userInitiated) {
+          RemoteChatTimeline(snapshot, reusing: base)
+        }
+        let prepared = await withTaskCancellationHandler {
+          await worker.value
+        } onCancel: { worker.cancel() }
+        guard !Task.isCancelled, let self else { return }
+        if timelineRevision == revision {
+          timeline = prepared
+          timelineTask = nil
+          return
+        }
+        previous = prepared
+      }
+    }
   }
 
   func setSystemPrompt(_ prompt: SystemPrompt) {

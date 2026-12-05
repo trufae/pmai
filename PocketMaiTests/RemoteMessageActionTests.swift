@@ -12,11 +12,13 @@ final class RemoteMessageActionTests: XCTestCase {
       chat.disconnect()
       fixture.rejectConnections(true)
       XCTAssertTrue(chat.send("diff", command: "review"))
+      let id = try XCTUnwrap(chat.conversation.unsentMessages?.last?.id)
+      XCTAssertTrue(chat.isSendingUnsent(id))
+      try await self.waitForIdle(chat)
       let bubble = try XCTUnwrap(chat.presentation.messages.last)
+      XCTAssertEqual(bubble.id, id)
       XCTAssertEqual(bubble.role, .user)
       XCTAssertEqual(bubble.text, "/review diff")
-      XCTAssertTrue(chat.isSendingUnsent(bubble.id))
-      try await self.waitForIdle(chat)
       XCTAssertNotNil(chat.error)
       XCTAssertTrue(chat.isUnsent(bubble.id))
       XCTAssertFalse(chat.isSendingUnsent(bubble.id))
@@ -53,13 +55,13 @@ final class RemoteMessageActionTests: XCTestCase {
     try await withChat { chat, _, fixture, _ in
       chat.disconnect()
       XCTAssertTrue(chat.send("code", skillID: "remote-skill-id"))
-      let bubble = try XCTUnwrap(chat.presentation.messages.last)
+      let id = try XCTUnwrap(chat.conversation.unsentMessages?.last?.id)
       chat.disconnect()
-      XCTAssertTrue(chat.isUnsent(bubble.id))
-      XCTAssertFalse(chat.isSendingUnsent(bubble.id))
-      chat.retryUnsent(bubble.id)
+      XCTAssertTrue(chat.isUnsent(id))
+      XCTAssertFalse(chat.isSendingUnsent(id))
+      chat.retryUnsent(id)
       try await self.waitForIdle(chat)
-      XCTAssertFalse(chat.isUnsent(bubble.id))
+      XCTAssertFalse(chat.isUnsent(id))
       XCTAssertEqual(fixture.prompts, ["code"])
       XCTAssertEqual(chat.presentation.messages.filter { $0.text == "code" }.count, 1)
     }
@@ -515,7 +517,10 @@ final class RemoteMessageActionTests: XCTestCase {
 
   private func waitForIdle(_ chat: RemoteAgentChat) async throws {
     for _ in 0..<500 {
-      if !chat.busy { return }
+      if !chat.busy {
+        await chat.preparePresentation()
+        return
+      }
       try await Task.sleep(for: .milliseconds(10))
     }
     XCTFail("Remote operation did not finish")
@@ -552,6 +557,34 @@ final class RemoteMessageActionTests: XCTestCase {
       XCTAssertNil(restored.error)
       restored.disconnect(chat.bookmark.id)
       XCTAssertNil(HostNavigationStore(remotes: store, preferences: preferences).selectedHostID)
+    }
+  }
+
+  func testCachedConversationCanBeSelectedAndPinnedDuringPendingDiscovery() async throws {
+    try await withChat { chat, store, fixture, _ in
+      let requested = expectation(description: "Remote discovery requested")
+      let stopped = expectation(description: "Remote discovery cancelled")
+      fixture.holdDiscovery(requested: requested, stopped: stopped)
+      let configuration = URLSessionConfiguration.ephemeral
+      configuration.protocolClasses = [RemoteActionURLProtocol.self]
+      let navigation = HostNavigationStore(remotes: store, httpConfiguration: configuration)
+      defer { navigation.suspendConnections() }
+      navigation.selectHost(chat.bookmark.id, isOffline: false)
+      await fulfillment(of: [requested], timeout: 10)
+
+      XCTAssertTrue(navigation.loading)
+      navigation.selectConversation(chat.conversation.id)
+      XCTAssertEqual(navigation.selectedConversation?.id, chat.conversation.id)
+      navigation.toggleConversationPin(chat.conversation.id)
+      await store.flushPersistence()
+      XCTAssertTrue(navigation.isConversationPinned(chat.conversation.id))
+      XCTAssertTrue(navigation.loading)
+
+      navigation.selectHost(nil, isOffline: false)
+      await fulfillment(of: [stopped], timeout: 10)
+      XCTAssertNil(navigation.selectedHostID)
+      XCTAssertFalse(navigation.loading)
+      XCTAssertTrue(store.host(chat.bookmark.id)?.pinnedConversationIDs?.contains(chat.conversation.id) == true)
     }
   }
 
@@ -595,6 +628,7 @@ final class RemoteMessageActionTests: XCTestCase {
       XCTAssertTrue(chat.connected, chat.error ?? "Not connected")
       try await body(chat, store, fixture, { offline = $0 })
     } catch { failure = error }
+    chat.stopPreparingPresentation()
     chat.disconnect()
     _ = await store.remove(id)
     if let failure { throw failure }
@@ -613,6 +647,10 @@ private final class ComposerSpeechEngine: LiveSpeechRecognitionEngine {
 }
 
 private final class RemoteActionEndpoint: @unchecked Sendable {
+  struct DiscoveryHold {
+    let requested: XCTestExpectation
+    let stopped: XCTestExpectation
+  }
   private let lock = NSLock()
   private var history: [[String: JSONValue]] = [
     ["id": .string("msg_first"), "type": .string("user"), "text": .string("First")],
@@ -633,6 +671,7 @@ private final class RemoteActionEndpoint: @unchecked Sendable {
   private var failRewind = false
   private var failNextPrompt = false
   private var failNextDiscovery = false
+  private var discoveryHold: DiscoveryHold?
   private var failConnections = false
   private var model = "original"
   private var recordedCatalogRequests = 0
@@ -648,6 +687,15 @@ private final class RemoteActionEndpoint: @unchecked Sendable {
   func rejectRewind() { lock.withLock { failRewind = true } }
   func rejectNextPrompt() { lock.withLock { failNextPrompt = true } }
   func interruptNextDiscovery() { lock.withLock { failNextDiscovery = true } }
+  func holdDiscovery(requested: XCTestExpectation, stopped: XCTestExpectation) {
+    lock.withLock { discoveryHold = DiscoveryHold(requested: requested, stopped: stopped) }
+  }
+  func takeDiscoveryHold() -> DiscoveryHold? {
+    lock.withLock {
+      defer { discoveryHold = nil }
+      return discoveryHold
+    }
+  }
   func rejectConnections(_ reject: Bool) { lock.withLock { failConnections = reject } }
 
   func respond(_ request: URLRequest) throws -> (Int, Data) {
@@ -822,6 +870,8 @@ private final class RemoteActionEndpoint: @unchecked Sendable {
 private final class RemoteActionURLProtocol: URLProtocol, @unchecked Sendable {
   private static let lock = NSLock()
   nonisolated(unsafe) private static var endpoints: [String: RemoteActionEndpoint] = [:]
+  private let requestLock = NSLock()
+  private var stopDiscovery: XCTestExpectation?
   static func install(_ fixture: RemoteActionEndpoint, host: String) {
     lock.withLock { endpoints[host] = fixture }
   }
@@ -837,6 +887,11 @@ private final class RemoteActionURLProtocol: URLProtocol, @unchecked Sendable {
       let fixture = try Self.lock.withLock {
         try XCTUnwrap(Self.endpoints[request.url?.host ?? ""])
       }
+      if request.url?.path == "/api/project", let hold = fixture.takeDiscoveryHold() {
+        requestLock.withLock { stopDiscovery = hold.stopped }
+        hold.requested.fulfill()
+        return
+      }
       let (status, data) = try fixture.respond(request)
       let response = try XCTUnwrap(
         HTTPURLResponse(
@@ -849,5 +904,11 @@ private final class RemoteActionURLProtocol: URLProtocol, @unchecked Sendable {
       client?.urlProtocol(self, didFailWithError: error)
     }
   }
-  override func stopLoading() {}
+  override func stopLoading() {
+    let stopped = requestLock.withLock {
+      defer { stopDiscovery = nil }
+      return stopDiscovery
+    }
+    stopped?.fulfill()
+  }
 }

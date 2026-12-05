@@ -770,7 +770,7 @@ struct ConversationSummaryActionsModifier: ViewModifier {
   var onSelectForBatch: (() -> Void)?
   var onAfterClone: () -> Void = {}
   var allowsLocalActions = true
-  var exportConversation: (() -> Conversation)? = nil
+  var exportConversation: (() async -> Conversation)? = nil
   var canManage = true
   var onRename: ((String) async -> Void)? = nil
   var onDelete: ((Set<UUID>) -> Void)? = nil

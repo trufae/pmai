@@ -410,7 +410,11 @@ struct RemoteConversationsView: View, Equatable {
             exportCoordinator: exportCoordinator,
             onSelectForBatch: nil, allowsLocalActions: false,
             exportConversation: {
-              selected ? hosts.activeChat?.presentation ?? chat.presentation : chat.presentation
+              if let active = hosts.activeChat, active.conversation.id == chat.id,
+                active.bookmark.id == hosts.selectedHostID {
+                return await active.presentationForExport()
+              }
+              return await chat.presentationForExport()
             },
             canManage: hosts.selectedHost?.requiresApproval != true
               && (chat.sessionID == nil
