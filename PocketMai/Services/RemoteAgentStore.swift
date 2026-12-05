@@ -114,7 +114,7 @@ struct RemoteAgentConversation: Codable, Identifiable, Equatable, Sendable {
     return result
   }
 
-  fileprivate var presentationMetadata: Conversation {
+  var presentationMetadata: Conversation {
     var result = Conversation()
     result.id = self.id
     result.title = self.title
@@ -898,12 +898,14 @@ struct RemoteAgentPermission: Identifiable {
 }
 
 private struct RemoteChatTimeline: Sendable {
+  let revision: Int
   let source: [RemoteAgentMessage]
   let messages: [ChatMessage]
   let messageIDs: [UUID]
   let userMessageIDs: [UUID]
 
-  init(_ snapshot: RemoteAgentConversation, reusing previous: Self?) {
+  init(_ snapshot: RemoteAgentConversation, revision: Int, reusing previous: Self?) {
+    self.revision = revision
     let pending = (snapshot.unsentMessages ?? []).map(\.displayMessage)
     let source = pending.isEmpty ? snapshot.messages : snapshot.messages + pending
     self.source = source
@@ -1019,6 +1021,7 @@ final class RemoteAgentChat {
 
   var presentedMessageIDs: [UUID] { timeline?.messageIDs ?? [] }
   var presentedUserMessageIDs: [UUID] { timeline?.userMessageIDs ?? [] }
+  var presentedTimelineRevision: Int? { timeline?.revision }
 
   func preparePresentation() async {
     if !presenting {
@@ -1054,7 +1057,7 @@ final class RemoteAgentChat {
       {
         let base = previous
         let worker = Task.detached(priority: .userInitiated) {
-          RemoteChatTimeline(snapshot, reusing: base)
+          RemoteChatTimeline(snapshot, revision: revision, reusing: base)
         }
         let prepared = await withTaskCancellationHandler {
           await worker.value
@@ -1135,7 +1138,9 @@ final class RemoteAgentChat {
   func workspaceAgentTranscript(_ agent: RemoteWorkspaceAgent) async throws -> [ACPConversationMessage] {
     switch agent {
     case .pmai(let record):
-      return ACPConversationTranscript.saved(record.messages)
+      return await Task.detached(priority: .userInitiated) {
+        ACPConversationTranscript.saved(record.messages)
+      }.value
     case .openCode(let info):
       guard !isOffline() else { throw InternetAccessError.offline }
       guard let openCode = client as? OpenCodeClient else { throw JSONRPCTransportError.closed }

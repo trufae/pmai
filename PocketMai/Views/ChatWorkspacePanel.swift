@@ -141,7 +141,7 @@ struct ChatWorkspacePanel: View {
     if let chat = hosts.activeChat, chat.conversation.id == hosts.selectedConversationID {
       return chat.presentation
     }
-    return hosts.selectedConversation?.presentation
+    return hosts.selectedConversation?.presentationMetadata
   }
 
   private func keepsMounted(_ page: ChatWorkspacePage) -> Bool {
@@ -170,8 +170,9 @@ struct ChatWorkspacePanel: View {
       }
     case .unstaged:
       if let conversation = selectedRemoteConversation {
-        let responding = hosts.activeChat?.responding == true && hosts.activeChat?.conversation.id == conversation.id
-        WorkspaceReviewsView(conversation: conversation, isResponding: responding,
+        let chat = hosts.activeChat.flatMap { $0.conversation.id == conversation.id ? $0 : nil }
+        WorkspaceReviewsView(conversation: conversation, timelineRevision: chat?.presentedTimelineRevision,
+          isResponding: chat?.responding == true,
           remoteLocation: location?.isRemote == true && location?.root.isEmpty == false ? location : nil,
           isOffline: store.settings.isOffline,
           appearance: store.settings.appearance, onReview: onInsertText)

@@ -2,7 +2,6 @@ import Foundation
 import MaiACP
 import MaiCore
 import XCTest
-import Testing
 
 @testable import PocketMai
 
@@ -954,33 +953,24 @@ final class RemoteHostTests: XCTestCase {
     try JSONEncoder().encode([bookmark]).write(to: file)
     try await body(await RemoteAgentStore(file: file))
   }
-}
 
+  func testBackgroundCacheKeepsLatestChatAndSubsequentDeletion() async throws {
+    let host = RemoteAgentBookmark(name: "Worker", url: try XCTUnwrap(URL(string: "https://worker.example")), cwd: "/work")
+    try await withStore([host]) { store, file in
+      var chat = RemoteAgentConversation(cwd: "/work", title: "Earlier response")
+      store.update(host.id, conversation: chat)
+      chat.title = "Latest response"
+      store.update(host.id, conversation: chat)
+      await store.flushPersistence()
+      let updated = await RemoteAgentStore(file: file)
+      XCTAssertEqual(updated.host(host.id)?.conversations?.first?.title, "Latest response")
 
-@Test("Background remote cache saves preserve the newest chat and subsequent deletion")
-@MainActor
-func backgroundRemoteCachePersistence() async throws {
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: directory) }
-    let file = directory.appendingPathComponent("connections.json")
-    let url = try #require(URL(string: "https://worker.example"))
-    let host = RemoteAgentBookmark(name: "Worker", url: url, cwd: "/work")
-    try JSONEncoder().encode([host]).write(to: file)
-    let store = await RemoteAgentStore(file: file)
-    var chat = RemoteAgentConversation(cwd: "/work")
-    chat.title = "Earlier response"
-    store.update(host.id, conversation: chat)
-    chat.title = "Latest response"
-    store.update(host.id, conversation: chat)
-    await store.flushPersistence()
-    let updated = await RemoteAgentStore(file: file)
-    #expect(updated.host(host.id)?.conversations?.first?.title == "Latest response")
-
-    chat.title = "Pending update"
-    store.update(host.id, conversation: chat)
-    store.deleteConversation(chat.id, hostID: host.id)
-    await store.flushPersistence()
-    let deleted = await RemoteAgentStore(file: file)
-    #expect(deleted.host(host.id)?.conversations?.isEmpty == true)
+      chat.title = "Pending update"
+      store.update(host.id, conversation: chat)
+      store.deleteConversation(chat.id, hostID: host.id)
+      await store.flushPersistence()
+      let deleted = await RemoteAgentStore(file: file)
+      XCTAssertTrue(deleted.host(host.id)?.conversations?.isEmpty == true)
+    }
+  }
 }

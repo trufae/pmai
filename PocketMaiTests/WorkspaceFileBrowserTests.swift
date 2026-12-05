@@ -306,7 +306,11 @@ final class WorkspaceFileBrowserTests: XCTestCase {
     XCTAssertFalse(preview.isPartial)
     XCTAssertEqual(try Data(contentsOf: preview.url), bytes)
     browser.clearPreview()
-    XCTAssertFalse(FileManager.default.fileExists(atPath: preview.url.path))
+    let previewPath = preview.url.path
+    let removed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      !FileManager.default.fileExists(atPath: previewPath)
+    }, object: nil)
+    await fulfillment(of: [removed], timeout: 10)
     browser.save(file)
     await browser.operation?.value
     XCTAssertEqual(try Data(contentsOf: XCTUnwrap(browser.download).url), bytes)

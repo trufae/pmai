@@ -3,6 +3,7 @@ import UIKit
 
 struct WorkspaceReviewsView: View {
   let conversation: Conversation
+  let timelineRevision: Int?
   let isResponding: Bool
   let remoteLocation: FileBrowserLocation?
   let isOffline: Bool
@@ -12,6 +13,7 @@ struct WorkspaceReviewsView: View {
   @State private var showingNewReview = false
   @State private var targetURL = ""
   @State private var hostDrafts: [WorkspaceReviewDraft] = []
+  @State private var chatDrafts: [WorkspaceReviewDraft] = []
   @State private var loadError: String?
   @State private var refreshID = 0
 
@@ -22,8 +24,12 @@ struct WorkspaceReviewsView: View {
   }
 
   private var drafts: [WorkspaceReviewDraft] {
-    let chatDrafts = WorkspaceReviewDraft.collect(from: conversation.messages, isResponding: isResponding)
-    return (chatDrafts + hostDrafts).sorted { $0.date > $1.date }
+    (chatDrafts + hostDrafts).sorted { $0.date > $1.date }
+  }
+
+  private struct ChatRefresh: Equatable {
+    let revision: Int?
+    let isResponding: Bool
   }
 
   private var target: WorkspaceReviewTarget? { WorkspaceReviewTarget(targetURL) }
@@ -73,6 +79,15 @@ struct WorkspaceReviewsView: View {
     .task(id: Refresh(count: refreshID, location: remoteLocation?.id, offline: isOffline)) {
       guard let remoteLocation, !isOffline else { return }
       await loadHostDrafts(remoteLocation)
+    }
+    .task(id: ChatRefresh(revision: timelineRevision, isResponding: isResponding)) {
+      let messages = conversation.messages
+      let responding = isResponding
+      let drafts = await SidebarSearch.prepare {
+        WorkspaceReviewDraft.collect(from: messages, isResponding: responding)
+      }
+      guard !Task.isCancelled else { return }
+      chatDrafts = drafts
     }
     .alert("Draft Review", isPresented: $showingNewReview) {
       TextField("Pull request or issue URL", text: $targetURL)

@@ -3,8 +3,8 @@ import MaiACP
 import MaiCore
 import MaiStandardTools
 
-struct WorkspaceReviewTarget: Hashable {
-  enum Kind: String { case pullRequest = "PR", mergeRequest = "MR", issue = "Issue" }
+struct WorkspaceReviewTarget: Hashable, Sendable {
+  enum Kind: String, Sendable { case pullRequest = "PR", mergeRequest = "MR", issue = "Issue" }
 
   let url: URL
   let kind: Kind
@@ -65,7 +65,7 @@ struct WorkspaceReviewTarget: Hashable {
   func hash(into hasher: inout Hasher) { hasher.combine(url) }
 }
 
-struct WorkspaceReviewDraft: Identifiable {
+struct WorkspaceReviewDraft: Identifiable, Sendable {
   let id: String
   let target: WorkspaceReviewTarget
   let text: String
@@ -95,6 +95,7 @@ struct WorkspaceReviewDraft: Identifiable {
     }
 
     for message in messages {
+      if Task.isCancelled { return [] }
       if message.role == .user {
         finishTurn()
         request = message
