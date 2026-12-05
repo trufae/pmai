@@ -1,6 +1,8 @@
 import Foundation
 import MaiACP
 import MaiCore
+import SwiftUI
+import UIKit
 import XCTest
 
 @testable import PocketMai
@@ -560,7 +562,7 @@ final class RemoteMessageActionTests: XCTestCase {
     }
   }
 
-  func testCachedConversationCanBeSelectedAndPinnedDuringPendingDiscovery() async throws {
+  func testSidebarAndComposerRemainUsableDuringPendingDiscovery() async throws {
     try await withChat { chat, store, fixture, _ in
       let requested = expectation(description: "Remote discovery requested")
       let stopped = expectation(description: "Remote discovery cancelled")
@@ -579,6 +581,46 @@ final class RemoteMessageActionTests: XCTestCase {
       await store.flushPersistence()
       XCTAssertTrue(navigation.isConversationPinned(chat.conversation.id))
       XCTAssertTrue(navigation.loading)
+      try await withLocalStore { local in
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previousWindow = scene.keyWindow
+        let composer = ChatComposer(store: local, remoteChat: chat, remoteHosts: navigation,
+          placeholder: "Type a remote message", conversationID: chat.conversation.id,
+          isResponding: false, isKeyboardVisible: false, isCollapsed: false,
+          onExpand: {}, onBrowseRemoteFiles: {}, onOpenRemoteTerminal: {},
+          queuedMessagePendingEdit: .constant(nil), liveVoiceSession: LiveVoiceSession())
+          .environmentObject(local)
+          .environmentObject(TTSPlayer.shared)
+        let host = UIHostingController(rootView: composer)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer {
+          window.isHidden = true
+          previousWindow?.makeKeyAndVisible()
+        }
+
+        func editor(in view: UIView) -> (any UITextInput)? {
+          if let field = view as? UITextField { return field }
+          if let field = view as? UITextView { return field }
+          return view.subviews.lazy.compactMap { editor(in: $0) }.first
+        }
+        let viewDeadline = ContinuousClock.now + .seconds(5)
+        while editor(in: host.view) == nil, ContinuousClock.now < viewDeadline {
+          host.view.layoutIfNeeded()
+          try await Task.sleep(for: .milliseconds(20))
+        }
+        let input = try XCTUnwrap(editor(in: host.view))
+        _ = (input as? UIView)?.becomeFirstResponder()
+        let draft = "Typed while the host was busy"
+        input.insertText(draft)
+        let draftDeadline = ContinuousClock.now + .seconds(10)
+        while local.draftText(for: chat.conversation.id) != draft, ContinuousClock.now < draftDeadline {
+          try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(local.draftText(for: chat.conversation.id), draft)
+        XCTAssertTrue(navigation.loading)
+      }
 
       navigation.selectHost(nil, isOffline: false)
       await fulfillment(of: [stopped], timeout: 10)

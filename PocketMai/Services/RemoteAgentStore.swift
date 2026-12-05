@@ -3,6 +3,7 @@ import MaiACP
 import MaiCore
 import Observation
 import Security
+import Synchronization
 
 struct RemoteAgentBookmark: Codable, Identifiable, Sendable {
   var id = UUID()
@@ -139,6 +140,16 @@ private extension ACPWorkspaceSnapshot {
   }
 }
 
+private final class RemoteCacheWrites: Sendable {
+  struct Write: Sendable {
+    var bookmarks: [RemoteAgentBookmark]
+    var completions: [CheckedContinuation<Void, any Error>] = []
+    var reportsBackgroundFailure = false
+  }
+
+  let pending = Mutex<Write?>(nil)
+}
+
 private extension ACPConversationMessage {
   func presentation(createdAt fallback: Date) -> ChatMessage {
     var text = text
@@ -195,7 +206,7 @@ final class RemoteAgentStore {
   @ObservationIgnored private var loadTask: Task<[RemoteAgentBookmark], Error>?
   private(set) var isLoaded = false
   private(set) var cacheRevision = 0
-  @ObservationIgnored private var pendingCacheWrite: DispatchWorkItem?
+  private let cacheWrites = RemoteCacheWrites()
   private let file: URL
   private let persistenceQueue = DispatchQueue(label: "io.github.trufae.mai.remote-cache", qos: .utility)
   @ObservationIgnored private var changingCredentials = false
@@ -457,9 +468,9 @@ final class RemoteAgentStore {
       let host = connections[index]
       let revision = cacheRevision
       let selected = selectedDrafts(in: hostID)
-      let merged = await Task.detached(priority: .userInitiated) {
+      let merged = await SidebarSearch.prepare {
         Self.mergeWorkspace(snapshot, into: host, keeping: selected)
-      }.value
+      }
       guard !Task.isCancelled else { return }
       // Rebase discovery on intervening chat edits, pins and draft selections.
       guard cacheRevision == revision, selectedDrafts(in: hostID) == selected else { continue }
@@ -490,6 +501,7 @@ final class RemoteAgentStore {
       chat.sessionID.map { ($0, index) }
     }, uniquingKeysWith: { first, _ in first })
     for session in snapshot.sessions {
+      if Task.isCancelled { return nil }
       if let chatIndex = sessionIndices[session.sessionID] {
         if (chats[chatIndex].messages.isEmpty
           || (session.updatedAt ?? .distantPast) >= chats[chatIndex].updatedAt
@@ -820,32 +832,45 @@ final class RemoteAgentStore {
   }
 
   private func save() async throws {
-    let snapshot = connections
-    let file = file
-    pendingCacheWrite?.cancel()
-    // Explicit edits can report failures after the ordered write completes.
-    try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-      persistenceQueue.async {
-        continuation.resume(with: Result { try Self.write(snapshot, to: file) })
-      }
+    try await withCheckedThrowingContinuation {
+      enqueueCacheWrite(completion: $0)
     }
   }
 
   private func saveInBackground() {
+    enqueueCacheWrite(completion: nil)
+  }
+
+  private func enqueueCacheWrite(completion: CheckedContinuation<Void, any Error>?) {
     let snapshot = connections
     let file = file
-    pendingCacheWrite?.cancel()
-    let operation: @Sendable () -> Void = { [weak self] in
-      do {
-        try Self.write(snapshot, to: file)
-      } catch {
+    let cacheWrites = cacheWrites
+    // Keep only the newest queued snapshot while the disk is busy. Explicit
+    // saves still wait for a write that contains their edit or a newer state.
+    let needsWorker = cacheWrites.pending.withLock { pending in
+      let needsWorker = pending == nil
+      var write = pending ?? RemoteCacheWrites.Write(bookmarks: snapshot)
+      write.bookmarks = snapshot
+      if let completion { write.completions.append(completion) }
+      else { write.reportsBackgroundFailure = true }
+      pending = write
+      return needsWorker
+    }
+    guard needsWorker else { return }
+    persistenceQueue.async { [weak self] in
+      let write = cacheWrites.pending.withLock { pending in
+        let write = pending
+        pending = nil
+        return write
+      }
+      guard let write else { return }
+      let result = Result { try Self.write(write.bookmarks, to: file) }
+      for completion in write.completions { completion.resume(with: result) }
+      if write.reportsBackgroundFailure, case .failure(let error) = result {
         let message = error.localizedDescription
         Task { @MainActor [weak self] in self?.error = message }
       }
     }
-    let write = DispatchWorkItem(block: operation)
-    pendingCacheWrite = write
-    persistenceQueue.async(execute: write)
   }
 
   func flushPersistence() async {
