@@ -136,7 +136,7 @@ final class RemoteHostTests: XCTestCase {
       XCTAssertEqual(Set(cleaned.conversations?.map(\.id) ?? []), [selected.id, unsent.id])
       XCTAssertEqual(cleaned.workspace?.sessions.map(\.sessionID), ["active-history"])
 
-      store.updateWorkspace(original.id, snapshot: snapshot)
+      await store.updateWorkspace(original.id, snapshot: snapshot)
       let existing = try XCTUnwrap(hosts.conversations.first { $0.sessionID == "active-history" })
       XCTAssertEqual(Set(hosts.conversations.map(\.id)), [selected.id, unsent.id, existing.id])
       XCTAssertEqual(Set(hosts.recentConversations.map(\.id)), [unsent.id, existing.id])
@@ -268,7 +268,7 @@ final class RemoteHostTests: XCTestCase {
     XCTAssertFalse(SidebarSearch.matches("missing", in: ["Title", "Different contents"]))
   }
 
-  func testRemoteConversationPinsPersistOfflineAndStayIsolatedBetweenHostsAndFolders() throws {
+  func testRemoteConversationPinsPersistOfflineAndStayIsolatedBetweenHostsAndFolders() async throws {
     let oldest = RemoteAgentConversation(
       cwd: "/work", sessionID: "oldest", title: "Oldest", updatedAt: Date(timeIntervalSince1970: 100))
     let newer = RemoteAgentConversation(
@@ -282,7 +282,7 @@ final class RemoteHostTests: XCTestCase {
     let second = RemoteAgentBookmark(
       name: "OpenCode", url: try XCTUnwrap(URL(string: "https://second.example")), cwd: "/work",
       conversations: [oldest, newer, newest], backend: .openCode)
-    try withStore([first, second]) { store, file in
+    try await withStore([first, second]) { store, file in
       let hosts = HostNavigationStore(remotes: store)
       hosts.selectHost(first.id, isOffline: true)
       hosts.selectedConversationID = newest.id
@@ -309,6 +309,7 @@ final class RemoteHostTests: XCTestCase {
       hosts.selectHost(second.id, isOffline: true)
       XCTAssertFalse(hosts.isConversationPinned(oldest.id))
       hosts.toggleConversationPin(newest.id)
+      await store.flushPersistence()
       let restored = RemoteAgentStore(file: file)
       XCTAssertEqual(
         restored.host(first.id)?.pinnedConversationIDs,
@@ -321,6 +322,7 @@ final class RemoteHostTests: XCTestCase {
       navigation.toggleConversationPin(oldest.id)
       navigation.toggleConversationPin(elsewhere.id)
       restored.deleteConversation(newer.id, hostID: first.id)
+      await restored.flushPersistence()
       let deleted = RemoteAgentStore(file: file)
       XCTAssertNil(deleted.host(first.id)?.pinnedConversationIDs)
       XCTAssertEqual(deleted.host(second.id)?.pinnedConversationIDs, [newest.id])
@@ -335,31 +337,33 @@ final class RemoteHostTests: XCTestCase {
       let session = ACPSessionInfo(
         sessionID: "opaque-session", cwd: "/work", title: "Original",
         updatedAt: Date(timeIntervalSince1970: 100))
-      store.updateWorkspace(original.id, snapshot: .init(sessions: [session]))
+      await store.updateWorkspace(original.id, snapshot: .init(sessions: [session]))
       let host = try XCTUnwrap(store.host(original.id))
       var activeSnapshot = try XCTUnwrap(host.conversations?.first)
       store.toggleConversationPin(hostID: original.id, conversationID: activeSnapshot.id)
       var refreshed = session
       refreshed.title = "Renamed"
       refreshed.updatedAt = Date(timeIntervalSince1970: 200)
-      store.updateWorkspace(original.id, snapshot: .init(sessions: [refreshed]))
+      await store.updateWorkspace(original.id, snapshot: .init(sessions: [refreshed]))
       store.reconnect(original.id)
       await store.flushPersistence()
       XCTAssertEqual(store.host(original.id)?.conversations?.first?.id, activeSnapshot.id)
       XCTAssertEqual(store.host(original.id)?.conversations?.first?.title, "Renamed")
       activeSnapshot.messages = [.init(role: "assistant", text: "Streaming response")]
       store.update(original.id, conversation: activeSnapshot)
+      await store.flushPersistence()
       XCTAssertEqual(
         RemoteAgentStore(file: file).host(original.id)?.pinnedConversationIDs,
         [activeSnapshot.id])
       store.toggleConversationPin(hostID: original.id, conversationID: activeSnapshot.id)
       store.update(original.id, conversation: activeSnapshot)
+      await store.flushPersistence()
       XCTAssertNil(RemoteAgentStore(file: file).host(original.id)?.pinnedConversationIDs)
       XCTAssertEqual(store.host(original.id)?.conversations?.count, 1)
     }
   }
 
-  func testRemoteFolderPinsPersistOfflineAndStayIsolatedBetweenHosts() throws {
+  func testRemoteFolderPinsPersistOfflineAndStayIsolatedBetweenHosts() async throws {
     let folders: [ACPWorkspaceFolder] = [
       .init(cwd: "/one", name: "One"), .init(cwd: "/two", name: "Two"),
       .init(cwd: "/three", name: "Three"),
@@ -370,7 +374,7 @@ final class RemoteHostTests: XCTestCase {
     let second = RemoteAgentBookmark(
       name: "OpenCode", url: try XCTUnwrap(URL(string: "https://second.example")), cwd: "/one",
       workspace: .init(folders: folders), backend: .openCode)
-    try withStore([first, second]) { store, file in
+    try await withStore([first, second]) { store, file in
       let hosts = HostNavigationStore(remotes: store)
       hosts.selectHost(first.id, isOffline: true)
       XCTAssertEqual(hosts.folders.map(\.cwd), ["/one", "/two", "/three"])
@@ -388,6 +392,7 @@ final class RemoteHostTests: XCTestCase {
       XCTAssertEqual(hosts.folders.map(\.cwd), ["/one", "/two", "/three"])
       hosts.toggleFolderPin("/three")
       XCTAssertEqual(hosts.folders.map(\.cwd), ["/three", "/one", "/two"])
+      await store.flushPersistence()
       let restored = RemoteAgentStore(file: file)
       XCTAssertEqual(restored.host(first.id)?.pinnedFolderPaths, ["/two", "/three"])
       XCTAssertEqual(restored.host(second.id)?.pinnedFolderPaths, ["/three"])
@@ -396,6 +401,7 @@ final class RemoteHostTests: XCTestCase {
         ["/two", "/three", "/one"])
       store.toggleFolderPin(hostID: first.id, cwd: "/two")
       store.toggleFolderPin(hostID: first.id, cwd: "/three")
+      await store.flushPersistence()
       let unpinned = RemoteAgentStore(file: file)
       let unpinnedHost = try XCTUnwrap(unpinned.host(first.id))
       XCTAssertNil(unpinnedHost.pinnedFolderPaths)
@@ -450,7 +456,7 @@ final class RemoteHostTests: XCTestCase {
     }
   }
 
-  func testAddedRemoteFolderAppearsBeforeFirstChatAndSurvivesRefreshAndReload() throws {
+  func testAddedRemoteFolderAppearsBeforeFirstChatAndSurvivesRefreshAndReload() async throws {
     let snapshot = ACPWorkspaceSnapshot(folders: [.init(cwd: "/work", name: "Work")])
     let first = RemoteAgentBookmark(
       name: "First", url: try XCTUnwrap(URL(string: "wss://first.example/acp")), cwd: "/work",
@@ -458,7 +464,7 @@ final class RemoteHostTests: XCTestCase {
     let second = RemoteAgentBookmark(
       name: "Second", url: try XCTUnwrap(URL(string: "https://second.example")), cwd: "/work",
       workspace: snapshot, backend: .openCode)
-    try withStore([first, second]) { store, file in
+    try await withStore([first, second]) { store, file in
       let hosts = HostNavigationStore(remotes: store)
       hosts.selectHost(first.id, isOffline: true)
       store.addFolder(hostID: first.id, cwd: "/work/new")
@@ -470,7 +476,8 @@ final class RemoteHostTests: XCTestCase {
 
       store.addFolder(hostID: first.id, cwd: "/work/new")
       // Discovery can still be serving the inventory from before the first chat.
-      store.updateWorkspace(first.id, snapshot: snapshot)
+      await store.updateWorkspace(first.id, snapshot: snapshot)
+      await store.flushPersistence()
       let restored = RemoteAgentStore(file: file)
       XCTAssertEqual(
         restored.folders(for: try XCTUnwrap(restored.host(first.id))).map(\.cwd),
@@ -480,9 +487,9 @@ final class RemoteHostTests: XCTestCase {
 
       // Once discovered, the server owns the folder's metadata and removal.
       let discovered = ACPWorkspaceFolder(cwd: "/work/new", name: "New Project", icon: "star")
-      store.updateWorkspace(first.id, snapshot: .init(folders: snapshot.folders + [discovered]))
+      await store.updateWorkspace(first.id, snapshot: .init(folders: snapshot.folders + [discovered]))
       XCTAssertEqual(hosts.folders.last, discovered)
-      store.updateWorkspace(first.id, snapshot: snapshot)
+      await store.updateWorkspace(first.id, snapshot: snapshot)
       XCTAssertEqual(hosts.folders.map(\.cwd), ["/work"])
     }
   }
@@ -522,7 +529,7 @@ final class RemoteHostTests: XCTestCase {
     }
   }
 
-  func testFolderActivityUsesLatestKnownDatesAcrossRefreshAndReload() throws {
+  func testFolderActivityUsesLatestKnownDatesAcrossRefreshAndReload() async throws {
     let old = Date(timeIntervalSince1970: 100)
     let recent = Date(timeIntervalSince1970: 200)
     let latest = Date(timeIntervalSince1970: 300)
@@ -546,10 +553,11 @@ final class RemoteHostTests: XCTestCase {
           cwd: "/cached", sessionID: "three", updatedAt: latest,
           messages: [.init(role: "user", text: "Local update")])
       ], workspace: snapshot)
-    try withStore([host]) { store, file in
+    try await withStore([host]) { store, file in
       XCTAssertEqual(store.folders(for: host).map(\.updatedAt), [latest, recent, latest, nil])
-      store.updateWorkspace(host.id, snapshot: snapshot)
-      store.updateWorkspace(host.id, snapshot: snapshot)
+      await store.updateWorkspace(host.id, snapshot: snapshot)
+      await store.updateWorkspace(host.id, snapshot: snapshot)
+      await store.flushPersistence()
       let restored = RemoteAgentStore(file: file)
       let saved = try XCTUnwrap(restored.host(host.id))
       XCTAssertEqual(restored.folders(for: saved).map(\.updatedAt), [latest, recent, latest, nil])
@@ -567,7 +575,7 @@ final class RemoteHostTests: XCTestCase {
       store.toggleFolderPin(hostID: original.id, cwd: "/two")
       store.toggleFolderPin(hostID: original.id, cwd: "/one")
       let renamed = ACPWorkspaceFolder(cwd: "/two", name: "Renamed", icon: "star", tint: "green")
-      store.updateWorkspace(
+      await store.updateWorkspace(
         original.id,
         snapshot: .init(folders: [
           .init(cwd: "/three", name: "Three"), .init(cwd: "/one", name: "One"), renamed,
@@ -578,11 +586,11 @@ final class RemoteHostTests: XCTestCase {
       let host = try XCTUnwrap(restored.host(original.id))
       XCTAssertEqual(restored.folders(for: host).map(\.cwd), ["/two", "/one", "/three"])
       XCTAssertEqual(restored.folders(for: host).first, renamed)
-      store.updateWorkspace(
+      await store.updateWorkspace(
         original.id, snapshot: .init(folders: [.init(cwd: "/one", name: "One")]))
       XCTAssertEqual(
         store.folders(for: try XCTUnwrap(store.host(original.id))).map(\.cwd), ["/one"])
-      store.updateWorkspace(
+      await store.updateWorkspace(
         original.id, snapshot: .init(folders: [.init(cwd: "/one", name: "One"), renamed]))
       XCTAssertEqual(
         store.folders(for: try XCTUnwrap(store.host(original.id))).map(\.cwd), ["/two", "/one"])
@@ -689,7 +697,7 @@ final class RemoteHostTests: XCTestCase {
     await store.flushPersistence()
   }
 
-  func testLegacyWorkspaceConnectionsBecomeOneHostWithoutLosingChats() throws {
+  func testLegacyWorkspaceConnectionsBecomeOneHostWithoutLosingChats() async throws {
     let url = try XCTUnwrap(URL(string: "wss://worker.example/acp"))
     var first = RemoteAgentBookmark(
       name: "Worker", url: url, cwd: "/work/one",
@@ -701,7 +709,7 @@ final class RemoteHostTests: XCTestCase {
       pinnedFolderPaths: ["/work/two", "/work/one"])
     first.pinnedConversationIDs = [first.id]
     second.pinnedConversationIDs = [second.id, first.id]
-    try withStore([first, second]) { store, file in
+    try await withStore([first, second]) { store, file in
       XCTAssertEqual(store.connections.count, 1)
       let host = try XCTUnwrap(store.connections.first)
       XCTAssertEqual(host.id, first.id)
@@ -712,6 +720,7 @@ final class RemoteHostTests: XCTestCase {
         Set(store.conversations(for: host).compactMap(\.sessionID)), Set(["one", "two"]))
       let newChat = RemoteAgentConversation(cwd: "/work/one", title: "New conversation")
       store.update(host.id, conversation: newChat)
+      await store.flushPersistence()
       let reloaded = RemoteAgentStore(file: file)
       let reloadedHost = try XCTUnwrap(reloaded.connections.first)
       XCTAssertEqual(reloadedHost.pinnedConversationIDs, [first.id, second.id])
@@ -720,32 +729,34 @@ final class RemoteHostTests: XCTestCase {
     }
   }
 
-  func testDiscoveryKeepsOpaqueSessionIdentityAndIsolatesHosts() throws {
+  func testDiscoveryKeepsOpaqueSessionIdentityAndIsolatesHosts() async throws {
     let first = RemoteAgentBookmark(
       name: "First", url: try XCTUnwrap(URL(string: "wss://first.example/acp")), cwd: "/work")
     let second = RemoteAgentBookmark(
       name: "Second", url: try XCTUnwrap(URL(string: "wss://second.example/acp")), cwd: "/work")
-    try withStore([first, second]) { store, file in
+    try await withStore([first, second]) { store, file in
       let snapshot = ACPWorkspaceSnapshot(
         folders: [.init(cwd: "/work", name: "Project")],
         sessions: [.init(sessionID: "opaque-session", cwd: "/work", title: "Remote chat")])
-      store.updateWorkspace(first.id, snapshot: snapshot)
+      await store.updateWorkspace(first.id, snapshot: snapshot)
       let firstHost = try XCTUnwrap(store.host(first.id))
       let chat = try XCTUnwrap(store.conversations(for: firstHost).first)
-      store.updateWorkspace(first.id, snapshot: snapshot)
+      await store.updateWorkspace(first.id, snapshot: snapshot)
       XCTAssertEqual(
         store.conversations(for: try XCTUnwrap(store.host(first.id))).first?.id, chat.id)
       XCTAssertTrue(store.conversations(for: try XCTUnwrap(store.host(second.id))).isEmpty)
       var updated = chat
       updated.messages = [.init(role: "user", text: "Continue")]
       store.update(first.id, conversation: updated)
+      await store.flushPersistence()
       let reloaded = RemoteAgentStore(file: file)
       XCTAssertEqual(
         reloaded.conversations(for: try XCTUnwrap(reloaded.host(first.id))).first?.messages.first?
           .text, "Continue")
       XCTAssertTrue(reloaded.conversations(for: try XCTUnwrap(reloaded.host(second.id))).isEmpty)
       store.deleteConversation(chat.id, hostID: first.id)
-      store.updateWorkspace(first.id, snapshot: .init())
+      await store.updateWorkspace(first.id, snapshot: .init())
+      await store.flushPersistence()
       let deleted = RemoteAgentStore(file: file)
       XCTAssertTrue(deleted.conversations(for: try XCTUnwrap(deleted.host(first.id))).isEmpty)
     }
@@ -954,14 +965,14 @@ func backgroundRemoteCachePersistence() async throws {
     let store = RemoteAgentStore(file: file)
     var chat = RemoteAgentConversation(cwd: "/work")
     chat.title = "Earlier response"
-    store.update(host.id, conversation: chat, inBackground: true)
+    store.update(host.id, conversation: chat)
     chat.title = "Latest response"
-    store.update(host.id, conversation: chat, inBackground: true)
+    store.update(host.id, conversation: chat)
     await store.flushPersistence()
     #expect(RemoteAgentStore(file: file).host(host.id)?.conversations?.first?.title == "Latest response")
 
     chat.title = "Pending update"
-    store.update(host.id, conversation: chat, inBackground: true)
+    store.update(host.id, conversation: chat)
     store.deleteConversation(chat.id, hostID: host.id)
     await store.flushPersistence()
     #expect(RemoteAgentStore(file: file).host(host.id)?.conversations?.isEmpty == true)

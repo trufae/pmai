@@ -175,11 +175,15 @@ struct RemoteUnsentMessage: Codable, Identifiable, Equatable, Sendable {
 @MainActor @Observable
 final class RemoteAgentStore {
   static let shared = RemoteAgentStore()
-  private(set) var connections: [RemoteAgentBookmark] = []
+  private(set) var connections: [RemoteAgentBookmark] = [] {
+    didSet { cacheRevision += 1 }
+  }
   private(set) var failedHostIDs: Set<UUID> = []
   var error: String?
   @ObservationIgnored private var draftSelections: [UUID: (hostID: UUID, conversationID: UUID)] = [:]
   @ObservationIgnored private var didPruneStoredDrafts = false
+  @ObservationIgnored private var cacheRevision = 0
+  @ObservationIgnored private var pendingCacheWrite: DispatchWorkItem?
   private let file: URL
   private let persistenceQueue = DispatchQueue(label: "io.github.trufae.mai.remote-cache", qos: .utility)
   nonisolated private static let keychainService = "io.github.trufae.mai.acp-gateway"
@@ -367,7 +371,7 @@ final class RemoteAgentStore {
     try save()
   }
 
-  func update(_ hostID: UUID, conversation: RemoteAgentConversation, inBackground: Bool = false) {
+  func update(_ hostID: UUID, conversation: RemoteAgentConversation) {
     guard let index = connections.firstIndex(where: { $0.id == hostID }) else { return }
     let host = connections[index]
     guard shouldKeep(conversation, in: host) else { return }
@@ -380,18 +384,38 @@ final class RemoteAgentStore {
       chats.append(conversation)
     }
     connections[index].conversations = chats
-    if inBackground {
-      saveInBackground()
-    } else {
-      do { try save() } catch { self.error = error.localizedDescription }
+    saveInBackground()
+  }
+
+  func updateWorkspace(_ hostID: UUID, snapshot: ACPWorkspaceSnapshot) async {
+    let hostRevision = host(hostID)?.revision
+    while !Task.isCancelled,
+      let index = connections.firstIndex(where: { $0.id == hostID }),
+      connections[index].revision == hostRevision
+    {
+      let host = connections[index]
+      let revision = cacheRevision
+      let selected = selectedDrafts(in: hostID)
+      let merged = await Task.detached(priority: .userInitiated) {
+        Self.mergeWorkspace(snapshot, into: host, keeping: selected)
+      }.value
+      guard !Task.isCancelled else { return }
+      // Rebase discovery on intervening chat edits, pins and draft selections.
+      guard cacheRevision == revision, selectedDrafts(in: hostID) == selected else { continue }
+      if let merged {
+        connections[index] = merged
+        saveInBackground()
+      }
+      return
     }
   }
 
-  func updateWorkspace(_ hostID: UUID, snapshot: ACPWorkspaceSnapshot, inBackground: Bool = false) {
-    guard let index = connections.firstIndex(where: { $0.id == hostID }) else { return }
+  nonisolated private static func mergeWorkspace(
+    _ snapshot: ACPWorkspaceSnapshot, into host: RemoteAgentBookmark, keeping selected: Set<UUID>
+  ) -> RemoteAgentBookmark? {
     var snapshot = snapshot
     snapshot.sessions = snapshot.historySessions
-    var host = connections[index]
+    var host = host
     var changed = host.workspace != snapshot
     host.workspace = snapshot
     let discoveredPaths = Set(snapshot.folders.map(\.cwd))
@@ -424,15 +448,10 @@ final class RemoteAgentStore {
         changed = true
       }
     }
-    let kept = prunedConversations(chats, in: host)
-    guard changed || kept.count != chats.count else { return }
+    let kept = prunedConversations(chats, in: host, keeping: selected)
+    guard changed || kept.count != chats.count else { return nil }
     host.conversations = kept
-    connections[index] = host
-    if inBackground {
-      saveInBackground()
-    } else {
-      do { try save() } catch { self.error = error.localizedDescription }
-    }
+    return host
   }
 
   func deleteConversation(_ id: UUID, hostID: UUID) {
@@ -444,7 +463,7 @@ final class RemoteAgentStore {
     if connections[index].pinnedConversationIDs?.isEmpty == true {
       connections[index].pinnedConversationIDs = nil
     }
-    do { try save() } catch { self.error = error.localizedDescription }
+    saveInBackground()
   }
 
   func host(_ id: UUID?) -> RemoteAgentBookmark? {
@@ -458,7 +477,7 @@ final class RemoteAgentStore {
   func toggleHostPin(_ id: UUID) {
     guard let index = connections.firstIndex(where: { $0.id == id }) else { return }
     connections[index].isPinned = connections[index].isPinned == true ? nil : true
-    do { try save() } catch { self.error = error.localizedDescription }
+    saveInBackground()
   }
 
   func setConnectionFailed(_ failed: Bool, for id: UUID) {
@@ -503,7 +522,7 @@ final class RemoteAgentStore {
       connections[index].addedFolderPaths?.contains(cwd) != true else { return }
     // A chosen folder may not be in the host's inventory until its first chat starts.
     connections[index].addedFolderPaths = (connections[index].addedFolderPaths ?? []) + [cwd]
-    do { try save() } catch { self.error = error.localizedDescription }
+    saveInBackground()
   }
 
   func folders(for host: RemoteAgentBookmark) -> [ACPWorkspaceFolder] {
@@ -536,7 +555,7 @@ final class RemoteAgentStore {
     var pins = connections[index].pinnedFolderPaths ?? []
     FolderPinning.toggle(cwd, in: &pins)
     connections[index].pinnedFolderPaths = pins.isEmpty ? nil : pins
-    do { try save() } catch { self.error = error.localizedDescription }
+    saveInBackground()
   }
 
   func conversations(
@@ -580,7 +599,7 @@ final class RemoteAgentStore {
       let oldCount = host.conversations?.count
       host.workspace?.sessions = oldSnapshot?.historySessions ?? []
       if let chats = host.conversations {
-        let kept = prunedConversations(chats, in: host)
+        let kept = Self.prunedConversations(chats, in: host, keeping: selectedDrafts(in: host.id))
         if kept.count != chats.count, host.workspace == nil {
           // Older offline caches also use chat paths as their folder inventory.
           var known: Set<String> = [""]
@@ -597,23 +616,29 @@ final class RemoteAgentStore {
     if changed { saveInBackground() }
   }
 
-  private func prunedConversations(_ chats: [RemoteAgentConversation], in host: RemoteAgentBookmark)
-    -> [RemoteAgentConversation]
-  {
-    let listed = Set(host.workspace?.sessions.map(\.sessionID) ?? [])
-    return chats.filter { shouldKeep($0, in: host, listedSessions: listed) }
+  private func selectedDrafts(in hostID: UUID) -> Set<UUID> {
+    Set(draftSelections.values.lazy.filter { $0.hostID == hostID }.map(\.conversationID))
   }
 
-  private func shouldKeep(
-    _ chat: RemoteAgentConversation, in host: RemoteAgentBookmark, listedSessions: Set<String>? = nil
-  ) -> Bool {
+  nonisolated private static func prunedConversations(
+    _ chats: [RemoteAgentConversation], in host: RemoteAgentBookmark, keeping selected: Set<UUID>
+  ) -> [RemoteAgentConversation]
+  {
+    let listed = Set(host.workspace?.sessions.map(\.sessionID) ?? [])
+    let pinned = Set(host.pinnedConversationIDs ?? [])
+    return chats.filter { chat in
+      !chat.isDisposable || selected.contains(chat.id) || pinned.contains(chat.id)
+        || chat.sessionID.map { listed.contains($0) } == true
+    }
+  }
+
+  private func shouldKeep(_ chat: RemoteAgentConversation, in host: RemoteAgentBookmark) -> Bool {
     if !chat.isDisposable || host.pinnedConversationIDs?.contains(chat.id) == true { return true }
     if draftSelections.values.contains(where: { $0.hostID == host.id && $0.conversationID == chat.id }) {
       return true
     }
     guard let sessionID = chat.sessionID else { return false }
-    return listedSessions?.contains(sessionID)
-      ?? (host.workspace?.sessions.contains { $0.sessionID == sessionID } == true)
+    return host.workspace?.sessions.contains { $0.sessionID == sessionID } == true
   }
 
   func toggleConversationPin(hostID: UUID, conversationID: UUID) {
@@ -629,10 +654,12 @@ final class RemoteAgentStore {
     }
     connections[index].pinnedConversationIDs = pins.isEmpty ? nil : pins
     let host = connections[index]
-    if let chats = host.conversations {
-      connections[index].conversations = prunedConversations(chats, in: host)
+    if let chats = host.conversations, let chat = chats.first(where: { $0.id == conversationID }),
+      !shouldKeep(chat, in: host)
+    {
+      connections[index].conversations?.removeAll { $0.id == conversationID }
     }
-    do { try save() } catch { self.error = error.localizedDescription }
+    saveInBackground()
   }
 
   private func migrateConnections() {
@@ -690,14 +717,16 @@ final class RemoteAgentStore {
   private func save() throws {
     let snapshot = connections
     let file = file
-    // Explicit edits keep their synchronous error contract and follow queued chat writes.
+    pendingCacheWrite?.cancel()
+    // Explicit edits keep their error contract and follow any in-flight write.
     try persistenceQueue.sync { try Self.write(snapshot, to: file) }
   }
 
   private func saveInBackground() {
     let snapshot = connections
     let file = file
-    persistenceQueue.async { [weak self] in
+    pendingCacheWrite?.cancel()
+    let write = DispatchWorkItem { [weak self] in
       do {
         try Self.write(snapshot, to: file)
       } catch {
@@ -705,6 +734,8 @@ final class RemoteAgentStore {
         Task { @MainActor [weak self] in self?.error = message }
       }
     }
+    pendingCacheWrite = write
+    persistenceQueue.async(execute: write)
   }
 
   func flushPersistence() async {
@@ -1224,7 +1255,7 @@ final class RemoteAgentChat {
         id: UUID(uuidString: result.sessionID) ?? UUID(), cwd: result.cwd,
         sessionID: result.sessionID, title: result.title, updatedAt: result.updatedAt ?? Date(),
         messages: messages, systemPrompt: conversation.systemPrompt)
-      store.update(bookmark.id, conversation: copy, inBackground: true)
+      store.update(bookmark.id, conversation: copy)
       return copy
     } catch {
       if generation == attempt, !Task.isCancelled { self.error = error.localizedDescription }
@@ -1722,6 +1753,6 @@ final class RemoteAgentChat {
     guard !deleted else { return }
     if conversation.sessionID != sessionID { conversation.sessionID = sessionID }
     if conversation.messages != messages { conversation.messages = messages }
-    store.update(bookmark.id, conversation: conversation, inBackground: true)
+    store.update(bookmark.id, conversation: conversation)
   }
 }

@@ -364,7 +364,10 @@ final class HostNavigationStore {
         if connected { reconnectDelay = 1 }
         remotes.setConnectionFailed(!connected, for: host.id)
         supportsDiscovery = snapshot != nil
-        if let snapshot { remotes.updateWorkspace(host.id, snapshot: snapshot, inBackground: true) }
+        if let snapshot {
+          await remotes.updateWorkspace(host.id, snapshot: snapshot)
+          guard generation == attempt, !Task.isCancelled else { return }
+        }
         // A selected folder can be valid before it appears in the project inventory.
         if selectedFolderID?.isEmpty != false, let cwd = folders.first?.cwd
         {
