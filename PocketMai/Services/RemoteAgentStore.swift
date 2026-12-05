@@ -186,6 +186,10 @@ final class RemoteAgentStore {
   @ObservationIgnored private var pendingCacheWrite: DispatchWorkItem?
   private let file: URL
   private let persistenceQueue = DispatchQueue(label: "io.github.trufae.mai.remote-cache", qos: .utility)
+  @ObservationIgnored private var changingCredentials = false
+  @ObservationIgnored private var credentialWaiters: [CheckedContinuation<Void, Never>] = []
+  nonisolated private static let keychainQueue = DispatchQueue(
+    label: "io.github.trufae.mai.remote-keychain", qos: .userInitiated)
   nonisolated private static let keychainService = "io.github.trufae.mai.acp-gateway"
 
   init(file: URL? = nil) {
@@ -208,9 +212,9 @@ final class RemoteAgentStore {
   @discardableResult
   func add(
     _ profile: ACPRemoteConnection, replacing hostID: UUID? = nil, accentColor: String? = nil
-  ) throws -> UUID {
+  ) async throws -> UUID {
     try profile.validate()
-    return try add(
+    return try await add(
       name: profile.name, url: profile.url, token: profile.token, cwd: profile.cwd,
       backend: .acp, requiresApproval: profile.requiresApproval,
       connectionProtocol: profile.connectionProtocol, replacing: hostID, accentColor: accentColor,
@@ -220,10 +224,10 @@ final class RemoteAgentStore {
   @discardableResult
   func add(
     _ profile: OpenCodeConnection, replacing hostID: UUID? = nil, accentColor: String? = nil
-  ) throws -> UUID {
+  ) async throws -> UUID {
     let validated = try OpenCodeConnection(
       name: profile.name, url: profile.url, token: profile.token, cwd: profile.cwd)
-    return try add(
+    return try await add(
       name: validated.name, url: validated.url, token: validated.token, cwd: validated.cwd,
       backend: .openCode, requiresApproval: false, connectionProtocol: nil,
       replacing: hostID, accentColor: accentColor)
@@ -233,60 +237,63 @@ final class RemoteAgentStore {
     name: String, url: URL, token: String, cwd: String, backend: RemoteAgentBackend,
     requiresApproval: Bool?, connectionProtocol: ACPRemoteProtocol?,
     replacing hostID: UUID?, accentColor: String?, forwirohInvitation: String? = nil
-  ) throws -> UUID {
-    // Reimporting the same endpoint updates its token without losing the chat.
-    let existing = connections.firstIndex {
-      hostID != nil ? $0.id == hostID : $0.url == url
+  ) async throws -> UUID {
+    try await changeCredentials {
+      // Reimporting the same endpoint updates its token without losing the chat.
+      let existing = connections.firstIndex {
+        hostID != nil ? $0.id == hostID : $0.url == url
+      }
+      guard hostID == nil || existing != nil else {
+        throw JSONRPCError.invalidParams("This host changed while editing. Open it and try again.")
+      }
+      if let existing, connections[existing].url != url,
+        connections.contains(where: { $0.url == url })
+      {
+        throw JSONRPCError.invalidParams("A host with this gateway URL already exists.")
+      }
+      let id = existing.map { connections[$0].id } ?? UUID()
+      try await Self.keychain {
+        try Self.writeToken(token, for: id, allowsAdding: true)
+      }
+      if let existing {
+        connections[existing].name = name
+        connections[existing].cwd = cwd
+        connections[existing].url = url
+        connections[existing].accentColor = accentColor
+        connections[existing].requiresApproval = requiresApproval
+        connections[existing].forwirohInvitation = forwirohInvitation
+        connections[existing].connectionProtocol = connectionProtocol
+        connections[existing].backend = backend
+        connections[existing].revision = UUID()
+      } else {
+        connections.append(
+          RemoteAgentBookmark(
+            id: id, name: name, url: url, cwd: cwd, accentColor: accentColor,
+            requiresApproval: requiresApproval, forwirohInvitation: forwirohInvitation,
+            connectionProtocol: connectionProtocol,
+            backend: backend))
+      }
+      setConnectionFailed(false, for: id)
+      try await save()
+      Task { await PocketMaiRemoteTools.shared.revoke(host: id.uuidString.lowercased()) }
+      return id
     }
-    guard hostID == nil || existing != nil else {
-      throw JSONRPCError.invalidParams("This host changed while editing. Open it and try again.")
-    }
-    if let existing, connections[existing].url != url,
-      connections.contains(where: { $0.url == url })
-    {
-      throw JSONRPCError.invalidParams("A host with this gateway URL already exists.")
-    }
-    let id = existing.map { connections[$0].id } ?? UUID()
-    let query = Self.keychainQuery(id)
-    let data = Data(token.utf8)
-    let updated = SecItemUpdate(query as CFDictionary, [kSecValueData: data] as CFDictionary)
-    if updated == errSecItemNotFound {
-      var item = query
-      item[kSecValueData] = data
-      item[kSecAttrAccessible] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-      try Self.check(SecItemAdd(item as CFDictionary, nil))
-    } else {
-      try Self.check(updated)
-    }
-    if let existing {
-      connections[existing].name = name
-      connections[existing].cwd = cwd
-      connections[existing].url = url
-      connections[existing].accentColor = accentColor
-      connections[existing].requiresApproval = requiresApproval
-      connections[existing].forwirohInvitation = forwirohInvitation
-      connections[existing].connectionProtocol = connectionProtocol
-      connections[existing].backend = backend
-      connections[existing].revision = UUID()
-    } else {
-      connections.append(
-        RemoteAgentBookmark(
-          id: id, name: name, url: url, cwd: cwd, accentColor: accentColor,
-          requiresApproval: requiresApproval, forwirohInvitation: forwirohInvitation,
-          connectionProtocol: connectionProtocol,
-          backend: backend))
-    }
-    setConnectionFailed(false, for: id)
-    try save()
-    Task { await PocketMaiRemoteTools.shared.revoke(host: id.uuidString.lowercased()) }
-    return id
   }
 
-  func token(for id: UUID) throws -> String {
-    guard let token = try Self.savedToken(for: id) else {
-      throw JSONRPCError.invalidParams("Reimport this connection's gateway token")
+  /// Credential writes and their bookmark updates are one transaction. Other host edits
+  /// may proceed while Keychain IPC or the cache write is in flight.
+  private func changeCredentials<T>(_ change: () async throws -> T) async throws -> T {
+    if changingCredentials {
+      await withCheckedContinuation { credentialWaiters.append($0) }
+    } else {
+      changingCredentials = true
     }
-    return token
+    defer {
+      if credentialWaiters.isEmpty { changingCredentials = false }
+      else { credentialWaiters.removeFirst().resume() }
+    }
+    try Task.checkCancellation()
+    return try await change()
   }
 
   /// Keychain IPC may wait on the security daemon; reconnects must not wait on the UI thread.
@@ -300,9 +307,15 @@ final class RemoteAgentStore {
   }
 
   nonisolated private static func loadToken(for id: UUID) async throws -> String? {
+    try await keychain { try savedToken(for: id) }
+  }
+
+  nonisolated private static func keychain<T: Sendable>(
+    _ operation: @escaping @Sendable () throws -> T
+  ) async throws -> T {
     try await withCheckedThrowingContinuation { continuation in
-      DispatchQueue.global(qos: .userInitiated).async {
-        continuation.resume(with: Result { try savedToken(for: id) })
+      keychainQueue.async {
+        continuation.resume(with: Result(catching: operation))
       }
     }
   }
@@ -316,6 +329,17 @@ final class RemoteAgentStore {
     if status == errSecItemNotFound { return nil }
     try check(status)
     return (result as? Data).flatMap { String(data: $0, encoding: .utf8) }
+  }
+
+  nonisolated private static func writeToken(_ token: String, for id: UUID, allowsAdding: Bool) throws {
+    let query = keychainQuery(id)
+    let data = Data(token.utf8)
+    let status = SecItemUpdate(query as CFDictionary, [kSecValueData: data] as CFDictionary)
+    guard status == errSecItemNotFound, allowsAdding else { try check(status); return }
+    var item = query
+    item[kSecValueData] = data
+    item[kSecAttrAccessible] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+    try check(SecItemAdd(item as CFDictionary, nil))
   }
 
   func forwirohRepairTarget(
@@ -360,15 +384,15 @@ final class RemoteAgentStore {
     return approved
   }
 
-  func acceptPairing(_ id: UUID, token: String) throws {
-    guard let index = connections.firstIndex(where: { $0.id == id }) else { return }
-    try Self.check(
-      SecItemUpdate(
-        Self.keychainQuery(id) as CFDictionary,
-        [kSecValueData: Data(token.utf8)] as CFDictionary))
-    connections[index].requiresApproval = false
-    connections[index].forwirohInvitation = nil
-    try save()
+  func acceptPairing(_ host: RemoteAgentBookmark, token: String) async throws {
+    try await changeCredentials {
+      guard let index = connections.firstIndex(where: { $0.id == host.id }),
+        connections[index].revision == host.revision else { throw CancellationError() }
+      try await Self.keychain { try Self.writeToken(token, for: host.id, allowsAdding: false) }
+      connections[index].requiresApproval = false
+      connections[index].forwirohInvitation = nil
+      try await save()
+    }
   }
 
   func update(_ hostID: UUID, conversation: RemoteAgentConversation) {
@@ -496,23 +520,23 @@ final class RemoteAgentStore {
     saveInBackground()
   }
 
-  func rename(_ id: UUID, to name: String) throws {
+  func rename(_ id: UUID, to name: String) async throws {
     let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !name.isEmpty, name.count <= 200 else {
       throw JSONRPCError.invalidParams("Enter a host name of 1 to 200 characters.")
     }
     guard let index = connections.firstIndex(where: { $0.id == id }) else { return }
     connections[index].name = name
-    try save()
+    try await save()
   }
 
-  func setAgentAccess(_ enabled: Bool, for id: UUID) throws {
+  func setAgentAccess(_ enabled: Bool, for id: UUID) async throws {
     guard let index = connections.firstIndex(where: { $0.id == id }) else { return }
     connections[index].agentAccess = enabled
-    try save()
     if !enabled {
       Task { await PocketMaiRemoteTools.shared.revoke(host: id.uuidString.lowercased()) }
     }
+    try await save()
   }
 
   func addFolder(hostID: UUID, cwd: String) {
@@ -702,13 +726,18 @@ final class RemoteAgentStore {
   }
 
   @discardableResult
-  func remove(_ id: UUID) -> Bool {
-    Task { await PocketMaiRemoteTools.shared.revoke(host: id.uuidString.lowercased()) }
-    SecItemDelete(Self.keychainQuery(id) as CFDictionary)
-    connections.removeAll { $0.id == id }
-    failedHostIDs.remove(id)
+  func remove(_ id: UUID) async -> Bool {
     do {
-      try save()
+      try await changeCredentials {
+        try await Self.keychain {
+          let status = SecItemDelete(Self.keychainQuery(id) as CFDictionary)
+          if status != errSecItemNotFound { try Self.check(status) }
+        }
+        Task { await PocketMaiRemoteTools.shared.revoke(host: id.uuidString.lowercased()) }
+        connections.removeAll { $0.id == id }
+        failedHostIDs.remove(id)
+        try await save()
+      }
       return true
     } catch {
       self.error = error.localizedDescription
@@ -716,19 +745,23 @@ final class RemoteAgentStore {
     }
   }
 
-  private func save() throws {
+  private func save() async throws {
     let snapshot = connections
     let file = file
     pendingCacheWrite?.cancel()
-    // Explicit edits keep their error contract and follow any in-flight write.
-    try persistenceQueue.sync { try Self.write(snapshot, to: file) }
+    // Explicit edits can report failures after the ordered write completes.
+    try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+      persistenceQueue.async {
+        continuation.resume(with: Result { try Self.write(snapshot, to: file) })
+      }
+    }
   }
 
   private func saveInBackground() {
     let snapshot = connections
     let file = file
     pendingCacheWrite?.cancel()
-    let write = DispatchWorkItem { [weak self] in
+    let operation: @Sendable () -> Void = { [weak self] in
       do {
         try Self.write(snapshot, to: file)
       } catch {
@@ -736,6 +769,7 @@ final class RemoteAgentStore {
         Task { @MainActor [weak self] in self?.error = message }
       }
     }
+    let write = DispatchWorkItem(block: operation)
     pendingCacheWrite = write
     persistenceQueue.async(execute: write)
   }

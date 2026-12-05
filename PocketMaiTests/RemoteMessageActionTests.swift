@@ -560,8 +560,7 @@ final class RemoteMessageActionTests: XCTestCase {
     let store = RemoteAgentStore(file: directory.appendingPathComponent("connections.json"))
     let connection = try OpenCodeConnection(
       url: XCTUnwrap(URL(string: "https://\(host)")), token: "test", cwd: "/work")
-    let id = try store.add(connection)
-    defer { store.remove(id) }
+    let id = try await store.add(connection)
     let bookmark = try XCTUnwrap(store.host(id))
     var offline = false
     let configuration = URLSessionConfiguration.ephemeral
@@ -569,11 +568,16 @@ final class RemoteMessageActionTests: XCTestCase {
     let chat = RemoteAgentChat(
       bookmark: bookmark, conversation: .init(cwd: "/work", sessionID: "ses_test"),
       store: store, isOffline: { offline }, httpConfiguration: configuration)
-    defer { chat.disconnect() }
-    chat.connect()
-    try await waitForIdle(chat)
-    XCTAssertTrue(chat.connected, chat.error ?? "Not connected")
-    try await body(chat, store, fixture, { offline = $0 })
+    var failure: (any Error)?
+    do {
+      chat.connect()
+      try await waitForIdle(chat)
+      XCTAssertTrue(chat.connected, chat.error ?? "Not connected")
+      try await body(chat, store, fixture, { offline = $0 })
+    } catch { failure = error }
+    chat.disconnect()
+    _ = await store.remove(id)
+    if let failure { throw failure }
   }
 }
 

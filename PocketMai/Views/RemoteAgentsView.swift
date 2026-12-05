@@ -111,8 +111,11 @@ struct RemoteHostRenameModifier: ViewModifier {
         TextField("Name", text: $name)
         Button("Cancel", role: .cancel) {}
         Button("Rename") {
-          do { try RemoteAgentStore.shared.rename(host.id, to: name) } catch {
-            self.error = error.localizedDescription
+          let name = name
+          Task {
+            do { try await RemoteAgentStore.shared.rename(host.id, to: name) } catch {
+              self.error = error.localizedDescription
+            }
           }
         }
         .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -136,14 +139,16 @@ struct RemoteHostDeletionModifier: ViewModifier {
       ) { host in
         Button("Cancel", role: .cancel) {}
         Button("Delete Host", role: .destructive) {
-          guard store.remove(host.id) else {
-            notice = ToastNotice(store.error ?? "Couldn't delete host.")
-            return
-          }
-          if let onDeleted {
-            onDeleted()
-          } else {
-            notice = ToastNotice("Deleted \(host.name)", style: .success)
+          Task {
+            guard await store.remove(host.id) else {
+              notice = ToastNotice(store.error ?? "Couldn't delete host.")
+              return
+            }
+            if let onDeleted {
+              onDeleted()
+            } else {
+              notice = ToastNotice("Deleted \(host.name)", style: .success)
+            }
           }
         }
       } message: { host in
@@ -333,7 +338,9 @@ struct RemoteAgentConnectionView: View {
           connectionProtocol = host.connectionProtocol ?? (host.url.scheme == "forwiroh" ? .forwiroh : .local)
           backend = host.backend ?? .acp
           agentAccess = host.agentAccess == true
-          do { token = try RemoteAgentStore.shared.token(for: host.id) } catch {
+          do { token = try await RemoteAgentStore.shared.connectionToken(for: host.id) }
+          catch is CancellationError { return }
+          catch {
             self.error = error.localizedDescription
           }
           if backend == .openCode, hostIPAddress == nil, !appStore.settings.isOffline,
@@ -518,6 +525,19 @@ struct RemoteAgentConnectionView: View {
   }
 
   private func save() {
+    guard !importing else { return }
+    importing = true
+    error = nil
+    importTask = Task {
+      defer {
+        importing = false
+        importTask = nil
+      }
+      await saveConnection()
+    }
+  }
+
+  private func saveConnection() async {
     do {
       guard let url = URL(string: address.trimmingCharacters(in: .whitespacesAndNewlines)) else {
         error = "Enter the server URL."
@@ -527,9 +547,9 @@ struct RemoteAgentConnectionView: View {
         let profile = try OpenCodeConnection(
           name: name.trimmingCharacters(in: .whitespacesAndNewlines),
           url: url, token: token.trimmingCharacters(in: .whitespacesAndNewlines), cwd: cwd)
-        let id = try RemoteAgentStore.shared.add(
+        let id = try await RemoteAgentStore.shared.add(
           profile, replacing: initialHost?.id, accentColor: accentColor)
-        try RemoteAgentStore.shared.setAgentAccess(agentAccess, for: id)
+        try await RemoteAgentStore.shared.setAgentAccess(agentAccess, for: id)
         dismiss()
         onAdded?(id)
         return
@@ -544,44 +564,34 @@ struct RemoteAgentConnectionView: View {
         guard let host = RemoteAgentStore.shared.host(repairHostID), host.url == url,
           profile.forwirohInvitation != nil
         else { throw JSONRPCError.invalidParams("Scan a fresh pairing QR for this host.") }
-        try repair(profile, host: host)
+        try await repair(profile, host: host)
       } else {
-        try save(profile, replacing: initialHost?.id)
+        try await save(profile, replacing: initialHost?.id)
       }
-    } catch { self.error = error.localizedDescription }
-  }
-
-  private func repair(_ profile: ACPRemoteConnection, host: RemoteAgentBookmark) throws {
-    guard !appStore.settings.isOffline else { throw InternetAccessError.offline }
-    importing = true
-    error = nil
-    importTask = Task {
-      defer {
-        importing = false
-        importTask = nil
-      }
-      do {
-        let store = RemoteAgentStore.shared
-        if !repairDevicePaired {
-          try await ForwirohRemote.shared.pair(url: host.url, invitation: profile.forwirohInvitation)
-          repairDevicePaired = true
-        }
-        let repaired = try await store.authorizeForwirohRepair(
-          profile, for: host, clientName: UIDevice.current.name + " · PocketMai")
-        try Task.checkCancellation()
-        guard let current = store.host(host.id), current.url == host.url, current.revision == host.revision
-        else { throw JSONRPCError.invalidParams("This host changed while repairing. Open it and try again.") }
-        try save(repaired, replacing: host.id)
-      } catch {
-        if !Task.isCancelled { self.error = error.localizedDescription }
-      }
+    } catch {
+      if !Task.isCancelled { self.error = error.localizedDescription }
     }
   }
 
-  private func save(_ profile: ACPRemoteConnection, replacing id: UUID?) throws {
+  private func repair(_ profile: ACPRemoteConnection, host: RemoteAgentBookmark) async throws {
+    guard !appStore.settings.isOffline else { throw InternetAccessError.offline }
     let store = RemoteAgentStore.shared
-    let savedID = try store.add(profile, replacing: id, accentColor: accentColor)
-    try store.setAgentAccess(agentAccess, for: savedID)
+    if !repairDevicePaired {
+      try await ForwirohRemote.shared.pair(url: host.url, invitation: profile.forwirohInvitation)
+      repairDevicePaired = true
+    }
+    let repaired = try await store.authorizeForwirohRepair(
+      profile, for: host, clientName: UIDevice.current.name + " · PocketMai")
+    try Task.checkCancellation()
+    guard let current = store.host(host.id), current.url == host.url, current.revision == host.revision
+    else { throw JSONRPCError.invalidParams("This host changed while repairing. Open it and try again.") }
+    try await save(repaired, replacing: host.id)
+  }
+
+  private func save(_ profile: ACPRemoteConnection, replacing id: UUID?) async throws {
+    let store = RemoteAgentStore.shared
+    let savedID = try await store.add(profile, replacing: id, accentColor: accentColor)
+    try await store.setAgentAccess(agentAccess, for: savedID)
     dismiss()
     onAdded?(savedID)
   }

@@ -38,16 +38,15 @@ final class RemoteHostTests: XCTestCase {
     XCTAssertEqual(restored, tail)
   }
 
-  func testOpenCodeCredentialAndBackendPersistWithoutLosingChatsOnReimport() throws {
+  func testOpenCodeCredentialAndBackendPersistWithoutLosingChatsOnReimport() async throws {
     let url = try XCTUnwrap(URL(string: "https://worker.opentunnel.xyz"))
-    try withStore([]) { store, file in
+    try await withStore([], removeCredentials: true) { store, file in
       let profile = try OpenCodeConnection(url: url, token: "opencode-session")
-      let id = try store.add(profile)
-      defer { store.remove(id) }
+      let id = try await store.add(profile)
       XCTAssertEqual(store.host(id)?.backend, .openCode)
       XCTAssertEqual(store.host(id)?.requiresApproval, false)
       XCTAssertNotEqual(store.host(id)?.agentAccess, true)
-      try store.setAgentAccess(true, for: id)
+      try await store.setAgentAccess(true, for: id)
       XCTAssertTrue(store.folders(for: try XCTUnwrap(store.host(id))).isEmpty)
       let chat = RemoteAgentConversation(cwd: "/work", title: "Work chat")
       store.update(id, conversation: chat)
@@ -55,17 +54,19 @@ final class RemoteHostTests: XCTestCase {
       store.toggleConversationPin(hostID: id, conversationID: chat.id)
       let replacement = try OpenCodeConnection(
         name: "Workstation", url: url, token: "refreshed-session")
-      XCTAssertEqual(try store.add(replacement), id)
+      let replacementID = try await store.add(replacement)
+      XCTAssertEqual(replacementID, id)
       let reloaded = RemoteAgentStore(file: file)
       let host = try XCTUnwrap(reloaded.host(id))
       XCTAssertEqual(host.backend, .openCode)
       XCTAssertEqual(host.name, "Workstation")
       XCTAssertEqual(host.agentAccess, true)
-      try reloaded.setAgentAccess(false, for: id)
+      try await reloaded.setAgentAccess(false, for: id)
       XCTAssertEqual(RemoteAgentStore(file: file).host(id)?.agentAccess, false)
       XCTAssertEqual(host.pinnedFolderPaths, ["/work"])
       XCTAssertEqual(host.pinnedConversationIDs, [chat.id])
-      XCTAssertEqual(try reloaded.token(for: id), "refreshed-session")
+      let credential = try await reloaded.connectionToken(for: id)
+      XCTAssertEqual(credential, "refreshed-session")
       XCTAssertEqual(reloaded.conversations(for: host).first?.id, chat.id)
       XCTAssertFalse(try String(contentsOf: file, encoding: .utf8).contains("refreshed-session"))
       XCTAssertTrue(try host.makeClient(token: "test", cwd: "/work") is OpenCodeClient)
@@ -187,17 +188,17 @@ final class RemoteHostTests: XCTestCase {
     XCTAssertTrue(try restored.makeClient(token: "test", cwd: "/work") is ACPClient)
   }
 
-  func testHostPinPersistsAndSurvivesReimport() throws {
+  func testHostPinPersistsAndSurvivesReimport() async throws {
     let url = try XCTUnwrap(URL(string: "wss://host.example/acp"))
-    try withStore([]) { store, file in
-      let id = try store.add(
+    try await withStore([], removeCredentials: true) { store, file in
+      let id = try await store.add(
         ACPRemoteConnection(name: "Host", url: url, token: "token", cwd: "/work"))
       store.toggleHostPin(id)
       XCTAssertTrue(store.isHostPinned(id))
 
-      XCTAssertEqual(
-        try store.add(ACPRemoteConnection(name: "Renamed", url: url, token: "token", cwd: "/work")),
-        id)
+      let replacementID = try await store.add(
+        ACPRemoteConnection(name: "Renamed", url: url, token: "token", cwd: "/work"))
+      XCTAssertEqual(replacementID, id)
       XCTAssertTrue(store.isHostPinned(id))
 
       let reloaded = RemoteAgentStore(file: file)
@@ -207,30 +208,31 @@ final class RemoteHostTests: XCTestCase {
     }
   }
 
-  func testOpenTunnelProfileImportAndApprovedCredentialPersist() throws {
+  func testOpenTunnelProfileImportAndApprovedCredentialPersist() async throws {
     var profile = try ACPRemoteConnection(
       name: "Workstation", url: XCTUnwrap(URL(string: "wss://pmai.tunnel.example/acp")),
       token: "invitation-token", cwd: "/work", connectionProtocol: .opentunnel)
     profile.requiresApproval = true
     let imported = try ACPRemoteConnection.parse(profile.uri())
-    try withStore([]) { store, file in
-      let id = try store.add(imported)
-      defer { store.remove(id) }
+    try await withStore([], removeCredentials: true) { store, file in
+      let id = try await store.add(imported)
       XCTAssertEqual(store.host(id)?.connectionProtocol, .opentunnel)
       XCTAssertEqual(store.host(id)?.url, profile.url)
       XCTAssertEqual(store.host(id)?.requiresApproval, true)
-      XCTAssertEqual(try store.token(for: id), "invitation-token")
-      try store.acceptPairing(id, token: "approved-client-token")
+      let invitation = try await store.connectionToken(for: id)
+      XCTAssertEqual(invitation, "invitation-token")
+      try await store.acceptPairing(XCTUnwrap(store.host(id)), token: "approved-client-token")
       let reloaded = RemoteAgentStore(file: file)
       XCTAssertEqual(reloaded.host(id)?.connectionProtocol, .opentunnel)
       XCTAssertEqual(reloaded.host(id)?.requiresApproval, false)
-      XCTAssertEqual(try reloaded.token(for: id), "approved-client-token")
+      let credential = try await reloaded.connectionToken(for: id)
+      XCTAssertEqual(credential, "approved-client-token")
       XCTAssertFalse(
         try String(contentsOf: file, encoding: .utf8).contains("approved-client-token"))
     }
   }
 
-  func testForwirohQRRepairsMatchingBookmarkWhenEditingAnotherHost() throws {
+  func testForwirohQRRepairsMatchingBookmarkWhenEditingAnotherHost() async throws {
     let url = try XCTUnwrap(URL(string: "forwiroh://\(String(repeating: "a", count: 64))/acp"))
     let chat = RemoteAgentConversation(cwd: "/work", title: "Saved chat")
     let existing = RemoteAgentBookmark(name: "Workstation", url: url, cwd: "/work",
@@ -242,21 +244,25 @@ final class RemoteHostTests: XCTestCase {
     profile.requiresApproval = true
     profile.forwirohInvitation = "forwiroh://pair?data=example"
     let scanned = try ACPRemoteConnection.parse(profile.uri())
-    try withStore([oldGateway, existing]) { store, file in
-      defer { store.remove(existing.id) }
+    try await withStore([oldGateway, existing], removeCredentials: true) { store, file in
       let repair = try XCTUnwrap(store.forwirohRepairTarget(for: scanned, editing: oldGateway))
       XCTAssertEqual(repair.id, existing.id)
       var approved = scanned
       approved.requiresApproval = false
       approved.forwirohInvitation = nil
       approved.token = "approved-token"
-      XCTAssertThrowsError(try store.add(approved, replacing: oldGateway.id))
-      XCTAssertEqual(try store.add(approved, replacing: repair.id), existing.id)
+      do {
+        _ = try await store.add(approved, replacing: oldGateway.id)
+        XCTFail("Editing another host must not create a duplicate gateway URL")
+      } catch is JSONRPCError {}
+      let repairedID = try await store.add(approved, replacing: repair.id)
+      XCTAssertEqual(repairedID, existing.id)
 
       let reloaded = RemoteAgentStore(file: file)
       XCTAssertEqual(reloaded.host(oldGateway.id)?.url, oldGateway.url)
       XCTAssertEqual(reloaded.host(existing.id)?.conversations?.map(\.id), [chat.id])
-      XCTAssertEqual(try reloaded.token(for: existing.id), "approved-token")
+      let credential = try await reloaded.connectionToken(for: existing.id)
+      XCTAssertEqual(credential, "approved-token")
     }
   }
 
@@ -680,6 +686,7 @@ final class RemoteHostTests: XCTestCase {
 
   private func withStore(
     _ bookmarks: [RemoteAgentBookmark],
+    removeCredentials: Bool = false,
     body: (RemoteAgentStore, URL) async throws -> Void
   ) async throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("remote-host-\(UUID())")
@@ -688,13 +695,13 @@ final class RemoteHostTests: XCTestCase {
     let file = directory.appendingPathComponent("connections.json")
     try JSONEncoder().encode(bookmarks).write(to: file)
     let store = RemoteAgentStore(file: file)
-    do {
-      try await body(store, file)
-    } catch {
-      await store.flushPersistence()
-      throw error
+    var failure: (any Error)?
+    do { try await body(store, file) } catch { failure = error }
+    if removeCredentials {
+      for host in store.connections { _ = await store.remove(host.id) }
     }
     await store.flushPersistence()
+    if let failure { throw failure }
   }
 
   func testLegacyWorkspaceConnectionsBecomeOneHostWithoutLosingChats() async throws {
@@ -780,13 +787,13 @@ final class RemoteHostTests: XCTestCase {
     }
   }
 
-  func testRenamePersistsWithoutChangingConnectionOrCachedChats() throws {
+  func testRenamePersistsWithoutChangingConnectionOrCachedChats() async throws {
     let original = RemoteAgentBookmark(
       name: "Worker", url: try XCTUnwrap(URL(string: "wss://worker.example/acp")), cwd: "/work",
       conversations: [.init(cwd: "/work", sessionID: "opaque-session", title: "Saved chat")],
       accentColor: "green", requiresApproval: true)
-    try withStore([original]) { store, file in
-      try store.rename(original.id, to: "  Home server\n")
+    try await withStore([original]) { store, file in
+      try await store.rename(original.id, to: "  Home server\n")
       let renamed = try XCTUnwrap(RemoteAgentStore(file: file).host(original.id))
       XCTAssertEqual(renamed.name, "Home server")
       XCTAssertEqual(renamed.url, original.url)
@@ -796,7 +803,10 @@ final class RemoteHostTests: XCTestCase {
       XCTAssertEqual(renamed.requiresApproval, original.requiresApproval)
       XCTAssertEqual(renamed.conversations?.first?.sessionID, "opaque-session")
       for invalid in [" \n ", String(repeating: "a", count: 201)] {
-        XCTAssertThrowsError(try store.rename(original.id, to: invalid))
+        do {
+          try await store.rename(original.id, to: invalid)
+          XCTFail("Invalid host names must be rejected")
+        } catch is JSONRPCError {}
       }
       XCTAssertEqual(store.host(original.id)?.name, "Home server")
     }

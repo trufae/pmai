@@ -346,7 +346,7 @@ final class HostNavigationStore {
       do {
         var token = try await remotes.connectionToken(for: host.id)
         guard generation == attempt, !Task.isCancelled else { return }
-        if host.requiresApproval == true {
+        if remotes.host(host.id)?.requiresApproval == true {
           waitingApproval = true
           let pairingClient = ACPClient(
             configuration: .init(
@@ -358,7 +358,8 @@ final class HostNavigationStore {
             clientID: host.id.uuidString.lowercased(),
             name: UIDevice.current.name + " · PocketMai")
           guard generation == attempt, !Task.isCancelled else { return }
-          try remotes.acceptPairing(host.id, token: token)
+          try await remotes.acceptPairing(host, token: token)
+          guard generation == attempt, !Task.isCancelled else { return }
           waitingApproval = false
         }
         let client = try host.makeClient(
