@@ -11,12 +11,19 @@ public enum RemoteAgentBackend: String, Codable, Sendable {
 }
 
 public enum RemoteConnectionRecovery {
-  /// Automatic reconnects back off for 1, 2 and 4 seconds per outage.
+  /// Direct remotes back off for 1, 2 and 4 seconds per outage.
   public static let maximumReconnectDelay = 4
+
+  public static func nextReconnectDelay(after delay: Int, for url: URL) -> Int? {
+    // An iroh path or relay can remain unavailable even while the device is online.
+    if url.scheme == "forwiroh" { return delay < 16 ? delay * 2 : 16 }
+    return delay < maximumReconnectDelay ? delay * 2 : nil
+  }
 
   /// Invalid credentials and protocol/configuration errors need user action.
   public static func shouldRetry(_ error: any Error) -> Bool {
     if error is CancellationError { return false }
+    if error is InternetAccessError { return true }
     if let error = error as? ForwirohConnectionError { return error.retryable }
     if error is JSONRPCTransportError { return true }
     if let error = error as? JSONRPCError {

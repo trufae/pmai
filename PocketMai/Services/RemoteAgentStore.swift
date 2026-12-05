@@ -781,7 +781,7 @@ final class RemoteAgentChat {
   var unsentPrompt: String?
   private var supportsInjection = false
   private var reconnectTask: Task<Void, Never>?
-  private var reconnectDelay = 1
+  private var reconnectDelay: Int? = 1
   private var shouldReconnect = false
   private(set) var configurationOptions: [RemoteSessionOption] = []
   private var settingsRefreshing = false
@@ -1236,7 +1236,9 @@ final class RemoteAgentChat {
     guard !isOffline() else { throw InternetAccessError.offline }
     let generation = generation
     let token = try await store.connectionToken(for: bookmark.id)
-    guard self.generation == generation, !isOffline() else { throw CancellationError() }
+    guard self.generation == generation else { throw CancellationError() }
+    try Task.checkCancellation()
+    guard !isOffline() else { throw InternetAccessError.offline }
     return try bookmark.makeClient(
       token: token, cwd: conversation.cwd, sessionID: sessionID, resumeID: conversation.id.uuidString,
       httpConfiguration: httpConfiguration,
@@ -1416,11 +1418,9 @@ final class RemoteAgentChat {
   private func scheduleReconnect() {
     guard reconnectTask == nil else { return }
     status = "Disconnected"
-    guard shouldReconnect, !isOffline(),
-      reconnectDelay <= RemoteConnectionRecovery.maximumReconnectDelay else { return }
+    guard shouldReconnect, !isOffline(), let delay = reconnectDelay else { return }
     status = "Reconnecting…"
-    let delay = reconnectDelay
-    reconnectDelay *= 2
+    reconnectDelay = RemoteConnectionRecovery.nextReconnectDelay(after: delay, for: bookmark.url)
     reconnectTask = Task { [weak self] in
       do { try await Task.sleep(for: .seconds(delay)) } catch { return }
       guard let self, !Task.isCancelled else { return }

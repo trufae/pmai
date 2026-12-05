@@ -4,6 +4,8 @@ import MaiCore
 import Testing
 
 @Test func forwirohReconnectUsesTypedFailures() {
+  #expect(!RemoteConnectionRecovery.shouldRetry(CancellationError()))
+  #expect(RemoteConnectionRecovery.shouldRetry(InternetAccessError.offline))
   #expect(RemoteConnectionRecovery.shouldRetry(JSONRPCTransportError.closed))
   #expect(RemoteConnectionRecovery.shouldRetry(JSONRPCTransportError.timedOut("initialize")))
   #expect(RemoteConnectionRecovery.shouldRetry(ForwirohConnectionError(
@@ -12,6 +14,17 @@ import Testing
     stage: .peerNotPaired, retryable: false, detail: "Peer not paired")))
   #expect(!RemoteConnectionRecovery.shouldRetry(ACPClientError.gatewayUnauthorized))
   #expect(!RemoteConnectionRecovery.shouldRetry(ACPClientError.sessionRestoreFailed("Chat missing")))
+}
+
+@Test func forwirohRetriesThroughAnExtendedOutage() throws {
+  let url = try #require(URL(string: "forwiroh://host/acp"))
+  var delay = 1
+  for next in [2, 4, 8, 16, 16, 16] {
+    delay = try #require(RemoteConnectionRecovery.nextReconnectDelay(after: delay, for: url))
+    #expect(delay == next)
+  }
+  let direct = try #require(URL(string: "wss://host/acp"))
+  #expect(RemoteConnectionRecovery.nextReconnectDelay(after: 4, for: direct) == nil)
 }
 
 #if os(macOS) || os(Linux)
