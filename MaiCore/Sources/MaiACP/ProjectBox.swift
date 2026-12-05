@@ -118,8 +118,10 @@ public struct ProjectBoxes: Sendable {
   public func run(_ command: String, _ arguments: [String], cwd: URL? = nil,
     input: FileHandle = .nullDevice, output: FileHandle? = nil, trimOutput: Bool = true) async throws -> String {
     let temporary = FileManager.default.temporaryDirectory.appendingPathComponent("pmai-box-" + UUID().uuidString)
-    FileManager.default.createFile(atPath: temporary.path, contents: nil, attributes: [.posixPermissions: 0o600])
     defer { try? FileManager.default.removeItem(at: temporary) }
+    guard FileManager.default.createFile(atPath: temporary.path, contents: nil, attributes: [.posixPermissions: 0o600]) else {
+      throw Failure("Cannot create a temporary file for project box output.")
+    }
     let capture = try FileHandle(forWritingTo: temporary)
     defer { try? capture.close() }
     let process = Process()
