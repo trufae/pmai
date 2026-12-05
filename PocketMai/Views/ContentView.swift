@@ -42,6 +42,12 @@ struct ContentView: View {
     let networkPathRevision: Int
   }
 
+  private struct WorktreeLookup: Equatable {
+    let locationID: String?
+    let canConnect: Bool
+    let networkPathRevision: Int
+  }
+
   private var remoteConnectionLifecycle: RemoteConnectionLifecycle {
     .init(phase: scenePhase, airplaneModeEnabled: store.settings.airplaneModeEnabled,
       networkPathRevision: store.networkPathRevision)
@@ -458,6 +464,13 @@ struct ContentView: View {
       }
     }
     .task(id: remoteConnectionLifecycle) { await updateRemoteConnections() }
+    .task(id: WorktreeLookup(locationID: hosts.selectedWorkspaceLocation?.id,
+      canConnect: scenePhase != .background && !store.settings.isOffline
+        && hosts.selectedHost?.requiresApproval != true, networkPathRevision: store.networkPathRevision)) {
+      if scenePhase != .background, !store.settings.isOffline, let location = hosts.selectedWorkspaceLocation {
+        await hosts.refreshWorktree(for: location)
+      }
+    }
     .onChange(of: hosts.remotes.connections.map(\.id)) { _, ids in
       if let id = hosts.selectedHostID, !ids.contains(id) {
         hosts.selectHost(nil, isOffline: store.settings.isOffline)

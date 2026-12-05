@@ -223,6 +223,8 @@ struct ChatWorkspacePanel: View {
             onSwitchBranch: {
               fileNavigation = nil
               visitedPages.remove(.files)
+            }, onLoadWorktree: { worktree in
+              hosts.updateWorktree(worktree, for: location)
             })
             .id(location.id)
         }

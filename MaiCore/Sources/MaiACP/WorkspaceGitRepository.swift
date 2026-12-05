@@ -72,9 +72,13 @@ public struct WorkspaceGitRepository: Codable, Sendable {
     guard branch.canSwitch else { throw WorkspaceFileError("Choose a local branch to switch to.") }
     if case .remote(let client, let cwd) = connection,
       try await client.workspaceGit(cwd: cwd, action: .switchBranch, name: branch.name) != nil { return }
-    let name = "'" + branch.name.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    let name = shellArgument(branch.name)
     let result = try await connection.run("git --no-pager switch --no-guess --no-overwrite-ignore -- \(name)")
     guard !result.isError else { throw WorkspaceFileError(result.text) }
+  }
+
+  fileprivate static func shellArgument(_ value: String) -> String {
+    "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
   }
 
   static func parse(_ data: Data) throws -> Self? {
@@ -173,16 +177,21 @@ public struct WorkspaceGitCommit: Identifiable, Sendable {
       && bytes.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
   }
 
-  public static func loadPage(head: String, offset: Int, on connection: WorkspaceConnection)
+  public static func loadPage(head: String, offset: Int, searchWords: [String] = [], on connection: WorkspaceConnection)
     async throws -> (commits: [Self], hasMore: Bool)
   {
     let pageSize = 50
     let invalid = WorkspaceFileError("The host returned an invalid Git commit listing.")
     guard isObjectID(head), offset >= 0 else { throw invalid }
+    guard searchWords.allSatisfy({ !$0.isEmpty && !$0.contains("\0") && !$0.contains(where: \.isNewline) }) else {
+      throw WorkspaceFileError("Enter words to search commit messages.")
+    }
+    let filters = searchWords.map { "--grep=" + WorkspaceGitRepository.shellArgument($0) }.joined(separator: " ")
+    let search = searchWords.isEmpty ? "" : "--fixed-strings --regexp-ignore-case --all-match " + filters + " "
     let data = try await WorkspaceCommandOutput.read("""
       git --no-pager log --no-color --no-decorate --no-show-signature --no-notes --no-patch \
         --date-order --encoding=UTF-8 --max-count=\(pageSize + 1) --skip=\(offset) \
-        -z --format='%H%x00%an%x00%at%x00%s' \(head) --
+        \(search)-z --format='%H%x00%an%x00%at%x00%s' \(head) --
       """, on: connection)
     if data.isEmpty { return ([], false) }
     let fields = data.split(separator: 0, omittingEmptySubsequences: false)

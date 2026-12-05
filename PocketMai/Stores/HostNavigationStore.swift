@@ -46,6 +46,8 @@ final class HostNavigationStore {
   private var generation = 0
   private(set) var connectedHostID: UUID?
   var activeChat: RemoteAgentChat?
+  private var worktreeStatus: (locationID: String, worktree: WorkspaceGitRepository.Worktree?)?
+  private var worktreeStatusRevision = 0
   private var managementChat: RemoteAgentChat?
   private let preferences: UserDefaults?
   private let httpConfiguration: URLSessionConfiguration
@@ -251,6 +253,44 @@ final class HostNavigationStore {
     } else {
       newConversation()
     }
+  }
+
+  var selectedWorkspaceLocation: FileBrowserLocation? {
+    guard let host = selectedHost else { return nil }
+    let cwd = selectedConversation?.cwd ?? selectedFolderID ?? host.cwd
+    return cwd.isEmpty ? nil : .remote(host, cwd: cwd)
+  }
+
+  var currentWorktree: WorkspaceGitRepository.Worktree? {
+    guard worktreeStatus?.locationID == selectedWorkspaceLocation?.id else { return nil }
+    return worktreeStatus?.worktree
+  }
+
+  func updateWorktree(_ worktree: WorkspaceGitRepository.Worktree?, for location: FileBrowserLocation) {
+    guard location.id == selectedWorkspaceLocation?.id else { return }
+    worktreeStatusRevision += 1
+    worktreeStatus = (location.id, worktree)
+  }
+
+  func refreshWorktree(for location: FileBrowserLocation) async {
+    guard case .remote(let host, _) = location, host.requiresApproval != true else { return }
+    let revision = worktreeStatusRevision
+    var connection: FileBrowserConnection?
+    do {
+      let opened = try await location.connection()
+      connection = opened
+      let repository = if host.backend == .openCode {
+        try await WorkspaceGitRepository.load(on: opened)
+      } else {
+        try await opened.gitContext()?.repository
+      }
+      if !Task.isCancelled, revision == worktreeStatusRevision {
+        updateWorktree(repository?.currentWorktree, for: location)
+      }
+    } catch {
+      // The chat still shows its working folder when Git status is unavailable.
+    }
+    await connection?.close()
   }
 
   func selectConversation(_ id: UUID) {

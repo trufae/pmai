@@ -782,8 +782,13 @@ struct ChatView: View {
         }
         if let metadata = chatTitleMetadata {
           HStack(spacing: 4) {
-            Text(metadata.folder)
-              .truncationMode(.head)
+            if let currentWorktreeLabel {
+              Label(currentWorktreeLabel, systemImage: "arrow.triangle.branch")
+                .truncationMode(.middle).layoutPriority(1)
+            } else {
+              Text(metadata.folder)
+                .truncationMode(.head)
+            }
             if !metadata.providerModel.isEmpty {
               Text("· \(metadata.providerModel)").truncationMode(.middle)
             }
@@ -803,6 +808,15 @@ struct ChatView: View {
     }
     .frame(minHeight: 44)
     .contentShape(Rectangle())
+  }
+
+  private var currentWorktreeLabel: String? {
+    guard let remoteChat, let remoteHosts, remoteHosts.selectedConversationID == remoteChat.conversation.id,
+      remoteHosts.selectedWorkspaceLocation?.root == remoteChat.conversation.cwd,
+      let worktree = remoteHosts.currentWorktree else { return nil }
+    if let branch = worktree.branch { return "Worktree · \(branch.name)" }
+    let folder = worktree.path.split(separator: "/").last.map(String.init) ?? worktree.path
+    return "Worktree · \(folder) · \(worktree.branchLabel)"
   }
 
   private var chatTitleMetadata: (folder: String, providerModel: String)? {
@@ -889,8 +903,8 @@ struct ChatView: View {
       let folder = AgentTooling.firstNonEmpty(remoteChat.conversation.cwd) ?? "No folder selected"
       let status = isConnectingToRemoteHost
         ? HostConnectionState.connecting.rawValue : remoteChat.status
-      return [remoteChat.bookmark.name, folder, remoteChat.providerModelLabel, status]
-        .filter { !$0.isEmpty }.joined(separator: " · ")
+      return [remoteChat.bookmark.name, folder, currentWorktreeLabel, remoteChat.providerModelLabel, status]
+        .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
     }
     if store.isCompacting { return "Compacting…" }
     if isLoadingConversation { return "Loading…" }

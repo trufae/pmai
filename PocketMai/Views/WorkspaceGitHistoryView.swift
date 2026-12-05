@@ -5,6 +5,7 @@ import UIKit
 struct WorkspaceGitHistoryView: View {
   let location: FileBrowserLocation
   let head: String?
+  let searchWords: [String]
   let isOffline: Bool
 
   @State private var commits: [WorkspaceGitCommit] = []
@@ -26,17 +27,22 @@ struct WorkspaceGitHistoryView: View {
               }
           }
           if isLoading {
-            ProgressView("Loading commits…")
+            ProgressView(searchWords.isEmpty ? "Loading commits…" : "Searching commits…")
           } else if let error {
             Text(error).font(.footnote).foregroundStyle(.secondary)
             Button("Retry") { requestNextPage() }
           } else if hasMore {
-            Button("Load More Commits") { requestNextPage() }
+            Button(searchWords.isEmpty ? "Load More Commits" : "Load More Results") { requestNextPage() }
           } else if commits.isEmpty {
-            Text("No commits").foregroundStyle(.secondary)
+            if searchWords.isEmpty {
+              Text("No commits").foregroundStyle(.secondary)
+            } else {
+              ContentUnavailableView.search(text: searchWords.joined(separator: " "))
+            }
           }
         }
         .listStyle(.plain)
+        .scrollDismissesKeyboard(.interactively)
         .task(id: pageRequest) { await loadPage(head: head) }
       } else {
         ContentUnavailableView("No Commits", systemImage: "clock")
@@ -84,9 +90,11 @@ struct WorkspaceGitHistoryView: View {
     defer { if !Task.isCancelled { isLoading = false } }
     var connection: FileBrowserConnection?
     do {
+      if pageRequest == 0, !searchWords.isEmpty { try await Task.sleep(for: .milliseconds(250)) }
       let opened = try await location.connection()
       connection = opened
-      let page = try await WorkspaceGitCommit.loadPage(head: head, offset: commits.count, on: opened)
+      let page = try await WorkspaceGitCommit.loadPage(head: head, offset: commits.count,
+        searchWords: searchWords, on: opened)
       try Task.checkCancellation()
       commits.append(contentsOf: page.commits)
       hasMore = page.hasMore
