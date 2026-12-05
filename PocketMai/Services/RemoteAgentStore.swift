@@ -182,7 +182,7 @@ final class RemoteAgentStore {
   var error: String?
   @ObservationIgnored private var draftSelections: [UUID: (hostID: UUID, conversationID: UUID)] = [:]
   @ObservationIgnored private var didPruneStoredDrafts = false
-  @ObservationIgnored private var cacheRevision = 0
+  private(set) var cacheRevision = 0
   @ObservationIgnored private var pendingCacheWrite: DispatchWorkItem?
   private let file: URL
   private let persistenceQueue = DispatchQueue(label: "io.github.trufae.mai.remote-cache", qos: .utility)
@@ -525,11 +525,12 @@ final class RemoteAgentStore {
     saveInBackground()
   }
 
-  func folders(for host: RemoteAgentBookmark) -> [ACPWorkspaceFolder] {
+  nonisolated func folders(for host: RemoteAgentBookmark) -> [ACPWorkspaceFolder] {
     var folders = host.workspace?.folders ?? []
+    var knownPaths = Set(folders.map(\.cwd))
     var paths = host.addedFolderPaths ?? []
     if host.workspace == nil { paths += [host.cwd] + (host.conversations ?? []).map(\.cwd) }
-    for cwd in paths where !cwd.isEmpty && !folders.contains(where: { $0.cwd == cwd }) {
+    for cwd in paths where !cwd.isEmpty && knownPaths.insert(cwd).inserted {
       folders.append(.init(cwd: cwd, name: ""))
     }
     var latest: [String: Date] = [:]
@@ -558,15 +559,16 @@ final class RemoteAgentStore {
     saveInBackground()
   }
 
-  func conversations(
-    for host: RemoteAgentBookmark, including selected: RemoteAgentConversation? = nil
+  nonisolated func conversations(
+    for host: RemoteAgentBookmark, including selected: RemoteAgentConversation? = nil,
+    matching matches: (RemoteAgentConversation) -> Bool = { _ in true }
   ) -> [RemoteAgentConversation] {
     let pins = Set(host.pinnedConversationIDs ?? [])
     var chats = host.conversations ?? []
     if let selected, !chats.contains(where: { $0.id == selected.id }) {
       chats.append(selected)
     }
-    return chats.sorted {
+    return chats.filter(matches).sorted {
       if pins.contains($0.id) != pins.contains($1.id) { return pins.contains($0.id) }
       if $0.updatedAt != $1.updatedAt { return $0.updatedAt > $1.updatedAt }
       return $0.id.uuidString < $1.id.uuidString

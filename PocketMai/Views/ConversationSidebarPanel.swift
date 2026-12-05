@@ -124,4 +124,13 @@ enum SidebarSearch {
         $0.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil
       }
   }
+
+  static func prepare<Result: Sendable>(_ operation: @escaping @Sendable () -> Result) async -> Result {
+    let work = Task.detached(priority: .userInitiated, operation: operation)
+    return await withTaskCancellationHandler {
+      await work.value
+    } onCancel: {
+      work.cancel()
+    }
+  }
 }

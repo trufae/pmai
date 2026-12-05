@@ -42,12 +42,12 @@ struct HostsView: View, Equatable {
   }
 
   var body: some View {
-    let pinned = hosts.remotes.connections.filter { hosts.isHostPinned($0.id) }
+    let pinned = hosts.remotes.connections.filter { $0.isPinned == true }
     let online = hosts.remotes.connections.filter {
-      !hosts.isHostPinned($0.id) && connectionState($0.id) == .connected
+      $0.isPinned != true && connectionState($0.id) == .connected
     }
     let offline = hosts.remotes.connections.filter {
-      !hosts.isHostPinned($0.id) && connectionState($0.id) != .connected
+      $0.isPinned != true && connectionState($0.id) != .connected
     }
     SidebarPanel(title: "Hosts") {
       SidebarGroupedRows(items: pinned, groupTitle: { _ in "Pinned" }, row: remoteRow)
@@ -137,26 +137,43 @@ struct RemoteFoldersView: View, Equatable {
   @AppStorage("remoteFolderSortOrder") private var sortOrder: RemoteFolderSortOrder = .updated
   @State private var showingSortOptions = false
   @FocusState private var filterFocused: Bool
+  @State private var preparedRows: (hostID: UUID, rows: [FolderRow])?
+
+  private struct FolderRow: Identifiable, Sendable {
+    let folder: ACPWorkspaceFolder
+    let count: Int
+    let isPinned: Bool
+    var id: String { folder.cwd }
+  }
+
+  private struct Request: Equatable {
+    let hostID: UUID
+    let revision: Int
+    let filter: String
+    let sortOrder: RemoteFolderSortOrder
+  }
+
+  private var request: Request? {
+    guard let hostID = hosts.selectedHostID, isVisible else { return nil }
+    return .init(hostID: hostID, revision: hosts.remotes.cacheRevision,
+      filter: filter, sortOrder: sortOrder)
+  }
 
   nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
     lhs.hosts === rhs.hosts && lhs.isOffline == rhs.isOffline && lhs.isVisible == rhs.isVisible
   }
 
   var body: some View {
-    let counts = (hosts.selectedHost?.conversations ?? []).reduce(into: [String: Int]()) {
-      $0[$1.cwd, default: 0] += 1
-    }
+    let request = request
+    let rows = preparedRows?.hostID == hosts.selectedHostID ? preparedRows?.rows ?? [] : []
     SidebarPanel(
       title: hosts.selectedHost?.name ?? "Folders", backTitle: "Hosts", onBack: onShowHosts
     ) {
-      SidebarGroupedRows(
-        items: hosts.folders(matching: filter, sortedBy: sortOrder),
-        groupTitle: { hosts.isFolderPinned($0.cwd) ? "Pinned" : "Folders" }
-      ) {
-        folder in
-        let count = counts[folder.cwd, default: 0]
+      SidebarGroupedRows(items: rows, groupTitle: { $0.isPinned ? "Pinned" : "Folders" }) { row in
+        let folder = row.folder
+        let count = row.count
         let selected = hosts.selectedFolderID == folder.cwd
-        let pinned = hosts.isFolderPinned(folder.cwd)
+        let pinned = row.isPinned
         SidebarFolderRow(
           title: folder.name,
           subtitle: "\(count) conversation\(count == 1 ? "" : "s") · \(folder.cwd)",
@@ -182,8 +199,9 @@ struct RemoteFoldersView: View, Equatable {
             path: folder.cwd)
         }
       }
-      if hosts.loading {
-        ProgressView(hosts.waitingApproval ? "Waiting for server approval…" : "Connecting…")
+      if hosts.loading || (request != nil && preparedRows?.hostID != request?.hostID) {
+        ProgressView(hosts.waitingApproval ? "Waiting for server approval…"
+          : hosts.loading ? "Connecting…" : "Loading folders…")
           .sidebarRow()
       }
       if hosts.waitingApproval {
@@ -229,10 +247,32 @@ struct RemoteFoldersView: View, Equatable {
       }
     }
     .modifier(SidebarKeyboardNavigation(
-      items: hosts.folders(matching: filter, sortedBy: sortOrder).map(\.cwd),
+      items: rows.map(\.id),
       selection: $keyboardSelection, activate: onSelectFolder))
     .refreshable { hosts.refresh(isOffline: isOffline) }
     .onChange(of: isVisible) { _, visible in if !visible { filterFocused = false } }
+    .task(id: request) { await prepareRows(for: request) }
+  }
+
+  private func prepareRows(for request: Request?) async {
+    guard let request, request == self.request, let host = hosts.selectedHost else { return }
+    let filter = request.filter
+    let order = request.sortOrder
+    let remotes = hosts.remotes
+    let rows = await SidebarSearch.prepare {
+      let pins = host.pinnedFolderPaths ?? []
+      let pinnedPaths = Set(pins)
+      let counts = (host.conversations ?? []).reduce(into: [String: Int]()) {
+        $0[$1.cwd, default: 0] += 1
+      }
+      return HostNavigationStore.filterFolders(
+        remotes.folders(for: host), matching: filter, sortedBy: order, pins: pins
+      ).map {
+        FolderRow(folder: $0, count: counts[$0.cwd, default: 0], isPinned: pinnedPaths.contains($0.cwd))
+      }
+    }
+    guard !Task.isCancelled, self.request == request else { return }
+    preparedRows = (host.id, rows)
   }
 
   private func folderColor(_ folder: ACPWorkspaceFolder) -> Color? {
@@ -254,23 +294,27 @@ struct RemoteConversationsView: View, Equatable {
   @State private var keyboardSelection: UUID?
   @State private var search = ""
   @FocusState private var searchFocused: Bool
+  @State private var preparedRows: (request: Request, rows: [ChatRow])?
 
-  private var conversations: [RemoteAgentConversation] {
-    let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
-    return hosts.conversations.filter {
-      query.isEmpty || SidebarSearch.matches(query, in: [$0.title] + $0.messages.map(\.text))
-    }
+  private struct ChatRow: Identifiable, Sendable {
+    let chat: RemoteAgentConversation
+    let summary: ConversationSummary
+    let displayPreview: String
+    var id: UUID { chat.id }
   }
 
-  private func groupTitle(for chat: RemoteAgentConversation) -> String {
-    hosts.isConversationPinned(chat.id)
-      ? "Pinned" : ConversationDatePresentation.sidebarGroupTitle(for: chat.updatedAt)
+  private struct Request: Equatable {
+    let hostID: UUID
+    let cwd: String
+    let revision: Int
+    let draftID: UUID?
+    let search: String
   }
 
-  private func summary(for chat: RemoteAgentConversation) -> ConversationSummary {
-    var summary = chat.summary
-    summary.isPinned = hosts.isConversationPinned(chat.id)
-    return summary
+  private var request: Request? {
+    guard let id = hosts.selectedHostID, let cwd = hosts.selectedFolderID, isVisible else { return nil }
+    return .init(hostID: id, cwd: cwd, revision: hosts.remotes.cacheRevision,
+      draftID: hosts.draftConversationForSidebar?.id, search: search)
   }
 
   nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
@@ -278,12 +322,16 @@ struct RemoteConversationsView: View, Equatable {
   }
 
   var body: some View {
+    let request = request
+    let previous = preparedRows?.request
+    let sameFolder = previous?.hostID == hosts.selectedHostID && previous?.cwd == hosts.selectedFolderID
+    let rows = sameFolder ? preparedRows?.rows ?? [] : []
     SidebarPanel(
       title: hosts.selectedFolderID.flatMap { hosts.selectedHost?.folderLabel(for: $0) }
         ?? "Conversations",
       backTitle: "Folders", onBack: onShowFolders
     ) {
-      conversationList
+      conversationList(rows, isPreparing: request != nil && previous != request)
     } actions: { compact in
       HStack(spacing: compact ? 6 : 10) {
         ConversationSearchControls(
@@ -293,20 +341,59 @@ struct RemoteConversationsView: View, Equatable {
     }
     .modifier(SidebarKeyboardNavigation(
       items: hosts.selectedHost?.requiresApproval == true || hosts.selectedFolderID == nil
-        ? [] : conversations.map(\.id),
+        ? [] : rows.map(\.id),
       selection: $keyboardSelection, activate: onSelectConversation))
     .onChange(of: isVisible) { _, visible in if !visible { searchFocused = false } }
+    .task(id: request) { await prepareRows(for: request) }
   }
 
-  private var conversationList: some View {
-    let chats = conversations
-    return Group {
-      SidebarGroupedRows(items: chats, groupTitle: groupTitle) { chat in
+  private func prepareRows(for request: Request?) async {
+    guard let request, request == self.request, let host = hosts.selectedHost else { return }
+    let remotes = hosts.remotes
+    let draft = hosts.draftConversationForSidebar
+    let cwd = request.cwd
+    let query = request.search.trimmingCharacters(in: .whitespacesAndNewlines)
+    if !query.isEmpty {
+      do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
+    }
+    let rows = await SidebarSearch.prepare {
+      let pinned = Set(host.pinnedConversationIDs ?? [])
+      let chats = remotes.conversations(for: host, including: draft) { chat in
+        guard !Task.isCancelled, chat.cwd == cwd else { return false }
+        func matches(_ text: String) -> Bool {
+          text.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+        }
+        if query.isEmpty || matches(chat.title) { return true }
+        for message in chat.messages {
+          guard !Task.isCancelled else { return false }
+          if matches(message.text) { return true }
+        }
+        return false
+      }
+      var rows: [ChatRow] = []
+      for chat in chats {
+        guard !Task.isCancelled else { break }
+        var summary = chat.summary
+        summary.isPinned = pinned.contains(chat.id)
+        rows.append(ChatRow(chat: chat, summary: summary, displayPreview: summary.displayPreview))
+      }
+      return rows
+    }
+    guard !Task.isCancelled, self.request == request else { return }
+    preparedRows = (request, rows)
+  }
+
+  private func conversationList(_ rows: [ChatRow], isPreparing: Bool) -> some View {
+    Group {
+      SidebarGroupedRows(items: rows, groupTitle: {
+        $0.summary.isPinned ? "Pinned" : ConversationDatePresentation.sidebarGroupTitle(for: $0.chat.updatedAt)
+      }) { row in
+        let chat = row.chat
         let selected = hosts.selectedConversationID == chat.id
-        let summary = summary(for: chat)
+        let summary = row.summary
         ConversationRow(
           conversation: summary, isSelected: selected,
-          isResponding: selected && hosts.activeChat?.busy == true
+          isResponding: selected && hosts.activeChat?.busy == true, preparedPreview: row.displayPreview
         ) {
           searchFocused = false
           onSelectConversation(chat.id)
@@ -341,9 +428,9 @@ struct RemoteConversationsView: View, Equatable {
             },
             onTogglePin: { hosts.toggleConversationPin(chat.id) }))
       }
-      if chats.isEmpty {
+      if rows.isEmpty {
         Text(
-          hosts.loading
+          hosts.loading || isPreparing
             ? "Loading conversations…"
             : (search.isEmpty
               ? "No conversations in this folder yet." : "No matching conversations.")

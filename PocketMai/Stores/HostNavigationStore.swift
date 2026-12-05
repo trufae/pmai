@@ -169,9 +169,18 @@ final class HostNavigationStore {
   func folders(matching query: String, sortedBy order: RemoteFolderSortOrder)
     -> [ACPWorkspaceFolder]
   {
-    let matching = folders.filter { SidebarSearch.matches(query, in: [$0.name]) }
-    let pinned = matching.filter { isFolderPinned($0.cwd) }
-    let unpinned = matching.filter { !isFolderPinned($0.cwd) }.sorted { left, right in
+    Self.filterFolders(folders, matching: query, sortedBy: order,
+      pins: selectedHost?.pinnedFolderPaths ?? [])
+  }
+
+  nonisolated static func filterFolders(
+    _ folders: [ACPWorkspaceFolder], matching query: String,
+    sortedBy order: RemoteFolderSortOrder, pins: [String]
+  ) -> [ACPWorkspaceFolder] {
+    let pins = Set(pins)
+    let matching = folders.filter { !Task.isCancelled && SidebarSearch.matches(query, in: [$0.name]) }
+    let pinned = matching.filter { pins.contains($0.cwd) }
+    let unpinned = matching.filter { !pins.contains($0.cwd) }.sorted { left, right in
       if order == .updated, left.updatedAt != right.updatedAt {
         return (left.updatedAt ?? .distantPast) > (right.updatedAt ?? .distantPast)
       }
@@ -181,14 +190,18 @@ final class HostNavigationStore {
     return pinned + unpinned
   }
   var conversations: [RemoteAgentConversation] {
-    guard let host = selectedHost else { return [] }
-    return remotes.conversations(for: host, including: selectedConversation)
-      .filter { $0.cwd == selectedFolderID }
+    guard let host = selectedHost, let selectedFolderID else { return [] }
+    return remotes.conversations(for: host, including: draftConversationForSidebar) {
+      $0.cwd == selectedFolderID
+    }
+  }
+  var draftConversationForSidebar: RemoteAgentConversation? {
+    draftConversation?.id == selectedConversationID ? draftConversation : nil
   }
   var selectedConversation: RemoteAgentConversation? {
     guard let host = selectedHost else { return nil }
     return host.conversations?.first { $0.id == selectedConversationID }
-      ?? (draftConversation?.id == selectedConversationID ? draftConversation : nil)
+      ?? draftConversationForSidebar
   }
 
   func selectHost(_ id: UUID?, isOffline: Bool) {

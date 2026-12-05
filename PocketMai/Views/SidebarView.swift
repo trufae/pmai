@@ -1925,6 +1925,7 @@ struct ConversationRow: View {
   let isResponding: Bool
   var isSelectionMode: Bool = false
   var isMultiSelected: Bool = false
+  var preparedPreview: String?
   let action: () -> Void
 
   var body: some View {
@@ -1942,7 +1943,7 @@ struct ConversationRow: View {
               .font(.body.weight(conversation.isUnread ? .semibold : .medium))
               .lineLimit(1)
           }
-          Text(conversation.displayPreview)
+          Text(preparedPreview ?? conversation.displayPreview)
             .font(.caption.weight(conversation.isUnread ? .semibold : .regular))
             .foregroundStyle(conversation.isUnread ? .primary : .secondary)
             .lineLimit(2)
