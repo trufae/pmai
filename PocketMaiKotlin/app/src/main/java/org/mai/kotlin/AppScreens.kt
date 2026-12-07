@@ -12,6 +12,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroidSize
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -137,6 +138,12 @@ private enum class ProviderRoute { ChooseModel, SetUp }
         }
         return
     }
+    val backFromChat = {
+        if (!state.isIncognito || !state.busy) {
+            if (state.isIncognito) model.command("closeIncognito")
+            detail = false
+        }
+    }
     ConversationFileDialogs(state, model.conversationFiles, conversationFiles,
         closeSettings = { conversationFiles = false }, viewChats = {
             model.command("local")
@@ -150,7 +157,7 @@ private enum class ProviderRoute { ChooseModel, SetUp }
             providerRoute != null -> providerRoute = null
             runningApp.isNotEmpty() -> runningApp = ""
             destination != Destination.Chats -> destination = Destination.Chats
-            else -> detail = false
+            else -> backFromChat()
         }
     }
     val snackbar = remember { SnackbarHostState() }
@@ -172,7 +179,8 @@ private enum class ProviderRoute { ChooseModel, SetUp }
         } else snackbar.showSnackbar("This conversation could not be opened.")
     }
     val share by model.incomingShares.state.collectAsStateWithLifecycle()
-    IncomingShareReview(share, state.draftKey, state.activeTitle, model.incomingShares::addToDraft,
+    IncomingShareReview(share, state.draftKey.takeUnless { state.isIncognito },
+        state.activeTitle.takeUnless { state.isIncognito }.orEmpty(), model.incomingShares::addToDraft,
         model.conversationFiles::import, model.incomingShares::dismiss)
     LaunchedEffect(share.added) {
         val target = share.added ?: return@LaunchedEffect
@@ -242,7 +250,7 @@ private enum class ProviderRoute { ChooseModel, SetUp }
                 screenState.SaveableStateProvider(destination.name) {
                     when (destination) {
                         Destination.Chats -> ChatsScreen(state, drafts, model, detail, paneDirective, splitChats, pickAttachments,
-                            onDetail = { detail = it },
+                            onDetail = { if (it) detail = true else backFromChat() },
                             onHosts = { destination = Destination.Hosts }, onSettings = { destination = Destination.Settings },
                             onPairHost = {
                                 destination = Destination.Hosts
@@ -369,6 +377,18 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
             if (remote) WorkspaceButton(state.remote, onWorkspace)
             else IconButton(onClick = model::openTerminal) { Icon(Icons.Outlined.Terminal, "Open terminal") }
             IconButton(onClick = onHosts) { Icon(Icons.Outlined.Dns, "Choose host") }
+            Box {
+                var menu by remember { mutableStateOf(false) }
+                IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, "Chat list actions") }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(text = { Text("New Incognito Chat") }, enabled = !state.generating,
+                        leadingIcon = { Icon(Icons.Outlined.Lock, null) }, onClick = {
+                            menu = false
+                            model.command("newIncognito")
+                            onOpen()
+                        })
+                }
+            }
         })
     }, floatingActionButton = {
         if (!starting) ExtendedFloatingActionButton(onClick = {
@@ -494,7 +514,9 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
     var showActions by remember { mutableStateOf(false) }
     var shareOptions by rememberSaveable { mutableStateOf(false) }
     var searchOpen by rememberSaveable { mutableStateOf(false) }
-    var searchQuery by rememberSaveable { mutableStateOf("") }
+    val savedQuery = rememberSaveable { mutableStateOf("") }
+    val privateQuery = remember { mutableStateOf("") }
+    var searchQuery by if (state.isIncognito) privateQuery else savedQuery
     var searchIndex by rememberSaveable { mutableIntStateOf(0) }
     val results = rememberChatSearch(runs, searchOpen, searchQuery.trim())
     val matches = results?.hits.orEmpty()
@@ -507,9 +529,9 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
     LaunchedEffect(hit) {
         if (hit != null && list.layoutInfo.visibleItemsInfo.none { it.index == hit.row }) list.scrollToItem(hit.row)
     }
-    val showActivity = !state.isRemote && state.generating && activity.isNotEmpty()
+    val showActivity = !state.isRemote && !state.isIncognito && state.generating && activity.isNotEmpty()
     val showStream = !state.isRemote && state.streamed.isNotEmpty()
-    val retry = state.replyRetry.takeUnless { state.isRemote }
+    val retry = state.replyRetry.takeUnless { state.isRemote || state.isIncognito }
     val replyError = if (state.isRemote) "" else state.replyError
     val showIssue = retry != null || replyError.isNotEmpty()
     val showWorking = state.busy && retry == null
@@ -574,7 +596,7 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
             if (showBack) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back to chats") }
         }, actions = {
             if (state.isRemote) WorkspaceButton(state.remote, onWorkspace)
-            else {
+            else if (!state.isIncognito) {
                 IconButton(onClick = model::openTerminal) { Icon(Icons.Outlined.Terminal, "Open terminal") }
             }
             Box {
@@ -583,7 +605,7 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                     if (messages.isNotEmpty()) DropdownMenuItem(text = { Text("Find in chat") },
                         leadingIcon = { Icon(Icons.Outlined.Search, null) },
                         onClick = { showActions = false; followLatest = false; searchOpen = true })
-                    if (messages.isNotEmpty()) DropdownMenuItem(text = {
+                    if (messages.isNotEmpty() && !state.isIncognito) DropdownMenuItem(text = {
                         Text(if (state.isRemote) "Share as Markdown" else "Share conversation")
                     },
                         leadingIcon = { Icon(Icons.Outlined.Share, null) },
@@ -595,10 +617,15 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                     DropdownMenuItem(text = { Text("Keep screen awake") },
                         trailingIcon = { Checkbox(checked = state.awake, onCheckedChange = null) },
                         onClick = { showActions = false; model.command("awake", "enabled" to (!state.awake).toString()) })
-                    if (draftKey != null) DropdownMenuItem(text = { Text("Dictation options") },
+                    if (draftKey != null && !state.isIncognito) DropdownMenuItem(text = { Text("Dictation options") },
                         leadingIcon = { Icon(Icons.Outlined.Mic, null) }, enabled = !dictating,
                         onClick = { showActions = false; dictationOptions = true })
-                    DropdownMenuItem(text = { Text("Settings") }, leadingIcon = { Icon(Icons.Outlined.Settings, null) },
+                    if (state.isIncognito) DropdownMenuItem(text = { Text("Close Incognito Chat") },
+                        enabled = !state.busy, onClick = {
+                            showActions = false
+                            onBack()
+                        })
+                    else DropdownMenuItem(text = { Text("Settings") }, leadingIcon = { Icon(Icons.Outlined.Settings, null) },
                         onClick = { showActions = false; onSettings() })
                 }
             }
@@ -623,16 +650,17 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                 if (dictating) Text(if (dictation.phase == DictationPhase.Listening) "Listening…" else "Transcribing…",
                     Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium)
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AttachmentButton(state, model.importingAttachmentsFor != null, pickAttachments, onWorkspace)
+                    if (!state.isIncognito) AttachmentButton(state, model.importingAttachmentsFor != null, pickAttachments, onWorkspace)
                     OutlinedTextField(
                         state = editor.field, modifier = Modifier.weight(1f).handleHardwareEnter(submitDraft, editor::insertNewLine),
                         placeholder = { Text("Message") }, lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 6),
                         shape = RoundedCornerShape(28.dp),
-                        trailingIcon = {
+                        keyboardOptions = if (state.isIncognito) KeyboardOptions(autoCorrectEnabled = false) else KeyboardOptions.Default,
+                        trailingIcon = if (state.isIncognito) null else ({
                             DictationControl(dictation, draftKey, dictationOptions, { dictationOptions = it }, playback::stop) { text ->
                                 draftKey?.let { model.appendDictation(it, text) }
                             }
-                        }, enabled = draftKey != null)
+                        }), enabled = draftKey != null)
                     if (state.busy) FilledIconButton(onClick = {
                         model.command(if (state.isRemote) "remoteStop" else "stop")
                     }, Modifier.size(56.dp)) { Icon(Icons.Outlined.Stop, "Stop reply") }
@@ -645,7 +673,9 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
         Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
             if (messages.isEmpty() && !state.busy) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 EmptyState(Icons.Outlined.AutoAwesome, "What’s on your mind?",
-                    if (state.isRemote) "Your remote host runs the agent. You stay in control of tool approvals." else "Ask a question, work through an idea, or start something new.")
+                    if (state.isIncognito) "This chat stays in memory. Tools and chat history are off."
+                    else if (state.isRemote) "Your remote host runs the agent. You stay in control of tool approvals."
+                    else "Ask a question, work through an idea, or start something new.")
             }
             CompositionLocalProvider(LocalMessageFontSize provides fontSize) {
                 LazyColumn(Modifier.widthIn(max = 900.dp).fillMaxSize().nestedScroll(scroll).pinchToResizeFont(onZoom = {
@@ -687,7 +717,7 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
             }
         }
     }
-    if (shareOptions && !state.isRemote) ConversationShareSheet(
+    if (shareOptions && !state.isRemote && !state.isIncognito) ConversationShareSheet(
         archiveEnabled = !state.generating && state.chats.any { it.id == state.chatID },
         close = { shareOptions = false }, shareArchive = { model.conversationFiles.export(state.chatID) },
         shareMarkdown = { model.conversationFiles.exportMarkdown(state.activeTitle, messages) },

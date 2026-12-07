@@ -105,6 +105,7 @@ func portableIncognitoKeepsTurnsOutOfHistoryAndTheHostRuntime() async throws {
   let savedID = store.chat.id
   let settingsURL = directory.appendingPathComponent("settings.json")
   let settings = try Data(contentsOf: settingsURL)
+  store.draft = "Existing draft"
 
   try store.newChat(incognito: true)
   let privateID = store.chat.id
@@ -115,13 +116,14 @@ func portableIncognitoKeepsTurnsOutOfHistoryAndTheHostRuntime() async throws {
   #expect(requests.count == 2)
   #expect(requests.allSatisfy { $0.tools.isEmpty && $0.toolChoice == .none })
   #expect(requests.last?.messages.map(\.text).suffix(3) == ["Private question", "Hello world", "Private follow-up"])
-  #expect(requests.first?.messages.first?.text == SystemPrompt.defaultInstructions)
+  #expect(requests.first?.messages.first?.text == IncognitoChat.instructions)
   #expect(store.chats.map(\.id) == [savedID])
   #expect(try Data(contentsOf: settingsURL) == settings)
   #expect(try PortableChat(directory: directory).chat.id == savedID)
 
-  try store.openChat(savedID)
+  try store.closeIncognitoChat()
   #expect(!store.isIncognito)
+  #expect(store.draft == "Existing draft")
   try store.openChat(privateID)
   #expect(store.chat.id == savedID)
 }

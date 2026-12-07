@@ -66,7 +66,7 @@ internal class IncomingShares(
     fun addToDraft(currentKey: String?) {
         val current = state.value
         val content = current.content ?: return
-        if (current.adding || content.archive) return
+        if (current.adding || content.archive || currentKey?.isIncognitoDraft() == true) return
         val target = if (currentKey != null) SharedDraft(currentKey) else {
             val id = UUID.randomUUID().toString().uppercase(Locale.ROOT)
             SharedDraft(localDraftKey(id), newChatID = id)

@@ -60,7 +60,7 @@ import Observation
   }
 
   private func sendPebbleTurn(_ text: String) async throws -> String {
-    guard !chat.isGenerating, !chat.isLoadingModels else { throw PortableChatError.busy }
+    guard !chat.isIncognito, !chat.isGenerating, !chat.isLoadingModels else { throw PortableChatError.busy }
     guard !chat.model.isEmpty else { throw PortableChatError.missingModel }
     if let id = pebbleChatID, id == chat.chat.id || chat.chats.contains(where: { $0.id == id }) {
       if chat.chat.id != id { try chat.openChat(id) }
@@ -269,7 +269,10 @@ import Observation
         guard !chat.isGenerating else { throw PortableChatError.busy }
         try tools.configure(command)
       case "toolApproval": tools.answer(value("id"), choice: value("choice"))
-      case "selectFolder", "saveFolder", "removeFolder", "moveChat": try folders.execute(command)
+      case "selectFolder", "saveFolder", "removeFolder", "moveChat":
+        if value("action") == "moveChat", chat.isIncognito,
+          UUID(uuidString: value("id")) == chat.chat.id { return }
+        try folders.execute(command)
       case "pair": remote.pair(value("invitation"), name: value("name"))
       case "host": remote.selectHost(value("id"))
       case "local": remote.disconnect(); remote.selectedHostID = ""; remote.conversationID = ""
@@ -372,6 +375,12 @@ import Observation
           name: value("name"), text: value("text"))
       case "selectPrompt": try chat.selectPrompt(value("id"))
       case "new": try chat.newChat(); try folders.assignNew(chat.chat.id.uuidString)
+      case "newIncognito":
+        try chat.newChat(incognito: true)
+        remote.disconnect()
+        remote.selectedHostID = ""
+        remote.conversationID = ""
+      case "closeIncognito": try chat.closeIncognitoChat()
       case "open":
         guard let id = UUID(uuidString: value("id")) else { throw CocoaError(.coderInvalidValue) }
         try chat.openChat(id, restoreDraft: value("restoreDraft") == "true")
@@ -388,6 +397,9 @@ import Observation
         }
         guard !chat.isGenerating, !chat.isLoadingModels else { throw PortableChatError.busy }
         guard !chat.model.isEmpty else { throw PortableChatError.missingModel }
+        if chat.isIncognito, !value("attachments").isEmpty, value("attachments") != "[]" {
+          throw JSONRPCError.invalidParams("Attachments are unavailable in incognito chat.")
+        }
         let parts = try importAttachments(value("attachments"))
         chat.draft = value("text")
         if let requestID {
@@ -448,6 +460,7 @@ import Observation
       "shells": shells.values.map(\.snapshot),
       "baseURL": chat.baseURL, "apiKey": chat.apiKey, "model": chat.model,
       "chatID": chat.chat.id.uuidString, "title": chat.chat.displayTitle,
+      "incognito": chat.isIncognito,
       "isGenerating": chat.isGenerating, "isLoadingModels": chat.isLoadingModels,
       "streamedText": chat.streamedText, "streamedReasoning": chat.streamedReasoning,
       "error": errorConversationID == nil ? error : "", "status": chat.status,

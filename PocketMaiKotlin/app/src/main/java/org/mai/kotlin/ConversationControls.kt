@@ -175,7 +175,7 @@ internal fun Modifier.handleHardwareEnter(onSend: () -> Unit, onNewLine: () -> U
     ) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
             Text("Message actions", Modifier.padding(horizontal = 24.dp, vertical = 12.dp), style = MaterialTheme.typography.titleLarge)
-            if (message.role == "assistant" && message.text.isNotBlank()) {
+            if (!state.isIncognito && message.role == "assistant" && message.text.isNotBlank()) {
                 MessageActionRow("Read aloud", Icons.AutoMirrored.Outlined.VolumeUp) {
                     onDismiss()
                     onReadAloud()
@@ -185,7 +185,7 @@ internal fun Modifier.handleHardwareEnter(onSend: () -> Unit, onNewLine: () -> U
                 copyText(context, message.text)
                 onDismiss()
             }
-            MessageActionRow("Share", Icons.Outlined.Share) {
+            if (!state.isIncognito) MessageActionRow("Share", Icons.Outlined.Share) {
                 val share = Intent(Intent.ACTION_SEND).apply {
                     type = "text/plain"
                     putExtra(Intent.EXTRA_TEXT, message.text)
@@ -221,7 +221,7 @@ internal fun Modifier.handleHardwareEnter(onSend: () -> Unit, onNewLine: () -> U
             enabled = canEdit && (editedText.isNotBlank() || message.attachments.isNotEmpty())) { Text(if (state.isRemote) "Resend" else "Save") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
     if (deleting) AlertDialog(onDismissRequest = onDismiss, title = { Text(if (state.isRemote) "Delete this message and later messages?" else "Delete message?") },
-        text = { Text(if (state.isRemote) "The remote host will rewind this conversation to before this message." else "This removes the message from the saved conversation.") },
+        text = { Text(if (state.isRemote) "The remote host will rewind this conversation to before this message." else "This removes the message from the conversation.") },
         confirmButton = { TextButton(enabled = canDelete,
             onClick = { model.command(if (state.isRemote) "remoteDelete" else "deleteMessage", "id" to message.id); onDismiss() }) { Text("Delete") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })

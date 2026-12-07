@@ -71,6 +71,7 @@ data class RemoteState(
 data class AppState(
     val ready: Boolean = false, val awake: Boolean = false, val error: String = "", val baseURL: String = "",
     val apiKey: String = "", val model: String = "", val chatID: String = "",
+    val incognito: Boolean = false,
     val title: String = "New chat", val generating: Boolean = false, val loadingModels: Boolean = false,
     val streamed: String = "", val reasoning: String = "", val status: String = "",
     val replyError: String = "", val replyRetry: ReplyRetry? = null,
@@ -85,9 +86,14 @@ data class AppState(
     val completedReply: ChatReplyCompletion? = null, val alertOpenReceipt: ChatAlertReceipt? = null,
 ) {
     val isRemote get() = remote.hostID.isNotEmpty()
+    val isIncognito get() = incognito && !isRemote
     val busy get() = if (isRemote) remote.busy else generating || loadingModels
     val activeMessages get() = if (isRemote) remote.messages else messages
-    val activeTitle get() = if (isRemote) remote.sessions.firstOrNull { it.id == remote.conversationID }?.title ?: "Remote chat" else title
+    val activeTitle get() = when {
+        isRemote -> remote.sessions.firstOrNull { it.id == remote.conversationID }?.title ?: "Remote chat"
+        isIncognito -> "Incognito Chat"
+        else -> title
+    }
 
     companion object {
         fun decode(j: JSONObject): AppState {
@@ -109,6 +115,7 @@ data class AppState(
                 alertOpenReceipt = j.optJSONObject("alertOpenReceipt")?.let { ChatAlertReceipt(it.getString("id"), it.getBoolean("opened")) },
                 baseURL = j.optString("baseURL"), apiKey = j.optString("apiKey"), model = j.optString("model"),
                 chatID = j.optString("chatID"), title = j.optString("title", "New chat"),
+                incognito = j.optBoolean("incognito"),
                 generating = j.optBoolean("isGenerating"), loadingModels = j.optBoolean("isLoadingModels"),
                 streamed = j.optString("streamedText"), reasoning = j.optString("streamedReasoning"),
                 replyError = j.optString("replyError"), replyRetry = retry?.let {
@@ -211,6 +218,8 @@ class MaiRepository(application: Application) {
                         mutableState.value = decoded
                         main.post {
                             reconcileSend(decoded)
+                            previous.draftKey?.takeIf { it.isIncognitoDraft() && it != decoded.draftKey }
+                                ?.let(drafts::leaveIncognito)
                             chatNotifications.receive(previous, decoded)
                             terminals.restore()
                             terminals.receive(shells)
@@ -265,6 +274,7 @@ class MaiRepository(application: Application) {
     }
 
     private fun finishSend(sent: PendingSend, accepted: Boolean) {
+        if (sent.key.isIncognitoDraft() && sent.key != state.value.draftKey) return
         drafts.update(sent.key) { current ->
             val matches = current.submittedID == sent.id
             ChatDraft(
@@ -311,6 +321,7 @@ class MaiViewModel(application: Application, private val saved: SavedStateHandle
     }
 
     private fun restoreDraft(key: String) {
+        if (key.isIncognitoDraft()) return
         if (!restored) {
             restored = true
             // The previous app kept one draft in the saved Activity state.
@@ -347,7 +358,9 @@ class MaiViewModel(application: Application, private val saved: SavedStateHandle
         return state.first { it.alertOpenReceipt?.id == id }.alertOpenReceipt?.opened == true
     }
     fun draft(value: String, key: String? = state.value.draftKey) {
-        if (key != null) repository.drafts.update(key) { it.copy(text = value, submittedID = null) }
+        if (key != null && (!key.isIncognitoDraft() || key == state.value.draftKey)) {
+            repository.drafts.update(key) { it.copy(text = value, submittedID = null) }
+        }
     }
 
     fun appendDictation(key: String, text: String) {
@@ -361,7 +374,7 @@ class MaiViewModel(application: Application, private val saved: SavedStateHandle
     fun command(action: String, vararg fields: Pair<String, String>) = repository.execute(action, *fields)
 
     internal fun importDraftAttachments(key: String, uris: List<Uri>) {
-        if (uris.isEmpty() || importingAttachmentsFor != null) return
+        if (key.isIncognitoDraft() || uris.isEmpty() || importingAttachmentsFor != null) return
         importingAttachmentsFor = key
         attachmentError = null
         viewModelScope.launch {

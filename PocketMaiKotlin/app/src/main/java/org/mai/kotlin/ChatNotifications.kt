@@ -139,7 +139,7 @@ internal class ChatNotifications(private val context: Context) {
     }
 
     private fun pendingApprovals(state: AppState): Map<ChatAlertTarget, Set<String>> = buildMap {
-        if (state.agent.approvals.isNotEmpty()) ChatAlertTarget.parse(state.chatID, "")?.let { target ->
+        if (!state.isIncognito && state.agent.approvals.isNotEmpty()) ChatAlertTarget.parse(state.chatID, "")?.let { target ->
             put(target, state.agent.approvals.map { it.id }.toSet())
         }
         val remote = state.remote

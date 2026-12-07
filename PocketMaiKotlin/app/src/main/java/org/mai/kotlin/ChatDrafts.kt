@@ -22,10 +22,11 @@ internal data class ChatDraft(
 
 internal fun localDraftKey(chatID: String) = "local:$chatID"
 internal fun remoteDraftKey(hostID: String, chatID: String) = "remote:$hostID:$chatID"
+internal fun String.isIncognitoDraft() = startsWith("incognito:")
 
 internal val AppState.draftKey: String?
     get() = if (isRemote) remote.conversationID.takeIf(String::isNotEmpty)?.let { remoteDraftKey(remote.hostID, it) }
-        else chatID.takeIf(String::isNotEmpty)?.let(::localDraftKey)
+        else chatID.takeIf(String::isNotEmpty)?.let { if (isIncognito) "incognito:$it" else localDraftKey(it) }
 
 /** Unsent text and app-private files belong to their conversation across process restarts. */
 internal class ChatDrafts(context: Context) {
@@ -46,6 +47,10 @@ internal class ChatDrafts(context: Context) {
         val previous = drafts[key] ?: ChatDraft()
         val draft = change(previous)
         if (draft == previous) return
+        if (key.isIncognitoDraft()) {
+            mutableState.value = if (draft.isEmpty) drafts - key else drafts + (key to draft)
+            return
+        }
         val edit = preferences.edit()
         if (draft.isEmpty) {
             edit.remove(key)
@@ -57,5 +62,9 @@ internal class ChatDrafts(context: Context) {
             mutableState.value = drafts + (key to draft)
         }
         edit.apply()
+    }
+
+    fun leaveIncognito(key: String) {
+        mutableState.value = state.value - key
     }
 }

@@ -81,6 +81,7 @@ public final class PortableChat {
   @ObservationIgnored private var runID: UUID?
   @ObservationIgnored private let runTurn: PortableChatTurnHandler?
   @ObservationIgnored private var unavailableProviderID: String?
+  @ObservationIgnored private var beforeIncognito: (chat: AgentChat, draft: String)?
 
   public init(
     directory: URL,
@@ -200,6 +201,8 @@ public final class PortableChat {
 
   public func newChat(incognito: Bool = false) throws {
     guard !isGenerating else { throw PortableChatError.busy }
+    if incognito, !isIncognito { beforeIncognito = (chat, draft) }
+    if !incognito { beforeIncognito = nil }
     isIncognito = incognito
     chat = AgentChat(primaryAgent: currentAgent())
     draft = ""
@@ -210,15 +213,28 @@ public final class PortableChat {
     try saveSettings()
   }
 
+  public func closeIncognitoChat() throws {
+    guard let previous = beforeIncognito, isIncognito else { return }
+    guard !isGenerating else { throw PortableChatError.busy }
+    beforeIncognito = nil
+    isIncognito = false
+    chat = previous.chat
+    draft = previous.draft
+    errorMessage = nil
+    status = ""
+  }
+
   public func openChat(_ id: UUID, restoreDraft: Bool = false) throws {
     guard !isGenerating else { throw PortableChatError.busy }
     if isIncognito, id == chat.id { return }
     if let saved = try files.loadChat(id: id) {
       isIncognito = false
+      beforeIncognito = nil
       chat = saved
       restoreSelection(from: saved)
     } else if restoreDraft {
       isIncognito = false
+      beforeIncognito = nil
       if chat.id != id { chat = AgentChat(id: id, primaryAgent: currentAgent()) }
     } else {
       return

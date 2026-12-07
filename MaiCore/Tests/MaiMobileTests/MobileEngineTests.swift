@@ -195,6 +195,44 @@ func providerIssuesReachTheMobileConversation(toolsEnabled: Bool) async throws {
   #expect(await provider.requests.count == 1)
 }
 
+@Test(.timeLimit(.minutes(1))) @MainActor func incognitoMobileTurnIsMissingFromFoldersAndNotifications() async throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let provider = CaptureProvider()
+  let (updates, continuation) = AsyncStream<String>.makeStream()
+  defer { continuation.finish() }
+  let engine = try MobileEngine(directory: directory, update: { continuation.yield($0) }, makeProvider: { _ in provider })
+  engine.execute(try command(["action": "saveFolder", "name": "Work"]))
+  let organization = try #require(state(engine.snapshotJSON())["organization"] as? [String: Any])
+  let folder = try #require((organization["folders"] as? [[String: String]])?.first?["id"])
+  engine.execute(try command(["action": "selectFolder", "id": folder]))
+  try engine.chat.chooseModel("fixture")
+  let regularID = engine.chat.chat.id
+  let before = Set(try FileManager.default.subpathsOfDirectory(atPath: directory.path))
+  engine.observe()
+  engine.execute(try command(["action": "newIncognito"]))
+  let id = engine.chat.chat.id.uuidString
+  engine.execute(try command(["action": "send", "text": "Private message", "requestID": UUID().uuidString,
+    "conversationID": id]))
+  for await update in updates {
+    let snapshot = try state(update)
+    if snapshot["isGenerating"] as? Bool == false,
+      (snapshot["messages"] as? [[String: Any]])?.last?["role"] as? String == "assistant"
+    {
+      #expect(snapshot["incognito"] as? Bool == true)
+      #expect(snapshot["completedReply"] is NSNull)
+      #expect((snapshot["chats"] as? [[String: Any]])?.isEmpty == true)
+      break
+    }
+  }
+  #expect(engine.chat.messages.map(\.text) == ["Private message", "**Saved answer**"])
+  #expect(await provider.requests.first?.tools.isEmpty == true)
+  #expect(Set(try FileManager.default.subpathsOfDirectory(atPath: directory.path)) == before)
+  engine.execute(try command(["action": "closeIncognito"]))
+  #expect(!engine.chat.isIncognito)
+  #expect(engine.chat.chat.id == regularID)
+}
+
 // Retrying must discard later turns, restarting must also discard earlier
 // turns, and both must resend attachments and save the regenerated history.
 @Test(.timeLimit(.minutes(1)), arguments: [false, true]) @MainActor

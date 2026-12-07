@@ -46,6 +46,16 @@ class MainActivity : ComponentActivity() {
             } else if (dark) darkColorScheme(primary = Color(0xFFB6C4FF)) else lightColorScheme(primary = Color(0xFF455CA8))
             MaterialTheme(colorScheme = colors) {
                 val state by model.state.collectAsStateWithLifecycle()
+                DisposableEffect(state.isIncognito) {
+                    if (android.os.Build.VERSION.SDK_INT >= 33) {
+                        setRecentsScreenshotEnabled(!state.isIncognito)
+                        onDispose { setRecentsScreenshotEnabled(true) }
+                    } else {
+                        val flag = WindowManager.LayoutParams.FLAG_SECURE
+                        if (state.isIncognito) window.addFlags(flag)
+                        onDispose { window.clearFlags(flag) }
+                    }
+                }
                 DisposableEffect(state.awake) {
                     val flag = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
                     if (state.awake) window.addFlags(flag) else window.clearFlags(flag)
