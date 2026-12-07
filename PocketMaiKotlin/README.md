@@ -102,8 +102,8 @@ native build automatically. Each variant has separate staged native libraries.
 * **Chat notifications:** in **Settings → General**, turn on **Reply notifications**
   or **Tool approval notifications**. PocketMai can alert you while its process
   is running in the background. Tap an alert to open the corresponding chat.
-* **Conversation files:** open **Chat actions → Share conversation** to export a
-  local or paired chat as Markdown, Word (`.docx`), or EPUB. Choose **PocketMai
+* **Conversation files:** open **Chat actions → Export conversation** to share
+  or save a local or paired chat as Markdown, Word (`.docx`), or EPUB. Choose **PocketMai
   file** in a saved local chat to continue it on another device with its
   attachments. **Settings → Conversation files** can save a backup of all
   local chats or import a file using Android Files. Import skips conversations

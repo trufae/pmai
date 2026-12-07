@@ -682,7 +682,7 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
     }
     var selectedMessage by remember(draftKey) { mutableStateOf<Message?>(null) }
     var showActions by remember { mutableStateOf(false) }
-    var shareOptions by rememberSaveable { mutableStateOf(false) }
+    var exportOptions by rememberSaveable(draftKey) { mutableStateOf(false) }
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     val savedQuery = rememberSaveable { mutableStateOf("") }
     val privateQuery = remember { mutableStateOf("") }
@@ -793,8 +793,8 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                     if (messages.isNotEmpty()) DropdownMenuItem(text = { Text("Find in chat") },
                         leadingIcon = { Icon(Icons.Outlined.Search, null) },
                         onClick = { showActions = false; followLatest = false; searchOpen = true })
-                    if (messages.isNotEmpty() && !state.isIncognito) DropdownMenuItem(text = { Text("Share conversation") },
-                        leadingIcon = { Icon(Icons.Outlined.Share, null) }, onClick = { showActions = false; shareOptions = true })
+                    if (messages.isNotEmpty() && !state.isIncognito) DropdownMenuItem(text = { Text("Export conversation") },
+                        leadingIcon = { Icon(Icons.Outlined.Share, null) }, onClick = { showActions = false; exportOptions = true })
                     if (savedChat?.hasHistoryActions(state) == true) {
                         DropdownMenuItem(text = { Text("Organize chat") }, leadingIcon = { Icon(Icons.Outlined.Folder, null) },
                             onClick = { showActions = false; onManageChat(chatID) })
@@ -943,10 +943,11 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
             }
         }
     }
-    if (shareOptions && !state.isIncognito && chatID.isNotEmpty()) ConversationShareSheet(local = !state.isRemote,
+    if (exportOptions && !state.isIncognito && chatID.isNotEmpty()) ConversationExportSheet(local = !state.isRemote,
         archiveEnabled = !state.generating && state.chats.any { it.id == state.chatID },
-        close = { shareOptions = false }, shareArchive = { model.conversationFiles.export(state.chatID) },
-        shareDocument = { model.conversationFiles.exportDocument(ChatTarget(chatID, state.remote.hostID), it) },
+        close = { exportOptions = false }, export = { format, saveToFiles ->
+            model.conversationFiles.exportDocument(ChatTarget(chatID, state.remote.hostID), format, saveToFiles)
+        },
     )
     if (draftKey != null && unconfirmedPrompt != null && unconfirmedPrompt.id == reviewPromptID) {
         val canRestore = !importingAttachments && draft.attachmentsWithPendingPrompt.size <= maxDraftAttachments

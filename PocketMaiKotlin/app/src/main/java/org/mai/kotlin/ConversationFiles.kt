@@ -27,16 +27,17 @@ internal sealed interface ConversationTransfer {
     data object Idle : ConversationTransfer
     data class Working(val description: String) : ConversationTransfer
     data class Share(val file: File, val mime: String) : ConversationTransfer
-    data class PickBackupDestination(val file: File) : ConversationTransfer
-    data object BackupSaved : ConversationTransfer
+    data class PickDestination(val file: File, val mime: String) : ConversationTransfer
+    data class Saved(val filename: String) : ConversationTransfer
     data class Imported(val imported: Int, val skipped: Int, val failed: Int, val error: String?) : ConversationTransfer
     data class Failed(val message: String) : ConversationTransfer
 }
 
-internal enum class ConversationDocument(val title: String, val extension: String, val mime: String) {
+internal enum class ConversationExportFormat(val title: String, val extension: String, val mime: String) {
     Markdown("Markdown", "md", "text/markdown"),
     Word("Word (.docx)", "docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
     Epub("EPUB", "epub", "application/epub+zip"),
+    PocketMai("PocketMai file", "pocketmai.json", "application/vnd.pocketmai+json"),
 }
 
 internal class ConversationFiles(private val application: Application, private val scope: CoroutineScope) {
@@ -83,31 +84,42 @@ internal class ConversationFiles(private val application: Application, private v
         withContext(Dispatchers.IO) { prune(exports) }
         val result = request(JSONObject().put("action", "export").put("token", token).put("chatID", chatID))
         val filename = result.getString("filename")
-        require(filename == File(filename).name && filename.endsWith(".pocketmai.json"))
+        require(filename == File(filename).name && filename.endsWith(".${ConversationExportFormat.PocketMai.extension}"))
         val file = exports.resolve(token).resolve(filename)
-        if (saveToFiles) ConversationTransfer.PickBackupDestination(file)
-        else ConversationTransfer.Share(file, "application/vnd.pocketmai+json")
+        if (saveToFiles) ConversationTransfer.PickDestination(file, "application/json")
+        else ConversationTransfer.Share(file, ConversationExportFormat.PocketMai.mime)
     }
 
-    fun saveBackup(file: File, destination: Uri) = transfer("Saving backup…") {
+    fun save(file: File, destination: Uri) = transfer("Saving conversation file…") {
         require(destination.scheme == ContentResolver.SCHEME_CONTENT) { "Choose a destination from Files." }
-        withContext(Dispatchers.IO) {
-            val output = application.contentResolver.openOutputStream(destination, "w")
-                ?: error("Files could not open the backup destination.")
-            output.use { stream -> file.inputStream().use { it.copyTo(stream) } }
+        val filename = withContext(Dispatchers.IO) {
+            file.inputStream().use { input ->
+                val output = application.contentResolver.openOutputStream(destination, "w")
+                    ?: error("Files could not open this destination.")
+                output.use { input.copyTo(it) }
+            }
+            runCatching { application.sharedFilename(destination) }.getOrNull() ?: file.name
         }
-        ConversationTransfer.BackupSaved
+        ConversationTransfer.Saved(filename)
     }
 
-    fun exportDocument(target: ChatTarget, document: ConversationDocument) = transfer("Preparing ${document.title}…") {
-        val token = UUID.randomUUID().toString()
-        val exports = directory.resolve("exports")
-        withContext(Dispatchers.IO) { prune(exports) }
-        val result = request(JSONObject().put("action", "document").put("token", token)
-            .put("chatID", target.chatID).put("hostID", target.hostID).put("format", document.extension))
-        val filename = result.getString("filename")
-        require(filename == File(filename).name && filename.endsWith(".${document.extension}"))
-        ConversationTransfer.Share(exports.resolve(token).resolve(filename), document.mime)
+    fun exportDocument(target: ChatTarget, format: ConversationExportFormat, saveToFiles: Boolean) {
+        if (format == ConversationExportFormat.PocketMai) {
+            if (target.hostID.isEmpty()) export(target.chatID, saveToFiles)
+            return
+        }
+        transfer("Preparing ${format.title}…") {
+            val token = UUID.randomUUID().toString()
+            val exports = directory.resolve("exports")
+            withContext(Dispatchers.IO) { prune(exports) }
+            val result = request(JSONObject().put("action", "document").put("token", token)
+                .put("chatID", target.chatID).put("hostID", target.hostID).put("format", format.extension))
+            val filename = result.getString("filename")
+            require(filename == File(filename).name && filename.endsWith(".${format.extension}"))
+            val file = exports.resolve(token).resolve(filename)
+            if (saveToFiles) ConversationTransfer.PickDestination(file, format.mime)
+            else ConversationTransfer.Share(file, format.mime)
+        }
     }
 
     fun dismiss() {
