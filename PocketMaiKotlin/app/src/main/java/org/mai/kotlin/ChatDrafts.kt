@@ -21,13 +21,24 @@ internal data class QueuedFollowUp(
     }
 }
 
+internal data class PendingHostPrompt(val id: String, val text: String, val attachments: List<Attachment>) {
+    fun json() = JSONObject().put("id", id).put("text", text).put("attachments", Attachment.encode(attachments))
+
+    companion object {
+        fun decode(json: JSONObject) = PendingHostPrompt(json.getString("id"), json.getString("text"),
+            Attachment.decode(json.getString("attachments")))
+    }
+}
+
 internal data class ChatDraft(
     val text: String = "", val attachments: List<Attachment> = emptyList(), val submittedID: String? = null,
     val followUps: List<QueuedFollowUp> = emptyList(),
+    val pendingHostPrompt: PendingHostPrompt? = null,
 ) {
-    val isEmpty get() = text.isEmpty() && attachments.isEmpty() && followUps.isEmpty()
+    val isEmpty get() = text.isEmpty() && attachments.isEmpty() && followUps.isEmpty() && pendingHostPrompt == null
     val preview get() = text.trim().take(100).ifBlank { attachments.firstOrNull()?.name.orEmpty() }
-    val referencedAttachments get() = attachments + followUps.flatMap { it.attachments }
+    val referencedAttachments get() = attachments + followUps.flatMap { it.attachments } + pendingHostPrompt?.attachments.orEmpty()
+    val attachmentsWithPendingPrompt get() = (pendingHostPrompt?.attachments.orEmpty() + attachments).distinctBy { it.path }
 
     fun appendingAttachments(items: List<Attachment>): ChatDraft {
         require(attachments.size + items.size <= maxDraftAttachments) { "Attach at most $maxDraftAttachments items per message." }
@@ -54,7 +65,8 @@ internal class ChatDrafts(context: Context) {
             val saved = JSONObject(value as? String ?: return@mapNotNull null)
             key to ChatDraft(saved.getString("text"), Attachment.decode(saved.getString("attachments")),
                 saved.optString("submittedID").takeIf(String::isNotEmpty),
-                saved.optJSONArray("followUps").objects().map(QueuedFollowUp::decode))
+                saved.optJSONArray("followUps").objects().map(QueuedFollowUp::decode),
+                saved.optJSONObject("pendingHostPrompt")?.let(PendingHostPrompt::decode))
         } catch (_: JSONException) {
             null
         }
@@ -78,6 +90,7 @@ internal class ChatDrafts(context: Context) {
             edit.putString(key, JSONObject().put("text", draft.text)
                 .put("attachments", Attachment.encode(draft.attachments))
                 .put("followUps", JSONArray().apply { draft.followUps.forEach { put(it.json()) } })
+                .put("pendingHostPrompt", draft.pendingHostPrompt?.json())
                 .put("submittedID", draft.submittedID).toString())
             mutableState.value = drafts + (key to draft)
         }

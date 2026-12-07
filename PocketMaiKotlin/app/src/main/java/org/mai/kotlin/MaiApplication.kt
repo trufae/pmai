@@ -64,6 +64,8 @@ data class AgentState(val enabled: Boolean = false, val loading: Boolean = false
     val tools: List<AgentToolInfo> = emptyList(), val servers: List<McpInfo> = emptyList(),
     val skills: List<SkillInfo> = emptyList(), val activity: List<Message> = emptyList(), val approvals: List<LocalApproval> = emptyList(), val groups: List<ToolGroupInfo> = emptyList(),
     val remindersWriteEnabled: Boolean = true)
+data class RemotePromptDelivery(val id: String, val target: ChatTarget)
+
 data class RemoteState(
     val hostID: String = "", val folder: String = "", val conversationID: String = "",
     val backend: String = "acp",
@@ -93,6 +95,7 @@ data class RemoteState(
     val terminalEntries: List<ConsoleEntry> = emptyList(),
     val terminal: TerminalResult = TerminalResult(),
     val completedReply: ChatReplyCompletion? = null,
+    val deliveredPrompt: RemotePromptDelivery? = null,
 )
 data class AppState(
     val ready: Boolean = false, val awake: Boolean = false, val error: String = "", val baseURL: String = "",
@@ -196,6 +199,10 @@ data class AppState(
                     canOrganizeSessions = r.optBoolean("canOrganizeSessions"),
                     canForkWorktreeChat = r.optBoolean("canForkWorktreeChat"),
                     completedReply = ChatReplyCompletion.decode(r.optJSONObject("completedReply")),
+                    deliveredPrompt = r.optJSONObject("deliveredPrompt")?.let { receipt ->
+                        ChatTarget.parse(receipt.optString("chatID"), receipt.optString("hostID"))
+                            ?.let { RemotePromptDelivery(receipt.optString("id"), it) }
+                    },
                     browserRoot = r.optString("browserRoot"), workspaceBusy = r.optBoolean("workspaceBusy"),
                     changes = WorkspaceChangesState.decode(r.optJSONObject("workspaceChanges")),
                     git = WorkspaceGitState.decode(r.optJSONObject("workspaceGit")),
@@ -297,6 +304,7 @@ class MaiRepository(application: Application) {
     fun openTerminal() = terminals.open(state.value)
 
     private fun canSend(current: AppState): Boolean = current.ready && !current.busy && pending == null &&
+        current.draftKey?.let { drafts.state.value[it]?.pendingHostPrompt } == null &&
         (if (current.isRemote) current.remote.connected else current.model.isNotBlank())
 
     private fun newSendID() = UUID.randomUUID().toString().uppercase(Locale.ROOT)
@@ -308,7 +316,10 @@ class MaiRepository(application: Application) {
         val draft = drafts.state.value[key] ?: return
         if (draft.text.isBlank() && draft.attachments.isEmpty()) return
         val id = newSendID()
-        drafts.update(key) { it.copy(submittedID = id) }
+        drafts.update(key) { currentDraft ->
+            currentDraft.copy(submittedID = id,
+                pendingHostPrompt = if (current.isRemote) PendingHostPrompt(id, draft.text, draft.attachments) else null)
+        }
         dispatch(current, PendingSend(id, key, draft.attachments), draft.text)
     }
 
@@ -318,7 +329,7 @@ class MaiRepository(application: Application) {
         val draft = drafts.state.value[key] ?: return
         if (draft.text.isBlank() && draft.attachments.isEmpty()) return
         val item = QueuedFollowUp(newSendID(), draft.text, draft.attachments)
-        drafts.update(key) { ChatDraft(followUps = it.followUps + item) }
+        drafts.update(key) { it.copy(text = "", attachments = emptyList(), submittedID = null, followUps = it.followUps + item) }
         if (draft.followUps.isEmpty()) {
             waitForReply = FollowUpWait(key, replyID)
             advanceFollowUps(current)
@@ -351,7 +362,10 @@ class MaiRepository(application: Application) {
         // After a process interruption an unconfirmed submission can be reviewed
         // in the draft. Sending it automatically could duplicate it on the host.
         if (first.submitted) return
-        drafts.update(key) { it.copy(followUps = listOf(first.copy(submitted = true)) + it.followUps.drop(1)) }
+        drafts.update(key) {
+            it.copy(followUps = listOf(first.copy(submitted = true)) + it.followUps.drop(1),
+                pendingHostPrompt = if (current.isRemote) PendingHostPrompt(first.id, first.text, first.attachments) else null)
+        }
         waitForReply = FollowUpWait(key, first.id)
         dispatch(current, PendingSend(first.id, key, first.attachments, queued = true), first.text)
     }
@@ -397,15 +411,28 @@ class MaiRepository(application: Application) {
             finishSend(sent, snapshot.sendAccepted)
             pending = null
         }
+        reconcileRestoredSend(snapshot, sent)
+        snapshot.remote.deliveredPrompt?.let { delivery ->
+            resolveHostPrompt(delivery.target.key, delivery.id, restore = false)
+        }
+    }
+
+    private fun reconcileRestoredSend(snapshot: AppState, sent: PendingSend?) {
         val key = snapshot.draftKey ?: return
-        if (sent?.key == key || (snapshot.isRemote && (!snapshot.remote.connected || snapshot.remote.busy))) return
+        if (sent?.key == key) return
         // Android may have stopped after Swift saved the message but before the receipt reached Kotlin.
         val draft = drafts.state.value[key] ?: return
+        val canCheckHistory = !snapshot.isRemote || (snapshot.remote.connected && !snapshot.remote.busy)
         draft.submittedID?.let { id ->
-            finishSend(PendingSend(id, key, draft.attachments), snapshot.activeMessages.any { it.role == "user" && it.id == id })
+            val retained = draft.pendingHostPrompt?.takeIf { it.id == id }
+            if (retained != null || canCheckHistory) {
+                finishSend(PendingSend(id, key, retained?.attachments ?: draft.attachments),
+                    accepted = retained != null || snapshot.activeMessages.any { it.role == "user" && it.id == id })
+            }
         }
         for (item in draft.followUps) {
-            if (item.submitted && snapshot.activeMessages.any { it.role == "user" && it.id == item.id }) {
+            if (item.submitted && (draft.pendingHostPrompt?.id == item.id ||
+                (canCheckHistory && snapshot.activeMessages.any { it.role == "user" && it.id == item.id }))) {
                 finishSend(PendingSend(item.id, key, item.attachments, queued = true), accepted = true)
             }
         }
@@ -414,22 +441,39 @@ class MaiRepository(application: Application) {
     private fun finishSend(sent: PendingSend, accepted: Boolean) {
         if (sent.key.isIncognitoDraft() && sent.key != state.value.draftKey) return
         drafts.update(sent.key) { current ->
+            val retained = current.pendingHostPrompt?.takeUnless { !accepted && it.id == sent.id }
             if (sent.queued) return@update current.copy(followUps = current.followUps.mapNotNull { item ->
                 when {
                     item.id != sent.id -> item
                     accepted -> null
                     else -> item.copy(submitted = false)
                 }
-            })
+            }, pendingHostPrompt = retained)
             val matches = current.submittedID == sent.id
             current.copy(
                 text = if (accepted && matches) "" else current.text,
                 attachments = if (accepted) current.attachments - sent.attachments.toSet() else current.attachments,
                 submittedID = if (matches) null else current.submittedID,
+                pendingHostPrompt = retained,
             )
         }
         if (sent.queued && !accepted && waitForReply?.replyID == sent.id) waitForReply = null
         deleteUnusedAttachments(sent.key, sent.attachments)
+    }
+
+    internal fun resolveHostPrompt(key: String, id: String, restore: Boolean) {
+        val draft = drafts.state.value[key] ?: return
+        val prompt = draft.pendingHostPrompt?.takeIf { it.id == id } ?: return
+        if (restore && draft.attachmentsWithPendingPrompt.size > maxDraftAttachments) return
+        drafts.update(key) { current ->
+            if (restore) current.copy(
+                text = if (current.submittedID == id) current.text
+                    else listOf(prompt.text, current.text).filter(String::isNotEmpty).joinToString("\n\n"),
+                attachments = current.attachmentsWithPendingPrompt,
+                submittedID = null, pendingHostPrompt = null,
+            ) else current.copy(pendingHostPrompt = null)
+        }
+        deleteUnusedAttachments(key, prompt.attachments)
     }
 
     private fun deleteUnusedAttachments(key: String, candidates: List<Attachment>) {
@@ -618,6 +662,12 @@ class MaiViewModel(application: Application, private val saved: SavedStateHandle
         repository.removeFollowUp(key, item, moveToDraft)
 
     internal fun stopReply(key: String?) = repository.stopReply(key)
+
+    internal fun resolveHostPrompt(key: String, id: String, restore: Boolean) {
+        if (state.value.draftKey == key && (key != importingAttachmentsFor || !restore)) {
+            repository.resolveHostPrompt(key, id, restore)
+        }
+    }
 
     fun send(key: String?) {
         if (key != importingAttachmentsFor) repository.send(key)

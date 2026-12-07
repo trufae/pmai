@@ -57,6 +57,7 @@ private typealias RemoteMessage = ACPConversationMessage
   private var modelRetry: MobileModelRetry?
   private var replyFailure: (conversationID: String, message: String, retryRemoteID: String?)?
   private var completedReply: (id: UUID, hostID: String, chatID: String)?
+  private var deliveredPrompt: (id: UUID, hostID: String, chatID: String)?
   private var activeReplyID: UUID?
   private var responding = false
   let workspace: RemoteWorkspaceState
@@ -549,6 +550,7 @@ private typealias RemoteMessage = ACPConversationMessage
       return
     }
     var accepted = false
+    let delivery = (id: messageID, hostID: selectedHostID, chatID: conversationID)
     run(onFinish: { if !accepted { onAcceptance?(false) } }) {
       let attempt = self.generation
       let previousMessages = self.messages
@@ -575,7 +577,15 @@ private typealias RemoteMessage = ACPConversationMessage
       onAcceptance?(true)
       try Task.checkCancellation()
       try await self.promptAndSave(displayText: text, after: messageID) {
-        try await client.prompt(prompt) { _ in }
+        do {
+          let reason = try await client.prompt(prompt) { _ in }
+          self.deliveredPrompt = delivery
+          return reason
+        } catch let failure as OpenCodeClient.SessionFailure {
+          // A provider error still confirms that the host received the prompt.
+          self.deliveredPrompt = delivery
+          throw failure
+        }
       }
     }
   }
@@ -1035,6 +1045,7 @@ private typealias RemoteMessage = ACPConversationMessage
       "replyRetry": modelRetry?.snapshot as Any? ?? NSNull(),
       "retryPromptID": retryPromptID ?? "",
       "completedReply": completedReply.map { ["id": $0.id.uuidString, "hostID": $0.hostID, "chatID": $0.chatID] } as Any? ?? NSNull(),
+      "deliveredPrompt": deliveredPrompt.map { ["id": $0.id.uuidString, "hostID": $0.hostID, "chatID": $0.chatID] } as Any? ?? NSNull(),
     ]) { _, value in value })
     return {
       var folders = selected?.folders ?? []

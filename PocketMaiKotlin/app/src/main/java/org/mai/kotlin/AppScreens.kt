@@ -577,7 +577,7 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                                     if (chat.isPinned) stateDescription = "Pinned"
                                 }) {
                             ListItem(headlineContent = { Text(chat.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-                                supportingContent = { Text(draft?.let { "Draft · ${it.preview}" } ?: chat.subtitle,
+                                supportingContent = { Text(draft?.preview?.takeIf(String::isNotEmpty)?.let { "Draft · $it" } ?: chat.subtitle,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                 leadingContent = { Icon(if (chat.isPinned) Icons.Outlined.PushPin else Icons.Outlined.ChatBubbleOutline, null) },
                                 trailingContent = if (chat.hasHistoryActions(state)) ({
@@ -632,8 +632,10 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
     val playback = rememberReplyPlayback(draftKey)
     val dictating = dictation.phase != DictationPhase.Idle
     val hostDisconnected = state.isRemote && !state.remote.connected && state.remote.conversationID.isNotEmpty()
+    val unconfirmedPrompt = draft.pendingHostPrompt?.takeUnless { state.busy || model.hasPendingSend }
+    var reviewPromptID by rememberSaveable(draftKey) { mutableStateOf<String?>(null) }
     val composerReady = draftKey != null && !dictating && !importingAttachments && !model.hasPendingSend
-    val canSendNow = composerReady && !state.busy &&
+    val canSendNow = composerReady && !state.busy && draft.pendingHostPrompt == null &&
         (if (state.isRemote) state.remote.connected else state.model.isNotBlank())
     val canQueue = composerReady && !hostDisconnected && state.activeReplyID.isNotEmpty()
     val hasDraft = editor.field.text.isNotBlank() || draft.attachments.isNotEmpty()
@@ -845,6 +847,12 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                         }) { Text("Reconnect") }
                     }
                 }
+                if (unconfirmedPrompt != null) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Delivery unconfirmed", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
+                        TextButton(onClick = { reviewPromptID = unconfirmedPrompt.id }) { Text("Review message") }
+                    }
+                }
                 if (draft.followUps.isNotEmpty()) QueuedFollowUpsBar(draft.followUps.size, advancingFollowUps) { showFollowUps = true }
                 if (draftKey != null) ComposerAttachments(draft.attachments) { item -> model.removeAttachment(draftKey, item) }
                 if (dictating) {
@@ -943,6 +951,32 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
         close = { shareOptions = false }, shareArchive = { model.conversationFiles.export(state.chatID) },
         shareMarkdown = { model.conversationFiles.exportMarkdown(state.activeTitle, messages) },
     )
+    if (draftKey != null && unconfirmedPrompt != null && unconfirmedPrompt.id == reviewPromptID) {
+        val canRestore = !importingAttachments && draft.attachmentsWithPendingPrompt.size <= maxDraftAttachments
+        AlertDialog(onDismissRequest = { reviewPromptID = null }, title = { Text("Delivery unconfirmed") }, text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Check the conversation before sending this message again.")
+                if (unconfirmedPrompt.text.isNotBlank()) Text(unconfirmedPrompt.text, maxLines = 5, overflow = TextOverflow.Ellipsis)
+                if (unconfirmedPrompt.attachments.isNotEmpty()) Text(unconfirmedPrompt.attachments.joinToString { it.name },
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (!importingAttachments && !canRestore) Text("Remove some attachments from the current draft to restore this message.")
+            }
+        }, confirmButton = {
+            TextButton(enabled = canRestore, onClick = {
+                editor.saveEdits()
+                model.resolveHostPrompt(draftKey, unconfirmedPrompt.id, restore = true)
+                editor.reconcile()
+                reviewPromptID = null
+                focusComposer = true
+            }) { Text("Restore to draft") }
+        }, dismissButton = {
+            TextButton(onClick = { reviewPromptID = null }) { Text("Close") }
+            TextButton(onClick = {
+                model.resolveHostPrompt(draftKey, unconfirmedPrompt.id, restore = false)
+                reviewPromptID = null
+            }) { Text("Discard copy") }
+        })
+    }
     if (draftKey != null && showFollowUps && draft.followUps.isNotEmpty()) {
         QueuedFollowUpsSheet(draft.followUps, model.inFlightFollowUpID,
             canResume = canSendNow && !advancingFollowUps,
