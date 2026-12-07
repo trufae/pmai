@@ -118,7 +118,7 @@ private enum class ProviderRoute { ChooseModel, SetUp }
     var addingHost by rememberSaveable { mutableStateOf(false) }
     var hostInvitation by rememberSaveable { mutableStateOf("") }
     var showWorkspace by rememberSaveable { mutableStateOf(false) }
-    var openingWorktreeChat by remember { mutableStateOf(false) }
+    val worktreeChatRequest = model.worktreeChatRequest
     var worktreeChatError by remember(state.remote.hostID, state.remote.folder, state.remote.git.worktree?.path) {
         mutableStateOf("")
     }
@@ -151,6 +151,18 @@ private enum class ProviderRoute { ChooseModel, SetUp }
             else EmptyState(Icons.Outlined.ErrorOutline, "PocketMai could not start", state.error)
         }
         return
+    }
+    val worktreeReceipt = state.worktreeOpenReceipt
+    LaunchedEffect(worktreeChatRequest, worktreeReceipt) {
+        if (worktreeReceipt != null && worktreeReceipt.id == worktreeChatRequest) {
+            model.finishWorktreeChatRequest(worktreeReceipt.id)
+            worktreeChatError = worktreeReceipt.error
+            if (worktreeReceipt.error.isEmpty()) {
+                showWorkspace = false
+                destination = Destination.Chats
+                detail = true
+            }
+        }
     }
     val backFromChat = {
         if (!state.isIncognito || !state.busy) {
@@ -285,23 +297,12 @@ private enum class ProviderRoute { ChooseModel, SetUp }
     if (showWorkspace && state.isRemote && state.remote.folder.isNotBlank() && !terminal) {
         RemoteWorkspaceScreen(state.remote, model, tab = workspaceTab, onTab = { workspaceTab = it },
             onTerminal = model::openTerminal, onClose = { showWorkspace = false },
-            openingWorktreeChat = openingWorktreeChat, worktreeChatError = worktreeChatError,
-            onOpenWorktreeChat = { path, sessionID ->
-                if (!openingWorktreeChat) {
-                    openingWorktreeChat = true
+            openingWorktreeChat = worktreeChatRequest != null, worktreeChatError = worktreeChatError,
+            canForkWorktreeChat = detail && state.remote.canForkWorktreeChat,
+            onOpenWorktreeChat = { path, sessionID, fork ->
+                if (worktreeChatRequest == null) {
                     worktreeChatError = ""
-                    scope.launch {
-                        try {
-                            val failure = model.openWorktreeChat(state.remote, path, sessionID)
-                            if (failure.isEmpty()) {
-                                showWorkspace = false
-                                destination = Destination.Chats
-                                detail = true
-                            } else worktreeChatError = failure
-                        } finally {
-                            openingWorktreeChat = false
-                        }
-                    }
+                    model.openWorktreeChat(state.remote, path, sessionID, fork)
                 }
             })
         return

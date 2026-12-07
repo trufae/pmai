@@ -86,11 +86,15 @@ private enum class GitSection(val title: String) { Commits("Commits"), Branches(
 
 @Composable internal fun WorkspaceGitPane(
     state: WorkspaceGitState, model: MaiViewModel, hostBusy: Boolean, openingChat: Boolean,
-    chatError: String, onOpenChat: (String, String) -> Unit,
+    chatError: String, canForkChat: Boolean, onOpenChat: (path: String, sessionID: String, fork: Boolean) -> Unit,
 ) {
     var section by rememberSaveable { mutableStateOf(GitSection.Commits) }
     val commitList = key(state.search) { rememberLazyListState() }
     val context = LocalContext.current
+    if (state.worktree == null) {
+        if (chatError.isNotBlank()) GitError(chatError)
+        else if (openingChat) LinearProgressIndicator(Modifier.fillMaxWidth())
+    }
     val commit = state.commit
     if (commit != null) {
         Column(Modifier.fillMaxSize()) {
@@ -182,14 +186,16 @@ private enum class GitSection(val title: String) { Commits("Commits"), Branches(
     }
     state.worktree?.let { worktree ->
         WorktreeChatsSheet(worktree, hostBusy, openingChat, chatError.ifEmpty { state.error },
+            canForkChat = canForkChat,
             onDismiss = { if (!openingChat) model.command("workspaceGitCloseWorktree") },
-            onOpenChat = { sessionID -> onOpenChat(worktree.path, sessionID) })
+            onOpenChat = { sessionID -> onOpenChat(worktree.path, sessionID, false) },
+            onForkChat = { onOpenChat(worktree.path, "", true) })
     }
 }
 
 @Composable private fun WorktreeChatsSheet(
     worktree: WorkspaceWorktreeChats, hostBusy: Boolean, openingChat: Boolean, error: String,
-    onDismiss: () -> Unit, onOpenChat: (String) -> Unit,
+    canForkChat: Boolean, onDismiss: () -> Unit, onOpenChat: (String) -> Unit, onForkChat: () -> Unit,
 ) {
     val context = LocalContext.current
     ModalBottomSheet(onDismissRequest = onDismiss,
@@ -212,6 +218,10 @@ private enum class GitSection(val title: String) { Commits("Commits"), Branches(
         FilledTonalButton(enabled = canOpen, onClick = { onOpenChat("") },
             modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp)) {
             Text("New chat here")
+        }
+        if (canForkChat) OutlinedButton(enabled = canOpen, onClick = onForkChat,
+            modifier = Modifier.padding(horizontal = 24.dp)) {
+            Text("Fork current chat here")
         }
         LazyColumn(Modifier.heightIn(min = 160.dp, max = 400.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
             if (worktree.loaded && worktree.chats.isEmpty()) item {

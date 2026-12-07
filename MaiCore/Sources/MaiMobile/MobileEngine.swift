@@ -354,9 +354,16 @@ import Observation
       case "workspaceOpenWorktreeChat":
         guard let request = UUID(uuidString: value("requestID")) else { return }
         do {
-          try remote.openWorktreeChat(hostID: value("hostID"), source: value("cwd"),
-            path: value("path"), sessionID: value("sessionID"))
-          worktreeOpenReceipt = (request, "")
+          if value("fork") == "true" {
+            try remote.forkWorktreeChat(hostID: value("hostID"), source: value("cwd"),
+              path: value("path"), chatID: value("conversationID")) { [weak self] failure in
+                self?.worktreeOpenReceipt = (request, failure)
+              }
+          } else {
+            try remote.openWorktreeChat(hostID: value("hostID"), source: value("cwd"),
+              path: value("path"), sessionID: value("sessionID"))
+            worktreeOpenReceipt = (request, "")
+          }
         } catch {
           worktreeOpenReceipt = (request, error.localizedDescription)
         }

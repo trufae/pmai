@@ -280,6 +280,53 @@ private typealias RemoteMessage = ACPConversationMessage
     }
   }
 
+  func forkWorktreeChat(hostID: String, source: String, path: String, chatID: String,
+    onFinish: @escaping (String) -> Void
+  ) throws {
+    guard selectedHostID == hostID, selectedFolder == source, conversationID == chatID,
+      workspace.review.chatsInOpenWorktree(path) != nil else {
+      throw WorkspaceFileError("The conversation or worktree changed. Open the worktree again.")
+    }
+    guard !busy, !discovering, operation == nil else {
+      throw WorkspaceFileError("Wait for the current host operation to finish.")
+    }
+    guard connected, let index, bookmarks[index].profile.backend != .openCode, let client,
+      let session = bookmarks[index].sessions.first(where: { $0.id == chatID && $0.cwd == source && $0.hasSavedHistory }),
+      let sessionID = session.sessionID else {
+      throw WorkspaceFileError("Open a saved chat on the paired pmai host before forking.")
+    }
+    let attempt = generation
+    let previousStatus = status
+    var fork: RemoteConversation?
+    var failure = "The fork did not finish. Check the destination worktree for the new chat."
+    run(disconnectOnFailure: false, onFinish: {
+      guard let fork, self.generation == attempt, self.selectedHostID == hostID,
+        self.conversationID == chatID, self.selectedFolder == source, let index = self.index else {
+        onFinish(failure)
+        return
+      }
+      self.bookmarks[index].sessions.append(fork)
+      self.open(fork.id, cwd: fork.cwd)
+      onFinish("")
+    }) {
+      self.status = "Forking chat…"
+      defer { if self.generation == attempt && self.status == "Forking chat…" { self.status = previousStatus } }
+      do {
+        let info = try await client.forkSession(sessionID, cwd: session.cwd, destinationCwd: path)
+        try Task.checkCancellation()
+        guard self.generation == attempt, let index = self.index else { return }
+        guard let info, !info.sessionID.isEmpty, info.sessionID != sessionID,
+          self.bookmarks[index].sessions.allSatisfy({ $0.sessionID != info.sessionID }) else {
+          throw WorkspaceFileError("The host did not return a new chat.")
+        }
+        fork = RemoteConversation(sessionID: info.sessionID, cwd: path, title: info.title,
+          updatedAt: info.updatedAt ?? Date())
+      } catch {
+        if !(error is CancellationError) && !Task.isCancelled { failure = error.localizedDescription }
+      }
+    }
+  }
+
   func organizeChat(_ id: String, hostID: String, action: ACPSessionAction, title: String?) throws {
     guard hostID == selectedHostID, let index,
       let session = bookmarks[index].sessions.first(where: { $0.id == id }), let sessionID = session.sessionID
@@ -795,6 +842,10 @@ private typealias RemoteMessage = ACPConversationMessage
       "activeReplyID": activeReplyID?.uuidString ?? "",
       "canRewind": canRewind, "canReplayPrompt": canReplayPrompt, "canAttachImages": canAttachImages,
       "canPinMessages": canPinMessages,
+      "canForkWorktreeChat": connected && selected?.profile.backend != .openCode
+        && selected?.sessions.contains(where: {
+          $0.id == conversationID && $0.cwd == selectedFolder && $0.sessionID != nil && $0.hasSavedHistory
+        }) == true,
       "terminal": terminal.snapshot,
       "canOrganizeSessions": selected?.canOrganizeSessions == true,
       "status": status, "error": error,

@@ -82,6 +82,7 @@ data class RemoteState(
     val canReplayPrompt: Boolean = false,
     val canAttachImages: Boolean = false,
     val canOrganizeSessions: Boolean = false,
+    val canForkWorktreeChat: Boolean = false,
     val browserRoot: String = "", val workspaceBusy: Boolean = false, val workspaceError: String = "",
     val changes: WorkspaceChangesState = WorkspaceChangesState(),
     val git: WorkspaceGitState = WorkspaceGitState(),
@@ -193,6 +194,7 @@ data class AppState(
                     canReplayPrompt = r.optBoolean("canReplayPrompt"),
                     canAttachImages = r.optBoolean("canAttachImages"),
                     canOrganizeSessions = r.optBoolean("canOrganizeSessions"),
+                    canForkWorktreeChat = r.optBoolean("canForkWorktreeChat"),
                     completedReply = ChatReplyCompletion.decode(r.optJSONObject("completedReply")),
                     browserRoot = r.optString("browserRoot"), workspaceBusy = r.optBoolean("workspaceBusy"),
                     changes = WorkspaceChangesState.decode(r.optJSONObject("workspaceChanges")),
@@ -529,11 +531,20 @@ class MaiViewModel(application: Application, private val saved: SavedStateHandle
         return state.first { it.alertOpenReceipt?.id == id }.alertOpenReceipt?.opened == true
     }
 
-    internal suspend fun openWorktreeChat(remote: RemoteState, path: String, sessionID: String): String {
+    internal var worktreeChatRequest by mutableStateOf<String?>(null)
+        private set
+
+    internal fun openWorktreeChat(remote: RemoteState, path: String, sessionID: String, fork: Boolean) {
+        if (worktreeChatRequest != null) return
         val requestID = UUID.randomUUID().toString().uppercase(Locale.ROOT)
+        worktreeChatRequest = requestID
         command("workspaceOpenWorktreeChat", "requestID" to requestID, "hostID" to remote.hostID,
-            "cwd" to remote.folder, "path" to path, "sessionID" to sessionID)
-        return state.first { it.worktreeOpenReceipt?.id == requestID }.worktreeOpenReceipt?.error.orEmpty()
+            "cwd" to remote.folder, "path" to path, "sessionID" to sessionID, "fork" to fork.toString(),
+            "conversationID" to remote.conversationID)
+    }
+
+    internal fun finishWorktreeChatRequest(id: String) {
+        if (worktreeChatRequest == id) worktreeChatRequest = null
     }
     fun draft(value: String, key: String? = state.value.draftKey) {
         if (key != null && (!key.isIncognitoDraft() || key == state.value.draftKey)) {
