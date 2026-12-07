@@ -38,6 +38,7 @@ data class AgentState(val enabled: Boolean = false, val loading: Boolean = false
     val remindersWriteEnabled: Boolean = true)
 data class RemoteState(
     val hostID: String = "", val folder: String = "", val conversationID: String = "",
+    val backend: String = "acp",
     val connected: Boolean = false, val busy: Boolean = false, val discovering: Boolean = false, val status: String = "",
     val error: String = "", val hosts: List<Host> = emptyList(), val folders: List<Folder> = emptyList(),
     val sessions: List<ChatSummary> = emptyList(), val messages: List<Message> = emptyList(),
@@ -47,6 +48,7 @@ data class RemoteState(
     val canRewind: Boolean = false,
     val browserRoot: String = "", val workspaceBusy: Boolean = false, val workspaceError: String = "",
     val changes: WorkspaceChangesState = WorkspaceChangesState(),
+    val todos: WorkspaceTodosState = WorkspaceTodosState(),
     val writeEnabled: Boolean = false, val showHidden: Boolean = false, val hasMoreFiles: Boolean = false,
     val filePath: String = "", val previewPath: String = "", val previewText: String? = null,
     val terminalRunning: Boolean = false, val terminalHistory: List<String> = emptyList(),
@@ -100,6 +102,7 @@ data class AppState(
                 },
                 remote = RemoteState(
                     hostID = r.optString("selectedHostID"), folder = r.optString("selectedFolder"), conversationID = r.optString("conversationID"),
+                    backend = r.optString("selectedBackend", "acp"),
                     connected = r.optBoolean("connected"), busy = r.optBoolean("busy"), discovering = r.optBoolean("discovering"),
                     status = r.optString("status"), error = r.optString("error"),
                     hosts = r.optJSONArray("hosts").objects().map { Host(it.getString("id"), it.getString("name"), it.getString("address"), it.getBoolean("pinned"), it.getBoolean("connected")) },
@@ -112,6 +115,7 @@ data class AppState(
                     canRewind = r.optBoolean("canRewind"),
                     browserRoot = r.optString("browserRoot"), workspaceBusy = r.optBoolean("workspaceBusy"),
                     changes = WorkspaceChangesState.decode(r.optJSONObject("workspaceChanges")),
+                    todos = WorkspaceTodosState.decode(r.optJSONObject("workspaceTodos")),
                     workspaceError = r.optString("workspaceError"), writeEnabled = r.optBoolean("writeEnabled"),
                     showHidden = r.optBoolean("showHidden"), hasMoreFiles = r.optBoolean("hasMoreFiles"),
                     filePath = r.optString("filePath"), previewPath = r.optString("previewPath"),

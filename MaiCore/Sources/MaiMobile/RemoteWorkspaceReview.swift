@@ -1,31 +1,44 @@
 import Foundation
 import MaiACP
+import MaiCore
 import Observation
 
 @MainActor @Observable final class RemoteWorkspaceReview {
+  enum Pane { case changes, todos }
+
   private var task: Task<Void, Never>?
   private var files: [WorkspaceChanges.File] = []
+  private var todos: [AgentTodoItem] = []
+  private var pane: Pane?
   private var selection: [String: Any]?
   private var loaded = false
   private var error = ""
 
-  func load(profile: RemoteHostConnection, preparation: Task<Void, Error>?) {
+  func load(_ pane: Pane, profile: RemoteHostConnection, preparation: Task<Void, Error>?) {
     reset()
+    self.pane = pane
     task = Task {
       do {
         if profile.backend != .openCode { try await preparation?.value }
         try Task.checkCancellation()
         let connection = try profile.workspace()
-        let changes: WorkspaceChanges
         do {
-          changes = try await WorkspaceChanges.load(on: connection, contextLines: 3)
-          await connection.close()
+          switch pane {
+          case .changes:
+            let changes = try await WorkspaceChanges.load(on: connection, contextLines: 3)
+            try Task.checkCancellation()
+            files = changes.files
+          case .todos:
+            let list = try await connection.todos(.init(.list))
+            try Task.checkCancellation()
+            todos = list.items
+          }
         } catch {
           await connection.close()
           throw error
         }
+        await connection.close()
         try Task.checkCancellation()
-        files = changes.files
       } catch {
         guard !Task.isCancelled else { return }
         self.error = error.localizedDescription
@@ -63,14 +76,23 @@ import Observation
     task?.cancel()
     task = nil
     files = []
+    todos = []
+    pane = nil
     selection = nil
     loaded = false
     error = ""
   }
 
-  var snapshot: [String: Any] {
-    ["loaded": loaded, "error": error, "fileCount": files.count,
+  var changesSnapshot: [String: Any] {
+    guard pane == .changes else { return [:] }
+    return ["loaded": loaded, "error": error, "fileCount": files.count,
       "files": files.prefix(1_000).map { ["id": $0.id, "path": $0.path ?? "Diff"] as [String: Any] },
       "selection": selection as Any? ?? NSNull()]
+  }
+
+  var todosSnapshot: [String: Any] {
+    guard pane == .todos else { return [:] }
+    return ["loaded": loaded, "error": error,
+      "items": todos.map { ["title": $0.title, "done": $0.isDone] as [String: Any] }]
   }
 }

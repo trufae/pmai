@@ -257,11 +257,11 @@ enum MobileRemoteDisk {
     review.reset()
   }
 
-  func showChanges() {
+  func showReview(_ pane: RemoteWorkspaceReview.Pane) {
     guard let profile else { return }
     filesVisible = false
     consoleVisible = false
-    review.load(profile: profile, preparation: preparation)
+    review.load(pane, profile: profile, preparation: preparation)
   }
 
   func hide() {
@@ -345,7 +345,7 @@ enum MobileRemoteDisk {
   var snapshot: [String: Any] {
     ["browserPath": path, "browserRoot": root, "workspaceBusy": busy,
       "workspaceError": error, "writeEnabled": writeEnabled, "showHidden": showHidden,
-      "workspaceChanges": review.snapshot,
+      "workspaceChanges": review.changesSnapshot, "workspaceTodos": review.todosSnapshot,
       "hasMoreFiles": nextOffset != nil, "filePath": filePath,
       "previewPath": previewPath, "previewText": (filesVisible ? previewText : nil) as Any? ?? NSNull(),
       "downloadPath": downloadPath, "terminalRunning": running,

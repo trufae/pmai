@@ -61,6 +61,14 @@ conversation history.
 On local chats, **Files** shows the associated folder and
 **Attachments** shows the files and images shared in that conversation.
 
+## Workspace on Android
+
+Open the folder icon from a remote chat or its chat list. **Files** opens the
+project browser, **Changes** previews unstaged Git diffs, and **To-dos** shows
+open and completed tasks from pmai hosts that share a project list. Use the
+refresh button to reload changes or tasks. Open the terminal from the workspace
+toolbar to work in the same project.
+
 ## Persistent iOS terminals
 
 PocketMai's iOS terminal uses SwiftTerm with a persistent Unix PTY on updated

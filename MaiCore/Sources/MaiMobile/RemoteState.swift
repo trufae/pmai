@@ -483,6 +483,7 @@ private typealias RemoteMessage = ACPConversationMessage
     let messages = messages
     let state = MobileSnapshotFields(values: workspace.snapshot.merging([
       "selectedHostID": selectedHostID, "selectedFolder": selectedFolder,
+      "selectedBackend": (selected?.profile.backend ?? .acp).rawValue,
       "conversationID": conversationID, "connected": connected, "busy": busy, "discovering": discovering,
       "canRewind": canRewind, "terminal": terminal.snapshot,
       "status": status, "error": error,

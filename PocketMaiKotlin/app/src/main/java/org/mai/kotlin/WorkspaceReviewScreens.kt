@@ -10,6 +10,8 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
@@ -41,6 +43,35 @@ data class WorkspaceChangesState(
                     }, diff.getBoolean("truncated"))
                 },
             )
+        }
+    }
+}
+
+data class WorkspaceTodo(val title: String, val done: Boolean)
+data class WorkspaceTodosState(val loaded: Boolean = false, val error: String = "", val items: List<WorkspaceTodo> = emptyList()) {
+    companion object {
+        fun decode(json: JSONObject?): WorkspaceTodosState {
+            if (json == null) return WorkspaceTodosState()
+            return WorkspaceTodosState(json.optBoolean("loaded"), json.optString("error"),
+                json.optJSONArray("items").objects().map { WorkspaceTodo(it.getString("title"), it.getBoolean("done")) })
+        }
+    }
+}
+
+@Composable internal fun WorkspaceTodosPane(state: WorkspaceTodosState) {
+    when {
+        !state.loaded -> LinearProgressIndicator(Modifier.fillMaxWidth())
+        state.error.isNotBlank() -> SelectionContainer {
+            Text(state.error, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
+        }
+        state.items.isEmpty() -> Text("No to-dos in this project.", Modifier.padding(16.dp))
+        else -> LazyColumn {
+            items(state.items) { todo ->
+                ListItem(headlineContent = { Text(todo.title) }, leadingContent = {
+                    Icon(if (todo.done) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                        if (todo.done) "Completed" else "Open")
+                })
+            }
         }
     }
 }

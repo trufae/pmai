@@ -46,25 +46,32 @@ internal val RemoteState.workspaceLabel: String
     }
 }
 
-internal enum class WorkspaceTab { Files, Changes }
+internal enum class WorkspaceTab(val label: String) { Files("Files"), Changes("Changes"), Todos("To-dos") }
 
 @Composable internal fun RemoteWorkspaceScreen(remote: RemoteState, model: MaiViewModel,
     archivesOnly: Boolean = false, tab: WorkspaceTab = WorkspaceTab.Files,
     onTab: (WorkspaceTab) -> Unit = {}, onTerminal: (() -> Unit)? = null, onClose: () -> Unit) {
+    val tabs = when {
+        archivesOnly -> listOf(WorkspaceTab.Files)
+        remote.backend == "openCode" -> listOf(WorkspaceTab.Files, WorkspaceTab.Changes)
+        else -> WorkspaceTab.entries
+    }
+    val activeTab = if (tab in tabs) tab else WorkspaceTab.Files
     DisposableEffect(remote.hostID, remote.folder) {
         onDispose { model.command("workspaceDismiss") }
     }
-    LaunchedEffect(remote.hostID, remote.folder, tab) {
-        when (tab) {
+    LaunchedEffect(remote.hostID, remote.folder, activeTab) {
+        when (activeTab) {
             WorkspaceTab.Files -> {
                 model.command("workspaceOpen", "kind" to "files")
                 model.command("browse", "path" to remote.browserPath)
             }
             WorkspaceTab.Changes -> model.command("workspaceChanges")
+            WorkspaceTab.Todos -> model.command("workspaceTodos")
         }
     }
     val back = {
-        if (tab == WorkspaceTab.Changes && remote.changes.selection != null) model.command("workspaceChangesSelect")
+        if (activeTab == WorkspaceTab.Changes && remote.changes.selection != null) model.command("workspaceChangesSelect")
         else onClose()
     }
     BackHandler(onBack = back)
@@ -73,15 +80,20 @@ internal enum class WorkspaceTab { Files, Changes }
         Text(remote.workspaceLabel, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
     } }, navigationIcon = { IconButton(onClick = back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") } },
         actions = {
-            if (tab == WorkspaceTab.Changes) IconButton(enabled = remote.changes.loaded,
-                onClick = { model.command("workspaceChanges") }) { Icon(Icons.Outlined.Refresh, "Refresh changes") }
+            when (activeTab) {
+                WorkspaceTab.Changes -> IconButton(enabled = remote.changes.loaded,
+                    onClick = { model.command("workspaceChanges") }) { Icon(Icons.Outlined.Refresh, "Refresh changes") }
+                WorkspaceTab.Todos -> IconButton(enabled = remote.todos.loaded,
+                    onClick = { model.command("workspaceTodos") }) { Icon(Icons.Outlined.Refresh, "Refresh to-dos") }
+                WorkspaceTab.Files -> Unit
+            }
             if (onTerminal != null) IconButton(onClick = onTerminal) { Icon(Icons.Outlined.Terminal, "Open terminal") }
         }) }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).imePadding()) {
-            if (!archivesOnly) SecondaryTabRow(selectedTabIndex = tab.ordinal) {
-                WorkspaceTab.entries.forEach { entry -> Tab(selected = tab == entry, onClick = { onTab(entry) }, text = { Text(entry.name) }) }
+            if (!archivesOnly) SecondaryTabRow(selectedTabIndex = tabs.indexOf(activeTab)) {
+                tabs.forEach { entry -> Tab(selected = activeTab == entry, onClick = { onTab(entry) }, text = { Text(entry.label) }) }
             }
-            when (tab) {
+            when (activeTab) {
                 WorkspaceTab.Files -> {
                     if (remote.workspaceError.isNotEmpty()) SelectionContainer {
                         Text(remote.workspaceError, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
@@ -91,6 +103,7 @@ internal enum class WorkspaceTab { Files, Changes }
                 WorkspaceTab.Changes -> WorkspaceChangesPane(remote.changes) { id ->
                     model.command("workspaceChangesSelect", "id" to id.toString())
                 }
+                WorkspaceTab.Todos -> WorkspaceTodosPane(remote.todos)
             }
         }
     }
