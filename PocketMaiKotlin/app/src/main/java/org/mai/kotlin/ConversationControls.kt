@@ -5,23 +5,25 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.graphics.BitmapFactory
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
@@ -86,22 +88,45 @@ import kotlinx.coroutines.withContext
 
 @Composable internal fun ComposerAttachments(items: List<Attachment>, onRemove: (Attachment) -> Unit) {
     if (items.isEmpty()) return
+    var preview by remember { mutableStateOf<Attachment?>(null) }
     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 8.dp)) {
         items(items, key = { it.path }) { attachment ->
-            InputChip(selected = true, onClick = { onRemove(attachment) }, label = { Text(attachment.name, maxLines = 1) },
-                leadingIcon = { Icon(if (attachment.mime.startsWith("image/")) Icons.Outlined.Image else Icons.Outlined.Description, null, Modifier.size(18.dp)) },
-                trailingIcon = { Icon(Icons.Outlined.Close, "Remove ${attachment.name}", Modifier.size(18.dp)) })
+            Surface(shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.clickable(onClickLabel = "Preview file") { preview = attachment }
+                        .heightIn(min = 48.dp).padding(start = 12.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(if (attachment.mime.startsWith("image/")) Icons.Outlined.Image else Icons.Outlined.Description,
+                            null, Modifier.size(18.dp))
+                        Text(attachment.name, Modifier.widthIn(max = 170.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.labelLarge)
+                    }
+                    IconButton(onClick = { onRemove(attachment) }) {
+                        Icon(Icons.Outlined.Close, "Remove ${attachment.name}", Modifier.size(18.dp))
+                    }
+                }
+            }
         }
     }
+    preview?.takeIf { it in items }?.let { AttachmentPreview(it) { preview = null } }
 }
 
 @Composable internal fun MessageAttachments(items: List<Attachment>) {
+    var preview by remember { mutableStateOf<Attachment?>(null) }
     items.forEach { attachment ->
         if (attachment.mime.startsWith("image/") && attachment.path.isNotEmpty()) {
-            val bitmap = remember(attachment.path) { BitmapFactory.decodeFile(attachment.path)?.asImageBitmap() }
-            if (bitmap != null) Image(bitmap, attachment.name, Modifier.fillMaxWidth().heightIn(max = 260.dp).padding(bottom = 8.dp), contentScale = ContentScale.Fit)
-        } else SuggestionChip(onClick = {}, label = { Text(attachment.name) }, icon = { Icon(Icons.Outlined.Description, null) })
+            val bitmap = rememberAttachmentThumbnail(attachment.path)
+            if (bitmap != null) Image(bitmap, attachment.name, Modifier.fillMaxWidth().heightIn(max = 260.dp)
+                .padding(bottom = 8.dp).clickable(onClickLabel = "Preview image") { preview = attachment },
+                contentScale = ContentScale.Fit)
+        } else Row(Modifier.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Icon(Icons.Outlined.Description, null, Modifier.size(18.dp))
+            Text(attachment.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
+        }
     }
+    preview?.takeIf { it in items }?.let { AttachmentPreview(it) { preview = null } }
 }
 
 @Composable internal fun MessageActions(message: Message, state: AppState, model: MaiViewModel, onDismiss: () -> Unit) {
