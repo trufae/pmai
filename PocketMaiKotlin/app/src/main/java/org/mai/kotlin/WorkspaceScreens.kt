@@ -46,28 +46,52 @@ internal val RemoteState.workspaceLabel: String
     }
 }
 
+internal enum class WorkspaceTab { Files, Changes }
+
 @Composable internal fun RemoteWorkspaceScreen(remote: RemoteState, model: MaiViewModel,
-    archivesOnly: Boolean = false, onTerminal: (() -> Unit)? = null, onClose: () -> Unit) {
+    archivesOnly: Boolean = false, tab: WorkspaceTab = WorkspaceTab.Files,
+    onTab: (WorkspaceTab) -> Unit = {}, onTerminal: (() -> Unit)? = null, onClose: () -> Unit) {
     DisposableEffect(remote.hostID, remote.folder) {
         onDispose { model.command("workspaceDismiss") }
     }
-    LaunchedEffect(remote.hostID, remote.folder) {
-        model.command("workspaceOpen", "kind" to "files")
-        model.command("browse", "path" to remote.browserPath)
+    LaunchedEffect(remote.hostID, remote.folder, tab) {
+        when (tab) {
+            WorkspaceTab.Files -> {
+                model.command("workspaceOpen", "kind" to "files")
+                model.command("browse", "path" to remote.browserPath)
+            }
+            WorkspaceTab.Changes -> model.command("workspaceChanges")
+        }
     }
-    BackHandler(onBack = onClose)
+    val back = {
+        if (tab == WorkspaceTab.Changes && remote.changes.selection != null) model.command("workspaceChangesSelect")
+        else onClose()
+    }
+    BackHandler(onBack = back)
     Scaffold(topBar = { TopAppBar(title = { Column {
         Text(if (archivesOnly) "Import an app" else "Workspace")
         Text(remote.workspaceLabel, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    } }, navigationIcon = { IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") } },
+    } }, navigationIcon = { IconButton(onClick = back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") } },
         actions = {
+            if (tab == WorkspaceTab.Changes) IconButton(enabled = remote.changes.loaded,
+                onClick = { model.command("workspaceChanges") }) { Icon(Icons.Outlined.Refresh, "Refresh changes") }
             if (onTerminal != null) IconButton(onClick = onTerminal) { Icon(Icons.Outlined.Terminal, "Open terminal") }
         }) }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).imePadding()) {
-            if (remote.workspaceError.isNotEmpty()) SelectionContainer {
-                Text(remote.workspaceError, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
+            if (!archivesOnly) SecondaryTabRow(selectedTabIndex = tab.ordinal) {
+                WorkspaceTab.entries.forEach { entry -> Tab(selected = tab == entry, onClick = { onTab(entry) }, text = { Text(entry.name) }) }
             }
-            RemoteFiles(remote, model, archivesOnly, Modifier.weight(1f))
+            when (tab) {
+                WorkspaceTab.Files -> {
+                    if (remote.workspaceError.isNotEmpty()) SelectionContainer {
+                        Text(remote.workspaceError, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
+                    }
+                    RemoteFiles(remote, model, archivesOnly, Modifier.weight(1f))
+                }
+                WorkspaceTab.Changes -> WorkspaceChangesPane(remote.changes) { id ->
+                    model.command("workspaceChangesSelect", "id" to id.toString())
+                }
+            }
         }
     }
 }

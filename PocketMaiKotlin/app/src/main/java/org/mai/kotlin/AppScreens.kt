@@ -116,6 +116,7 @@ private enum class ProviderRoute { ChooseModel, SetUp }
     var addingHost by rememberSaveable { mutableStateOf(false) }
     var hostInvitation by rememberSaveable { mutableStateOf("") }
     var showWorkspace by rememberSaveable { mutableStateOf(false) }
+    var workspaceTab by rememberSaveable(state.remote.hostID, state.remote.folder) { mutableStateOf(WorkspaceTab.Files) }
     var runningApp by rememberSaveable { mutableStateOf("") }
     var providerRoute by rememberSaveable { mutableStateOf<ProviderRoute?>(null) }
     var conversationFiles by rememberSaveable { mutableStateOf(false) }
@@ -197,7 +198,8 @@ private enum class ProviderRoute { ChooseModel, SetUp }
         return
     }
     if (showWorkspace && state.isRemote && state.remote.folder.isNotBlank() && !terminal) {
-        RemoteWorkspaceScreen(state.remote, model, onTerminal = model::openTerminal, onClose = { showWorkspace = false })
+        RemoteWorkspaceScreen(state.remote, model, tab = workspaceTab, onTab = { workspaceTab = it },
+            onTerminal = model::openTerminal, onClose = { showWorkspace = false })
         return
     }
     val hideNavigation = providerRoute != null || (destination == Destination.Chats && detail && !wideWindow)
@@ -226,7 +228,7 @@ private enum class ProviderRoute { ChooseModel, SetUp }
                             onProviders = {
                                 providerRoute = if (state.model.isBlank()) ProviderRoute.SetUp else ProviderRoute.ChooseModel
                             },
-                            onWorkspace = { showWorkspace = true })
+                            onWorkspace = { workspaceTab = WorkspaceTab.Files; showWorkspace = true })
                         Destination.Hosts -> HostsScreen(state, model, onAdd = { addingHost = true }, onOpen = {
                             destination = Destination.Chats; detail = false
                         })

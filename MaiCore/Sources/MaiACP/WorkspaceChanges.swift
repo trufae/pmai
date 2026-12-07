@@ -27,21 +27,25 @@ public struct WorkspaceChanges: Sendable {
   }
 
   private static let diffOptions = """
-    --no-ext-diff --no-textconv --no-color --no-relative --src-prefix=a/ --dst-prefix=b/ --unified=2147483647
+    --no-ext-diff --no-textconv --no-color --no-relative --src-prefix=a/ --dst-prefix=b/
     """
 
-  private static let git = """
-    git rev-parse --show-toplevel &&
-    printf '\\000' &&
-    git -c core.quotePath=true --no-pager --no-optional-locks diff \(diffOptions)
-    """
-
-  public static func load(on connection: WorkspaceConnection, commit: WorkspaceGitCommit? = nil) async throws -> Self {
-    guard let commit else { return try parse(await WorkspaceCommandOutput.read(git, on: connection)) }
+  public static func load(on connection: WorkspaceConnection, commit: WorkspaceGitCommit? = nil,
+    contextLines: Int32 = .max
+  ) async throws -> Self {
+    let options = "\(diffOptions) --unified=\(max(0, contextLines))"
+    guard let commit else {
+      let git = """
+        git rev-parse --show-toplevel &&
+        printf '\\000' &&
+        git -c core.quotePath=true --no-pager --no-optional-locks diff \(options)
+        """
+      return try parse(await WorkspaceCommandOutput.read(git, on: connection))
+    }
     guard WorkspaceGitCommit.isObjectID(commit.id) else { throw WorkspaceFileError("Invalid Git commit ID.") }
     let data = try await WorkspaceCommandOutput.read("""
       git -c core.quotePath=true --no-pager show --format= --no-notes --no-show-signature \
-        --root --diff-merges=first-parent --patch \(diffOptions) \(commit.id) --
+        --root --diff-merges=first-parent --patch \(options) \(commit.id) --
       """, on: connection)
     return parsePatch(String(decoding: data, as: UTF8.self), root: "")
   }

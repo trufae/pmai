@@ -330,6 +330,8 @@ import Observation
       case "downloadXdc": try remote.prepareWorkspace(); remote.workspace.open(value("path"), archive: true)
       case "consumeDownload": remote.workspace.consumeDownload()
       case "workspaceOpen": try remote.prepareWorkspace(); remote.workspace.show(console: value("kind") == "console")
+      case "workspaceChanges": try remote.prepareWorkspace(); remote.workspace.showChanges()
+      case "workspaceChangesSelect": remote.workspace.review.select(Int(value("id")))
       case "workspaceDismiss": remote.workspace.hide()
       case "workspaceClose": remote.workspace.close()
       case "filesMore": remote.workspace.more()
