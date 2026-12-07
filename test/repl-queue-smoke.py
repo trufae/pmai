@@ -392,9 +392,9 @@ def main():
                             assert user_texts() == ['slow']
                         # Any addressed slash command is dispatched, including
                         # while an agent is awaiting a provider response.
-                        send('@* /help hey\n')
+                        send('@* /longhelp hey\n')
                         for pid in pids:
-                            wait_for(f'agent#{pid}: /help')
+                            wait_for(f'agent#{pid}: /longhelp')
                             wait_for('targets all active agents.')
                         send('/jobs focus\n')
                         wait_for(f'Messages go to agent#{pids[-1]}.')

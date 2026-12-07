@@ -48,6 +48,10 @@ public struct ACPCatalogAgent: Sendable, Equatable {
 public enum ACPCatalog {
   public static let agents: [ACPCatalogAgent] = [
     ACPCatalogAgent(
+      id: "agv", displayName: "Antigravity",
+      summary: "Google's Antigravity CLI.", command: "agy", arguments: ["acp"],
+      install: "https://antigravity.google/docs/cli/acp/"),
+    ACPCatalogAgent(
       id: "gemini", displayName: "Gemini CLI",
       summary: "Google's Gemini coding agent.", command: "gemini", arguments: ["--acp"],
       install: "npm install -g @google/gemini-cli"),

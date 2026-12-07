@@ -28,10 +28,10 @@ def main():
         def run(commands, *, args=(), environment=env):
             return run_repl(command + list(args), commands, cwd=root, env=environment)
 
-        output = run(['/history', '/history path', '/history help', '/help history'])
+        output = run(['/history', '/history path', '/history help', '/longhelp history'])
         assert 'No input history.' in output and str(history) in output, output
         assert output.count('/history del N') == 2, output
-        assert json.loads(history.read_text()) == ['/help history', '/exit']
+        assert json.loads(history.read_text()) == ['/longhelp history', '/exit']
 
         # Preserve numbering across filtering and recent limits, including multiline input.
         seed = ['Alpha first', 'two lines\nsecond line', '/version', 'alpha last']
@@ -139,15 +139,15 @@ def main():
                 os.write(master, b'\x1b')
                 read_pty(master, output, .15)
                 line('/history', 'No input history.')
-                line('/help history', '/history del N')
-                line('/history', '1. /help history')
+                line('/longhelp history', '/history del N')
+                line('/history', '1. /longhelp history')
                 os.write(master, b'/exit\r')
                 deadline = time.monotonic() + 15
                 while process.poll() is None:
                     assert time.monotonic() < deadline, output.decode(errors='replace')
                     read_pty(master, output, .1)
                 assert process.wait(timeout=5) == 0
-                assert json.loads(history.read_text()) == ['/help history', '/exit']
+                assert json.loads(history.read_text()) == ['/longhelp history', '/exit']
             finally:
                 if process.poll() is None:
                     process.kill()

@@ -127,7 +127,7 @@ def main(binary, mode):
                     ('/history path', str(root / 'home/history.json')),
                     ('/history clear', 'Input history cleared.'),
                     ('/history', 'No input history.'),
-                    ('/help history', '/history del N'),
+                    ('/longhelp history', '/history del N'),
                 ]:
                     output.clear()
                     send(command)

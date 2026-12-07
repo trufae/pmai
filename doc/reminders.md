@@ -8,7 +8,7 @@ An alarm uses the platform's alert sound or the terminal bell.
 
 | Platform | Where to manage reminders | Alert delivery |
 | --- | --- | --- |
-| CLI | `/reminders` and `/help reminders` | The running REPL displays notices and sounds the terminal bell for alarms. It catches up on overdue alerts next time it starts. |
+| CLI | `/reminders` and `/longhelp reminders` | The running REPL displays notices and sounds the terminal bell for alarms. It catches up on overdue alerts next time it starts. |
 | macOS | Settings → Reminders | Give pmai notification permission. The app queues alerts while open, including reminders saved by local CLI or ACP workers. Queued system notifications can arrive after pmai quits. |
 | iOS | Settings → native tools → Reminders | Give PocketMai notification permission for device-local alerts. For Apple Reminders, turn on the integration and allow access. |
 | Android | Settings → Tools → Reminders | Allow notification permission. Android restores alerts from the saved list after reboot and delivers them without an open chat. **Allow exact alarms** reduces delays from Android's inexact scheduling. |

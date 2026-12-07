@@ -23,7 +23,7 @@ extension MaiCLI {
           iterations = count
           objective = String(parts[2])
         } else if text.hasPrefix("--") {
-          throw AgentToolError.invalidArguments(tool: "/goal", reason: "Unknown option. Use /help goal.")
+          throw AgentToolError.invalidArguments(tool: "/goal", reason: "Unknown option. Use /longhelp goal.")
         }
         self = .start(AgentGoal(objective: objective, maxIterations: iterations))
       }

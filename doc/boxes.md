@@ -57,7 +57,7 @@ the container with the shared mounts. The old private home and its conversations
 are preserved under `~/.pmai/box/<id>/home`; they are not merged into host history.
 Use `box status` to see whether the home is private or shared.
 
-The CLI also exposes `/box` with completion and `/help box`. After `/box create`
+The CLI also exposes `/box` with completion and `/longhelp box`. After `/box create`
 or `/box on`, restart the CLI to enter the worker. Management commands run on the
 host; from inside a box, use a separate host terminal for `pmai box stop`, `off`,
 or `apply`. Guest agents cannot call back into host box management. `/box status` inside a

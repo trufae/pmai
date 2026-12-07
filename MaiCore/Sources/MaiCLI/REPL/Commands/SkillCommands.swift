@@ -253,7 +253,7 @@ extension MaiCLI {
       guard !catalog.isEmpty else {
         let places = skills.directories.map { abbreviatedPath($0.path, width: 60) }
         await terminal.line(
-          "No skills. /skills add NAME creates one; /skills import ZIP_OR_FOLDER imports one. Skills live under \(places.joined(separator: " or ")); /help skills explains."
+          "No skills. /skills add NAME creates one; /skills import ZIP_OR_FOLDER imports one. Skills live under \(places.joined(separator: " or ")); /longhelp skills explains."
         )
         return
       }

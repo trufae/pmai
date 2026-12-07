@@ -145,7 +145,7 @@ def main():
                 assert "print('scratch')" in json.dumps(requests[-1]), requests[-1]
                 requests.clear()
 
-            output = run_repl(command, ['/pwd', '/path', '/help path',
+            output = run_repl(command, ['/pwd', '/path', '/longhelp path',
                 '/path allow "../external dir"', '/path deny private', '/path ask .',
                 '/path outside deny', '/path', '/path del .', '/path del "../external dir"',
                 '/cd new-cwd', '/path'], cwd=root, env=env)
@@ -172,7 +172,7 @@ def main():
             assert 'Hidden paths:          deny' in output, output
             assert all(title in output for title in ('Workspace', 'Defaults', 'Additional paths', 'Saved rules')), output
             assert 'Deny rules override' not in output and 'Shell commands and other tools' not in output, output
-            assert '/help path — commands and policy details' in output, output
+            assert '/longhelp path — commands and policy details' in output, output
             assert '\x1b[' not in output, output
             assert json.loads(config.read_text())['fileAccess']['rules'] == [], config.read_text()
 

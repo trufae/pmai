@@ -48,7 +48,7 @@ extension MaiCLI {
     let target = name == "agent" ? rest : argument
     guard !target.isEmpty else {
       throw JSONRPCError.invalidParams(
-        "Usage: /view <toggle|off|clear|current|pins|log|history|todo|jobs|sessions|forks|iconlog|thinking|voice|tools [NAME]|diffs|prompt TEXT|agents|AGENT>. /help view")
+        "Usage: /view <toggle|off|clear|current|pins|log|history|todo|jobs|sessions|forks|iconlog|thinking|voice|tools [NAME]|diffs|prompt TEXT|agents|AGENT>. /longhelp view")
     }
     let rawPID = target.replacingOccurrences(of: "agent#", with: "")
       .trimmingCharacters(in: CharacterSet(charactersIn: "#@"))
@@ -66,7 +66,7 @@ extension MaiCLI {
     }
     if name != "agent", tools.contains(argument) { return (.tools(argument), "tool \(argument)") }
     throw JSONRPCError.invalidParams(
-      "Unknown view or agent '\(target)'. /subagents lists conversations; /help view lists sources."
+      "Unknown view or agent '\(target)'. /subagents lists conversations; /longhelp view lists sources."
     )
   }
 

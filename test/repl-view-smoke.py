@@ -994,7 +994,7 @@ def main(binary):
                 wait_for('Closed tab 2.')
                 quit_repl()
                 output = run_repl([binary, '--config', str(config), '--home', str(root / 'pipe-home')],
-                                 ['/view thinking', '/help view'], cwd=root, env=env, allow_errors=True)
+                                 ['/view thinking', '/longhelp view'], cwd=root, env=env, allow_errors=True)
                 assert 'error: /view requires ui.mode=buffer.' in output and '/view off' in output
                 print('PASS view: Markdown settings, horizontal/vertical layouts, fullscreen restore, highlight search/persistence/cancellation, mode guard, sources, pins, first-line message log, read-only focus, Ctrl+W word deletion, focus colors/cursor visibility, blank Enter, history, prompt, independent scrolling, live thinking/tools/diffs, '
                       'live jobs and pause/resume, background agents, J/K and Ctrl+B/F paging, g/G top/bottom, divider background, v/V resizing, q close, separator dragging, mouse cleanup, '

@@ -87,7 +87,7 @@ def main():
                 assert 'error:' not in output, output
             return output
 
-        output = run(['/providers', '/help provider'])
+        output = run(['/providers', '/longhelp provider'])
         assert '--kind apple' in output and '--kind mlx' in output, output
         assert [p['id'] for p in json.loads(config.read_text())['providers']] == ['hello']
         assert not re.search(r'^\s*\*?\s*apple\s+Apple Intelligence\b', output, re.M), output

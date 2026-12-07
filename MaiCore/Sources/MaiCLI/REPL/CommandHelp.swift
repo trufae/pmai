@@ -1,3 +1,6 @@
+import MaiACP
+import MaiCore
+
 extension MaiCLI {
   static let voiceHelp: String = """
     /voice                  Toggle voice mode
@@ -290,11 +293,14 @@ extension MaiCLI {
     Install first in your shell:
       npm install -g @agentclientprotocol/claude-agent-acp
       npm install -g opencode-ai
-    Authenticate with the agent's own CLI before using ACP.
+    Set up any required sign-in in the agent's own CLI.
 
-    OpenCode with a named ACP provider (keep this agent's settings):
-      /provider add acp oc opencode acp
-      /model oc::opencode/big-pickle
+    OpenCode quick start from your shell (requires opencode, no API key for Big Pickle):
+      \#(openCodeProviderSetup)
+
+    Antigravity ACP (with agy installed and signed in):
+      /provider add acp agv
+      /provider use agv
 
     For a local Ollama server:
       /provider add local http://127.0.0.1:11434/v1
@@ -305,7 +311,7 @@ extension MaiCLI {
     Replace the example URL, YOUR_API_KEY, and MODEL with your settings.
     Use --api-key-file PATH to read a key from a file. Selections are saved.
     /providers lists connections; /provider del ID removes one after switching away.
-    /help lists commands; /help provider covers Apple/MLX, ChatGPT, and ACP.
+    /help provider shows quick setup. /longhelp provider covers all options.
     /about shows this message again. https://github.com/trufae/pmai
     """#
 
@@ -337,82 +343,222 @@ extension MaiCLI {
     Ratings are saved in the chat and sent to the provider for stored completions.
     """
 
-  static let replHelp: String = """
-    /about                 Logo, version, and provider setup
-    /agent                 Alias for /agents
-    /agents                List or edit saved agents
-    /alias [NAME [TEXT]]    List, show, or save a global alias; /help alias
-    /attach [MODE] PATH    Attach a file; /attach clear removes attachments
-    /btw PROMPT            Ask a side question in a fresh context
-    /cd PATH               Change working directory
-    /chat                  List, switch, fork, archive, or delete chats
-    /tab                   Open or switch between conversation tabs
-    /clear                 Clear the screen
-    /continue              Resume an interrupted task
-    /copy [N] [PATH]       Copy replies to the clipboard or a file
-    /cwd                   Print working directory
-    /edit [TARGET]         Edit input, prompts, skills, agents, or settings
-    /exit                  Exit the REPL
-    /export FORMAT [PATH]  Export this chat or a portable archive
-    /fork [MESSAGE]        Copy this chat into a new tab and send MESSAGE there
-    /goal TASK             Work toward a goal through delegation and review
-    /help [COMMAND]        List commands or show detailed help
+  private static let commandHelpEntries: [(usage: String, summary: String)] = {
+    var entries: [(usage: String, summary: String)] = [
+      ("/about", "Logo, version, and provider setup"),
+      ("/agent [ACTION]", "Pick or manage saved agents"),
+      ("/agents [ACTION]", "List or manage saved agents"),
+      ("/alias [NAME [TEXT]]", "List, show, or save a global alias"),
+      ("/app run --allow-exec --chat DIR [ARGS...]", "Run a chat app"),
+      ("/attach [MODE] PATH", "Attach a file; /attach clear removes attachments"),
+      ("/bad [INDEX|MESSAGE_ID]", "Rate an assistant reply negatively"),
+      ("/baseurl [ID]", "Show an HTTP provider's effective URL"),
+      ("/btw PROMPT", "Ask a side question in a fresh context"),
+      ("/cd PATH", "Change working directory"),
+      ("/chat", "List, switch, fork, archive, or delete chats"),
+      ("/clear", "Clear the screen"),
+      ("/continue", "Resume an interrupted task"),
+      ("/copy [N] [PATH]", "Copy replies to the clipboard or a file"),
+      ("/cwd", "Print working directory"),
+      ("/edit [TARGET]", "Edit input, prompts, skills, agents, or settings"),
+      ("/exit", "Exit the REPL"),
+      ("/export FORMAT [PATH]", "Export this chat or a portable archive"),
+      ("/fork [MESSAGE]", "Copy this chat into a new tab and send MESSAGE there"),
+      ("/git", "Manage branches and worktrees"),
+      ("/goal TASK", "Work toward a goal through delegation and review"),
+      ("/good [INDEX|MESSAGE_ID]", "Rate an assistant reply positively"),
+      ("/help [COMMAND]", "List commands or show a quick reference"),
+      ("/hey [TEXT]", "Interrupt and resend with TEXT, or send TEXT when idle"),
+      ("/highlight [TEXT]", "Highlight matching text in the buffer"),
+      ("/history [COMMAND]", "List, search, or delete saved inputs"),
+      ("/hurry", "Interrupt programs; finish all agents without more tools"),
+      ("/image MODE PATH", "Attach an image or extract text with OCR"),
+      ("/import PATH", "Import settings, skills, and chats"),
+      ("/jobs", "Manage running and saved processes"),
+      ("/keys", "Show keyboard shortcuts"),
+      ("/last", "Show the latest assistant reply"),
+      ("/longhelp [COMMAND]", "Show detailed usage and examples"),
+      ("/mcp", "Manage MCP servers"),
+      ("/mcps", "List MCP servers"),
+      ("/memory", "Show, edit, learn, or scope project memory"),
+      ("/model [FLAG] [MODEL]", "Select chat or task models"),
+      ("/models [PROVIDER] [FILTERS]", "Browse available models"),
+      ("/msg", "List, pin, edit, or delete messages in this chat"),
+      ("/nothink", "Disable reasoning"),
+      ("/path", "Show or change file access policies"),
+      ("/plugins", "List loaded plugins"),
+      ("/project", "Show, rename, or tint this project"),
+      ("/projects", "List, manage, or switch projects"),
+      ("/prompt", "Manage named system prompts"),
+      ("/prompts", "List prompts and skills"),
+      ("/provider [ACTION]", "Show, switch, or configure providers"),
+      ("/providers", "List registered providers"),
+      ("/ps [-a] [-p]", "Show shell processes and command history; -k PID kills one"),
+      ("/queue", "Manage messages waiting for an agent"),
+      ("/recover [N|clear]", "List, restore, or discard recovered input"),
+      ("/reminders", "Manage reminders and due alerts"),
+      ("/remote", "Serve, pair, or connect to remote hosts"),
+      ("/reply [WIDTH]", "Reply in $EDITOR with the last reply quoted"),
+      ("/reset [SETTING]", "Restore one default, or all defaults after confirmation"),
+      ("/scan [RANGE]", "Discover local inference servers"),
+      ("/sessions [ACTION]", "Show the clickable session tree; /sessions pick opens the picker"),
+      ("/set [SETTING VALUE]", "Show or change settings"),
+      ("/shell [local|auto|live|cmd]", "Open a local or remote shell"),
+      ("/skills", "Manage or send skills"),
+      ("/stats", "Show model usage and performance"),
+      ("/stop", "Interrupt the current turn"),
+      ("/subagents [PID|main]", "Pick or switch agent conversations; /subagents fork creates a child"),
+      ("/tab", "Open or switch between conversation tabs"),
+      ("/theme", "List, apply, or customize terminal themes"),
+      ("/then [LINE]", "Queue a prompt or command until all tasks finish; no args lists it"),
+      ("/todo", "Show or edit the project's todo list"),
+      ("/tools", "List tool groups for this agent; /tools full includes tools"),
+      ("/unalias NAME", "Unregister a global alias"),
+      ("/unthen", "Clear all pending /then actions"),
+      ("/usage", "Show provider limits and local token usage"),
+      ("/vdb", "Index or search local documentation and code"),
+      ("/version", "Print the pmai version"),
+      ("/view [SOURCE]", "Show a read-only split in buffer mode"),
+      ("/voice [MODE]", "Start, control, or configure voice mode"),
+    ]
+    #if os(macOS) || os(Linux)
+    entries.append(("/box [ACTION]", "Manage this project's box"))
+    #endif
+    return entries.sorted { $0.usage < $1.usage }
+  }()
+
+  private static let commandHelpAliases = ["job": "jobs", "pwd": "cwd", "quit": "exit"]
+  private static let commandHelpByName = Dictionary(uniqueKeysWithValues: commandHelpEntries.map {
+    (String($0.usage.dropFirst().prefix(while: { !$0.isWhitespace })), $0)
+  })
+
+  static let commandHelpTopics = (Array(commandHelpByName.keys) + commandHelpAliases.keys
+    + ["provider add", "provider add acp"]).sorted()
+
+  private static let replHelp = commandHelpEntries.map { entry in
+    entry.usage.padding(toLength: max(29, entry.usage.count + 2), withPad: " ", startingAt: 0)
+      + entry.summary
+  }.joined(separator: "\n") + """
+
+
     /help keys             Keyboard shortcuts
     /help shell            Input, shell commands, redirects, and agent messages
-    /hey [TEXT]            Interrupt and resend with TEXT, or send TEXT when idle
-    /history [COMMAND]     List, search, or delete saved inputs
-    /image MODE PATH       Attach an image or extract text with OCR
-    /import PATH           Import settings, skills, and chats
-    /jobs                  Manage running and saved processes
-    /mcp                   Manage MCP servers
-    /memory                Show, edit, learn, or scope project memory
-    /model [FLAG] [MODEL]  Select chat or task models; /help model
-    /models [PROVIDER] [FILTERS]  Browse models; /models --help
-    /msg                   List, pin, edit, or delete messages in this chat
-    /good, /bad            Rate an assistant reply (👍, 👎)
-    /nothink               Disable reasoning
-    /path                  Show or change file access policies
-    /plugins               List loaded plugins
-    /project               Show, rename, or tint this project
-    /projects              List, manage, or switch projects
-    /prompt                Manage named system prompts
-    /prompts               List prompts and skills
-    /provider [ID]         Show or select a provider; /help provider for setup
-    /providers             List registered providers
-    /ps [-a] [-p]          Show shell processes and command history; -k PID kills one
-    /queue                 Manage messages waiting for an agent
-    /reminders             Manage reminders and due alerts
-    /remote                Serve, pair, or connect to remote hosts
-    /reply [WIDTH]         Reply in $EDITOR with the last reply quoted
-    /reset [SETTING]       Restore one default, or all defaults after confirmation
-    /scan [RANGE]          Discover local inference servers; /help scan
-    /set [SETTING VALUE]   Show or change settings
-    /skills                Manage or send skills
-    /stats                 Show model usage and performance
-    /stop                  Interrupt the current turn
-    /hurry                 Interrupt programs; finish all agents without more tools
-    /sessions [ACTION]    Show the clickable session tree; /sessions pick opens the picker
-    /subagents [PID|main]  Pick or switch agent conversations; /subagents fork creates a child
-    /theme                 List, apply, or customize terminal themes
-    /then [LINE]           Queue a prompt or command until all tasks finish; no args lists it
-    /todo                  Show or edit the project's todo list
-    /tools                 List tool groups for this agent; /tools full includes tools
-    /unalias NAME          Unregister a global alias (/help alias for details)
-    /unthen                Clear all pending /then actions
-    /usage                 Show provider limits and local token usage
-    /vdb                   Index or search local documentation and code
-    /version               Print the pmai version
-    /view SOURCE           Read-only split in buffer mode; /help view
-    /git                   Show Git checkout; pick branches and worktrees with /help git
-    /voice [MODE]          Voice agent: realtime or walkie-talkie; /voice help
-    $NAME [TEXT]           Send a prompt or skill; /prompts lists names
-    @PID TEXT              Send a message to an agent; @* TEXT broadcasts
-    . FILE                 Read a file and send its contents as a prompt
-
-    In buffer mode, commands such as /edit, /msg del, /chat use, /skills edit,
-    and /theme use open a chooser when you omit the target. Press / to filter,
-    Enter to select, or Escape to cancel.
+    $NAME [TEXT]           Send a prompt or skill
+    @PID TEXT              Send a message to an agent
+    . FILE                 Send a file's contents as a prompt
     """
+
+  static func showCommandHelp(_ argument: String, detailed: Bool, terminal: TerminalWriter) async {
+    let name = argument.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    let topic = name.hasPrefix("/") ? String(name.dropFirst()) : name
+    if topic.isEmpty {
+      if detailed {
+        await terminal.line("""
+          Use /longhelp COMMAND for full syntax and examples, such as /longhelp provider.
+          /longhelp keys covers keyboard shortcuts. /longhelp shell covers input and shell syntax.
+          In buffer mode, commands such as /edit, /msg del, /chat use, /skills edit,
+          and /theme use open a chooser when you omit the target. Press / to filter,
+          Enter to select, or Escape to cancel.
+
+          """ + "\n" + replHelp)
+      } else {
+        await terminal.line(replHelp)
+      }
+      return
+    }
+
+    let canonical = commandHelpAliases[topic] ?? topic
+    let reference = detailedCommandHelp(canonical)
+    if detailed, let reference {
+      if canonical == "model" { await terminal.markdown(reference) }
+      else { await terminal.line(reference) }
+      return
+    }
+
+    let summary: String
+    switch canonical {
+    case "provider": summary = providerHelp
+    case "provider add": summary = providerAddHelp
+    case "provider add acp": summary = acpProviderAddHelp
+    default:
+      guard let entry = commandHelpByName[canonical] else {
+        await terminal.line("Unknown help topic '\(argument)'. Use /help to list commands.")
+        return
+      }
+      summary = "\(entry.usage) — \(entry.summary)"
+    }
+    let hint = reference == nil || detailed ? "" : "\nSee /longhelp \(topic) for details."
+    await terminal.line(summary + hint)
+  }
+
+  private static func detailedCommandHelp(_ topic: String) -> String? {
+    switch topic {
+    case "about": return aboutMessage
+    case "model": return modelHelp
+    case "voice": return voiceHelp
+    case "models": return REPLModelListOptions.usage
+    case "scan": return scanHelp
+    case "keys": return keysHelp
+    case "shell": return shellHelp
+    case "history": return REPLHistoryCommand.help
+    case "alias", "unalias": return CommandAliasStore.help
+    case "set": return setHelp
+    case "reset": return resetHelp
+    case "provider": return providerLongHelp
+    case "provider add": return providerAddLongHelp
+    case "provider add acp": return acpProviderAddLongHelp
+    case "providers": return "/providers lists connections, default models, and availability. The asterisk marks the active provider. Use /provider use ID to switch."
+    case "baseurl": return "/baseurl [ID] shows the effective URL for the active or named provider. Change the saved URL with /provider edit [ID]."
+    case "theme": return themeHelp
+    case "memory": return memoryHelp
+    case "reminders": return remindersHelp
+    case "todo": return todoHelp
+    case "goal": return goalHelp
+    case "vdb": return vdbHelp
+    case "prompt", "prompts": return promptHelp
+    case "agents", "agent": return agentsHelp
+    case "subagents", "sessions", "fork": return conversationsHelp
+    case "jobs": return jobsHelp
+    case "ps": return psHelp
+    case "view": return viewHelp
+    case "git": return gitHelp
+    case "mcp", "mcps": return mcpCommandHelp
+    #if os(macOS) || os(Linux)
+    case "box": return BoxCLI.help
+    #endif
+    case "remote": return remoteHelp
+    case "projects": return projectsHelp
+    case "project": return projectHelp
+    case "chat": return chatHelp
+    case "tab": return tabHelp
+    case "msg": return msgHelp
+    case "good", "bad": return ratingHelp
+    case "edit": return editHelp
+    case "tools": return toolHelp
+    case "queue": return queueHelp
+    case "hey": return heyHelp
+    case "hurry": return hurryHelp
+    case "export": return exportHelp
+    case "import": return importHelp
+    case "reply": return replyHelp
+    case "copy": return copyHelp
+    case "stats": return statsHelp
+    case "usage": return usageHelp
+    case "skills": return skillsHelp
+    case "path": return pathHelp
+    case "help", "longhelp":
+      return """
+        /help                   List commands
+        /help COMMAND           Show a quick reference
+        /longhelp COMMAND       Show full syntax and examples
+        /longhelp provider add  Show provider setup options
+
+        COMMAND can include a leading slash. Try /longhelp keys for keyboard
+        shortcuts and /longhelp shell for input and redirection.
+        """
+    default: return nil
+    }
+  }
 
   static let shellHelp: String = """
     Input:
@@ -568,74 +714,117 @@ extension MaiCLI {
     Other settings stay as they are.
     """
 
-  static let providerHelp: String = """
-    /provider                         Pick a provider in buffer mode or show the current connection in classic mode
-    /providers                        List providers, local availability, and effective URLs
-    /provider [use] ID                Save this agent's provider and default for new chats
-    /provider add ID URL [--api-key KEY | --api-key-file PATH] [--model MODEL] [--kind systemone]
-    /provider add ID --kind apple     Apple Intelligence; no URL or API key
-    /provider add ID --kind mlx [--model org/model]  MLX on Apple silicon; no URL
-    /provider add ID --kind chatgpt   Use a ChatGPT subscription; no URL or API key
-    /provider add acp NAME [CMD ARG ...]  Use opencode, claude, codex, or a custom ACP agent
-    /provider add acp NAME --url URL --cwd DIR [--token-env ENV]  Remote ACP WebSocket
+  private static let openCodeProviderSetup =
+    #"printf '/provider add acp opencode\n/model opencode::opencode/big-pickle\n/exit\n' | pmai"#
 
-    ACP: /models NAME discovers models; /model NAME::MODEL selects one.
-    /set effort LEVEL selects a supported ACP effort; auto restores the agent's default.
-    Built-in Claude and Codex adapters (already installed and authenticated):
-      /provider add acp claude
-      /provider add acp codex
-      /provider use claude
-      /models claude
-      /model claude::MODEL_ID
-    OpenCode example (already installed and authenticated):
-      /provider add acp oc opencode acp
-      /model oc::opencode/big-pickle
-    For one-command setup that also saves and selects a same-named agent:
-      /agent acp add claude
-      /agent acp add opencode
-    Install adapters: npm install -g @agentclientprotocol/claude-agent-acp @agentclientprotocol/codex-acp
-    Log in with the agent's own CLI first. ACP uses that agent's credentials.
-    Local agents receive enabled pmai tools through MCP over loopback HTTP.
-    /tools controls pmai tools; the ACP agent manages its own native tools and permissions.
-    Remote agents use host tools and MCP servers configured in provider options.mcpServers.
-    Agents must support MCP HTTP to call the local pmai tool bridge.
-    /provider login [ID]             Continue with ChatGPT in your browser
-    /provider logout [ID]            Sign out and revoke this ChatGPT session
-    /provider status [ID]            Show the ChatGPT account and usage link
-    /provider scan NAME [RANGE]       Find addresses for a saved local HTTP provider
-    /provider scan NAME --use IP      Verify and save the selected address
-    /provider rename [OLD] NEW        Rename a connection and update configured agents
-    /provider del ID                  Remove a connection; move task agents to this chat's provider/model
-    /provider edit [ID]               Edit its connection settings (alias: /edit provider [ID])
+  private static let providerHelp = """
+    /providers               List saved connections
+    /provider use ID          Switch this chat to a connection
+    /provider add             Show setup options
+    /provider add acp agv     Add Antigravity (uses agy acp)
+    /provider edit [ID]       Edit connection settings
+    /provider del ID         Remove a connection
 
-    Providers are added explicitly. On macOS, set up native providers with:
+    OpenCode with Big Pickle (requires opencode, no API key)
+    Run in your shell:
+      \(openCodeProviderSetup)
+    """
+
+  static let providerAddHelp = """
+    /provider add ID URL                 Add an OpenAI-compatible endpoint
+    /provider add ID --kind KIND         Add apple, mlx, or chatgpt
+    \(acpProviderAddHelp)
+
+    OpenCode with Big Pickle (requires opencode, no API key)
+    Run in your shell:
+      \(openCodeProviderSetup)
+    """
+
+  static let acpProviderAddHelp = """
+    /provider add acp NAME               Add a built-in ACP provider
+    /provider add acp NAME CMD [ARG ...]  Run a custom ACP command
+    Built-in names
+      \(ACPCatalog.agents.map(\.id).sorted().joined(separator: ", "))
+      /provider add acp agv (Antigravity)
+    """
+
+  private static let acpProviderAddLongHelp = """
+    \(acpProviderAddHelp)
+    /provider add acp NAME --url URL --cwd DIR [--token-env ENV]
+      Connect over WebSocket. DIR is an absolute path on the remote host.
+
+    Antigravity
+      Install Antigravity CLI, then sign in with agy acp --login in your shell.
+      /provider add acp agv
+      /provider use agv
+      /models agv
+      /model agv::MODEL_ID
+
+    OpenCode
+      Install with npm install -g opencode-ai. Then run this in your shell
+      to register OpenCode and select Big Pickle, a free model when available:
+      \(openCodeProviderSetup)
+      /models opencode lists models available through your OpenCode installation.
+      Set up any credentials needed for other models in OpenCode itself.
+
+    Other built-ins
+    \(ACPCatalog.agents.filter { $0.id != "agv" && $0.id != "opencode" }.map { agent in
+      "  /provider add acp \(agent.id)    Runs \(([agent.command] + agent.arguments).joined(separator: " "))"
+    }.joined(separator: "\n"))
+      /agent acp list shows the built-ins and their installation status.
+      /agent acp add NAME also saves and selects a same-named agent.
+
+    Use /models NAME for model IDs and /model NAME::MODEL_ID to select one.
+    /set effort LEVEL sets a supported reasoning effort. Use auto for the default.
+    Local ACP agents can access enabled pmai tools over MCP HTTP when they support it.
+    Remote ACP agents use host tools and MCP servers in provider options.mcpServers.
+    """
+
+  private static let providerAddLongHelp = """
+    HTTP API
+      /provider add ID URL [--kind openai|systemone] [--model MODEL]
+                          [--api-key KEY | --api-key-file PATH]
+
+    ChatGPT subscription
+      /provider add chatgpt --kind chatgpt
+      /provider login chatgpt
+
+    On-device models
       /provider add apple --kind apple
-      /provider add mlx --kind mlx
-      /provider use apple            Uses Apple's on-device model
-      /provider use mlx              Uses the default MLX model
-      /model mlx::org/model          Choose an MLX-ready Hugging Face repo or local directory
-      /models apple                  Check Apple Intelligence readiness
-      /models mlx                    List suggested MLX models
-    Apple requires macOS 26+ with Apple Intelligence enabled in System Settings.
-    MLX requires Apple silicon. The first request downloads the chosen model;
-    later requests reuse the Hugging Face cache. HF_TOKEN supports gated models.
+      /provider add mlx --kind mlx [--model org/model]
+      Apple Intelligence requires macOS 26+ with Apple Intelligence enabled.
+      MLX requires Apple silicon and downloads the chosen model on first use.
 
-    In that editor, apiKeyEnvironment is an exported variable's name;
-    apiKeyFile is a path, and apiKey saves the key directly in the config file.
-    defaultModel is used when no model is explicitly selected for that provider.
-    URLs and credential sources belong to each provider. Ambient
-    URL/key variables only fill missing settings; --base-url and --api-key explicitly
-    override the selected connection for one invocation. PROVIDER::MODEL selects
-    that connection and sends only MODEL, including in environment model variables.
-    If a local provider moves, /provider scan NAME checks its port and lists
-    endpoints that expose a readable model catalog. Known model matches appear
-    first. Choose one with /provider scan NAME --use IP to replace the saved host.
-    A rename updates the active chat; other saved chats keep their own snapshots.
-    To delete this chat's provider, /provider use OTHER first. Assigned task agents
-    move to this chat's provider and model, keeping their other settings. Reassign
-    other saved agents with /agent provider ID OTHER or remove them with /agent del ID.
-    Provider deletion also accepts /provider delete ID and /provider remove ID.
-    Deletion keeps other saved chats' connection snapshots and external logins.
+    \(acpProviderAddLongHelp)
+    """
+
+  private static let providerLongHelp = """
+    Select a connection
+      /provider                    Show the current connection or open the picker
+      /providers                   List saved connections
+      /provider use ID             Select a provider and use its configured default model
+      /models ID                   List models on a provider
+      /model ID::MODEL             Select a specific model
+
+    Manage saved connections
+      /provider edit [ID]          Edit settings as JSON
+      /provider rename [OLD] NEW   Rename a provider and update saved agent references
+      /provider del ID             Remove a provider after switching away from it
+      /provider scan ID [RANGE]    Find new addresses for a local HTTP provider
+      /provider scan ID --use IP   Verify and save the selected address
+      /baseurl [ID]                Show the effective HTTP URL
+
+    ChatGPT accounts
+      /provider login [ID]         Sign in through your browser
+      /provider logout [ID]        Sign out of the selected account
+      /provider status [ID]        Show the account and usage link
+
+    In the editor, apiKeyEnvironment names an exported variable, apiKeyFile
+    references a file, and apiKey stores the literal key in the configuration.
+    --base-url and --api-key override the selected HTTP connection for one run.
+    Existing saved chats keep their connection snapshots after a rename or removal.
+
+    \(providerAddLongHelp)
     """
 
   static let setHelp: String = """
@@ -1122,7 +1311,7 @@ extension MaiCLI {
 
     A definition's tools are its own, whatever its depth in the tree: give a
     subagent its groups the same way. Named prompts are managed with /prompt.
-    /help jobs explains process control, focus, queued messages, and tree states.
+    /longhelp jobs explains process control, focus, queued messages, and tree states.
     /set delegation subagent lets an agent hand tool work to a child with the
     same tools. /set limits.maxSubagents and /set limits.maxSubagentDepth bound
     the process tree.

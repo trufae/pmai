@@ -30,7 +30,7 @@ another device. Forwiroh grants access only to pmai's loopback ACP endpoint.
 CLI users can use `/remote ls HOST`, `/remote get HOST REMOTE [LOCAL]`,
 `/remote put HOST LOCAL [REMOTE]`, and `/remote run HOST COMMAND` for files and
 commands on paired pmai or OpenCode hosts. `/remote shell HOST` sends typed
-commands directly to that host until `exit`. See `/help remote` for pairing and
+commands directly to that host until `exit`. See `/longhelp remote` for pairing and
 path examples.
 
 ## Workspace drawer on iOS

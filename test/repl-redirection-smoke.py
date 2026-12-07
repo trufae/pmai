@@ -52,7 +52,7 @@ def main():
                                     '/msg last | cat > pipe.txt',
                                     '/msg last | head -c 1',
                                     '/version | ' + noisy_filter,
-                                    '/help shell > help.txt',
+                                    '/longhelp shell > help.txt',
                                     '/btw banana side question > btw.txt',
                                     'ordinary > literal.txt | cat',
                                     '/msg last > ordinary.txt',

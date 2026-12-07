@@ -3523,7 +3523,7 @@ extension MaiCLI {
         }
         let commandFields = text.split(whereSeparator: \Character.isWhitespace).map(String.init)
         let metadataCommands = [
-          "/help", "/history", "/version", "/about", "/then", "/unthen", "/stop", "/hurry", "/view", "/highlight",
+          "/help", "/longhelp", "/history", "/version", "/about", "/then", "/unthen", "/stop", "/hurry", "/view", "/highlight",
           "/projects", "/project", "/box", "/git", "/remote", "/shell", "/exit", "/quit", "/fork", "/sessions", "/subagents",
         ]
         let chatNavigation =
@@ -4016,7 +4016,7 @@ extension MaiCLI {
                 await terminal.line("Agent access to \(host.name): \(enabled ? "on" : "off"). Enable the remote tools for your agent with /tools.")
               case "ls", "get", "put", "run":
                 guard let hostName = arguments.first else {
-                  throw JSONRPCError.invalidParams("Usage: /remote \(action) HOST. /help remote lists arguments.")
+                  throw JSONRPCError.invalidParams("Usage: /remote \(action) HOST. /longhelp remote lists arguments.")
                 }
                 try await runRemoteWorkspace(action, arguments: Array(arguments.dropFirst()), host: hosts.host(hostName))
               case "shell":
@@ -4127,7 +4127,7 @@ extension MaiCLI {
                 await saveWorkspace(&workspace, store: store, terminal: terminal, keepingTabs: tabs)
                 await terminal.line("Using your local chat.")
               case "help": await terminal.line(remoteHelp)
-              default: throw JSONRPCError.invalidParams("Unknown /remote command. /help remote lists commands.")
+              default: throw JSONRPCError.invalidParams("Unknown /remote command. /longhelp remote lists commands.")
               }
             } catch {
               await terminal.line("error: \(error.localizedDescription)", to: .standardError)
@@ -4464,7 +4464,7 @@ extension MaiCLI {
                 }
                 await terminal.line(projectInfo(target, home: home, store: home.chatStore(for: target)))
               case "help": await terminal.line(projectsHelp)
-              default: throw JSONRPCError.invalidParams("Unknown /projects command. /help projects lists commands.")
+              default: throw JSONRPCError.invalidParams("Unknown /projects command. /longhelp projects lists commands.")
               }
             } catch { await terminal.line("error: \(error.localizedDescription)", to: .standardError) }
             await refreshStatus()

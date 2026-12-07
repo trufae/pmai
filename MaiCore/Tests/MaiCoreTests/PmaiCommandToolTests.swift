@@ -147,12 +147,12 @@ func pmaiRunReadOnlyEmptyAllowlist() async throws {
   #expect(refusedIs(policy, "/stats", .notReadOnly("stats")))
 }
 
-@Test("pmai_help asks the host for /help, with and without a topic")
+@Test("pmai_help uses /help for the list and /longhelp for a topic")
 func pmaiHelpUsesTheHost() async throws {
   let tool = MaiPmaiHelpTool(policy: .init(), host: await host { line in "help for \(line)" })
   #expect(try await call(tool, [:]).text == "help for /help")
-  #expect(try await call(tool, ["topic": "mcp"]).text == "help for /help mcp")
-  #expect(try await call(tool, ["topic": "  set  "]).text == "help for /help set")
+  #expect(try await call(tool, ["topic": "mcp"]).text == "help for /longhelp mcp")
+  #expect(try await call(tool, ["topic": "  set  "]).text == "help for /longhelp set")
 }
 
 @Test("pmai_help stays available when pmai_run is read-only")
@@ -160,7 +160,10 @@ func pmaiHelpSurvivesReadOnly() async throws {
   let host = await host { line in "help for \(line)" }
   let policy = PmaiCommandPolicy(readOnly: true)
   let output = try await call(MaiPmaiHelpTool(policy: policy, host: host), ["topic": "tools"])
-  #expect(try output.text == "help for /help tools")
+  #expect(output.text == "help for /longhelp tools")
+  let quickOnly = PmaiCommandPolicy(readOnly: true, readOnlyCommands: "help")
+  let quick = try await call(MaiPmaiHelpTool(policy: quickOnly, host: host), ["topic": "tools"])
+  #expect(quick.text == "help for /help tools")
   // A read-only install with no help in its allowlist still refuses it, the
   // same as it refuses a command.
   let narrowed = PmaiCommandPolicy(readOnly: true, readOnlyCommands: "stats")
@@ -201,7 +204,7 @@ func pmaiToolDescriptions() {
   #expect((schema["required"]?.arrayValue ?? []).compactMap(\.stringValue) == ["command"])
 
   let help = MaiPmaiHelpTool(policy: .init()).definition
-  #expect(help.description.contains("/help"))
+  #expect(help.description.contains("/longhelp"))
   #expect((help.inputSchema.objectValue?["required"]?.arrayValue ?? []).isEmpty)
 }
 

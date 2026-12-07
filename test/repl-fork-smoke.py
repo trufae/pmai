@@ -92,7 +92,7 @@ def main():
             for index in range(32) for message in pair
         ]
         chat_file('From archive').write_text(json.dumps(paged))
-        output = run(['/tab fork', '/tab list', '/view forks', '/help tab'], ['-r', 'From archive'])
+        output = run(['/tab fork', '/tab list', '/view forks', '/longhelp tab'], ['-r', 'From archive'])
         assert '1. From archive\n2. * From archive (fork)' in output, output
         assert '└─ From archive\n   └─ › From archive (fork)' in output, output
         assert '/tab fork [TITLE]' in output, output
@@ -105,7 +105,7 @@ def main():
         empty = chat('New chat (fork)')
         run(['/chat info'], ['-r', empty['id']])
         assert chat('New chat (fork)')['id'] == empty['id']
-        assert '/chat fork [TITLE]' in run(['/help chat'])
+        assert '/chat fork [TITLE]' in run(['/longhelp chat'])
         print('PASS forks: full snapshots, fresh identities, immediate switching, '
               'independent edits and continuation, archived and empty chats, and resume')
 

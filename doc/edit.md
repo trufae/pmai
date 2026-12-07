@@ -4,7 +4,7 @@
 exit, and applies what you saved. It is the one door for anything too long or
 too structured to type after a slash command: prompts, agent and provider
 records, templates, the configuration file, the MCP list, a message in the
-current chat, or a queued message. `/help edit` prints the short form of this page.
+current chat, or a queued message. `/longhelp edit` prints the short form of this page.
 
 In buffer mode, enter `/edit` on its own to choose what to edit. Use the arrow
 keys to move, `/` to filter, Enter to select, or Escape to cancel. Choose
@@ -53,7 +53,7 @@ Multiline input uses a left-aligned `> ` on continuation rows.
 `/theme color bgprompt COLOR` fills the entire input area, including empty space.
 Both settings work with `ui.mode classic` and `ui.mode buffer`. Up/Down walk
 input rows before reaching history. `<<EOF` still collects lines until `EOF`
-appears by itself. `/help shell` lists these input forms.
+appears by itself. `/longhelp shell` lists these input forms.
 
 In buffer mode, `/theme color bgbubble COLOR` sets the background of submitted
 message bubbles independently of the input area and status bar. Use `none` for
@@ -240,7 +240,7 @@ explicit column instead. Leaving the quote untouched sends nothing.
 
 `/memory edit`, `/todo edit`, and `/prompt edit [NAME]` open the same editor
 on the project's memory notes, its todo list, and a named prompt. `/set
-SETTING VALUE` changes a single agent setting without an editor; `/help set`
+SETTING VALUE` changes a single agent setting without an editor; `/longhelp set`
 lists them.
 
 ### Redaction rules

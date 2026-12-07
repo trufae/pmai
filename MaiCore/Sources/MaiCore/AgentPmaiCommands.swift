@@ -85,7 +85,7 @@ public struct PmaiCommandPolicy: Equatable, Sendable {
   public static let defaultBlockedCommands = "exit quit clear image attach"
   /// Commands that answer with what they are rather than changing it.
   public static let defaultReadOnlyCommands =
-    "help set models providers tools mcp mcps agents agent jobs job ps theme prompts skills memory todo stats version cwd pwd path"
+    "help longhelp set models providers tools mcp mcps agents agent jobs job ps theme prompts skills memory todo stats version cwd pwd path"
 
   public var blockedCommands: String
   public var readOnly: Bool
@@ -289,7 +289,7 @@ public struct MaiPmaiHelpTool: AgentTool {
     definition = ToolDefinition(
       name: MaiPmaiCommands.helpToolName,
       description:
-        "Help for pmai's own slash commands, the same text `/help TOPIC` prints at the prompt. "
+        "Help for pmai's own slash commands, the same text `/longhelp TOPIC` prints at the prompt. "
         + "With no topic it lists every command; with a topic it gives that command's syntax — "
         + "set, theme, tools, mcp, agents, jobs, prompts, skills, memory, todo, chat, edit, queue, "
         + "export, import, copy, stats. Call this before pmai_run whenever the arguments are "
@@ -321,9 +321,8 @@ public struct MaiPmaiHelpTool: AgentTool {
   ) async throws -> ToolOutput {
     let topic = (arguments.objectValue?["topic"]?.stringValue ?? "")
       .trimmingCharacters(in: .whitespacesAndNewlines)
-    // The topic is only ever handed to /help, so it needs no escaping of its
-    // own beyond the trim; /help answers an unknown topic with the list.
-    let command = try policy.evaluate(topic.isEmpty ? "/help" : "/help \(topic)")
+    let quickHelp = try policy.evaluate(topic.isEmpty ? "/help" : "/help \(topic)")
+    let command = topic.isEmpty ? quickHelp : (try? policy.evaluate("/longhelp \(topic)")) ?? quickHelp
     return ToolOutput(text: try await host.run(command))
   }
 }

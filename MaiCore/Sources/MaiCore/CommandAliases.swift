@@ -34,7 +34,7 @@ public struct CommandAliasStore: Sendable {
   public static let builtinNames: Set<String> = Set("""
     alias unalias about agent agents app attach baseurl btw cd chat clear continue copy
     cwd edit exit export fork help hey highlight history image import job jobs keys
-    last mcp mcps memory model models msg nothink path plugins project projects
+    last longhelp mcp mcps memory model models msg nothink path plugins project projects
     prompt prompts provider providers ps pwd queue quit recover remote reply reset
     set shell skills stats stop subagents theme then todo tools unthen vdb version
     view voice
@@ -49,8 +49,12 @@ public struct CommandAliasStore: Sendable {
   /// Handles management only. A nil result means ordinary frontend input.
   public func handle(_ input: String) throws -> String? {
     let (command, argument) = Self.fields(input)
-    if command == "/help", ["alias", "/alias", "unalias", "/unalias"].contains(argument) {
-      return Self.help
+    if ["/help", "/longhelp"].contains(command),
+      ["alias", "/alias", "unalias", "/unalias"].contains(argument)
+    {
+      if command == "/longhelp" { return Self.help }
+      return "/alias [NAME [TEXT]] — List, show, or save an alias\n"
+        + "/unalias NAME — Unregister an alias\nSee /longhelp alias for details."
     }
     guard command == "/alias" || command == "/unalias" else { return nil }
     let (rawName, body) = Self.fields(argument)

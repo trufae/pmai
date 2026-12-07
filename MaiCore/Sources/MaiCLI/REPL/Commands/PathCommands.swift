@@ -138,7 +138,7 @@ extension MaiCLI {
         lines.append(row(rule.access, rule.url.path) + " " + scope)
       }
       if state.rules.isEmpty { lines.append("  (none)") }
-      lines += ["", await terminal.paint("/help path — commands and policy details", role: .thinkingForeground)]
+      lines += ["", await terminal.paint("/longhelp path — commands and policy details", role: .thinkingForeground)]
       await terminal.line(lines.joined(separator: "\n"))
       return
     case "help":

@@ -50,7 +50,8 @@ saves and selects the agent. See [ACP setup and shell one-liners](acp.md#acp-pro
 The [Claude guide](claude.md) covers installation, model selection, reasoning
 effort, and disabling commit attribution.
 Use `/providers` to list connections and `/provider del ID` to remove an unused
-one; `/about` shows setup options and `/help provider` explains provider commands.
+one. `/help provider` gives a quick reference and `/longhelp provider` shows
+setup options, credentials, and examples.
 
 ```sh
 pmai "explain this project"
@@ -64,7 +65,8 @@ stdout contains only the final reply. It also works in the REPL and with redirec
 
 In Vim, select lines and press `m` to choose a prompt, review the reply, and apply
 it. Use `pmai --vim update` to refresh the integration or `pmai --vim uninstall`
-to remove it. In the REPL, try `/projects` and `/help`.
+to remove it. In the REPL, use `/help` for the command list, `/help COMMAND` for
+a quick reference, and `/longhelp COMMAND` for syntax and examples.
 
 ## Project storage
 

@@ -35,17 +35,20 @@ def main():
         assert '/provider add myai https://api.example.com/v1 --api-key YOUR_API_KEY' in output
         assert '/agent acp add claude' in output and '/agent acp add opencode' in output
         assert '/provider del ID' in output and 'npm install -g opencode-ai' in output
-        assert '/provider add acp oc opencode acp' in output, output
-        assert '/model oc::opencode/big-pickle' in output, output
+        assert '/provider add acp agv' in output, output
         assert 'No providers configured.' in output, output
         assert 'No provider selected.' in output, output
         assert 'Chat: no model selected' in output, output
         assert 'effort = low' in output, output
         assert 'ctx.strategy = adaptive' in output, output
         assert '/about' in output, output
-        for help_output in run(['/provider add', '/help provider'], split=True):
-            assert '/provider add acp oc opencode acp' in help_output, help_output
-            assert '/model oc::opencode/big-pickle' in help_output, help_output
+        add, short, long = run(['/provider add', '/help provider', '/longhelp /provider'], split=True)
+        for help_output in (add, short, long):
+            assert '/provider add acp agv' in help_output, help_output
+            assert (r"printf '/provider add acp opencode\n/model opencode::opencode/big-pickle"
+                    r"\n/exit\n' | pmai") in help_output, help_output
+        assert 'agy acp --login' not in short and 'agy acp --login' in long, (short, long)
+        assert '--token-env' not in short and '--token-env' in long, (short, long)
         saved = json.loads(config.read_text())
         assert saved['providers'] == [] and saved['agents'] == [], saved
         assert saved['fileAccess'] == {
@@ -168,7 +171,7 @@ def main():
         assert 'Current provider: myai' in output and 'Chat: myai::setup-model' in output, output
         assert 'Welcome to PocketMai!' not in output, output
         original = config.read_bytes()
-        about, help_about = run(['/about', '/help about'], split=True)
+        about, help_about = run(['/about', '/longhelp about'], split=True)
         assert 'Welcome to PocketMai!' in about and 'Welcome to PocketMai!' in help_about
         assert config.read_bytes() == original, '/about changed settings'
         output = run([f'/provider add conflict https://api.example.com/v1 '
@@ -238,10 +241,10 @@ def main():
         for listing in run(('/agents', '/agent', '/agents list', '/agent list'), split=True):
             assert 'secondary —' in listing and 'main —' in listing, listing
             assert 'Jobs:' not in listing and 'Total:' not in listing, listing
-        for help_text in run(('/help agents', '/help agent'), split=True):
+        for help_text in run(('/longhelp agents', '/longhelp agent'), split=True):
             assert '/jobs manages the processes' in help_text, help_text
-            assert '/help jobs explains process control' in help_text, help_text
-        for help_text in run(('/help jobs', '/help job', '/help /jobs', '/help /job'), split=True):
+            assert '/longhelp jobs explains process control' in help_text, help_text
+        for help_text in run(('/longhelp jobs', '/longhelp job', '/longhelp /jobs', '/longhelp /job'), split=True):
             assert 'Job commands (/job is an alias)' in help_text, help_text
             for command in ('/jobs pause PID', '/jobs resume PID', '/jobs cancel PID [REASON]'):
                 assert command in help_text, help_text
@@ -263,29 +266,30 @@ def main():
         # The removed /skill alias must neither run a command nor invoke a prompt.
         for output in run(('/skill', '/skill prompt missing input.txt'), split=True):
             assert 'Unknown command. Type /help.' in output, output
-        unknown, commands, help_text = run(('/help skill', '/help', '/help skills'), split=True)
+        unknown, commands, short, help_text = run(
+            ('/help skill', '/help', '/help skills', '/longhelp skills'), split=True)
         assert "Unknown help topic 'skill'" in unknown, unknown
         names = re.findall(r'(?m)^(/[a-z]+)\b', commands)
         assert '/stop' in names and '/retry' not in names, names
-        assert '/keys' not in names, names
+        assert '/longhelp' in names, names
         assert '/help shell' in commands and '/help keys' in commands, commands
         assert '$NAME [TEXT]' in commands, commands
         assert '<<WORD' not in commands and 'agent#PID' not in commands, commands
         assert 'Ctrl+' not in commands and 'Shift+Enter' not in commands, commands
-        for shell in run(('/help shell', '/help /shell'), split=True):
+        for shell in run(('/longhelp shell', '/longhelp /shell'), split=True):
             assert '<<WORD' in shell and '!COMMAND' in shell, shell
             assert '/COMMAND > FILE' in shell and '/COMMAND >> FILE' in shell, shell
             assert '/msg last | grep banana' in shell, shell
             assert 'quoted, escaped, or pasted operators stay literal' in shell, shell
             assert '@2,3 TEXT' in shell and '@* TEXT' in shell, shell
             assert 'Messages are queued for the next model turn' in shell, shell
-        for keys in run(('/keys', '/help keys', '/help /keys'), split=True):
+        for keys in run(('/keys', '/longhelp keys', '/longhelp /keys'), split=True):
             assert 'Keyboard shortcuts:' in keys, keys
             assert 'Shift+Enter adds a line' in keys, keys
             assert 'Shift+Tab selects the previous completion' in keys, keys
             assert 'Ctrl+R reverse search' in keys and 'Ctrl+Z suspend' in keys, keys
             assert 'Unknown command.' not in keys and 'Unknown help topic' not in keys, keys
-        assert '/skills prompt NAME [TEXT]' in help_text, help_text
+        assert '/skills prompt NAME [TEXT]' not in short and '/skills prompt NAME [TEXT]' in help_text
 
         # Environment defaults can still bootstrap an installation once.
         bootstrap_home = root / 'bootstrap-user'
@@ -357,6 +361,18 @@ def main():
         assert edited['providers'] == [] and edited['agents'] == [], edited
         assert edited['fileAccess']['hidden'] == 'ask', edited
         # ACP quick setup needs no prompt, API key, or running external agent.
+        provider_home = root / 'acp-provider-user'
+        provider_home.mkdir()
+        output = run(['/provider add acp agv', '/provider use agv', '/model',
+                      '/provider add acp opencode', '/model opencode::opencode/big-pickle'],
+                     home=provider_home, env={'PATH': str(root / 'no-executables')})
+        assert 'Chat: agv::agv' in output, output
+        saved = json.loads((provider_home / '.pmai/config/config.json').read_text())
+        providers = {p['id']: p for p in saved['providers']}
+        assert providers['agv']['options'] == {'command': 'agy', 'args': ['acp']}, providers
+        assert providers['opencode']['options'] == {'command': 'opencode', 'args': ['acp']}, providers
+        assert 'Chat: opencode::opencode/big-pickle' in run(['/model'], home=provider_home)
+
         for name, command, arguments in [('claude', 'claude-agent-acp', []),
                                           ('opencode', 'opencode', ['acp'])]:
             acp_home = root / (name + '-user')

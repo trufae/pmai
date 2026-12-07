@@ -95,7 +95,7 @@ for line in sys.stdin:
         (root / 'home/tool-usage.json').write_text(json.dumps(usage))
         topics = ['mcp', 'path', 'vdb', 'todo', 'prompts', 'agents', 'skills', 'stats',
                   'chat', 'project', 'projects', 'queue', 'remote']
-        for topic, output in zip(topics, run(['/help ' + topic for topic in topics], split=True)):
+        for topic, output in zip(topics, run(['/longhelp ' + topic for topic in topics], split=True)):
             assert ' del ' in output or ' del\n' in output, (topic, output)
             assert not re.search(r'/\w+ (?:remove|rm|delete|forget|drop|revoke)\b', output), output
 

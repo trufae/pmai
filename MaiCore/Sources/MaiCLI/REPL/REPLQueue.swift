@@ -155,7 +155,7 @@ extension MaiCLI {
         await terminal.line("  \(index + 1). agent#\(entry.pid.rawValue) \(name)\(state)  \(text)")
       }
       await terminal.line(
-        "Each is delivered at its agent's next model turn. /help queue lists editing and deletion commands."
+        "Each is delivered at its agent's next model turn. /longhelp queue lists editing and deletion commands."
       )
 
     case "push", "add":

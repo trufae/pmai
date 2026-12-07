@@ -629,7 +629,7 @@ in both buffer panes. Matching is case-sensitive and includes substrings. An emp
 message. Other typing and pasted text cannot change the view or submit messages. Tab returns to the prompt; completion still works
 when it contains text. `/view off` closes the split. Switching to classic
 mode also closes it. On very short terminals the view hides until both panes
-fit. `/help view` lists the selectors and controls.
+fit. `/longhelp view` lists the selectors and controls.
 
 `/fork MESSAGE` copies the current tab's chat into a new tab and sends the
 message there. `/fork` opens the copy ready for your next message.
@@ -672,7 +672,7 @@ the task that was running when it was saved.
 
 `/agents` and `/agent` manage definitions; `/jobs` and `/job` manage processes.
 The former `/agents` and `/agent` runtime subcommands remain compatibility
-aliases. `/help agents` and `/help jobs` document each command family.
+aliases. `/longhelp agents` and `/longhelp jobs` document each command family.
 
 The tree includes running, queued, paused, finished, and restored records.
 Existing state labels (`run`, `paused`, `queued`, `done`, `failed`, `killed`,

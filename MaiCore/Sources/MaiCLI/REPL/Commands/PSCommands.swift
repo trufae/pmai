@@ -42,7 +42,7 @@ extension MaiCLI {
   }
 
   static func psLines(_ records: [AgentCommandRecord], at now: Date = Date()) -> [String] {
-    guard !records.isEmpty else { return ["No matching commands. /help ps lists options."] }
+    guard !records.isEmpty else { return ["No matching commands. /longhelp ps lists options."] }
     let formatter = ISO8601DateFormatter()
     formatter.formatOptions = [.withInternetDateTime]
     func cell(_ value: String) -> String {

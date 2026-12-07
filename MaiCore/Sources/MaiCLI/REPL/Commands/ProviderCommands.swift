@@ -94,7 +94,7 @@ extension MaiCLI {
     }
     guard !fields.isEmpty else {
       guard !session.profile.provider.rawValue.isEmpty else {
-        await terminal.line("No provider selected. Type /about for setup commands.")
+        await terminal.line("No provider selected. Use /provider add for setup.")
         return
       }
       let configured = configuration?.providers.first {
@@ -112,7 +112,7 @@ extension MaiCLI {
         }
       }
       await terminal.line(
-        "Use /help provider for local Apple/MLX setup, /provider add ID URL for remote connections, or /edit provider [ID] for options."
+        "Use /help provider for commands and /provider add for setup."
       )
       return
     }
@@ -200,10 +200,14 @@ extension MaiCLI {
 
     if fields[0] == "add" {
       guard fields.count >= 2 else {
-        await terminal.line(providerHelp)
+        await showCommandHelp("provider add", detailed: false, terminal: terminal)
         return
       }
       if fields[1].lowercased() == "acp" {
+        guard fields.count >= 3 else {
+          await showCommandHelp("provider add acp", detailed: false, terminal: terminal)
+          return
+        }
         do {
           let provider = try ACPProviderCommand.configuration(Array(fields.dropFirst(2)))
           guard var draft = configuration, let configurationPath else {
@@ -217,8 +221,10 @@ extension MaiCLI {
           try draft.save(to: URL(fileURLWithPath: configurationPath))
           try await runtime.register(instance)
           configuration = draft
-          if let catalog = ACPCatalog.agent(provider.id), !catalog.isInstalled, let install = catalog.install {
-            await terminal.line("Install the ACP adapter with: \(install)")
+          if fields.count == 3, let catalog = ACPCatalog.agent(provider.id),
+            !catalog.isInstalled, let install = catalog.install
+          {
+            await terminal.line("Install \(catalog.displayName): \(install)")
           }
           await terminal.line("ACP provider '\(provider.id)' saved. /provider use \(provider.id) selects it; /models \(provider.id) lists its models.")
         } catch { await terminal.line("error: \(error.localizedDescription)", to: .standardError) }
@@ -314,8 +320,7 @@ extension MaiCLI {
     }
 
     guard fields.count == 1 || (fields[0].lowercased() == "use" && fields.count == 2) else {
-      await terminal.line(
-        "Usage: /provider [use] ID · /provider add ID URL · /provider del ID · /provider rename [OLD] NEW")
+      await terminal.line("Unknown provider action. Use /help provider.")
       return
     }
     let selectedID = fields.count == 2 ? fields[1] : fields[0]

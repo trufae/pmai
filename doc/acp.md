@@ -111,8 +111,8 @@ npm install -g @agentclientprotocol/claude-agent-acp
 npm install -g opencode-ai
 ```
 
-Authenticate Claude with its own CLI before connecting. OpenCode uses its saved
-provider credentials; run `opencode auth login` first. See the
+Authenticate Claude with its own CLI before connecting. For OpenCode models
+that require credentials, configure them in OpenCode. See the
 [Claude adapter](https://github.com/agentclientprotocol/claude-agent-acp) and
 [OpenCode ACP setup](https://opencode.ai/docs/acp/).
 
@@ -124,25 +124,33 @@ printf '/agent acp add claude\n/agent default claude\n/exit\n' | pmai
 printf '/agent acp add opencode\n/agent default opencode\n/exit\n' | pmai
 ```
 
-To add only a provider and keep the current agent's settings, these two commands
-register OpenCode as `oc` and select the model used in this example:
+To add an OpenCode provider and keep the current agent's settings, run this
+in your shell after installing OpenCode. It selects Big Pickle, a free model
+available without an API key while OpenCode offers it. [OpenCode model list](https://opencode.ai/docs/console/models/)
 
-```
-/provider add acp oc opencode acp
-/model oc::opencode/big-pickle
+```sh
+printf '/provider add acp opencode\n/model opencode::opencode/big-pickle\n/exit\n' | pmai
 ```
 
-Or use a built-in catalog name:
+In the REPL, these are the two setup commands:
 
 ```
 /provider add acp opencode
-/provider add acp claude
-/provider add acp codex
-/provider use codex
-/models codex
-/model codex::MODEL_ID
-/tools
+/model opencode::opencode/big-pickle
 ```
+
+For Antigravity, install the Antigravity CLI and run `agy acp --login` in your
+shell first. The `agv` provider launches `agy acp` and uses the saved sign-in.
+[Antigravity CLI ACP setup](https://antigravity.google/docs/cli/acp/)
+
+```
+/provider add acp agv
+/provider use agv
+/models agv
+```
+
+Run `/provider add acp` to see all built-in names and `/longhelp provider add`
+for setup options.
 
 Use the model IDs returned by `/models`. Agents with no model catalog expose
 one default entry named after the provider. Model selection supports both

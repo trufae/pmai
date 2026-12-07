@@ -41,7 +41,7 @@ def main():
             message('assistant', 'text', '**Answer**: café 🙂'),
         ]
         path.write_text(json.dumps(chat))
-        output = run(['/set export.', '/help export', '/export md clean.md',
+        output = run(['/set export.', '/longhelp export', '/export md clean.md',
                       '/export txt foo.txt', '/export txt', '/export txt copies/',
                       '/export json full.json', '/set ctx.strategy tools',
                       '/export debug debug.json', '/set export.tools on',

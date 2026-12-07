@@ -1,4 +1,5 @@
 import Foundation
+import MaiACP
 import MaiCore
 
 #if canImport(Android)
@@ -140,7 +141,6 @@ extension MaiCLI {
       "/providers", "/models ", "/provider ", "/provider add ", "/provider del ", "/provider rename ",
       "/scan", "/scan --help", "/help scan", "/provider scan ",
       "/provider edit", "/providers edit", "/edit provider",
-      "/provider add acp opencode", "/provider add acp claude", "/provider add acp codex",
       "/provider add local-apple --kind apple",
       "/provider add local-mlx --kind mlx", "/provider add chatgpt --kind chatgpt",
       "/provider login ", "/provider logout ", "/provider status ",
@@ -200,6 +200,10 @@ extension MaiCLI {
       "/chat clear", "/project", "/project info", "/project list", "/project name ",
       "/project tint ", "/project tint none", "/project del ",
     ]
+    values += ["/longhelp"] + commandHelpTopics.flatMap { ["/help \($0)", "/longhelp \($0)"] }
+    values += ACPCatalog.agents.flatMap {
+      ["/provider add acp \($0.id)", "/agent acp add \($0.id)"]
+    }
     values += ConfiguredVoice.settingNames.map { "/set voice.\($0) " }
     for mode in VoiceCaptureMode.allCases { values.append("/set voice.mode \(mode.rawValue)") }
     for key in ["input", "output"] {

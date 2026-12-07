@@ -59,7 +59,7 @@ def main():
                     cwd=root, env=environment, timeout=30)
 
             output = run(['/model -compact local::tiny', '/set ctx.strategy=smart',
-                          '/set ctx.strategy', '/set', '/help set',
+                          '/set ctx.strategy', '/set', '/longhelp set',
                           '/edit prompt smart', 'Fix the parser'])
             assert 'ctx.strategy = smart' in output, output
             assert 'ctx.strategy = smart\n' in output, output

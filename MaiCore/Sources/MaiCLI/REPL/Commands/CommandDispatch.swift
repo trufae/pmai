@@ -75,14 +75,14 @@ extension MaiCLI {
       return "Only the person at the REPL can manage project boxes."
     }
     if command.first == "/remote" {
-      return "Only the person at the REPL can pair, connect, or serve remote hosts. /help remote describes the commands."
+      return "Only the person at the REPL can pair, connect, or serve remote hosts. /longhelp remote describes the commands."
     }
     if command.first == "/scan" || (command.first == "/provider" && command.count == 2
       && (try? shellWords(command[1]))?.first?.lowercased() == "scan") {
-      return "Only the person at the REPL can start local provider discovery. /help scan describes the command."
+      return "Only the person at the REPL can start local provider discovery. /longhelp scan describes the command."
     }
     if command.first == "/projects" {
-      return "Only the person at the REPL can switch or manage projects. /help projects describes the commands."
+      return "Only the person at the REPL can switch or manage projects. /longhelp projects describes the commands."
     }
     if command.first == "/cd" {
       return
@@ -199,117 +199,14 @@ extension MaiCLI {
       await terminal.line(version)
     case "/about":
       await terminal.line(aboutMessage)
-    case "/help":
-      switch argument.lowercased() {
-      case "":
-        await terminal.line(replHelp)
-      case "about", "/about":
-        await terminal.line(aboutMessage)
-      case "model", "/model":
-        await terminal.markdown(modelHelp)
-      case "voice", "/voice":
-        await terminal.line(voiceHelp)
-      case "models", "/models":
-        await terminal.line(REPLModelListOptions.usage)
-      case "scan", "/scan":
-        await terminal.line(scanHelp)
-      case "keys", "/keys":
-        await terminal.line(keysHelp)
-      case "shell", "/shell":
-        await terminal.line(shellHelp)
-      case "history", "/history":
-        await terminal.line(REPLHistoryCommand.help)
-      case "alias", "/alias", "unalias", "/unalias":
-        await terminal.line(CommandAliasStore.help)
-      case "set", "/set":
-        await terminal.line(setHelp)
-      case "reset", "/reset":
-        await terminal.line(resetHelp)
-      case "provider", "providers", "baseurl", "/provider", "/providers", "/baseurl":
-        await terminal.line(providerHelp)
-      case "theme", "/theme":
-        await terminal.line(themeHelp)
-      case "memory", "/memory":
-        await terminal.line(memoryHelp)
-      case "reminders", "/reminders":
-        await terminal.line(remindersHelp)
-      case "todo", "/todo":
-        await terminal.line(todoHelp)
-      case "goal", "/goal":
-        await terminal.line(goalHelp)
-      case "vdb", "/vdb":
-        await terminal.line(vdbHelp)
-      case "prompt", "prompts", "/prompt", "/prompts":
-        await terminal.line(promptHelp)
-      case "agents", "agent", "/agents", "/agent":
-        await terminal.line(agentsHelp)
-      case "subagents", "sessions", "fork", "/subagents", "/sessions", "/fork":
-        await terminal.line(conversationsHelp)
-      case "jobs", "job", "/jobs", "/job":
-        await terminal.line(jobsHelp)
-      case "ps", "/ps":
-        await terminal.line(psHelp)
-      case "view", "/view":
-        await terminal.line(viewHelp)
-      case "git", "/git":
-        await terminal.line(gitHelp)
-      case "mcp", "/mcp":
-        await terminal.line(mcpCommandHelp)
-      #if os(macOS) || os(Linux)
-      case "box", "/box":
-        await terminal.line(BoxCLI.help)
-      #endif
-      case "remote", "/remote":
-        await terminal.line(remoteHelp)
-      case "projects", "/projects":
-        await terminal.line(projectsHelp)
-      case "project", "/project":
-        await terminal.line(projectHelp)
-      case "chat", "/chat":
-        await terminal.line(chatHelp)
-      case "tab", "/tab":
-        await terminal.line(tabHelp)
-      case "msg", "/msg":
-        await terminal.line(msgHelp)
-      case "good", "/good", "bad", "/bad":
-        await terminal.line(ratingHelp)
-      case "edit", "/edit":
-        await terminal.line(editHelp)
-      case "tools", "/tools":
-        await terminal.line(toolHelp)
-      case "queue", "/queue":
-        await terminal.line(queueHelp)
-      case "hey", "/hey":
-        await terminal.line(heyHelp)
-      case "hurry", "/hurry":
-        await terminal.line(hurryHelp)
-      case "export", "/export":
-        await terminal.line(exportHelp)
-      case "import", "/import":
-        await terminal.line(importHelp)
-      case "reply", "/reply":
-        await terminal.line(replyHelp)
-      case "copy", "/copy":
-        await terminal.line(copyHelp)
-      case "stats", "/stats":
-        await terminal.line(statsHelp)
-      case "usage", "/usage":
-        await terminal.line(usageHelp)
-      case "skills", "/skills":
-        await terminal.line(skillsHelp)
-      case "path", "/path":
-        await terminal.line(pathHelp)
-      default:
-        await terminal.line(
-          "Unknown help topic '\(argument)'. Try /help, /help COMMAND, /help shell, or /help keys."
-        )
-      }
+    case "/help", "/longhelp":
+      await showCommandHelp(argument, detailed: parts[0] == "/longhelp", terminal: terminal)
     case "/keys":
       await terminal.line(keysHelp)
     case "/cwd", "/pwd":
       await terminal.line(FileManager.default.currentDirectoryPath)
     case "/history":
-      await terminal.line("Input history is available at the REPL prompt. /help history lists commands.")
+      await terminal.line("Input history is available at the REPL prompt. /longhelp history lists commands.")
     #if os(macOS) || os(Linux)
     case "/box":
       await terminal.line(BoxCLI.help)
