@@ -911,6 +911,13 @@ private typealias RemoteMessage = ACPConversationMessage
       options = RemoteSessionOption.parse(fields["configOptions"])
     } else if kind == "_pmai/session_state" {
       modelRetry = MobileModelRetry.decode(fields["retry"])
+      if let error = fields["replyError"] {
+        if let message = error.stringValue, !message.isEmpty {
+          replyFailure = (conversationID, message, nil)
+        } else if replyFailure?.conversationID == conversationID {
+          replyFailure = nil
+        }
+      }
       if let running = fields["running"]?.boolValue {
         let finished = responding && !running
         responding = running

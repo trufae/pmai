@@ -52,10 +52,10 @@ public actor OpenCodeClient: RemoteSessionClient {
     try checkOpen()
     guard isConnected, !prompting, !observing, let id = sessionID else { return }
     let running = try await sessionIsRunning(id)
-    _ = try await refreshHistory(id, full: true)
+    let restored = try await refreshHistory(id, full: true)
     try checkOpen()
     observing = running
-    await publishRunning(running)
+    await publishObservationState(running: running, history: restored)
     guard running, !closed else { return }
     observation = Task { [weak self] in
       do {
@@ -125,22 +125,24 @@ public actor OpenCodeClient: RemoteSessionClient {
     return transcript
   }
 
-  private func publishRunning(_ running: Bool) async {
+  private func publishObservationState(running: Bool, history: [JSONValue]) async {
+    let message = running ? nil : sessionFailure(in: latestTurnCompletion(in: history))?.errorDescription
     await onUpdate?(.object([
       "sessionUpdate": .string("_pmai/session_state"), "running": .bool(running),
+      "replyError": message.map(JSONValue.string) ?? .null,
     ]))
   }
 
   private func pollResumedSession(_ id: String) async throws -> Bool {
     try checkOpen()
     let running = try await sessionIsRunning(id)
-    _ = try await refreshHistory(id, full: !running)
+    let updated = try await refreshHistory(id, full: !running)
     if running { try await answerPermissions(id) }
     try checkOpen()
     if !running {
       observing = false
       observation = nil
-      await publishRunning(false)
+      await publishObservationState(running: false, history: updated)
     }
     return running
   }
@@ -531,13 +533,27 @@ public actor OpenCodeClient: RemoteSessionClient {
     }
     // A completed turn can fail at the model provider while host authentication
     // and the session remain usable. Keep settings and retries available.
-    let idle = completedHistory.last { $0.objectValue?["type"]?.stringValue == "idle" }
-    if idle?.objectValue?["outcome"]?.stringValue == "failed" {
-      throw SessionFailure(
-        errorDescription: idle?.objectValue?["error"]?.objectValue?["message"]?.stringValue
-          ?? "OpenCode session failed.")
+    let completion = latestTurnCompletion(in: completedHistory)
+    if let failure = sessionFailure(in: completion) { throw failure }
+    return completion?["outcome"]?.stringValue == "interrupted" ? .cancelled : .stop
+  }
+
+  private func latestTurnCompletion(in history: [JSONValue]) -> [String: JSONValue]? {
+    for record in history.reversed() {
+      guard let fields = record.objectValue else { continue }
+      switch fields["type"]?.stringValue {
+      case "idle": return fields
+      case "user": return nil
+      default: continue
+      }
     }
-    return idle?.objectValue?["outcome"]?.stringValue == "interrupted" ? .cancelled : .stop
+    return nil
+  }
+
+  private func sessionFailure(in completion: [String: JSONValue]?) -> SessionFailure? {
+    guard completion?["outcome"]?.stringValue == "failed" else { return nil }
+    return SessionFailure(errorDescription: completion?["error"]?.objectValue?["message"]?.stringValue
+      ?? "OpenCode session failed.")
   }
 
   /// The host completed the turn with an error, without losing the connection.
