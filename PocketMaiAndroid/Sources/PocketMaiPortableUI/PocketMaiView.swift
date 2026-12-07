@@ -83,6 +83,21 @@ public struct PocketMaiView: @preconcurrency View {
               .accessibilityLabel("New chat")
             }
           }
+          ToolbarItem(placement: .navigationBarTrailing) {
+            if tab == .chat {
+              Button(action: {
+                perform {
+                  if store.isIncognito { try store.closeIncognitoChat() }
+                  else { try store.newChat(incognito: true) }
+                }
+              }) {
+                Image(systemName: store.isIncognito ? "lock.fill" : "lock")
+              }
+              .buttonStyle(.borderless)
+              .disabled(store.isGenerating)
+              .accessibilityLabel(store.isIncognito ? "Close Incognito Chat" : "New Incognito Chat")
+            }
+          }
           ToolbarItem(placement: .bottomBar) { tabBar }
         }
         .alert(
@@ -97,6 +112,7 @@ public struct PocketMaiView: @preconcurrency View {
 
   private var title: String {
     guard tab == .chat else { return tab.title }
+    if store.isIncognito { return "Incognito Chat" }
     let title = store.chat.displayTitle
     return title.count > 28 ? String(title.prefix(27)) + "…" : title
   }
