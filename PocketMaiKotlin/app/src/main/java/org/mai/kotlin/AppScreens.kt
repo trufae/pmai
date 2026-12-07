@@ -568,8 +568,8 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
     }
     val showActivity = !state.isRemote && !state.isIncognito && state.generating && activity.isNotEmpty()
     val showStream = !state.isRemote && state.streamed.isNotEmpty()
-    val retry = state.replyRetry.takeUnless { state.isRemote || state.isIncognito }
-    val replyError = if (state.isRemote) "" else state.replyError
+    val retry = if (state.isRemote) state.remote.replyRetry else state.replyRetry.takeUnless { state.isIncognito }
+    val replyError = if (state.isRemote) state.remote.replyError else state.replyError
     val showIssue = retry != null || replyError.isNotEmpty()
     val showWorking = state.busy && retry == null
     val endIndex = runs.size + listOf(showActivity, showStream, showWorking, showIssue).count { it }

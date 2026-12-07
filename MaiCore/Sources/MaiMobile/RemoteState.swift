@@ -36,6 +36,8 @@ private typealias RemoteMessage = ACPConversationMessage
   private(set) var discovering = false
   var status = ""
   var error = ""
+  private var modelRetry: MobileModelRetry?
+  private var replyFailure: (conversationID: String, message: String)?
   private var completedReply: (id: UUID, hostID: String, chatID: String)?
   let workspace: RemoteWorkspaceState
   let terminal = MobileTerminal()
@@ -288,12 +290,24 @@ private typealias RemoteMessage = ACPConversationMessage
   private func promptAndSave(_ prompt: RemotePromptRequest, displayText: String, after messageID: UUID,
     using client: any RemoteSessionClient) async throws {
     let attempt = generation
-    let reason = try await client.prompt(prompt) { _ in }
+    if replyFailure?.conversationID == conversationID { replyFailure = nil }
+    defer { if generation == attempt { modelRetry = nil } }
+    let reason: ProviderStopReason
+    do {
+      reason = try await client.prompt(prompt) { _ in }
+    } catch let failure as OpenCodeClient.SessionFailure {
+      try Task.checkCancellation()
+      guard generation == attempt else { return }
+      replyFailure = (conversationID, failure.errorDescription ?? "OpenCode session failed.")
+      status = "Connected"
+      try await persistConversation()
+      return
+    }
     try Task.checkCancellation()
     guard generation == attempt else { return }
     status = "Connected"
     try await persistConversation()
-    guard generation == attempt, !Task.isCancelled, reason != .cancelled,
+    guard generation == attempt, !Task.isCancelled, reason != .cancelled, replyFailure?.conversationID != conversationID,
       let promptIndex = messages.lastIndex(where: { $0.role == "user" && ($0.id == messageID || $0.text == displayText) }),
       messages.dropFirst(promptIndex + 1).contains(where: {
         $0.role == "assistant" && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -374,6 +388,7 @@ private typealias RemoteMessage = ACPConversationMessage
     busy = false
     discovering = false
     connected = false
+    modelRetry = nil
     options = []
     canRewind = false
     status = "Disconnected"
@@ -448,6 +463,11 @@ private typealias RemoteMessage = ACPConversationMessage
       let kind = fields["sessionUpdate"]?.stringValue else { return }
     if kind == "config_option_update" {
       options = RemoteSessionOption.parse(fields["configOptions"])
+    } else if kind == "_pmai/session_state" {
+      modelRetry = MobileModelRetry.decode(fields["retry"])
+    } else if kind == ACP.Update.agentMessageChunk.rawValue,
+      fields["_meta"]?.objectValue?["pmai"]?.objectValue?["replyError"]?.boolValue == true {
+      replyFailure = (conversationID, ACP.ContentBlock.text(from: fields["content"]))
     } else if kind == "_pmai/message_snapshot" {
       let previous = cachedHistory ?? messages
       let restored = await Task.detached(priority: .userInitiated) {
@@ -539,6 +559,8 @@ private typealias RemoteMessage = ACPConversationMessage
       "conversationID": conversationID, "connected": connected, "busy": busy, "discovering": discovering,
       "canRewind": canRewind, "terminal": terminal.snapshot,
       "status": status, "error": error,
+      "replyError": replyFailure?.conversationID == conversationID ? replyFailure?.message ?? "" : "",
+      "replyRetry": modelRetry?.snapshot as Any? ?? NSNull(),
       "completedReply": completedReply.map { ["id": $0.id.uuidString, "hostID": $0.hostID, "chatID": $0.chatID] } as Any? ?? NSNull(),
     ]) { _, value in value })
     return {

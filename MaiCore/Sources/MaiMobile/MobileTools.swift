@@ -35,6 +35,14 @@ struct MobileModelRetry {
   var snapshot: [String: Any] {
     ["attempt": attempt, "limit": limit, "delaySeconds": delaySeconds, "error": error]
   }
+
+  static func decode(_ value: JSONValue?) -> Self? {
+    guard let fields = value?.objectValue, let attempt = fields["attempt"]?.intValue, attempt > 0,
+      let limit = fields["limit"]?.intValue, limit >= attempt,
+      let delay = fields["delaySeconds"]?.numberValue, delay.isFinite, delay >= 0,
+      let error = fields["error"]?.stringValue, !error.isEmpty else { return nil }
+    return Self(attempt: attempt, limit: limit, delaySeconds: delay, error: error)
+  }
 }
 
 @MainActor @Observable final class MobileTools: ApprovalHandler {
