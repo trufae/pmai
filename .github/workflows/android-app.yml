@@ -12,6 +12,15 @@ on:
         description: Build only the Kotlin app for GitHub release assets
         type: boolean
         default: false
+    secrets:
+      PMAI_ANDROID_KEYSTORE_BASE64:
+        required: false
+      PMAI_ANDROID_KEY_ALIAS:
+        required: false
+      PMAI_ANDROID_STORE_PASSWORD:
+        required: false
+      PMAI_ANDROID_KEY_PASSWORD:
+        required: false
 
 concurrency:
   group: android-app-${{ github.event.pull_request.number || github.ref }}
@@ -114,12 +123,23 @@ jobs:
         with:
           path: MaiCore/.build
           key: ${{ steps.cli-build-cache.outputs.cache-primary-key }}
-      - name: Build release APK (arm64-v8a)
+      - name: Build Swift Android preview APK (arm64-v8a)
+        if: matrix.app == 'PocketMaiAndroid'
+        env:
+          ANDROID_ABIS: "arm64-v8a"
+        run: make -C PocketMaiAndroid release
+      - name: Build PocketMai Android APK (arm64-v8a)
+        if: matrix.app == 'PocketMaiKotlin'
         env:
           ANDROID_ABIS: "arm64-v8a"
           # Cold Kotlin builds can be rate limited at Maven Central.
           PMAI_MAVEN_CENTRAL_URL: https://maven-central.storage-download.googleapis.com/maven2/
-        run: make -C "${{ matrix.app }}" release
+          PMAI_ANDROID_KEYSTORE_BASE64: ${{ (github.ref == 'refs/heads/main' || (inputs.release && startsWith(github.ref, 'refs/tags/'))) && secrets.PMAI_ANDROID_KEYSTORE_BASE64 || '' }}
+          PMAI_ANDROID_KEY_ALIAS: ${{ (github.ref == 'refs/heads/main' || (inputs.release && startsWith(github.ref, 'refs/tags/'))) && secrets.PMAI_ANDROID_KEY_ALIAS || '' }}
+          PMAI_ANDROID_STORE_PASSWORD: ${{ (github.ref == 'refs/heads/main' || (inputs.release && startsWith(github.ref, 'refs/tags/'))) && secrets.PMAI_ANDROID_STORE_PASSWORD || '' }}
+          PMAI_ANDROID_KEY_PASSWORD: ${{ (github.ref == 'refs/heads/main' || (inputs.release && startsWith(github.ref, 'refs/tags/'))) && secrets.PMAI_ANDROID_KEY_PASSWORD || '' }}
+          PMAI_ANDROID_CERT_SHA256: ${{ (github.ref == 'refs/heads/main' || (inputs.release && startsWith(github.ref, 'refs/tags/'))) && vars.PMAI_ANDROID_CERT_SHA256 || '' }}
+        run: make -C PocketMaiKotlin release
       - name: Name Android APK artifacts
         run: |
           mkdir -p "$RUNNER_TEMP/android-artifacts"

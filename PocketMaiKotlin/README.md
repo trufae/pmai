@@ -10,7 +10,8 @@ and in [GitHub releases](https://github.com/trufae/pmai/releases) as
 `PocketMai-Android.apk`, for arm64 devices. The website tracks the
 latest successful main-branch release build; GitHub releases build from the tag.
 CI builds use a generated debug signing key, so updating between builds may
-require reinstalling. The older pure Swift app is excluded from both downloads.
+require reinstalling until release signing is configured. The older pure Swift
+app is excluded from both downloads.
 
 The iOS app is the feature/navigation reference. Android uses Material 3,
 wallpaper-derived colors, system/light/dark themes, edge-to-edge layout,
@@ -64,6 +65,14 @@ cannot replace a debug-signed installation without uninstalling first.
 Before changing signing keys, use **Settings → Conversation files → Save
 conversation backup** if the installed app can export one. Older builds offer
 per-conversation Markdown sharing, which keeps a readable copy of each chat.
+
+The website's main-branch build and tagged GitHub releases can use the same
+signing identity. Set the repository secrets `PMAI_ANDROID_KEYSTORE_BASE64`,
+`PMAI_ANDROID_KEY_ALIAS`, `PMAI_ANDROID_STORE_PASSWORD` and
+`PMAI_ANDROID_KEY_PASSWORD`. Set the repository variable
+`PMAI_ANDROID_CERT_SHA256` to the signing certificate's SHA-256 fingerprint.
+The workflow checks the APK against that fingerprint before publishing its
+artifact. Pull request builds continue to use debug signing.
 
 The scripts discover standard SDK/JDK/toolchain locations and ignored
 `.deps/` installations. `SWIFT`, `JAVA_HOME`, `ANDROID_HOME`,

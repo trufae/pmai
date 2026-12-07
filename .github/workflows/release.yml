@@ -357,6 +357,11 @@ jobs:
     uses: ./.github/workflows/android-app.yml
     with:
       release: true
+    secrets:
+      PMAI_ANDROID_KEYSTORE_BASE64: ${{ secrets.PMAI_ANDROID_KEYSTORE_BASE64 }}
+      PMAI_ANDROID_KEY_ALIAS: ${{ secrets.PMAI_ANDROID_KEY_ALIAS }}
+      PMAI_ANDROID_STORE_PASSWORD: ${{ secrets.PMAI_ANDROID_STORE_PASSWORD }}
+      PMAI_ANDROID_KEY_PASSWORD: ${{ secrets.PMAI_ANDROID_KEY_PASSWORD }}
 
   release:
     name: Publish GitHub release
