@@ -37,8 +37,64 @@ private actor CaptureProvider: ChatProvider {
   }
 }
 
+private struct RateLimitedProvider: ChatProvider {
+  let descriptor = ProviderDescriptor(id: "fixture", displayName: "Fixture")
+  static let message = "Provider returned HTTP 429: Free usage limit reached."
+
+  struct RateLimit: LocalizedError {
+    var errorDescription: String? { RateLimitedProvider.message }
+  }
+
+  func availableModels() async throws -> [ModelDescriptor] { [] }
+
+  func complete(_ request: ProviderRequest, emit: @escaping ProviderEventHandler) async throws -> ProviderResponse {
+    throw RateLimit()
+  }
+}
+
 private func command(_ fields: [String: String]) throws -> String {
   String(decoding: try JSONEncoder().encode(fields), as: UTF8.self)
+}
+
+@Test(.timeLimit(.minutes(1)), arguments: [false, true]) @MainActor
+func providerIssuesReachTheMobileConversation(toolsEnabled: Bool) async throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let (updates, continuation) = AsyncStream<String>.makeStream()
+  defer { continuation.finish() }
+  let engine = try MobileEngine(directory: directory, update: { continuation.yield($0) },
+    makeProvider: { _ in RateLimitedProvider() })
+  try engine.chat.chooseModel("fixture")
+  let chatID = engine.chat.chat.id
+  if toolsEnabled { engine.execute(try command(["action": "toolsEnabled", "enabled": "true"])) }
+  engine.observe()
+  engine.execute(try command(["action": "send", "text": "My message"]))
+
+  var stoppedDuringRetry = false
+  for await update in updates {
+    let snapshot = try state(update)
+    if let retry = snapshot["replyRetry"] as? [String: Any], !stoppedDuringRetry {
+      #expect(toolsEnabled)
+      #expect(retry["error"] as? String == RateLimitedProvider.message)
+      #expect(retry["attempt"] as? Int == 1)
+      #expect(retry["limit"] as? Int == AgentRetryPolicy.defaultAttempts)
+      stoppedDuringRetry = true
+      engine.execute(try command(["action": "stop"]))
+    }
+    if !toolsEnabled, snapshot["replyError"] as? String == RateLimitedProvider.message { break }
+    if stoppedDuringRetry, snapshot["isGenerating"] as? Bool == false { break }
+  }
+
+  let final = try state(engine.snapshotJSON())
+  #expect(final["error"] as? String == "")
+  #expect(final["replyRetry"] is NSNull)
+  #expect(final["replyError"] as? String == (toolsEnabled ? "" : RateLimitedProvider.message))
+  #expect(stoppedDuringRetry == toolsEnabled)
+  #expect(engine.chat.messages.last?.text == "My message")
+  try engine.chat.newChat()
+  #expect(try state(engine.snapshotJSON())["replyError"] as? String == "")
+  try engine.chat.openChat(chatID)
+  #expect(try state(engine.snapshotJSON())["replyError"] as? String == (toolsEnabled ? "" : RateLimitedProvider.message))
 }
 
 // A reopened Android draft may never have had a transcript file.

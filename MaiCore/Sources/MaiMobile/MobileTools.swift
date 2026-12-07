@@ -26,12 +26,24 @@ private struct ToolActivity {
   var state: String
 }
 
+struct MobileModelRetry {
+  let attempt: Int
+  let limit: Int
+  let delaySeconds: Double
+  let error: String
+
+  var snapshot: [String: Any] {
+    ["attempt": attempt, "limit": limit, "delaySeconds": delaySeconds, "error": error]
+  }
+}
+
 @MainActor @Observable final class MobileTools: ApprovalHandler {
   private let directory: URL
   private var settings: MobileAgentSettings
   private var definitions: [ToolDefinition] = []
   private var groups: [ToolGroupDefinition] = []
   private var activity: [ToolActivity] = []
+  private(set) var modelRetry: MobileModelRetry?
   private var approvals: [ApprovalRequest] = []
   @ObservationIgnored private var replies: [String: CheckedContinuation<ApprovalDecision, Never>] = [:]
   private var skills: AgentSkillCatalog
@@ -78,6 +90,7 @@ private struct ToolActivity {
   func run(_ request: ProviderRequest, provider: any ChatProvider,
     emit: @escaping ProviderEventHandler) async throws -> [AgentMessage] {
     activity = []
+    defer { clearModelRetry() }
     guard settings.enabled else {
       let response = try await provider.complete(request, emit: emit)
       return request.messages + [response.message]
@@ -116,7 +129,9 @@ private struct ToolActivity {
         model: request.model, messages: request.messages, toolNames: tools, options: request.options,
         sessionID: request.sessionID)) { [weak self] event in
           switch event {
-          case .provider(_, let value): await emit(value)
+          case .provider(_, let value):
+            await self?.clearModelRetry()
+            await emit(value)
           default: await self?.receive(event)
           }
         }
@@ -154,6 +169,10 @@ private struct ToolActivity {
 
   private func receive(_ event: AgentEvent) {
     switch event {
+    case .retrying(_, let attempt, let limit, let delaySeconds, let error):
+      modelRetry = MobileModelRetry(attempt: attempt, limit: limit, delaySeconds: delaySeconds, error: error)
+    case .modelStarted:
+      clearModelRetry()
     case .toolStarted(_, let call):
       activity.append(.init(id: call.id, name: call.name, text: call.arguments.compactJSONString, state: "Running"))
       if activity.count > 30 { activity.removeFirst() }
@@ -164,6 +183,10 @@ private struct ToolActivity {
       }
     default: break
     }
+  }
+
+  private func clearModelRetry() {
+    if modelRetry != nil { modelRetry = nil }
   }
 
   func configure(_ command: [String: String]) throws {

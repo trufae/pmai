@@ -63,7 +63,10 @@ public final class PortableChat {
   public private(set) var isLoadingModels = false
   public private(set) var streamedText = ""
   public private(set) var streamedReasoning = ""
-  public var errorMessage: String?
+  public var errorMessage: String? {
+    didSet { errorConversationID = nil }
+  }
+  public private(set) var errorConversationID: UUID?
   public private(set) var status = ""
 
   @ObservationIgnored private let directory: URL
@@ -411,6 +414,7 @@ public final class PortableChat {
         status = "Stopped"
       } else {
         errorMessage = error.localizedDescription
+        if runID == id { errorConversationID = chat.id }
         status = ""
       }
     }

@@ -33,6 +33,7 @@ data class AgentToolInfo(val name: String, val description: String, val enabled:
 data class SkillInfo(val name: String, val description: String, val body: String, val toolName: String, val enabled: Boolean)
 data class McpInfo(val id: String, val name: String, val url: String, val enabled: Boolean, val hasToken: Boolean)
 data class LocalApproval(val id: String, val name: String, val description: String, val arguments: String)
+data class ReplyRetry(val attempt: Int, val limit: Int, val delaySeconds: Double, val error: String)
 data class AgentState(val enabled: Boolean = false, val loading: Boolean = false, val error: String = "",
     val tools: List<AgentToolInfo> = emptyList(), val servers: List<McpInfo> = emptyList(),
     val skills: List<SkillInfo> = emptyList(), val activity: List<Message> = emptyList(), val approvals: List<LocalApproval> = emptyList(), val groups: List<ToolGroupInfo> = emptyList(),
@@ -63,6 +64,7 @@ data class AppState(
     val apiKey: String = "", val model: String = "", val chatID: String = "",
     val title: String = "New chat", val generating: Boolean = false, val loadingModels: Boolean = false,
     val streamed: String = "", val reasoning: String = "", val status: String = "",
+    val replyError: String = "", val replyRetry: ReplyRetry? = null,
     val selectedPromptID: String = "", val models: List<String> = emptyList(),
     val prompts: List<Prompt> = emptyList(), val messages: List<Message> = emptyList(),
     val chats: List<ChatSummary> = emptyList(), val remote: RemoteState = RemoteState(),
@@ -85,6 +87,7 @@ data class AppState(
             val terminal = r.optJSONObject("terminal") ?: JSONObject()
             val organization = j.optJSONObject("organization") ?: JSONObject()
             val receipt = j.optJSONObject("sendReceipt")
+            val retry = j.optJSONObject("replyRetry")
             fun messages(a: JSONArray?) = a.objects().map {
                 Message(it.getString("id"), it.getString("role"), it.getString("text"), it.optString("status"),
                     it.optJSONArray("attachments").objects().map { attachment -> Attachment(attachment.optString("path"), attachment.getString("name"), attachment.getString("mime")) }, it.optString("remoteID"))
@@ -99,6 +102,9 @@ data class AppState(
                 chatID = j.optString("chatID"), title = j.optString("title", "New chat"),
                 generating = j.optBoolean("isGenerating"), loadingModels = j.optBoolean("isLoadingModels"),
                 streamed = j.optString("streamedText"), reasoning = j.optString("streamedReasoning"),
+                replyError = j.optString("replyError"), replyRetry = retry?.let {
+                    ReplyRetry(it.getInt("attempt"), it.getInt("limit"), it.getDouble("delaySeconds"), it.getString("error"))
+                },
                 status = j.optString("status"), selectedPromptID = j.optString("selectedPromptID"),
                 models = j.optJSONArray("models").objects().map { it.getString("id") },
                 prompts = j.optJSONArray("prompts").objects().map { Prompt(it.getString("id"), it.getString("name"), it.getString("text")) },

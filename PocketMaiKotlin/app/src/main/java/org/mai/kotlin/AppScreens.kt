@@ -495,7 +495,11 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
     }
     val showActivity = !state.isRemote && state.generating && activity.isNotEmpty()
     val showStream = !state.isRemote && state.streamed.isNotEmpty()
-    val endIndex = runs.size + listOf(showActivity, showStream, state.busy).count { it }
+    val retry = state.replyRetry.takeUnless { state.isRemote }
+    val replyError = if (state.isRemote) "" else state.replyError
+    val showIssue = retry != null || replyError.isNotEmpty()
+    val showWorking = state.busy && retry == null
+    val endIndex = runs.size + listOf(showActivity, showStream, showWorking, showIssue).count { it }
     var followLatest by rememberSaveable { mutableStateOf(true) }
     val viewportHeight by remember { derivedStateOf { list.layoutInfo.viewportSize.height } }
     val scroll = remember(list) {
@@ -517,7 +521,8 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
         }
     }
     val contentKey = messages.lastOrNull()?.text?.length ?: 0
-    LaunchedEffect(followLatest, pinching, endIndex, state.streamed.length, state.reasoning.length, contentKey, viewportHeight) {
+    LaunchedEffect(followLatest, pinching, endIndex, state.streamed.length, state.reasoning.length,
+        contentKey, viewportHeight, retry, replyError) {
         if (followLatest && !searchOpen && !pinching && endIndex > 0) list.scrollToItem(endIndex)
     }
     Scaffold(modifier.fillMaxHeight(), snackbarHost = { SnackbarHost(speechMessages) }, topBar = {
@@ -640,11 +645,12 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                     if (showStream) item("stream") {
                         MessageCard(Message("stream", "assistant", state.streamed))
                     }
-                    if (state.busy) item("working") { Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (showWorking) item("working") { Row(verticalAlignment = Alignment.CenterVertically) {
                         CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                         Text(if (state.isRemote) state.remote.status else state.status.ifEmpty { "Working…" },
                             Modifier.padding(start = 10.dp), style = MaterialTheme.typography.labelMedium)
                     } }
+                    if (showIssue) item("reply-issue") { ReplyIssue(retry, replyError) }
                     // A fixed anchor keeps the bottom visible even when the last message is taller than the viewport.
                     item("latest") { Spacer(Modifier.height(1.dp)) }
                 }

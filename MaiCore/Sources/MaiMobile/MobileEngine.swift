@@ -435,6 +435,8 @@ import Observation
     let remote = remote.snapshotBuilder()
     let messages = chat.messages
     let directory = directory
+    let error = chat.errorMessage ?? ""
+    let errorConversationID = chat.errorConversationID
     let snapshot = MobileSnapshotFields(values: [
       "ready": true, "awake": awake.isEnabled,
       "pebble": ["enabled": pebble.enabled, "listening": pebble.listening, "paired": pebble.paired,
@@ -445,7 +447,9 @@ import Observation
       "chatID": chat.chat.id.uuidString, "title": chat.chat.displayTitle,
       "isGenerating": chat.isGenerating, "isLoadingModels": chat.isLoadingModels,
       "streamedText": chat.streamedText, "streamedReasoning": chat.streamedReasoning,
-      "error": chat.errorMessage ?? "", "status": chat.status,
+      "error": errorConversationID == nil ? error : "", "status": chat.status,
+      "replyError": errorConversationID == chat.chat.id ? error : "",
+      "replyRetry": tools.modelRetry?.snapshot as Any? ?? NSNull(),
       "sendReceipt": sendReceipt.map { ["id": $0.id.uuidString, "accepted": $0.accepted] as [String: Any] } as Any? ?? NSNull(),
       "completedReply": chat.completedReply.map { ["id": $0.id.uuidString, "chatID": $0.chatID.uuidString] } as Any? ?? NSNull(),
       "alertOpenReceipt": alertOpenReceipt.map { ["id": $0.id.uuidString, "opened": $0.opened] as [String: Any] } as Any? ?? NSNull(),
