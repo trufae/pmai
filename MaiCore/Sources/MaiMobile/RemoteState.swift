@@ -465,8 +465,12 @@ private typealias RemoteMessage = ACPConversationMessage
 
   private func persist() async throws {
     let bookmarks = bookmarks
+    let directory = directory
     let file = directory.appendingPathComponent("bookmarks.json")
-    try await MobileRemoteDisk.run { try ACPStateFiles.write(bookmarks, to: file) }
+    try await MobileRemoteDisk.run {
+      try ACPStateFiles.createDirectory(directory)
+      try ACPStateFiles.write(bookmarks, to: file)
+    }
   }
 
   func snapshotBuilder() -> @Sendable () -> [String: Any] {
