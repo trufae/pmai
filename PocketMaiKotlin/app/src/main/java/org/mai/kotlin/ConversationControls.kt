@@ -2,6 +2,8 @@
 package org.mai.kotlin
 
 import android.content.Intent
+import android.content.ActivityNotFoundException
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -26,40 +28,45 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
-@Composable internal fun AttachmentButton(state: AppState, model: MaiViewModel) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var menu by remember { mutableStateOf(false) }
-    var importing by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf("") }
-    val draftKey = state.draftKey
+internal enum class DraftAttachmentSource { Photos, Documents }
+
+@Composable internal fun rememberDraftAttachmentPicker(model: MaiViewModel): (String, DraftAttachmentSource) -> Unit {
     var pickerTarget by rememberSaveable { mutableStateOf<String?>(null) }
-    fun import(uris: List<android.net.Uri>) {
+    fun receive(uris: List<Uri>) {
         val target = pickerTarget ?: return
         pickerTarget = null
-        if (uris.isEmpty()) return
-        scope.launch {
-            importing = true
-            val staged = mutableListOf<Attachment>()
+        model.importDraftAttachments(target, uris)
+    }
+    val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(8), ::receive)
+    val documents = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments(), ::receive)
+    val error = model.attachmentError
+    if (error != null) AlertDialog(
+        onDismissRequest = model::dismissAttachmentError,
+        title = { Text("Could not attach file") },
+        text = { Text(error) },
+        confirmButton = { TextButton(onClick = model::dismissAttachmentError) { Text("OK") } },
+    )
+    return { key, source ->
+        if (pickerTarget == null) {
+            pickerTarget = key
             try {
-                withContext(Dispatchers.IO) {
-                    uris.forEach { staged += AttachmentImporter.import(context, it, target.startsWith("remote:")) }
+                when (source) {
+                    DraftAttachmentSource.Photos ->
+                        photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    DraftAttachmentSource.Documents -> documents.launch(arrayOf("*/*"))
                 }
-                model.addAttachments(target, staged)
-            } catch (failure: Exception) {
-                staged.forEach { java.io.File(it.path).delete() }
-                if (failure is CancellationException) throw failure
-                error = failure.localizedMessage.orEmpty()
-            } finally { importing = false }
+            } catch (_: ActivityNotFoundException) {
+                pickerTarget = null
+                model.attachmentPickerUnavailable()
+            }
         }
     }
-    val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(8)) { import(it) }
-    val documents = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { import(it) }
+}
+
+@Composable internal fun AttachmentButton(state: AppState, importing: Boolean, pick: (String, DraftAttachmentSource) -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    val draftKey = state.draftKey
     Box {
         IconButton(onClick = { menu = true }, enabled = draftKey != null && !importing && !state.busy, modifier = Modifier.size(48.dp)) {
             if (importing) CircularProgressIndicator(Modifier.size(20.dp)) else Icon(Icons.Outlined.Add, "Add photo or document")
@@ -67,24 +74,17 @@ import kotlinx.coroutines.withContext
         DropdownMenu(menu, { menu = false }) {
             DropdownMenuItem(text = { Text("Photos") }, leadingIcon = { Icon(Icons.Outlined.Photo, null) }, enabled = !state.isRemote,
                 onClick = {
-                    if (draftKey != null) {
-                        pickerTarget = draftKey
-                        photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                    }
+                    if (draftKey != null) pick(draftKey, DraftAttachmentSource.Photos)
                     menu = false
                 })
             DropdownMenuItem(text = { Text("Documents") }, leadingIcon = { Icon(Icons.Outlined.Description, null) },
                 onClick = {
-                    if (draftKey != null) {
-                        pickerTarget = draftKey
-                        documents.launch(arrayOf("*/*"))
-                    }
+                    if (draftKey != null) pick(draftKey, DraftAttachmentSource.Documents)
                     menu = false
                 })
             if (state.isRemote) Text("Photos need a local vision model. This host accepts text documents.", Modifier.padding(16.dp), style = MaterialTheme.typography.bodySmall)
         }
     }
-    if (error.isNotEmpty()) AlertDialog(onDismissRequest = { error = "" }, title = { Text("Could not attach file") }, text = { Text(error) }, confirmButton = { TextButton(onClick = { error = "" }) { Text("OK") } })
 }
 
 @Composable internal fun ComposerAttachments(items: List<Attachment>, onRemove: (Attachment) -> Unit) {

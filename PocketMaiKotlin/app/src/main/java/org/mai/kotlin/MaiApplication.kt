@@ -1,15 +1,24 @@
 package org.mai.kotlin
 
 import android.app.Application
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import org.mai.kotlin.generated.MaiKotlinBridge
@@ -285,6 +294,10 @@ class MaiViewModel(application: Application, private val saved: SavedStateHandle
     internal val incomingShares = IncomingShares(application, repository.drafts, saved, viewModelScope)
     internal val chatNotifications = repository.chatNotifications
     internal val chatAlert = saved.getStateFlow<String?>("chatAlert", null)
+    internal var importingAttachmentsFor by mutableStateOf<String?>(null)
+        private set
+    internal var attachmentError by mutableStateOf<String?>(null)
+        private set
     private var restored = false
 
     init {
@@ -347,10 +360,45 @@ class MaiViewModel(application: Application, private val saved: SavedStateHandle
 
     fun command(action: String, vararg fields: Pair<String, String>) = repository.execute(action, *fields)
 
-    fun addAttachments(key: String, items: List<Attachment>) {
-        repository.drafts.update(key) { it.appendingAttachments(items) }
+    internal fun importDraftAttachments(key: String, uris: List<Uri>) {
+        if (uris.isEmpty() || importingAttachmentsFor != null) return
+        importingAttachmentsFor = key
+        attachmentError = null
+        viewModelScope.launch {
+            val staged = mutableListOf<Attachment>()
+            var applied = false
+            try {
+                val context = getApplication<Application>()
+                withContext(Dispatchers.IO) {
+                    for (uri in uris) {
+                        ensureActive()
+                        staged += AttachmentImporter.import(context, uri, key.startsWith("remote:"))
+                        require(staged.size <= maxDraftAttachments) { "Attach at most $maxDraftAttachments items per message." }
+                    }
+                }
+                repository.drafts.update(key) { it.appendingAttachments(staged) }
+                applied = true
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                attachmentError = failure.localizedMessage ?: "PocketMai could not read the selected files."
+            } finally {
+                if (!applied) withContext(NonCancellable + Dispatchers.IO) {
+                    staged.forEach { File(it.path).delete() }
+                }
+                importingAttachmentsFor = null
+            }
+        }
     }
 
+    internal fun attachmentPickerUnavailable() {
+        attachmentError = "Android could not open a file picker."
+    }
+
+    internal fun dismissAttachmentError() { attachmentError = null }
+
     fun removeAttachment(key: String, item: Attachment) = repository.removeAttachment(key, item)
-    fun send(key: String?) = repository.send(key)
+    fun send(key: String?) {
+        if (key != importingAttachmentsFor) repository.send(key)
+    }
 }

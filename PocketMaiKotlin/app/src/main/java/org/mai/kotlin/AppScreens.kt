@@ -106,6 +106,7 @@ private enum class ProviderRoute { ChooseModel, SetUp }
     invitation: String, consumeInvitation: () -> Unit,
 ) {
     val terminal = model.terminals.visible
+    val pickAttachments = rememberDraftAttachmentPicker(model)
     var destination by rememberSaveable { mutableStateOf(Destination.Chats) }
     var detail by rememberSaveable { mutableStateOf(false) }
     var addingHost by rememberSaveable { mutableStateOf(false) }
@@ -235,7 +236,7 @@ private enum class ProviderRoute { ChooseModel, SetUp }
                 }
                 screenState.SaveableStateProvider(destination.name) {
                     when (destination) {
-                        Destination.Chats -> ChatsScreen(state, drafts, model, detail, paneDirective, splitChats,
+                        Destination.Chats -> ChatsScreen(state, drafts, model, detail, paneDirective, splitChats, pickAttachments,
                             onDetail = { detail = it },
                             onHosts = { destination = Destination.Hosts }, onSettings = { destination = Destination.Settings },
                             onPairHost = {
@@ -269,7 +270,7 @@ private enum class ProviderRoute { ChooseModel, SetUp }
 @OptIn(ExperimentalMaterial3AdaptiveApi::class)
 @Composable private fun ChatsScreen(
     state: AppState, drafts: Map<String, ChatDraft>, model: MaiViewModel, detail: Boolean,
-    directive: PaneScaffoldDirective, splitChats: Boolean,
+    directive: PaneScaffoldDirective, splitChats: Boolean, pickAttachments: (String, DraftAttachmentSource) -> Unit,
     onDetail: (Boolean) -> Unit, onHosts: () -> Unit, onPairHost: () -> Unit, onSettings: () -> Unit, onProviders: () -> Unit,
     onWorkspace: () -> Unit,
 ) {
@@ -303,7 +304,7 @@ private enum class ProviderRoute { ChooseModel, SetUp }
                         EmptyState(Icons.AutoMirrored.Outlined.Chat, "Select a chat", "Open a conversation or start a new chat.")
                     }
                 } else key(state.draftKey) {
-                    ConversationScreen(state, drafts[state.draftKey] ?: ChatDraft(), model, Modifier.fillMaxWidth(),
+                    ConversationScreen(state, drafts[state.draftKey] ?: ChatDraft(), model, Modifier.fillMaxWidth(), pickAttachments,
                         showBack = !expanded, onBack = { onDetail(false) }, onSettings = onSettings, onProviders = onProviders,
                         onWorkspace = onWorkspace)
                 }
@@ -451,6 +452,7 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
 
 @Composable private fun ConversationScreen(
     state: AppState, draft: ChatDraft, model: MaiViewModel, modifier: Modifier,
+    pickAttachments: (String, DraftAttachmentSource) -> Unit,
     showBack: Boolean, onBack: () -> Unit, onSettings: () -> Unit, onProviders: () -> Unit, onWorkspace: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -459,6 +461,7 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
     var pinching by remember { mutableStateOf(false) }
     val list = rememberLazyListState()
     val draftKey = state.draftKey
+    val importingAttachments = draftKey != null && model.importingAttachmentsFor == draftKey
     val dictation = rememberChatDictation(draftKey)
     val playback = rememberReplyPlayback(draftKey)
     val dictating = dictation.phase != DictationPhase.Idle
@@ -601,7 +604,7 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                 if (dictating) Text(if (dictation.phase == DictationPhase.Listening) "Listening…" else "Transcribing…",
                     Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium)
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AttachmentButton(state, model)
+                    AttachmentButton(state, model.importingAttachmentsFor != null, pickAttachments)
                     OutlinedTextField(draft.text, { model.draft(it, draftKey) }, Modifier.weight(1f),
                         placeholder = { Text("Message") }, maxLines = 6, shape = RoundedCornerShape(28.dp),
                         trailingIcon = {
@@ -612,7 +615,8 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                     if (state.busy) FilledIconButton(onClick = {
                         model.command(if (state.isRemote) "remoteStop" else "stop")
                     }, Modifier.size(56.dp)) { Icon(Icons.Outlined.Stop, "Stop reply") }
-                    else FilledIconButton(onClick = { model.send(draftKey) }, enabled = !dictating && (draft.text.isNotBlank() || draft.attachments.isNotEmpty()) &&
+                    else FilledIconButton(onClick = { model.send(draftKey) }, enabled = !dictating && !importingAttachments &&
+                        (draft.text.isNotBlank() || draft.attachments.isNotEmpty()) &&
                         (if (state.isRemote) state.remote.connected && state.remote.conversationID.isNotEmpty() else state.model.isNotEmpty()),
                         modifier = Modifier.size(56.dp)) { Icon(Icons.AutoMirrored.Outlined.Send, "Send message") }
                 }
