@@ -24,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
@@ -31,8 +32,22 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
+internal val RemoteState.workspaceLabel: String
+    get() {
+        val host = hosts.firstOrNull { it.id == hostID }?.name ?: "Remote host"
+        val project = folders.firstOrNull { it.cwd == folder }?.name
+            ?: folder.trimEnd('/').substringAfterLast('/').ifEmpty { folder }
+        return if (project.isBlank()) host else "$host · $project"
+    }
+
+@Composable internal fun WorkspaceButton(remote: RemoteState, open: () -> Unit) {
+    IconButton(onClick = open, enabled = remote.folder.isNotBlank()) {
+        Icon(Icons.Outlined.Folder, "Open workspace")
+    }
+}
+
 @Composable internal fun RemoteWorkspaceScreen(remote: RemoteState, model: MaiViewModel,
-    archivesOnly: Boolean = false, onClose: () -> Unit) {
+    archivesOnly: Boolean = false, onTerminal: (() -> Unit)? = null, onClose: () -> Unit) {
     DisposableEffect(remote.hostID, remote.folder) {
         onDispose { model.command("workspaceDismiss") }
     }
@@ -42,9 +57,12 @@ import java.io.File
     }
     BackHandler(onBack = onClose)
     Scaffold(topBar = { TopAppBar(title = { Column {
-        Text("Files")
-        Text(remote.folder, style = MaterialTheme.typography.labelSmall, maxLines = 1)
-    } }, navigationIcon = { IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") } }) }) { padding ->
+        Text(if (archivesOnly) "Import an app" else "Workspace")
+        Text(remote.workspaceLabel, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    } }, navigationIcon = { IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") } },
+        actions = {
+            if (onTerminal != null) IconButton(onClick = onTerminal) { Icon(Icons.Outlined.Terminal, "Open terminal") }
+        }) }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).imePadding()) {
             if (remote.workspaceError.isNotEmpty()) SelectionContainer {
                 Text(remote.workspaceError, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)

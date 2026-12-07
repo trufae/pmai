@@ -115,7 +115,7 @@ private enum class ProviderRoute { ChooseModel, SetUp }
     var detail by rememberSaveable { mutableStateOf(false) }
     var addingHost by rememberSaveable { mutableStateOf(false) }
     var hostInvitation by rememberSaveable { mutableStateOf("") }
-    var workspaceScreen by rememberSaveable { mutableStateOf("") }
+    var showWorkspace by rememberSaveable { mutableStateOf(false) }
     var runningApp by rememberSaveable { mutableStateOf("") }
     var providerRoute by rememberSaveable { mutableStateOf<ProviderRoute?>(null) }
     var conversationFiles by rememberSaveable { mutableStateOf(false) }
@@ -165,7 +165,7 @@ private enum class ProviderRoute { ChooseModel, SetUp }
         } else if (newID != null || state.draftKey == target.key) {
             model.terminals.dismiss()
             providerRoute = null
-            workspaceScreen = ""
+            showWorkspace = false
             runningApp = ""
             addingHost = false
             conversationFiles = false
@@ -196,10 +196,8 @@ private enum class ProviderRoute { ChooseModel, SetUp }
         WebXdcRunner(runningApp, state, model, onClose = { runningApp = "" })
         return
     }
-    if (workspaceScreen.isNotEmpty() && state.isRemote) {
-        RemoteWorkspaceScreen(state.remote, model, onClose = {
-            workspaceScreen = ""
-        })
+    if (showWorkspace && state.isRemote && state.remote.folder.isNotBlank() && !terminal) {
+        RemoteWorkspaceScreen(state.remote, model, onTerminal = model::openTerminal, onClose = { showWorkspace = false })
         return
     }
     val hideNavigation = providerRoute != null || (destination == Destination.Chats && detail && !wideWindow)
@@ -228,7 +226,7 @@ private enum class ProviderRoute { ChooseModel, SetUp }
                             onProviders = {
                                 providerRoute = if (state.model.isBlank()) ProviderRoute.SetUp else ProviderRoute.ChooseModel
                             },
-                            onWorkspace = { if (it == "console") model.openTerminal() else workspaceScreen = it })
+                            onWorkspace = { showWorkspace = true })
                         Destination.Hosts -> HostsScreen(state, model, onAdd = { addingHost = true }, onOpen = {
                             destination = Destination.Chats; detail = false
                         })
@@ -263,7 +261,7 @@ private enum class ProviderRoute { ChooseModel, SetUp }
 @Composable private fun ChatsScreen(
     state: AppState, drafts: Map<String, ChatDraft>, model: MaiViewModel, detail: Boolean, wideWindow: Boolean,
     onDetail: (Boolean) -> Unit, onHosts: () -> Unit, onPairHost: () -> Unit, onSettings: () -> Unit, onProviders: () -> Unit,
-    onWorkspace: (String) -> Unit,
+    onWorkspace: () -> Unit,
 ) {
     val panes = rememberSaveableStateHolder()
     val starting = !detail && !state.isRemote && state.chats.isEmpty() && state.model.isBlank() &&
@@ -298,7 +296,7 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
 
 @Composable private fun ChatList(
     state: AppState, drafts: Map<String, ChatDraft>, model: MaiViewModel, modifier: Modifier, onOpen: () -> Unit, onHosts: () -> Unit,
-    onWorkspace: (String) -> Unit, starting: Boolean, onSetUp: () -> Unit, onPairHost: () -> Unit,
+    onWorkspace: () -> Unit, starting: Boolean, onSetUp: () -> Unit, onPairHost: () -> Unit,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var moving by remember { mutableStateOf<ChatSummary?>(null) }
@@ -340,9 +338,8 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
             Text(host?.name ?: "On this device", style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         } } }, actions = {
-            IconButton(onClick = model::openTerminal, enabled = !state.isRemote || state.remote.folder.isNotBlank()) {
-                Icon(Icons.Outlined.Terminal, "Open terminal")
-            }
+            if (remote) WorkspaceButton(state.remote, onWorkspace)
+            else IconButton(onClick = model::openTerminal) { Icon(Icons.Outlined.Terminal, "Open terminal") }
             IconButton(onClick = onHosts) { Icon(Icons.Outlined.Dns, "Choose host") }
         })
     }, floatingActionButton = {
@@ -374,14 +371,6 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                 placeholder = { Text("Search chats") }, leadingIcon = { Icon(Icons.Outlined.Search, null) }, singleLine = true,
                 shape = RoundedCornerShape(28.dp))
             if (state.isRemote) {
-                Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { onWorkspace("files") }, enabled = state.remote.folder.isNotEmpty()) {
-                        Icon(Icons.Outlined.Folder, null); Spacer(Modifier.width(8.dp)); Text("Files")
-                    }
-                    OutlinedButton(onClick = { onWorkspace("console") }, enabled = state.remote.folder.isNotEmpty()) {
-                        Icon(Icons.Outlined.Terminal, null); Spacer(Modifier.width(8.dp)); Text("Console")
-                    }
-                }
                 LazyRowFolders(state.remote, onSelect = { model.command("folder", "cwd" to it) })
                 if (state.remote.busy || state.remote.discovering) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (state.remote.status.isNotEmpty()) Text(state.remote.status,
@@ -441,7 +430,7 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
 
 @Composable private fun ConversationScreen(
     state: AppState, draft: ChatDraft, model: MaiViewModel, modifier: Modifier,
-    showBack: Boolean, onBack: () -> Unit, onSettings: () -> Unit, onProviders: () -> Unit, onWorkspace: (String) -> Unit,
+    showBack: Boolean, onBack: () -> Unit, onSettings: () -> Unit, onProviders: () -> Unit, onWorkspace: () -> Unit,
 ) {
     val context = LocalContext.current
     val appearance = remember(context) { context.getSharedPreferences("appearance", Context.MODE_PRIVATE) }
@@ -511,7 +500,10 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                 if (state.awake) AwakeIndicator()
                 Column(Modifier.weight(1f, fill = false)) {
                     Text(state.activeTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(if (state.isRemote) state.remote.status.ifBlank { "Remote host" } else state.model.ifBlank { "Choose a model" },
+                    val subtitle = if (state.isRemote && state.remote.connected) state.remote.workspaceLabel
+                        else if (state.isRemote) state.remote.status.ifBlank { state.remote.workspaceLabel }
+                        else state.model.ifBlank { "Choose a model" }
+                    Text(subtitle,
                         style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
@@ -520,11 +512,8 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
         }, navigationIcon = {
             if (showBack) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back to chats") }
         }, actions = {
-            if (state.isRemote) {
-                IconButton(onClick = { onWorkspace("files") }, enabled = state.remote.folder.isNotBlank()) {
-                    Icon(Icons.Outlined.Folder, "Browse remote files")
-                }
-            } else {
+            if (state.isRemote) WorkspaceButton(state.remote, onWorkspace)
+            else {
                 IconButton(onClick = model::openTerminal) { Icon(Icons.Outlined.Terminal, "Open terminal") }
             }
             Box {
@@ -533,9 +522,6 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                     if (messages.isNotEmpty()) DropdownMenuItem(text = { Text("Find in chat") },
                         leadingIcon = { Icon(Icons.Outlined.Search, null) },
                         onClick = { showActions = false; followLatest = false; searchOpen = true })
-                    if (state.isRemote) DropdownMenuItem(text = { Text("Open terminal") },
-                        leadingIcon = { Icon(Icons.Outlined.Terminal, null) }, enabled = state.remote.folder.isNotBlank(),
-                        onClick = { showActions = false; model.openTerminal() })
                     if (messages.isNotEmpty()) DropdownMenuItem(text = {
                         Text(if (state.isRemote) "Share as Markdown" else "Share conversation")
                     },
