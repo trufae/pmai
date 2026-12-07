@@ -1,6 +1,7 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 package org.mai.kotlin
 
+import android.net.Uri
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -21,6 +22,13 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import java.util.UUID
+
+private enum class ProviderPreset(val label: String, val baseURL: String) {
+    OpenAI("OpenAI", "https://api.openai.com/v1"),
+    OpenRouter("OpenRouter", "https://openrouter.ai/api/v1"),
+    OllamaCloud("Ollama Cloud", "https://ollama.com/v1"),
+    Custom("Custom endpoint", ""),
+}
 
 @Composable internal fun ProvidersScreen(state: AppState, model: MaiViewModel, startSetup: Boolean, onClose: () -> Unit) {
     val selected = state.providers.firstOrNull { it.id == state.selectedProviderID }
@@ -83,18 +91,53 @@ import java.util.UUID
     }
     if (adding || editing != null) {
         val id = remember(editing?.id) { editing?.id ?: UUID.randomUUID().toString() }
-        var name by remember(id) { mutableStateOf(editing?.name.orEmpty()) }
-        var url by remember(id) { mutableStateOf(editing?.baseURL ?: "https://api.openai.com/v1") }
+        var name by rememberSaveable(editing?.id) { mutableStateOf(editing?.name ?: ProviderPreset.OpenAI.label) }
+        var url by rememberSaveable(editing?.id) { mutableStateOf(editing?.baseURL ?: ProviderPreset.OpenAI.baseURL) }
         var key by remember(id) { mutableStateOf(editing?.apiKey.orEmpty()) }
-        var selectedModel by remember(id) { mutableStateOf(editing?.model.orEmpty()) }
+        val savedKey = editing?.apiKey.orEmpty()
+        var selectedModel by rememberSaveable(editing?.id) { mutableStateOf(editing?.model.orEmpty()) }
         var reveal by remember { mutableStateOf(false) }
+        var selectingPreset by remember { mutableStateOf(false) }
+        val preset = ProviderPreset.entries.firstOrNull { it.baseURL == url.trim().trimEnd('/') } ?: ProviderPreset.Custom
+        val endpoint = Uri.parse(url.trim())
+        val validURL = endpoint.scheme?.lowercase() in listOf("http", "https") && !endpoint.host.isNullOrBlank() &&
+            endpoint.encodedUserInfo == null && endpoint.encodedQuery == null && endpoint.encodedFragment == null
         val closeEditor = { adding = false; editingID = null }
         ModalBottomSheet(onDismissRequest = closeEditor,
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
             Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Text(if (adding) "Add provider" else "Edit provider", style = MaterialTheme.typography.headlineSmall)
-                OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(url, { url = it }, label = { Text("API base URL") }, singleLine = true,
+                Box(Modifier.fillMaxWidth()) {
+                    OutlinedButton(onClick = { selectingPreset = true }, modifier = Modifier.fillMaxWidth()) {
+                        Text(preset.label, Modifier.weight(1f))
+                        Icon(Icons.Outlined.ArrowDropDown, contentDescription = "Choose provider preset")
+                    }
+                    DropdownMenu(expanded = selectingPreset, onDismissRequest = { selectingPreset = false }) {
+                        ProviderPreset.entries.forEach { option ->
+                            DropdownMenuItem(text = { Text(option.label) }, onClick = {
+                                selectingPreset = false
+                                if (option != preset) {
+                                    url = option.baseURL
+                                    name = option.label.takeUnless { option == ProviderPreset.Custom }.orEmpty()
+                                    key = ""
+                                    selectedModel = ""
+                                    reveal = false
+                                }
+                            })
+                        }
+                    }
+                }
+                OutlinedTextField(name, { name = it }, label = { Text("Name (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(url, { updated ->
+                    val nextURL = Uri.parse(updated.trim())
+                    val sameOrigin = nextURL.scheme.equals(endpoint.scheme, ignoreCase = true) &&
+                        nextURL.encodedAuthority.equals(endpoint.encodedAuthority, ignoreCase = true)
+                    if (key.isNotEmpty() && key == savedKey && !sameOrigin) {
+                        key = ""
+                        reveal = false
+                    }
+                    url = updated
+                }, label = { Text("API base URL") }, singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(key, { key = it }, label = { Text("API key (if required)") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
@@ -103,9 +146,10 @@ import java.util.UUID
                     })
                 OutlinedTextField(selectedModel, { selectedModel = it }, label = { Text("Default model ID") }, supportingText = { Text("Enter a model ID or use Find models after saving.") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Button(onClick = {
-                    model.command("provider", "id" to id, "name" to name.trim(), "baseURL" to url.trim(), "apiKey" to key, "model" to selectedModel.trim())
+                    model.command("provider", "id" to id, "name" to name.trim().ifEmpty { endpoint.host.orEmpty() },
+                        "baseURL" to url.trim(), "apiKey" to key, "model" to selectedModel.trim())
                     closeEditor()
-                }, enabled = name.isNotBlank() && (url.startsWith("http://") || url.startsWith("https://")), modifier = Modifier.fillMaxWidth()) { Text("Save provider") }
+                }, enabled = validURL, modifier = Modifier.fillMaxWidth()) { Text("Save provider") }
                 if (editing != null && state.providers.size > 1) {
                     TextButton(onClick = { removing = editing; closeEditor() }) { Text("Remove provider") }
                 }
