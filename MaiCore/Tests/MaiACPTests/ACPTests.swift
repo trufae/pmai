@@ -48,11 +48,11 @@ func acpIncognitoChat() async throws {
   }
   do {
     let response = try await request(ACP.Method.initialize, ["protocolVersion": .integer(ACP.protocolVersion)])
-    let capabilities = try #require(response["agentCapabilities"])
-    #expect(capabilities["_meta"]?["pmai"]?["incognito"]?.intValue == 1)
+    let capabilities = try #require(response.objectValue?["agentCapabilities"]?.objectValue)
+    #expect(capabilities["_meta"]?.objectValue?["pmai"]?.objectValue?["incognito"]?.intValue == 1)
     #expect(capabilities["loadSession"]?.boolValue == false)
     let session = try await request(ACP.Method.sessionNew)
-    let id = try #require(session["sessionId"])
+    let id = try #require(session.objectValue?["sessionId"])
     await #expect(throws: JSONRPCError.self) { _ = try await request(ACP.Method.sessionList) }
     await #expect(throws: JSONRPCError.self) { _ = try await request(ACP.Method.workspaceFiles) }
     await #expect(throws: JSONRPCError.self) {
