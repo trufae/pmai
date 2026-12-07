@@ -22,7 +22,7 @@ import Observation
   private var catalogRequested = false
   private var sendReceipt: (id: UUID, accepted: Bool)?
   private var alertOpenReceipt: (id: UUID, opened: Bool)?
-  private var worktreeOpenReceipt: (id: UUID, error: String)?
+  private var worktreeOpenReceipt: (id: UUID, error: String, created: Bool)?
   @ObservationIgnored private var alertOpenRequest: UUID?
   @ObservationIgnored private var pendingSnapshot: (@Sendable () -> String)?
   @ObservationIgnored private var snapshotTask: Task<Void, Never>?
@@ -351,21 +351,25 @@ import Observation
       case "workspaceGitCloseCommit": remote.workspace.review.closeCommit()
       case "workspaceGitWorktree": remote.workspace.reviewWorktree(value("path"))
       case "workspaceGitCloseWorktree": remote.workspace.review.closeWorktree()
-      case "workspaceOpenWorktreeChat":
+      case "workspaceOpenWorktreeChat", "workspaceCreateWorktreeChat":
         guard let request = UUID(uuidString: value("requestID")) else { return }
+        let creating = value("action") == "workspaceCreateWorktreeChat"
+        let fork = value("fork") == "true"
         do {
-          if value("fork") == "true" {
-            try remote.forkWorktreeChat(hostID: value("hostID"), source: value("cwd"),
-              path: value("path"), chatID: value("conversationID")) { [weak self] failure in
-                self?.worktreeOpenReceipt = (request, failure)
+          if creating || fork {
+            let destination: RemoteState.WorktreeDestination = creating
+              ? .new(name: value("name"), base: value("base")) : .existing(value("path"))
+            try remote.prepareWorktreeChat(hostID: value("hostID"), source: value("cwd"),
+              chatID: value("conversationID"), destination: destination, fork: fork) { [weak self] failure, created in
+                self?.worktreeOpenReceipt = (request, failure, created)
               }
           } else {
             try remote.openWorktreeChat(hostID: value("hostID"), source: value("cwd"),
               path: value("path"), sessionID: value("sessionID"))
-            worktreeOpenReceipt = (request, "")
+            worktreeOpenReceipt = (request, "", false)
           }
         } catch {
-          worktreeOpenReceipt = (request, error.localizedDescription)
+          worktreeOpenReceipt = (request, error.localizedDescription, false)
         }
       case "workspaceTodos": try remote.prepareWorkspace(); remote.workspace.showReview(.todos)
       case "workspaceDismiss": remote.workspace.hide()
@@ -547,7 +551,9 @@ import Observation
       "sendReceipt": sendReceipt.map { ["id": $0.id.uuidString, "accepted": $0.accepted] as [String: Any] } as Any? ?? NSNull(),
       "completedReply": chat.completedReply.map { ["id": $0.id.uuidString, "chatID": $0.chatID.uuidString] } as Any? ?? NSNull(),
       "alertOpenReceipt": alertOpenReceipt.map { ["id": $0.id.uuidString, "opened": $0.opened] as [String: Any] } as Any? ?? NSNull(),
-      "worktreeOpenReceipt": worktreeOpenReceipt.map { ["id": $0.id.uuidString, "error": $0.error] } as Any? ?? NSNull(),
+      "worktreeOpenReceipt": worktreeOpenReceipt.map {
+        ["id": $0.id.uuidString, "error": $0.error, "created": $0.created] as [String: Any]
+      } as Any? ?? NSNull(),
       "selectedPromptID": chat.selectedPromptID,
       "selectedProviderID": chat.selectedProviderID,
       "providers": chat.providers.map { ["id": $0.id, "name": $0.displayName ?? $0.id,

@@ -280,51 +280,113 @@ private typealias RemoteMessage = ACPConversationMessage
     }
   }
 
-  func forkWorktreeChat(hostID: String, source: String, path: String, chatID: String,
-    onFinish: @escaping (String) -> Void
+  enum WorktreeDestination {
+    case existing(String)
+    case new(name: String, base: String)
+  }
+
+  func prepareWorktreeChat(hostID: String, source: String, chatID: String, destination: WorktreeDestination,
+    fork: Bool, onFinish: @escaping (_ error: String, _ created: Bool) -> Void
   ) throws {
-    guard selectedHostID == hostID, selectedFolder == source, conversationID == chatID,
-      workspace.review.chatsInOpenWorktree(path) != nil else {
+    guard selectedHostID == hostID, selectedFolder == source, conversationID == chatID, let index,
+      bookmarks[index].profile.backend != .openCode else {
       throw WorkspaceFileError("The conversation or worktree changed. Open the worktree again.")
+    }
+    switch destination {
+    case .existing(let path):
+      guard fork, workspace.review.chatsInOpenWorktree(path) != nil else {
+        throw WorkspaceFileError("The worktree changed. Open it again.")
+      }
+    case .new:
+      guard workspace.review.canCreateWorktree else {
+        throw WorkspaceFileError("Open Git in a host checkout before creating a worktree.")
+      }
     }
     guard !busy, !discovering, operation == nil else {
       throw WorkspaceFileError("Wait for the current host operation to finish.")
     }
-    guard connected, let index, bookmarks[index].profile.backend != .openCode, let client,
-      let session = bookmarks[index].sessions.first(where: { $0.id == chatID && $0.cwd == source && $0.hasSavedHistory }),
-      let sessionID = session.sessionID else {
-      throw WorkspaceFileError("Open a saved chat on the paired pmai host before forking.")
+    let forkSource: (client: any RemoteSessionClient, sessionID: String)?
+    if fork {
+      guard connected, let client,
+        let session = bookmarks[index].sessions.first(where: { $0.id == chatID && $0.cwd == source && $0.hasSavedHistory }),
+        let sessionID = session.sessionID else {
+        throw WorkspaceFileError("Open a saved chat on the paired pmai host before forking.")
+      }
+      forkSource = (client, sessionID)
+    } else {
+      forkSource = nil
     }
+    let profile = bookmarks[index].profile
     let attempt = generation
     let previousStatus = status
-    var fork: RemoteConversation?
-    var failure = "The fork did not finish. Check the destination worktree for the new chat."
+    var createdName: String?
+    var result: (path: String, conversation: RemoteConversation?)?
+    var failure = "The request was interrupted. Check Worktrees before trying again."
     run(disconnectOnFailure: false, onFinish: {
-      guard let fork, self.generation == attempt, self.selectedHostID == hostID,
+      guard let result, self.generation == attempt, self.selectedHostID == hostID,
         self.conversationID == chatID, self.selectedFolder == source, let index = self.index else {
-        onFinish(failure)
+        if let createdName {
+          onFinish("The worktree was created. Open \(createdName) from Worktrees to continue. \(failure)", true)
+        } else {
+          onFinish(failure, false)
+        }
         return
       }
-      self.bookmarks[index].sessions.append(fork)
-      self.open(fork.id, cwd: fork.cwd)
-      onFinish("")
+      if let conversation = result.conversation {
+        self.bookmarks[index].sessions.append(conversation)
+      }
+      self.open(result.conversation?.id ?? "", cwd: result.path)
+      onFinish("", createdName != nil)
     }) {
-      self.status = "Forking chat…"
-      defer { if self.generation == attempt && self.status == "Forking chat…" { self.status = previousStatus } }
+      defer {
+        if self.generation == attempt, ["Creating worktree…", "Forking chat…"].contains(self.status) {
+          self.status = previousStatus
+        }
+      }
       do {
-        let info = try await client.forkSession(sessionID, cwd: session.cwd, destinationCwd: path)
+        let path: String
+        switch destination {
+        case .existing(let checkout): path = checkout
+        case .new(let name, let base):
+          self.status = "Creating worktree…"
+          path = try await self.createWorktree(profile: profile, source: source, name: name, base: base)
+          createdName = name.isEmpty ? URL(fileURLWithPath: path).lastPathComponent : name
+        }
+        try Task.checkCancellation()
+        guard self.generation == attempt, self.selectedFolder == source else { return }
+        guard let forkSource else {
+          result = (path, nil)
+          return
+        }
+        self.status = "Forking chat…"
+        let info = try await forkSource.client.forkSession(forkSource.sessionID, cwd: source, destinationCwd: path)
         try Task.checkCancellation()
         guard self.generation == attempt, let index = self.index else { return }
-        guard let info, !info.sessionID.isEmpty, info.sessionID != sessionID,
+        guard let info, !info.sessionID.isEmpty, info.sessionID != forkSource.sessionID,
           self.bookmarks[index].sessions.allSatisfy({ $0.sessionID != info.sessionID }) else {
           throw WorkspaceFileError("The host did not return a new chat.")
         }
-        fork = RemoteConversation(sessionID: info.sessionID, cwd: path, title: info.title,
-          updatedAt: info.updatedAt ?? Date())
+        result = (path, RemoteConversation(sessionID: info.sessionID, cwd: path, title: info.title,
+          updatedAt: info.updatedAt ?? Date()))
       } catch {
         if !(error is CancellationError) && !Task.isCancelled { failure = error.localizedDescription }
       }
     }
+  }
+
+  private func createWorktree(profile: RemoteHostConnection, source: String, name: String, base: String) async throws -> String {
+    let connection = try profile.workspace(cwd: source)
+    let path: String
+    do { path = try await connection.createWorktree(name: name, base: base) }
+    catch {
+      await connection.close()
+      throw error
+    }
+    await connection.close()
+    guard RemoteWorkspacePath.isAbsolute(path) else {
+      throw WorkspaceFileError("The host did not return a worktree path. Check Worktrees before trying again.")
+    }
+    return path
   }
 
   func organizeChat(_ id: String, hostID: String, action: ACPSessionAction, title: String?) throws {

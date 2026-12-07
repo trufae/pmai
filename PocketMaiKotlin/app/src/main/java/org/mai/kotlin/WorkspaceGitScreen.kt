@@ -7,12 +7,15 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.AccountTree
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Search
@@ -24,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.json.JSONObject
@@ -46,6 +50,7 @@ data class WorkspaceCommit(val id: String, val subject: String, val author: Stri
 data class WorkspaceGitState(
     val loading: Boolean = true, val error: String = "", val search: String = "",
     val hasRepository: Boolean = false, val hasHead: Boolean = false, val hasMore: Boolean = false,
+    val canCreateWorktree: Boolean = false,
     val currentBranch: String = "", val branchCount: Int = 0, val worktreeCount: Int = 0,
     val branches: List<WorkspaceBranch> = emptyList(), val worktrees: List<WorkspaceWorktree> = emptyList(),
     val commits: List<WorkspaceCommit> = emptyList(), val commit: WorkspaceCommit? = null,
@@ -59,6 +64,7 @@ data class WorkspaceGitState(
                 loading = json.optBoolean("loading", true), error = json.optString("error"),
                 search = json.optString("search"), hasRepository = json.optBoolean("hasRepository"),
                 hasHead = json.optBoolean("hasHead"), hasMore = json.optBoolean("hasMore"),
+                canCreateWorktree = json.optBoolean("canCreateWorktree"),
                 currentBranch = json.optString("currentBranch"), branchCount = json.optInt("branchCount"),
                 worktreeCount = json.optInt("worktreeCount"),
                 branches = json.optJSONArray("branches").objects().map {
@@ -86,13 +92,19 @@ private enum class GitSection(val title: String) { Commits("Commits"), Branches(
 
 @Composable internal fun WorkspaceGitPane(
     state: WorkspaceGitState, model: MaiViewModel, hostBusy: Boolean, openingChat: Boolean,
-    chatError: String, canForkChat: Boolean, onOpenChat: (path: String, sessionID: String, fork: Boolean) -> Unit,
+    chatError: String, canForkChat: Boolean, creationFailureID: String?,
+    onCreateWorktree: (name: String, base: String, fork: Boolean) -> Unit,
+    onOpenChat: (path: String, sessionID: String, fork: Boolean) -> Unit,
 ) {
     var section by rememberSaveable { mutableStateOf(GitSection.Commits) }
+    var showNewWorktree by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(creationFailureID) {
+        if (creationFailureID != null) showNewWorktree = false
+    }
     val commitList = key(state.search) { rememberLazyListState() }
     val context = LocalContext.current
-    if (state.worktree == null) {
-        if (chatError.isNotBlank()) GitError(chatError)
+    if (state.worktree == null && !showNewWorktree) {
+        if (chatError.isNotBlank() && section != GitSection.Worktrees) GitError(chatError)
         else if (openingChat) LinearProgressIndicator(Modifier.fillMaxWidth())
     }
     val commit = state.commit
@@ -161,7 +173,19 @@ private enum class GitSection(val title: String) { Commits("Commits"), Branches(
                     Text("Showing ${state.branches.size} of ${state.branchCount} branches.", Modifier.padding(16.dp))
                 }
             }
-            GitSection.Worktrees -> LazyColumn {
+            GitSection.Worktrees -> LazyColumn(contentPadding = PaddingValues(bottom = 40.dp)) {
+                if (!showNewWorktree && chatError.isNotBlank()) item { GitError(chatError) }
+                item {
+                    FilledTonalButton(
+                        onClick = { showNewWorktree = true },
+                        enabled = state.canCreateWorktree && !hostBusy && !openingChat,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    ) {
+                        Icon(Icons.Outlined.Add, null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("New worktree")
+                    }
+                }
                 items(state.worktrees, key = { it.path }) { worktree ->
                     ListItem(headlineContent = { Text(worktree.branch) },
                         supportingContent = { Text(worktree.path, maxLines = 1, overflow = TextOverflow.MiddleEllipsis) },
@@ -190,6 +214,46 @@ private enum class GitSection(val title: String) { Commits("Commits"), Branches(
             onDismiss = { if (!openingChat) model.command("workspaceGitCloseWorktree") },
             onOpenChat = { sessionID -> onOpenChat(worktree.path, sessionID, false) },
             onForkChat = { onOpenChat(worktree.path, "", true) })
+    }
+    if (showNewWorktree) {
+        NewWorktreeSheet(canForkChat, openingChat, chatError,
+            onDismiss = { if (!openingChat) showNewWorktree = false }, onCreate = onCreateWorktree)
+    }
+}
+
+@Composable private fun NewWorktreeSheet(
+    canForkChat: Boolean, creating: Boolean, error: String, onDismiss: () -> Unit,
+    onCreate: (String, String, Boolean) -> Unit,
+) {
+    var name by rememberSaveable { mutableStateOf("") }
+    var base by rememberSaveable { mutableStateOf("") }
+    val focus = LocalFocusManager.current
+    val gitInput = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false)
+    val create: (Boolean) -> Unit = { fork ->
+        focus.clearFocus()
+        onCreate(name, base, fork)
+    }
+    ModalBottomSheet(onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("New worktree", style = MaterialTheme.typography.titleLarge)
+            OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(),
+                label = { Text("Name (optional)") }, enabled = !creating, singleLine = true, keyboardOptions = gitInput)
+            OutlinedTextField(base, { base = it }, Modifier.fillMaxWidth(), label = { Text("Base branch or commit") },
+                placeholder = { Text("HEAD") }, enabled = !creating, singleLine = true, keyboardOptions = gitInput)
+            if (creating) LinearProgressIndicator(Modifier.fillMaxWidth())
+            else if (error.isNotBlank()) SelectionContainer {
+                Text(error, color = MaterialTheme.colorScheme.error)
+            }
+            Button(onClick = { create(false) }, enabled = !creating, modifier = Modifier.fillMaxWidth()) {
+                Text("Create and open chat")
+            }
+            if (canForkChat) OutlinedButton(onClick = { create(true) }, enabled = !creating,
+                modifier = Modifier.fillMaxWidth()) {
+                Text("Create and fork chat")
+            }
+        }
     }
 }
 

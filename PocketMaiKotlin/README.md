@@ -205,6 +205,9 @@ one there. From a saved chat, **Fork current chat here** carries its history
 into a separate chat in the selected checkout. Each chat keeps its own draft
 and working directory.
 
+Use **New worktree** to choose a base branch or commit and open a fresh chat
+or a fork in the new checkout.
+
 Workspace tools use `MaiACP.RemoteHostConnection` and `WorkspaceConnection`
 through `MaiMobile`, with connections independent of the chat.
 

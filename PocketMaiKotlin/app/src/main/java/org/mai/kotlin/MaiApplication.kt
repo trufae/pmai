@@ -43,7 +43,7 @@ data class ProviderInfo(val id: String, val name: String, val baseURL: String, v
 data class ChatFolder(val id: String, val name: String)
 data class ToolGroupInfo(val id: String, val name: String, val description: String, val enabled: Boolean, val tools: List<String>)
 data class Prompt(val id: String, val name: String, val text: String)
-data class WorktreeOpenReceipt(val id: String, val error: String)
+data class WorktreeOpenReceipt(val id: String, val error: String, val created: Boolean)
 data class Host(val id: String, val name: String, val address: String, val pinned: Boolean, val connected: Boolean)
 data class Folder(val cwd: String, val name: String)
 data class ConsoleEntry(val id: String, val command: String, val output: String, val error: Boolean, val complete: Boolean)
@@ -147,7 +147,7 @@ data class AppState(
                 completedReply = ChatReplyCompletion.decode(j.optJSONObject("completedReply")),
                 alertOpenReceipt = j.optJSONObject("alertOpenReceipt")?.let { ChatAlertReceipt(it.getString("id"), it.getBoolean("opened")) },
                 worktreeOpenReceipt = j.optJSONObject("worktreeOpenReceipt")?.let {
-                    WorktreeOpenReceipt(it.getString("id"), it.getString("error"))
+                    WorktreeOpenReceipt(it.getString("id"), it.getString("error"), it.optBoolean("created"))
                 },
                 baseURL = j.optString("baseURL"), apiKey = j.optString("apiKey"), model = j.optString("model"),
                 chatID = j.optString("chatID"), title = j.optString("title", "New chat"),
@@ -534,13 +534,19 @@ class MaiViewModel(application: Application, private val saved: SavedStateHandle
     internal var worktreeChatRequest by mutableStateOf<String?>(null)
         private set
 
-    internal fun openWorktreeChat(remote: RemoteState, path: String, sessionID: String, fork: Boolean) {
+    internal fun openWorktreeChat(remote: RemoteState, path: String, sessionID: String, fork: Boolean) =
+        requestWorktreeChat("workspaceOpenWorktreeChat", remote, fork, "path" to path, "sessionID" to sessionID)
+
+    internal fun createWorktreeChat(remote: RemoteState, name: String, base: String, fork: Boolean) =
+        requestWorktreeChat("workspaceCreateWorktreeChat", remote, fork, "name" to name.trim(),
+            "base" to base.trim().ifEmpty { "HEAD" })
+
+    private fun requestWorktreeChat(action: String, remote: RemoteState, fork: Boolean, vararg fields: Pair<String, String>) {
         if (worktreeChatRequest != null) return
         val requestID = UUID.randomUUID().toString().uppercase(Locale.ROOT)
         worktreeChatRequest = requestID
-        command("workspaceOpenWorktreeChat", "requestID" to requestID, "hostID" to remote.hostID,
-            "cwd" to remote.folder, "path" to path, "sessionID" to sessionID, "fork" to fork.toString(),
-            "conversationID" to remote.conversationID)
+        command(action, "requestID" to requestID, "hostID" to remote.hostID, "cwd" to remote.folder,
+            "conversationID" to remote.conversationID, "fork" to fork.toString(), *fields)
     }
 
     internal fun finishWorktreeChatRequest(id: String) {

@@ -112,6 +112,10 @@ import Observation
     return worktreeChats
   }
 
+  var canCreateWorktree: Bool {
+    pane == .git && repository?.root != nil && commit == nil && worktree == nil && task == nil
+  }
+
   func closeWorktree() {
     guard pane == .git, worktree != nil else { return }
     task?.cancel()
@@ -211,6 +215,7 @@ import Observation
     let worktrees = repository?.worktrees ?? []
     return ["loading": task != nil, "error": error, "search": search, "hasMore": hasMore,
       "hasRepository": repository != nil, "hasHead": repository?.head != nil,
+      "canCreateWorktree": canCreateWorktree,
       "currentBranch": repository?.currentWorktree?.branchLabel ?? "",
       "branchCount": branches.count, "worktreeCount": worktrees.count,
       "branches": branches.prefix(1_000).map {

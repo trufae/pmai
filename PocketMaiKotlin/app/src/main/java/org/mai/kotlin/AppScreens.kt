@@ -161,6 +161,8 @@ private enum class ProviderRoute { ChooseModel, SetUp }
                 showWorkspace = false
                 destination = Destination.Chats
                 detail = true
+            } else if (worktreeReceipt.created && showWorkspace) {
+                model.command("workspaceGit")
             }
         }
     }
@@ -299,6 +301,13 @@ private enum class ProviderRoute { ChooseModel, SetUp }
             onTerminal = model::openTerminal, onClose = { showWorkspace = false },
             openingWorktreeChat = worktreeChatRequest != null, worktreeChatError = worktreeChatError,
             canForkWorktreeChat = detail && state.remote.canForkWorktreeChat,
+            worktreeCreationFailureID = worktreeReceipt?.takeIf { it.created && it.error.isNotEmpty() }?.id,
+            onCreateWorktreeChat = { name, base, fork ->
+                if (worktreeChatRequest == null) {
+                    worktreeChatError = ""
+                    model.createWorktreeChat(state.remote, name, base, fork)
+                }
+            },
             onOpenWorktreeChat = { path, sessionID, fork ->
                 if (worktreeChatRequest == null) {
                     worktreeChatError = ""
