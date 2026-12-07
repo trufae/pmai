@@ -202,13 +202,16 @@ func providerIssuesReachTheMobileConversation(toolsEnabled: Bool) async throws {
   let (updates, continuation) = AsyncStream<String>.makeStream()
   defer { continuation.finish() }
   let engine = try MobileEngine(directory: directory, update: { continuation.yield($0) }, makeProvider: { _ in provider })
+  try engine.chat.chooseModel("fixture")
   engine.execute(try command(["action": "saveFolder", "name": "Work"]))
   let organization = try #require(state(engine.snapshotJSON())["organization"] as? [String: Any])
   let folder = try #require((organization["folders"] as? [[String: String]])?.first?["id"])
   engine.execute(try command(["action": "selectFolder", "id": folder]))
-  try engine.chat.chooseModel("fixture")
   let regularID = engine.chat.chat.id
-  let before = Set(try FileManager.default.subpathsOfDirectory(atPath: directory.path))
+  let settingsURL = directory.appendingPathComponent("settings.json")
+  let foldersURL = directory.appendingPathComponent("folders.json")
+  let settings = try Data(contentsOf: settingsURL)
+  let folders = try Data(contentsOf: foldersURL)
   engine.observe()
   engine.execute(try command(["action": "newIncognito"]))
   let id = engine.chat.chat.id.uuidString
@@ -227,7 +230,11 @@ func providerIssuesReachTheMobileConversation(toolsEnabled: Bool) async throws {
   }
   #expect(engine.chat.messages.map(\.text) == ["Private message", "**Saved answer**"])
   #expect(await provider.requests.first?.tools.isEmpty == true)
-  #expect(Set(try FileManager.default.subpathsOfDirectory(atPath: directory.path)) == before)
+  #expect(try Data(contentsOf: settingsURL) == settings)
+  #expect(try Data(contentsOf: foldersURL) == folders)
+  #expect(!FileManager.default.fileExists(atPath: directory.appendingPathComponent("reply-checkpoint.json").path))
+  let reopened = try MobileEngine(directory: directory, update: { _ in })
+  #expect(reopened.chat.chats.isEmpty)
   engine.execute(try command(["action": "closeIncognito"]))
   #expect(!engine.chat.isIncognito)
   #expect(engine.chat.chat.id == regularID)

@@ -220,13 +220,15 @@ public final class PortableChat {
 
   public func newChat(incognito: Bool = false) throws {
     guard !isGenerating else { throw PortableChatError.busy }
+    if isIncognito || incognito {
+      errorMessage = nil
+      status = ""
+    }
     if incognito, !isIncognito { beforeIncognito = (chat, draft) }
     if !incognito { beforeIncognito = nil }
     isIncognito = incognito
     chat = AgentChat(primaryAgent: currentAgent())
     draft = ""
-    errorMessage = nil
-    status = ""
     guard !incognito else { return }
     configuration.selectedChatID = chat.id
     try saveSettings()
@@ -246,6 +248,7 @@ public final class PortableChat {
   public func openChat(_ id: UUID, restoreDraft: Bool = false) throws {
     guard !isGenerating else { throw PortableChatError.busy }
     if isIncognito, id == chat.id { return }
+    let wasIncognito = isIncognito
     if let saved = try files.loadChat(id: id) {
       isIncognito = false
       beforeIncognito = nil
@@ -257,6 +260,10 @@ public final class PortableChat {
       if chat.id != id { chat = AgentChat(id: id, primaryAgent: currentAgent()) }
     } else {
       return
+    }
+    if wasIncognito {
+      errorMessage = nil
+      status = ""
     }
     configuration.selectedChatID = id
     draft = ""
