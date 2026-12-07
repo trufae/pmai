@@ -32,9 +32,13 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -45,6 +49,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.FileProvider
@@ -220,9 +225,11 @@ private enum class ProviderRoute { ChooseModel, SetUp }
                     onPairHost = onPairHost)
             }
             if (expanded) VerticalDivider()
-            if (expanded || detail) ConversationScreen(state, drafts[state.draftKey] ?: ChatDraft(), model, Modifier.weight(1f),
-                showBack = !expanded, onBack = { onDetail(false) }, onSettings = onSettings, onProviders = onProviders,
-                onWorkspace = onWorkspace)
+            if (expanded || detail) key(state.draftKey) {
+                ConversationScreen(state, drafts[state.draftKey] ?: ChatDraft(), model, Modifier.weight(1f),
+                    showBack = !expanded, onBack = { onDetail(false) }, onSettings = onSettings, onProviders = onProviders,
+                    onWorkspace = onWorkspace)
+            }
         }
     }
 }
@@ -390,13 +397,32 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
     }
     var selectedMessage by remember { mutableStateOf<Message?>(null) }
     var showActions by remember { mutableStateOf(false) }
-    val atBottom by remember { derivedStateOf {
-        val last = list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-        last >= list.layoutInfo.totalItemsCount - 2
-    } }
+    val showActivity = !state.isRemote && state.generating && activity.isNotEmpty()
+    val showStream = !state.isRemote && state.streamed.isNotEmpty()
+    val endIndex = runs.size + listOf(showActivity, showStream, state.busy).count { it }
+    var followLatest by rememberSaveable { mutableStateOf(true) }
+    val viewportHeight by remember { derivedStateOf { list.layoutInfo.viewportSize.height } }
+    val scroll = remember(list) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput && available.y > 0 && list.canScrollBackward) followLatest = false
+                return Offset.Zero
+            }
+
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput && consumed.y < 0 && !list.canScrollForward) followLatest = true
+                return Offset.Zero
+            }
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                if (consumed.y < 0 && !list.canScrollForward) followLatest = true
+                return Velocity.Zero
+            }
+        }
+    }
     val contentKey = messages.lastOrNull()?.text?.length ?: 0
-    LaunchedEffect(messages.size, state.streamed.length, contentKey) {
-        if (!pinching && atBottom && list.layoutInfo.totalItemsCount > 0) list.scrollToItem(list.layoutInfo.totalItemsCount - 1)
+    LaunchedEffect(followLatest, pinching, endIndex, state.streamed.length, state.reasoning.length, contentKey, viewportHeight) {
+        if (followLatest && !pinching && endIndex > 0) list.scrollToItem(endIndex)
     }
     Scaffold(modifier.fillMaxHeight(), topBar = {
         TopAppBar(title = {
@@ -469,22 +495,23 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                     if (state.isRemote) "Your remote host runs the agent. You stay in control of tool approvals." else "Ask a question, work through an idea, or start something new.")
             }
             CompositionLocalProvider(LocalMessageFontSize provides fontSize) {
-                LazyColumn(Modifier.fillMaxSize().widthIn(max = 900.dp).pinchToResizeFont(onZoom = {
+                LazyColumn(Modifier.widthIn(max = 900.dp).fillMaxSize().nestedScroll(scroll).pinchToResizeFont(onZoom = {
                     pinching = true
                     fontSize = (fontSize * it).coerceIn(6f, 43f)
                 }, onFinished = {
                     pinching = false
                     appearance.edit().putFloat("messageFontSize", fontSize).apply()
                 }), state = list,
-                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                    contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(20.dp)) {
                     items(runs, key = { it.first().id }) { run ->
                         if (run.first().isActivity) ToolActivity(run, onLongPress = { selectedMessage = it })
                         else MessageCard(run.first(), onLongPress = { selectedMessage = it })
                     }
-                    if (!state.isRemote && state.generating && activity.isNotEmpty()) item("activity") {
+                    if (showActivity) item("activity") {
                         ToolActivity(activity)
                     }
-                    if (!state.isRemote && state.streamed.isNotEmpty()) item("stream") {
+                    if (showStream) item("stream") {
                         MessageCard(Message("stream", "assistant", state.streamed))
                     }
                     if (state.busy) item("working") { Row(verticalAlignment = Alignment.CenterVertically) {
@@ -492,6 +519,15 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                         Text(if (state.isRemote) state.remote.status else state.status.ifEmpty { "Working…" },
                             Modifier.padding(start = 10.dp), style = MaterialTheme.typography.labelMedium)
                     } }
+                    // A fixed anchor keeps the bottom visible even when the last message is taller than the viewport.
+                    item("latest") { Spacer(Modifier.height(1.dp)) }
+                }
+            }
+            if (!followLatest && list.canScrollForward) {
+                FilledTonalButton(onClick = { followLatest = true }, modifier = Modifier.align(Alignment.BottomCenter).padding(8.dp)) {
+                    Icon(Icons.Outlined.ArrowDownward, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Jump to latest")
                 }
             }
         }
