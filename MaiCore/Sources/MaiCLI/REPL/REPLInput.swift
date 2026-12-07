@@ -7,6 +7,7 @@ enum REPLVoiceControl: Sendable { case toggleCapture, discard }
 
 enum REPLEvent: Sendable {
   case remoteInput(RemoteREPLInput)
+  case remotePairing(RemoteHostingRequest)
   /// Buffered submissions may already have released the reader while a
   /// foreground command waited. Replaying them must not open a second prompt.
   case line(String, heredoc: Bool, promptID: String?, pasted: IndexSet = [], inputReleased: Bool = false,

@@ -94,8 +94,7 @@ actor RemoteREPLServer {
   private var replChat: RemoteREPLChat?
   private struct PendingClient {
     var clientID: String
-    var name: String
-    var source: String
+    var request: RemoteHostingRequest
     var reply: CheckedContinuation<String, any Error>
   }
   private var pending: [String: PendingClient] = [:]
@@ -243,11 +242,12 @@ actor RemoteREPLServer {
       childArguments += ["--acp-path", path]
     }
     let clients = pairingStore
+    let events = repl?.1
     let pairing = ACPWebSocketGateway.Pairing(
       authorizes: { clients.authorizes($0) },
       request: { [weak self] id, name, source in
         guard let self else { throw CancellationError() }
-        return try await self.requestPairing(id: id, name: name, source: source, terminal: terminal)
+        return try await self.requestPairing(id: id, name: name, source: source, events: events)
       })
     let tunnel =
       try connectionProtocol == .opentunnel && flags["--url"] == nil
@@ -318,11 +318,10 @@ actor RemoteREPLServer {
           while !Task.isCancelled {
             do {
               let requests = try await node.pending()
-              for request in requests where seen.insert(request.id).inserted {
-                await terminal?.line(
-                  "Forwiroh pairing: \(request.name) · /remote accept fw-\(request.id) or /remote reject fw-\(request.id). Approve the ACP request if one follows."
-                )
+              for request in requests where !seen.contains(request.id) {
+                events?.yield(.remotePairing(Self.deviceRequest(request)))
               }
+              seen = Set(requests.map(\.id))
               try await Task.sleep(for: .seconds(1))
             } catch {
               if !Task.isCancelled {
@@ -486,7 +485,7 @@ actor RemoteREPLServer {
       bearerToken: openAIToken, requests: requests, clients: clients, failure: failure)
   }
 
-  private func requestPairing(id: String, name: String, source: String, terminal: TerminalWriter?)
+  private func requestPairing(id: String, name: String, source: String, events: AsyncStream<REPLEvent>.Continuation?)
     async throws -> String
   {
     let code = String(UUID().uuidString.lowercased().prefix(8))
@@ -496,12 +495,9 @@ actor RemoteREPLServer {
           reply.resume(throwing: CancellationError())
           return
         }
-        pending[code] = .init(clientID: id, name: name, source: source, reply: reply)
-        Task {
-          await terminal?.line(
-            "Pairing request \(code): \(name) from \(source). /remote accept \(code) or /remote reject \(code)."
-          )
-        }
+        let request = RemoteHostingRequest(id: code, name: name, kind: "Chat access", source: source)
+        pending[code] = .init(clientID: id, request: request, reply: reply)
+        events?.yield(.remotePairing(request))
       }
     } onCancel: {
       Task { await self.cancelPairing(code) }
@@ -516,12 +512,12 @@ actor RemoteREPLServer {
     let attempt = generation
     let devices = try await forwiroh?.pending() ?? []
     guard attempt == generation else { throw CancellationError() }
-    let requests = pending.sorted { $0.key < $1.key }.map {
-      RemoteHostingRequest(id: $0.key, name: $0.value.name, kind: "Chat access", source: $0.value.source)
-    }
-    return requests + devices.map {
-      RemoteHostingRequest(id: "fw-" + $0.id, name: $0.name, kind: "Forwiroh device", source: "")
-    }
+    let requests = pending.sorted { $0.key < $1.key }.map(\.value.request)
+    return requests + devices.map(Self.deviceRequest)
+  }
+
+  private static func deviceRequest(_ peer: ForwirohPeerSummary) -> RemoteHostingRequest {
+    .init(id: "fw-" + peer.id, name: peer.name, kind: "Forwiroh device", source: "")
   }
 
   func resolvePairing(_ code: String?, allow: Bool) async throws -> String {
@@ -545,15 +541,15 @@ actor RemoteREPLServer {
           ? "No pairing requests are waiting." : "Choose a request code from /remote pending.")
     }
     if allow {
-      let token = try pairingStore.approve(id: client.clientID, name: client.name)
+      let token = try pairingStore.approve(id: client.clientID, name: client.request.name)
       pending.removeValue(forKey: key)?.reply.resume(returning: token)
-      return "Accepted \(client.name)."
+      return "Accepted \(client.request.name)."
     }
     pending.removeValue(forKey: key)?.reply.resume(
       throwing: JSONRPCError(
         code: JSONRPCError.authRequired,
         message: "The server rejected pairing."))
-    return "Rejected \(client.name)."
+    return "Rejected \(client.request.name)."
   }
 
   func stop() async {

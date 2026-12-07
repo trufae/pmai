@@ -3163,6 +3163,29 @@ extension MaiCLI {
 
     func handleEvent(_ event: REPLEvent) async -> Bool {
       switch event {
+      case .remotePairing(let request):
+        guard !loop.exiting, !loop.readerEnded else { return false }
+        guard canShowPicker else {
+          let description = request.id.hasPrefix("fw-")
+            ? "Forwiroh pairing: \(request.name)"
+            : "Pairing request \(request.id): \(request.name) from \(request.source)."
+          await terminal.line("\(description) /remote accept \(request.id) or /remote reject \(request.id).")
+          return false
+        }
+        do {
+          guard try await remoteServer.pendingRequests().contains(where: { $0.id == request.id }) else { return false }
+          await parkReader()
+          guard !loop.readerEnded else { return false }
+          let choices = [(value: true, label: "Accept"), (value: false, label: "Reject")]
+          if let allow = await pick(request.label, items: choices, current: false) {
+            await terminal.line(try remoteServer.resolvePairing(request.id, allow: allow))
+          } else {
+            await terminal.note("Pairing request still pending. Use /remote accept or /remote reject.")
+          }
+        } catch {
+          await terminal.line("error: \(error.localizedDescription)", to: .standardError)
+        }
+
       case .remoteInput(let input):
         let cwd = URL(fileURLWithPath: project.workingDirectory).resolvingSymlinksInPath().standardizedFileURL.path
         guard !loop.exiting, ContinuousClock.now < input.deadline, input.cwd == cwd,
@@ -4050,10 +4073,7 @@ extension MaiCLI {
                     break
                   }
                   let title = allow ? "Accept a pairing request" : "Reject a pairing request"
-                  let items = requests.map { request in
-                    let source = request.source.isEmpty ? "" : " from \(request.source)"
-                    return (value: request.id, label: "\(request.kind) · \(request.name)\(source) · \(request.id)")
-                  }
+                  let items = requests.map { (value: $0.id, label: "\($0.label) · \($0.id)") }
                   code = await pick(title, items: items)
                   guard code != nil else { break }
                 }

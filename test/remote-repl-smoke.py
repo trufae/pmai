@@ -262,48 +262,55 @@ def pairing_picker(root, config):
     def wait(text):
         return expect_pty(master, process, output, text, 30)
 
+    def request(name):
+        client = WS(port, token)
+        clients.append(client)
+        client.send({"jsonrpc": "2.0", "id": 1, "method": "_pmai/pair",
+                     "params": {"clientID": name, "name": name}})
+        wait(f"Chat access · {name}")
+        wait("Esc cancel")
+        return client
+
     try:
         wait("> ")
         send(f"/remote serve --protocol local --loopback --port {port}\r")
         wait("Connection profile:")
         uri = (home / "remote-server/connection.txt").read_text().strip()
         token = json.loads(base64.urlsafe_b64decode(uri.split("/")[-1]))["token"]
-        for name in ("Picker Alpha", "Picker Beta"):
-            client = WS(port, token)
-            clients.append(client)
-            client.send({"jsonrpc": "2.0", "id": 1, "method": "_pmai/pair",
-                         "params": {"clientID": name, "name": name}})
-            wait(f"{name} from")
 
-        send("/remote accept\r")
-        wait("Accept a pairing request")
-        send("/Picker Beta")
-        wait("Filter / Picker Beta")
-        wait("› Chat access · Picker Beta")
-        wait("Esc cancel")
+        send("/remote pend")
+        wait("/remote pend")
+        pending = request("Picker Alpha")
         send("\x1b")
-        wait("> ")
+        wait("Pairing request still pending.")
+        send("ing\r")
+        wait("Picker Alpha (ACP)")
         assert not (home / "remote-server/clients.json").exists(), "cancelling the picker approved a client"
 
-        send("/remote reject\r")
-        wait("Reject a pairing request")
-        send("/Picker Beta")
-        wait("Filter / Picker Beta")
-        wait("› Chat access · Picker Beta")
+        rejected = request("Picker Beta")
         send("\r")
         wait("Rejected Picker Beta.")
-        _, reply = clients[1].receive()
+        _, reply = rejected.receive()
         assert "The server rejected pairing" in json.loads(reply)["error"]["message"]
-        clients[1].close()
+        rejected.close()
+
+        approved = request("Picker Gamma")
+        send("\x1b[A")
+        wait("› Accept")
+        send("\r")
+        wait("Accepted Picker Gamma.")
+        _, reply = approved.receive()
+        assert json.loads(reply)["result"]["token"] != token
+        approved.close()
 
         send("/remote accept\r")
         wait("Accept a pairing request")
         wait("› Chat access · Picker Alpha")
         send("\r")
         wait("Accepted Picker Alpha.")
-        _, reply = clients[0].receive()
+        _, reply = pending.receive()
         assert json.loads(reply)["result"]["token"] != token
-        clients[0].close()
+        pending.close()
         send("/quit\r")
         deadline = time.monotonic() + 30
         while process.poll() is None:
@@ -317,7 +324,7 @@ def pairing_picker(root, config):
             process.kill()
         process.wait()
         os.close(master)
-    print("Buffer pairing picker cancels, rejects, and approves the selected request: passed", flush=True)
+    print("Incoming buffer pairing picker cancels, rejects, and approves while preserving the draft: passed", flush=True)
 
 
 def live_shells(root, home, config, host_root):

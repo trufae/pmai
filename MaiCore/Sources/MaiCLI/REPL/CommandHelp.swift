@@ -203,10 +203,11 @@ extension MaiCLI {
 
     Other /remote serve protocols keep this REPL usable too. Forwiroh is the
     default and keeps the ACP listener on loopback. New devices need Forwiroh
-    approval followed by ACP chat approval with /remote accept.
-    In buffer mode, omit CODE to choose a request with ↑/↓ and Enter.
-    Esc closes the picker. In classic mode or with piped input, supply a code
-    from /remote pending or omit it when only one request is waiting.
+    approval followed by ACP chat approval. In buffer mode, each request opens
+    a picker. Use ↑/↓ and Enter to Accept or Reject, or Esc to leave it pending.
+    Run /remote accept or /remote reject without a code to revisit pending requests.
+    In classic mode or with piped input, supply a code from /remote pending or
+    omit it when only one request is waiting.
     Port 19283, the current agent, and current directory are selected automatically.
     All projects in ~/.pmai/projects.json and their saved chats are shared by default.
     Use --path PATH ... to restrict folders or --port PORT to change the port.

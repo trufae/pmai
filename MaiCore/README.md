@@ -1395,8 +1395,11 @@ network, and workspace-scoped Files tools.
 
 In the REPL, `/remote serve` shares the host's indexed projects and saved chats
 over Forwiroh by default. Its ACP gateway listens only on loopback, and paired
-devices connect through the encrypted transport. Approve each new device and
-then its ACP chat request with `/remote accept`.
+devices connect through the encrypted transport. Each new device needs separate
+approval for the device and for ACP chat access. In buffer mode, each request
+opens a picker with **Accept** and **Reject**. Press Esc to leave a request
+pending. Use `/remote accept` or `/remote reject` to revisit it or to decide
+from classic mode.
 
 Use `/remote serve --protocol local` for a direct LAN WebSocket gateway. Add
 `--path PATH ...` to restrict the shared directories or `--port PORT` to change
@@ -1422,7 +1425,7 @@ identity remains available for the next run. No OpenTunnel library is linked
 into pmai or PocketMai; only the publishing host needs the external CLI.
 
 On another CLI, use `/remote pair URI_OR_PROFILE_FILE [NAME]`, accept the request
-in the serving REPL with `/remote accept`, then use `/remote connect NAME`.
+in the serving REPL, then use `/remote connect NAME`.
 In PocketMai on iOS, open Hosts → Add Remote Host and scan the QR or paste its
 connection URI, save it, and select the host. Accept its pairing request in the
 serving REPL. Both clients use individual credentials after approval.

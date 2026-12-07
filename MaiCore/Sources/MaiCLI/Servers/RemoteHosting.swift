@@ -13,6 +13,10 @@ public struct RemoteHostingRequest: Sendable, Identifiable {
   public let name: String
   public let kind: String
   public let source: String
+
+  var label: String {
+    "\(kind) · \(name)" + (source.isEmpty ? "" : " from \(source)")
+  }
 }
 
 public struct RemoteHostingClient: Sendable, Identifiable {
