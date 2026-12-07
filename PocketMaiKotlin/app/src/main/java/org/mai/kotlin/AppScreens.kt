@@ -465,6 +465,9 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
     val dictation = rememberChatDictation(draftKey)
     val playback = rememberReplyPlayback(draftKey)
     val dictating = dictation.phase != DictationPhase.Idle
+    val canSend = draftKey != null && !state.busy && !dictating && !importingAttachments &&
+        (draft.text.isNotBlank() || draft.attachments.isNotEmpty()) &&
+        (if (state.isRemote) state.remote.connected else state.model.isNotBlank())
     var dictationOptions by remember(draftKey) { mutableStateOf(false) }
     val speechMessages = remember(draftKey) { SnackbarHostState() }
     LaunchedEffect(dictation.error) {
@@ -504,6 +507,12 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
     val showWorking = state.busy && retry == null
     val endIndex = runs.size + listOf(showActivity, showStream, showWorking, showIssue).count { it }
     var followLatest by rememberSaveable { mutableStateOf(true) }
+    val submitDraft = {
+        if (canSend) {
+            followLatest = true
+            model.send(draftKey)
+        }
+    }
     val viewportHeight by remember { derivedStateOf { list.layoutInfo.viewportSize.height } }
     val scroll = remember(list) {
         object : NestedScrollConnection {
@@ -605,7 +614,8 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                     Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium)
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     AttachmentButton(state, model.importingAttachmentsFor != null, pickAttachments)
-                    OutlinedTextField(draft.text, { model.draft(it, draftKey) }, Modifier.weight(1f),
+                    OutlinedTextField(draft.text, { model.draft(it, draftKey) },
+                        Modifier.weight(1f).sendOnHardwareEnter(submitDraft),
                         placeholder = { Text("Message") }, maxLines = 6, shape = RoundedCornerShape(28.dp),
                         trailingIcon = {
                             DictationControl(dictation, draftKey, dictationOptions, { dictationOptions = it }, playback::stop) { text ->
@@ -615,9 +625,7 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                     if (state.busy) FilledIconButton(onClick = {
                         model.command(if (state.isRemote) "remoteStop" else "stop")
                     }, Modifier.size(56.dp)) { Icon(Icons.Outlined.Stop, "Stop reply") }
-                    else FilledIconButton(onClick = { model.send(draftKey) }, enabled = !dictating && !importingAttachments &&
-                        (draft.text.isNotBlank() || draft.attachments.isNotEmpty()) &&
-                        (if (state.isRemote) state.remote.connected && state.remote.conversationID.isNotEmpty() else state.model.isNotEmpty()),
+                    else FilledIconButton(onClick = submitDraft, enabled = canSend,
                         modifier = Modifier.size(56.dp)) { Icon(Icons.AutoMirrored.Outlined.Send, "Send message") }
                 }
             }

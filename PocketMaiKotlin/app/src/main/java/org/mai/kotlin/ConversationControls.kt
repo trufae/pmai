@@ -4,6 +4,7 @@ package org.mai.kotlin
 import android.content.Intent
 import android.content.ActivityNotFoundException
 import android.net.Uri
+import android.view.KeyEvent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -24,12 +25,24 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
 internal enum class DraftAttachmentSource { Photos, Documents }
+
+internal fun Modifier.sendOnHardwareEnter(onSend: () -> Unit): Modifier = onPreviewKeyEvent {
+    val event = it.nativeKeyEvent
+    val enter = event.keyCode == KeyEvent.KEYCODE_ENTER || event.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
+    val hardware = event.device?.isVirtual == false && event.flags and KeyEvent.FLAG_SOFT_KEYBOARD == 0
+    if (!enter || !hardware || !event.hasNoModifiers()) false
+    else {
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) onSend()
+        true
+    }
+}
 
 @Composable internal fun rememberDraftAttachmentPicker(model: MaiViewModel): (String, DraftAttachmentSource) -> Unit {
     var pickerTarget by rememberSaveable { mutableStateOf<String?>(null) }
