@@ -217,6 +217,7 @@ public actor ACPServer {
     if incognito {
       switch method {
       case ACP.Method.authenticate, ACP.Method.sessionNew, ACP.Method.sessionPrompt,
+        ACP.Method.sessionReplayPrompt,
         ACP.Method.sessionSetConfigOption, ACP.Method.sessionRewind, ACP.Method.sessionEditMessage, "ping":
         break
       default:
@@ -269,6 +270,8 @@ public actor ACPServer {
       return try await providerStatus(params: params)
     case ACP.Method.sessionPrompt:
       return try await runPrompt(params: params)
+    case ACP.Method.sessionReplayPrompt:
+      return try await runPrompt(params: params, replay: true)
     case ACP.Method.sessionSetConfigOption:
       return try await setConfigurationOption(params: params)
     default:
@@ -313,7 +316,7 @@ public actor ACPServer {
           "yolo": .integer(incognito ? 0 : 1), "workspaceTodos": .integer(incognito || todoHome == nil ? 0 : 1),
           "workspacePrompts": .integer(incognito ? 0 : 1),
           "workspaceTerminal": .integer(!incognito && Self.hasPTY ? 1 : 0),
-          "historyRewind": .integer(1), "injection": .integer(incognito ? 0 : 1),
+          "historyRewind": .integer(1), "promptReplay": .integer(1), "injection": .integer(incognito ? 0 : 1),
           "agents": .integer(incognito ? 0 : 1),
           "messageEditing": .integer(1),
           "voice": .integer(incognito ? 0 : 1),
@@ -1665,20 +1668,40 @@ public actor ACPServer {
     if let saved = sessions[id]?.saved { try await save(saved) }
   }
 
-  private func runPrompt(params: JSONValue?) async throws -> JSONValue {
-    guard let id = params?.objectValue?["sessionId"]?.stringValue, let saved = sessions[id]?.saved else {
+  private func runPrompt(params: JSONValue?, replay: Bool = false) async throws -> JSONValue {
+    guard let fields = params?.objectValue, let id = fields["sessionId"]?.stringValue,
+      var saved = sessions[id]?.saved else {
       throw JSONRPCError.invalidParams("unknown sessionId")
     }
     guard sessions[id]?.busy != true, !loadingSessions.contains(id) else {
       throw JSONRPCError.invalidParams("A prompt is already running in this session")
     }
-    let text = ACP.promptText(params?.objectValue?["prompt"])
-    let content = try ACP.promptContent(params?.objectValue?["prompt"])
-    guard content.contains(where: { part in
-      if case .image = part { return true }
-      return part.textValue?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
-    }) else {
-      throw JSONRPCError.invalidParams("prompt is empty")
+    let text: String
+    if replay {
+      guard sessions[id]?.voiceBusy != true else {
+        throw JSONRPCError.invalidParams("A voice prompt is already running in this session")
+      }
+      guard let messageID = fields["messageId"]?.stringValue,
+        let index = saved.transcript.firstIndex(where: { $0.id == messageID && $0.role == .user }) else {
+        throw JSONRPCError.invalidParams("This prompt is no longer in the conversation")
+      }
+      let prompt = saved.transcript[index]
+      text = prompt.text
+      if fields["restart"]?.boolValue == true {
+        saved.transcript = Array(saved.transcript.prefix { $0.role == .system || $0.role == .developer }) + [prompt]
+      } else {
+        saved.transcript = Array(saved.transcript.prefix(through: index))
+      }
+    } else {
+      text = ACP.promptText(fields["prompt"])
+      let content = try ACP.promptContent(fields["prompt"])
+      guard content.contains(where: { part in
+        if case .image = part { return true }
+        return part.textValue?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+      }) else {
+        throw JSONRPCError.invalidParams("prompt is empty")
+      }
+      saved.transcript.append(AgentMessage(role: .user, content: content))
     }
     #if !os(iOS)
     let activity = incognito ? nil : try LocalGitWorkspace(directory: saved.workingDirectory).registerRun(
@@ -1691,13 +1714,12 @@ public actor ACPServer {
     sessions[id]?.liveUpdates = []
     sessions[id]?.promptStartedTools = false
     await sessionState(id)
-    sessions[id]?.saved.transcript.append(AgentMessage(role: .user, content: content))
-    if AgentChat.isPlaceholderTitle(sessions[id]?.saved.title ?? AgentChat.placeholderTitle) {
-      sessions[id]?.saved.title = AgentChat.derivedTitle(from: text)
+    if AgentChat.isPlaceholderTitle(saved.title ?? AgentChat.placeholderTitle) {
+      saved.title = AgentChat.derivedTitle(from: text)
     }
-    sessions[id]?.saved.updatedAt = Date()
-    sessions[id]?.saved.promptInFlight = true
-    do { try await save(sessions[id]!.saved) } catch {
+    saved.updatedAt = Date()
+    saved.promptInFlight = true
+    do { try await save(saved) } catch {
       sessions[id]?.busy = false
       await sessionState(id)
       throw error
@@ -1706,6 +1728,11 @@ public actor ACPServer {
       sessions[id]?.busy = false
       throw JSONRPCTransportError.closed
     }
+    sessions[id]?.saved.transcript = saved.transcript
+    sessions[id]?.saved.title = saved.title
+    sessions[id]?.saved.updatedAt = saved.updatedAt
+    sessions[id]?.saved.promptInFlight = true
+    if replay { await messageSnapshot(session: id) }
 
     let request = try await sessionRequest(id)
     guard connected, let process = sessions[id]?.processes.first else { throw JSONRPCTransportError.closed }

@@ -22,6 +22,8 @@ public enum ACP {
     /// Removes one message and everything after it from a pmai session while
     /// preserving the workspace.
     public static let sessionRewind = "_pmai/session/rewind"
+    /// Generates a new reply from a saved user message and its attachments.
+    public static let sessionReplayPrompt = "_pmai/session/replay_prompt"
     public static let sessionEditMessage = "_pmai/session/edit_message"
     /// Runs an already-enabled host tool at a workspace path without creating
     /// or changing a chat session. This is used by PocketMai's remote terminal.

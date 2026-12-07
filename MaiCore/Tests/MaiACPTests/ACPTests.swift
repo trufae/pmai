@@ -597,7 +597,9 @@ func acpServerServesARuntime() async throws {
   // A scripted provider stands in for a model; the server should stream its
   // reply as agent_message_chunk and answer session/prompt with a stop reason.
   let provider = ACPScriptedProvider(responses: [
-    ProviderResponse(message: .assistant("Hello from pmai"), stopReason: .stop)
+    ProviderResponse(message: .assistant("Hello from pmai"), stopReason: .stop),
+    ProviderResponse(message: .assistant("Later reply"), stopReason: .stop),
+    ProviderResponse(message: .assistant("Regenerated reply"), stopReason: .stop),
   ])
   let runtime = AgentRuntime(approvalHandler: AllowAllApprovals())
   try await runtime.register(provider)
@@ -657,6 +659,16 @@ func acpServerServesARuntime() async throws {
   let promptID = try #require(
     await snapshots.last.first(where: { $0.objectValue?["role"]?.stringValue == "user" })?
       .objectValue?["remoteID"]?.stringValue)
+  let originalPrompt = try #require(await provider.requests.last?.messages.last { $0.role == .user })
+  _ = try await client.request(ACP.Method.sessionPrompt, params: .object([
+    "sessionId": .string(sessionID), "prompt": .array([ACP.ContentBlock.text("Later prompt").json]),
+  ]), timeout: promptReplyTimeout)
+  let retried = try await client.request(ACP.Method.sessionReplayPrompt, params: .object([
+    "sessionId": .string(sessionID), "messageId": .string(promptID),
+  ]), timeout: promptReplyTimeout)
+  #expect(retried.objectValue?["stopReason"]?.stringValue == ACP.StopReason.endTurn.rawValue)
+  #expect(await provider.requests.last?.messages.filter { $0.role != .system } == [originalPrompt])
+  #expect(await snapshots.last.compactMap { $0.objectValue?["text"]?.stringValue }.last == "Regenerated reply")
   let answerID = try #require(
     await snapshots.last.first(where: { $0.objectValue?["role"]?.stringValue == "assistant" })?
       .objectValue?["remoteID"]?.stringValue)
@@ -665,7 +677,7 @@ func acpServerServesARuntime() async throws {
     params: .object([
       "sessionId": .string(sessionID), "messageId": .string(promptID), "text": .string("Edited hi"),
     ]), timeout: 5)
-  #expect(await snapshots.last.compactMap { $0.objectValue?["text"]?.stringValue } == ["Edited hi", "Hello from pmai"])
+  #expect(await snapshots.last.compactMap { $0.objectValue?["text"]?.stringValue } == ["Edited hi", "Regenerated reply"])
   _ = try await client.request(
     ACP.Method.sessionEditMessage,
     params: .object([
