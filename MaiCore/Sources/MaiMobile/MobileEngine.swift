@@ -106,6 +106,30 @@ import Observation
           try transfer.write(conversations, token: token)
         }.value
         response = ["filename": filename]
+      case "document":
+        guard let id = request["chatID"].flatMap(UUID.init(uuidString:)),
+          let format = request["format"].flatMap(ChatExportFormat.init(argument:)),
+          [.markdown, .docx, .epub].contains(format)
+        else { throw CocoaError(.coderInvalidValue) }
+        let filename: String
+        if let hostID = request["hostID"], !hostID.isEmpty {
+          let document = try remote.exportDocument(hostID: hostID, chatID: id)
+          filename = try await Task.detached(priority: .userInitiated) {
+            try transfer.writeDocument(document, format: format, token: token)
+          }.value
+        } else {
+          guard let conversation = chat.chats.first(where: { $0.id == id }) else {
+            throw MobileConversationArchive.TransferError.emptyConversations
+          }
+          filename = try await Task.detached(priority: .userInitiated) {
+            guard conversation.historyWindow == nil else { throw ChatHistoryError.partialExport }
+            var visible = conversation
+            visible.messages = conversation.conversationMessages.filter { $0.role != .developer }
+            let document = ChatExport.document(for: visible, generator: "PocketMai Android")
+            return try transfer.writeDocument(document, format: format, token: token)
+          }.value
+        }
+        response = ["filename": filename]
       case "import":
         let conversations = try await Task.detached(priority: .userInitiated) {
           try transfer.read(token)

@@ -33,6 +33,12 @@ internal sealed interface ConversationTransfer {
     data class Failed(val message: String) : ConversationTransfer
 }
 
+internal enum class ConversationDocument(val title: String, val extension: String, val mime: String) {
+    Markdown("Markdown", "md", "text/markdown"),
+    Word("Word (.docx)", "docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+    Epub("EPUB", "epub", "application/epub+zip"),
+}
+
 internal class ConversationFiles(private val application: Application, private val scope: CoroutineScope) {
     private val directory = application.filesDir.resolve("pocketmai/conversation-files")
     private val mutableState = MutableStateFlow<ConversationTransfer>(ConversationTransfer.Idle)
@@ -93,18 +99,15 @@ internal class ConversationFiles(private val application: Application, private v
         ConversationTransfer.BackupSaved
     }
 
-    fun exportMarkdown(title: String, messages: List<Message>) = transfer("Preparing Markdown…") {
-        withContext(Dispatchers.IO) {
-            val exports = application.cacheDir.resolve("exports/markdown")
-            prune(exports)
-            val file = exports.resolve(UUID.randomUUID().toString()).resolve("Conversation.md")
-            require(file.parentFile?.mkdirs() == true) { "PocketMai could not create an export folder." }
-            file.bufferedWriter().use { writer ->
-                writer.write("# $title\n\n")
-                messages.forEach { writer.write("## ${it.role}\n\n${it.text}\n\n") }
-            }
-            ConversationTransfer.Share(file, "text/markdown")
-        }
+    fun exportDocument(target: ChatTarget, document: ConversationDocument) = transfer("Preparing ${document.title}…") {
+        val token = UUID.randomUUID().toString()
+        val exports = directory.resolve("exports")
+        withContext(Dispatchers.IO) { prune(exports) }
+        val result = request(JSONObject().put("action", "document").put("token", token)
+            .put("chatID", target.chatID).put("hostID", target.hostID).put("format", document.extension))
+        val filename = result.getString("filename")
+        require(filename == File(filename).name && filename.endsWith(".${document.extension}"))
+        ConversationTransfer.Share(exports.resolve(token).resolve(filename), document.mime)
     }
 
     fun dismiss() {

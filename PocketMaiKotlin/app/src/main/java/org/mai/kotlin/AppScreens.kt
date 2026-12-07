@@ -789,15 +789,8 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                     if (messages.isNotEmpty()) DropdownMenuItem(text = { Text("Find in chat") },
                         leadingIcon = { Icon(Icons.Outlined.Search, null) },
                         onClick = { showActions = false; followLatest = false; searchOpen = true })
-                    if (messages.isNotEmpty() && !state.isIncognito) DropdownMenuItem(text = {
-                        Text(if (state.isRemote) "Share as Markdown" else "Share conversation")
-                    },
-                        leadingIcon = { Icon(Icons.Outlined.Share, null) },
-                        onClick = {
-                            showActions = false
-                            if (state.isRemote) model.conversationFiles.exportMarkdown(state.activeTitle, messages)
-                            else shareOptions = true
-                        })
+                    if (messages.isNotEmpty() && !state.isIncognito) DropdownMenuItem(text = { Text("Share conversation") },
+                        leadingIcon = { Icon(Icons.Outlined.Share, null) }, onClick = { showActions = false; shareOptions = true })
                     if (savedChat?.hasHistoryActions(state) == true) {
                         DropdownMenuItem(text = { Text("Organize chat") }, leadingIcon = { Icon(Icons.Outlined.Folder, null) },
                             onClick = { showActions = false; onManageChat(chatID) })
@@ -946,10 +939,10 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
             }
         }
     }
-    if (shareOptions && !state.isRemote && !state.isIncognito) ConversationShareSheet(
+    if (shareOptions && !state.isIncognito && chatID.isNotEmpty()) ConversationShareSheet(local = !state.isRemote,
         archiveEnabled = !state.generating && state.chats.any { it.id == state.chatID },
         close = { shareOptions = false }, shareArchive = { model.conversationFiles.export(state.chatID) },
-        shareMarkdown = { model.conversationFiles.exportMarkdown(state.activeTitle, messages) },
+        shareDocument = { model.conversationFiles.exportDocument(ChatTarget(chatID, state.remote.hostID), it) },
     )
     if (draftKey != null && unconfirmedPrompt != null && unconfirmedPrompt.id == reviewPromptID) {
         val canRestore = !importingAttachments && draft.attachmentsWithPendingPrompt.size <= maxDraftAttachments

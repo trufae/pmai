@@ -268,8 +268,12 @@ public enum ChatExport {
 
   /// A file name made from the title, safe on every file system.
   public static func filename(for chat: AgentChat, format: ChatExportFormat) -> String {
+    filename(title: chat.displayTitle, format: format)
+  }
+
+  public static func filename(title: String, format: ChatExportFormat) -> String {
     let invalid = CharacterSet(charactersIn: "/\\?%*|\"<>:").union(.newlines).union(.controlCharacters)
-    let words = chat.displayTitle.components(separatedBy: invalid).joined(separator: " ")
+    let words = title.components(separatedBy: invalid).joined(separator: " ")
       .split(whereSeparator: \.isWhitespace)
     var name = words.joined(separator: " ")
     if name.count > 80 { name = String(name.prefix(80)) }

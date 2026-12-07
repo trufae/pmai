@@ -109,24 +109,25 @@ import java.io.File
 }
 
 @Composable internal fun ConversationShareSheet(
+    local: Boolean,
     archiveEnabled: Boolean,
     close: () -> Unit,
     shareArchive: () -> Unit,
-    shareMarkdown: () -> Unit,
+    shareDocument: (ConversationDocument) -> Unit,
 ) {
     ModalBottomSheet(onDismissRequest = close,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
             Text("Share conversation", Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
                 style = MaterialTheme.typography.titleLarge)
-            ListItem(headlineContent = { Text("PocketMai file") },
+            if (local) ListItem(headlineContent = { Text("PocketMai file") },
                 supportingContent = { Text("Continue this chat in PocketMai or pmai") },
                 leadingContent = { Icon(Icons.Outlined.FolderOpen, null) },
                 modifier = Modifier.clickable(enabled = archiveEnabled) { close(); shareArchive() })
-            ListItem(headlineContent = { Text("Markdown") },
-                supportingContent = { Text("Share a readable transcript") },
-                leadingContent = { Icon(Icons.Outlined.Description, null) },
-                modifier = Modifier.clickable { close(); shareMarkdown() })
+            for (document in ConversationDocument.entries) {
+                ListItem(headlineContent = { Text(document.title) }, leadingContent = { Icon(Icons.Outlined.Description, null) },
+                    modifier = Modifier.clickable { close(); shareDocument(document) })
+            }
         }
     }
 }

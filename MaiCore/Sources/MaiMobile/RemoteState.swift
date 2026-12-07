@@ -1,6 +1,7 @@
 import Foundation
 import MaiACP
 import MaiCore
+import MaiDocuments
 import MaiStandardTools
 import Observation
 
@@ -117,6 +118,21 @@ private typealias RemoteMessage = ACPConversationMessage
   }
 
   private var index: Int? { bookmarks.firstIndex { $0.id == selectedHostID } }
+
+  func exportDocument(hostID: String, chatID: UUID) throws -> ExportDocument {
+    guard selectedHostID == hostID, conversationID == chatID.uuidString, let index,
+      let session = bookmarks[index].sessions.first(where: { $0.id == conversationID })
+    else { throw JSONRPCError.invalidParams("Open the remote conversation before sharing it.") }
+    let history = cachedHistory ?? messages
+    let entries = history.compactMap { message -> ExportEntry? in
+      guard message.role == "user" || message.role == "assistant",
+        let role = ExportRole(rawValue: message.role) else { return nil }
+      return ExportEntry(role: role, body: MessageContentFilter.render(message.text).visibleText)
+    }
+    return ExportDocument(identifier: chatID, title: session.title,
+      createdAt: history.lazy.compactMap(\.createdAt).first ?? session.updatedAt, updatedAt: session.updatedAt,
+      generator: "PocketMai Android", entries: entries)
+  }
 
   func pair(_ invitation: String, name: String) {
     guard !busy else { return }
