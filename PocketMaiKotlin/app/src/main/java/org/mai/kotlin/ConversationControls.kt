@@ -156,7 +156,7 @@ internal fun Modifier.handleHardwareEnter(onSend: () -> Unit, onNewLine: () -> U
     preview?.takeIf { it in items }?.let { AttachmentPreview(it) { preview = null } }
 }
 
-@Composable internal fun MessageActions(message: Message, state: AppState, model: MaiViewModel,
+@Composable internal fun MessageActions(message: Message, retryPrompt: Message?, state: AppState, model: MaiViewModel,
     onReadAloud: () -> Unit, onDismiss: () -> Unit) {
     val context = LocalContext.current
     var editing by remember { mutableStateOf(false) }
@@ -167,8 +167,14 @@ internal fun Modifier.handleHardwareEnter(onSend: () -> Unit, onNewLine: () -> U
     val remoteReady = state.remote.canRewind && message.remoteID.isNotEmpty()
     val canEdit = !state.busy && message.role in listOf("user", "assistant") && (!state.isRemote || (remoteReady && message.role == "user"))
     val canDelete = !state.busy && (!state.isRemote || remoteReady)
-    val canRetry = !state.busy && message.role == "user" &&
-        (if (state.isRemote) state.remote.connected && remoteReady else state.model.isNotEmpty())
+    val retryReply = message.role == "assistant"
+    val canRetry = !state.busy && if (state.isRemote) {
+        state.remote.connected && message.remoteID.isNotEmpty() && when (message.role) {
+            "user" -> state.remote.canReplayPrompt || state.remote.canRewind
+            "assistant" -> state.remote.canReplayPrompt
+            else -> false
+        }
+    } else retryPrompt != null && state.model.isNotEmpty()
     if (!editing && !deleting && !resubmitting) ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -197,8 +203,14 @@ internal fun Modifier.handleHardwareEnter(onSend: () -> Unit, onNewLine: () -> U
                 editing = true
             }
             if (canRetry) {
-                MessageActionRow("Retry from here", Icons.Outlined.Refresh) { restarting = false; resubmitting = true }
-                MessageActionRow("Restart from here", Icons.Outlined.RestartAlt) { restarting = true; resubmitting = true }
+                MessageActionRow(if (retryReply) "Retry response" else "Retry from here", Icons.Outlined.Refresh) {
+                    restarting = false
+                    resubmitting = true
+                }
+                if (!retryReply) MessageActionRow("Restart from here", Icons.Outlined.RestartAlt) {
+                    restarting = true
+                    resubmitting = true
+                }
             }
             if (canDelete) {
                 MessageActionRow(if (state.isRemote) "Delete from here" else "Delete", Icons.Outlined.DeleteOutline) {
@@ -207,13 +219,24 @@ internal fun Modifier.handleHardwareEnter(onSend: () -> Unit, onNewLine: () -> U
             }
         }
     }
-    if (resubmitting) AlertDialog(onDismissRequest = onDismiss, title = { Text(if (restarting) "Restart from here?" else "Retry from here?") },
-        text = { Text(if (restarting) "All current messages will be removed before starting again from this message." else "Messages after this point will be removed before the response is regenerated.") },
+    val retryLabel = when {
+        restarting -> "Restart from here"
+        retryReply -> "Retry response"
+        else -> "Retry from here"
+    }
+    if (resubmitting) AlertDialog(onDismissRequest = onDismiss, title = { Text("$retryLabel?") },
+        text = { Text(when {
+            restarting -> "All current messages will be removed before starting again from this message."
+            retryReply -> "The preceding prompt will be resent. Its response and any later messages will be removed."
+            else -> "Messages after this point will be removed before the response is regenerated."
+        }) },
         confirmButton = { TextButton(onClick = {
             val action = if (state.isRemote) { if (restarting) "remoteRestart" else "remoteRetry" }
                 else { if (restarting) "restartMessage" else "retryMessage" }
-            model.command(action, "id" to message.id); onDismiss()
-        }, enabled = canRetry) { Text(if (restarting) "Restart from here" else "Retry from here") } },
+            val target = if (state.isRemote) message else retryPrompt
+            target?.let { model.command(action, "id" to it.id) }
+            onDismiss()
+        }, enabled = canRetry) { Text(retryLabel) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
     if (editing) AlertDialog(onDismissRequest = onDismiss, title = { Text(if (state.isRemote) "Edit and resend" else "Edit message") },
         text = { OutlinedTextField(editedText, { editedText = it }, minLines = 4, maxLines = 12, modifier = Modifier.fillMaxWidth()) },

@@ -659,12 +659,15 @@ func acpServerServesARuntime() async throws {
   let promptID = try #require(
     await snapshots.last.first(where: { $0.objectValue?["role"]?.stringValue == "user" })?
       .objectValue?["remoteID"]?.stringValue)
+  let originalAnswerID = try #require(
+    await snapshots.last.first(where: { $0.objectValue?["role"]?.stringValue == "assistant" })?
+      .objectValue?["remoteID"]?.stringValue)
   let originalPrompt = try #require(await provider.requests.last?.messages.last { $0.role == .user })
   _ = try await client.request(ACP.Method.sessionPrompt, params: .object([
     "sessionId": .string(sessionID), "prompt": .array([ACP.ContentBlock.text("Later prompt").json]),
   ]), timeout: promptReplyTimeout)
   let retried = try await client.request(ACP.Method.sessionReplayPrompt, params: .object([
-    "sessionId": .string(sessionID), "messageId": .string(promptID),
+    "sessionId": .string(sessionID), "messageId": .string(originalAnswerID),
   ]), timeout: promptReplyTimeout)
   #expect(retried.objectValue?["stopReason"]?.stringValue == ACP.StopReason.endTurn.rawValue)
   #expect(await provider.requests.last?.messages.filter { $0.role != .system } == [originalPrompt])

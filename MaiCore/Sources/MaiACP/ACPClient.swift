@@ -110,6 +110,7 @@ public actor ACPClient {
   private var supportsVoice = false
   private var supportsPromptImages = false
   private var supportsHistoryRewind = false
+  private var supportsPromptReplay = false
   private var supportsMessageEditing = false
   private var busy = false
   private var internetAccess = InternetAccessPolicy()
@@ -161,6 +162,7 @@ public actor ACPClient {
   public var currentSessionID: String? { sessionID }
 
   public func historyRewindSupported() async -> Bool { supportsHistoryRewind }
+  public func promptReplaySupported() async -> Bool { supportsPromptReplay }
   public func messageEditingSupported() async -> Bool { supportsMessageEditing }
 
   public func configurationOptions() async throws -> [RemoteSessionOption] {
@@ -633,13 +635,28 @@ public actor ACPClient {
     _ request: RemotePromptRequest,
     emit: @escaping @Sendable (ProviderEvent) async -> Void
   ) async throws -> ProviderStopReason {
+    let blocks = try ACP.promptBlocks(text: request.draft, attachments: request.attachments)
+    return try await sendPrompt(ACP.Method.sessionPrompt, fields: ["prompt": .array(blocks)],
+      requiresImages: request.attachments.contains { if case .image = $0 { true } else { false } }, emit: emit)
+  }
+
+  public func replayPrompt(_ messageID: String, restarting: Bool,
+    emit: @escaping @Sendable (ProviderEvent) async -> Void) async throws -> ProviderStopReason {
+    guard sessionLoaded, supportsPromptReplay else {
+      throw JSONRPCError.invalidParams("Connect to a host that supports replaying saved prompts.")
+    }
+    return try await sendPrompt(ACP.Method.sessionReplayPrompt,
+      fields: ["messageId": .string(messageID), "restart": .bool(restarting)], emit: emit)
+  }
+
+  private func sendPrompt(_ method: String, fields: [String: JSONValue], requiresImages: Bool = false,
+    emit: @escaping @Sendable (ProviderEvent) async -> Void) async throws -> ProviderStopReason {
     guard !busy else { throw JSONRPCError.invalidParams("An ACP prompt is already running") }
     busy = true
     defer { busy = false }
     let peer = try await connectedPeer()
     let sessionID = try await ensureSession(peer: peer)
-    let blocks = try ACP.promptBlocks(text: request.draft, attachments: request.attachments)
-    if !supportsPromptImages, request.attachments.contains(where: { if case .image = $0 { true } else { false } }) {
+    if requiresImages, !supportsPromptImages {
       throw JSONRPCError.invalidParams("This host does not accept images. Update the pmai host to attach images.")
     }
     contextUsage = nil
@@ -647,13 +664,11 @@ public actor ACPClient {
     toolNames.removeAll()
     activeSink = emit
     defer { activeSink = nil }
-    let params: JSONValue = .object([
-      "sessionId": .string(sessionID),
-      "prompt": .array(blocks),
-    ])
+    var params = fields
+    params["sessionId"] = .string(sessionID)
     do {
       let result = try await peer.request(
-        ACP.Method.sessionPrompt, params: params, timeout: configuration.promptTimeout)
+        method, params: .object(params), timeout: configuration.promptTimeout)
       let raw = result.objectValue?["stopReason"]?.stringValue ?? ACP.StopReason.endTurn.rawValue
       return (ACP.StopReason(rawValue: raw) ?? .endTurn).providerStopReason
     } catch is CancellationError {
@@ -663,13 +678,15 @@ public actor ACPClient {
       }
       await disconnect()
       throw CancellationError()
+    } catch let error as JSONRPCError where method == ACP.Method.sessionReplayPrompt && error.code == JSONRPCError.invalidParams {
+      throw error
     } catch {
       // The runtime retries ordinary transport failures. A prompt may already
       // have executed tools, so this error must require explicit user action.
       await disconnect()
       let message: String
-      if case JSONRPCTransportError.timedOut(ACP.Method.sessionPrompt) = error,
-        let timeout = configuration.promptTimeout
+      if case JSONRPCTransportError.timedOut(let timedOutMethod) = error,
+        timedOutMethod == method, let timeout = configuration.promptTimeout
       {
         message = "ACP turn exceeded the configured provider timeout (\(timeout.formatted()) seconds). "
           + "Increase the provider's timeout or set it to null for no turn limit. "
@@ -781,6 +798,7 @@ public actor ACPClient {
     supportsPermissionEditing = false
     supportsYolo = false
     supportsHistoryRewind = false
+    supportsPromptReplay = false
     supportsMessageEditing = false
     supportsAgentProfiles = false
     supportsAgents = false
@@ -982,6 +1000,8 @@ public actor ACPClient {
       supportsPermissionEditing = pmaiCapabilities?["permissionEditing"]?.intValue == 1
       supportsYolo = pmaiCapabilities?["yolo"]?.intValue == 1
       supportsHistoryRewind = pmaiCapabilities?["historyRewind"]?.intValue == 1
+      // Version two lets the host resolve an assistant reply to its original prompt.
+      supportsPromptReplay = (pmaiCapabilities?["promptReplay"]?.intValue ?? 0) >= 2
       supportsMessageEditing = pmaiCapabilities?["messageEditing"]?.intValue == 1
       if configuration.systemPrompt != nil && !codexPrompt,
         initialized.objectValue?["agentCapabilities"]?.objectValue?["sessionCapabilities"]?

@@ -588,7 +588,7 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
         state.agent.activity + if (state.reasoning.isEmpty()) emptyList()
             else listOf(Message("active-reasoning", "thought", state.reasoning))
     }
-    var selectedMessage by remember { mutableStateOf<Message?>(null) }
+    var selectedMessage by remember(draftKey) { mutableStateOf<Message?>(null) }
     var showActions by remember { mutableStateOf(false) }
     var shareOptions by rememberSaveable { mutableStateOf(false) }
     var searchOpen by rememberSaveable { mutableStateOf(false) }
@@ -812,8 +812,16 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
         close = { shareOptions = false }, shareArchive = { model.conversationFiles.export(state.chatID) },
         shareMarkdown = { model.conversationFiles.exportMarkdown(state.activeTitle, messages) },
     )
-    selectedMessage?.let { message ->
-        MessageActions(message, state, model, onReadAloud = {
+    selectedMessage?.let { selected ->
+        val index = messages.indexOfFirst { it.id == selected.id }
+        val message = messages.getOrNull(index) ?: selected
+        val retryPrompt = when {
+            index < 0 -> null
+            message.role == "user" -> message
+            message.role == "assistant" -> messages.subList(0, index).lastOrNull { it.role == "user" }
+            else -> null
+        }
+        MessageActions(message, retryPrompt, state, model, onReadAloud = {
             dictation.cancel()
             playback.start(transcriptMarkdown(context).toMarkdown(message.text).toString())
         }, onDismiss = { selectedMessage = null })

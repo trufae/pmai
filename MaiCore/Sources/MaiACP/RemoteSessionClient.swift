@@ -39,6 +39,9 @@ public protocol RemoteSessionClient: AnyObject, Sendable {
   var supportsHistoryRewind: Bool { get }
   /// Some clients learn this capability during their connection handshake.
   func historyRewindSupported() async -> Bool
+  func promptReplaySupported() async -> Bool
+  func replayPrompt(_ messageID: String, restarting: Bool,
+    emit: @escaping @Sendable (ProviderEvent) async -> Void) async throws -> ProviderStopReason
   func messageEditingSupported() async -> Bool
   /// Replaces a message's text. Nil removes the message.
   func editMessage(_ messageID: String, text: String?) async throws
@@ -67,6 +70,13 @@ public protocol RemoteSessionClient: AnyObject, Sendable {
 }
 
 extension RemoteSessionClient {
+  public func promptReplaySupported() async -> Bool { false }
+
+  public func replayPrompt(_ messageID: String, restarting: Bool,
+    emit: @escaping @Sendable (ProviderEvent) async -> Void) async throws -> ProviderStopReason {
+    throw JSONRPCError.invalidParams("This host does not support replaying a saved prompt.")
+  }
+
   public func forkSession(_ id: String, cwd: String, destinationCwd: String) async throws -> ACPSessionInfo? {
     guard cwd == destinationCwd else {
       throw JSONRPCError.invalidParams("This host does not support forking into another checkout")

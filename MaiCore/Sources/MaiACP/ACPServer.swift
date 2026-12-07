@@ -316,7 +316,7 @@ public actor ACPServer {
           "yolo": .integer(incognito ? 0 : 1), "workspaceTodos": .integer(incognito || todoHome == nil ? 0 : 1),
           "workspacePrompts": .integer(incognito ? 0 : 1),
           "workspaceTerminal": .integer(!incognito && Self.hasPTY ? 1 : 0),
-          "historyRewind": .integer(1), "promptReplay": .integer(1), "injection": .integer(incognito ? 0 : 1),
+          "historyRewind": .integer(1), "promptReplay": .integer(2), "injection": .integer(incognito ? 0 : 1),
           "agents": .integer(incognito ? 0 : 1),
           "messageEditing": .integer(1),
           "voice": .integer(incognito ? 0 : 1),
@@ -1682,8 +1682,18 @@ public actor ACPServer {
         throw JSONRPCError.invalidParams("A voice prompt is already running in this session")
       }
       guard let messageID = fields["messageId"]?.stringValue,
-        let index = saved.transcript.firstIndex(where: { $0.id == messageID && $0.role == .user }) else {
+        let selected = saved.transcript.firstIndex(where: { $0.id == messageID }) else {
         throw JSONRPCError.invalidParams("This prompt is no longer in the conversation")
+      }
+      let index: Int
+      switch saved.transcript[selected].role {
+      case .user: index = selected
+      case .assistant:
+        guard let preceding = saved.transcript[..<selected].lastIndex(where: { $0.role == .user }) else {
+          throw JSONRPCError.invalidParams("This reply does not have a preceding prompt")
+        }
+        index = preceding
+      default: throw JSONRPCError.invalidParams("Choose a prompt or reply to retry")
       }
       let prompt = saved.transcript[index]
       text = prompt.text

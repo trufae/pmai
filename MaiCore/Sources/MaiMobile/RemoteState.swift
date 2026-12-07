@@ -61,6 +61,7 @@ private typealias RemoteMessage = ACPConversationMessage
   let terminal = MobileTerminal()
   private var options: [RemoteSessionOption] = []
   private var canRewind = false
+  private var canReplayPrompt = false
   private var messages: [RemoteMessage] = []
   private var cachedHistory: [RemoteMessage]?
   private var permission: (id: UUID, request: JSONValue)?
@@ -230,9 +231,11 @@ private typealias RemoteMessage = ACPConversationMessage
       }
       self.connected = true
       let canRewind = await client.historyRewindSupported()
+      let canReplayPrompt = await client.promptReplaySupported()
       let options = try await client.configurationOptions()
       guard self.generation == attempt, !Task.isCancelled else { return }
       self.canRewind = canRewind
+      self.canReplayPrompt = canReplayPrompt
       self.options = options
       self.status = "Connected"
       try await self.persistConversation()
@@ -370,16 +373,31 @@ private typealias RemoteMessage = ACPConversationMessage
       accepted = true
       onAcceptance?(true)
       try Task.checkCancellation()
-      try await self.promptAndSave(prompt, displayText: text, after: messageID, using: client)
+      try await self.promptAndSave(displayText: text, after: messageID) {
+        try await client.prompt(prompt) { _ in }
+      }
     }
   }
 
   func stop() { operation?.cancel(); answer(nil) }
 
   func retryMessage(_ id: String, restarting: Bool = false) {
-    guard let message = messages.first(where: { $0.id.uuidString == id }),
-      message.role == "user" else { return }
-    changeMessage(id, text: message.text, restarting: restarting)
+    guard !busy, connected, let client,
+      let selected = messages.first(where: { $0.id.uuidString == id }) else { return }
+    if canReplayPrompt, let remoteID = selected.remoteID {
+      run {
+        let attempt = self.generation
+        do {
+          try await self.promptAndSave {
+            try await client.replayPrompt(remoteID, restarting: restarting) { _ in }
+          }
+        } catch let failure as JSONRPCError where failure.code == JSONRPCError.invalidParams {
+          if self.generation == attempt { self.error = failure.localizedDescription }
+        }
+      }
+    } else if selected.role == "user" {
+      changeMessage(id, text: selected.text, restarting: restarting)
+    }
   }
 
   func changeMessage(_ id: String, text: String?, restarting: Bool = false) {
@@ -395,19 +413,23 @@ private typealias RemoteMessage = ACPConversationMessage
       if let text {
         let message = RemoteMessage(role: "user", text: text)
         self.messages.append(message)
-        try await self.promptAndSave(RemotePromptRequest(text: text), displayText: text, after: message.id, using: client)
+        try await self.promptAndSave(displayText: text, after: message.id) {
+          try await client.prompt(RemotePromptRequest(text: text)) { _ in }
+        }
       } else { try await self.persistConversation() }
     }
   }
 
-  private func promptAndSave(_ prompt: RemotePromptRequest, displayText: String, after messageID: UUID,
-    using client: any RemoteSessionClient) async throws {
+  private func promptAndSave(displayText: String = "", after messageID: UUID? = nil,
+    _ prompt: () async throws -> ProviderStopReason) async throws {
     let attempt = generation
+    // Replay can use a host prompt that has no visible text in the cache.
+    let previousReplies = messageID == nil ? Set(messages.filter { $0.role == "assistant" }.map(\.id)) : []
     if replyFailure?.conversationID == conversationID { replyFailure = nil }
     defer { if generation == attempt { modelRetry = nil } }
     let reason: ProviderStopReason
     do {
-      reason = try await client.prompt(prompt) { _ in }
+      reason = try await prompt()
     } catch let failure as OpenCodeClient.SessionFailure {
       try Task.checkCancellation()
       guard generation == attempt else { return }
@@ -420,12 +442,21 @@ private typealias RemoteMessage = ACPConversationMessage
     guard generation == attempt else { return }
     status = "Connected"
     try await persistConversation()
-    guard generation == attempt, !Task.isCancelled, reason != .cancelled, replyFailure?.conversationID != conversationID,
-      let promptIndex = messages.lastIndex(where: { $0.role == "user" && ($0.id == messageID || $0.text == displayText) }),
-      messages.dropFirst(promptIndex + 1).contains(where: {
-        $0.role == "assistant" && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-      })
-    else { return }
+    guard generation == attempt, !Task.isCancelled, reason != .cancelled,
+      replyFailure?.conversationID != conversationID else { return }
+    let replies: ArraySlice<RemoteMessage>
+    if let messageID {
+      guard let promptIndex = messages.lastIndex(where: {
+        $0.role == "user" && ($0.id == messageID || $0.text == displayText)
+      }) else { return }
+      replies = messages.dropFirst(promptIndex + 1)
+    } else {
+      replies = messages[...]
+    }
+    guard replies.contains(where: {
+      $0.role == "assistant" && !previousReplies.contains($0.id)
+        && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }) else { return }
     completedReply = (UUID(), selectedHostID, conversationID)
   }
 
@@ -506,6 +537,7 @@ private typealias RemoteMessage = ACPConversationMessage
     modelRetry = nil
     options = []
     canRewind = false
+    canReplayPrompt = false
     status = "Disconnected"
     Task { await old?.disconnect() }
   }
@@ -672,7 +704,7 @@ private typealias RemoteMessage = ACPConversationMessage
       "selectedHostID": selectedHostID, "selectedFolder": selectedFolder,
       "selectedBackend": (selected?.profile.backend ?? .acp).rawValue,
       "conversationID": conversationID, "connected": connected, "busy": busy, "discovering": discovering,
-      "canRewind": canRewind, "terminal": terminal.snapshot,
+      "canRewind": canRewind, "canReplayPrompt": canReplayPrompt, "terminal": terminal.snapshot,
       "canOrganizeSessions": selected?.canOrganizeSessions == true,
       "status": status, "error": error,
       "replyError": replyFailure?.conversationID == conversationID ? replyFailure?.message ?? "" : "",
