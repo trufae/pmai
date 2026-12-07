@@ -76,17 +76,20 @@ data class WorkspaceTodosState(val loaded: Boolean = false, val error: String = 
     }
 }
 
-@Composable internal fun WorkspaceChangesPane(state: WorkspaceChangesState, onSelect: (Int) -> Unit) {
+@Composable internal fun WorkspaceChangesPane(
+    state: WorkspaceChangesState, heading: String = "Unstaged changes", empty: String = "No unstaged changes.",
+    onSelect: (Int) -> Unit,
+) {
     when {
         !state.loaded -> LinearProgressIndicator(Modifier.fillMaxWidth())
         state.error.isNotBlank() -> SelectionContainer {
             Text(state.error, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
         }
         state.selection != null -> key(state.selection.path) { WorkspaceDiff(state.selection) }
-        state.files.isEmpty() -> Text("No unstaged changes.", Modifier.padding(16.dp))
+        state.files.isEmpty() -> Text(empty, Modifier.padding(16.dp))
         else -> LazyColumn {
             item {
-                Text("Unstaged changes", Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                Text(heading, Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                     style = MaterialTheme.typography.labelLarge)
             }
             items(state.files, key = { it.id }) { file ->

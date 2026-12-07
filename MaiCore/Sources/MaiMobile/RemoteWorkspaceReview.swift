@@ -1,38 +1,105 @@
 import Foundation
 import MaiACP
 import MaiCore
+import MaiStandardTools
 import Observation
 
 @MainActor @Observable final class RemoteWorkspaceReview {
-  enum Pane { case changes, todos }
+  enum Pane { case changes, git, todos }
 
   private var task: Task<Void, Never>?
   private var files: [WorkspaceChanges.File] = []
   private var todos: [AgentTodoItem] = []
   private var pane: Pane?
   private var selection: [String: Any]?
-  private var loaded = false
+  private var repository: WorkspaceGitRepository?
+  private var commits: [WorkspaceGitCommit] = []
+  private var search = ""
+  private var hasMore = false
+  private var commit: WorkspaceGitCommit?
   private var error = ""
 
   func load(_ pane: Pane, profile: RemoteHostConnection, preparation: Task<Void, Error>?) {
     reset()
     self.pane = pane
+    read(profile: profile, preparation: preparation) { connection in
+      switch pane {
+      case .changes:
+        let changes = try await WorkspaceChanges.load(on: connection, contextLines: 3)
+        try Task.checkCancellation()
+        self.files = changes.files
+      case .git:
+        guard let context = try await connection.gitContext() else {
+          throw WorkspaceFileError("Update the paired pmai host to browse Git.")
+        }
+        try Task.checkCancellation()
+        self.repository = context.repository
+        if let head = context.repository?.head {
+          self.hasMore = true
+          try await self.gitPage(head: head, on: connection)
+        }
+      case .todos:
+        let list = try await connection.todos(.init(.list))
+        try Task.checkCancellation()
+        self.todos = list.items
+      }
+    }
+  }
+
+  func history(query: String?, profile: RemoteHostConnection, preparation: Task<Void, Error>?) {
+    guard pane == .git, commit == nil, task == nil, let head = repository?.head else { return }
+    if let query {
+      search = String(query.prefix(160)).trimmingCharacters(in: .whitespacesAndNewlines)
+      commits = []
+      hasMore = true
+    }
+    guard hasMore else { return }
+    read(profile: profile, preparation: preparation) { connection in
+      try await self.gitPage(head: head, on: connection)
+    }
+  }
+
+  private func gitPage(head: String, on connection: WorkspaceConnection) async throws {
+    let words = search.split(whereSeparator: \.isWhitespace).map(String.init)
+    let result = try await WorkspaceGitCommit.loadPage(head: head, offset: commits.count, searchWords: words, on: connection)
+    try Task.checkCancellation()
+    commits.append(contentsOf: result.commits)
+    hasMore = result.hasMore
+  }
+
+  func showCommit(_ id: String, profile: RemoteHostConnection, preparation: Task<Void, Error>?) {
+    guard pane == .git, task == nil, let commit = commits.first(where: { $0.id == id }) else { return }
+    self.commit = commit
+    files = []
+    selection = nil
+    read(profile: profile, preparation: preparation) { connection in
+      let changes = try await WorkspaceChanges.load(on: connection, commit: commit, contextLines: 3)
+      try Task.checkCancellation()
+      self.files = changes.files
+    }
+  }
+
+  func closeCommit() {
+    guard pane == .git, commit != nil else { return }
+    task?.cancel()
+    task = nil
+    files = []
+    selection = nil
+    commit = nil
+    error = ""
+  }
+
+  private func read(profile: RemoteHostConnection, preparation: Task<Void, Error>?,
+    _ body: @escaping @MainActor (WorkspaceConnection) async throws -> Void
+  ) {
+    error = ""
     task = Task {
       do {
         if profile.backend != .openCode { try await preparation?.value }
         try Task.checkCancellation()
         let connection = try profile.workspace()
         do {
-          switch pane {
-          case .changes:
-            let changes = try await WorkspaceChanges.load(on: connection, contextLines: 3)
-            try Task.checkCancellation()
-            files = changes.files
-          case .todos:
-            let list = try await connection.todos(.init(.list))
-            try Task.checkCancellation()
-            todos = list.items
-          }
+          try await body(connection)
         } catch {
           await connection.close()
           throw error
@@ -43,12 +110,12 @@ import Observation
         guard !Task.isCancelled else { return }
         self.error = error.localizedDescription
       }
-      loaded = true
       task = nil
     }
   }
 
-  func select(_ id: Int?) {
+  func select(_ id: Int?, in pane: Pane) {
+    guard self.pane == pane else { return }
     guard let file = files.first(where: { $0.id == id }) else {
       selection = nil
       return
@@ -79,20 +146,52 @@ import Observation
     todos = []
     pane = nil
     selection = nil
-    loaded = false
+    repository = nil
+    commits = []
+    search = ""
+    hasMore = false
+    commit = nil
     error = ""
   }
 
   var changesSnapshot: [String: Any] {
     guard pane == .changes else { return [:] }
-    return ["loaded": loaded, "error": error, "fileCount": files.count,
+    return fileSnapshot
+  }
+
+  private var fileSnapshot: [String: Any] {
+    ["loaded": task == nil, "error": error, "fileCount": files.count,
       "files": files.prefix(1_000).map { ["id": $0.id, "path": $0.path ?? "Diff"] as [String: Any] },
       "selection": selection as Any? ?? NSNull()]
   }
 
   var todosSnapshot: [String: Any] {
     guard pane == .todos else { return [:] }
-    return ["loaded": loaded, "error": error,
+    return ["loaded": task == nil, "error": error,
       "items": todos.map { ["title": $0.title, "done": $0.isDone] as [String: Any] }]
+  }
+
+  var gitSnapshot: [String: Any] {
+    guard pane == .git else { return [:] }
+    let branches = repository?.branches ?? []
+    let worktrees = repository?.worktrees ?? []
+    return ["loading": task != nil, "error": error, "search": search, "hasMore": hasMore,
+      "hasRepository": repository != nil, "hasHead": repository?.head != nil,
+      "currentBranch": repository?.currentWorktree?.branchLabel ?? "",
+      "branchCount": branches.count, "worktreeCount": worktrees.count,
+      "branches": branches.prefix(1_000).map {
+        ["ref": $0.ref, "name": $0.name, "remote": $0.isRemote] as [String: Any]
+      },
+      "worktrees": worktrees.prefix(1_000).map {
+        ["path": $0.path, "branch": $0.branchLabel, "current": $0.path == repository?.currentWorktree?.path] as [String: Any]
+      },
+      "commits": commits.map(commitSummary),
+      "commit": commit.map(commitSummary) as Any? ?? NSNull(),
+      "commitChanges": commit == nil ? [:] : fileSnapshot]
+  }
+
+  private func commitSummary(_ commit: WorkspaceGitCommit) -> [String: Any] {
+    ["id": commit.id, "subject": commit.subject, "author": commit.author,
+      "time": commit.date.timeIntervalSince1970]
   }
 }

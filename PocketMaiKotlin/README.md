@@ -195,9 +195,10 @@ Pair a pmai/Forwiroh connection or an OpenCode pairing link in Hosts. Select a
 project, then open **Workspace** from the folder icon in the chat list or chat
 toolbar. **Files** supports browsing, downloads, sharing, and text previews.
 When the host allows writes, Files also supports editing, uploads, and new folders.
-**Changes** shows unstaged Git diffs, and **To-dos** shows open and completed
-tasks on pmai hosts that share their project list. The workspace toolbar opens
-the terminal for the selected project.
+**Changes** shows unstaged Git diffs. On pmai hosts that expose Git, **Git**
+shows the current branch, branches and worktrees, and searchable commit history
+with per-file diffs. **To-dos** shows open and completed tasks on hosts that
+share their project list. The workspace toolbar opens the terminal for the selected project.
 
 Workspace tools use `MaiACP.RemoteHostConnection` and `WorkspaceConnection`
 through `MaiMobile`, with connections independent of the chat.

@@ -280,6 +280,16 @@ enum MobileRemoteDisk {
     review.load(pane, profile: profile, preparation: preparation)
   }
 
+  func reviewHistory(query: String?) {
+    guard let profile else { return }
+    review.history(query: query, profile: profile, preparation: preparation)
+  }
+
+  func reviewCommit(_ id: String) {
+    guard let profile else { return }
+    review.showCommit(id, profile: profile, preparation: preparation)
+  }
+
   func hide() {
     consoleVisible = false
     filesVisible = false
@@ -361,7 +371,7 @@ enum MobileRemoteDisk {
   var snapshot: [String: Any] {
     ["browserPath": path, "browserRoot": root, "workspaceBusy": busy,
       "workspaceError": error, "writeEnabled": writeEnabled, "showHidden": showHidden,
-      "workspaceChanges": review.changesSnapshot, "workspaceTodos": review.todosSnapshot,
+      "workspaceChanges": review.changesSnapshot, "workspaceGit": review.gitSnapshot, "workspaceTodos": review.todosSnapshot,
       "hasMoreFiles": nextOffset != nil, "filePath": filePath,
       "previewPath": previewPath, "previewText": (filesVisible ? previewText : nil) as Any? ?? NSNull(),
       "downloadPath": downloadPath, "terminalRunning": running,

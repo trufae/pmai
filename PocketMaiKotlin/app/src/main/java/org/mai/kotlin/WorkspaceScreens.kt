@@ -48,7 +48,7 @@ internal val RemoteState.workspaceLabel: String
     }
 }
 
-internal enum class WorkspaceTab(val label: String) { Files("Files"), Changes("Changes"), Todos("To-dos") }
+internal enum class WorkspaceTab(val label: String) { Files("Files"), Changes("Changes"), Git("Git"), Todos("To-dos") }
 
 @Composable internal fun RemoteWorkspaceScreen(remote: RemoteState, model: MaiViewModel,
     archivesOnly: Boolean = false, tab: WorkspaceTab = WorkspaceTab.Files,
@@ -69,12 +69,17 @@ internal enum class WorkspaceTab(val label: String) { Files("Files"), Changes("C
                 model.command("browse", "path" to remote.browserPath)
             }
             WorkspaceTab.Changes -> model.command("workspaceChanges")
+            WorkspaceTab.Git -> model.command("workspaceGit")
             WorkspaceTab.Todos -> model.command("workspaceTodos")
         }
     }
     val back = {
-        if (activeTab == WorkspaceTab.Changes && remote.changes.selection != null) model.command("workspaceChangesSelect")
-        else onClose()
+        when {
+            activeTab == WorkspaceTab.Changes && remote.changes.selection != null -> model.command("workspaceChangesSelect")
+            activeTab == WorkspaceTab.Git && remote.git.changes.selection != null -> model.command("workspaceGitFile")
+            activeTab == WorkspaceTab.Git && remote.git.commit != null -> model.command("workspaceGitCloseCommit")
+            else -> onClose()
+        }
     }
     BackHandler(onBack = back)
     Scaffold(topBar = { TopAppBar(title = { Column {
@@ -85,6 +90,8 @@ internal enum class WorkspaceTab(val label: String) { Files("Files"), Changes("C
             when (activeTab) {
                 WorkspaceTab.Changes -> IconButton(enabled = remote.changes.loaded,
                     onClick = { model.command("workspaceChanges") }) { Icon(Icons.Outlined.Refresh, "Refresh changes") }
+                WorkspaceTab.Git -> if (remote.git.commit == null) IconButton(enabled = !remote.git.loading,
+                    onClick = { model.command("workspaceGit") }) { Icon(Icons.Outlined.Refresh, "Refresh Git") }
                 WorkspaceTab.Todos -> IconButton(enabled = remote.todos.loaded,
                     onClick = { model.command("workspaceTodos") }) { Icon(Icons.Outlined.Refresh, "Refresh to-dos") }
                 WorkspaceTab.Files -> Unit
@@ -105,6 +112,7 @@ internal enum class WorkspaceTab(val label: String) { Files("Files"), Changes("C
                 WorkspaceTab.Changes -> WorkspaceChangesPane(remote.changes) { id ->
                     model.command("workspaceChangesSelect", "id" to id.toString())
                 }
+                WorkspaceTab.Git -> WorkspaceGitPane(remote.git, model)
                 WorkspaceTab.Todos -> WorkspaceTodosPane(remote.todos)
             }
         }
