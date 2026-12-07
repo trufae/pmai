@@ -440,6 +440,13 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
     var pinching by remember { mutableStateOf(false) }
     val list = rememberLazyListState()
     val draftKey = state.draftKey
+    val dictation = rememberChatDictation(draftKey)
+    val dictating = dictation.phase != DictationPhase.Idle
+    var dictationOptions by remember(draftKey) { mutableStateOf(false) }
+    val speechMessages = remember(draftKey) { SnackbarHostState() }
+    LaunchedEffect(dictation.error) {
+        if (dictation.error.isNotEmpty()) speechMessages.showSnackbar(dictation.error)
+    }
     val messages = state.activeMessages
     val runs = remember(messages) { toolMessageRuns(messages) }
     val activity = remember(state.agent.activity, state.reasoning) {
@@ -458,6 +465,8 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
     val hit = matches.getOrNull(selectedIndex)
     val closeSearch = { searchOpen = false; searchQuery = ""; searchIndex = 0 }
     BackHandler(enabled = searchOpen, onBack = closeSearch)
+    BackHandler(enabled = dictating, onBack = dictation::cancel)
+    LaunchedEffect(searchOpen) { if (searchOpen) dictation.cancel() }
     LaunchedEffect(hit) {
         if (hit != null && list.layoutInfo.visibleItemsInfo.none { it.index == hit.row }) list.scrollToItem(hit.row)
     }
@@ -488,7 +497,7 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
     LaunchedEffect(followLatest, pinching, endIndex, state.streamed.length, state.reasoning.length, contentKey, viewportHeight) {
         if (followLatest && !searchOpen && !pinching && endIndex > 0) list.scrollToItem(endIndex)
     }
-    Scaffold(modifier.fillMaxHeight(), topBar = {
+    Scaffold(modifier.fillMaxHeight(), snackbarHost = { SnackbarHost(speechMessages) }, topBar = {
         if (searchOpen) ChatSearchBar(searchQuery, onQueryChange = { searchQuery = it; searchIndex = 0 },
             selected = selectedIndex, resultCount = results?.hits?.size,
             onPrevious = { searchIndex = (selectedIndex + matches.size - 1) % matches.size },
@@ -536,6 +545,9 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                     DropdownMenuItem(text = { Text("Keep screen awake") },
                         trailingIcon = { Checkbox(checked = state.awake, onCheckedChange = null) },
                         onClick = { showActions = false; model.command("awake", "enabled" to (!state.awake).toString()) })
+                    if (draftKey != null) DropdownMenuItem(text = { Text("Dictation options") },
+                        leadingIcon = { Icon(Icons.Outlined.Mic, null) }, enabled = !dictating,
+                        onClick = { showActions = false; dictationOptions = true })
                     DropdownMenuItem(text = { Text("Settings") }, leadingIcon = { Icon(Icons.Outlined.Settings, null) },
                         onClick = { showActions = false; onSettings() })
                 }
@@ -549,15 +561,21 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                     Icon(Icons.Outlined.Settings, null); Spacer(Modifier.width(8.dp)); Text("Set up a provider")
                 }
                 if (draftKey != null) ComposerAttachments(draft.attachments) { item -> model.removeAttachment(draftKey, item) }
+                if (dictating) Text(if (dictation.phase == DictationPhase.Listening) "Listening…" else "Transcribing…",
+                    Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium)
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     AttachmentButton(state, model)
                     OutlinedTextField(draft.text, { model.draft(it, draftKey) }, Modifier.weight(1f),
                         placeholder = { Text("Message") }, maxLines = 6, shape = RoundedCornerShape(28.dp),
-                        enabled = draftKey != null)
+                        trailingIcon = {
+                            DictationControl(dictation, draftKey, dictationOptions, { dictationOptions = it }) { text ->
+                                draftKey?.let { model.appendDictation(it, text) }
+                            }
+                        }, enabled = draftKey != null)
                     if (state.busy) FilledIconButton(onClick = {
                         model.command(if (state.isRemote) "remoteStop" else "stop")
                     }, Modifier.size(56.dp)) { Icon(Icons.Outlined.Stop, "Stop reply") }
-                    else FilledIconButton(onClick = { model.send(draftKey) }, enabled = (draft.text.isNotBlank() || draft.attachments.isNotEmpty()) &&
+                    else FilledIconButton(onClick = { model.send(draftKey) }, enabled = !dictating && (draft.text.isNotBlank() || draft.attachments.isNotEmpty()) &&
                         (if (state.isRemote) state.remote.connected && state.remote.conversationID.isNotEmpty() else state.model.isNotEmpty()),
                         modifier = Modifier.size(56.dp)) { Icon(Icons.AutoMirrored.Outlined.Send, "Send message") }
                 }

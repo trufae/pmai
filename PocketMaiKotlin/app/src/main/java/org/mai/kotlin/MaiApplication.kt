@@ -304,6 +304,15 @@ class MaiViewModel(application: Application, private val saved: SavedStateHandle
     fun draft(value: String, key: String? = state.value.draftKey) {
         if (key != null) repository.drafts.update(key) { it.copy(text = value, submittedID = null) }
     }
+
+    fun appendDictation(key: String, text: String) {
+        if (key != state.value.draftKey || text.isBlank()) return
+        repository.drafts.update(key) { draft ->
+            val separator = if (draft.text.lastOrNull()?.isWhitespace() == false) " " else ""
+            draft.copy(text = draft.text + separator + text, submittedID = null)
+        }
+    }
+
     fun command(action: String, vararg fields: Pair<String, String>) = repository.execute(action, *fields)
 
     fun addAttachments(key: String, items: List<Attachment>) {
