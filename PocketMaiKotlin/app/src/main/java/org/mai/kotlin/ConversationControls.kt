@@ -1,9 +1,6 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 package org.mai.kotlin
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -13,7 +10,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.*
@@ -22,6 +21,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
@@ -143,34 +143,42 @@ import kotlinx.coroutines.withContext
     val canDelete = !state.busy && (!state.isRemote || remoteReady)
     val canRetry = !state.busy && message.role == "user" &&
         (if (state.isRemote) state.remote.connected && remoteReady else state.model.isNotEmpty())
-    if (!editing && !deleting && !resubmitting) ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
-            Text("Message", Modifier.padding(horizontal = 24.dp, vertical = 12.dp), style = MaterialTheme.typography.titleLarge)
-            if (message.role == "assistant" && message.text.isNotBlank()) TextButton(onClick = {
+    if (!editing && !deleting && !resubmitting) ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+            Text("Message actions", Modifier.padding(horizontal = 24.dp, vertical = 12.dp), style = MaterialTheme.typography.titleLarge)
+            if (message.role == "assistant" && message.text.isNotBlank()) {
+                MessageActionRow("Read aloud", Icons.AutoMirrored.Outlined.VolumeUp) {
+                    onDismiss()
+                    onReadAloud()
+                }
+            }
+            MessageActionRow("Copy", Icons.Outlined.ContentCopy) {
+                copyText(context, message.text)
                 onDismiss()
-                onReadAloud()
-            }, modifier = Modifier.fillMaxWidth()) { Icon(Icons.AutoMirrored.Outlined.VolumeUp, null); Spacer(Modifier.width(12.dp)); Text("Read aloud") }
-            TextButton(onClick = {
-                (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("PocketMai", message.text)); onDismiss()
-            }, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Outlined.ContentCopy, null); Spacer(Modifier.width(12.dp)); Text("Copy") }
-            TextButton(onClick = {
-                context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, message.text) }, "Share message")); onDismiss()
-            }, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Outlined.Share, null); Spacer(Modifier.width(12.dp)); Text("Share") }
-            if (message.role == "user") {
-                TextButton(onClick = { restarting = false; resubmitting = true }, enabled = canRetry, modifier = Modifier.fillMaxWidth()) {
-                    Icon(Icons.Outlined.Refresh, null); Spacer(Modifier.width(12.dp)); Text("Retry from here")
+            }
+            MessageActionRow("Share", Icons.Outlined.Share) {
+                val share = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, message.text)
                 }
-                TextButton(onClick = { restarting = true; resubmitting = true }, enabled = canRetry, modifier = Modifier.fillMaxWidth()) {
-                    Icon(Icons.Outlined.RestartAlt, null); Spacer(Modifier.width(12.dp)); Text("Restart from here")
+                context.startActivity(Intent.createChooser(share, "Share message"))
+                onDismiss()
+            }
+            if (canEdit) MessageActionRow(if (state.isRemote) "Edit and resend" else "Edit", Icons.Outlined.Edit) {
+                editing = true
+            }
+            if (canRetry) {
+                MessageActionRow("Retry from here", Icons.Outlined.Refresh) { restarting = false; resubmitting = true }
+                MessageActionRow("Restart from here", Icons.Outlined.RestartAlt) { restarting = true; resubmitting = true }
+            }
+            if (canDelete) {
+                MessageActionRow(if (state.isRemote) "Delete from here" else "Delete", Icons.Outlined.DeleteOutline) {
+                    deleting = true
                 }
             }
-            TextButton(onClick = { editing = true }, enabled = canEdit, modifier = Modifier.fillMaxWidth()) {
-                Icon(Icons.Outlined.Edit, null); Spacer(Modifier.width(12.dp)); Text(if (state.isRemote) "Edit and resend" else "Edit")
-            }
-            TextButton(onClick = { deleting = true }, enabled = canDelete, modifier = Modifier.fillMaxWidth()) {
-                Icon(Icons.Outlined.DeleteOutline, null); Spacer(Modifier.width(12.dp)); Text(if (state.isRemote) "Delete from here" else "Delete")
-            }
-            if (state.isRemote && !remoteReady) Text("This host has not exposed editable history for this message.", Modifier.padding(24.dp), style = MaterialTheme.typography.bodySmall)
         }
     }
     if (resubmitting) AlertDialog(onDismissRequest = onDismiss, title = { Text(if (restarting) "Restart from here?" else "Retry from here?") },
@@ -183,12 +191,23 @@ import kotlinx.coroutines.withContext
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
     if (editing) AlertDialog(onDismissRequest = onDismiss, title = { Text(if (state.isRemote) "Edit and resend" else "Edit message") },
         text = { OutlinedTextField(editedText, { editedText = it }, minLines = 4, maxLines = 12, modifier = Modifier.fillMaxWidth()) },
-        confirmButton = { TextButton(onClick = { model.command(if (state.isRemote) "remoteEdit" else "editMessage", "id" to message.id, "text" to editedText); onDismiss() }, enabled = editedText.isNotBlank() || message.attachments.isNotEmpty()) { Text(if (state.isRemote) "Resend" else "Save") } },
+        confirmButton = { TextButton(onClick = { model.command(if (state.isRemote) "remoteEdit" else "editMessage", "id" to message.id, "text" to editedText); onDismiss() },
+            enabled = canEdit && (editedText.isNotBlank() || message.attachments.isNotEmpty())) { Text(if (state.isRemote) "Resend" else "Save") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
     if (deleting) AlertDialog(onDismissRequest = onDismiss, title = { Text(if (state.isRemote) "Delete this message and later messages?" else "Delete message?") },
         text = { Text(if (state.isRemote) "The remote host will rewind this conversation to before this message." else "This removes the message from the saved conversation.") },
-        confirmButton = { TextButton(onClick = { model.command(if (state.isRemote) "remoteDelete" else "deleteMessage", "id" to message.id); onDismiss() }) { Text("Delete") } },
+        confirmButton = { TextButton(enabled = canDelete,
+            onClick = { model.command(if (state.isRemote) "remoteDelete" else "deleteMessage", "id" to message.id); onDismiss() }) { Text("Delete") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
+}
+
+@Composable private fun MessageActionRow(label: String, icon: ImageVector, onClick: () -> Unit) {
+    ListItem(
+        headlineContent = { Text(label) },
+        leadingContent = { Icon(icon, null) },
+        colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
+        modifier = Modifier.clickable(onClick = onClick),
+    )
 }
 
 @Composable internal fun FolderSelector(state: AppState, model: MaiViewModel) {

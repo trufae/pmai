@@ -631,7 +631,7 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                     verticalArrangement = Arrangement.spacedBy(20.dp)) {
                     items(runs, key = { it.first().id }) { run ->
                         if (run.first().isActivity) ToolActivity(run, onLongPress = { selectedMessage = it })
-                        else MessageCard(run.first(), onLongPress = { selectedMessage = it },
+                        else MessageCard(run.first(), onActions = { selectedMessage = it },
                             searchHit = hit?.takeIf { it.messageID == run.first().id })
                     }
                     if (showActivity) item("activity") {
@@ -723,28 +723,49 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
 }
 
 @Composable private fun MessageCard(
-    message: Message, onLongPress: ((Message) -> Unit)? = null, searchHit: ChatSearchHit? = null,
+    message: Message, onActions: ((Message) -> Unit)? = null, searchHit: ChatSearchHit? = null,
 ) {
-    val user = message.role == "user"
-    var expanded by remember(message.id) { mutableStateOf(message.role != "thought") }
-    Column(Modifier.fillMaxWidth().then(if (onLongPress != null) Modifier.combinedClickable(onClick = {}, onLongClick = { onLongPress(message) }) else Modifier), horizontalAlignment = if (user) Alignment.End else Alignment.Start) {
-        if (user) Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(24.dp, 24.dp, 4.dp, 24.dp)) {
-            Column(Modifier.padding(16.dp)) {
-                MessageAttachments(message.attachments)
-                Markdown(message.text, onLongPress = onLongPress?.let { { it(message) } },
-                    colorOverride = MaterialTheme.colorScheme.onSecondaryContainer, searchHit = searchHit)
+    val openActions = onActions?.let { { it(message) } }
+    if (message.role == "user") {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            if (openActions != null) MessageActionButton("Prompt actions", openActions)
+            Surface(Modifier.weight(1f, fill = false), color = MaterialTheme.colorScheme.secondaryContainer,
+                shape = RoundedCornerShape(24.dp, 24.dp, 4.dp, 24.dp)) {
+                Column(Modifier.padding(16.dp)) {
+                    MessageAttachments(message.attachments)
+                    Markdown(message.text, onLongPress = openActions,
+                        colorOverride = MaterialTheme.colorScheme.onSecondaryContainer, searchHit = searchHit)
+                }
             }
-        } else {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(if (message.role == "thought") "Reasoning" else "PocketMai",
+        }
+    } else {
+        val reasoning = message.role == "thought"
+        var expanded by remember(message.id) { mutableStateOf(!reasoning) }
+        Column(Modifier.fillMaxWidth()) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(if (reasoning) "Reasoning" else "PocketMai", Modifier.weight(1f),
                     style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                if (message.role == "thought") TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "Hide" else "Show") }
+                if (reasoning) TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "Hide" else "Show") }
+                if (openActions != null) {
+                    val label = when (message.role) {
+                        "assistant" -> "Reply actions"
+                        "thought" -> "Reasoning actions"
+                        else -> "Message actions"
+                    }
+                    MessageActionButton(label, openActions)
+                }
             }
             if (expanded) {
                 MessageAttachments(message.attachments)
-                Markdown(message.text, onLongPress = onLongPress?.let { { it(message) } }, searchHit = searchHit)
+                Markdown(message.text, onLongPress = openActions, searchHit = searchHit)
             }
         }
+    }
+}
+
+@Composable private fun MessageActionButton(label: String, onClick: () -> Unit) {
+    IconButton(onClick, modifier = Modifier.size(48.dp)) {
+        Icon(Icons.Outlined.MoreVert, label, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
