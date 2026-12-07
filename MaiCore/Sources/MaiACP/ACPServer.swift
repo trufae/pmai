@@ -48,6 +48,7 @@ public actor ACPServer {
     var liveUpdates: [JSONValue] = []
     var busy = false
     var modelRetry: JSONValue?
+    var promptStartedTools = false
     var children: [AgentPID: Task<AgentResult, Error>] = [:]
     var voicePID: AgentPID?
     var voiceBusy = false
@@ -1688,6 +1689,7 @@ public actor ACPServer {
     #endif
     sessions[id]?.busy = true
     sessions[id]?.liveUpdates = []
+    sessions[id]?.promptStartedTools = false
     await sessionState(id)
     sessions[id]?.saved.transcript.append(AgentMessage(role: .user, content: content))
     if AgentChat.isPlaceholderTitle(sessions[id]?.saved.title ?? AgentChat.placeholderTitle) {
@@ -1757,7 +1759,7 @@ public actor ACPServer {
       await sessionState(id)
       return .object(["stopReason": .string(ACP.StopReason.cancelled.rawValue)])
     } catch {
-      try? await finishInterruptedPrompt(id)
+      try? await finishInterruptedPrompt(id, addNotice: sessions[id]?.promptStartedTools == true)
       sessions[id]?.task = nil
       sessions[id]?.busy = false
       sessions[id]?.liveUpdates = []
@@ -1831,12 +1833,12 @@ public actor ACPServer {
   private static let interruptedPromptNotice =
     "The previous prompt was interrupted. Some tools may already have run and partial output may be missing. Verify the current state before repeating actions."
 
-  private func finishInterruptedPrompt(_ id: String) async throws {
+  private func finishInterruptedPrompt(_ id: String, addNotice: Bool = true) async throws {
     if let pid = sessions[id]?.processes.last {
       let transcript = await runtime.supervisor.transcript(pid)
       if !transcript.isEmpty { sessions[id]?.saved.transcript = transcript }
     }
-    sessions[id]?.saved.transcript.append(.assistant(Self.interruptedPromptNotice))
+    if addNotice { sessions[id]?.saved.transcript.append(.assistant(Self.interruptedPromptNotice)) }
     sessions[id]?.saved.promptInFlight = false
     sessions[id]?.saved.updatedAt = Date()
     if let saved = sessions[id]?.saved { try await save(saved) }
@@ -1870,8 +1872,9 @@ public actor ACPServer {
       if let pid = context.pid, let size = await runtime.supervisor.info(pid)?.contextSize {
         await contextUpdate(size.usage ?? ContextUsage(usedTokens: size.estimatedTokens), session: id)
       }
-    case .toolStarted(let context, let call) where context.depth == 0:
-      await toolUpdate(session: id, call: call)
+    case .toolStarted(let context, let call):
+      sessions[id]?.promptStartedTools = true
+      if context.depth == 0 { await toolUpdate(session: id, call: call) }
     case .toolUpdated(let context, let call) where context.depth == 0:
       await toolUpdate(session: id, call: call, kind: .toolCallUpdate)
     case .toolFinished(let context, let result) where context.depth == 0:

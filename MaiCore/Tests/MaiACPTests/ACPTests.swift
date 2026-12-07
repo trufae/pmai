@@ -681,16 +681,21 @@ func acpServerServesARuntime() async throws {
   serving.cancel()
 }
 
-@Test("ACP reports provider retries and tags the final failure for chat clients")
-func acpReportsReplyFailure() async throws {
+@Test("ACP reports provider retries and tags the final failure for chat clients", arguments: [false, true])
+func acpReportsReplyFailure(afterTool: Bool) async throws {
   let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
   try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
   defer { try? FileManager.default.removeItem(at: directory) }
-  let provider = ACPQuotaProvider()
+  let provider = ACPQuotaProvider(afterTool: afterTool)
   let runtime = AgentRuntime(approvalHandler: AllowAllApprovals())
   try await runtime.register(provider)
+  try await runtime.register(tool: ClosureTool(definition: .init(
+    name: "fixture_write", description: "Return the fixture tool result",
+    inputSchema: .object(["type": .string("object")]), annotations: .init(approval: .automatic))) { _, _ in
+      ToolOutput(text: "Fixture tool completed")
+    })
   let agent = AgentDefinition(id: "main", instructions: "", provider: provider.descriptor.id,
-    model: "fixture", retry: .init(attempts: 1, delaySeconds: 0))
+    model: "fixture", toolNames: ["fixture_write"], retry: .init(attempts: 1, delaySeconds: 0))
   try await runtime.register(agent: agent)
   let (transport, worker) = PipeTransport.pair()
   let server = ACPServer(runtime: runtime, agent: agent, bridge: ACPPermissionBridge())
@@ -726,10 +731,19 @@ func acpReportsReplyFailure() async throws {
   #expect(failure["_meta"]?.objectValue?["pmai"]?.objectValue?["replyError"]?.boolValue == true)
   #expect(ACP.ContentBlock.text(from: failure["content"]) == ACPQuotaProvider.message)
   #expect(result.objectValue?["stopReason"]?.stringValue == ACP.StopReason.refusal.rawValue)
+  let transcript = frames.last { $0["sessionUpdate"]?.stringValue == "_pmai/message_snapshot" }?["messages"]?.arrayValue
+  let texts = try #require(transcript).compactMap { $0.objectValue?["text"]?.stringValue }
+  if afterTool {
+    #expect(texts.contains("Fixture tool completed"))
+    #expect(texts.last?.hasPrefix("The previous prompt was interrupted.") == true)
+  } else {
+    #expect(texts == ["Try the provider"])
+  }
 }
 
 private struct ACPQuotaProvider: ChatProvider {
-  let descriptor = ProviderDescriptor(id: "quota-fixture", displayName: "Quota fixture")
+  let descriptor = ProviderDescriptor(id: "quota-fixture", displayName: "Quota fixture", capabilities: [.nativeToolCalling])
+  let afterTool: Bool
   static let message = "Provider returned HTTP 429: Free usage limit reached."
 
   struct QuotaError: LocalizedError {
@@ -737,6 +751,10 @@ private struct ACPQuotaProvider: ChatProvider {
   }
 
   func complete(_ request: ProviderRequest, emit: @escaping ProviderEventHandler) async throws -> ProviderResponse {
+    if afterTool, !request.messages.contains(where: { $0.role == .tool }) {
+      let call = ToolCall(id: "fixture", name: "fixture_write", arguments: .object([:]))
+      return ProviderResponse(message: AgentMessage(role: .assistant, content: [.toolCall(call)]), stopReason: .toolCall)
+    }
     throw QuotaError()
   }
 }
