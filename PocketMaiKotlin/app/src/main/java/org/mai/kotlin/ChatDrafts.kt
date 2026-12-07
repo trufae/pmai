@@ -6,7 +6,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONException
 import org.json.JSONObject
 
-internal data class ChatDraft(val text: String = "", val attachments: List<Attachment> = emptyList()) {
+internal data class ChatDraft(
+    val text: String = "", val attachments: List<Attachment> = emptyList(), val submittedID: String? = null,
+) {
     val isEmpty get() = text.isEmpty() && attachments.isEmpty()
     val preview get() = text.trim().take(100).ifBlank { attachments.firstOrNull()?.name.orEmpty() }
 }
@@ -24,7 +26,8 @@ internal class ChatDrafts(context: Context) {
     private val mutableState = MutableStateFlow(preferences.all.mapNotNull { (key, value) ->
         try {
             val saved = JSONObject(value as? String ?: return@mapNotNull null)
-            key to ChatDraft(saved.getString("text"), Attachment.decode(saved.getString("attachments")))
+            key to ChatDraft(saved.getString("text"), Attachment.decode(saved.getString("attachments")),
+                saved.optString("submittedID").takeIf(String::isNotEmpty))
         } catch (_: JSONException) {
             null
         }
@@ -42,7 +45,8 @@ internal class ChatDrafts(context: Context) {
             mutableState.value = drafts - key
         } else {
             edit.putString(key, JSONObject().put("text", draft.text)
-                .put("attachments", Attachment.encode(draft.attachments)).toString())
+                .put("attachments", Attachment.encode(draft.attachments))
+                .put("submittedID", draft.submittedID).toString())
             mutableState.value = drafts + (key to draft)
         }
         edit.apply()

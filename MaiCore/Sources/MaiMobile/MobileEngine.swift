@@ -20,6 +20,7 @@ import Observation
   private let makeProvider: @Sendable (ConfiguredProvider) throws -> any ChatProvider
   private var shells: [String: MobileShell] = [:]
   private var catalogRequested = false
+  private var sendReceipt: (id: UUID, accepted: Bool)?
   @ObservationIgnored private var pendingSnapshot: (@Sendable () -> String)?
   @ObservationIgnored private var snapshotTask: Task<Void, Never>?
   private var webTasks: [String: Task<Void, Never>] = [:]
@@ -172,6 +173,7 @@ import Observation
   }
 
   public func execute(_ json: String) {
+    var requestID: UUID?
     do {
       let command = try JSONDecoder().decode([String: String].self, from: Data(json.utf8))
       func value(_ key: String) -> String { command[key] ?? "" }
@@ -220,6 +222,11 @@ import Observation
       case "folder": remote.selectFolder(value("cwd"))
       case "remoteOpen": remote.open(value("id"), cwd: value("cwd"))
       case "remoteSend":
+        requestID = UUID(uuidString: value("requestID"))
+        if requestID != nil,
+          (remote.selectedHostID != value("hostID") || remote.conversationID != value("conversationID")) {
+          throw JSONRPCError.invalidParams("The selected conversation changed. Send again from the intended chat.")
+        }
         let parts = try importAttachments(value("attachments"))
         var text = value("text")
         for part in parts {
@@ -228,7 +235,13 @@ import Observation
           }
           text += "\n\n<file name=\"\(file.name)\">\n\(body)\n</file>"
         }
-        remote.send(text)
+        if let requestID {
+          remote.send(text, messageID: requestID) { [weak self] accepted in
+            self?.sendReceipt = (requestID, accepted)
+          }
+        } else {
+          remote.send(text)
+        }
       case "remoteStop": remote.stop()
       case "remoteEdit": remote.changeMessage(value("id"), text: value("text"))
       case "remoteDelete": remote.changeMessage(value("id"), text: nil)
@@ -302,11 +315,21 @@ import Observation
         guard let id = UUID(uuidString: value("id")) else { throw CocoaError(.coderInvalidValue) }
         try chat.openChat(id, restoreDraft: value("restoreDraft") == "true")
       case "send":
+        requestID = UUID(uuidString: value("requestID"))
+        if requestID != nil, chat.chat.id != UUID(uuidString: value("conversationID")) {
+          throw JSONRPCError.invalidParams("The selected conversation changed. Send again from the intended chat.")
+        }
         guard !chat.isGenerating, !chat.isLoadingModels else { throw PortableChatError.busy }
         guard !chat.model.isEmpty else { throw PortableChatError.missingModel }
         let parts = try importAttachments(value("attachments"))
         chat.draft = value("text")
-        chat.sendDraft(attachments: parts)
+        if let requestID {
+          chat.sendDraft(attachments: parts, messageID: requestID.uuidString) { [weak self] accepted in
+            self?.sendReceipt = (requestID, accepted)
+          }
+        } else {
+          chat.sendDraft(attachments: parts)
+        }
       case "editMessage": try chat.editMessage(value("id"), text: value("text"))
       case "deleteMessage": try chat.deleteMessage(value("id"))
       case "retryMessage": try chat.retryMessage(value("id"))
@@ -315,7 +338,10 @@ import Observation
       case "dismissError": chat.errorMessage = nil; remote.error = ""; tools.error = ""
       default: throw CocoaError(.coderInvalidValue)
       }
-    } catch { chat.errorMessage = error.localizedDescription }
+    } catch {
+      if let requestID { sendReceipt = (requestID, false) }
+      chat.errorMessage = error.localizedDescription
+    }
   }
 
   public func snapshotJSON() -> String {
@@ -337,6 +363,7 @@ import Observation
       "isGenerating": chat.isGenerating, "isLoadingModels": chat.isLoadingModels,
       "streamedText": chat.streamedText, "streamedReasoning": chat.streamedReasoning,
       "error": chat.errorMessage ?? "", "status": chat.status,
+      "sendReceipt": sendReceipt.map { ["id": $0.id.uuidString, "accepted": $0.accepted] as [String: Any] } as Any? ?? NSNull(),
       "selectedPromptID": chat.selectedPromptID,
       "selectedProviderID": chat.selectedProviderID,
       "providers": chat.providers.map { ["id": $0.id, "name": $0.displayName ?? $0.id,

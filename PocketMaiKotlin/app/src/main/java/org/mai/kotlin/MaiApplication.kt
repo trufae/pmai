@@ -13,6 +13,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.mai.kotlin.generated.MaiKotlinBridge
 import java.io.File
+import java.util.Locale
+import java.util.UUID
 import java.util.concurrent.Executors
 
 data class Message(val id: String, val role: String, val text: String, val status: String = "", val attachments: List<Attachment> = emptyList(), val remoteID: String = "")
@@ -62,6 +64,7 @@ data class AppState(
     val providers: List<ProviderInfo> = emptyList(), val selectedProviderID: String = "",
     val folders: List<ChatFolder> = emptyList(), val folderID: String = "all",
     val pebble: PebbleState = PebbleState(),
+    val sendReceiptID: String = "", val sendAccepted: Boolean = false,
 ) {
     val isRemote get() = remote.hostID.isNotEmpty()
     val busy get() = if (isRemote) remote.busy else generating || loadingModels
@@ -74,6 +77,7 @@ data class AppState(
             val a = j.optJSONObject("agent") ?: JSONObject()
             val terminal = r.optJSONObject("terminal") ?: JSONObject()
             val organization = j.optJSONObject("organization") ?: JSONObject()
+            val receipt = j.optJSONObject("sendReceipt")
             fun messages(a: JSONArray?) = a.objects().map {
                 Message(it.getString("id"), it.getString("role"), it.getString("text"), it.optString("status"),
                     it.optJSONArray("attachments").objects().map { attachment -> Attachment(attachment.optString("path"), attachment.getString("name"), attachment.getString("mime")) }, it.optString("remoteID"))
@@ -81,6 +85,7 @@ data class AppState(
             return AppState(
                 ready = j.optBoolean("ready"), awake = j.optBoolean("awake"), error = j.optString("error"),
                 pebble = PebbleState.decode(j.optJSONObject("pebble")),
+                sendReceiptID = receipt?.optString("id").orEmpty(), sendAccepted = receipt?.optBoolean("accepted") == true,
                 baseURL = j.optString("baseURL"), apiKey = j.optString("apiKey"), model = j.optString("model"),
                 chatID = j.optString("chatID"), title = j.optString("title", "New chat"),
                 generating = j.optBoolean("isGenerating"), loadingModels = j.optBoolean("isLoadingModels"),
@@ -152,6 +157,8 @@ class MaiRepository(application: Application) {
     private val main = Handler(Looper.getMainLooper())
     private val snapshots = Executors.newSingleThreadExecutor()
     internal val drafts = ChatDrafts(application)
+    private data class PendingSend(val id: String, val key: String, val draft: ChatDraft)
+    private var pending: PendingSend? = null
     internal val terminals = TerminalSessions(application) { action, fields -> execute(action, *fields) }
     init {
         try {
@@ -173,6 +180,7 @@ class MaiRepository(application: Application) {
                         val shells = payload.optJSONArray("shells")
                         mutableState.value = decoded
                         main.post {
+                            reconcileSend(decoded)
                             terminals.restore()
                             terminals.receive(shells)
                         }
@@ -188,6 +196,56 @@ class MaiRepository(application: Application) {
     }
     fun openTerminal() = terminals.open(state.value)
 
+    fun send(key: String?) {
+        val current = state.value
+        if (key == null || key != current.draftKey || !current.ready || current.busy || pending != null) return
+        reconcileSend(current)
+        val draft = drafts.state.value[key] ?: return
+        if (draft.text.isBlank() && draft.attachments.isEmpty()) return
+        if (current.isRemote && !current.remote.connected) return
+        if (!current.isRemote && current.model.isBlank()) return
+        val id = UUID.randomUUID().toString().uppercase(Locale.ROOT)
+        pending = PendingSend(id, key, draft)
+        drafts.update(key) { it.copy(submittedID = id) }
+        execute(if (current.isRemote) "remoteSend" else "send",
+            "requestID" to id, "hostID" to current.remote.hostID,
+            "conversationID" to if (current.isRemote) current.remote.conversationID else current.chatID,
+            "text" to draft.text, "attachments" to Attachment.encode(draft.attachments))
+    }
+
+    fun removeAttachment(key: String, item: Attachment) {
+        drafts.update(key) { it.copy(attachments = it.attachments - item, submittedID = null) }
+        val sent = pending
+        if (sent?.key != key || item !in sent.draft.attachments) File(item.path).delete()
+    }
+
+    private fun reconcileSend(snapshot: AppState) {
+        val sent = pending
+        if (sent != null && snapshot.sendReceiptID == sent.id) {
+            finishSend(sent, snapshot.sendAccepted)
+            pending = null
+        }
+        val key = snapshot.draftKey ?: return
+        if (sent?.key == key || (snapshot.isRemote && (!snapshot.remote.connected || snapshot.remote.busy))) return
+        // Android may have stopped after Swift saved the message but before the receipt reached Kotlin.
+        val draft = drafts.state.value[key] ?: return
+        val id = draft.submittedID ?: return
+        finishSend(PendingSend(id, key, draft), snapshot.activeMessages.any { it.role == "user" && it.id == id })
+    }
+
+    private fun finishSend(sent: PendingSend, accepted: Boolean) {
+        drafts.update(sent.key) { current ->
+            val matches = current.submittedID == sent.id
+            ChatDraft(
+                text = if (accepted && matches) "" else current.text,
+                attachments = if (accepted) current.attachments - sent.draft.attachments.toSet() else current.attachments,
+                submittedID = if (matches) null else current.submittedID,
+            )
+        }
+        val keptFiles = drafts.state.value[sent.key]?.attachments.orEmpty()
+        (sent.draft.attachments - keptFiles.toSet()).forEach { File(it.path).delete() }
+    }
+
     fun execute(action: String, vararg fields: Pair<String, String>) {
         if (!state.value.ready) return
         val command = JSONObject().put("action", action)
@@ -201,8 +259,6 @@ class MaiViewModel(application: Application, private val saved: SavedStateHandle
     val state = repository.state
     internal val terminals = repository.terminals
     internal val drafts = repository.drafts.state
-    private data class PendingSend(val draft: ChatDraft, val previousUser: String?)
-    private val pending = mutableMapOf<String, PendingSend>()
     private var restored = false
 
     init {
@@ -211,18 +267,6 @@ class MaiViewModel(application: Application, private val saved: SavedStateHandle
                 val key = current.draftKey ?: return@collect
                 if (!current.ready) return@collect
                 restoreDraft(key)
-                val sent = pending[key] ?: return@collect
-                val user = current.activeMessages.lastOrNull { it.role == "user" }?.id
-                if (user != null && user != sent.previousUser) {
-                    repository.drafts.update(key) { draft ->
-                        ChatDraft(draft.text.takeUnless { it == sent.draft.text }.orEmpty(),
-                            draft.attachments - sent.draft.attachments.toSet())
-                    }
-                    sent.draft.attachments.forEach { File(it.path).delete() }
-                    pending.remove(key)
-                } else if (!current.busy && (current.error.isNotEmpty() || (current.isRemote && current.remote.error.isNotEmpty()))) {
-                    pending.remove(key)
-                }
             }
         }
     }
@@ -250,30 +294,17 @@ class MaiViewModel(application: Application, private val saved: SavedStateHandle
 
     fun openTerminal() = repository.openTerminal()
     fun draft(value: String, key: String? = state.value.draftKey) {
-        if (key != null) repository.drafts.update(key) { it.copy(text = value) }
+        if (key != null) repository.drafts.update(key) { it.copy(text = value, submittedID = null) }
     }
     fun command(action: String, vararg fields: Pair<String, String>) = repository.execute(action, *fields)
 
     fun addAttachments(key: String, items: List<Attachment>) {
         repository.drafts.update(key) { draft ->
             require(draft.attachments.size + items.size <= 12) { "Attach at most 12 items per message." }
-            draft.copy(attachments = draft.attachments + items)
+            draft.copy(attachments = draft.attachments + items, submittedID = null)
         }
     }
 
-    fun removeAttachment(key: String, item: Attachment) {
-        repository.drafts.update(key) { it.copy(attachments = it.attachments - item) }
-        if (pending[key]?.draft?.attachments?.contains(item) != true) File(item.path).delete()
-    }
-
-    fun send(key: String?) {
-        val current = state.value
-        if (key == null || key != current.draftKey || !current.ready || current.busy || pending.containsKey(key)) return
-        val draft = drafts.value[key] ?: return
-        if (draft.text.isBlank() && draft.attachments.isEmpty()) return
-        if (current.isRemote && (!current.remote.connected || current.remote.conversationID.isEmpty())) return
-        if (!current.isRemote && current.model.isBlank()) return
-        pending[key] = PendingSend(draft, current.activeMessages.lastOrNull { it.role == "user" }?.id)
-        command(if (current.isRemote) "remoteSend" else "send", "text" to draft.text, "attachments" to Attachment.encode(draft.attachments))
-    }
+    fun removeAttachment(key: String, item: Attachment) = repository.removeAttachment(key, item)
+    fun send(key: String?) = repository.send(key)
 }

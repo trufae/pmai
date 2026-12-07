@@ -261,10 +261,17 @@ public final class PortableChat {
     }
   }
 
-  public func sendDraft(attachments: [ContentPart] = []) {
-    guard !isGenerating else { return }
+  public func sendDraft(
+    attachments: [ContentPart] = [], messageID: String = UUID().uuidString,
+    onAcceptance: ((Bool) -> Void)? = nil
+  ) {
+    guard !isGenerating, !isLoadingModels else { onAcceptance?(false); return }
     let text = draft
-    replyTask = Task { await send(text, attachments: attachments) }
+    let chatID = chat.id
+    replyTask = Task {
+      guard chat.id == chatID, !Task.isCancelled else { onAcceptance?(false); return }
+      await sendText(text, attachments: attachments, messageID: messageID, onAcceptance: onAcceptance)
+    }
   }
 
   public func sendAndWait(_ text: String) async -> Bool {
@@ -280,9 +287,16 @@ public final class PortableChat {
   }
 
   public func send(_ text: String, attachments: [ContentPart] = []) async {
+    await sendText(text, attachments: attachments, messageID: UUID().uuidString, onAcceptance: nil)
+  }
+
+  private func sendText(
+    _ text: String, attachments: [ContentPart], messageID: String, onAcceptance: ((Bool) -> Void)?
+  ) async {
     let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard (!text.isEmpty || !attachments.isEmpty), !isGenerating, !isLoadingModels else { return }
-    await send(AgentMessage(role: .user, content: (text.isEmpty ? [] : [.text(text)]) + attachments), titleText: text)
+    guard !text.isEmpty || !attachments.isEmpty else { onAcceptance?(false); return }
+    let message = AgentMessage(id: messageID, role: .user, content: (text.isEmpty ? [] : [.text(text)]) + attachments)
+    await send(message, titleText: text, onAcceptance: onAcceptance)
   }
 
   public func retryMessage(_ id: String, restarting: Bool = false) throws {
@@ -298,7 +312,12 @@ public final class PortableChat {
     replyTask = Task { await send(message, titleText: text, replacingMessages: prefix) }
   }
 
-  private func send(_ message: AgentMessage, titleText: String, replacingMessages: [AgentMessage]? = nil) async {
+  private func send(
+    _ message: AgentMessage, titleText: String, replacingMessages: [AgentMessage]? = nil,
+    onAcceptance: ((Bool) -> Void)? = nil
+  ) async {
+    var accepted = false
+    defer { if !accepted { onAcceptance?(false) } }
     guard !isGenerating, !isLoadingModels else { return }
     errorMessage = nil
     let id = UUID()
@@ -308,6 +327,7 @@ public final class PortableChat {
         throw PortableChatError.missingModel
       }
       let provider = try makeProvider(connection)
+      let previousChat = chat
       configuration.provider = connection
       configuration.selectedChatID = chat.id
       chat.primaryAgent = currentAgent()
@@ -321,8 +341,13 @@ public final class PortableChat {
       }
       chat.messages.append(message)
       chat.refreshTitle(from: titleText)
+      do { try persistChat() } catch {
+        chat = previousChat
+        throw error
+      }
       draft = ""
-      try persistChat()
+      accepted = true
+      onAcceptance?(true)
       try saveSettings()
       runID = id
       isGenerating = true

@@ -55,6 +55,43 @@ private func command(_ fields: [String: String]) throws -> String {
   #expect(reloaded.chat.chats.isEmpty)
 }
 
+// Android only clears the draft after Swift confirms its own message was saved.
+@Test(.timeLimit(.minutes(1))) @MainActor func sendReceiptMatchesSavedMessage() async throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let provider = CaptureProvider()
+  let (updates, continuation) = AsyncStream<String>.makeStream()
+  defer { continuation.finish() }
+  let engine = try MobileEngine(directory: directory, update: { continuation.yield($0) }, makeProvider: { _ in provider })
+  try engine.chat.chooseModel("fixture")
+  let rejected = UUID().uuidString
+  engine.execute(try command(["action": "send", "text": "Other chat", "requestID": rejected,
+    "conversationID": UUID().uuidString]))
+  let rejection = try #require(state(engine.snapshotJSON())["sendReceipt"] as? [String: Any])
+  #expect(rejection["id"] as? String == rejected)
+  #expect(rejection["accepted"] as? Bool == false)
+  #expect(engine.chat.messages.isEmpty)
+
+  let id = UUID().uuidString
+  engine.observe()
+  engine.execute(try command(["action": "send", "text": "My message", "requestID": id,
+    "conversationID": engine.chat.chat.id.uuidString]))
+  var accepted = false
+  for await update in updates {
+    let snapshot = try state(update)
+    if let receipt = snapshot["sendReceipt"] as? [String: Any], receipt["id"] as? String == id {
+      accepted = receipt["accepted"] as? Bool == true
+      if snapshot["isGenerating"] as? Bool == false { break }
+    }
+  }
+  #expect(accepted)
+  let reloaded = try MobileEngine(directory: directory, update: { _ in })
+  let user = try #require(reloaded.chat.messages.first)
+  #expect(user.id == id)
+  #expect(user.text == "My message")
+  #expect(await provider.requests.count == 1)
+}
+
 // Retrying must discard later turns, restarting must also discard earlier
 // turns, and both must resend attachments and save the regenerated history.
 @Test(.timeLimit(.minutes(1)), arguments: [false, true]) @MainActor

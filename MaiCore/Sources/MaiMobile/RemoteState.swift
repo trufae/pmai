@@ -202,17 +202,38 @@ private typealias RemoteMessage = ACPConversationMessage
     }
   }
 
-  func send(_ text: String) {
-    guard !busy, connected, !conversationID.isEmpty, let client,
-      !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-    messages.append(RemoteMessage(role: "user", text: text))
-    if let index, let c = bookmarks[index].sessions.firstIndex(where: { $0.id == conversationID }),
-      bookmarks[index].sessions[c].title == "New chat" {
-      bookmarks[index].sessions[c].title = String(text.prefix(80))
+  func send(_ text: String, messageID: UUID = UUID(), onAcceptance: ((Bool) -> Void)? = nil) {
+    guard operation == nil, !busy, connected, !conversationID.isEmpty, let client,
+      !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+      onAcceptance?(false)
+      return
     }
-    run {
+    var accepted = false
+    run(onFinish: { if !accepted { onAcceptance?(false) } }) {
+      let attempt = self.generation
+      let previousMessages = self.messages
+      let conversation = self.index.flatMap { index in
+        self.bookmarks[index].sessions.first(where: { $0.id == self.conversationID })
+      }
+      self.messages.append(RemoteMessage(id: messageID, role: "user", text: text))
+      if let index = self.index, let c = self.bookmarks[index].sessions.firstIndex(where: { $0.id == self.conversationID }),
+        self.bookmarks[index].sessions[c].title == "New chat" {
+        self.bookmarks[index].sessions[c].title = String(text.prefix(80))
+      }
       self.status = "Replying…"
-      try await self.persistConversation()
+      do { try await self.persistConversation() } catch {
+        if self.generation == attempt {
+          self.messages = previousMessages
+          if let conversation, let index = self.index,
+            let c = self.bookmarks[index].sessions.firstIndex(where: { $0.id == conversation.id }) {
+            self.bookmarks[index].sessions[c] = conversation
+          }
+        }
+        throw error
+      }
+      accepted = true
+      onAcceptance?(true)
+      try Task.checkCancellation()
       _ = try await client.prompt(text) { _ in }
       try Task.checkCancellation()
       self.status = "Connected"
@@ -400,13 +421,16 @@ private typealias RemoteMessage = ACPConversationMessage
     }
   }
 
-  private func run(discovery: Bool = false, _ body: @escaping @MainActor () async throws -> Void) {
+  private func run(
+    discovery: Bool = false, onFinish: (() -> Void)? = nil, _ body: @escaping @MainActor () async throws -> Void
+  ) {
     guard operation == nil else { return }
     busy = !discovery
     discovering = discovery
     error = ""
     let attempt = generation
     operation = Task {
+      defer { onFinish?() }
       do {
         await loadBookmarks()
         try await preparation?.value
