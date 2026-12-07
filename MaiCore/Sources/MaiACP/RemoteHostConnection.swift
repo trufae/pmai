@@ -64,7 +64,8 @@ public struct RemoteHostConnection: Codable, Sendable {
       return OpenCodeClient(
         connection: try .init(name: name, url: url, token: token, cwd: cwd ?? self.cwd),
         sessionID: sessionID, configuration: configuration,
-        onUpdate: onUpdate, onPermission: permission, onDisconnect: onDisconnect)
+        onUpdate: onUpdate, onPermission: permission, onDisconnect: onDisconnect,
+        onConnectionFailure: onConnectionFailure)
     }
     var config = try acpConfiguration(cwd: cwd ?? self.cwd, sessionID: sessionID, resumeID: resumeID)
     config.followsLocalREPL = followsLocalREPL

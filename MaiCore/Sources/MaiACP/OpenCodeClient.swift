@@ -30,13 +30,15 @@ public actor OpenCodeClient: RemoteSessionClient {
   private let onUpdate: (@Sendable (JSONValue) async -> Void)?
   private let onPermission: (@Sendable (JSONValue) async throws -> String?)?
   private let onDisconnect: (@Sendable () async -> Void)?
+  private let onConnectionFailure: (@Sendable (any Error) async -> Void)?
 
   public init(
     connection: OpenCodeConnection, sessionID: String? = nil,
     configuration: URLSessionConfiguration = .ephemeral,
     onUpdate: (@Sendable (JSONValue) async -> Void)? = nil,
     onPermission: (@Sendable (JSONValue) async throws -> String?)? = nil,
-    onDisconnect: (@Sendable () async -> Void)? = nil
+    onDisconnect: (@Sendable () async -> Void)? = nil,
+    onConnectionFailure: (@Sendable (any Error) async -> Void)? = nil
   ) {
     http = OpenCodeHTTP(url: connection.url, token: connection.token, configuration: configuration)
     cwd = connection.cwd
@@ -44,6 +46,7 @@ public actor OpenCodeClient: RemoteSessionClient {
     self.onUpdate = onUpdate
     self.onPermission = onPermission
     self.onDisconnect = onDisconnect
+    self.onConnectionFailure = onConnectionFailure
   }
 
   deinit { observation?.cancel(); http.close() }
@@ -65,7 +68,7 @@ public actor OpenCodeClient: RemoteSessionClient {
           try await Task.sleep(for: .seconds(1))
         }
       } catch {
-        await self?.observationFailed()
+        await self?.observationFailed(error)
       }
     }
   }
@@ -147,12 +150,13 @@ public actor OpenCodeClient: RemoteSessionClient {
     return running
   }
 
-  private func observationFailed() async {
+  private func observationFailed(_ error: any Error) async {
     guard !closed else { return }
     observing = false
     observation = nil
     isConnected = false
-    await onDisconnect?()
+    if let onConnectionFailure { await onConnectionFailure(error) }
+    else { await onDisconnect?() }
   }
 
   public func workspace() async throws -> ACPWorkspaceSnapshot? {
