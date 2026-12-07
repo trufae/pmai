@@ -1,6 +1,7 @@
 package org.mai.kotlin
 
 import android.content.Context
+import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
@@ -27,9 +28,12 @@ internal class ReplyPlayback(private val context: Context) {
         private set
     var error by mutableStateOf("")
         private set
+    var installVoiceIntent by mutableStateOf<Intent?>(null)
+        private set
 
     fun start(text: String) {
         stop()
+        installVoiceIntent = null
         error = ""
         if (text.isBlank()) {
             error = "This reply has no text to read."
@@ -63,7 +67,8 @@ internal class ReplyPlayback(private val context: Context) {
             ?: speaker.voices.orEmpty().filter { it.locale.language == locale.language && it.installedOffline }
                 .maxWithOrNull(compareBy<Voice>({ it.locale == locale }, { it.quality }))
         if (voice == null || speaker.setVoice(voice) != TextToSpeech.SUCCESS) {
-            fail("Install an offline voice for your language in Android’s text-to-speech settings.")
+            installVoiceIntent = Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA).setPackage(speaker.defaultEngine)
+            fail("Read aloud needs an offline voice for ${locale.displayLanguage}.")
             return
         }
         speaker.setAudioAttributes(audioAttributes)

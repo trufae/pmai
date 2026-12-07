@@ -1,6 +1,7 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 package org.mai.kotlin
 
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -647,7 +648,20 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
         if (dictation.error.isNotEmpty()) speechMessages.showSnackbar(dictation.error)
     }
     LaunchedEffect(playback.error) {
-        if (playback.error.isNotEmpty()) speechMessages.showSnackbar(playback.error)
+        if (playback.error.isNotEmpty()) {
+            val installVoice = playback.installVoiceIntent
+            val result = speechMessages.showSnackbar(playback.error,
+                actionLabel = installVoice?.let { "Install voice" }, withDismissAction = installVoice != null)
+            if (result == SnackbarResult.ActionPerformed && installVoice != null) {
+                try {
+                    context.startActivity(installVoice)
+                } catch (_: ActivityNotFoundException) {
+                    speechMessages.showSnackbar("Open Android’s text-to-speech settings to install an offline voice.")
+                } catch (_: SecurityException) {
+                    speechMessages.showSnackbar("Open Android’s text-to-speech settings to install an offline voice.")
+                }
+            }
+        }
     }
     val messages = state.activeMessages
     val pinnedMessages = remember(messages) { messages.filter { it.isPinned } }
