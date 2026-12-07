@@ -12,15 +12,34 @@ import kotlin.coroutines.resume
 
 internal fun String?.isAudioFileType(): Boolean = this?.startsWith("audio/") == true || this == "application/ogg"
 
+internal fun sharedAudioMime(mime: String?, name: String?, shareType: String?): String? {
+    if (mime.isAudioFileType()) return mime
+    if (mime != null && mime != "application/octet-stream") return null
+    val extension = name?.substringAfterLast('.', "")?.lowercase().orEmpty()
+    return when (extension) {
+        "mp3" -> "audio/mpeg"
+        "m4a" -> "audio/mp4"
+        "wav" -> "audio/wav"
+        "amr" -> "audio/amr"
+        "aac" -> "audio/aac"
+        "ogg", "opus" -> "audio/ogg"
+        "flac" -> "audio/flac"
+        "" -> shareType?.takeIf { it.isAudioFileType() }
+        else -> null
+    }
+}
+
 internal suspend fun Context.transcribeSharedAudio(uri: Uri, shareType: String?, provider: ProviderInfo, model: String): String {
-    val mime = contentResolver.getType(uri)?.takeIf { it.isAudioFileType() } ?: shareType?.takeIf { it.isAudioFileType() }
+    val name = runCatching { sharedFilename(uri) }.getOrNull()
+    val type = runCatching { contentResolver.getType(uri) }.getOrNull()
+    val mime = sharedAudioMime(type, name, shareType)
         ?: error("Android could not identify this file as audio.")
     val token = UUID.randomUUID().toString()
     val directory = filesDir.resolve("pocketmai/audio-inbox")
     require(directory.isDirectory || directory.mkdirs()) { "PocketMai could not prepare the audio file." }
     val staged = directory.resolve("$token.audio")
     try {
-        val filename = sharedFilename(uri)?.filterNot { it.isISOControl() || it == '"' }?.take(160)?.takeIf(String::isNotBlank)
+        val filename = name?.filterNot { it.isISOControl() || it == '"' }?.take(160)?.takeIf(String::isNotBlank)
             ?: "recording.${when (mime) {
                 "audio/mpeg" -> "mp3"
                 "audio/mp4", "audio/x-m4a" -> "m4a"

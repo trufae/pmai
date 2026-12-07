@@ -36,12 +36,20 @@ internal data class SharedContent(val text: String, val uris: List<Uri>, val arc
 }
 
 internal data class SharedDraft(val key: String, val newChatID: String? = null)
+internal data class SharedFileText(val files: List<Uri>, val text: String)
+
+private enum class TextExtraction { Document, Audio }
 
 internal data class IncomingShareState(
     val content: SharedContent? = null, val adding: Boolean = false, val error: String? = null, val added: SharedDraft? = null,
-    val processingText: String? = null, val extractedText: String? = null,
+    val processingText: String? = null, val documentText: SharedFileText? = null, val audioText: SharedFileText? = null,
+    val skippedAudio: List<Uri> = emptyList(),
 ) {
     val busy get() = adding || processingText != null
+    val extractedText get() = listOfNotNull(documentText?.text, audioText?.text).joinToString("\n\n").takeUnless(String::isEmpty)
+    val remainingFiles get() = content?.uris.orEmpty().filter {
+        it !in documentText?.files.orEmpty() && it !in audioText?.files.orEmpty() && it !in skippedAudio
+    }
 }
 
 internal class IncomingShares(
@@ -59,52 +67,71 @@ internal class IncomingShares(
         val result = runCatching { read(intent) }
         val content = result.getOrNull()
         saved[pendingKey] = content?.bundle()
-        mutableState.value = state.value.copy(content = content, extractedText = null,
+        mutableState.value = state.value.copy(content = content, documentText = null, audioText = null, skippedAudio = emptyList(),
             error = result.exceptionOrNull()?.message ?: if (content == null) "Share text or a file to start a draft." else null)
     }
 
     fun dismiss() {
         if (state.value.busy) return
         saved.remove<Bundle>(pendingKey)
-        mutableState.value = state.value.copy(content = null, error = null, extractedText = null)
+        mutableState.value = state.value.copy(content = null, error = null, documentText = null, audioText = null, skippedAudio = emptyList())
     }
 
     fun takeDraft() { mutableState.value = state.value.copy(added = null) }
 
-    fun useOriginalFiles() { mutableState.value = state.value.copy(extractedText = null, error = null) }
+    fun useOriginalDocuments() { mutableState.value = state.value.copy(documentText = null, error = null) }
 
-    fun extractDocumentText() {
-        val shareType = state.value.content?.mime
-        extractText("Extracting text…", "No text was found in the shared files.") { uris ->
-            uris.map { uri ->
-                val type = context.contentResolver.getType(uri) ?: shareType
-                if (isPdf(type, context.sharedFilename(uri))) context.recognizeSharedPdf(uri)
-                else context.recognizeSharedImage(uri)
-            }.filter(String::isNotBlank).joinToString("\n\n")
+    fun skipAudio(uris: List<Uri>) {
+        val current = state.value
+        if (!current.busy && current.remainingFiles.containsAll(uris)) {
+            mutableState.value = current.copy(skippedAudio = uris, error = null)
         }
     }
 
-    fun transcribeAudio(provider: ProviderInfo, model: String) {
+    fun extractDocumentText(uris: List<Uri>) {
+        val shareType = state.value.content?.mime
+        extractText(uris, TextExtraction.Document) { uri ->
+            val type = runCatching { context.contentResolver.getType(uri) }.getOrNull() ?: shareType
+            val name = runCatching { context.sharedFilename(uri) }.getOrNull()
+            if (isPdf(type, name)) context.recognizeSharedPdf(uri)
+            else context.recognizeSharedImage(uri)
+        }
+    }
+
+    fun transcribeAudio(uris: List<Uri>, provider: ProviderInfo, model: String) {
         val mime = state.value.content?.mime
-        extractText("Transcribing audio…", "The provider returned no transcript.") { uris ->
-            uris.map { context.transcribeSharedAudio(it, mime, provider, model) }.filter(String::isNotBlank).joinToString("\n\n")
+        extractText(uris, TextExtraction.Audio) { uri ->
+            context.transcribeSharedAudio(uri, mime, provider, model)
         }
     }
 
     fun cancelTextExtraction() { textOperation?.cancel() }
 
-    private fun extractText(description: String, emptyMessage: String, extract: suspend (List<Uri>) -> String) {
+    private fun extractText(uris: List<Uri>, kind: TextExtraction, extract: suspend (Uri) -> String) {
         val current = state.value
         val content = current.content ?: return
-        if (current.busy || content.archive || content.uris.isEmpty()) return
+        if (current.busy || content.archive || uris.isEmpty() || !current.remainingFiles.containsAll(uris)) return
+        val description = if (kind == TextExtraction.Document) "Extracting text…" else "Transcribing audio…"
         mutableState.value = current.copy(processingText = description, error = null)
         textOperation = scope.launch {
             try {
-                val text = withContext(Dispatchers.IO) { extract(content.uris) }
-                require(text.isNotBlank()) { emptyMessage }
-                require(text.length <= maximumSharedText) { "The result is too long to copy. Share fewer files or pages at a time." }
+                val extracted = withContext(Dispatchers.IO) {
+                    uris.mapNotNull { uri -> extract(uri).takeIf(String::isNotBlank)?.let { uri to it } }
+                }
+                require(extracted.isNotEmpty()) {
+                    if (kind == TextExtraction.Document) "No text was found in the shared files." else "The provider returned no transcript."
+                }
                 val latest = state.value
-                if (latest.content === content) mutableState.value = latest.copy(extractedText = text)
+                if (latest.content === content) {
+                    val previous = if (kind == TextExtraction.Document) latest.documentText else latest.audioText
+                    val result = SharedFileText(previous?.files.orEmpty() + extracted.map { it.first },
+                        (listOfNotNull(previous?.text) + extracted.map { it.second }).joinToString("\n\n"))
+                    val updated = if (kind == TextExtraction.Document) latest.copy(documentText = result) else latest.copy(audioText = result)
+                    require(updated.extractedText.orEmpty().length <= maximumSharedText) {
+                        "The result is too long to copy. Share fewer files or pages at a time."
+                    }
+                    mutableState.value = updated
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
@@ -131,8 +158,8 @@ internal class IncomingShares(
             val staged = mutableListOf<Attachment>()
             var applied = false
             try {
-                if (current.extractedText == null) withContext(Dispatchers.IO) {
-                    for (uri in content.uris) {
+                withContext(Dispatchers.IO) {
+                    for (uri in current.remainingFiles) {
                         staged += AttachmentImporter.import(context, uri, canAttachImages)
                         require(staged.size <= maxDraftAttachments) { "Attach at most $maxDraftAttachments items per message." }
                     }
@@ -146,7 +173,8 @@ internal class IncomingShares(
                 val latest = state.value
                 if (latest.content === content) {
                     saved.remove<Bundle>(pendingKey)
-                    mutableState.value = latest.copy(content = null, adding = false, extractedText = null, added = target)
+                    mutableState.value = latest.copy(content = null, adding = false, documentText = null, audioText = null,
+                        skippedAudio = emptyList(), added = target)
                 } else {
                     mutableState.value = latest.copy(adding = false, added = target)
                 }

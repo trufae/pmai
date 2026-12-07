@@ -114,7 +114,9 @@ native build automatically. Each variant has separate staged native libraries.
   selectable text use that text. For a shared audio file, choose
   **Transcribe audio** and confirm the configured endpoint that will receive it.
   The endpoint must support OpenAI-compatible audio transcriptions. You can copy
-  extracted text or add it to a local or paired chat draft before sending.
+  extracted text or add it to a local or paired chat draft with any other shared
+  attachments. When a share includes other files, **Skip audio** keeps them without
+  sending the recordings to a provider.
 * **Hosts:** local and saved remote hosts, pinning, renaming, removal,
   reconnect/disconnect, host workspaces and saved/discovered remote sessions.
   Use `/remote serve --protocol forwiroh` in pmai, scan its QR or paste its connection link,

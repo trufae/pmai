@@ -22,6 +22,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
@@ -32,9 +33,9 @@ import kotlinx.coroutines.withContext
 @Composable internal fun IncomingShareReview(
     share: IncomingShareState, currentKey: String?, currentTitle: String,
     addToDraft: (String?) -> Unit, importArchive: (Uri) -> Unit, dismiss: () -> Unit,
-    extractDocumentText: () -> Unit, useOriginalFiles: () -> Unit,
+    extractDocumentText: (List<Uri>) -> Unit, useOriginalDocuments: () -> Unit,
     transcriptionProviders: List<ProviderInfo>, selectedProviderID: String,
-    transcribeAudio: (ProviderInfo, String) -> Unit, cancelTextExtraction: () -> Unit,
+    transcribeAudio: (List<Uri>, ProviderInfo, String) -> Unit, skipAudio: (List<Uri>) -> Unit, cancelTextExtraction: () -> Unit,
 ) {
     val content = share.content
     if (content == null) {
@@ -60,20 +61,25 @@ import kotlinx.coroutines.withContext
                 val markdown = content.uris.singleOrNull()?.takeIf { uri ->
                     runCatching { context.isMarkdownFile(uri) }.getOrDefault(false)
                 }
-                val types = content.uris.map { uri -> runCatching { context.contentResolver.getType(uri) }.getOrNull() }
-                val extractable = types.isNotEmpty() && types.zip(content.uris).all { (mime, uri) ->
+                val audio = mutableListOf<Uri>()
+                val extractable = mutableListOf<Uri>()
+                for (uri in content.uris) {
+                    val mime = runCatching { context.contentResolver.getType(uri) }.getOrNull()
+                    val name = runCatching { context.sharedFilename(uri) }.getOrNull()
                     val type = mime ?: content.mime
-                    type?.startsWith("image/") == true || type == "application/pdf" ||
-                        isPdf(type, runCatching { context.sharedFilename(uri) }.getOrNull())
-                }
-                val audio = types.isNotEmpty() && types.all { mime ->
-                    mime.isAudioFileType() || ((mime == null || mime == "application/octet-stream") && content.mime.isAudioFileType())
+                    when {
+                        sharedAudioMime(mime, name, content.mime) != null -> audio.add(uri)
+                        type?.startsWith("image/") == true || isPdf(type, name) -> extractable.add(uri)
+                    }
                 }
                 SharedFileActions(markdown, extractable, audio, ready = true)
             }
         }
     }
     var chooseAudioProvider by rememberSaveable(content) { mutableStateOf(false) }
+    val remaining = share.remainingFiles
+    val documents = actions.extractable.filter { it in remaining }
+    val audio = actions.audio.filter { it in remaining }
     ModalBottomSheet(onDismissRequest = dismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true,
             confirmValueChange = { !share.busy || it != SheetValue.Hidden })) {
@@ -100,22 +106,36 @@ import kotlinx.coroutines.withContext
                     .verticalScroll(rememberScrollState())) { Text(extracted) }
                 Row(Modifier.padding(horizontal = 16.dp)) {
                     TextButton(onClick = { copyText(context, extracted) }) { Text("Copy text") }
-                    if (!actions.audio) TextButton(enabled = !share.busy, onClick = useOriginalFiles) { Text("Use original files") }
+                    if (share.documentText != null) {
+                        TextButton(enabled = !share.busy, onClick = useOriginalDocuments) { Text("Use original images or PDFs") }
+                    }
                 }
-            } else if (actions.extractable) {
+            }
+            if (documents.isNotEmpty()) {
                 ListItem(headlineContent = { Text("Extract text") },
                     leadingContent = { Icon(Icons.Outlined.DocumentScanner, null) },
-                    modifier = Modifier.clickable(enabled = !share.busy, onClick = extractDocumentText))
-            } else if (actions.audio) {
-                ListItem(headlineContent = { Text("Transcribe audio") }, leadingContent = { Icon(Icons.Outlined.GraphicEq, null) },
-                    modifier = Modifier.clickable(enabled = !share.busy) { chooseAudioProvider = true })
+                    modifier = Modifier.clickable(enabled = !share.busy) { extractDocumentText(documents) })
             }
-            if ((actions.ready || content.uris.isEmpty()) && (!actions.audio || extracted != null)) {
-                if (currentKey != null) ListItem(headlineContent = { Text(if (extracted == null) "Add to current chat" else "Add text to current chat") },
+            if (audio.isNotEmpty()) {
+                val canSkip = remaining.any { it !in audio } || content.text.isNotBlank() || extracted != null
+                ListItem(headlineContent = { Text("Transcribe audio") }, leadingContent = { Icon(Icons.Outlined.GraphicEq, null) },
+                    trailingContent = if (canSkip) ({
+                        TextButton(enabled = !share.busy, onClick = { skipAudio(audio) }) { Text("Skip audio") }
+                    }) else null,
+                    modifier = Modifier.clickable(enabled = !share.busy) { chooseAudioProvider = true })
+            } else if (share.skippedAudio.isNotEmpty()) {
+                Row(Modifier.padding(start = 24.dp, end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Audio skipped", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                    TextButton(enabled = !share.busy, onClick = { skipAudio(emptyList()) }) { Text("Undo") }
+                }
+            }
+            if ((actions.ready || content.uris.isEmpty()) && audio.isEmpty()) {
+                val textOnly = extracted != null && remaining.isEmpty()
+                if (currentKey != null) ListItem(headlineContent = { Text(if (textOnly) "Add text to current chat" else "Add to current chat") },
                     supportingContent = { Text(currentTitle, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     leadingContent = { Icon(Icons.AutoMirrored.Outlined.Chat, null) },
                     modifier = Modifier.clickable(enabled = !share.busy) { addToDraft(currentKey) })
-                ListItem(headlineContent = { Text(if (extracted == null) "New chat on this device" else "Add text to a new chat") },
+                ListItem(headlineContent = { Text(if (textOnly) "Add text to a new chat" else "New chat on this device") },
                     leadingContent = { Icon(Icons.Outlined.Add, null) },
                     modifier = Modifier.clickable(enabled = !share.busy) { addToDraft(null) })
             }
@@ -125,14 +145,15 @@ import kotlinx.coroutines.withContext
             }
         }
     }
-    if (chooseAudioProvider && actions.audio) AudioTranscriptionDialog(transcriptionProviders, selectedProviderID,
+    if (chooseAudioProvider && audio.isNotEmpty()) AudioTranscriptionDialog(transcriptionProviders, selectedProviderID,
         onDismiss = { chooseAudioProvider = false }, onTranscribe = { provider, model ->
             chooseAudioProvider = false
-            transcribeAudio(provider, model)
+            transcribeAudio(audio, provider, model)
         })
 }
 
-private data class SharedFileActions(val markdown: Uri? = null, val extractable: Boolean = false, val audio: Boolean = false, val ready: Boolean = false)
+private data class SharedFileActions(val markdown: Uri? = null, val extractable: List<Uri> = emptyList(),
+    val audio: List<Uri> = emptyList(), val ready: Boolean = false)
 
 @Composable private fun AudioTranscriptionDialog(providers: List<ProviderInfo>, selectedProviderID: String,
     onDismiss: () -> Unit, onTranscribe: (ProviderInfo, String) -> Unit) {

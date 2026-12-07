@@ -244,10 +244,10 @@ private enum class ProviderRoute { ChooseModel, SetUp }
         state.activeTitle.takeUnless { state.isIncognito }.orEmpty(),
         addToDraft = { key -> model.incomingShares.addToDraft(key, state.canAttachImagesTo(key)) },
         importArchive = model.conversationFiles::import, dismiss = model.incomingShares::dismiss,
-        extractDocumentText = model.incomingShares::extractDocumentText, useOriginalFiles = model.incomingShares::useOriginalFiles,
+        extractDocumentText = model.incomingShares::extractDocumentText, useOriginalDocuments = model.incomingShares::useOriginalDocuments,
         transcriptionProviders = state.providers.filter { it.kind == "openai" && it.baseURL.isNotBlank() },
         selectedProviderID = state.selectedProviderID, transcribeAudio = model.incomingShares::transcribeAudio,
-        cancelTextExtraction = model.incomingShares::cancelTextExtraction)
+        skipAudio = model.incomingShares::skipAudio, cancelTextExtraction = model.incomingShares::cancelTextExtraction)
     LaunchedEffect(share.added) {
         val target = share.added ?: return@LaunchedEffect
         model.incomingShares.takeDraft()
