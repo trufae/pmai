@@ -630,10 +630,11 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
     val dictation = rememberChatDictation(draftKey)
     val playback = rememberReplyPlayback(draftKey)
     val dictating = dictation.phase != DictationPhase.Idle
+    val hostDisconnected = state.isRemote && !state.remote.connected && state.remote.conversationID.isNotEmpty()
     val composerReady = draftKey != null && !dictating && !importingAttachments && !model.hasPendingSend
     val canSendNow = composerReady && !state.busy &&
         (if (state.isRemote) state.remote.connected else state.model.isNotBlank())
-    val canQueue = composerReady && state.activeReplyID.isNotEmpty()
+    val canQueue = composerReady && !hostDisconnected && state.activeReplyID.isNotEmpty()
     val hasDraft = editor.field.text.isNotBlank() || draft.attachments.isNotEmpty()
     val advancingFollowUps = draftKey != null && model.advancingFollowUpsKey == draftKey
     var showFollowUps by rememberSaveable(draftKey) { mutableStateOf(false) }
@@ -699,7 +700,7 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
         }
     } else true
     val showIssue = retry != null || replyError.isNotEmpty()
-    val showWorking = state.busy && retry == null
+    val showWorking = state.busy && !hostDisconnected && retry == null
     val endIndex = runs.size + listOf(showActivity, showStream, showWorking, showIssue).count { it }
     var followLatest by rememberSaveable { mutableStateOf(true) }
     val submitDraft = {
@@ -820,11 +821,12 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                 if (!state.isRemote && state.model.isEmpty()) TextButton(onClick = onProviders) {
                     Icon(Icons.Outlined.Settings, null); Spacer(Modifier.width(8.dp)); Text("Set up a provider")
                 }
-                if (state.isRemote && !state.remote.connected && !state.remote.busy && state.remote.conversationID.isNotEmpty()) {
+                if (hostDisconnected) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        if (state.remote.busy) CircularProgressIndicator(Modifier.padding(end = 8.dp).size(16.dp), strokeWidth = 2.dp)
                         Text(state.remote.status.ifBlank { "Disconnected" }, Modifier.weight(1f),
                             style = MaterialTheme.typography.labelMedium)
-                        TextButton(onClick = {
+                        if (!state.remote.busy) TextButton(onClick = {
                             model.command("remoteOpen", "id" to state.remote.conversationID, "cwd" to state.remote.folder)
                         }) { Text("Reconnect") }
                     }
@@ -857,7 +859,9 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                             .semantics { contentDescription = "Queue follow-up" }) { Icon(Icons.Outlined.ScheduleSend, null) }
                     } else if (state.busy) {
                         FilledIconButton(onClick = { model.stopReply(draftKey) },
-                            modifier = Modifier.size(56.dp)) { Icon(Icons.Outlined.Stop, "Stop reply") }
+                            modifier = Modifier.size(56.dp)) {
+                            Icon(Icons.Outlined.Stop, if (hostDisconnected) "Cancel connection" else "Stop reply")
+                        }
                     } else FilledIconButton(onClick = submitDraft, enabled = canSendNow && hasDraft,
                         modifier = Modifier.size(56.dp)) { Icon(Icons.AutoMirrored.Outlined.Send, "Send message") }
                 }
