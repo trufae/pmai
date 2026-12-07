@@ -30,6 +30,7 @@ import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteType
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -112,6 +113,8 @@ private enum class ProviderRoute { ChooseModel, SetUp }
     var workspaceScreen by rememberSaveable { mutableStateOf("") }
     var runningApp by rememberSaveable { mutableStateOf("") }
     var providerRoute by rememberSaveable { mutableStateOf<ProviderRoute?>(null) }
+    val screenState = rememberSaveableStateHolder()
+    val wideWindow = LocalConfiguration.current.screenWidthDp >= 840
     LaunchedEffect(invitation) {
         if (invitation.isNotEmpty()) {
             providerRoute = null
@@ -126,7 +129,8 @@ private enum class ProviderRoute { ChooseModel, SetUp }
         }
         return
     }
-    BackHandler(enabled = !terminal && (providerRoute != null || runningApp.isNotEmpty() || detail || destination != Destination.Chats)) {
+    BackHandler(enabled = !terminal && (providerRoute != null || runningApp.isNotEmpty() ||
+        (detail && !wideWindow) || destination != Destination.Chats)) {
         when {
             providerRoute != null -> providerRoute = null
             runningApp.isNotEmpty() -> runningApp = ""
@@ -149,8 +153,7 @@ private enum class ProviderRoute { ChooseModel, SetUp }
         })
         return
     }
-    val hideNavigation = providerRoute != null ||
-        (destination == Destination.Chats && detail && LocalConfiguration.current.screenWidthDp < 840)
+    val hideNavigation = providerRoute != null || (destination == Destination.Chats && detail && !wideWindow)
     if (terminal) TerminalScreen(model)
     else NavigationSuiteScaffold(layoutType = if (hideNavigation) NavigationSuiteType.None
         else NavigationSuiteScaffoldDefaults.calculateFromAdaptiveInfo(currentWindowAdaptiveInfo()), navigationSuiteItems = {
@@ -165,23 +168,25 @@ private enum class ProviderRoute { ChooseModel, SetUp }
                     ProvidersScreen(state, model, startSetup = route == ProviderRoute.SetUp, onClose = { providerRoute = null })
                     return@Box
                 }
-                when (destination) {
-                    Destination.Chats -> ChatsScreen(state, drafts, model, detail, onDetail = { detail = it },
-                        onHosts = { destination = Destination.Hosts }, onSettings = { destination = Destination.Settings },
-                        onPairHost = {
-                            destination = Destination.Hosts
-                            addingHost = true
-                        },
-                        onProviders = {
-                            providerRoute = if (state.model.isBlank()) ProviderRoute.SetUp else ProviderRoute.ChooseModel
-                        },
-                        onWorkspace = { if (it == "console") model.openTerminal() else workspaceScreen = it })
-                    Destination.Hosts -> HostsScreen(state, model, onAdd = { addingHost = true }, onOpen = {
-                        destination = Destination.Chats; detail = false
-                    })
-                    Destination.Apps -> WebXdcLibrary(state, model, onOpen = { runningApp = it })
-                    Destination.Settings -> SettingsScreen(state, model, theme, onTheme,
-                        onProviders = { providerRoute = ProviderRoute.ChooseModel })
+                screenState.SaveableStateProvider(destination.name) {
+                    when (destination) {
+                        Destination.Chats -> ChatsScreen(state, drafts, model, detail, wideWindow, onDetail = { detail = it },
+                            onHosts = { destination = Destination.Hosts }, onSettings = { destination = Destination.Settings },
+                            onPairHost = {
+                                destination = Destination.Hosts
+                                addingHost = true
+                            },
+                            onProviders = {
+                                providerRoute = if (state.model.isBlank()) ProviderRoute.SetUp else ProviderRoute.ChooseModel
+                            },
+                            onWorkspace = { if (it == "console") model.openTerminal() else workspaceScreen = it })
+                        Destination.Hosts -> HostsScreen(state, model, onAdd = { addingHost = true }, onOpen = {
+                            destination = Destination.Chats; detail = false
+                        })
+                        Destination.Apps -> WebXdcLibrary(state, model, onOpen = { runningApp = it })
+                        Destination.Settings -> SettingsScreen(state, model, theme, onTheme,
+                            onProviders = { providerRoute = ProviderRoute.ChooseModel })
+                    }
                 }
             }
         }
@@ -206,16 +211,17 @@ private enum class ProviderRoute { ChooseModel, SetUp }
 }
 
 @Composable private fun ChatsScreen(
-    state: AppState, drafts: Map<String, ChatDraft>, model: MaiViewModel, detail: Boolean,
+    state: AppState, drafts: Map<String, ChatDraft>, model: MaiViewModel, detail: Boolean, wideWindow: Boolean,
     onDetail: (Boolean) -> Unit, onHosts: () -> Unit, onPairHost: () -> Unit, onSettings: () -> Unit, onProviders: () -> Unit,
     onWorkspace: (String) -> Unit,
 ) {
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val starting = !detail && !state.isRemote && state.chats.isEmpty() && state.model.isBlank() &&
-            drafts.keys.none { it.startsWith("local:") }
-        val expanded = maxWidth >= 840.dp && !starting
-        Row(Modifier.fillMaxSize()) {
-            if (expanded || !detail) {
+    val panes = rememberSaveableStateHolder()
+    val starting = !detail && !state.isRemote && state.chats.isEmpty() && state.model.isBlank() &&
+        drafts.keys.none { it.startsWith("local:") }
+    val expanded = wideWindow && !starting
+    Row(Modifier.fillMaxSize()) {
+        if (expanded || !detail) {
+            panes.SaveableStateProvider("history") {
                 ChatList(state, drafts, model, Modifier.then(if (expanded) Modifier.width(340.dp) else Modifier.fillMaxWidth()),
                     onOpen = { onDetail(true) }, onHosts = onHosts, onWorkspace = onWorkspace,
                     starting = starting, onSetUp = {
@@ -224,11 +230,15 @@ private enum class ProviderRoute { ChooseModel, SetUp }
                     },
                     onPairHost = onPairHost)
             }
-            if (expanded) VerticalDivider()
-            if (expanded || detail) key(state.draftKey) {
-                ConversationScreen(state, drafts[state.draftKey] ?: ChatDraft(), model, Modifier.weight(1f),
-                    showBack = !expanded, onBack = { onDetail(false) }, onSettings = onSettings, onProviders = onProviders,
-                    onWorkspace = onWorkspace)
+        }
+        if (expanded) VerticalDivider()
+        if (expanded || detail) {
+            panes.SaveableStateProvider("conversation") {
+                key(state.draftKey) {
+                    ConversationScreen(state, drafts[state.draftKey] ?: ChatDraft(), model, Modifier.weight(1f),
+                        showBack = !expanded, onBack = { onDetail(false) }, onSettings = onSettings, onProviders = onProviders,
+                        onWorkspace = onWorkspace)
+                }
             }
         }
     }
