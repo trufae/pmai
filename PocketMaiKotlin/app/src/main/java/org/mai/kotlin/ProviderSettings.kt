@@ -3,46 +3,81 @@ package org.mai.kotlin
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import java.util.UUID
 
-@Composable internal fun ProviderManager(state: AppState, model: MaiViewModel) {
-    var adding by remember { mutableStateOf(false) }
-    var editing by remember { mutableStateOf<ProviderInfo?>(null) }
+@Composable internal fun ProvidersScreen(state: AppState, model: MaiViewModel, startSetup: Boolean, onClose: () -> Unit) {
+    val selected = state.providers.firstOrNull { it.id == state.selectedProviderID }
+    var adding by rememberSaveable { mutableStateOf(startSetup && selected == null) }
+    var editingID by rememberSaveable { mutableStateOf(if (startSetup) selected?.id else null) }
+    val editing = state.providers.firstOrNull { it.id == editingID }
     var removing by remember { mutableStateOf<ProviderInfo?>(null) }
     val enabled = !state.generating && !state.loadingModels
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Spacer(Modifier.height(8.dp))
-        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            Text("Providers", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-            IconButton(onClick = { adding = true }, enabled = enabled) { Icon(Icons.Outlined.Add, "Add provider") }
-        }
-        Text("Save multiple endpoints and choose the provider for your chat. Each keeps its own key and default model.")
-        state.providers.forEach { provider ->
-            ElevatedCard(Modifier.fillMaxWidth()) {
-                ListItem(headlineContent = { Text(provider.name) }, supportingContent = { Column {
-                    Text(provider.baseURL, style = MaterialTheme.typography.bodySmall)
-                    if (provider.model.isNotEmpty()) Text(provider.model, style = MaterialTheme.typography.labelMedium)
-                } }, leadingContent = { RadioButton(provider.id == state.selectedProviderID, onClick = null) },
-                    modifier = Modifier.clickable(enabled = enabled) { model.command("selectProvider", "id" to provider.id) },
-                    trailingContent = { IconButton(onClick = { editing = provider }, enabled = enabled) { Icon(Icons.Outlined.Edit, "Edit ${provider.name}") } })
-                Row(Modifier.padding(horizontal = 12.dp)) {
-                    if (provider.id == state.selectedProviderID) TextButton(onClick = { model.command("models") }, enabled = enabled) { Text("Find models") }
-                    Spacer(Modifier.weight(1f))
-                    TextButton(onClick = { removing = provider }, enabled = enabled && state.providers.size > 1) { Text("Remove") }
+    Scaffold(topBar = {
+        TopAppBar(title = { Text("Providers & models") }, navigationIcon = {
+            IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") }
+        }, actions = {
+            if (state.model.isNotBlank()) TextButton(onClick = onClose) { Text("Done") }
+        })
+    }) { padding ->
+        Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
+            LazyColumn(Modifier.widthIn(max = 600.dp).fillMaxHeight(),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(state.providers, key = { it.id }) { provider ->
+                    OutlinedCard(Modifier.fillMaxWidth()) {
+                        ListItem(headlineContent = { Text(provider.name) }, supportingContent = { Text(provider.baseURL) },
+                            leadingContent = { RadioButton(provider.id == state.selectedProviderID, onClick = null) },
+                            modifier = Modifier.clickable(enabled = enabled) { model.command("selectProvider", "id" to provider.id) },
+                            trailingContent = {
+                                IconButton(onClick = { editingID = provider.id }, enabled = enabled) {
+                                    Icon(Icons.Outlined.Edit, "Edit ${provider.name}")
+                                }
+                            })
+                    }
+                }
+                item {
+                    TextButton(onClick = { adding = true }, enabled = enabled) {
+                        Icon(Icons.Outlined.Add, null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Add provider")
+                    }
+                }
+                if (selected != null) {
+                    item {
+                        HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text("Model", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                            TextButton(onClick = { model.command("models") }, enabled = enabled) { Text("Find models") }
+                        }
+                        if (state.loadingModels) LinearProgressIndicator(Modifier.fillMaxWidth())
+                        else if (state.model.isBlank() && state.models.isEmpty()) Text(
+                            "Find models or enter a model ID in the provider settings.",
+                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    items((listOf(state.model) + state.models).filter { it.isNotBlank() }.distinct(), key = { it }) { id ->
+                        ListItem(headlineContent = { Text(id) }, leadingContent = {
+                            RadioButton(selected = state.model == id, onClick = null)
+                        }, modifier = Modifier.clickable(enabled = enabled) { model.command("model", "id" to id) })
+                    }
                 }
             }
         }
-        OutlinedButton(onClick = { adding = true }, enabled = enabled, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Outlined.Add, null); Spacer(Modifier.width(8.dp)); Text("Add provider") }
     }
     if (adding || editing != null) {
         val id = remember(editing?.id) { editing?.id ?: UUID.randomUUID().toString() }
@@ -51,20 +86,24 @@ import java.util.UUID
         var key by remember(id) { mutableStateOf(editing?.apiKey.orEmpty()) }
         var selectedModel by remember(id) { mutableStateOf(editing?.model.orEmpty()) }
         var reveal by remember { mutableStateOf(false) }
-        ModalBottomSheet(onDismissRequest = { adding = false; editing = null }) {
+        val closeEditor = { adding = false; editingID = null }
+        ModalBottomSheet(onDismissRequest = closeEditor) {
             Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Text(if (adding) "Add provider" else "Edit provider", style = MaterialTheme.typography.headlineSmall)
                 OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(url, { url = it }, label = { Text("API base URL") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(key, { key = it }, label = { Text("API key") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                OutlinedTextField(key, { key = it }, label = { Text("API key (if required)") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                     visualTransformation = if (reveal) VisualTransformation.None else PasswordVisualTransformation(), trailingIcon = {
                         IconButton(onClick = { reveal = !reveal }) { Icon(if (reveal) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility, if (reveal) "Hide API key" else "Show API key") }
                     })
                 OutlinedTextField(selectedModel, { selectedModel = it }, label = { Text("Default model ID") }, supportingText = { Text("Enter a model ID or use Find models after saving.") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Button(onClick = {
                     model.command("provider", "id" to id, "name" to name.trim(), "baseURL" to url.trim(), "apiKey" to key, "model" to selectedModel.trim())
-                    adding = false; editing = null
+                    closeEditor()
                 }, enabled = name.isNotBlank() && (url.startsWith("http://") || url.startsWith("https://")), modifier = Modifier.fillMaxWidth()) { Text("Save provider") }
+                if (editing != null && state.providers.size > 1) {
+                    TextButton(onClick = { removing = editing; closeEditor() }) { Text("Remove provider") }
+                }
             }
         }
     }

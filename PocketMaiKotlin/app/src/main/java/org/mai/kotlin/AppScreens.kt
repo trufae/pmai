@@ -44,8 +44,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -95,6 +93,8 @@ private enum class Destination(val label: String, val icon: ImageVector) {
     Settings("Settings", Icons.Outlined.Settings),
 }
 
+private enum class ProviderRoute { ChooseModel, SetUp }
+
 @Composable fun PocketMaiApp(
     state: AppState, draft: String, attachments: List<Attachment>, model: MaiViewModel, theme: String, onTheme: (String) -> Unit,
     invitation: String, consumeInvitation: () -> Unit,
@@ -106,8 +106,10 @@ private enum class Destination(val label: String, val icon: ImageVector) {
     var hostInvitation by rememberSaveable { mutableStateOf("") }
     var workspaceScreen by rememberSaveable { mutableStateOf("") }
     var runningApp by rememberSaveable { mutableStateOf("") }
+    var providerRoute by rememberSaveable { mutableStateOf<ProviderRoute?>(null) }
     LaunchedEffect(invitation) {
         if (invitation.isNotEmpty()) {
+            providerRoute = null
             hostInvitation = invitation; addingHost = true; destination = Destination.Hosts
             consumeInvitation()
         }
@@ -119,8 +121,9 @@ private enum class Destination(val label: String, val icon: ImageVector) {
         }
         return
     }
-    BackHandler(enabled = !terminal && (runningApp.isNotEmpty() || detail || destination != Destination.Chats)) {
+    BackHandler(enabled = !terminal && (providerRoute != null || runningApp.isNotEmpty() || detail || destination != Destination.Chats)) {
         when {
+            providerRoute != null -> providerRoute = null
             runningApp.isNotEmpty() -> runningApp = ""
             destination != Destination.Chats -> destination = Destination.Chats
             else -> detail = false
@@ -141,7 +144,8 @@ private enum class Destination(val label: String, val icon: ImageVector) {
         })
         return
     }
-    val hideNavigation = destination == Destination.Chats && detail && LocalConfiguration.current.screenWidthDp < 840
+    val hideNavigation = providerRoute != null ||
+        (destination == Destination.Chats && detail && LocalConfiguration.current.screenWidthDp < 840)
     if (terminal) TerminalScreen(model)
     else NavigationSuiteScaffold(layoutType = if (hideNavigation) NavigationSuiteType.None
         else NavigationSuiteScaffoldDefaults.calculateFromAdaptiveInfo(currentWindowAdaptiveInfo()), navigationSuiteItems = {
@@ -152,15 +156,23 @@ private enum class Destination(val label: String, val icon: ImageVector) {
     }) {
         Scaffold(snackbarHost = { SnackbarHost(snackbar) }, contentWindowInsets = WindowInsets(0)) { padding ->
             Box(Modifier.fillMaxSize().padding(padding)) {
+                providerRoute?.let { route ->
+                    ProvidersScreen(state, model, startSetup = route == ProviderRoute.SetUp, onClose = { providerRoute = null })
+                    return@Box
+                }
                 when (destination) {
                     Destination.Chats -> ChatsScreen(state, draft, attachments, model, detail, onDetail = { detail = it },
                         onHosts = { destination = Destination.Hosts }, onSettings = { destination = Destination.Settings },
+                        onProviders = {
+                            providerRoute = if (state.model.isBlank()) ProviderRoute.SetUp else ProviderRoute.ChooseModel
+                        },
                         onWorkspace = { if (it == "console") model.openTerminal() else workspaceScreen = it })
                     Destination.Hosts -> HostsScreen(state, model, onAdd = { addingHost = true }, onOpen = {
                         destination = Destination.Chats; detail = false
                     })
                     Destination.Apps -> WebXdcLibrary(state, model, onOpen = { runningApp = it })
-                    Destination.Settings -> SettingsScreen(state, model, theme, onTheme)
+                    Destination.Settings -> SettingsScreen(state, model, theme, onTheme,
+                        onProviders = { providerRoute = ProviderRoute.ChooseModel })
                 }
             }
         }
@@ -186,7 +198,8 @@ private enum class Destination(val label: String, val icon: ImageVector) {
 
 @Composable private fun ChatsScreen(
     state: AppState, draft: String, attachments: List<Attachment>, model: MaiViewModel, detail: Boolean,
-    onDetail: (Boolean) -> Unit, onHosts: () -> Unit, onSettings: () -> Unit, onWorkspace: (String) -> Unit,
+    onDetail: (Boolean) -> Unit, onHosts: () -> Unit, onSettings: () -> Unit, onProviders: () -> Unit,
+    onWorkspace: (String) -> Unit,
 ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val expanded = maxWidth >= 840.dp
@@ -197,7 +210,8 @@ private enum class Destination(val label: String, val icon: ImageVector) {
             }
             if (expanded) VerticalDivider()
             if (expanded || detail) ConversationScreen(state, draft, attachments, model, Modifier.weight(1f),
-                showBack = !expanded, onBack = { onDetail(false) }, onSettings = onSettings, onWorkspace = onWorkspace)
+                showBack = !expanded, onBack = { onDetail(false) }, onSettings = onSettings, onProviders = onProviders,
+                onWorkspace = onWorkspace)
         }
     }
 }
@@ -309,7 +323,7 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
 
 @Composable private fun ConversationScreen(
     state: AppState, draft: String, attachments: List<Attachment>, model: MaiViewModel, modifier: Modifier,
-    showBack: Boolean, onBack: () -> Unit, onSettings: () -> Unit, onWorkspace: (String) -> Unit,
+    showBack: Boolean, onBack: () -> Unit, onSettings: () -> Unit, onProviders: () -> Unit, onWorkspace: (String) -> Unit,
 ) {
     val context = LocalContext.current
     val appearance = remember(context) { context.getSharedPreferences("appearance", Context.MODE_PRIVATE) }
@@ -336,8 +350,8 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
             model.command("awake", "enabled" to (!state.awake).toString())
         }) { Column {
             Text(state.activeTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(if (state.isRemote) state.remote.status else state.model.ifEmpty { "Choose a model in Settings" },
-                modifier = Modifier.clickable(onClick = onSettings),
+            Text(if (state.isRemote) state.remote.status else state.model.ifEmpty { "Choose a model" },
+                modifier = Modifier.clickable(onClick = if (state.isRemote) onSettings else onProviders),
                 style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         } } }, navigationIcon = {
@@ -357,8 +371,8 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
     }, bottomBar = {
         Surface(tonalElevation = 3.dp) {
             Column(Modifier.imePadding().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp)) {
-                if (!state.isRemote && state.model.isEmpty()) TextButton(onClick = onSettings) {
-                    Icon(Icons.Outlined.Settings, null); Spacer(Modifier.width(8.dp)); Text("Set up a provider to start chatting")
+                if (!state.isRemote && state.model.isEmpty()) TextButton(onClick = onProviders) {
+                    Icon(Icons.Outlined.Settings, null); Spacer(Modifier.width(8.dp)); Text("Set up a provider")
                 }
                 ComposerAttachments(attachments, model)
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -605,7 +619,9 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
         } }, confirmButton = {}, dismissButton = { TextButton(onClick = { answer(null) }) { Text("Deny") } })
 }
 
-@Composable private fun SettingsScreen(state: AppState, model: MaiViewModel, theme: String, onTheme: (String) -> Unit) {
+@Composable private fun SettingsScreen(
+    state: AppState, model: MaiViewModel, theme: String, onTheme: (String) -> Unit, onProviders: () -> Unit,
+) {
     var section by rememberSaveable { mutableStateOf("General") }
     var editingPrompt by remember { mutableStateOf<Prompt?>(null) }
     var addingPrompt by remember { mutableStateOf(false) }
@@ -625,19 +641,20 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
             return@Scaffold
         }
         LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            item { Text("Make it yours", style = MaterialTheme.typography.headlineSmall) }
+            item {
+                ListItem(headlineContent = { Text("Providers & models") },
+                    supportingContent = { Text(state.model.ifBlank { "Set up a provider or choose a model" }) },
+                    leadingContent = { Icon(Icons.Outlined.Tune, null) },
+                    trailingContent = { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null) },
+                    modifier = Modifier.clickable(onClick = onProviders))
+                HorizontalDivider()
+            }
             item { Text("Appearance", style = MaterialTheme.typography.titleMedium) }
             item { SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                 listOf("system", "light", "dark").forEachIndexed { index, item ->
                     SegmentedButton(selected = theme == item, onClick = { onTheme(item) }, shape = SegmentedButtonDefaults.itemShape(index, 3)) { Text(item.replaceFirstChar { it.uppercase() }) }
                 }
             } }
-            item { HorizontalDivider(); ProviderManager(state, model) }
-            if (state.loadingModels) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-            if (state.status == "Provider saved") item { Text("Provider saved", color = MaterialTheme.colorScheme.primary) }
-            items(state.models, key = { it }) { id -> ListItem(headlineContent = { Text(id) }, leadingContent = {
-                RadioButton(selected = state.model == id, onClick = null)
-            }, modifier = Modifier.clickable(enabled = !state.generating) { model.command("model", "id" to id) }) }
             item { HorizontalDivider(); Spacer(Modifier.height(16.dp)); Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("System prompts", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
                 IconButton(onClick = { addingPrompt = true }, enabled = !state.generating) { Icon(Icons.Outlined.Add, "Add prompt") }
