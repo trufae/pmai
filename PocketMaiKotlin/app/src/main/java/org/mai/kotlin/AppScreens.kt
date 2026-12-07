@@ -802,7 +802,12 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
         var expanded by remember(message.id) { mutableStateOf(!reasoning) }
         Column(Modifier.fillMaxWidth()) {
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(if (reasoning) "Reasoning" else "PocketMai", Modifier.weight(1f),
+                val label = when {
+                    reasoning -> "Reasoning"
+                    message.isPartialReply -> "Partial reply"
+                    else -> "PocketMai"
+                }
+                Text(label, Modifier.weight(1f),
                     style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                 if (reasoning) TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "Hide" else "Show") }
                 if (openActions != null) {

@@ -471,6 +471,8 @@ public struct AgentMessage: Codable, Equatable, PinnableMessage, Sendable {
   public var context: AgentMessageContext? = nil
   public var rating: MessageRating? = nil
   public var storedCompletion: StoredChatCompletion? = nil
+  /// The visible part of a reply after an interrupted turn.
+  public var isPartialReply = false
 
   public init(
     id: String = UUID().uuidString,
@@ -486,6 +488,7 @@ public struct AgentMessage: Codable, Equatable, PinnableMessage, Sendable {
 
   private enum CodingKeys: String, CodingKey {
     case id, role, content, providerState, isPinned, context, rating, storedCompletion
+    case isPartialReply
   }
 
   public init(from decoder: Decoder) throws {
@@ -497,6 +500,7 @@ public struct AgentMessage: Codable, Equatable, PinnableMessage, Sendable {
     context = try container.decodeIfPresent(AgentMessageContext.self, forKey: .context)
     rating = try container.decodeIfPresent(MessageRating.self, forKey: .rating)
     storedCompletion = try container.decodeIfPresent(StoredChatCompletion.self, forKey: .storedCompletion)
+    isPartialReply = try container.decodeIfPresent(Bool.self, forKey: .isPartialReply) ?? false
     isPinned = try container.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
   }
 
@@ -509,6 +513,7 @@ public struct AgentMessage: Codable, Equatable, PinnableMessage, Sendable {
     try container.encodeIfPresent(context, forKey: .context)
     try container.encodeIfPresent(rating, forKey: .rating)
     try container.encodeIfPresent(storedCompletion, forKey: .storedCompletion)
+    if isPartialReply { try container.encode(true, forKey: .isPartialReply) }
     if isPinned { try container.encode(true, forKey: .isPinned) }
   }
 

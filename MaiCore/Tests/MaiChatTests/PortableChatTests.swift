@@ -91,6 +91,68 @@ func portableModelDiscoveryAndStreamingHistory() async throws {
   #expect(store.messages.map(\.text) == ["Hello", "Hello world"])
 }
 
+private struct CheckpointReplyProvider: ChatProvider {
+  let descriptor = ProviderDescriptor(id: "openai", displayName: "Checkpoint fixture")
+  let partialWritten: @Sendable () -> Void
+  let release: AsyncStream<Void>
+
+  func availableModels() async throws -> [ModelDescriptor] { [] }
+
+  func complete(_ request: ProviderRequest, emit: @escaping ProviderEventHandler) async throws
+    -> ProviderResponse
+  {
+    await emit(.textDelta("First part"))
+    partialWritten()
+    for await _ in release { break }
+    return ProviderResponse(message: .assistant("First part and the rest"), stopReason: .stop)
+  }
+}
+
+@Test(.timeLimit(.minutes(1)), arguments: [false, true]) @MainActor
+func portableReplyCheckpointRecoversAnInterruptedTurn(incognito: Bool) async throws {
+  let directory = portableTestDirectory()
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let (partials, partialSignal) = AsyncStream<Void>.makeStream()
+  let (release, providerGate) = AsyncStream<Void>.makeStream()
+  defer {
+    partialSignal.finish()
+    providerGate.finish()
+  }
+  let provider = CheckpointReplyProvider(partialWritten: { partialSignal.yield(()) }, release: release)
+  let store = try PortableChat(directory: directory, makeProvider: { _ in provider })
+  try store.chooseModel("fixture-model")
+  if incognito { try store.newChat(incognito: true) }
+
+  let task = Task { await store.send("Keep my answer") }
+  var events = partials.makeAsyncIterator()
+  _ = try #require(await events.next())
+  #expect(store.streamedText == "First part")
+  #expect(store.messages.last?.role == .user)
+
+  let checkpointURL = directory.appendingPathComponent("reply-checkpoint.json")
+  if incognito {
+    #expect(!FileManager.default.fileExists(atPath: checkpointURL.path))
+    #expect(try PortableChat(directory: directory).chats.isEmpty)
+  } else {
+    let savedCheckpoint = try Data(contentsOf: checkpointURL)
+    let reopened = try PortableChat(directory: directory)
+    #expect(reopened.chat.id == store.chat.id)
+    #expect(reopened.messages.map(\.text) == ["Keep my answer", "First part"])
+    #expect(reopened.messages.last?.isPartialReply == true)
+    #expect(try PortableChat(directory: directory).messages == reopened.messages)
+
+    providerGate.finish()
+    await task.value
+    // A restart between saving the final answer and removing the checkpoint must keep one reply.
+    try savedCheckpoint.write(to: checkpointURL, options: .atomic)
+    let completed = try PortableChat(directory: directory)
+    #expect(completed.messages.map(\.text) == ["Keep my answer", "First part and the rest"])
+    #expect(completed.messages.last?.isPartialReply == false)
+  }
+  providerGate.finish()
+  await task.value
+}
+
 @Test @MainActor
 func portableIncognitoKeepsTurnsOutOfHistoryAndTheHostRuntime() async throws {
   let directory = portableTestDirectory()

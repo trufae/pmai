@@ -44,6 +44,19 @@ public enum PortableChatError: LocalizedError {
   }
 }
 
+private struct PortableReplyCheckpoint: Codable {
+  let chatID: UUID
+  let promptID: String
+  let replyID: UUID
+  let text: String
+
+  var message: AgentMessage {
+    var reply = AgentMessage(id: replyID.uuidString, role: .assistant, content: text)
+    reply.isPartialReply = true
+    return reply
+  }
+}
+
 /// Main-thread presentation state, reusable by any Swift UI. Networking,
 /// model discovery, message formats and chat-file persistence are MaiCore's.
 @MainActor @Observable
@@ -73,6 +86,9 @@ public final class PortableChat {
 
   @ObservationIgnored private let directory: URL
   @ObservationIgnored private let files: ChatFileStore<AgentChat>
+  @ObservationIgnored private let replyCheckpointURL: URL
+  @ObservationIgnored private var lastReplyCheckpoint: ContinuousClock.Instant?
+  @ObservationIgnored private var trailingReplyCheckpoint: Task<Void, Never>?
   @ObservationIgnored private var configuration: PortableChatConfiguration
   @ObservationIgnored private let makeProvider:
     @Sendable (ConfiguredProvider) throws -> any ChatProvider
@@ -94,6 +110,7 @@ public final class PortableChat {
     self.makeProvider = makeProvider
     self.runTurn = runTurn
     files = ChatFileStore(directoryURL: directory.appendingPathComponent("chats"))
+    replyCheckpointURL = directory.appendingPathComponent("reply-checkpoint.json")
     let settingsURL = directory.appendingPathComponent("settings.json")
     let loaded =
       FileManager.default.fileExists(atPath: settingsURL.path)
@@ -116,6 +133,8 @@ public final class PortableChat {
     var failures: [String] = []
     chats = try files.loadChats { failures.append($0.localizedDescription) }
       .sorted(by: AgentChat.precedes)
+    do { try recoverReplyCheckpoint() }
+    catch { failures.append("Could not recover the last reply: \(error.localizedDescription)") }
     if let selected = chats.first(where: { $0.id == configuration.selectedChatID }) {
       chat = selected
       restoreSelection(from: selected)
@@ -393,7 +412,10 @@ public final class PortableChat {
       }
       chat.messages.append(message)
       chat.refreshTitle(from: titleText)
-      do { try persistChat() } catch {
+      do {
+        if !incognito { try removeReplyCheckpoint() }
+        try persistChat()
+      } catch {
         chat = previousChat
         throw error
       }
@@ -402,6 +424,7 @@ public final class PortableChat {
       onAcceptance?(true)
       if !incognito { try saveSettings() }
       runID = id
+      lastReplyCheckpoint = nil
       isGenerating = true
       streamedText = ""
       streamedReasoning = ""
@@ -427,6 +450,7 @@ public final class PortableChat {
       guard runID == id else { return }
       chat.messages = transcript
       try persistChat()
+      if !incognito { try? removeReplyCheckpoint() }
       if !incognito, let prompt = transcript.lastIndex(where: { $0.id == message.id }),
         transcript.dropFirst(prompt + 1).contains(where: { reply in
           reply.role == .assistant && reply.content.contains { part in
@@ -440,11 +464,14 @@ public final class PortableChat {
       status = ""
     } catch {
       if runID == id {
-        // Keep a streamed partial reply after stopping or a connection failure.
-        if !streamedText.isEmpty {
-          chat.messages.append(.assistant(streamedText))
+        // Keep a partial reply if the interrupted turn never produced a final transcript.
+        if chat.messages.last?.id == message.id, let checkpoint = partialReply(run: id) {
+          chat.messages.append(checkpoint.message)
         }
-        do { try persistChat() } catch { errorMessage = error.localizedDescription }
+        do {
+          try persistChat()
+          if !isIncognito { try? removeReplyCheckpoint() }
+        } catch { errorMessage = error.localizedDescription }
       }
       if error is CancellationError || Task.isCancelled {
         status = "Stopped"
@@ -455,6 +482,8 @@ public final class PortableChat {
       }
     }
     if runID == id {
+      trailingReplyCheckpoint?.cancel()
+      trailingReplyCheckpoint = nil
       runID = nil
       streamedText = ""
       streamedReasoning = ""
@@ -486,10 +515,67 @@ public final class PortableChat {
   private func receive(_ event: ProviderEvent, run: UUID) {
     guard runID == run else { return }
     switch event {
-    case .textDelta(let text): streamedText += text
+    case .textDelta(let text):
+      streamedText += text
+      checkpointReply(run: run)
     case .reasoningDelta(let text): streamedReasoning += text
     default: break
     }
+  }
+
+  private func partialReply(run: UUID) -> PortableReplyCheckpoint? {
+    guard !streamedText.isEmpty, let promptID = chat.messages.last?.id else { return nil }
+    return PortableReplyCheckpoint(chatID: chat.id, promptID: promptID, replyID: run, text: streamedText)
+  }
+
+  private func checkpointReply(run: UUID) {
+    guard !isIncognito else { return }
+    let now = ContinuousClock.now
+    if let deadline = lastReplyCheckpoint?.advanced(by: .seconds(2)), now < deadline {
+      // Save delayed text even if the provider stalls before sending another chunk.
+      if trailingReplyCheckpoint == nil {
+        trailingReplyCheckpoint = Task { [weak self] in
+          do { try await ContinuousClock().sleep(until: deadline) }
+          catch { return }
+          guard let self, self.runID == run else { return }
+          self.trailingReplyCheckpoint = nil
+          self.checkpointReply(run: run)
+        }
+      }
+      return
+    }
+    guard let checkpoint = partialReply(run: run) else { return }
+    trailingReplyCheckpoint?.cancel()
+    trailingReplyCheckpoint = nil
+    lastReplyCheckpoint = now
+    do {
+      try MaiJSONCoding.default.makeEncoder().encode(checkpoint).write(to: replyCheckpointURL, options: .atomic)
+      status = "Replying…"
+    } catch {
+      status = "Replying… Partial recovery is unavailable."
+    }
+  }
+
+  private func recoverReplyCheckpoint() throws {
+    guard FileManager.default.fileExists(atPath: replyCheckpointURL.path) else { return }
+    let checkpoint = try MaiJSONCoding.default.makeDecoder().decode(
+      PortableReplyCheckpoint.self, from: Data(contentsOf: replyCheckpointURL))
+    // A finalized or edited conversation takes precedence over an obsolete checkpoint.
+    if let index = chats.firstIndex(where: { $0.id == checkpoint.chatID }),
+      chats[index].messages.last?.id == checkpoint.promptID,
+      chats[index].messages.last?.role == .user
+    {
+      var recovered = chats[index]
+      recovered.messages.append(checkpoint.message)
+      try files.save(recovered)
+      chats[index] = recovered
+    }
+    try removeReplyCheckpoint()
+  }
+
+  private func removeReplyCheckpoint() throws {
+    do { try FileManager.default.removeItem(at: replyCheckpointURL) }
+    catch let error as CocoaError where error.code == .fileNoSuchFile { }
   }
 
   private func currentAgent() -> AgentDefinition {

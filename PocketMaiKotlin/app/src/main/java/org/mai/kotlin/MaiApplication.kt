@@ -27,7 +27,10 @@ import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.Executors
 
-data class Message(val id: String, val role: String, val text: String, val status: String = "", val attachments: List<Attachment> = emptyList(), val remoteID: String = "")
+data class Message(
+    val id: String, val role: String, val text: String, val status: String = "",
+    val attachments: List<Attachment> = emptyList(), val remoteID: String = "", val isPartialReply: Boolean = false,
+)
 data class ChatSummary(val id: String, val title: String, val subtitle: String, val updated: Long, val cwd: String = "", val folderID: String = "unfiled")
 data class ProviderInfo(val id: String, val name: String, val baseURL: String, val apiKey: String, val model: String)
 data class ChatFolder(val id: String, val name: String)
@@ -105,7 +108,8 @@ data class AppState(
             val retry = j.optJSONObject("replyRetry")
             fun messages(a: JSONArray?) = a.objects().map {
                 Message(it.getString("id"), it.getString("role"), it.getString("text"), it.optString("status"),
-                    it.optJSONArray("attachments").objects().map { attachment -> Attachment(attachment.optString("path"), attachment.getString("name"), attachment.getString("mime")) }, it.optString("remoteID"))
+                    it.optJSONArray("attachments").objects().map { attachment -> Attachment(attachment.optString("path"), attachment.getString("name"), attachment.getString("mime")) },
+                    it.optString("remoteID"), it.optBoolean("partialReply"))
             }
             return AppState(
                 ready = j.optBoolean("ready"), awake = j.optBoolean("awake"), error = j.optString("error"),

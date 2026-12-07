@@ -496,6 +496,7 @@ import Observation
         }.joined(separator: "\n")
         return ["id": message.id, "role": calls.isEmpty && results.isEmpty ? message.role.rawValue : "tool",
           "text": ([text] + calls + results).filter { !$0.isEmpty }.joined(separator: "\n\n"),
+          "partialReply": message.isPartialReply,
           "attachments": Self.attachmentSummaries(message, directory: directory)]
       }
       do {
