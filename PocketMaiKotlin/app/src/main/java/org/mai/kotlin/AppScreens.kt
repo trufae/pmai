@@ -206,9 +206,13 @@ private enum class ProviderRoute { ChooseModel, SetUp }
             pendingSharedDraft = null
         }
     }
-    LaunchedEffect(state.error, state.remote.error, state.agent.error) {
-        val error = state.error.ifEmpty { state.remote.error }.ifEmpty { state.agent.error }
-        if (error.isNotEmpty()) snackbar.showSnackbar(error, actionLabel = "Dismiss", duration = SnackbarDuration.Long)
+    val error = if (state.isRemote) state.remote.error.ifEmpty { state.error }
+        else state.error.ifEmpty { state.agent.error }
+    LaunchedEffect(error) {
+        if (error.isNotEmpty()) {
+            snackbar.showSnackbar(error, actionLabel = "Dismiss", duration = SnackbarDuration.Long)
+            model.command("dismissError")
+        }
     }
     PendingToolApproval(state, model)
     if (runningApp.isNotEmpty()) {
@@ -619,7 +623,7 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                 if (dictating) Text(if (dictation.phase == DictationPhase.Listening) "Listening…" else "Transcribing…",
                     Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium)
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AttachmentButton(state, model.importingAttachmentsFor != null, pickAttachments)
+                    AttachmentButton(state, model.importingAttachmentsFor != null, pickAttachments, onWorkspace)
                     OutlinedTextField(
                         state = editor.field, modifier = Modifier.weight(1f).sendOnHardwareEnter(submitDraft),
                         placeholder = { Text("Message") }, lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 6),

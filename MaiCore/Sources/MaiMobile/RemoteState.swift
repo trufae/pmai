@@ -208,11 +208,19 @@ private typealias RemoteMessage = ACPConversationMessage
     return true
   }
 
-  func send(_ text: String, messageID: UUID = UUID(), onAcceptance: ((Bool) -> Void)? = nil) {
-    guard operation == nil, !busy, connected, !conversationID.isEmpty, let client,
-      !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+  func send(_ prompt: RemotePromptRequest, messageID: UUID = UUID(), onAcceptance: ((Bool) -> Void)? = nil) throws {
+    guard operation == nil, !busy, connected, !conversationID.isEmpty, let client else {
       onAcceptance?(false)
       return
+    }
+    let text = try prompt.textIncludingAttachments()
+    guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+      onAcceptance?(false)
+      return
+    }
+    if !prompt.attachments.isEmpty {
+      // Check the combined payload before saving the turn and acknowledging the Android draft.
+      _ = try ACP.promptBlocks(text: prompt.draft, attachments: prompt.attachments)
     }
     var accepted = false
     run(onFinish: { if !accepted { onAcceptance?(false) } }) {
@@ -240,7 +248,7 @@ private typealias RemoteMessage = ACPConversationMessage
       accepted = true
       onAcceptance?(true)
       try Task.checkCancellation()
-      try await self.promptAndSave(text, after: messageID, using: client)
+      try await self.promptAndSave(prompt, displayText: text, after: messageID, using: client)
     }
   }
 
@@ -265,21 +273,22 @@ private typealias RemoteMessage = ACPConversationMessage
       if let text {
         let message = RemoteMessage(role: "user", text: text)
         self.messages.append(message)
-        try await self.promptAndSave(text, after: message.id, using: client)
+        try await self.promptAndSave(RemotePromptRequest(text: text), displayText: text, after: message.id, using: client)
       } else { try await self.persistConversation() }
     }
   }
 
-  private func promptAndSave(_ text: String, after messageID: UUID, using client: any RemoteSessionClient) async throws {
+  private func promptAndSave(_ prompt: RemotePromptRequest, displayText: String, after messageID: UUID,
+    using client: any RemoteSessionClient) async throws {
     let attempt = generation
-    let reason = try await client.prompt(text) { _ in }
+    let reason = try await client.prompt(prompt) { _ in }
     try Task.checkCancellation()
     guard generation == attempt else { return }
     status = "Connected"
     try await persistConversation()
     guard generation == attempt, !Task.isCancelled, reason != .cancelled,
-      let prompt = messages.lastIndex(where: { $0.role == "user" && ($0.id == messageID || $0.text == text) }),
-      messages.dropFirst(prompt + 1).contains(where: {
+      let promptIndex = messages.lastIndex(where: { $0.role == "user" && ($0.id == messageID || $0.text == displayText) }),
+      messages.dropFirst(promptIndex + 1).contains(where: {
         $0.role == "assistant" && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
       })
     else { return }

@@ -77,25 +77,35 @@ internal fun Modifier.sendOnHardwareEnter(onSend: () -> Unit): Modifier = onPrev
     }
 }
 
-@Composable internal fun AttachmentButton(state: AppState, importing: Boolean, pick: (String, DraftAttachmentSource) -> Unit) {
+@Composable internal fun AttachmentButton(
+    state: AppState, importing: Boolean, pick: (String, DraftAttachmentSource) -> Unit, onWorkspace: () -> Unit,
+) {
     var menu by remember { mutableStateOf(false) }
     val draftKey = state.draftKey
     Box {
         IconButton(onClick = { menu = true }, enabled = draftKey != null && !importing && !state.busy, modifier = Modifier.size(48.dp)) {
-            if (importing) CircularProgressIndicator(Modifier.size(20.dp)) else Icon(Icons.Outlined.Add, "Add photo or document")
+            if (importing) CircularProgressIndicator(Modifier.size(20.dp))
+            else Icon(Icons.Outlined.Add, if (state.isRemote) "Add to remote chat" else "Add photo or document")
         }
         DropdownMenu(menu, { menu = false }) {
-            DropdownMenuItem(text = { Text("Photos") }, leadingIcon = { Icon(Icons.Outlined.Photo, null) }, enabled = !state.isRemote,
+            if (!state.isRemote) DropdownMenuItem(text = { Text("Photos") }, leadingIcon = { Icon(Icons.Outlined.Photo, null) },
                 onClick = {
                     if (draftKey != null) pick(draftKey, DraftAttachmentSource.Photos)
                     menu = false
                 })
-            DropdownMenuItem(text = { Text("Documents") }, leadingIcon = { Icon(Icons.Outlined.Description, null) },
+            DropdownMenuItem(text = { Text(if (state.isRemote) "Attach document" else "Documents") },
+                leadingIcon = { Icon(Icons.Outlined.Description, null) },
                 onClick = {
                     if (draftKey != null) pick(draftKey, DraftAttachmentSource.Documents)
                     menu = false
                 })
-            if (state.isRemote) Text("Photos need a local vision model. This host accepts text documents.", Modifier.padding(16.dp), style = MaterialTheme.typography.bodySmall)
+            if (state.isRemote && state.remote.folder.isNotBlank()) {
+                DropdownMenuItem(
+                    text = { Text("Upload to workspace") },
+                    leadingIcon = { Icon(Icons.Outlined.UploadFile, null) },
+                    onClick = { menu = false; onWorkspace() },
+                )
+            }
         }
     }
 }

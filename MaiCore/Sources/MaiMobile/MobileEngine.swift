@@ -227,6 +227,7 @@ import Observation
 
   public func execute(_ json: String) {
     var requestID: UUID?
+    var remoteSend = false
     do {
       let command = try JSONDecoder().decode([String: String].self, from: Data(json.utf8))
       func value(_ key: String) -> String { command[key] ?? "" }
@@ -275,25 +276,20 @@ import Observation
       case "folder": remote.selectFolder(value("cwd"))
       case "remoteOpen": remote.open(value("id"), cwd: value("cwd"))
       case "remoteSend":
+        remoteSend = true
         requestID = UUID(uuidString: value("requestID"))
         if requestID != nil,
           (remote.selectedHostID != value("hostID") || remote.conversationID != value("conversationID")) {
           throw JSONRPCError.invalidParams("The selected conversation changed. Send again from the intended chat.")
         }
         let parts = try importAttachments(value("attachments"))
-        var text = value("text")
-        for part in parts {
-          guard case .file(let file) = part, let body = file.text else {
-            throw JSONRPCError.invalidParams("This remote host accepts text documents. Send photos to a local vision-capable model.")
-          }
-          text += "\n\n<file name=\"\(file.name)\">\n\(body)\n</file>"
-        }
+        let prompt = RemotePromptRequest(text: value("text"), attachments: parts)
         if let requestID {
-          remote.send(text, messageID: requestID) { [weak self] accepted in
+          try remote.send(prompt, messageID: requestID) { [weak self] accepted in
             self?.sendReceipt = (requestID, accepted)
           }
         } else {
-          remote.send(text)
+          try remote.send(prompt)
         }
       case "remoteStop": remote.stop()
       case "remoteEdit": remote.changeMessage(value("id"), text: value("text"))
@@ -411,7 +407,8 @@ import Observation
       }
     } catch {
       if let requestID { sendReceipt = (requestID, false) }
-      chat.errorMessage = error.localizedDescription
+      if remoteSend { remote.error = error.localizedDescription }
+      else { chat.errorMessage = error.localizedDescription }
     }
   }
 
