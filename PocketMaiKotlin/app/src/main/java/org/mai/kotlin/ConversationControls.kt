@@ -17,12 +17,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -32,15 +34,23 @@ import kotlinx.coroutines.withContext
     var menu by remember { mutableStateOf(false) }
     var importing by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
+    val draftKey = state.draftKey
+    var pickerTarget by rememberSaveable { mutableStateOf<String?>(null) }
     fun import(uris: List<android.net.Uri>) {
+        val target = pickerTarget ?: return
+        pickerTarget = null
+        if (uris.isEmpty()) return
         scope.launch {
             importing = true
             val staged = mutableListOf<Attachment>()
             try {
-                withContext(Dispatchers.IO) { uris.forEach { staged += AttachmentImporter.import(context, it, state.isRemote) } }
-                model.addAttachments(staged)
+                withContext(Dispatchers.IO) {
+                    uris.forEach { staged += AttachmentImporter.import(context, it, target.startsWith("remote:")) }
+                }
+                model.addAttachments(target, staged)
             } catch (failure: Exception) {
                 staged.forEach { java.io.File(it.path).delete() }
+                if (failure is CancellationException) throw failure
                 error = failure.localizedMessage.orEmpty()
             } finally { importing = false }
         }
@@ -48,25 +58,37 @@ import kotlinx.coroutines.withContext
     val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(8)) { import(it) }
     val documents = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { import(it) }
     Box {
-        IconButton(onClick = { menu = true }, enabled = !importing && !state.busy, modifier = Modifier.size(48.dp)) {
+        IconButton(onClick = { menu = true }, enabled = draftKey != null && !importing && !state.busy, modifier = Modifier.size(48.dp)) {
             if (importing) CircularProgressIndicator(Modifier.size(20.dp)) else Icon(Icons.Outlined.Add, "Add photo or document")
         }
         DropdownMenu(menu, { menu = false }) {
             DropdownMenuItem(text = { Text("Photos") }, leadingIcon = { Icon(Icons.Outlined.Photo, null) }, enabled = !state.isRemote,
-                onClick = { menu = false; photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) })
+                onClick = {
+                    if (draftKey != null) {
+                        pickerTarget = draftKey
+                        photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    }
+                    menu = false
+                })
             DropdownMenuItem(text = { Text("Documents") }, leadingIcon = { Icon(Icons.Outlined.Description, null) },
-                onClick = { menu = false; documents.launch(arrayOf("*/*")) })
+                onClick = {
+                    if (draftKey != null) {
+                        pickerTarget = draftKey
+                        documents.launch(arrayOf("*/*"))
+                    }
+                    menu = false
+                })
             if (state.isRemote) Text("Photos need a local vision model. This host accepts text documents.", Modifier.padding(16.dp), style = MaterialTheme.typography.bodySmall)
         }
     }
     if (error.isNotEmpty()) AlertDialog(onDismissRequest = { error = "" }, title = { Text("Could not attach file") }, text = { Text(error) }, confirmButton = { TextButton(onClick = { error = "" }) { Text("OK") } })
 }
 
-@Composable internal fun ComposerAttachments(items: List<Attachment>, model: MaiViewModel) {
+@Composable internal fun ComposerAttachments(items: List<Attachment>, onRemove: (Attachment) -> Unit) {
     if (items.isEmpty()) return
     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 8.dp)) {
         items(items, key = { it.path }) { attachment ->
-            InputChip(selected = true, onClick = { model.removeAttachment(attachment) }, label = { Text(attachment.name, maxLines = 1) },
+            InputChip(selected = true, onClick = { onRemove(attachment) }, label = { Text(attachment.name, maxLines = 1) },
                 leadingIcon = { Icon(if (attachment.mime.startsWith("image/")) Icons.Outlined.Image else Icons.Outlined.Description, null, Modifier.size(18.dp)) },
                 trailingIcon = { Icon(Icons.Outlined.Close, "Remove ${attachment.name}", Modifier.size(18.dp)) })
         }

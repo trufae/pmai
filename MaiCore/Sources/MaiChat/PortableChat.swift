@@ -200,11 +200,16 @@ public final class PortableChat {
     try saveSettings()
   }
 
-  public func openChat(_ id: UUID) throws {
+  public func openChat(_ id: UUID, restoreDraft: Bool = false) throws {
     guard !isGenerating else { throw PortableChatError.busy }
-    guard let saved = try files.loadChat(id: id) else { return }
-    chat = saved
-    restoreSelection(from: saved)
+    if let saved = try files.loadChat(id: id) {
+      chat = saved
+      restoreSelection(from: saved)
+    } else if restoreDraft {
+      if chat.id != id { chat = AgentChat(id: id, primaryAgent: currentAgent()) }
+    } else {
+      return
+    }
     configuration.selectedChatID = id
     draft = ""
     try saveSettings()

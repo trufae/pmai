@@ -95,8 +95,8 @@ private enum class Destination(val label: String, val icon: ImageVector) {
 
 private enum class ProviderRoute { ChooseModel, SetUp }
 
-@Composable fun PocketMaiApp(
-    state: AppState, draft: String, attachments: List<Attachment>, model: MaiViewModel, theme: String, onTheme: (String) -> Unit,
+@Composable internal fun PocketMaiApp(
+    state: AppState, drafts: Map<String, ChatDraft>, model: MaiViewModel, theme: String, onTheme: (String) -> Unit,
     invitation: String, consumeInvitation: () -> Unit,
 ) {
     val terminal = model.terminals.visible
@@ -161,7 +161,7 @@ private enum class ProviderRoute { ChooseModel, SetUp }
                     return@Box
                 }
                 when (destination) {
-                    Destination.Chats -> ChatsScreen(state, draft, attachments, model, detail, onDetail = { detail = it },
+                    Destination.Chats -> ChatsScreen(state, drafts, model, detail, onDetail = { detail = it },
                         onHosts = { destination = Destination.Hosts }, onSettings = { destination = Destination.Settings },
                         onPairHost = {
                             destination = Destination.Hosts
@@ -201,16 +201,17 @@ private enum class ProviderRoute { ChooseModel, SetUp }
 }
 
 @Composable private fun ChatsScreen(
-    state: AppState, draft: String, attachments: List<Attachment>, model: MaiViewModel, detail: Boolean,
+    state: AppState, drafts: Map<String, ChatDraft>, model: MaiViewModel, detail: Boolean,
     onDetail: (Boolean) -> Unit, onHosts: () -> Unit, onPairHost: () -> Unit, onSettings: () -> Unit, onProviders: () -> Unit,
     onWorkspace: (String) -> Unit,
 ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val starting = !detail && !state.isRemote && state.chats.isEmpty() && state.model.isBlank()
+        val starting = !detail && !state.isRemote && state.chats.isEmpty() && state.model.isBlank() &&
+            drafts.keys.none { it.startsWith("local:") }
         val expanded = maxWidth >= 840.dp && !starting
         Row(Modifier.fillMaxSize()) {
             if (expanded || !detail) {
-                ChatList(state, model, Modifier.then(if (expanded) Modifier.width(340.dp) else Modifier.fillMaxWidth()),
+                ChatList(state, drafts, model, Modifier.then(if (expanded) Modifier.width(340.dp) else Modifier.fillMaxWidth()),
                     onOpen = { onDetail(true) }, onHosts = onHosts, onWorkspace = onWorkspace,
                     starting = starting, onSetUp = {
                         onDetail(true)
@@ -219,7 +220,7 @@ private enum class ProviderRoute { ChooseModel, SetUp }
                     onPairHost = onPairHost)
             }
             if (expanded) VerticalDivider()
-            if (expanded || detail) ConversationScreen(state, draft, attachments, model, Modifier.weight(1f),
+            if (expanded || detail) ConversationScreen(state, drafts[state.draftKey] ?: ChatDraft(), model, Modifier.weight(1f),
                 showBack = !expanded, onBack = { onDetail(false) }, onSettings = onSettings, onProviders = onProviders,
                 onWorkspace = onWorkspace)
         }
@@ -229,7 +230,7 @@ private enum class ProviderRoute { ChooseModel, SetUp }
 private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
 
 @Composable private fun ChatList(
-    state: AppState, model: MaiViewModel, modifier: Modifier, onOpen: () -> Unit, onHosts: () -> Unit,
+    state: AppState, drafts: Map<String, ChatDraft>, model: MaiViewModel, modifier: Modifier, onOpen: () -> Unit, onHosts: () -> Unit,
     onWorkspace: (String) -> Unit, starting: Boolean, onSetUp: () -> Unit, onPairHost: () -> Unit,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
@@ -239,6 +240,15 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
     val folder = if (remote) state.remote.folder else state.folderID
     val source = if (remote) state.remote.sessions else state.chats
     val search = query
+    val draftOnly = remember(drafts, remote, folder, source, search) {
+        if (remote || folder != "all") emptyList()
+        else {
+            val savedKeys = source.mapTo(mutableSetOf()) { localDraftKey(it.id) }
+            drafts.entries.filter { (key, draft) ->
+                key.startsWith("local:") && key !in savedKeys && draft.preview.contains(search, ignoreCase = true)
+            }
+        }
+    }
     var chats by remember(state.remote.hostID, folder) { mutableStateOf(emptyList<SidebarChatRow>()) }
     LaunchedEffect(source, state.remote.hostID, folder, search) {
         chats = withContext(Dispatchers.Default) {
@@ -272,7 +282,7 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
         if (!starting) ExtendedFloatingActionButton(onClick = {
             if (state.isRemote) model.command("remoteOpen", "cwd" to state.remote.folder)
             else model.command("new")
-            model.draft(""); onOpen()
+            onOpen()
         }, expanded = true, icon = { Icon(Icons.Outlined.Add, null) }, text = { Text("New chat") })
     }) { padding ->
         if (starting) {
@@ -310,25 +320,37 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                 if (state.remote.status.isNotEmpty()) Text(state.remote.status,
                     Modifier.padding(horizontal = 20.dp, vertical = 6.dp), style = MaterialTheme.typography.labelMedium)
             }
-            if (chats.isEmpty()) {
+            if (chats.isEmpty() && draftOnly.isEmpty()) {
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                     EmptyState(Icons.Outlined.ChatBubbleOutline,
                         if (query.isNotEmpty()) "No matching chats" else "A fresh start",
                         if (state.isRemote) "Choose a workspace or start a chat with this host." else "Start a conversation. Your chats are saved on this device.")
                 }
             } else LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 100.dp)) {
+                if (draftOnly.isNotEmpty()) item(key = "drafts") { SectionLabel("Drafts") }
+                items(draftOnly, key = { it.key }) { (key, draft) ->
+                    ListItem(headlineContent = { Text("New chat") },
+                        supportingContent = { Text(draft.preview, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        leadingContent = { Icon(Icons.Outlined.Edit, null) },
+                        modifier = Modifier.clickable {
+                            model.command("open", "id" to key.removePrefix("local:"), "restoreDraft" to "true")
+                            onOpen()
+                        })
+                }
                 chats.forEach { (chat, heading) ->
                     if (heading != null) item(key = "group-${chat.id}") { SectionLabel(heading) }
                     item(key = chat.id) {
                         val selected = chat.id == if (state.isRemote) state.remote.conversationID else state.chatID
+                        val draft = drafts[if (remote) remoteDraftKey(state.remote.hostID, chat.id) else localDraftKey(chat.id)]
                         Surface(onClick = {
                             if (state.isRemote) model.command("remoteOpen", "id" to chat.id, "cwd" to chat.cwd)
                             else model.command("open", "id" to chat.id)
-                            model.draft(""); onOpen()
+                            onOpen()
                         }, color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
                             shape = RoundedCornerShape(20.dp), modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp)) {
                             ListItem(headlineContent = { Text(chat.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-                                supportingContent = { Text(chat.subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                supportingContent = { Text(draft?.let { "Draft · ${it.preview}" } ?: chat.subtitle,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                 leadingContent = { Icon(Icons.Outlined.ChatBubbleOutline, null) },
                                 trailingContent = { if (!state.isRemote) IconButton(onClick = { moving = chat }) { Icon(Icons.AutoMirrored.Outlined.DriveFileMove, "Move conversation to folder") } },
                                 colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent))
@@ -351,7 +373,7 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
 }
 
 @Composable private fun ConversationScreen(
-    state: AppState, draft: String, attachments: List<Attachment>, model: MaiViewModel, modifier: Modifier,
+    state: AppState, draft: ChatDraft, model: MaiViewModel, modifier: Modifier,
     showBack: Boolean, onBack: () -> Unit, onSettings: () -> Unit, onProviders: () -> Unit, onWorkspace: (String) -> Unit,
 ) {
     val context = LocalContext.current
@@ -359,6 +381,7 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
     var fontSize by remember { mutableFloatStateOf(appearance.getFloat("messageFontSize", 16f).coerceIn(6f, 43f)) }
     var pinching by remember { mutableStateOf(false) }
     val list = rememberLazyListState()
+    val draftKey = state.draftKey
     val messages = state.activeMessages
     val runs = remember(messages) { toolMessageRuns(messages) }
     val activity = remember(state.agent.activity, state.reasoning) {
@@ -403,16 +426,16 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                 if (!state.isRemote && state.model.isEmpty()) TextButton(onClick = onProviders) {
                     Icon(Icons.Outlined.Settings, null); Spacer(Modifier.width(8.dp)); Text("Set up a provider")
                 }
-                ComposerAttachments(attachments, model)
+                if (draftKey != null) ComposerAttachments(draft.attachments) { item -> model.removeAttachment(draftKey, item) }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     AttachmentButton(state, model)
-                    OutlinedTextField(draft, model::draft, Modifier.weight(1f),
+                    OutlinedTextField(draft.text, { model.draft(it, draftKey) }, Modifier.weight(1f),
                         placeholder = { Text("Message") }, maxLines = 6, shape = RoundedCornerShape(28.dp),
-                        enabled = !state.isRemote || state.remote.conversationID.isNotEmpty())
+                        enabled = draftKey != null)
                     if (state.busy) FilledIconButton(onClick = {
                         model.command(if (state.isRemote) "remoteStop" else "stop")
                     }, Modifier.size(56.dp)) { Icon(Icons.Outlined.Stop, "Stop reply") }
-                    else FilledIconButton(onClick = model::send, enabled = (draft.isNotBlank() || attachments.isNotEmpty()) &&
+                    else FilledIconButton(onClick = { model.send(draftKey) }, enabled = (draft.text.isNotBlank() || draft.attachments.isNotEmpty()) &&
                         (if (state.isRemote) state.remote.connected && state.remote.conversationID.isNotEmpty() else state.model.isNotEmpty()),
                         modifier = Modifier.size(56.dp)) { Icon(Icons.AutoMirrored.Outlined.Send, "Send message") }
                 }

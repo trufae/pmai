@@ -39,9 +39,8 @@ class MainActivity : ComponentActivity() {
                     if (state.awake) window.addFlags(flag) else window.clearFlags(flag)
                     onDispose { window.clearFlags(flag) }
                 }
-                val draft by model.draft.collectAsStateWithLifecycle()
-                val attachments by model.attachments.collectAsStateWithLifecycle()
-                PocketMaiApp(state, draft, attachments, model, theme, onTheme = {
+                val drafts by model.drafts.collectAsStateWithLifecycle()
+                PocketMaiApp(state, drafts, model, theme, onTheme = {
                     theme = it; prefs.edit().putString("theme", it).apply()
                 }, invitation = invitation, consumeInvitation = { invitation = "" })
             }

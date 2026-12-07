@@ -41,6 +41,20 @@ private func command(_ fields: [String: String]) throws -> String {
   String(decoding: try JSONEncoder().encode(fields), as: UTF8.self)
 }
 
+// A reopened Android draft may never have had a transcript file.
+@Test @MainActor func openDraftRestoresItsConversationID() throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let engine = try MobileEngine(directory: directory, update: { _ in })
+  engine.execute(try command(["action": "new"]))
+  let draftID = engine.chat.chat.id
+  let reloaded = try MobileEngine(directory: directory, update: { _ in })
+  reloaded.execute(try command(["action": "open", "id": draftID.uuidString, "restoreDraft": "true"]))
+  #expect(reloaded.chat.chat.id == draftID)
+  #expect(reloaded.chat.messages.isEmpty)
+  #expect(reloaded.chat.chats.isEmpty)
+}
+
 // Retrying must discard later turns, restarting must also discard earlier
 // turns, and both must resend attachments and save the regenerated history.
 @Test(.timeLimit(.minutes(1)), arguments: [false, true]) @MainActor

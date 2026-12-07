@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 import org.mai.kotlin.generated.MaiKotlinBridge
+import java.io.File
 import java.util.concurrent.Executors
 
 data class Message(val id: String, val role: String, val text: String, val status: String = "", val attachments: List<Attachment> = emptyList(), val remoteID: String = "")
@@ -150,6 +151,7 @@ class MaiRepository(application: Application) {
     val state = mutableState.asStateFlow()
     private val main = Handler(Looper.getMainLooper())
     private val snapshots = Executors.newSingleThreadExecutor()
+    internal val drafts = ChatDrafts(application)
     internal val terminals = TerminalSessions(application) { action, fields -> execute(action, *fields) }
     init {
         try {
@@ -198,37 +200,80 @@ class MaiViewModel(application: Application, private val saved: SavedStateHandle
     private val repository = (application as MaiApplication).repository
     val state = repository.state
     internal val terminals = repository.terminals
-    val draft = saved.getStateFlow("draft", "")
-    private val mutableAttachments = MutableStateFlow(Attachment.decode(saved.get<String>("attachments") ?: "[]"))
-    val attachments = mutableAttachments.asStateFlow()
-    private data class PendingSend(val text: String, val previousUser: String?, val attachments: List<Attachment>, val remote: Boolean)
-    private var pending: PendingSend? = null
-    init { viewModelScope.launch { state.collect { current ->
-        val sent = pending ?: return@collect
-        val user = (if (sent.remote) current.remote.messages else current.messages).lastOrNull { it.role == "user" }?.id
-        if (user != null && user != sent.previousUser) {
-            if (draft.value == sent.text) draft("")
-            sent.attachments.forEach { java.io.File(it.path).delete() }
-            setAttachments(mutableAttachments.value.filter { item -> sent.attachments.none { it.path == item.path } })
-            pending = null
-        } else if (!current.busy && current.error.isNotEmpty()) { pending = null }
-    } } }
-    fun openTerminal() = repository.openTerminal()
-    fun draft(value: String) { saved["draft"] = value }
-    fun command(action: String, vararg fields: Pair<String, String>) = repository.execute(action, *fields)
-    private fun setAttachments(items: List<Attachment>) { mutableAttachments.value = items; saved["attachments"] = Attachment.encode(items) }
-    fun addAttachments(items: List<Attachment>) {
-        require(mutableAttachments.value.size + items.size <= 12) { "Attach at most 12 items per message." }
-        setAttachments(mutableAttachments.value + items)
+    internal val drafts = repository.drafts.state
+    private data class PendingSend(val draft: ChatDraft, val previousUser: String?)
+    private val pending = mutableMapOf<String, PendingSend>()
+    private var restored = false
+
+    init {
+        viewModelScope.launch {
+            state.collect { current ->
+                val key = current.draftKey ?: return@collect
+                if (!current.ready) return@collect
+                restoreDraft(key)
+                val sent = pending[key] ?: return@collect
+                val user = current.activeMessages.lastOrNull { it.role == "user" }?.id
+                if (user != null && user != sent.previousUser) {
+                    repository.drafts.update(key) { draft ->
+                        ChatDraft(draft.text.takeUnless { it == sent.draft.text }.orEmpty(),
+                            draft.attachments - sent.draft.attachments.toSet())
+                    }
+                    sent.draft.attachments.forEach { File(it.path).delete() }
+                    pending.remove(key)
+                } else if (!current.busy && (current.error.isNotEmpty() || (current.isRemote && current.remote.error.isNotEmpty()))) {
+                    pending.remove(key)
+                }
+            }
+        }
     }
-    fun removeAttachment(item: Attachment) { java.io.File(item.path).delete(); setAttachments(mutableAttachments.value.filter { it.path != item.path }) }
-    fun send() {
+
+    private fun restoreDraft(key: String) {
+        if (!restored) {
+            restored = true
+            // The previous app kept one draft in the saved Activity state.
+            val text = saved.remove<String>("draft")
+            val files = saved.remove<String>("attachments")
+            if (text != null || files != null) {
+                repository.drafts.update(key) { draft ->
+                    if (draft.isEmpty) ChatDraft(text.orEmpty(), Attachment.decode(files ?: "[]")) else draft
+                }
+            }
+            val selected = saved.get<String>("draftConversation")
+            // An unsent local chat may have had no transcript file when Android stopped the process.
+            if (selected != null && selected != key && selected.startsWith("local:") && drafts.value.containsKey(selected)) {
+                command("open", "id" to selected.removePrefix("local:"), "restoreDraft" to "true")
+                return
+            }
+        }
+        if (saved.get<String>("draftConversation") != key) saved["draftConversation"] = key
+    }
+
+    fun openTerminal() = repository.openTerminal()
+    fun draft(value: String, key: String? = state.value.draftKey) {
+        if (key != null) repository.drafts.update(key) { it.copy(text = value) }
+    }
+    fun command(action: String, vararg fields: Pair<String, String>) = repository.execute(action, *fields)
+
+    fun addAttachments(key: String, items: List<Attachment>) {
+        repository.drafts.update(key) { draft ->
+            require(draft.attachments.size + items.size <= 12) { "Attach at most 12 items per message." }
+            draft.copy(attachments = draft.attachments + items)
+        }
+    }
+
+    fun removeAttachment(key: String, item: Attachment) {
+        repository.drafts.update(key) { it.copy(attachments = it.attachments - item) }
+        if (pending[key]?.draft?.attachments?.contains(item) != true) File(item.path).delete()
+    }
+
+    fun send(key: String?) {
         val current = state.value
-        val text = draft.value
-        if (!current.ready || current.busy || (text.isBlank() && attachments.value.isEmpty())) return
+        if (key == null || key != current.draftKey || !current.ready || current.busy || pending.containsKey(key)) return
+        val draft = drafts.value[key] ?: return
+        if (draft.text.isBlank() && draft.attachments.isEmpty()) return
         if (current.isRemote && (!current.remote.connected || current.remote.conversationID.isEmpty())) return
         if (!current.isRemote && current.model.isBlank()) return
-        pending = PendingSend(text, current.activeMessages.lastOrNull { it.role == "user" }?.id, attachments.value, current.isRemote)
-        command(if (current.isRemote) "remoteSend" else "send", "text" to text, "attachments" to Attachment.encode(attachments.value))
+        pending[key] = PendingSend(draft, current.activeMessages.lastOrNull { it.role == "user" }?.id)
+        command(if (current.isRemote) "remoteSend" else "send", "text" to draft.text, "attachments" to Attachment.encode(draft.attachments))
     }
 }

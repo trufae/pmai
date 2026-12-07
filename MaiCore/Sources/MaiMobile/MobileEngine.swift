@@ -300,7 +300,7 @@ import Observation
       case "new": try chat.newChat(); try folders.assignNew(chat.chat.id.uuidString)
       case "open":
         guard let id = UUID(uuidString: value("id")) else { throw CocoaError(.coderInvalidValue) }
-        try chat.openChat(id)
+        try chat.openChat(id, restoreDraft: value("restoreDraft") == "true")
       case "send":
         guard !chat.isGenerating, !chat.isLoadingModels else { throw PortableChatError.busy }
         guard !chat.model.isEmpty else { throw PortableChatError.missingModel }
