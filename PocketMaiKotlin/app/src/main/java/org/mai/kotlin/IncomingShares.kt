@@ -38,7 +38,7 @@ internal data class SharedContent(val text: String, val uris: List<Uri>, val arc
 internal data class SharedDraft(val key: String, val newChatID: String? = null)
 internal data class SharedFileText(val files: List<Uri>, val text: String)
 
-private enum class TextExtraction { Document, Audio }
+private enum class TextExtraction { Document, OnDeviceAudio, ProviderAudio }
 
 internal data class IncomingShareState(
     val content: SharedContent? = null, val adding: Boolean = false, val error: String? = null, val added: SharedDraft? = null,
@@ -100,8 +100,20 @@ internal class IncomingShares(
 
     fun transcribeAudio(uris: List<Uri>, provider: ProviderInfo, model: String) {
         val mime = state.value.content?.mime
-        extractText(uris, TextExtraction.Audio) { uri ->
+        extractText(uris, TextExtraction.ProviderAudio) { uri ->
             context.transcribeSharedAudio(uri, mime, provider, model)
+        }
+    }
+
+    fun transcribeOnDevice(uris: List<Uri>, locale: Locale, allowDownload: Boolean) {
+        val content = state.value.content
+        extractText(uris, TextExtraction.OnDeviceAudio) { uri ->
+            context.transcribeAudioOnDevice(uri, locale, allowDownload) { progress ->
+                withContext(Dispatchers.Main.immediate) {
+                    val latest = state.value
+                    if (latest.content === content) mutableState.value = latest.copy(processingText = progress)
+                }
+            }
         }
     }
 
@@ -119,7 +131,7 @@ internal class IncomingShares(
                     uris.mapNotNull { uri -> extract(uri).takeIf(String::isNotBlank)?.let { uri to it } }
                 }
                 require(extracted.isNotEmpty()) {
-                    if (kind == TextExtraction.Document) "No text was found in the shared files." else "The provider returned no transcript."
+                    if (kind == TextExtraction.Document) "No text was found in the shared files." else "No speech was found in the recordings."
                 }
                 val latest = state.value
                 if (latest.content === content) {

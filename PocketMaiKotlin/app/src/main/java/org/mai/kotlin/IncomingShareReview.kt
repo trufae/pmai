@@ -29,13 +29,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.util.Locale
 
 @Composable internal fun IncomingShareReview(
     share: IncomingShareState, currentKey: String?, currentTitle: String,
     addToDraft: (String?) -> Unit, importArchive: (Uri) -> Unit, dismiss: () -> Unit,
     extractDocumentText: (List<Uri>) -> Unit, useOriginalDocuments: () -> Unit,
     transcriptionProviders: List<ProviderInfo>, selectedProviderID: String,
-    transcribeAudio: (List<Uri>, ProviderInfo, String) -> Unit, skipAudio: (List<Uri>) -> Unit, cancelTextExtraction: () -> Unit,
+    transcribeAudio: (List<Uri>, ProviderInfo, String) -> Unit, transcribeOnDevice: (List<Uri>, Locale, Boolean) -> Unit,
+    skipAudio: (List<Uri>) -> Unit, cancelTextExtraction: () -> Unit,
 ) {
     val content = share.content
     if (content == null) {
@@ -76,7 +78,7 @@ import kotlinx.coroutines.withContext
             }
         }
     }
-    var chooseAudioProvider by rememberSaveable(content) { mutableStateOf(false) }
+    var showAudioOptions by rememberSaveable(content) { mutableStateOf(false) }
     val remaining = share.remainingFiles
     val documents = actions.extractable.filter { it in remaining }
     val audio = actions.audio.filter { it in remaining }
@@ -122,7 +124,7 @@ import kotlinx.coroutines.withContext
                     trailingContent = if (canSkip) ({
                         TextButton(enabled = !share.busy, onClick = { skipAudio(audio) }) { Text("Skip audio") }
                     }) else null,
-                    modifier = Modifier.clickable(enabled = !share.busy) { chooseAudioProvider = true })
+                    modifier = Modifier.clickable(enabled = !share.busy) { showAudioOptions = true })
             } else if (share.skippedAudio.isNotEmpty()) {
                 Row(Modifier.padding(start = 24.dp, end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Audio skipped", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
@@ -145,44 +147,15 @@ import kotlinx.coroutines.withContext
             }
         }
     }
-    if (chooseAudioProvider && audio.isNotEmpty()) AudioTranscriptionDialog(transcriptionProviders, selectedProviderID,
-        onDismiss = { chooseAudioProvider = false }, onTranscribe = { provider, model ->
-            chooseAudioProvider = false
+    if (showAudioOptions && audio.isNotEmpty()) AudioTranscriptionDialog(transcriptionProviders, selectedProviderID,
+        onDismiss = { showAudioOptions = false }, onProvider = { provider, model ->
+            showAudioOptions = false
             transcribeAudio(audio, provider, model)
+        }, onDevice = { locale, download ->
+            showAudioOptions = false
+            transcribeOnDevice(audio, locale, download)
         })
 }
 
 private data class SharedFileActions(val markdown: Uri? = null, val extractable: List<Uri> = emptyList(),
     val audio: List<Uri> = emptyList(), val ready: Boolean = false)
-
-@Composable private fun AudioTranscriptionDialog(providers: List<ProviderInfo>, selectedProviderID: String,
-    onDismiss: () -> Unit, onTranscribe: (ProviderInfo, String) -> Unit) {
-    var chosenID by rememberSaveable { mutableStateOf(selectedProviderID) }
-    val provider = providers.firstOrNull { it.id == chosenID } ?: providers.firstOrNull()
-    var choosing by rememberSaveable { mutableStateOf(false) }
-    var model by rememberSaveable(provider?.id) { mutableStateOf("") }
-    AlertDialog(onDismissRequest = onDismiss, title = { Text("Transcribe audio") }, text = {
-        if (provider == null) Text("Set up an OpenAI-compatible provider that supports audio transcription in Settings.")
-        else Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            val host = Uri.parse(provider.baseURL).host
-            val destination = if (host.isNullOrBlank() || host == provider.name) provider.name else "${provider.name} ($host)"
-            Text("Send the audio to $destination for transcription.")
-            if (providers.size > 1) Box {
-                OutlinedButton(onClick = { choosing = true }) { Text("Choose provider") }
-                DropdownMenu(expanded = choosing, onDismissRequest = { choosing = false }) {
-                    for (candidate in providers) DropdownMenuItem(text = { Text(candidate.name) }, onClick = {
-                        chosenID = candidate.id
-                        choosing = false
-                    })
-                }
-            }
-            OutlinedTextField(value = model, onValueChange = { model = it.take(128) },
-                label = { Text("Transcription model (optional)") }, singleLine = true)
-        }
-    }, confirmButton = {
-        if (provider == null) TextButton(onClick = onDismiss) { Text("Done") }
-        else TextButton(onClick = { onTranscribe(provider, model.trim()) }) { Text("Transcribe") }
-    }, dismissButton = {
-        if (provider != null) TextButton(onClick = onDismiss) { Text("Cancel") }
-    })
-}

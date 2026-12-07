@@ -111,9 +111,10 @@ native build automatically. Each variant has separate staged native libraries.
 * **Shared files:** open Markdown from Android Files, or share it to PocketMai
   and choose **Open Markdown**. Share photos, screenshots or PDFs and choose
   **Extract text** to read Latin-script text offline. PDF pages that already have
-  selectable text use that text. For a shared audio file, choose
-  **Transcribe audio** and confirm the configured endpoint that will receive it.
-  The endpoint must support OpenAI-compatible audio transcriptions. You can copy
+  selectable text use that text. For a shared audio file, choose **Transcribe audio**.
+  **On device** uses an Android speech model on supported Android 12+ devices. The
+  chosen language may need a one-time download. **Use provider** asks you to
+  confirm an OpenAI-compatible transcription endpoint before sending audio. You can copy
   extracted text or add it to a local or paired chat draft with any other shared
   attachments. When a share includes other files, **Skip audio** keeps them without
   sending the recordings to a provider.

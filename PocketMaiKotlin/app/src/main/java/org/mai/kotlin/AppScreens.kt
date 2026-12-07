@@ -247,6 +247,7 @@ private enum class ProviderRoute { ChooseModel, SetUp }
         extractDocumentText = model.incomingShares::extractDocumentText, useOriginalDocuments = model.incomingShares::useOriginalDocuments,
         transcriptionProviders = state.providers.filter { it.kind == "openai" && it.baseURL.isNotBlank() },
         selectedProviderID = state.selectedProviderID, transcribeAudio = model.incomingShares::transcribeAudio,
+        transcribeOnDevice = model.incomingShares::transcribeOnDevice,
         skipAudio = model.incomingShares::skipAudio, cancelTextExtraction = model.incomingShares::cancelTextExtraction)
     LaunchedEffect(share.added) {
         val target = share.added ?: return@LaunchedEffect
