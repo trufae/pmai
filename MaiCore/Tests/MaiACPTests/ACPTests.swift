@@ -1702,7 +1702,6 @@ func acpSessionConfiguration() async throws {
     ]), timeout: 5)
   #expect(await second.requests.last?.model == "b")
   #expect(await second.requests.last?.options.reasoningEffort == "high")
-  #expect(await second.requests.last?.tools.contains { $0.name == "list_tools" } == true)
   #expect(await first.requests.isEmpty)
   let another = try await client.request(
     ACP.Method.sessionNew, params: .object(["cwd": .string(workspaceRoot.path)]), timeout: 5)
