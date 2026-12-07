@@ -63,7 +63,7 @@ internal class IncomingShares(
 
     fun takeDraft() { mutableState.value = state.value.copy(added = null) }
 
-    fun addToDraft(currentKey: String?) {
+    fun addToDraft(currentKey: String?, canAttachImages: Boolean) {
         val current = state.value
         val content = current.content ?: return
         if (current.adding || content.archive || currentKey?.isIncognitoDraft() == true) return
@@ -78,7 +78,7 @@ internal class IncomingShares(
             try {
                 withContext(Dispatchers.IO) {
                     for (uri in content.uris) {
-                        staged += AttachmentImporter.import(context, uri, target.key.startsWith("remote:"))
+                        staged += AttachmentImporter.import(context, uri, canAttachImages)
                         require(staged.size <= maxDraftAttachments) { "Attach at most $maxDraftAttachments items per message." }
                     }
                 }

@@ -26,22 +26,26 @@ data class Attachment(val path: String, val name: String, val mime: String) {
 }
 
 internal object AttachmentImporter {
-    fun import(context: Context, uri: Uri, remote: Boolean): List<Attachment> {
+    fun import(context: Context, uri: Uri, canAttachImages: Boolean): List<Attachment> {
         val root = context.filesDir.resolve("pocketmai/incoming").apply { mkdirs() }
         val name = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
             if (it.moveToFirst()) it.getString(0) else null
         }?.substringAfterLast('/')?.substringAfterLast('\\') ?: "document"
         val mime = context.contentResolver.getType(uri) ?: "application/octet-stream"
         if (mime.startsWith("image/")) {
-            require(!remote) { "This remote host accepts text documents. Use a local vision model for photos." }
+            require(canAttachImages) { "This host does not accept photos. Choose another chat to attach the image." }
             val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { decoder, info, _ ->
                 val scale = minOf(1.0, 2048.0 / maxOf(info.size.width, info.size.height))
                 decoder.setTargetSize(maxOf(1, (info.size.width * scale).toInt()), maxOf(1, (info.size.height * scale).toInt()))
                 decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
             }
             val file = root.resolve("${UUID.randomUUID()}.jpg")
-            try { file.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it)) } }
-            finally { bitmap.recycle() }
+            try {
+                file.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it)) }
+            } catch (error: Exception) {
+                file.delete()
+                throw error
+            } finally { bitmap.recycle() }
             return listOf(Attachment(file.path, "${name.substringBeforeLast('.', name)}.jpg", "image/jpeg"))
         }
         val file = root.resolve("${UUID.randomUUID()}.document")
@@ -68,7 +72,7 @@ internal object AttachmentImporter {
                     file.writeText(text)
                     return listOf(Attachment(file.path, "$name.md", "text/markdown"))
                 }
-                require(!remote) { "This scanned PDF has no text. Attach it to a local vision model." }
+                require(canAttachImages) { "This scanned PDF needs image support. Choose another chat to attach it." }
                 val pages = mutableListOf<Attachment>()
                 try {
                     ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { descriptor ->

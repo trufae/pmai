@@ -61,6 +61,7 @@ private typealias RemoteMessage = ACPConversationMessage
   let terminal = MobileTerminal()
   private var options: [RemoteSessionOption] = []
   private var canRewind = false
+  private var canAttachImages = false
   private var canReplayPrompt = false
   private var messages: [RemoteMessage] = []
   private var cachedHistory: [RemoteMessage]?
@@ -231,10 +232,12 @@ private typealias RemoteMessage = ACPConversationMessage
       }
       self.connected = true
       let canRewind = await client.historyRewindSupported()
+      let canAttachImages = await client.promptImagesSupported()
       let canReplayPrompt = await client.promptReplaySupported()
       let options = try await client.configurationOptions()
       guard self.generation == attempt, !Task.isCancelled else { return }
       self.canRewind = canRewind
+      self.canAttachImages = canAttachImages
       self.canReplayPrompt = canReplayPrompt
       self.options = options
       self.status = "Connected"
@@ -338,14 +341,24 @@ private typealias RemoteMessage = ACPConversationMessage
       onAcceptance?(false)
       return
     }
-    let text = try prompt.textIncludingAttachments()
+    let text: String
+    if prompt.attachments.isEmpty {
+      text = prompt.text
+    } else {
+      if !canAttachImages, prompt.attachments.contains(where: { if case .image = $0 { true } else { false } }) {
+        throw JSONRPCError.invalidParams("This host does not accept image attachments.")
+      }
+      // Check the combined payload before saving the turn and acknowledging the Android draft.
+      let blocks = try ACP.promptBlocks(text: prompt.draft, attachments: prompt.attachments)
+      if client is ACPClient {
+        text = blocks.compactMap { $0.objectValue?["text"]?.stringValue }.joined(separator: "\n")
+      } else {
+        text = try prompt.textIncludingAttachments()
+      }
+    }
     guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
       onAcceptance?(false)
       return
-    }
-    if !prompt.attachments.isEmpty {
-      // Check the combined payload before saving the turn and acknowledging the Android draft.
-      _ = try ACP.promptBlocks(text: prompt.draft, attachments: prompt.attachments)
     }
     var accepted = false
     run(onFinish: { if !accepted { onAcceptance?(false) } }) {
@@ -537,6 +550,7 @@ private typealias RemoteMessage = ACPConversationMessage
     modelRetry = nil
     options = []
     canRewind = false
+    canAttachImages = false
     canReplayPrompt = false
     status = "Disconnected"
     Task { await old?.disconnect() }
@@ -704,7 +718,8 @@ private typealias RemoteMessage = ACPConversationMessage
       "selectedHostID": selectedHostID, "selectedFolder": selectedFolder,
       "selectedBackend": (selected?.profile.backend ?? .acp).rawValue,
       "conversationID": conversationID, "connected": connected, "busy": busy, "discovering": discovering,
-      "canRewind": canRewind, "canReplayPrompt": canReplayPrompt, "terminal": terminal.snapshot,
+      "canRewind": canRewind, "canReplayPrompt": canReplayPrompt, "canAttachImages": canAttachImages,
+      "terminal": terminal.snapshot,
       "canOrganizeSessions": selected?.canOrganizeSessions == true,
       "status": status, "error": error,
       "replyError": replyFailure?.conversationID == conversationID ? replyFailure?.message ?? "" : "",

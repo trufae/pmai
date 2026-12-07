@@ -39,6 +39,7 @@ public protocol RemoteSessionClient: AnyObject, Sendable {
   var supportsHistoryRewind: Bool { get }
   /// Some clients learn this capability during their connection handshake.
   func historyRewindSupported() async -> Bool
+  func promptImagesSupported() async -> Bool
   func promptReplaySupported() async -> Bool
   func replayPrompt(_ messageID: String, restarting: Bool,
     emit: @escaping @Sendable (ProviderEvent) async -> Void) async throws -> ProviderStopReason
@@ -70,6 +71,8 @@ public protocol RemoteSessionClient: AnyObject, Sendable {
 }
 
 extension RemoteSessionClient {
+  public func promptImagesSupported() async -> Bool { false }
+
   public func promptReplaySupported() async -> Bool { false }
 
   public func replayPrompt(_ messageID: String, restarting: Bool,

@@ -109,7 +109,7 @@ private enum class ProviderRoute { ChooseModel, SetUp }
     invitation: String, consumeInvitation: () -> Unit,
 ) {
     val terminal = model.terminals.visible
-    val pickAttachments = rememberDraftAttachmentPicker(model)
+    val pickAttachments = rememberDraftAttachmentPicker(state, model)
     var destination by rememberSaveable { mutableStateOf(Destination.Chats) }
     var detail by rememberSaveable { mutableStateOf(false) }
     var addingHost by rememberSaveable { mutableStateOf(false) }
@@ -211,8 +211,9 @@ private enum class ProviderRoute { ChooseModel, SetUp }
         } else snackbar.showSnackbar("This conversation could not be opened.")
     }
     IncomingShareReview(share, state.draftKey.takeUnless { state.isIncognito },
-        state.activeTitle.takeUnless { state.isIncognito }.orEmpty(), model.incomingShares::addToDraft,
-        model.conversationFiles::import, model.incomingShares::dismiss)
+        state.activeTitle.takeUnless { state.isIncognito }.orEmpty(),
+        addToDraft = { key -> model.incomingShares.addToDraft(key, state.canAttachImagesTo(key)) },
+        importArchive = model.conversationFiles::import, dismiss = model.incomingShares::dismiss)
     LaunchedEffect(share.added) {
         val target = share.added ?: return@LaunchedEffect
         model.incomingShares.takeDraft()

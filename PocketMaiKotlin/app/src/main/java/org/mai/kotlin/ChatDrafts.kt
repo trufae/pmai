@@ -28,6 +28,9 @@ internal val AppState.draftKey: String?
     get() = if (isRemote) remote.conversationID.takeIf(String::isNotEmpty)?.let { remoteDraftKey(remote.hostID, it) }
         else chatID.takeIf(String::isNotEmpty)?.let { if (isIncognito) "incognito:$it" else localDraftKey(it) }
 
+internal fun AppState.canAttachImagesTo(key: String?): Boolean =
+    key?.startsWith("remote:") != true || (key == draftKey && remote.canAttachImages)
+
 /** Unsent text and app-private files belong to their conversation across process restarts. */
 internal class ChatDrafts(context: Context) {
     private val preferences = context.getSharedPreferences("chat-drafts", Context.MODE_PRIVATE)

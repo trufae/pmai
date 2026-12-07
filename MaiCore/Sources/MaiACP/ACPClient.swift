@@ -162,6 +162,7 @@ public actor ACPClient {
   public var currentSessionID: String? { sessionID }
 
   public func historyRewindSupported() async -> Bool { supportsHistoryRewind }
+  public func promptImagesSupported() async -> Bool { supportsPromptImages }
   public func promptReplaySupported() async -> Bool { supportsPromptReplay }
   public func messageEditingSupported() async -> Bool { supportsMessageEditing }
 

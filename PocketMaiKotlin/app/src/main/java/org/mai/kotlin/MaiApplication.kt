@@ -75,6 +75,7 @@ data class RemoteState(
     val options: List<RemoteChatOption> = emptyList(),
     val canRewind: Boolean = false,
     val canReplayPrompt: Boolean = false,
+    val canAttachImages: Boolean = false,
     val canOrganizeSessions: Boolean = false,
     val browserRoot: String = "", val workspaceBusy: Boolean = false, val workspaceError: String = "",
     val changes: WorkspaceChangesState = WorkspaceChangesState(),
@@ -169,6 +170,7 @@ data class AppState(
                     options = r.optJSONArray("options").objects().map(RemoteChatOption::decode),
                     canRewind = r.optBoolean("canRewind"),
                     canReplayPrompt = r.optBoolean("canReplayPrompt"),
+                    canAttachImages = r.optBoolean("canAttachImages"),
                     canOrganizeSessions = r.optBoolean("canOrganizeSessions"),
                     completedReply = ChatReplyCompletion.decode(r.optJSONObject("completedReply")),
                     browserRoot = r.optString("browserRoot"), workspaceBusy = r.optBoolean("workspaceBusy"),
@@ -419,7 +421,7 @@ class MaiViewModel(application: Application, private val saved: SavedStateHandle
 
     fun command(action: String, vararg fields: Pair<String, String>) = repository.execute(action, *fields)
 
-    internal fun importDraftAttachments(key: String, uris: List<Uri>) {
+    internal fun importDraftAttachments(key: String, uris: List<Uri>, canAttachImages: Boolean) {
         if (key.isIncognitoDraft() || uris.isEmpty() || importingAttachmentsFor != null) return
         importingAttachmentsFor = key
         attachmentError = null
@@ -431,7 +433,7 @@ class MaiViewModel(application: Application, private val saved: SavedStateHandle
                 withContext(Dispatchers.IO) {
                     for (uri in uris) {
                         ensureActive()
-                        staged += AttachmentImporter.import(context, uri, key.startsWith("remote:"))
+                        staged += AttachmentImporter.import(context, uri, canAttachImages)
                         require(staged.size <= maxDraftAttachments) { "Attach at most $maxDraftAttachments items per message." }
                     }
                 }
