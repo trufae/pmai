@@ -89,12 +89,23 @@ func providerIssuesReachTheMobileConversation(toolsEnabled: Bool) async throws {
   #expect(final["error"] as? String == "")
   #expect(final["replyRetry"] is NSNull)
   #expect(final["replyError"] as? String == (toolsEnabled ? "" : RateLimitedProvider.message))
+  let promptID = try #require(engine.chat.messages.last?.id)
+  #expect(final["retryPromptID"] as? String == (toolsEnabled ? "" : promptID))
   #expect(stoppedDuringRetry == toolsEnabled)
   #expect(engine.chat.messages.last?.text == "My message")
   try engine.chat.newChat()
   #expect(try state(engine.snapshotJSON())["replyError"] as? String == "")
+  #expect(try state(engine.snapshotJSON())["retryPromptID"] as? String == "")
   try engine.chat.openChat(chatID)
   #expect(try state(engine.snapshotJSON())["replyError"] as? String == (toolsEnabled ? "" : RateLimitedProvider.message))
+  if !toolsEnabled {
+    await engine.chat.refreshModels()
+    let afterDiscovery = try state(engine.snapshotJSON())
+    #expect(afterDiscovery["replyError"] as? String == RateLimitedProvider.message)
+    #expect(afterDiscovery["retryPromptID"] as? String == promptID)
+    engine.execute(try command(["action": "deleteMessage", "id": promptID]))
+    #expect(try state(engine.snapshotJSON())["retryPromptID"] as? String == "")
+  }
 }
 
 // A reopened Android draft may never have had a transcript file.

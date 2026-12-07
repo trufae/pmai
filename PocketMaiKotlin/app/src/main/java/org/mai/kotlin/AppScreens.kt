@@ -618,6 +618,13 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
     val showStream = !state.isRemote && state.streamed.isNotEmpty()
     val retry = if (state.isRemote) state.remote.replyRetry else state.replyRetry.takeUnless { state.isIncognito }
     val replyError = if (state.isRemote) state.remote.replyError else state.replyError
+    val retryPromptID = state.retryPromptID.takeUnless { state.isRemote || state.busy }.orEmpty()
+    val canChangeModel = !state.isIncognito && !state.busy && if (state.isRemote) {
+        state.remote.connected && state.remote.options.any { option ->
+            (option.category == "model" || option.id == "model" || option.id == "provider")
+                && option.choices.any { it.id != option.current }
+        }
+    } else true
     val showIssue = retry != null || replyError.isNotEmpty()
     val showWorking = state.busy && retry == null
     val endIndex = runs.size + listOf(showActivity, showStream, showWorking, showIssue).count { it }
@@ -803,7 +810,14 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                         Text(if (state.isRemote) state.remote.status else state.status.ifEmpty { "Working…" },
                             Modifier.padding(start = 10.dp), style = MaterialTheme.typography.labelMedium)
                     } }
-                    if (showIssue) item("reply-issue") { ReplyIssue(retry, replyError) }
+                    if (showIssue) item("reply-issue") {
+                        ReplyIssue(retry, replyError,
+                            onRetry = if (retryPromptID.isNotEmpty()) ({
+                                followLatest = true
+                                model.command("retryFailedReply", "id" to retryPromptID, "conversationID" to state.chatID)
+                            }) else null,
+                            onChangeModel = (if (state.isRemote) onSettings else onProviders).takeIf { canChangeModel })
+                    }
                     // A fixed anchor keeps the bottom visible even when the last message is taller than the viewport.
                     item("latest") { Spacer(Modifier.height(1.dp)) }
                 }

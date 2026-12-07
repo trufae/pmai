@@ -435,6 +435,11 @@ import Observation
         try chat.setMessagePinned(value("id"), pinned: pinned)
       case "deleteMessage": try chat.deleteMessage(value("id"))
       case "retryMessage": try chat.retryMessage(value("id"))
+      case "retryFailedReply":
+        guard chat.chat.id == UUID(uuidString: value("conversationID")),
+          let id = retryPromptID, id == value("id") else { return }
+        try chat.retryMessage(id)
+        chat.dismissReplyFailure()
       case "restartMessage": try chat.retryMessage(value("id"), restarting: true)
       case "stop": chat.stop(); tools.cancelApprovals()
       case "dismissError": chat.errorMessage = nil; remote.error = ""; tools.error = ""
@@ -469,12 +474,20 @@ import Observation
     snapshotBuilder()()
   }
 
+  private var retryPromptID: String? {
+    guard !chat.isGenerating, !chat.isLoadingModels, !chat.model.isEmpty,
+      let failure = chat.replyFailure, failure.conversationID == chat.chat.id,
+      chat.messages.last?.id == failure.promptID, (chat.isIncognito || !tools.ranTools) else { return nil }
+    return failure.promptID
+  }
+
   private func snapshotBuilder() -> @Sendable () -> String {
     let remote = remote.snapshotBuilder()
     let messages = chat.messages
     let directory = directory
     let error = chat.errorMessage ?? ""
     let errorConversationID = chat.errorConversationID
+    let failure = chat.replyFailure
     let snapshot = MobileSnapshotFields(values: [
       "ready": true, "awake": awake.isEnabled,
       "pebble": ["enabled": pebble.enabled, "listening": pebble.listening, "paired": pebble.paired,
@@ -488,8 +501,9 @@ import Observation
       "hasDiscoveredModels": chat.hasDiscoveredModels, "modelDiscoveryError": chat.modelDiscoveryError ?? "",
       "streamedText": chat.streamedText, "streamedReasoning": chat.streamedReasoning,
       "error": errorConversationID == nil ? error : "", "status": chat.status,
-      "replyError": errorConversationID == chat.chat.id ? error : "",
+      "replyError": failure?.conversationID == chat.chat.id ? failure?.message ?? "" : "",
       "replyRetry": tools.modelRetry?.snapshot as Any? ?? NSNull(),
+      "retryPromptID": retryPromptID ?? "",
       "sendReceipt": sendReceipt.map { ["id": $0.id.uuidString, "accepted": $0.accepted] as [String: Any] } as Any? ?? NSNull(),
       "completedReply": chat.completedReply.map { ["id": $0.id.uuidString, "chatID": $0.chatID.uuidString] } as Any? ?? NSNull(),
       "alertOpenReceipt": alertOpenReceipt.map { ["id": $0.id.uuidString, "opened": $0.opened] as [String: Any] } as Any? ?? NSNull(),

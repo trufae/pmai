@@ -2,6 +2,8 @@ package org.mai.kotlin
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -9,11 +11,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -23,7 +27,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import java.text.NumberFormat
 
-@Composable internal fun ReplyIssue(retry: ReplyRetry?, error: String) {
+@OptIn(ExperimentalLayoutApi::class)
+@Composable internal fun ReplyIssue(retry: ReplyRetry?, error: String,
+    onRetry: (() -> Unit)? = null, onChangeModel: (() -> Unit)? = null) {
     val colors = MaterialTheme.colorScheme
     val title = if (retry == null) "Couldn’t finish the reply" else {
         val delay = NumberFormat.getNumberInstance().apply { maximumFractionDigits = 1 }.format(retry.delaySeconds)
@@ -46,6 +52,13 @@ import java.text.NumberFormat
             }
             SelectionContainer {
                 Text(retry?.error ?: error, style = MaterialTheme.typography.bodyMedium)
+            }
+            if (retry == null && (onRetry != null || onChangeModel != null)) {
+                val buttons = ButtonDefaults.textButtonColors(contentColor = colors.onErrorContainer)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (onRetry != null) TextButton(onClick = onRetry, colors = buttons) { Text("Try again") }
+                    if (onChangeModel != null) TextButton(onClick = onChangeModel, colors = buttons) { Text("Change model") }
+                }
             }
         }
     }

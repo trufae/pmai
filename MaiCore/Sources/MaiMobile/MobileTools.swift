@@ -51,6 +51,7 @@ struct MobileModelRetry {
   private var definitions: [ToolDefinition] = []
   private var groups: [ToolGroupDefinition] = []
   private var activity: [ToolActivity] = []
+  var ranTools: Bool { !activity.isEmpty }
   private(set) var modelRetry: MobileModelRetry?
   private var approvals: [ApprovalRequest] = []
   @ObservationIgnored private var replies: [String: CheckedContinuation<ApprovalDecision, Never>] = [:]

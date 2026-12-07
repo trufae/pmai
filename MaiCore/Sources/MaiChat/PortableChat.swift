@@ -87,6 +87,7 @@ public final class PortableChat {
     didSet { errorConversationID = nil }
   }
   public private(set) var errorConversationID: UUID?
+  public private(set) var replyFailure: (conversationID: UUID, promptID: String, message: String)?
   public private(set) var status = ""
 
   @ObservationIgnored private let directory: URL
@@ -228,6 +229,7 @@ public final class PortableChat {
 
   public func newChat(incognito: Bool = false) throws {
     guard !isGenerating else { throw PortableChatError.busy }
+    if isIncognito { dismissReplyFailure() }
     if isIncognito || incognito {
       errorMessage = nil
       status = ""
@@ -245,6 +247,7 @@ public final class PortableChat {
   public func closeIncognitoChat() throws {
     guard let previous = beforeIncognito, isIncognito else { return }
     guard !isGenerating else { throw PortableChatError.busy }
+    dismissReplyFailure()
     beforeIncognito = nil
     isIncognito = false
     chat = previous.chat
@@ -257,6 +260,7 @@ public final class PortableChat {
     guard !isGenerating else { throw PortableChatError.busy }
     if isIncognito, id == chat.id { return }
     let wasIncognito = isIncognito
+    let previousChatID = chat.id
     if let saved = try files.loadChat(id: id) {
       isIncognito = false
       beforeIncognito = nil
@@ -270,6 +274,7 @@ public final class PortableChat {
       return
     }
     if wasIncognito {
+      if replyFailure?.conversationID == previousChatID { replyFailure = nil }
       errorMessage = nil
       status = ""
     }
@@ -434,6 +439,12 @@ public final class PortableChat {
     }
   }
 
+  public func dismissReplyFailure() {
+    guard replyFailure?.conversationID == chat.id else { return }
+    replyFailure = nil
+    if errorConversationID == chat.id { errorMessage = nil }
+  }
+
   private func send(
     _ message: AgentMessage, titleText: String, replacingMessages: [AgentMessage]? = nil, resetTitle: Bool = false,
     onAcceptance: ((Bool) -> Void)? = nil
@@ -442,6 +453,7 @@ public final class PortableChat {
     defer { if !accepted { onAcceptance?(false) } }
     guard !isGenerating, !isLoadingModels else { return }
     errorMessage = nil
+    replyFailure = nil
     let id = UUID()
     do {
       let connection = try providerConfiguration()
@@ -533,8 +545,12 @@ public final class PortableChat {
       if error is CancellationError || Task.isCancelled {
         status = "Stopped"
       } else {
-        errorMessage = error.localizedDescription
-        if runID == id { errorConversationID = chat.id }
+        let detail = error.localizedDescription
+        errorMessage = detail
+        if runID == id {
+          errorConversationID = chat.id
+          replyFailure = (chat.id, message.id, detail)
+        }
         status = ""
       }
     }
@@ -577,6 +593,7 @@ public final class PortableChat {
     try transcript.removeMessage(id: removed.id)
     chat.messages = transcript.messages
     try persistChat()
+    if replyFailure?.promptID == id { dismissReplyFailure() }
   }
 
   private func receive(_ event: ProviderEvent, run: UUID) {
