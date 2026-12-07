@@ -92,6 +92,46 @@ Point an editor at `pmai --acp`. Point another agent or an MCP client at
 
 ## ACP providers in the normal prompt
 
+### Antigravity demo
+
+Antigravity CLI is Google's successor to Gemini CLI for individual users.
+[Google's migration announcement](https://developers.googleblog.com/an-important-update-transitioning-gemini-cli-to-antigravity-cli/)
+
+Install `agy` and sign in once with `agy acp --login`. pmai's built-in
+`agv` entry launches the native `agy acp` server over stdio and reuses that
+sign-in. [Antigravity CLI ACP setup](https://antigravity.google/docs/cli/acp/)
+
+Start `pmai` and enter these lines:
+
+```text
+/agent acp add agv
+/models agv
+Write a Python function that returns the first duplicate in a list. Reply with code only and do not use tools.
+```
+
+`/agent acp add agv` saves the provider and selects Antigravity for this chat.
+In a run with `agy` 1.5.25, `/models agv` listed `gemini-4-hydrogen` and
+Antigravity returned:
+
+```python
+def first_duplicate(items: list):
+    """Return the first duplicate element encountered in items, or None if none exist."""
+    seen = set()
+    for item in items:
+        if item in seen:
+            return item
+        seen.add(item)
+    return None
+```
+
+Use `/model agv::MODEL_ID` to choose a model from your own list. Once registered,
+you can also select the agent from the shell with `pmai --agent agv "your prompt"`.
+
+To use Antigravity as the provider for your current agent, run
+`/provider add acp agv` and then `/provider use agv`.
+
+### Other ACP agents
+
 For Claude installation, model selection, reasoning effort, and disabling commit
 attribution, see [Claude Code through ACP](claude.md).
 
@@ -137,16 +177,6 @@ In the REPL, these are the two setup commands:
 ```
 /provider add acp opencode
 /model opencode::opencode/big-pickle
-```
-
-For Antigravity, install the Antigravity CLI and run `agy acp --login` in your
-shell first. The `agv` provider launches `agy acp` and uses the saved sign-in.
-[Antigravity CLI ACP setup](https://antigravity.google/docs/cli/acp/)
-
-```
-/provider add acp agv
-/provider use agv
-/models agv
 ```
 
 Run `/provider add acp` to see all built-in names and `/longhelp provider add`
@@ -272,17 +302,17 @@ performed side effects. Authentication failures are reported with adapter stderr
 An ACP provider stores its command line in a provider record; no new schema:
 
 ```json
-{ "id": "gemini", "kind": "acp", "displayName": "Gemini",
-  "options": { "command": "gemini", "args": ["--acp"], "permission": "auto" } }
+{ "id": "agv", "kind": "acp", "displayName": "Antigravity",
+  "options": { "command": "agy", "args": ["acp"] } }
 ```
 
 Any `AgentDefinition` whose `provider` is that id is now an ordinary agent:
-select it with `/agent use gemini`, spawn it as a subagent, or let a delegating
+select it with `/agent use agv`, spawn it as a subagent, or let a delegating
 agent pick it. The REPL builds these for you:
 
 ```
 /agent acp list                     # the builtin catalog, marked ✅ installed / ❌ not
-/agent acp add gemini               # register a known agent (command from the catalog)
+/agent acp add agv                  # register a known agent (command from the catalog)
 /agent acp add myagent mycmd --acp  # register a custom one by command
 ```
 
@@ -291,9 +321,8 @@ live, and selects the agent for the current chat.
 
 ### Catalog
 
-The builtin roster follows the official ACP registry: `gemini`, `qwen`,
-`opencode`, and `goose` speak ACP natively. Claude Code and Codex do not, so
-they run through adapters:
+Antigravity (`agv`), Gemini CLI (`gemini`), Qwen Code, OpenCode, and Goose
+speak ACP natively. Claude Code and Codex run through adapters:
 
 ```
 npm install -g @agentclientprotocol/claude-agent-acp   # claude

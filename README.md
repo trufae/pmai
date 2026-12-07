@@ -90,6 +90,20 @@ pmai box create --share-home && pmai "review this project"
 The box starts from committed HEAD; review with `pmai box diff` and import with
 `pmai box apply`. See [boxes](doc/boxes.md) for private homes and container options.
 
+## Google Antigravity ACP demo
+
+Install Antigravity CLI, run `agy acp --login` in your shell, then start
+`pmai`. At the pmai prompt, enter these lines:
+
+```text
+/agent acp add agv
+/models agv
+Write a Python function that returns the first duplicate in a list.
+```
+
+pmai launches `agy acp` directly and streams the reply in your terminal.
+See the [sample run and model selection](doc/acp.md#antigravity-demo).
+
 ## Learn more
 
 - [Install, providers, and terminal setup](doc/getting-started.md) · [CLI reference](MaiCore/README.md)

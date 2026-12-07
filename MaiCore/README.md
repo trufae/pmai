@@ -1549,9 +1549,10 @@ JSON-RPC stream stays clean.
 The other direction treats a remote ACP agent as an ordinary MaiCore provider:
 an `AgentDefinition` whose provider is `kind: "acp"` is selectable, spawnable,
 and delegable like any other agent. `/agent acp list` shows the builtin catalog
-(gemini, qwen, opencode, goose natively; claude and codex through adapters) with
-what is installed, and `/agent acp add NAME [COMMAND ARG ...]` registers one. See
-`doc/acp.md` for the design.
+and which agents are installed. `/agent acp add NAME [COMMAND ARG ...]`
+registers one. For example, `/agent acp add agv` selects Antigravity and
+launches its native ACP server, `agy acp`, when you send a prompt.
+See the [Antigravity demo and ACP guide](../doc/acp.md#antigravity-demo).
 
 ### Memory
 

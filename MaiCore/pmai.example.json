@@ -48,15 +48,14 @@
       ]
     },
     {
-      "id": "gemini",
+      "id": "agv",
       "kind": "acp",
-      "displayName": "Gemini (ACP)",
+      "displayName": "Antigravity (ACP)",
       "options": {
-        "command": "gemini",
+        "command": "agy",
         "args": [
-          "--acp"
-        ],
-        "permission": "auto"
+          "acp"
+        ]
       }
     }
   ],
@@ -211,12 +210,12 @@
       "enabled": true
     },
     {
-      "id": "gemini",
-      "displayName": "Gemini",
-      "description": "External Gemini agent driven over ACP.",
+      "id": "agv",
+      "displayName": "Antigravity",
+      "description": "Google Antigravity CLI over native ACP.",
       "enabled": true,
-      "provider": "gemini",
-      "model": "gemini"
+      "provider": "agv",
+      "model": "agv"
     }
   ],
   "ui": {
