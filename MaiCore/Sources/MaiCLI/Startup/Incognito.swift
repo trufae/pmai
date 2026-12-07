@@ -16,7 +16,15 @@ extension MaiCLI {
       draft.providers.append(ConfiguredProvider(id: provider.rawValue, kind: .openAI, baseURL: url))
       configuration = draft
     }
-    let profile = try selectedProfile(configuration: configuration, options: options, environment: environment)
+    var profile = try selectedProfile(configuration: configuration, options: options, environment: environment)
+    if options.providerOverride == nil, options.agentOverride == nil, let configuration,
+      configuration.providers.contains(where: { $0.id == profile.provider.rawValue && !IncognitoChat.supports($0.kind) }),
+      let alternative = configuration.providers.first(where: { IncognitoChat.supports($0.kind) })
+    {
+      profile.provider = ProviderID(alternative.id)
+      profile.model = options.modelOverride ?? alternative.defaultModel
+        ?? configuration.agents.first { $0.provider == profile.provider }?.model ?? ""
+    }
     guard !profile.provider.rawValue.isEmpty else { throw CLIError.noProvider }
     var agent = IncognitoChat.agent(
       provider: profile.provider, model: profile.model,
@@ -50,8 +58,12 @@ extension MaiCLI {
     if options.readStdin {
       attachments.append(try stdinAttachment(reopeningTerminal: options.initialPrompt == nil))
     }
-    let editor = TerminalLineEditor()
-    editor.configure(ui: ui)
+    func makeEditor() -> TerminalLineEditor {
+      let editor = TerminalLineEditor()
+      editor.configure(ui: ui)
+      return editor
+    }
+    var editor = makeEditor()
     let interrupts = TerminalInterruptHandler { _, _ in }
     let oneShot = options.initialPrompt != nil
     if !oneShot {
@@ -69,6 +81,7 @@ extension MaiCLI {
         case "/new":
           transcript = AgentChat.initialHistory(for: agent)
           sessionID = ChatSession.newID()
+          editor = makeEditor()
           await terminal.note("Started a new incognito chat.")
           continue
         default: break

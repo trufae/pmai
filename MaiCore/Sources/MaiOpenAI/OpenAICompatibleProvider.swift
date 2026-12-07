@@ -39,7 +39,11 @@ public final class OpenAICompatibleProvider: StoredChatCompletionProvider, @unch
 
   public let descriptor: ProviderDescriptor
   private let configuration: Configuration
-  private let session: URLSession
+  private let regularSession: URLSession
+  private let hasSessionOverride: Bool
+  private var session: URLSession {
+    IncognitoChat.active && !hasSessionOverride ? ProviderHTTPTransport.incognitoSession : regularSession
+  }
   /// What `{{session}}` becomes for a request made outside any chat: one
   /// session for the life of this provider, so such requests still present a
   /// stable session to a backend that requires one.
@@ -50,7 +54,8 @@ public final class OpenAICompatibleProvider: StoredChatCompletionProvider, @unch
     session: URLSession? = nil
   ) {
     self.configuration = configuration
-    self.session = session ?? configuration.httpTransport.makeSession()
+    hasSessionOverride = session != nil
+    regularSession = session ?? configuration.httpTransport.makeSession()
     descriptor = ProviderDescriptor(
       id: configuration.id,
       displayName: configuration.displayName,

@@ -60,13 +60,16 @@ def check_provider_repair(binary, root):
 
 def check_incognito(binary, root):
     requests = SimpleQueue()
+    temp = root / 'incognito-tmp'
+    temp.mkdir()
 
     class Provider(JSONProvider):
         def do_GET(self):
             self.respond({'data': [{'id': 'fixture-model'}]})
 
         def do_POST(self):
-            requests.put(json.loads(self.rfile.read(int(self.headers['Content-Length']))))
+            body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+            requests.put((body, list(temp.glob('pmai-http-*'))))
             self.respond({'choices': [{'message': {'role': 'assistant', 'content': 'Fixture reply'},
                                        'finish_reason': 'stop'}]})
 
@@ -82,21 +85,27 @@ def check_incognito(binary, root):
         thread.start()
         try:
             config.write_text(json.dumps({
-                'providers': [{'id': 'fixture', 'kind': 'openai',
+                'providers': [{'id': 'agent-connection', 'kind': 'acp'},
+                              {'id': 'fixture', 'kind': 'openai',
+                               'defaultModel': 'fixture-model',
+                               'options': {'httpTransport': 'curl'},
                                'baseURL': f'http://127.0.0.1:{server.server_port}/v1'}],
-                'agents': [{'id': 'main', 'provider': 'fixture', 'model': 'fixture-model',
+                'agents': [{'id': 'main', 'provider': 'agent-connection', 'model': 'agent-model',
                             'instructions': 'Saved instruction sentinel', 'toolNames': ['run'],
                             'options': {'additional': {'store': True}}}],
             }))
             original_config = config.read_bytes()
             command = [binary, '--home', str(home), '--no-markdown', '--no-stream']
-            env = clean_environment() | {'PMAI_HISTORY': str(home / 'input-history')}
+            env = clean_environment() | {'PMAI_HISTORY': str(home / 'input-history'),
+                                         'TMPDIR': str(temp), 'TEMP': str(temp), 'TMP': str(temp)}
             output = run_repl([*command, '-i'], ['Private first', 'Private follow-up', '/new', 'Private reset'],
                               cwd=project, env=env)
             assert output.count('Fixture reply') == 3, output
             output = run_repl([*command, '--incognito', 'Private one-shot'], cwd=project, env=env)
             assert output.strip() == 'Fixture reply', output
-            bodies = [requests.get_nowait() for _ in range(4)]
+            captured = [requests.get_nowait() for _ in range(4)]
+            assert all(not paths for _, paths in captured), captured
+            bodies = [body for body, _ in captured]
             assert all(body['store'] is False and 'tools' not in body for body in bodies), bodies
             assert 'sentinel' not in json.dumps(bodies) and str(project) not in json.dumps(bodies), bodies
             turns = [[m['content'] for m in body['messages'] if m['role'] != 'system'] for body in bodies]
@@ -105,6 +114,9 @@ def check_incognito(binary, root):
             refused = subprocess.run([*command, '--incognito', '--resume'], cwd=project, env=env,
                                      text=True, capture_output=True, timeout=30)
             assert refused.returncode != 0 and 'requires a fresh session' in refused.stderr, refused
+            refused = subprocess.run([*command, '--incognito', '--provider', 'agent-connection'],
+                                     cwd=project, env=env, text=True, capture_output=True, timeout=30)
+            assert refused.returncode != 0 and 'cannot be used in incognito chat' in refused.stderr, refused
             assert set(project.iterdir()) == {project / 'pmai.json', project / 'AGENTS.md'}
             assert set(home.rglob('*')) == {config.parent, config}
             assert config.read_bytes() == original_config

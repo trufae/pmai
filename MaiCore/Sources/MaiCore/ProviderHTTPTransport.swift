@@ -36,6 +36,20 @@ public enum ProviderHTTPTransport: String, Sendable {
     configuration.protocolClasses = resolved == .winHTTP ? [WinHTTPProtocol.self] : [CurlHTTPProtocol.self]
     return URLSession(configuration: configuration)
   }
+
+  /// Curl stages request bodies on disk. Private inference uses an in-memory
+  /// transport and opts out of URLSession's shared caches and cookies.
+  public static let incognitoSession: URLSession = {
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.urlCache = nil
+    configuration.httpCookieStorage = nil
+    configuration.urlCredentialStorage = nil
+    configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+    #if os(Windows)
+    configuration.protocolClasses = [WinHTTPProtocol.self]
+    #endif
+    return URLSession(configuration: configuration)
+  }()
 }
 
 public extension URLSession {

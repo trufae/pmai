@@ -14,7 +14,11 @@ public final class ChatGPTProvider: ChatProvider, @unchecked Sendable {
   public let descriptor: ProviderDescriptor
   private let store: ChatGPTCredentialStore
   private let auth: ChatGPTAuth
-  private let session: URLSession
+  private let regularSession: URLSession
+  private let hasSessionOverride: Bool
+  private var session: URLSession {
+    IncognitoChat.active && !hasSessionOverride ? ProviderHTTPTransport.incognitoSession : regularSession
+  }
   private let timeout: TimeInterval
   static let baseURL = URL(string: "https://api.openai.com/v1")!
 
@@ -25,10 +29,11 @@ public final class ChatGPTProvider: ChatProvider, @unchecked Sendable {
   ) {
     self.store = store
     self.auth = auth
+    hasSessionOverride = session != nil
     #if os(Linux)
-    self.session = session ?? ProviderHTTPTransport.automatic.makeSession()
+    regularSession = session ?? ProviderHTTPTransport.automatic.makeSession()
     #else
-    self.session = session ?? .shared
+    regularSession = session ?? .shared
     #endif
     self.timeout = timeout
     descriptor = .init(
