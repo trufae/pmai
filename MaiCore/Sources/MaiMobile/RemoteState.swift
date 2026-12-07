@@ -673,6 +673,20 @@ private typealias RemoteMessage = ACPConversationMessage
     workspace.configure(hostID: selectedHostID, profile: bookmarks[index].profile, cwd: selectedFolder, preparation: preparation)
   }
 
+  func workspaceTodos(hostID: String, cwd: String, chatID: String,
+    request: ACPWorkspaceTodoRequest, requestID: String
+  ) throws {
+    guard selectedHostID == hostID, selectedFolder == cwd,
+      chatID.isEmpty || chatID == conversationID else { return }
+    try prepareWorkspace()
+    let chatClient = chatID.isEmpty ? nil : client as? ACPClient
+    guard chatID.isEmpty || (connected && chatClient != nil) else {
+      workspace.review.showTodoError("Reconnect this chat to manage its to-dos.")
+      return
+    }
+    workspace.updateTodos(request, requestID: requestID, chatID: chatID, client: chatClient)
+  }
+
   func shell(id: String, hostID: String, cwd: String, remoteID: String, offset: Int) throws -> MobileShell {
     guard let profile = bookmarks.first(where: { $0.id == hostID })?.profile, !cwd.isEmpty else {
       throw WorkspaceFileError("Choose an approved host and project first.")

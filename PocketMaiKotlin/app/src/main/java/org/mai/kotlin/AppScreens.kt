@@ -299,6 +299,7 @@ private enum class ProviderRoute { ChooseModel, SetUp }
     if (showWorkspace && state.isRemote && state.remote.folder.isNotBlank() && !terminal) {
         RemoteWorkspaceScreen(state.remote, model, tab = workspaceTab, onTab = { workspaceTab = it },
             onTerminal = model::openTerminal, onClose = { showWorkspace = false },
+            todoChatID = state.remote.conversationID.takeIf { detail }.orEmpty(),
             openingWorktreeChat = worktreeChatRequest != null, worktreeChatError = worktreeChatError,
             canForkWorktreeChat = detail && state.remote.canForkWorktreeChat,
             worktreeCreationFailureID = worktreeReceipt?.takeIf { it.created && it.error.isNotEmpty() }?.id,

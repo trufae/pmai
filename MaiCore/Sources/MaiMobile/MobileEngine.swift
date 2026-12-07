@@ -371,7 +371,12 @@ import Observation
         } catch {
           worktreeOpenReceipt = (request, error.localizedDescription, false)
         }
-      case "workspaceTodos": try remote.prepareWorkspace(); remote.workspace.showReview(.todos)
+      case "workspaceTodos":
+        guard let action = ACPWorkspaceTodoRequest.Action(rawValue: value("todoAction")) else { return }
+        try remote.workspaceTodos(hostID: value("hostID"), cwd: value("cwd"), chatID: value("chatID"),
+          request: .init(action, title: command["title"], index: Int(value("index")),
+            isDone: Bool(value("done")), revision: command["revision"]),
+          requestID: value("requestID"))
       case "workspaceDismiss": remote.workspace.hide()
       case "workspaceClose": remote.workspace.close()
       case "filesMore": remote.workspace.more()

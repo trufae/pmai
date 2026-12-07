@@ -52,7 +52,7 @@ internal enum class WorkspaceTab(val label: String) { Files("Files"), Changes("C
 
 @Composable internal fun RemoteWorkspaceScreen(remote: RemoteState, model: MaiViewModel,
     archivesOnly: Boolean = false, tab: WorkspaceTab = WorkspaceTab.Files,
-    onTab: (WorkspaceTab) -> Unit = {}, onTerminal: (() -> Unit)? = null,
+    onTab: (WorkspaceTab) -> Unit = {}, onTerminal: (() -> Unit)? = null, todoChatID: String = "",
     openingWorktreeChat: Boolean = false, worktreeChatError: String = "", canForkWorktreeChat: Boolean = false,
     worktreeCreationFailureID: String? = null,
     onCreateWorktreeChat: (name: String, base: String, fork: Boolean) -> Unit = { _, _, _ -> },
@@ -63,10 +63,13 @@ internal enum class WorkspaceTab(val label: String) { Files("Files"), Changes("C
         else -> WorkspaceTab.entries
     }
     val activeTab = if (tab in tabs) tab else WorkspaceTab.Files
+    fun todoRequest(action: String, vararg fields: Pair<String, String>) = model.command("workspaceTodos",
+        "hostID" to remote.hostID, "cwd" to remote.folder, "chatID" to todoChatID, "todoAction" to action, *fields)
+    val reconnectTodos = activeTab == WorkspaceTab.Todos && todoChatID.isNotEmpty() && remote.connected
     DisposableEffect(remote.hostID, remote.folder) {
         onDispose { model.command("workspaceDismiss") }
     }
-    LaunchedEffect(remote.hostID, remote.folder, activeTab) {
+    LaunchedEffect(remote.hostID, remote.folder, activeTab, todoChatID.takeIf { activeTab == WorkspaceTab.Todos }, reconnectTodos) {
         when (activeTab) {
             WorkspaceTab.Files -> {
                 model.command("workspaceOpen", "kind" to "files")
@@ -74,7 +77,7 @@ internal enum class WorkspaceTab(val label: String) { Files("Files"), Changes("C
             }
             WorkspaceTab.Changes -> model.command("workspaceChanges")
             WorkspaceTab.Git -> model.command("workspaceGit")
-            WorkspaceTab.Todos -> model.command("workspaceTodos")
+            WorkspaceTab.Todos -> todoRequest("list")
         }
     }
     val back = {
@@ -97,7 +100,7 @@ internal enum class WorkspaceTab(val label: String) { Files("Files"), Changes("C
                 WorkspaceTab.Git -> if (remote.git.commit == null) IconButton(enabled = !remote.git.loading,
                     onClick = { model.command("workspaceGit") }) { Icon(Icons.Outlined.Refresh, "Refresh Git") }
                 WorkspaceTab.Todos -> IconButton(enabled = remote.todos.loaded,
-                    onClick = { model.command("workspaceTodos") }) { Icon(Icons.Outlined.Refresh, "Refresh to-dos") }
+                    onClick = { todoRequest("list") }) { Icon(Icons.Outlined.Refresh, "Refresh to-dos") }
                 WorkspaceTab.Files -> Unit
             }
             if (onTerminal != null) IconButton(onClick = onTerminal) { Icon(Icons.Outlined.Terminal, "Open terminal") }
@@ -119,7 +122,12 @@ internal enum class WorkspaceTab(val label: String) { Files("Files"), Changes("C
                 WorkspaceTab.Git -> WorkspaceGitPane(remote.git, model, remote.busy || remote.discovering,
                     openingWorktreeChat, worktreeChatError, canForkWorktreeChat, worktreeCreationFailureID,
                     onCreateWorktreeChat, onOpenWorktreeChat)
-                WorkspaceTab.Todos -> WorkspaceTodosPane(remote.todos)
+                WorkspaceTab.Todos -> WorkspaceTodosPane(remote.todos,
+                    add = { title, requestID -> todoRequest("add", "title" to title, "requestID" to requestID) },
+                    setDone = { index, done, revision -> todoRequest("setDone", "index" to index.toString(),
+                        "done" to done.toString(), "revision" to revision) },
+                    delete = { index, revision -> todoRequest("delete", "index" to index.toString(), "revision" to revision) },
+                )
             }
         }
     }

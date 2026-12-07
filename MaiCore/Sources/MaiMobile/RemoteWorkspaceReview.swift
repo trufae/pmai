@@ -9,7 +9,9 @@ import Observation
 
   private var task: Task<Void, Never>?
   private var files: [WorkspaceChanges.File] = []
-  private var todos: [AgentTodoItem] = []
+  private var todos: ACPWorkspaceTodos?
+  private var todoChatID: String?
+  private var addedTodoRequestID = ""
   private var pane: Pane?
   private var selection: [String: Any]?
   private var repository: WorkspaceGitRepository?
@@ -43,7 +45,8 @@ import Observation
       case .todos:
         let list = try await connection.todos(.init(.list))
         try Task.checkCancellation()
-        self.todos = list.items
+        self.todoChatID = ""
+        self.todos = list
       }
     }
   }
@@ -125,22 +128,77 @@ import Observation
     error = ""
   }
 
+  func showTodoError(_ message: String) {
+    reset()
+    pane = .todos
+    error = message
+  }
+
+  func updateTodos(_ request: ACPWorkspaceTodoRequest, requestID: String, chatID: String,
+    profile: RemoteHostConnection, preparation: Task<Void, Error>?, client: ACPClient?
+  ) {
+    let listing = request.action == .list
+    if listing, pane != .todos || todoChatID != chatID {
+      reset()
+      pane = .todos
+      todoChatID = chatID
+    }
+    guard pane == .todos, todoChatID == chatID, task == nil else { return }
+    if !listing {
+      guard let todos, request.action == .add ? todos.canAdd : todos.canEdit else { return }
+    }
+    run {
+      func requestOnHost(_ request: ACPWorkspaceTodoRequest) async throws -> ACPWorkspaceTodos {
+        if let client {
+          return try await client.workspaceTodos(cwd: profile.cwd, request: request, inChat: true)
+        }
+        return try await self.withWorkspace(profile: profile, preparation: preparation) { connection in
+          try await connection.todos(request)
+        }
+      }
+      do {
+        let updated = try await requestOnHost(request)
+        try Task.checkCancellation()
+        self.todos = updated
+        if request.action == .add { self.addedTodoRequestID = requestID }
+      } catch {
+        try Task.checkCancellation()
+        // A concurrent edit can invalidate a row. Refresh the list without retrying the write.
+        let refreshed = listing ? nil : try? await requestOnHost(.init(.list))
+        try Task.checkCancellation()
+        self.todos = refreshed
+        throw error
+      }
+    }
+  }
+
   private func read(profile: RemoteHostConnection, preparation: Task<Void, Error>?,
     _ body: @escaping @MainActor (WorkspaceConnection) async throws -> Void
   ) {
+    run { try await self.withWorkspace(profile: profile, preparation: preparation, body) }
+  }
+
+  private func withWorkspace<T>(profile: RemoteHostConnection, preparation: Task<Void, Error>?,
+    _ body: (WorkspaceConnection) async throws -> T
+  ) async throws -> T {
+    if profile.backend != .openCode { try await preparation?.value }
+    try Task.checkCancellation()
+    let connection = try profile.workspace()
+    do {
+      let result = try await body(connection)
+      await connection.close()
+      return result
+    } catch {
+      await connection.close()
+      throw error
+    }
+  }
+
+  private func run(_ body: @escaping @MainActor () async throws -> Void) {
     error = ""
     task = Task {
       do {
-        if profile.backend != .openCode { try await preparation?.value }
-        try Task.checkCancellation()
-        let connection = try profile.workspace()
-        do {
-          try await body(connection)
-        } catch {
-          await connection.close()
-          throw error
-        }
-        await connection.close()
+        try await body()
         try Task.checkCancellation()
       } catch {
         guard !Task.isCancelled else { return }
@@ -179,7 +237,9 @@ import Observation
     task?.cancel()
     task = nil
     files = []
-    todos = []
+    todos = nil
+    todoChatID = nil
+    addedTodoRequestID = ""
     pane = nil
     selection = nil
     repository = nil
@@ -206,7 +266,9 @@ import Observation
   var todosSnapshot: [String: Any] {
     guard pane == .todos else { return [:] }
     return ["loaded": task == nil, "error": error,
-      "items": todos.map { ["title": $0.title, "done": $0.isDone] as [String: Any] }]
+      "revision": todos?.revision ?? "", "canAdd": todos?.canAdd == true, "canEdit": todos?.canEdit == true,
+      "addedRequestID": addedTodoRequestID,
+      "items": (todos?.items ?? []).map { ["title": $0.title, "done": $0.isDone] as [String: Any] }]
   }
 
   var gitSnapshot: [String: Any] {

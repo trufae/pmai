@@ -280,6 +280,14 @@ enum MobileRemoteDisk {
     review.load(pane, profile: profile, preparation: preparation)
   }
 
+  func updateTodos(_ request: ACPWorkspaceTodoRequest, requestID: String, chatID: String, client: ACPClient?) {
+    guard let profile else { return }
+    filesVisible = false
+    consoleVisible = false
+    review.updateTodos(request, requestID: requestID, chatID: chatID, profile: profile,
+      preparation: preparation, client: client)
+  }
+
   func reviewHistory(query: String?) {
     guard let profile else { return }
     review.history(query: query, profile: profile, preparation: preparation)

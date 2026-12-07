@@ -198,7 +198,9 @@ When the host allows writes, Files also supports editing, uploads, and new folde
 **Changes** shows unstaged Git diffs. On pmai hosts that expose Git, **Git**
 shows the current branch, branches and worktrees, and searchable commit history
 with per-file diffs. **To-dos** shows open and completed tasks on hosts that
-share their project list. The workspace toolbar opens the terminal for the selected project.
+share their list. When the host allows edits, add tasks, tap a checkbox to complete
+or reopen a task, or delete it from its menu. The workspace toolbar opens the
+terminal for the selected project.
 
 In **Git → Worktrees**, tap a checkout to resume a saved chat or start a new
 one there. From a saved chat, **Fork current chat here** carries its history
@@ -208,8 +210,8 @@ and working directory.
 Use **New worktree** to choose a base branch or commit and open a fresh chat
 or a fork in the new checkout.
 
-Workspace tools use `MaiACP.RemoteHostConnection` and `WorkspaceConnection`
-through `MaiMobile`, with connections independent of the chat.
+Workspace browsing uses independent host connections through `MaiMobile`.
+To-dos opened from a chat use that chat's tool settings.
 
 
 ### Terminal sessions
