@@ -92,6 +92,41 @@ func portableModelDiscoveryAndStreamingHistory() async throws {
 }
 
 @Test @MainActor
+func portableIncognitoKeepsTurnsOutOfHistoryAndTheHostRuntime() async throws {
+  let directory = portableTestDirectory()
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let provider = PortableTestProvider()
+  let store = try PortableChat(directory: directory, makeProvider: { _ in provider }, runTurn: { request, _, _ in
+    request.messages + [.assistant("Host runtime")]
+  })
+  try store.chooseModel("fixture-model")
+  try store.savePrompt(name: "Saved prompt", text: "Saved instructions")
+  await store.send("Saved conversation")
+  let savedID = store.chat.id
+  let settingsURL = directory.appendingPathComponent("settings.json")
+  let settings = try Data(contentsOf: settingsURL)
+
+  try store.newChat(incognito: true)
+  let privateID = store.chat.id
+  await store.send("Private question")
+  await store.send("Private follow-up")
+  #expect(store.messages.map(\.text) == ["Private question", "Hello world", "Private follow-up", "Hello world"])
+  let requests = await provider.requests
+  #expect(requests.count == 2)
+  #expect(requests.allSatisfy { $0.tools.isEmpty && $0.toolChoice == .none })
+  #expect(requests.last?.messages.map(\.text).suffix(3) == ["Private question", "Hello world", "Private follow-up"])
+  #expect(requests.first?.messages.first?.text == SystemPrompt.defaultInstructions)
+  #expect(store.chats.map(\.id) == [savedID])
+  #expect(try Data(contentsOf: settingsURL) == settings)
+  #expect(try PortableChat(directory: directory).chat.id == savedID)
+
+  try store.openChat(savedID)
+  #expect(!store.isIncognito)
+  try store.openChat(privateID)
+  #expect(store.chat.id == savedID)
+}
+
+@Test @MainActor
 func portableInvalidSetupDoesNotAppendMessages() async throws {
   let directory = portableTestDirectory()
   defer { try? FileManager.default.removeItem(at: directory) }

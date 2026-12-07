@@ -74,7 +74,7 @@ public final class ChatGPTProvider: ChatProvider, @unchecked Sendable {
     http.httpBody = try JSONEncoder().encode(
       Self.body(
         request, resolver: resolver,
-        reasoning: ChatGPTReasoningCache.shared.items(
+        reasoning: IncognitoChat.active ? [:] : ChatGPTReasoningCache.shared.items(
           account: store.identity, messages: request.messages)))
     let (bytes, response) = try await session.bytes(
       for: http, delegate: ProviderRedirectDelegate(originalRequest: http))
@@ -117,7 +117,9 @@ public final class ChatGPTProvider: ChatProvider, @unchecked Sendable {
         if let payload = try events.consume(byte) {
           diagnosticPrefix = nil
           if let result = try await parser.feed(payload, emit: streamEmit) {
-            ChatGPTReasoningCache.shared.remember(account: store.identity, message: result.message)
+            if !IncognitoChat.active {
+              ChatGPTReasoningCache.shared.remember(account: store.identity, message: result.message)
+            }
             return result
           }
         }
@@ -125,7 +127,9 @@ public final class ChatGPTProvider: ChatProvider, @unchecked Sendable {
       if let payload = try events.finish() {
         diagnosticPrefix = nil
         if let result = try await parser.feed(payload, emit: streamEmit) {
-          ChatGPTReasoningCache.shared.remember(account: store.identity, message: result.message)
+          if !IncognitoChat.active {
+            ChatGPTReasoningCache.shared.remember(account: store.identity, message: result.message)
+          }
           return result
         }
       }

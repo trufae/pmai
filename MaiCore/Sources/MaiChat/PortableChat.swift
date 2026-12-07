@@ -29,7 +29,7 @@ public struct PortableChatConfiguration: Codable, Sendable {
 }
 
 public enum PortableChatError: LocalizedError {
-  case invalidURL, missingModel, emptyPromptName, busy, lastProvider, providerUnavailable
+  case invalidURL, missingModel, emptyPromptName, busy, lastProvider, providerUnavailable, incognitoProvider
 
   public var errorDescription: String? {
     switch self {
@@ -39,6 +39,7 @@ public enum PortableChatError: LocalizedError {
     case .busy: "Stop the current reply before changing chats or settings."
     case .lastProvider: "Add another provider before removing the last one."
     case .providerUnavailable: "This chat’s provider was removed. Select a provider before sending."
+    case .incognitoProvider: "Choose a model provider that supports incognito chats."
     }
   }
 }
@@ -56,6 +57,7 @@ public final class PortableChat {
   public private(set) var prompts: [SystemPrompt]
   public private(set) var selectedPromptID: String
   public private(set) var chat: AgentChat
+  public private(set) var isIncognito = false
   public private(set) var chats: [AgentChat] = []
   public private(set) var models: [ModelDescriptor] = []
   public private(set) var isGenerating = false
@@ -196,20 +198,27 @@ public final class PortableChat {
     return prompt
   }
 
-  public func newChat() throws {
+  public func newChat(incognito: Bool = false) throws {
     guard !isGenerating else { throw PortableChatError.busy }
+    isIncognito = incognito
     chat = AgentChat(primaryAgent: currentAgent())
     draft = ""
+    errorMessage = nil
+    status = ""
+    guard !incognito else { return }
     configuration.selectedChatID = chat.id
     try saveSettings()
   }
 
   public func openChat(_ id: UUID, restoreDraft: Bool = false) throws {
     guard !isGenerating else { throw PortableChatError.busy }
+    if isIncognito, id == chat.id { return }
     if let saved = try files.loadChat(id: id) {
+      isIncognito = false
       chat = saved
       restoreSelection(from: saved)
     } else if restoreDraft {
+      isIncognito = false
       if chat.id != id { chat = AgentChat(id: id, primaryAgent: currentAgent()) }
     } else {
       return
@@ -344,21 +353,27 @@ public final class PortableChat {
     let id = UUID()
     do {
       let connection = try providerConfiguration()
+      let incognito = isIncognito
+      guard !incognito || IncognitoChat.supports(connection.kind) else {
+        throw PortableChatError.incognitoProvider
+      }
       guard !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
         throw PortableChatError.missingModel
       }
       let provider = try makeProvider(connection)
       let previousChat = chat
-      configuration.provider = connection
-      configuration.selectedChatID = chat.id
+      if !incognito {
+        configuration.provider = connection
+        configuration.selectedChatID = chat.id
+      }
       chat.primaryAgent = currentAgent()
       if let replacingMessages {
         chat.messages = replacingMessages
         if replacingMessages.isEmpty { chat.title = AgentChat.placeholderTitle }
       }
       chat.messages.removeAll { $0.role == .system }
-      if let prompt = selectedPrompt, !prompt.text.isEmpty {
-        chat.messages.insert(.system(prompt.text), at: 0)
+      if !chat.primaryAgent.instructions.isEmpty {
+        chat.messages.insert(.system(chat.primaryAgent.instructions), at: 0)
       }
       chat.messages.append(message)
       chat.refreshTitle(from: titleText)
@@ -369,7 +384,7 @@ public final class PortableChat {
       draft = ""
       accepted = true
       onAcceptance?(true)
-      try saveSettings()
+      if !incognito { try saveSettings() }
       runID = id
       isGenerating = true
       streamedText = ""
@@ -381,7 +396,12 @@ public final class PortableChat {
         await self?.receive(event, run: id)
       }
       let transcript: [AgentMessage]
-      if let runTurn {
+      if incognito {
+        let response = try await IncognitoChat.$active.withValue(true) {
+          try await provider.complete(request, emit: receive)
+        }
+        transcript = request.messages + [response.message]
+      } else if let runTurn {
         transcript = try await runTurn(request, provider, receive)
       } else {
         let response = try await provider.complete(request, emit: receive)
@@ -391,7 +411,7 @@ public final class PortableChat {
       guard runID == id else { return }
       chat.messages = transcript
       try persistChat()
-      if let prompt = transcript.lastIndex(where: { $0.id == message.id }),
+      if !incognito, let prompt = transcript.lastIndex(where: { $0.id == message.id }),
         transcript.dropFirst(prompt + 1).contains(where: { reply in
           reply.role == .assistant && reply.content.contains { part in
             if case .text(let text) = part { return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -457,7 +477,8 @@ public final class PortableChat {
   }
 
   private func currentAgent() -> AgentDefinition {
-    AgentDefinition(
+    if isIncognito { return IncognitoChat.agent(provider: ProviderID(selectedProviderID), model: model) }
+    return AgentDefinition(
       id: "chat", instructions: selectedPrompt?.text ?? "", provider: ProviderID(selectedProviderID),
       model: model, toolChoice: .none)
   }
@@ -480,6 +501,7 @@ public final class PortableChat {
 
   private func persistChat() throws {
     chat.updatedAt = Date()
+    guard !isIncognito else { return }
     try files.save(chat)
     chats.removeAll { $0.id == chat.id }
     if !chat.isDisposable { chats.append(chat) }

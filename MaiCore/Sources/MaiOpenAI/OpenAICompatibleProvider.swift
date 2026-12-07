@@ -124,7 +124,7 @@ public final class OpenAICompatibleProvider: StoredChatCompletionProvider, @unch
     _ result: ProviderResponse, request: URLRequest, response: URLResponse,
     storageRequested: Bool, sessionID: String
   ) -> ProviderResponse {
-    guard let id = result.completionID, let url = request.url,
+    guard !IncognitoChat.active, let id = result.completionID, let url = request.url,
       let endpoint = Self.completionEndpointIdentity(url)
     else { return result }
     let learningTurn = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "X-Learn-Turn")
@@ -428,7 +428,8 @@ public final class OpenAICompatibleProvider: StoredChatCompletionProvider, @unch
       model: model,
       provider: "\(descriptor.id.rawValue) \(descriptor.displayName)",
       baseURL: configuration.baseURL.absoluteString)
-    var body = request.options.additional
+    let additional = IncognitoChat.active ? ["store": JSONValue.bool(false)] : request.options.additional
+    var body = additional
     body["model"] = .string(model)
     let includesReasoningHistory = family != .deepSeek || !request.tools.isEmpty
     body["messages"] = .array(
@@ -460,14 +461,14 @@ public final class OpenAICompatibleProvider: StoredChatCompletionProvider, @unch
       // anything else is a value meant for the endpoint and goes as it is.
       // Fields set through `additional` are the person's own and stay.
       let explicitThinking = ["think", "thinking", "reasoning_effort", "reasoning",
-        "enable_thinking", "chat_template_kwargs"].contains { request.options.additional[$0] != nil }
+        "enable_thinking", "chat_template_kwargs"].contains { additional[$0] != nil }
       if effort != .automatic || !explicitThinking {
         let fields = effort.requestFields(family: family, model: model)
-        for (key, value) in fields where request.options.additional[key] == nil {
+        for (key, value) in fields where additional[key] == nil {
           body[key] = value
         }
       }
-    } else if request.options.additional["reasoning_effort"] == nil {
+    } else if additional["reasoning_effort"] == nil {
       body["reasoning_effort"] = .string(reasoningEffort)
     }
     if let responseFormat = openAIResponseFormat(request.responseFormat) {
