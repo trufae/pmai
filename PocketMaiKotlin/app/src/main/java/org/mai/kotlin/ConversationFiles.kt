@@ -27,6 +27,8 @@ internal sealed interface ConversationTransfer {
     data object Idle : ConversationTransfer
     data class Working(val description: String) : ConversationTransfer
     data class Share(val file: File, val mime: String) : ConversationTransfer
+    data class PickBackupDestination(val file: File) : ConversationTransfer
+    data object BackupSaved : ConversationTransfer
     data class Imported(val imported: Int, val skipped: Int, val failed: Int, val error: String?) : ConversationTransfer
     data class Failed(val message: String) : ConversationTransfer
 }
@@ -69,14 +71,26 @@ internal class ConversationFiles(private val application: Application, private v
         }
     }
 
-    fun export(chatID: String? = null) = transfer("Preparing conversation file…") {
+    fun export(chatID: String? = null, saveToFiles: Boolean = false) = transfer("Preparing conversation file…") {
         val token = UUID.randomUUID().toString()
         val exports = directory.resolve("exports")
         withContext(Dispatchers.IO) { prune(exports) }
         val result = request(JSONObject().put("action", "export").put("token", token).put("chatID", chatID))
         val filename = result.getString("filename")
         require(filename == File(filename).name && filename.endsWith(".pocketmai.json"))
-        ConversationTransfer.Share(exports.resolve(token).resolve(filename), "application/vnd.pocketmai+json")
+        val file = exports.resolve(token).resolve(filename)
+        if (saveToFiles) ConversationTransfer.PickBackupDestination(file)
+        else ConversationTransfer.Share(file, "application/vnd.pocketmai+json")
+    }
+
+    fun saveBackup(file: File, destination: Uri) = transfer("Saving backup…") {
+        require(destination.scheme == ContentResolver.SCHEME_CONTENT) { "Choose a destination from Files." }
+        withContext(Dispatchers.IO) {
+            val output = application.contentResolver.openOutputStream(destination, "w")
+                ?: error("Files could not open the backup destination.")
+            output.use { stream -> file.inputStream().use { it.copyTo(stream) } }
+        }
+        ConversationTransfer.BackupSaved
     }
 
     fun exportMarkdown(title: String, messages: List<Message>) = transfer("Preparing Markdown…") {

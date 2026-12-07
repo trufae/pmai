@@ -8,13 +8,15 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.FolderOpen
-import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import java.io.File
 
 @Composable internal fun ConversationFileDialogs(
     app: AppState,
@@ -26,6 +28,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
     val context = LocalContext.current
     val transfer by files.state.collectAsStateWithLifecycle()
     var launchError by remember { mutableStateOf<String?>(null) }
+    var pendingBackup by rememberSaveable { mutableStateOf<String?>(null) }
+    val backupPicker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        val file = pendingBackup?.let(::File)
+        pendingBackup = null
+        if (file != null && uri != null) files.saveBackup(file, uri)
+    }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             closeSettings()
@@ -42,12 +50,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
                     supportingContent = { Text("Open a PocketMai conversation file") },
                     leadingContent = { Icon(Icons.Outlined.FolderOpen, null) },
                     modifier = Modifier.clickable { picker.launch(arrayOf("*/*")) })
-                ListItem(headlineContent = { Text("Share all local conversations") },
+                ListItem(headlineContent = { Text("Save conversation backup") },
                     supportingContent = { Text("Include messages and attachments") },
-                    leadingContent = { Icon(Icons.Outlined.Share, null) },
+                    leadingContent = { Icon(Icons.Outlined.Save, null) },
                     modifier = Modifier.clickable(enabled = app.chats.isNotEmpty() && !app.generating) {
                         closeSettings()
-                        files.export()
+                        files.export(saveToFiles = true)
                     })
             }
         }
@@ -65,6 +73,19 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
                 launchError = failure.localizedMessage ?: "The share sheet could not open."
             }
         }
+        is ConversationTransfer.PickBackupDestination -> LaunchedEffect(result) {
+            pendingBackup = result.file.path
+            files.dismiss()
+            try {
+                backupPicker.launch(result.file.name)
+            } catch (failure: Exception) {
+                pendingBackup = null
+                launchError = failure.localizedMessage ?: "The file picker could not open."
+            }
+        }
+        ConversationTransfer.BackupSaved -> AlertDialog(onDismissRequest = files::dismiss,
+            title = { Text("Conversation backup saved") },
+            confirmButton = { TextButton(onClick = files::dismiss) { Text("Done") } })
         is ConversationTransfer.Imported -> AlertDialog(onDismissRequest = files::dismiss,
             title = { Text(if (result.failed == 0) "Import complete" else "Import results") },
             text = {
@@ -82,7 +103,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
             confirmButton = { TextButton(onClick = files::dismiss) { Text("OK") } })
     }
     launchError?.let { message ->
-        AlertDialog(onDismissRequest = { launchError = null }, title = { Text("Could not share conversation") },
+        AlertDialog(onDismissRequest = { launchError = null }, title = { Text("Could not open conversation file") },
             text = { Text(message) }, confirmButton = { TextButton(onClick = { launchError = null }) { Text("OK") } })
     }
 }

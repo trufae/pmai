@@ -61,6 +61,9 @@ make release
 
 Keep the same signing key for subsequent updates. A custom-signed build
 cannot replace a debug-signed installation without uninstalling first.
+Before changing signing keys, use **Settings → Conversation files → Save
+conversation backup** if the installed app can export one. Older builds offer
+per-conversation Markdown sharing, which keeps a readable copy of each chat.
 
 The scripts discover standard SDK/JDK/toolchain locations and ignored
 `.deps/` installations. `SWIFT`, `JAVA_HOME`, `ANDROID_HOME`,
@@ -83,7 +86,7 @@ native build automatically. Each variant has separate staged native libraries.
 * **Conversation files:** from a saved local chat, open **Chat actions → Share
   conversation** and choose **PocketMai file** to continue the chat on another
   device, or **Markdown** for a readable transcript. **Settings → Conversation
-  files** can share all saved local chats or import a file using Android Files.
+  files** can save a backup of all local chats or import a file using Android Files.
   PocketMai files include messages and embedded attachments. Import skips
   conversations already on the device and leaves provider settings and
   credentials in place. Remote chats can be shared as Markdown.
