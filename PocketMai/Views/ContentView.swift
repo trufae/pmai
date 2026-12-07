@@ -349,6 +349,9 @@ struct ContentView: View {
     .fullScreenCover(isPresented: $showingIncognito) {
       IncognitoChatView(settings: store.settings)
     }
+    .onChange(of: showingIncognito) { _, isPresented in
+      screenshotService.isIncognitoPresented = isPresented
+    }
     .sheet(item: $remoteFolderPickerHost) { host in
       FileBrowserView(location: .remote(host, cwd: host.cwd), onSelectRemoteFolder: { cwd in
         selectRemoteFolder(cwd, on: host)

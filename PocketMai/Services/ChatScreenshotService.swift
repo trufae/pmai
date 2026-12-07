@@ -4,6 +4,7 @@ import UIKit
 @MainActor
 final class ChatScreenshotService: NSObject, ObservableObject, UIScreenshotServiceDelegate {
   weak var store: AppStore?
+  var isIncognitoPresented = false
   private weak var installedScene: UIWindowScene?
 
   func install(on scene: UIWindowScene?) {
@@ -25,7 +26,7 @@ final class ChatScreenshotService: NSObject, ObservableObject, UIScreenshotServi
     let systemColorScheme: ColorScheme =
       screenshotService.windowScene?.traitCollection.userInterfaceStyle == .dark ? .dark : .light
     guard
-      let store,
+      !isIncognitoPresented, let store,
       let data = FullChatScreenshotRenderer.makePDF(
         conversation: store.currentConversation,
         showThinking: store.effectiveShowThinking(for: store.currentConversation),
