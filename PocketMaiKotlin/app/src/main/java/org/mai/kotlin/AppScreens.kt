@@ -4,11 +4,6 @@ package org.mai.kotlin
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.text.SpannableString
-import android.text.Spanned
-import android.text.style.BackgroundColorSpan
-import android.text.style.ForegroundColorSpan
-import android.widget.TextView
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.animation.core.*
@@ -20,11 +15,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.*
 import androidx.compose.material.icons.outlined.*
@@ -39,8 +31,6 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -58,8 +48,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.view.doOnLayout
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -69,7 +57,6 @@ import java.time.LocalDate
 import java.time.ZoneId
 import kotlin.math.abs
 
-private val LocalMessageFontSize = compositionLocalOf { 16f }
 
 internal fun Modifier.pinchToResizeFont(onZoom: (Float) -> Unit, onFinished: () -> Unit) = pointerInput(Unit) {
     awaitEachGesture {
@@ -735,52 +722,6 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
     }
 }
 
-@Composable internal fun Markdown(
-    text: String, onLongPress: (() -> Unit)? = null, colorOverride: androidx.compose.ui.graphics.Color? = null,
-    searchHit: ChatSearchHit? = null,
-) {
-    val context = LocalContext.current
-    val markwon = remember(context) { transcriptMarkdown(context) }
-    val color = (colorOverride ?: MaterialTheme.colorScheme.onSurface).toArgb()
-    val link = MaterialTheme.colorScheme.primary.toArgb()
-    val highlight = MaterialTheme.colorScheme.tertiaryContainer.toArgb()
-    val highlightText = MaterialTheme.colorScheme.onTertiaryContainer.toArgb()
-    val fontSize = LocalMessageFontSize.current
-    val document = remember(markwon, text) { markwon.parse(text) }
-    val markdown = remember(markwon, document, fontSize) { markwon.render(document) }
-    val requester = remember { BringIntoViewRequester() }
-    var target by remember(searchHit) { mutableStateOf<Rect?>(null) }
-    val rendered = remember(markdown, searchHit, highlight, highlightText) {
-        if (searchHit == null || searchHit.start !in markdown.indices || searchHit.end > markdown.length) markdown
-        else SpannableString(markdown).apply {
-            setSpan(BackgroundColorSpan(highlight), searchHit.start, searchHit.end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            setSpan(ForegroundColorSpan(highlightText), searchHit.start, searchHit.end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-        }
-    }
-    LaunchedEffect(searchHit, target) {
-        if (searchHit != null) target?.let { requester.bringIntoView(it) }
-    }
-    AndroidView(factory = { TextView(it).apply { setTextIsSelectable(true); setLineSpacing(6f, 1f) } },
-        modifier = Modifier.fillMaxWidth().bringIntoViewRequester(requester), update = {
-            it.textSize = fontSize
-            it.setTextColor(color); it.setLinkTextColor(link)
-            it.setTextIsSelectable(onLongPress == null)
-            it.setOnLongClickListener(if (onLongPress == null) null else android.view.View.OnLongClickListener { onLongPress(); true })
-            if (it.tag !== rendered) {
-                markwon.setParsedMarkdown(it, rendered)
-                it.tag = rendered
-            }
-            if (searchHit != null) it.doOnLayout { view ->
-                it.layout?.let { layout ->
-                    val line = layout.getLineForOffset(searchHit.start)
-                    val padding = it.totalPaddingTop
-                    target = Rect(0f, (layout.getLineTop(line) + padding).toFloat(),
-                        view.width.toFloat(), (layout.getLineBottom(line) + padding).toFloat())
-                }
-            }
-        })
-}
-
 @Composable private fun HostsScreen(state: AppState, model: MaiViewModel, onAdd: () -> Unit, onOpen: () -> Unit) {
     var renaming by remember { mutableStateOf<Host?>(null) }
     var removing by remember { mutableStateOf<Host?>(null) }
@@ -960,7 +901,7 @@ private fun dateGroup(timestamp: Long): String {
     val today = LocalDate.now()
     return when { date == today -> "Today"; date == today.minusDays(1) -> "Yesterday"; date >= today.minusDays(7) -> "Previous 7 days"; else -> "Earlier" }
 }
-private fun copyText(context: Context, text: String) {
+internal fun copyText(context: Context, text: String) {
     (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("PocketMai", text))
 }
 @Composable private fun AwakeTitle(awake: Boolean, onToggle: () -> Unit, content: @Composable () -> Unit) {

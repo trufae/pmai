@@ -1,7 +1,6 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 package org.mai.kotlin
 
-import android.content.Context
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -19,28 +18,24 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
-import io.noties.markwon.Markwon
-import io.noties.markwon.ext.tables.TablePlugin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
-internal data class ChatSearchHit(val row: Int, val messageID: String, val start: Int, val end: Int)
+internal data class ChatSearchHit(val row: Int, val messageID: String, val block: Int, val start: Int, val end: Int)
 internal data class ChatSearchResults(val query: String, val hits: List<ChatSearchHit>)
-
-internal fun transcriptMarkdown(context: Context): Markwon = Markwon.builder(context).usePlugin(TablePlugin.create(context)).build()
 
 @Composable internal fun rememberChatSearch(
     runs: List<List<Message>>, active: Boolean, query: String,
 ): ChatSearchResults? {
     val context = LocalContext.current
-    val markdown = remember(context) { transcriptMarkdown(context) }
-    val corpus by produceState<List<Pair<Message, String>?>?>(null, runs, active, markdown) {
+    val markdown = remember(context) { transcriptMarkdown(context, styledBlocks = true) }
+    val corpus by produceState<List<Pair<Message, List<String>>?>?>(null, runs, active, markdown) {
         value = if (active) withContext(Dispatchers.Default) {
             runs.map { run ->
                 ensureActive()
                 run.first().takeUnless { it.isActivity || it.text.isBlank() }?.let { message ->
-                    message to markdown.toMarkdown(message.text).toString()
+                    message to markdown.renderTranscript(message.text).map { it.text.toString() }
                 }
             }
         } else null
@@ -51,14 +46,16 @@ internal fun transcriptMarkdown(context: Context): Markwon = Markwon.builder(con
                 ChatSearchResults(query, buildList {
                     rows.forEachIndexed { index, row ->
                         if (row == null) return@forEachIndexed
-                        val (message, text) = row
-                        var start = 0
-                        while (start < text.length) {
-                            ensureActive()
-                            val match = text.indexOf(query, start, ignoreCase = true)
-                            if (match < 0) break
-                            start = match + query.length
-                            add(ChatSearchHit(index, message.id, match, start))
+                        val (message, blocks) = row
+                        blocks.forEachIndexed { block, text ->
+                            var start = 0
+                            while (start < text.length) {
+                                ensureActive()
+                                val match = text.indexOf(query, start, ignoreCase = true)
+                                if (match < 0) break
+                                start = match + query.length
+                                add(ChatSearchHit(index, message.id, block, match, start))
+                            }
                         }
                     }
                 })
