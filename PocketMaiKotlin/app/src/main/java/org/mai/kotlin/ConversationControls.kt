@@ -159,7 +159,7 @@ internal fun Modifier.handleHardwareEnter(onSend: () -> Unit, onNewLine: () -> U
 }
 
 @Composable internal fun MessageActions(message: Message, retryPrompt: Message?, state: AppState, model: MaiViewModel,
-    onReadAloud: () -> Unit, onDismiss: () -> Unit) {
+    onReadAloud: () -> Unit, onQuote: (() -> Unit)?, onDismiss: () -> Unit) {
     val context = LocalContext.current
     var editing by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
@@ -192,6 +192,10 @@ internal fun Modifier.handleHardwareEnter(onSend: () -> Unit, onNewLine: () -> U
             MessageActionRow("Copy", Icons.Outlined.ContentCopy) {
                 copyText(context, message.text)
                 onDismiss()
+            }
+            if (onQuote != null) MessageActionRow("Quote in draft", Icons.Outlined.FormatQuote) {
+                onDismiss()
+                onQuote()
             }
             if (!state.isIncognito) MessageActionRow("Share", Icons.Outlined.Share) {
                 val share = Intent(Intent.ACTION_SEND).apply {

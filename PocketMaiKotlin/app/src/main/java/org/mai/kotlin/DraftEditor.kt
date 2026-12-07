@@ -15,6 +15,7 @@ import androidx.compose.ui.text.TextRange
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import org.mai.kotlin.generated.MaiKotlinBridge
 
 /** The IME applies edits to the field immediately. The draft store supplies external edits and saved text. */
 internal class DraftEditor(
@@ -30,6 +31,17 @@ internal class DraftEditor(
             replace(start, selection.max, "\n")
             selection = TextRange(start + 1)
         }
+    }
+
+    fun prependQuote(text: String) {
+        reconcile()
+        val prefix = MaiKotlinBridge.maiMarkdownQuote(text) + "\n\n"
+        field.edit {
+            val previousSelection = selection
+            replace(0, 0, prefix)
+            selection = TextRange(previousSelection.start + prefix.length, previousSelection.end + prefix.length)
+        }
+        saveEdits()
     }
 
     fun saveEdits() {

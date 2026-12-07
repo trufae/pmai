@@ -41,6 +41,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -48,6 +50,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -569,6 +572,9 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
     val chatID = if (state.isRemote) state.remote.conversationID else state.chatID
     val savedChat = remember(chatID, savedChats) { savedChats.firstOrNull { it.id == chatID } }
     val editor = rememberDraftEditor(draftKey, model)
+    val composerFocus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    var focusComposer by remember(draftKey) { mutableStateOf(false) }
     val importingAttachments = draftKey != null && model.importingAttachmentsFor == draftKey
     val dictation = rememberChatDictation(draftKey)
     val playback = rememberReplyPlayback(draftKey)
@@ -608,6 +614,14 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
     val selectedIndex = searchIndex.coerceAtMost((matches.size - 1).coerceAtLeast(0))
     val hit = matches.getOrNull(selectedIndex)
     val closeSearch = { searchOpen = false; searchQuery = ""; searchIndex = 0 }
+    LaunchedEffect(focusComposer, selectedMessage, searchOpen) {
+        if (focusComposer && selectedMessage == null && !searchOpen) {
+            withFrameNanos { }
+            composerFocus.requestFocus()
+            keyboard?.show()
+            focusComposer = false
+        }
+    }
     BackHandler(enabled = searchOpen, onBack = closeSearch)
     BackHandler(enabled = dictating, onBack = dictation::cancel)
     LaunchedEffect(searchOpen) { if (searchOpen) dictation.cancel() }
@@ -760,7 +774,8 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (!state.isIncognito) AttachmentButton(state, model.importingAttachmentsFor != null, pickAttachments, onWorkspace)
                     OutlinedTextField(
-                        state = editor.field, modifier = Modifier.weight(1f).handleHardwareEnter(submitDraft, editor::insertNewLine),
+                        state = editor.field, modifier = Modifier.weight(1f).focusRequester(composerFocus)
+                            .handleHardwareEnter(submitDraft, editor::insertNewLine),
                         placeholder = { Text("Message") }, lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 6),
                         shape = RoundedCornerShape(28.dp),
                         keyboardOptions = if (state.isIncognito) KeyboardOptions(autoCorrectEnabled = false) else KeyboardOptions.Default,
@@ -861,7 +876,12 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
         MessageActions(message, retryPrompt, state, model, onReadAloud = {
             dictation.cancel()
             playback.start(transcriptMarkdown(context).toMarkdown(message.text).toString())
-        }, onDismiss = { selectedMessage = null })
+        }, onQuote = if (index >= 0 && draftKey != null && message.role == "assistant" && message.text.isNotBlank()) ({
+            dictation.cancel()
+            if (searchOpen) closeSearch()
+            editor.prependQuote(message.text)
+            focusComposer = true
+        }) else null, onDismiss = { selectedMessage = null })
     }
 }
 

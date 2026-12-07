@@ -82,4 +82,11 @@ final class MarkdownQuoteTests: XCTestCase {
   func testEmptyTextProducesAnEmptyQuotedLine() {
     XCTAssertEqual(MarkdownQuote.quote(""), ">")
   }
+
+  func testComposerQuotePreservesCodeIndentationAndLongLinks() {
+    let url = "https://example.com/a/very/long/link/that/should/not/be/split"
+    let source = "```python\r\nif ready:\r\n    run()\r\n```\r\n\r\n" + url
+    XCTAssertEqual(MarkdownQuote.quotePreservingLines(source),
+      "> ```python\n> if ready:\n>     run()\n> ```\n>\n> " + url)
+  }
 }

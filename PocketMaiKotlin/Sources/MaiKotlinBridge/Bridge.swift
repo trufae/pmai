@@ -40,6 +40,10 @@ public func maiExecute(command: String) {
   Task { @MainActor in engine?.execute(command) }
 }
 
+public func maiMarkdownQuote(text: String) -> String {
+  MobileEngine.markdownQuote(text)
+}
+
 public func maiWebRequest(request: String, reply: @escaping (String) -> Void) {
   Task { @MainActor in engine?.webRequest(request, reply: reply) }
 }

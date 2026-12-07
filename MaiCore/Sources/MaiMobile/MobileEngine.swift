@@ -476,6 +476,10 @@ import Observation
     snapshotBuilder()()
   }
 
+  public nonisolated static func markdownQuote(_ text: String) -> String {
+    MarkdownQuote.quotePreservingLines(text)
+  }
+
   private var retryPromptID: String? {
     guard !chat.isGenerating, !chat.isLoadingModels, !chat.model.isEmpty,
       let failure = chat.replyFailure, failure.conversationID == chat.chat.id,

@@ -1,10 +1,9 @@
 import Foundation
 
 /// Builds the quoted block a reply starts from, in the shape mail clients use:
-/// every line is prefixed with `"> "` so Markdown renders it as a block quote,
-/// and long paragraphs are hard-wrapped so the quote stays narrow enough to
-/// read as quoted material next to the reply typed under it. The iOS reply
-/// action and the CLI's `/reply` command both start from this text.
+/// every line is prefixed with `"> "` so Markdown renders it as a block quote.
+/// A width hard-wraps long paragraphs for compact displays. An editable
+/// composer can preserve the source's whitespace and wrap it visually.
 public enum MarkdownQuote {
   /// Total width of a quoted line, quote marker included.
   public static let defaultLineWidth = 40
@@ -12,11 +11,23 @@ public enum MarkdownQuote {
   private static let marker = "> "
 
   public static func quote(_ text: String, lineWidth: Int = defaultLineWidth) -> String {
-    let budget = max(1, lineWidth - marker.count)
+    makeQuote(text, budget: max(lineWidth, marker.count + 1) - marker.count)
+  }
+
+  public static func quotePreservingLines(_ text: String) -> String {
+    makeQuote(text, budget: nil)
+  }
+
+  private static func makeQuote(_ text: String, budget: Int?) -> String {
     let normalized = text.replacingOccurrences(of: "\r\n", with: "\n")
     var lines: [String] = []
     for paragraph in normalized.components(separatedBy: "\n") {
-      let wrappedLines = wrapped(paragraph, width: budget)
+      let wrappedLines: [String]
+      if let budget {
+        wrappedLines = wrapped(paragraph, width: budget)
+      } else {
+        wrappedLines = paragraph.isEmpty ? [] : [paragraph]
+      }
       if wrappedLines.isEmpty {
         // A blank source line stays blank inside the quote. The bare ">" keeps
         // the renderer from splitting one block quote into two.
