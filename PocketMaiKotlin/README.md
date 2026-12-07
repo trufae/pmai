@@ -34,10 +34,13 @@ make release          # optimized Swift, non-debuggable Android app
 make install          # build and install debug on the selected adb device
 ```
 
-Named outputs, similar to SonDeNit's Makefile:
+Named outputs use the PocketMai release version reported by `../version.sh`.
 
-* `PocketMaiKotlin-0.1.0-debug.apk`
-* `PocketMaiKotlin-0.1.0.apk` (release)
+* `PocketMaiKotlin-<version>-debug.apk`
+* `PocketMaiKotlin-<version>.apk` (release)
+
+The APK also uses the shared PocketMai build number. Running the repository's
+version bump advances the Android version code alongside the Apple build.
 
 Gradle also leaves the APKs under `app/build/outputs/apk/{debug,release}/`.
 `make -C PocketMaiKotlin release` works from the repository root, as do

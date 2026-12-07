@@ -1,5 +1,5 @@
 SHELL = /bin/bash
-VERSION = 0.1.0
+VERSION = $(shell sh ../version.sh)
 CONFIGURATION ?= debug
 APK = PocketMaiKotlin-$(VERSION)$(if $(filter debug,$(CONFIGURATION)),-debug).apk
 export CONFIGURATION ANDROID_ABIS SWIFT JAVA_HOME ANDROID_HOME ANDROID_SDK_ROOT

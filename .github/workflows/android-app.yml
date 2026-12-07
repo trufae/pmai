@@ -127,7 +127,8 @@ jobs:
             cp PocketMaiAndroid/app/build/outputs/apk/release/app-release-unsigned.apk \
               "$RUNNER_TEMP/android-artifacts/PocketMai-Android-pureswift-release.apk"
           else
-            cp PocketMaiKotlin/PocketMaiKotlin-0.1.0.apk "$RUNNER_TEMP/android-artifacts/PocketMai-Android.apk"
+            cp PocketMaiKotlin/app/build/outputs/apk/release/app-release.apk \
+              "$RUNNER_TEMP/android-artifacts/PocketMai-Android.apk"
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: matrix.app == 'PocketMaiAndroid'

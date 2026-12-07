@@ -13,6 +13,12 @@ val customSigning = signingValues.values.any { it.isNotEmpty() }
 if (customSigning) require(signingValues.values.all { it.isNotEmpty() }) {
     "Release signing requires all four PMAI_ANDROID_* signing variables (see README.md)."
 }
+val projectVersion = providers.fileContents(rootProject.layout.projectDirectory
+    .file("../PocketMai.xcodeproj/project.pbxproj")).asText.get()
+val releaseName = checkNotNull(Regex("""MARKETING_VERSION = ([0-9.]+);""").find(projectVersion))
+    .groupValues[1]
+val releaseBuild = checkNotNull(Regex("""CURRENT_PROJECT_VERSION = ([0-9]+);""").find(projectVersion))
+    .groupValues[1].toInt()
 val iconDir = layout.buildDirectory.dir("generated/app-icon")
 val syncIcon by tasks.registering(Copy::class) {
     from(rootProject.file("../PocketMai/Assets.xcassets/AppIcon.appiconset/icon-1024.png"))
@@ -33,8 +39,8 @@ android {
         applicationId = "org.mai.pocketmai.kotlin"
         minSdk = 28
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = releaseBuild
+        versionName = releaseName
         ndk { abiFilters += (System.getenv("ANDROID_ABIS") ?: "arm64-v8a").split(" ").filter { it.isNotBlank() } }
     }
     signingConfigs {
