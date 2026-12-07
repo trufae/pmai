@@ -24,6 +24,14 @@ internal class DraftEditor(
 ) {
     private var synchronizedText = field.text.toString()
 
+    fun insertNewLine() {
+        field.edit {
+            val start = selection.min
+            replace(start, selection.max, "\n")
+            selection = TextRange(start + 1)
+        }
+    }
+
     fun saveEdits() {
         val text = field.text.toString()
         if (text == synchronizedText) return

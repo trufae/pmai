@@ -33,15 +33,18 @@ import androidx.compose.ui.unit.dp
 
 internal enum class DraftAttachmentSource { Photos, Documents }
 
-internal fun Modifier.sendOnHardwareEnter(onSend: () -> Unit): Modifier = onPreviewKeyEvent {
+internal fun Modifier.handleHardwareEnter(onSend: () -> Unit, onNewLine: () -> Unit): Modifier = onPreviewKeyEvent {
     val event = it.nativeKeyEvent
     val enter = event.keyCode == KeyEvent.KEYCODE_ENTER || event.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
     val hardware = event.device?.isVirtual == false && event.flags and KeyEvent.FLAG_SOFT_KEYBOARD == 0
-    if (!enter || !hardware || !event.hasNoModifiers()) false
-    else {
-        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) onSend()
-        true
+    if (!enter || !hardware) return@onPreviewKeyEvent false
+    val action = when {
+        event.hasNoModifiers() -> onSend
+        event.hasModifiers(KeyEvent.META_SHIFT_ON) -> onNewLine
+        else -> return@onPreviewKeyEvent false
     }
+    if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) action()
+    true
 }
 
 @Composable internal fun rememberDraftAttachmentPicker(model: MaiViewModel): (String, DraftAttachmentSource) -> Unit {

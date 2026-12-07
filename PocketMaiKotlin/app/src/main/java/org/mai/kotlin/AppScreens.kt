@@ -625,7 +625,7 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     AttachmentButton(state, model.importingAttachmentsFor != null, pickAttachments, onWorkspace)
                     OutlinedTextField(
-                        state = editor.field, modifier = Modifier.weight(1f).sendOnHardwareEnter(submitDraft),
+                        state = editor.field, modifier = Modifier.weight(1f).handleHardwareEnter(submitDraft, editor::insertNewLine),
                         placeholder = { Text("Message") }, lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 6),
                         shape = RoundedCornerShape(28.dp),
                         trailingIcon = {
