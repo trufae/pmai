@@ -36,7 +36,7 @@ private func portableTestDirectory() -> URL {
 }
 
 @Test @MainActor
-func portableRenameKeepsTheOriginalConversation() async throws {
+func portableChatOrganizationKeepsTheOriginalConversation() async throws {
   let directory = portableTestDirectory()
   defer { try? FileManager.default.removeItem(at: directory) }
   let provider = PortableTestProvider()
@@ -47,12 +47,14 @@ func portableRenameKeepsTheOriginalConversation() async throws {
   try store.newChat()
   let openID = store.chat.id
   try store.renameChat(original.id, to: "  Named conversation  ")
+  try store.setChatPinned(original.id, pinned: true)
   #expect(store.chat.id == openID)
   #expect(store.chats.first { $0.id == original.id }?.displayTitle == "Named conversation")
 
   let reopened = try PortableChat(directory: directory)
   try reopened.openChat(original.id)
   #expect(reopened.chat.displayTitle == "Named conversation")
+  #expect(reopened.chat.isPinned)
   #expect(reopened.chat.messages == original.messages)
   #expect(reopened.chat.sessionID == original.sessionID)
 }

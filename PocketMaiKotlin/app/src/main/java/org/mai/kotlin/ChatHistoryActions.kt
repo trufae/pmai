@@ -10,6 +10,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
@@ -40,6 +41,12 @@ private enum class HistoryAction { Menu, Rename, Move }
                     style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 ListItem(headlineContent = { Text("Rename") }, leadingContent = { Icon(Icons.Outlined.Edit, null) },
                     modifier = Modifier.clickable(enabled = canEdit) { action = HistoryAction.Rename })
+                ListItem(headlineContent = { Text(if (chat.isPinned) "Unpin" else "Pin to top") },
+                    leadingContent = { Icon(Icons.Outlined.PushPin, null) },
+                    modifier = Modifier.clickable(enabled = canEdit) {
+                        model.command("pinChat", "id" to chat.id, "pinned" to (!chat.isPinned).toString())
+                        onDismiss()
+                    })
                 ListItem(headlineContent = { Text("Move to folder") }, leadingContent = { Icon(Icons.AutoMirrored.Outlined.DriveFileMove, null) },
                     modifier = Modifier.clickable { action = HistoryAction.Move })
             }

@@ -32,7 +32,10 @@ data class Message(
     val id: String, val role: String, val text: String, val status: String = "",
     val attachments: List<Attachment> = emptyList(), val remoteID: String = "", val isPartialReply: Boolean = false,
 )
-data class ChatSummary(val id: String, val title: String, val subtitle: String, val updated: Long, val cwd: String = "", val folderID: String = "unfiled")
+data class ChatSummary(
+    val id: String, val title: String, val subtitle: String, val updated: Long,
+    val cwd: String = "", val folderID: String = "unfiled", val isPinned: Boolean = false,
+)
 data class ProviderInfo(val id: String, val name: String, val baseURL: String, val apiKey: String, val model: String)
 data class ChatFolder(val id: String, val name: String)
 data class ToolGroupInfo(val id: String, val name: String, val description: String, val enabled: Boolean, val tools: List<String>)
@@ -137,7 +140,9 @@ data class AppState(
                 prompts = j.optJSONArray("prompts").objects().map { Prompt(it.getString("id"), it.getString("name"), it.getString("text")) },
                 messages = messages(j.optJSONArray("messages")),
                 chats = j.optJSONArray("chats").objects().map {
-                    ChatSummary(it.getString("id"), it.getString("title"), it.optString("model"), (it.optDouble("updatedAt") * 1000).toLong(), folderID = it.optString("folderID", "unfiled"))
+                    ChatSummary(it.getString("id"), it.getString("title"), it.optString("model"),
+                        (it.optDouble("updatedAt") * 1000).toLong(), folderID = it.optString("folderID", "unfiled"),
+                        isPinned = it.optBoolean("pinned"))
                 },
                 remote = RemoteState(
                     hostID = r.optString("selectedHostID"), folder = r.optString("selectedFolder"), conversationID = r.optString("conversationID"),

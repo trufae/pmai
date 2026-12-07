@@ -284,6 +284,10 @@ public final class PortableChat {
     try updateSavedChat(id) { $0.title = title }
   }
 
+  public func setChatPinned(_ id: UUID, pinned: Bool) throws {
+    try updateSavedChat(id) { $0.isPinned = pinned }
+  }
+
   private func updateSavedChat(_ id: UUID, change: (inout AgentChat) -> Void) throws {
     guard !isGenerating || chat.id != id else { throw PortableChatError.busy }
     guard !isIncognito, let saved = chats.first(where: { $0.id == id }) else {

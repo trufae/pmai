@@ -385,6 +385,11 @@ import Observation
       case "renameChat":
         guard let id = UUID(uuidString: value("id")) else { throw CocoaError(.coderInvalidValue) }
         try chat.renameChat(id, to: value("title"))
+      case "pinChat":
+        guard let id = UUID(uuidString: value("id")), let pinned = Bool(value("pinned")) else {
+          throw CocoaError(.coderInvalidValue)
+        }
+        try chat.setChatPinned(id, pinned: pinned)
       case "openAlertChat":
         guard let request = UUID(uuidString: value("requestID")),
           let id = UUID(uuidString: value("chatID")) else { return }
@@ -484,7 +489,7 @@ import Observation
       "chats": chat.chats.map {
         ["id": $0.id.uuidString, "title": $0.displayTitle,
           "model": $0.primaryAgent.model, "updatedAt": $0.updatedAt.timeIntervalSince1970,
-          "folderID": folders.folder(for: $0.id.uuidString)]
+          "folderID": folders.folder(for: $0.id.uuidString), "pinned": $0.isPinned]
       },
     ])
     return {

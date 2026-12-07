@@ -397,16 +397,22 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
     LaunchedEffect(source, state.remote.hostID, folder, search) {
         chats = withContext(Dispatchers.Default) {
             var previous: String? = null
-            buildList {
+            val pinned = mutableListOf<SidebarChatRow>()
+            val recent = buildList {
                 for (chat in source) {
                     ensureActive()
                     if (if (remote) chat.cwd != folder else folder != "all" && chat.folderID != folder) continue
                     if (!chat.title.contains(search, ignoreCase = true) && !chat.subtitle.contains(search, ignoreCase = true)) continue
+                    if (chat.isPinned) {
+                        pinned.add(SidebarChatRow(chat, "Pinned".takeIf { pinned.isEmpty() }))
+                        continue
+                    }
                     val group = dateGroup(chat.updated)
                     add(SidebarChatRow(chat, group.takeIf { it != previous }))
                     previous = group
                 }
             }
+            pinned + recent
         }
     }
     Scaffold(modifier.fillMaxHeight(), topBar = {
@@ -495,11 +501,14 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                             onOpen()
                         }, color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
                             shape = RoundedCornerShape(20.dp), modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp)
-                                .semantics { this.selected = selected }) {
+                                .semantics {
+                                    this.selected = selected
+                                    if (chat.isPinned) stateDescription = "Pinned"
+                                }) {
                             ListItem(headlineContent = { Text(chat.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
                                 supportingContent = { Text(draft?.let { "Draft · ${it.preview}" } ?: chat.subtitle,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                leadingContent = { Icon(Icons.Outlined.ChatBubbleOutline, null) },
+                                leadingContent = { Icon(if (chat.isPinned) Icons.Outlined.PushPin else Icons.Outlined.ChatBubbleOutline, null) },
                                 trailingContent = if (remote) null else ({
                                     IconButton(onClick = { onManageChat(chat.id) }, enabled = !state.isIncognito) {
                                         Icon(Icons.Outlined.MoreVert, "Actions for ${chat.title}")
