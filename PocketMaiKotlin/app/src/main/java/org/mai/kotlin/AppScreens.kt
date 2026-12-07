@@ -4,6 +4,10 @@ package org.mai.kotlin
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.BackgroundColorSpan
+import android.text.style.ForegroundColorSpan
 import android.widget.TextView
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
@@ -16,6 +20,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -33,6 +39,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -52,8 +59,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import io.noties.markwon.Markwon
-import io.noties.markwon.ext.tables.TablePlugin
+import androidx.core.view.doOnLayout
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -415,6 +421,18 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
     var selectedMessage by remember { mutableStateOf<Message?>(null) }
     var showActions by remember { mutableStateOf(false) }
     var shareOptions by rememberSaveable { mutableStateOf(false) }
+    var searchOpen by rememberSaveable { mutableStateOf(false) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var searchIndex by rememberSaveable { mutableIntStateOf(0) }
+    val results = rememberChatSearch(runs, searchOpen, searchQuery.trim())
+    val matches = results?.hits.orEmpty()
+    val selectedIndex = searchIndex.coerceAtMost((matches.size - 1).coerceAtLeast(0))
+    val hit = matches.getOrNull(selectedIndex)
+    val closeSearch = { searchOpen = false; searchQuery = ""; searchIndex = 0 }
+    BackHandler(enabled = searchOpen, onBack = closeSearch)
+    LaunchedEffect(hit) {
+        if (hit != null && list.layoutInfo.visibleItemsInfo.none { it.index == hit.row }) list.scrollToItem(hit.row)
+    }
     val showActivity = !state.isRemote && state.generating && activity.isNotEmpty()
     val showStream = !state.isRemote && state.streamed.isNotEmpty()
     val endIndex = runs.size + listOf(showActivity, showStream, state.busy).count { it }
@@ -440,10 +458,14 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
     }
     val contentKey = messages.lastOrNull()?.text?.length ?: 0
     LaunchedEffect(followLatest, pinching, endIndex, state.streamed.length, state.reasoning.length, contentKey, viewportHeight) {
-        if (followLatest && !pinching && endIndex > 0) list.scrollToItem(endIndex)
+        if (followLatest && !searchOpen && !pinching && endIndex > 0) list.scrollToItem(endIndex)
     }
     Scaffold(modifier.fillMaxHeight(), topBar = {
-        TopAppBar(title = {
+        if (searchOpen) ChatSearchBar(searchQuery, onQueryChange = { searchQuery = it; searchIndex = 0 },
+            selected = selectedIndex, resultCount = results?.hits?.size,
+            onPrevious = { searchIndex = (selectedIndex + matches.size - 1) % matches.size },
+            onNext = { searchIndex = (selectedIndex + 1) % matches.size }, onClose = closeSearch)
+        else TopAppBar(title = {
             val titleAction = if (state.isRemote) Modifier else Modifier.clickable(
                 role = Role.Button, onClickLabel = "Choose provider and model", onClick = onProviders,
             )
@@ -471,6 +493,9 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
             Box {
                 IconButton(onClick = { showActions = true }) { Icon(Icons.Outlined.MoreVert, "Chat actions") }
                 DropdownMenu(expanded = showActions, onDismissRequest = { showActions = false }) {
+                    if (messages.isNotEmpty()) DropdownMenuItem(text = { Text("Find in chat") },
+                        leadingIcon = { Icon(Icons.Outlined.Search, null) },
+                        onClick = { showActions = false; followLatest = false; searchOpen = true })
                     if (state.isRemote) DropdownMenuItem(text = { Text("Open terminal") },
                         leadingIcon = { Icon(Icons.Outlined.Terminal, null) }, enabled = state.remote.folder.isNotBlank(),
                         onClick = { showActions = false; model.openTerminal() })
@@ -492,7 +517,8 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
             }
         })
     }, bottomBar = {
-        Surface(tonalElevation = 3.dp) {
+        if (searchOpen) Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.ime.union(WindowInsets.navigationBars)))
+        else Surface(tonalElevation = 3.dp) {
             Column(Modifier.imePadding().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp)) {
                 if (!state.isRemote && state.model.isEmpty()) TextButton(onClick = onProviders) {
                     Icon(Icons.Outlined.Settings, null); Spacer(Modifier.width(8.dp)); Text("Set up a provider")
@@ -530,7 +556,8 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                     verticalArrangement = Arrangement.spacedBy(20.dp)) {
                     items(runs, key = { it.first().id }) { run ->
                         if (run.first().isActivity) ToolActivity(run, onLongPress = { selectedMessage = it })
-                        else MessageCard(run.first(), onLongPress = { selectedMessage = it })
+                        else MessageCard(run.first(), onLongPress = { selectedMessage = it },
+                            searchHit = hit?.takeIf { it.messageID == run.first().id })
                     }
                     if (showActivity) item("activity") {
                         ToolActivity(activity)
@@ -547,7 +574,7 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                     item("latest") { Spacer(Modifier.height(1.dp)) }
                 }
             }
-            if (!followLatest && list.canScrollForward) {
+            if (!searchOpen && !followLatest && list.canScrollForward) {
                 FilledTonalButton(onClick = { followLatest = true }, modifier = Modifier.align(Alignment.BottomCenter).padding(8.dp)) {
                     Icon(Icons.Outlined.ArrowDownward, null, Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
@@ -615,14 +642,17 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
     }
 }
 
-@Composable private fun MessageCard(message: Message, onLongPress: ((Message) -> Unit)? = null) {
+@Composable private fun MessageCard(
+    message: Message, onLongPress: ((Message) -> Unit)? = null, searchHit: ChatSearchHit? = null,
+) {
     val user = message.role == "user"
     var expanded by remember(message.id) { mutableStateOf(message.role != "thought") }
     Column(Modifier.fillMaxWidth().then(if (onLongPress != null) Modifier.combinedClickable(onClick = {}, onLongClick = { onLongPress(message) }) else Modifier), horizontalAlignment = if (user) Alignment.End else Alignment.Start) {
         if (user) Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(24.dp, 24.dp, 4.dp, 24.dp)) {
             Column(Modifier.padding(16.dp)) {
                 MessageAttachments(message.attachments)
-                Markdown(message.text, onLongPress = onLongPress?.let { { it(message) } }, colorOverride = MaterialTheme.colorScheme.onSecondaryContainer)
+                Markdown(message.text, onLongPress = onLongPress?.let { { it(message) } },
+                    colorOverride = MaterialTheme.colorScheme.onSecondaryContainer, searchHit = searchHit)
             }
         } else {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -632,27 +662,55 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
             }
             if (expanded) {
                 MessageAttachments(message.attachments)
-                Markdown(message.text, onLongPress = onLongPress?.let { { it(message) } })
+                Markdown(message.text, onLongPress = onLongPress?.let { { it(message) } }, searchHit = searchHit)
             }
         }
     }
 }
 
-@Composable internal fun Markdown(text: String, onLongPress: (() -> Unit)? = null, colorOverride: androidx.compose.ui.graphics.Color? = null) {
+@Composable internal fun Markdown(
+    text: String, onLongPress: (() -> Unit)? = null, colorOverride: androidx.compose.ui.graphics.Color? = null,
+    searchHit: ChatSearchHit? = null,
+) {
     val context = LocalContext.current
-    val markwon = remember(context) { Markwon.builder(context).usePlugin(TablePlugin.create(context)).build() }
+    val markwon = remember(context) { transcriptMarkdown(context) }
     val color = (colorOverride ?: MaterialTheme.colorScheme.onSurface).toArgb()
     val link = MaterialTheme.colorScheme.primary.toArgb()
+    val highlight = MaterialTheme.colorScheme.tertiaryContainer.toArgb()
+    val highlightText = MaterialTheme.colorScheme.onTertiaryContainer.toArgb()
     val fontSize = LocalMessageFontSize.current
     val document = remember(markwon, text) { markwon.parse(text) }
     val markdown = remember(markwon, document, fontSize) { markwon.render(document) }
+    val requester = remember { BringIntoViewRequester() }
+    var target by remember(searchHit) { mutableStateOf<Rect?>(null) }
+    val rendered = remember(markdown, searchHit, highlight, highlightText) {
+        if (searchHit == null || searchHit.start !in markdown.indices || searchHit.end > markdown.length) markdown
+        else SpannableString(markdown).apply {
+            setSpan(BackgroundColorSpan(highlight), searchHit.start, searchHit.end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            setSpan(ForegroundColorSpan(highlightText), searchHit.start, searchHit.end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+    }
+    LaunchedEffect(searchHit, target) {
+        if (searchHit != null) target?.let { requester.bringIntoView(it) }
+    }
     AndroidView(factory = { TextView(it).apply { setTextIsSelectable(true); setLineSpacing(6f, 1f) } },
-        modifier = Modifier.fillMaxWidth(), update = {
+        modifier = Modifier.fillMaxWidth().bringIntoViewRequester(requester), update = {
             it.textSize = fontSize
             it.setTextColor(color); it.setLinkTextColor(link)
             it.setTextIsSelectable(onLongPress == null)
             it.setOnLongClickListener(if (onLongPress == null) null else android.view.View.OnLongClickListener { onLongPress(); true })
-            if (it.tag !== markdown) { markwon.setParsedMarkdown(it, markdown); it.tag = markdown }
+            if (it.tag !== rendered) {
+                markwon.setParsedMarkdown(it, rendered)
+                it.tag = rendered
+            }
+            if (searchHit != null) it.doOnLayout { view ->
+                it.layout?.let { layout ->
+                    val line = layout.getLineForOffset(searchHit.start)
+                    val padding = it.totalPaddingTop
+                    target = Rect(0f, (layout.getLineTop(line) + padding).toFloat(),
+                        view.width.toFloat(), (layout.getLineBottom(line) + padding).toFloat())
+                }
+            }
         })
 }
 
