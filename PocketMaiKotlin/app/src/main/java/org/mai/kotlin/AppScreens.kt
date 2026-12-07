@@ -389,6 +389,7 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
             else listOf(Message("active-reasoning", "thought", state.reasoning))
     }
     var selectedMessage by remember { mutableStateOf<Message?>(null) }
+    var showActions by remember { mutableStateOf(false) }
     val atBottom by remember { derivedStateOf {
         val last = list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
         last >= list.layoutInfo.totalItemsCount - 2
@@ -398,27 +399,47 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
         if (!pinching && atBottom && list.layoutInfo.totalItemsCount > 0) list.scrollToItem(list.layoutInfo.totalItemsCount - 1)
     }
     Scaffold(modifier.fillMaxHeight(), topBar = {
-        TopAppBar(title = { AwakeTitle(state.awake, onToggle = {
-            model.command("awake", "enabled" to (!state.awake).toString())
-        }) { Column {
-            Text(state.activeTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(if (state.isRemote) state.remote.status else state.model.ifEmpty { "Choose a model" },
-                modifier = Modifier.clickable(onClick = if (state.isRemote) onSettings else onProviders),
-                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-        } } }, navigationIcon = {
+        TopAppBar(title = {
+            val titleAction = if (state.isRemote) Modifier else Modifier.clickable(
+                role = Role.Button, onClickLabel = "Choose provider and model", onClick = onProviders,
+            )
+            Row(titleAction.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (state.awake) AwakeIndicator()
+                Column(Modifier.weight(1f, fill = false)) {
+                    Text(state.activeTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(if (state.isRemote) state.remote.status.ifBlank { "Remote host" } else state.model.ifBlank { "Choose a model" },
+                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (!state.isRemote) Icon(Icons.Outlined.ArrowDropDown, null, Modifier.size(20.dp))
+            }
+        }, navigationIcon = {
             if (showBack) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back to chats") }
         }, actions = {
             if (state.isRemote) {
-                IconButton(onClick = { onWorkspace("files") }) { Icon(Icons.Outlined.Folder, "Browse remote files") }
+                IconButton(onClick = { onWorkspace("files") }, enabled = state.remote.folder.isNotBlank()) {
+                    Icon(Icons.Outlined.Folder, "Browse remote files")
+                }
+            } else {
+                IconButton(onClick = model::openTerminal) { Icon(Icons.Outlined.Terminal, "Open terminal") }
             }
-            if (messages.isNotEmpty()) IconButton(onClick = { shareConversation(context, state.activeTitle, messages) }) {
-                Icon(Icons.Outlined.Share, "Share conversation")
+            Box {
+                IconButton(onClick = { showActions = true }) { Icon(Icons.Outlined.MoreVert, "Chat actions") }
+                DropdownMenu(expanded = showActions, onDismissRequest = { showActions = false }) {
+                    if (state.isRemote) DropdownMenuItem(text = { Text("Open terminal") },
+                        leadingIcon = { Icon(Icons.Outlined.Terminal, null) }, enabled = state.remote.folder.isNotBlank(),
+                        onClick = { showActions = false; model.openTerminal() })
+                    if (messages.isNotEmpty()) DropdownMenuItem(text = { Text("Share conversation") },
+                        leadingIcon = { Icon(Icons.Outlined.Share, null) },
+                        onClick = { showActions = false; shareConversation(context, state.activeTitle, messages) })
+                    DropdownMenuItem(text = { Text("Keep screen awake") },
+                        trailingIcon = { Checkbox(checked = state.awake, onCheckedChange = null) },
+                        onClick = { showActions = false; model.command("awake", "enabled" to (!state.awake).toString()) })
+                    DropdownMenuItem(text = { Text("Settings") }, leadingIcon = { Icon(Icons.Outlined.Settings, null) },
+                        onClick = { showActions = false; onSettings() })
+                }
             }
-            IconButton(onClick = model::openTerminal, enabled = !state.isRemote || state.remote.folder.isNotBlank()) {
-                Icon(Icons.Outlined.Terminal, "Open terminal")
-            }
-            IconButton(onClick = onSettings) { Icon(Icons.Outlined.Tune, "Chat settings") }
         })
     }, bottomBar = {
         Surface(tonalElevation = 3.dp) {
