@@ -16,6 +16,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 class MainActivity : ComponentActivity() {
     private val model: MaiViewModel by viewModels()
     private var invitation by mutableStateOf("")
+    override fun onStart() {
+        super.onStart()
+        model.chatNotifications.appVisible = true
+    }
     override fun onResume() {
         super.onResume()
         ReminderNotifications.refresh(applicationContext)
@@ -52,12 +56,17 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun receiveIntent(intent: Intent) {
+        intent.chatAlertTarget()?.let { target ->
+            model.requestChatAlert(target)
+            return
+        }
         when (intent.action) {
             Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE -> model.incomingShares.receive(intent)
             Intent.ACTION_VIEW -> invitation = intent.dataString?.takeIf { it.startsWith("pmai-acp://connect/") }.orEmpty()
         }
     }
     override fun onStop() {
+        if (!isChangingConfigurations) model.chatNotifications.appVisible = false
         (application as MaiApplication).repository.terminals.persist()
         super.onStop()
     }

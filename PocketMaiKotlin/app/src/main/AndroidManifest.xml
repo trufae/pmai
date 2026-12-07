@@ -46,6 +46,7 @@
                 <data android:mimeType="application/vnd.pocketmai+json" />
             </intent-filter>
         </activity>
+        <activity-alias android:name=".ChatNotificationTarget" android:targetActivity=".MainActivity" android:exported="false" />
         <receiver android:name=".ReminderReceiver" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />

@@ -130,6 +130,8 @@ private func command(_ fields: [String: String]) throws -> String {
     }
   }
   #expect(accepted)
+  let completion = try #require(state(engine.snapshotJSON())["completedReply"] as? [String: String])
+  #expect(completion["chatID"] == engine.chat.chat.id.uuidString)
   let reloaded = try MobileEngine(directory: directory, update: { _ in })
   let user = try #require(reloaded.chat.messages.first)
   #expect(user.id == id)
@@ -354,7 +356,10 @@ func newlyOpenedShellPublishesReadinessAndRunsInput() async throws {
   engine.execute(try command(["action": "stop"]))
   while let update = await iterator.next() {
     let snapshot = try state(update)
-    if snapshot["isGenerating"] as? Bool == false && snapshot["status"] as? String == "Stopped" { break }
+    if snapshot["isGenerating"] as? Bool == false && snapshot["status"] as? String == "Stopped" {
+      #expect(snapshot["completedReply"] is NSNull)
+      break
+    }
   }
   let reloaded = try MobileEngine(directory: directory, update: { _ in })
   let messages = try #require(state(reloaded.snapshotJSON())["messages"] as? [[String: Any]])

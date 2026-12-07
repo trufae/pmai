@@ -154,6 +154,23 @@ private enum class ProviderRoute { ChooseModel, SetUp }
         }
     }
     val snackbar = remember { SnackbarHostState() }
+    val alertKey by model.chatAlert.collectAsStateWithLifecycle()
+    LaunchedEffect(alertKey) {
+        val target = alertKey?.let(ChatAlertTarget::fromKey) ?: return@LaunchedEffect
+        val opened = model.openChatAlert(target)
+        model.dismissChatAlert(target)
+        if (opened) {
+            model.terminals.dismiss()
+            providerRoute = null
+            showWorkspace = false
+            runningApp = ""
+            addingHost = false
+            conversationFiles = false
+            pendingSharedDraft = null
+            destination = Destination.Chats
+            detail = true
+        } else snackbar.showSnackbar("This conversation could not be opened.")
+    }
     val share by model.incomingShares.state.collectAsStateWithLifecycle()
     IncomingShareReview(share, state.draftKey, state.activeTitle, model.incomingShares::addToDraft,
         model.conversationFiles::import, model.incomingShares::dismiss)
@@ -915,6 +932,7 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                     leadingContent = { Icon(Icons.Outlined.FolderOpen, null) },
                     trailingContent = { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null) },
                     modifier = Modifier.clickable(onClick = onConversationFiles))
+                ChatNotificationSettings(model.chatNotifications)
                 HorizontalDivider()
             }
             item { Text("Appearance", style = MaterialTheme.typography.titleMedium) }

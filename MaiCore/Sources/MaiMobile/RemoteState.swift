@@ -36,6 +36,7 @@ private typealias RemoteMessage = ACPConversationMessage
   private(set) var discovering = false
   var status = ""
   var error = ""
+  private var completedReply: (id: UUID, hostID: String, chatID: String)?
   let workspace: RemoteWorkspaceState
   let terminal = MobileTerminal()
   private var options: [RemoteSessionOption] = []
@@ -65,7 +66,7 @@ private typealias RemoteMessage = ACPConversationMessage
     Task { [weak self] in await self?.loadBookmarks() }
   }
 
-  private func loadBookmarks() async {
+  func loadBookmarks() async {
     guard let load = bookmarksLoad else { return }
     let result = await load.result
     guard bookmarksLoad != nil else { return }
@@ -167,15 +168,19 @@ private typealias RemoteMessage = ACPConversationMessage
     try await persist()
   }
 
-  func open(_ id: String, cwd: String) {
-    guard !busy, let index else { return }
+  @discardableResult func open(_ id: String, cwd: String, hostID: String? = nil) -> Bool {
+    let targetHost = hostID ?? selectedHostID
+    guard !busy, let index = bookmarks.firstIndex(where: { $0.id == targetHost }),
+      id.isEmpty || bookmarks[index].sessions.contains(where: { $0.id == id })
+    else { return false }
     disconnect()
+    selectedHostID = targetHost
     if id.isEmpty {
       let conversation = RemoteConversation(cwd: cwd.isEmpty ? selectedFolder : cwd)
       bookmarks[index].sessions.append(conversation)
       conversationID = conversation.id
     } else { conversationID = id }
-    guard let session = bookmarks[index].sessions.first(where: { $0.id == conversationID }) else { return }
+    guard let session = bookmarks[index].sessions.first(where: { $0.id == conversationID }) else { return false }
     messages = session.messages
     selectedFolder = session.cwd
     let profile = bookmarks[index].profile
@@ -200,6 +205,7 @@ private typealias RemoteMessage = ACPConversationMessage
       self.status = "Connected"
       try await self.persistConversation()
     }
+    return true
   }
 
   func send(_ text: String, messageID: UUID = UUID(), onAcceptance: ((Bool) -> Void)? = nil) {
@@ -234,10 +240,7 @@ private typealias RemoteMessage = ACPConversationMessage
       accepted = true
       onAcceptance?(true)
       try Task.checkCancellation()
-      _ = try await client.prompt(text) { _ in }
-      try Task.checkCancellation()
-      self.status = "Connected"
-      try await self.persistConversation()
+      try await self.promptAndSave(text, after: messageID, using: client)
     }
   }
 
@@ -260,11 +263,27 @@ private typealias RemoteMessage = ACPConversationMessage
       try Task.checkCancellation()
       self.messages = prefix
       if let text {
-        self.messages.append(RemoteMessage(role: "user", text: text))
-        _ = try await client.prompt(text) { _ in }
-      }
-      try await self.persistConversation()
+        let message = RemoteMessage(role: "user", text: text)
+        self.messages.append(message)
+        try await self.promptAndSave(text, after: message.id, using: client)
+      } else { try await self.persistConversation() }
     }
+  }
+
+  private func promptAndSave(_ text: String, after messageID: UUID, using client: any RemoteSessionClient) async throws {
+    let attempt = generation
+    let reason = try await client.prompt(text) { _ in }
+    try Task.checkCancellation()
+    guard generation == attempt else { return }
+    status = "Connected"
+    try await persistConversation()
+    guard generation == attempt, !Task.isCancelled, reason != .cancelled,
+      let prompt = messages.lastIndex(where: { $0.role == "user" && ($0.id == messageID || $0.text == text) }),
+      messages.dropFirst(prompt + 1).contains(where: {
+        $0.role == "assistant" && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      })
+    else { return }
+    completedReply = (UUID(), selectedHostID, conversationID)
   }
 
   func setOption(_ id: String, value: String) {
@@ -487,6 +506,7 @@ private typealias RemoteMessage = ACPConversationMessage
       "conversationID": conversationID, "connected": connected, "busy": busy, "discovering": discovering,
       "canRewind": canRewind, "terminal": terminal.snapshot,
       "status": status, "error": error,
+      "completedReply": completedReply.map { ["id": $0.id.uuidString, "hostID": $0.hostID, "chatID": $0.chatID] } as Any? ?? NSNull(),
     ]) { _, value in value })
     return {
       var folders = selected?.folders ?? []

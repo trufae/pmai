@@ -59,6 +59,7 @@ public final class PortableChat {
   public private(set) var chats: [AgentChat] = []
   public private(set) var models: [ModelDescriptor] = []
   public private(set) var isGenerating = false
+  public private(set) var completedReply: (id: UUID, chatID: UUID)?
   public private(set) var isLoadingModels = false
   public private(set) var streamedText = ""
   public private(set) var streamedReasoning = ""
@@ -387,6 +388,16 @@ public final class PortableChat {
       guard runID == id else { return }
       chat.messages = transcript
       try persistChat()
+      if let prompt = transcript.lastIndex(where: { $0.id == message.id }),
+        transcript.dropFirst(prompt + 1).contains(where: { reply in
+          reply.role == .assistant && reply.content.contains { part in
+            if case .text(let text) = part { return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            return false
+          }
+        })
+      {
+        completedReply = (id, chat.id)
+      }
       status = ""
     } catch {
       if runID == id {

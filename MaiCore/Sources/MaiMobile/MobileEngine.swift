@@ -21,6 +21,8 @@ import Observation
   private var shells: [String: MobileShell] = [:]
   private var catalogRequested = false
   private var sendReceipt: (id: UUID, accepted: Bool)?
+  private var alertOpenReceipt: (id: UUID, opened: Bool)?
+  @ObservationIgnored private var alertOpenRequest: UUID?
   @ObservationIgnored private var pendingSnapshot: (@Sendable () -> String)?
   @ObservationIgnored private var snapshotTask: Task<Void, Never>?
   private var webTasks: [String: Task<Void, Never>] = [:]
@@ -368,6 +370,12 @@ import Observation
       case "open":
         guard let id = UUID(uuidString: value("id")) else { throw CocoaError(.coderInvalidValue) }
         try chat.openChat(id, restoreDraft: value("restoreDraft") == "true")
+      case "openAlertChat":
+        guard let request = UUID(uuidString: value("requestID")),
+          let id = UUID(uuidString: value("chatID")) else { return }
+        let hostID = value("hostID")
+        alertOpenRequest = request
+        Task { await openAlertChat(id, hostID: hostID, request: request) }
       case "send":
         requestID = UUID(uuidString: value("requestID"))
         if requestID != nil, chat.chat.id != UUID(uuidString: value("conversationID")) {
@@ -398,6 +406,24 @@ import Observation
     }
   }
 
+  private func openAlertChat(_ id: UUID, hostID: String, request: UUID) async {
+    if !hostID.isEmpty { await remote.loadBookmarks() }
+    guard alertOpenRequest == request else { return }
+    var opened = false
+    defer { alertOpenReceipt = (request, opened) }
+    guard !chat.isGenerating, !remote.busy else { return }
+    if !hostID.isEmpty {
+      opened = remote.open(id.uuidString, cwd: "", hostID: hostID)
+    } else {
+      do { try chat.openChat(id) } catch { return }
+      guard chat.chat.id == id else { return }
+      remote.disconnect()
+      remote.selectedHostID = ""
+      remote.conversationID = ""
+      opened = true
+    }
+  }
+
   public func snapshotJSON() -> String {
     snapshotBuilder()()
   }
@@ -418,6 +444,8 @@ import Observation
       "streamedText": chat.streamedText, "streamedReasoning": chat.streamedReasoning,
       "error": chat.errorMessage ?? "", "status": chat.status,
       "sendReceipt": sendReceipt.map { ["id": $0.id.uuidString, "accepted": $0.accepted] as [String: Any] } as Any? ?? NSNull(),
+      "completedReply": chat.completedReply.map { ["id": $0.id.uuidString, "chatID": $0.chatID.uuidString] } as Any? ?? NSNull(),
+      "alertOpenReceipt": alertOpenReceipt.map { ["id": $0.id.uuidString, "opened": $0.opened] as [String: Any] } as Any? ?? NSNull(),
       "selectedPromptID": chat.selectedPromptID,
       "selectedProviderID": chat.selectedProviderID,
       "providers": chat.providers.map { ["id": $0.id, "name": $0.displayName ?? $0.id,

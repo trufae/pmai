@@ -9,6 +9,7 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import org.json.JSONArray
 import org.json.JSONObject
 import org.mai.kotlin.generated.MaiKotlinBridge
@@ -54,6 +55,7 @@ data class RemoteState(
     val terminalRunning: Boolean = false, val terminalHistory: List<String> = emptyList(),
     val terminalEntries: List<ConsoleEntry> = emptyList(),
     val terminal: TerminalResult = TerminalResult(),
+    val completedReply: ChatReplyCompletion? = null,
 )
 data class AppState(
     val ready: Boolean = false, val awake: Boolean = false, val error: String = "", val baseURL: String = "",
@@ -68,6 +70,7 @@ data class AppState(
     val folders: List<ChatFolder> = emptyList(), val folderID: String = "all",
     val pebble: PebbleState = PebbleState(),
     val sendReceiptID: String = "", val sendAccepted: Boolean = false,
+    val completedReply: ChatReplyCompletion? = null, val alertOpenReceipt: ChatAlertReceipt? = null,
 ) {
     val isRemote get() = remote.hostID.isNotEmpty()
     val busy get() = if (isRemote) remote.busy else generating || loadingModels
@@ -89,6 +92,8 @@ data class AppState(
                 ready = j.optBoolean("ready"), awake = j.optBoolean("awake"), error = j.optString("error"),
                 pebble = PebbleState.decode(j.optJSONObject("pebble")),
                 sendReceiptID = receipt?.optString("id").orEmpty(), sendAccepted = receipt?.optBoolean("accepted") == true,
+                completedReply = ChatReplyCompletion.decode(j.optJSONObject("completedReply")),
+                alertOpenReceipt = j.optJSONObject("alertOpenReceipt")?.let { ChatAlertReceipt(it.getString("id"), it.getBoolean("opened")) },
                 baseURL = j.optString("baseURL"), apiKey = j.optString("apiKey"), model = j.optString("model"),
                 chatID = j.optString("chatID"), title = j.optString("title", "New chat"),
                 generating = j.optBoolean("isGenerating"), loadingModels = j.optBoolean("isLoadingModels"),
@@ -113,6 +118,7 @@ data class AppState(
                     files = r.optJSONArray("files").objects().map { RemoteFile(it.getString("path"), it.getString("name"), it.getBoolean("directory")) },
                     options = r.optJSONArray("options").objects(),
                     canRewind = r.optBoolean("canRewind"),
+                    completedReply = ChatReplyCompletion.decode(r.optJSONObject("completedReply")),
                     browserRoot = r.optString("browserRoot"), workspaceBusy = r.optBoolean("workspaceBusy"),
                     changes = WorkspaceChangesState.decode(r.optJSONObject("workspaceChanges")),
                     todos = WorkspaceTodosState.decode(r.optJSONObject("workspaceTodos")),
@@ -163,6 +169,7 @@ class MaiRepository(application: Application) {
     private val main = Handler(Looper.getMainLooper())
     private val snapshots = Executors.newSingleThreadExecutor()
     internal val drafts = ChatDrafts(application)
+    internal val chatNotifications = ChatNotifications(application)
     private data class PendingSend(val id: String, val key: String, val draft: ChatDraft)
     private var pending: PendingSend? = null
     internal val terminals = TerminalSessions(application) { action, fields -> execute(action, *fields) }
@@ -187,6 +194,7 @@ class MaiRepository(application: Application) {
                         mutableState.value = decoded
                         main.post {
                             reconcileSend(decoded)
+                            chatNotifications.receive(previous, decoded)
                             terminals.restore()
                             terminals.receive(shells)
                         }
@@ -267,6 +275,8 @@ class MaiViewModel(application: Application, private val saved: SavedStateHandle
     internal val drafts = repository.drafts.state
     internal val conversationFiles = ConversationFiles(application, viewModelScope)
     internal val incomingShares = IncomingShares(application, repository.drafts, saved, viewModelScope)
+    internal val chatNotifications = repository.chatNotifications
+    internal val chatAlert = saved.getStateFlow<String?>("chatAlert", null)
     private var restored = false
 
     init {
@@ -301,6 +311,20 @@ class MaiViewModel(application: Application, private val saved: SavedStateHandle
     }
 
     fun openTerminal() = repository.openTerminal()
+
+    internal fun requestChatAlert(target: ChatAlertTarget) { saved["chatAlert"] = target.key }
+
+    internal fun dismissChatAlert(target: ChatAlertTarget) {
+        if (chatAlert.value == target.key) saved["chatAlert"] = null
+    }
+
+    internal suspend fun openChatAlert(target: ChatAlertTarget): Boolean {
+        val current = state.first { it.ready && (it.draftKey == target.key || (!it.generating && !it.remote.busy)) }
+        if (current.draftKey == target.key) return true
+        val id = UUID.randomUUID().toString().uppercase(Locale.ROOT)
+        command("openAlertChat", "requestID" to id, "chatID" to target.chatID, "hostID" to target.hostID)
+        return state.first { it.alertOpenReceipt?.id == id }.alertOpenReceipt?.opened == true
+    }
     fun draft(value: String, key: String? = state.value.draftKey) {
         if (key != null) repository.drafts.update(key) { it.copy(text = value, submittedID = null) }
     }
