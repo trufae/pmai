@@ -36,41 +36,61 @@ import androidx.compose.ui.unit.dp
 
 private enum class HistoryAction { Menu, Rename, Move }
 
+internal fun ChatSummary.hasHistoryActions(state: AppState): Boolean =
+    if (state.isRemote) canRenameRemotely || canOrganizeRemotely else !state.isIncognito
+
 @Composable internal fun ChatHistorySheet(state: AppState, chat: ChatSummary, model: MaiViewModel, onDismiss: () -> Unit) {
     var action by rememberSaveable(chat.id) { mutableStateOf(HistoryAction.Menu) }
-    val canEdit = !state.generating || state.chatID != chat.id
+    val remote = state.isRemote
+    val canEdit = if (remote) !state.remote.busy && !state.remote.discovering else !state.generating || state.chatID != chat.id
+    val canRename = !remote || chat.canRenameRemotely
+
+    fun organizeRemote(action: String, title: String = "") {
+        model.command("remoteOrganizeChat", "hostID" to state.remote.hostID, "id" to chat.id,
+            "organizeAction" to action, "title" to title)
+    }
+
     when (action) {
         HistoryAction.Menu -> ModalBottomSheet(onDismissRequest = onDismiss,
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
                 Text(chat.title, Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
                     style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                ListItem(headlineContent = { Text("Rename") }, leadingContent = { Icon(Icons.Outlined.Edit, null) },
-                    modifier = Modifier.clickable(enabled = canEdit) { action = HistoryAction.Rename })
-                ListItem(headlineContent = { Text(if (chat.isPinned) "Unpin" else "Pin to top") },
-                    leadingContent = { Icon(Icons.Outlined.PushPin, null) },
-                    modifier = Modifier.clickable(enabled = canEdit) {
-                        model.command("pinChat", "id" to chat.id, "pinned" to (!chat.isPinned).toString())
-                        onDismiss()
-                    })
-                if (!chat.isArchived) {
+                if (canRename) {
+                    ListItem(headlineContent = { Text("Rename") }, leadingContent = { Icon(Icons.Outlined.Edit, null) },
+                        modifier = Modifier.clickable(enabled = canEdit) { action = HistoryAction.Rename })
+                }
+                if (!remote || chat.canOrganizeRemotely) {
+                    ListItem(headlineContent = { Text(if (chat.isPinned) "Unpin" else "Pin to top") },
+                        leadingContent = { Icon(Icons.Outlined.PushPin, null) },
+                        modifier = Modifier.clickable(enabled = canEdit) {
+                            if (remote) organizeRemote(if (chat.isPinned) "unpin" else "pin")
+                            else model.command("pinChat", "id" to chat.id, "pinned" to (!chat.isPinned).toString())
+                            onDismiss()
+                        })
+                }
+                if (!remote && !chat.isArchived) {
                     ListItem(headlineContent = { Text("Move to folder") }, leadingContent = { Icon(Icons.AutoMirrored.Outlined.DriveFileMove, null) },
                         modifier = Modifier.clickable { action = HistoryAction.Move })
                 }
-                ListItem(headlineContent = { Text(if (chat.isArchived) "Restore from archive" else "Archive") },
-                    leadingContent = { Icon(if (chat.isArchived) Icons.Outlined.Unarchive else Icons.Outlined.Archive, null) },
-                    modifier = Modifier.clickable(enabled = canEdit) {
-                        model.command("archiveChat", "id" to chat.id, "archived" to (!chat.isArchived).toString())
-                        onDismiss()
-                    })
+                if (!remote || chat.canOrganizeRemotely) {
+                    ListItem(headlineContent = { Text(if (chat.isArchived) "Restore from archive" else "Archive") },
+                        leadingContent = { Icon(if (chat.isArchived) Icons.Outlined.Unarchive else Icons.Outlined.Archive, null) },
+                        modifier = Modifier.clickable(enabled = canEdit) {
+                            if (remote) organizeRemote(if (chat.isArchived) "restore" else "archive")
+                            else model.command("archiveChat", "id" to chat.id, "archived" to (!chat.isArchived).toString())
+                            onDismiss()
+                        })
+                }
             }
         }
         HistoryAction.Rename -> {
             var title by rememberSaveable(chat.id) { mutableStateOf(chat.title) }
             val newTitle = title.trim()
-            val canSave = canEdit && newTitle.isNotEmpty() && newTitle != chat.title
+            val canSave = canEdit && canRename && newTitle.isNotEmpty() && newTitle != chat.title
             val save = {
-                model.command("renameChat", "id" to chat.id, "title" to newTitle)
+                if (remote) organizeRemote("rename", newTitle)
+                else model.command("renameChat", "id" to chat.id, "title" to newTitle)
                 onDismiss()
             }
             AlertDialog(onDismissRequest = onDismiss, title = { Text("Rename chat") }, text = {

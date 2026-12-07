@@ -278,6 +278,9 @@ import Observation
       case "local": remote.disconnect(); remote.selectedHostID = ""; remote.conversationID = ""
       case "folder": remote.selectFolder(value("cwd"))
       case "remoteOpen": remote.open(value("id"), cwd: value("cwd"))
+      case "remoteOrganizeChat":
+        guard let action = ACPSessionAction(rawValue: value("organizeAction")) else { throw CocoaError(.coderInvalidValue) }
+        try remote.organizeChat(value("id"), hostID: value("hostID"), action: action, title: command["title"])
       case "remoteSend":
         remoteSend = true
         requestID = UUID(uuidString: value("requestID"))

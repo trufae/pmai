@@ -36,6 +36,7 @@ data class ChatSummary(
     val id: String, val title: String, val subtitle: String, val updated: Long,
     val cwd: String = "", val folderID: String = "unfiled", val isPinned: Boolean = false,
     val isArchived: Boolean = false,
+    val canRenameRemotely: Boolean = false, val canOrganizeRemotely: Boolean = false,
 )
 data class ProviderInfo(val id: String, val name: String, val baseURL: String, val apiKey: String, val model: String)
 data class ChatFolder(val id: String, val name: String)
@@ -73,6 +74,7 @@ data class RemoteState(
     val browserPath: String = ".", val downloadPath: String = "", val files: List<RemoteFile> = emptyList(),
     val options: List<RemoteChatOption> = emptyList(),
     val canRewind: Boolean = false,
+    val canOrganizeSessions: Boolean = false,
     val browserRoot: String = "", val workspaceBusy: Boolean = false, val workspaceError: String = "",
     val changes: WorkspaceChangesState = WorkspaceChangesState(),
     val todos: WorkspaceTodosState = WorkspaceTodosState(),
@@ -153,13 +155,19 @@ data class AppState(
                     replyError = r.optString("replyError"), replyRetry = ReplyRetry.decode(r.optJSONObject("replyRetry")),
                     hosts = r.optJSONArray("hosts").objects().map { Host(it.getString("id"), it.getString("name"), it.getString("address"), it.getBoolean("pinned"), it.getBoolean("connected")) },
                     folders = r.optJSONArray("folders").objects().map { Folder(it.getString("cwd"), it.getString("name")) },
-                    sessions = r.optJSONArray("sessions").objects().map { ChatSummary(it.getString("id"), it.getString("title"), it.getString("cwd"), (it.optDouble("updatedAt") * 1000).toLong(), it.getString("cwd")) },
+                    sessions = r.optJSONArray("sessions").objects().map {
+                        ChatSummary(it.getString("id"), it.getString("title"), it.getString("cwd"),
+                            (it.optDouble("updatedAt") * 1000).toLong(), cwd = it.getString("cwd"),
+                            isPinned = it.optBoolean("pinned"), isArchived = it.optBoolean("archived"),
+                            canRenameRemotely = it.optBoolean("canRename"), canOrganizeRemotely = it.optBoolean("canOrganize"))
+                    },
                     messages = messages(r.optJSONArray("messages")), permission = r.optJSONObject("permission"),
                     permissionID = r.optString("permissionID"),
                     browserPath = r.optString("browserPath", "."), downloadPath = r.optString("downloadPath"),
                     files = r.optJSONArray("files").objects().map { RemoteFile(it.getString("path"), it.getString("name"), it.getBoolean("directory")) },
                     options = r.optJSONArray("options").objects().map(RemoteChatOption::decode),
                     canRewind = r.optBoolean("canRewind"),
+                    canOrganizeSessions = r.optBoolean("canOrganizeSessions"),
                     completedReply = ChatReplyCompletion.decode(r.optJSONObject("completedReply")),
                     browserRoot = r.optString("browserRoot"), workspaceBusy = r.optBoolean("workspaceBusy"),
                     changes = WorkspaceChangesState.decode(r.optJSONObject("workspaceChanges")),

@@ -10,6 +10,13 @@ private struct RemoteBookmark: Codable, Identifiable, Sendable {
   var pinned = false
   var folders: [ACPWorkspaceFolder] = []
   var sessions: [RemoteConversation] = []
+  var canManageSessions: Bool?
+  var canOrganizeSessions: Bool?
+
+  mutating func recordCapabilities(_ snapshot: ACPWorkspaceSnapshot?) {
+    canManageSessions = snapshot?.canManageSessions == true
+    canOrganizeSessions = snapshot?.canOrganizeSessions == true
+  }
 }
 
 private struct RemoteConversation: Codable, Identifiable, Sendable {
@@ -19,6 +26,17 @@ private struct RemoteConversation: Codable, Identifiable, Sendable {
   var title = "New chat"
   var updatedAt = Date()
   var messages: [RemoteMessage] = []
+  var isPinned: Bool?
+  var isArchived: Bool?
+
+  var hasSavedHistory: Bool {
+    !AgentChat.isPlaceholderTitle(title) || !messages.isEmpty || isPinned != nil || isArchived != nil
+  }
+
+  mutating func applyOrganization(_ session: ACPSessionInfo) {
+    if let pinned = session.isPinned { isPinned = pinned }
+    if let archived = session.isArchived { isArchived = archived }
+  }
 }
 
 private typealias RemoteMessage = ACPConversationMessage
@@ -51,6 +69,7 @@ private typealias RemoteMessage = ACPConversationMessage
   private let clientName: String
   private var client: (any RemoteSessionClient)?
   private var operation: Task<Void, Never>?
+  private var capabilityLookup: Task<Void, Never>?
   private var preparation: Task<Void, Error>?
   private var generation = 0
 
@@ -149,11 +168,14 @@ private typealias RemoteMessage = ACPConversationMessage
           session.sessionID.map { ($0, index) }
         }, uniquingKeysWith: { first, _ in first })
         for session in workspace.sessions {
-          if let index = indices[session.sessionID] { sessions[index].title = session.title }
-          else {
+          if let index = indices[session.sessionID] {
+            sessions[index].title = session.title
+            sessions[index].cwd = session.cwd
+            sessions[index].applyOrganization(session)
+          } else {
             indices[session.sessionID] = sessions.count
             sessions.append(.init(sessionID: session.sessionID, cwd: session.cwd, title: session.title,
-              updatedAt: session.updatedAt ?? .distantPast))
+              updatedAt: session.updatedAt ?? .distantPast, isPinned: session.isPinned, isArchived: session.isArchived))
           }
         }
         return sessions
@@ -165,7 +187,8 @@ private typealias RemoteMessage = ACPConversationMessage
       if selectedFolder.isEmpty { selectedFolder = workspace.folders.first?.cwd ?? "" }
     }
     try Task.checkCancellation()
-    guard generation == attempt else { return }
+    guard generation == attempt, let index = self.index else { return }
+    bookmarks[index].recordCapabilities(workspace)
     connected = true
     status = "Connected"
     try await persist()
@@ -213,8 +236,98 @@ private typealias RemoteMessage = ACPConversationMessage
       self.options = options
       self.status = "Connected"
       try await self.persistConversation()
+      self.refreshLegacyCapabilities(hostID: targetHost, profile: profile, generation: attempt)
     }
     return true
+  }
+
+  func organizeChat(_ id: String, hostID: String, action: ACPSessionAction, title: String?) throws {
+    guard hostID == selectedHostID, let index,
+      let session = bookmarks[index].sessions.first(where: { $0.id == id }), let sessionID = session.sessionID
+    else { throw JSONRPCError.invalidParams("This remote chat is no longer available.") }
+    guard !busy, operation == nil else { throw JSONRPCError.invalidParams("Wait for the current host operation to finish.") }
+    switch action {
+    case .rename:
+      guard bookmarks[index].canManageSessions == true else {
+        throw JSONRPCError.invalidParams("This host does not support renaming chats.")
+      }
+      guard let title, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        throw JSONRPCError.invalidParams("Enter a title for the chat.")
+      }
+    case .pin, .unpin, .archive, .restore:
+      guard bookmarks[index].canOrganizeSessions == true, session.hasSavedHistory else {
+        throw JSONRPCError.invalidParams("This host does not support organizing this chat.")
+      }
+    case .delete, .fork, .move:
+      throw JSONRPCError.invalidParams("Unsupported chat history action.")
+    }
+    let profile = bookmarks[index].profile
+    run(disconnectOnFailure: false) {
+      let attempt = self.generation
+      let previousStatus = self.status
+      self.status = "Updating chat…"
+      defer {
+        if self.generation == attempt, self.status == "Updating chat…" { self.status = previousStatus }
+      }
+      let result = try await self.withHostClient(profile, existing: self.connected ? self.client : nil) { client in
+        try await client.manageSession(sessionID, cwd: session.cwd, action: action, title: title)
+      }
+      try Task.checkCancellation()
+      guard self.generation == attempt, self.selectedHostID == hostID, let index = self.index,
+        let current = self.bookmarks[index].sessions.firstIndex(where: { $0.id == id && $0.sessionID == sessionID })
+      else { return }
+      if let result, result.sessionID != sessionID {
+        throw JSONRPCError.invalidParams("The host returned a different chat.")
+      }
+      var updated = self.bookmarks[index].sessions[current]
+      if let result { updated.applyOrganization(result) }
+      switch action {
+      case .rename: updated.title = result?.title ?? title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? updated.title
+      case .pin, .unpin: updated.isPinned = result?.isPinned ?? (action == .pin)
+      case .archive, .restore: updated.isArchived = result?.isArchived ?? (action == .archive)
+      case .delete, .fork, .move: return
+      }
+      updated.updatedAt = result?.updatedAt ?? Date()
+      self.bookmarks[index].sessions[current] = updated
+      try await self.persist()
+    }
+  }
+
+  private func withHostClient<T: Sendable>(_ profile: RemoteHostConnection, existing: (any RemoteSessionClient)? = nil,
+    perform: (any RemoteSessionClient) async throws -> T) async throws -> T {
+    if let existing { return try await perform(existing) }
+    let client = try profile.makeSession()
+    let outcome: Result<T, Error>
+    do { outcome = .success(try await perform(client)) }
+    catch { outcome = .failure(error) }
+    await client.disconnect()
+    return try outcome.get()
+  }
+
+  private func refreshLegacyCapabilities(hostID: String, profile: RemoteHostConnection, generation attempt: Int) {
+    guard generation == attempt, selectedHostID == hostID, let index,
+      bookmarks[index].canManageSessions == nil, capabilityLookup == nil else { return }
+    capabilityLookup = Task {
+      defer { if generation == attempt { capabilityLookup = nil } }
+      do {
+        let snapshot = try await withHostClient(profile) { try await $0.workspace() }
+        try Task.checkCancellation()
+        guard generation == attempt, selectedHostID == hostID, let index = self.index,
+          bookmarks[index].canManageSessions == nil else { return }
+        bookmarks[index].recordCapabilities(snapshot)
+        let metadata = Dictionary((snapshot?.sessions ?? []).map { ($0.sessionID, $0) }, uniquingKeysWith: { first, _ in first })
+        for i in bookmarks[index].sessions.indices {
+          if let id = bookmarks[index].sessions[i].sessionID, let session = metadata[id] {
+            bookmarks[index].sessions[i].applyOrganization(session)
+          }
+        }
+        try await persist()
+      } catch {
+        if generation == attempt, !(error is CancellationError) {
+          self.error = "Could not check which chat actions the host supports: \(error.localizedDescription)"
+        }
+      }
+    }
   }
 
   func send(_ prompt: RemotePromptRequest, messageID: UUID = UUID(), onAcceptance: ((Bool) -> Void)? = nil) throws {
@@ -380,6 +493,8 @@ private typealias RemoteMessage = ACPConversationMessage
     workspace.close()
     finishHistoryReplay(discard: true)
     generation += 1
+    capabilityLookup?.cancel()
+    capabilityLookup = nil
     operation?.cancel()
     operation = nil
     answer(nil)
@@ -558,6 +673,7 @@ private typealias RemoteMessage = ACPConversationMessage
       "selectedBackend": (selected?.profile.backend ?? .acp).rawValue,
       "conversationID": conversationID, "connected": connected, "busy": busy, "discovering": discovering,
       "canRewind": canRewind, "terminal": terminal.snapshot,
+      "canOrganizeSessions": selected?.canOrganizeSessions == true,
       "status": status, "error": error,
       "replyError": replyFailure?.conversationID == conversationID ? replyFailure?.message ?? "" : "",
       "replyRetry": modelRetry?.snapshot as Any? ?? NSNull(),
@@ -583,7 +699,10 @@ private typealias RemoteMessage = ACPConversationMessage
         },
         "folders": folders.map { ["cwd": $0.cwd, "name": $0.name] },
         "sessions": (selected?.sessions ?? []).sorted { $0.updatedAt > $1.updatedAt }.map {
-          ["id": $0.id, "title": $0.title, "cwd": $0.cwd, "updatedAt": $0.updatedAt.timeIntervalSince1970] as [String: Any]
+          ["id": $0.id, "title": $0.title, "cwd": $0.cwd, "updatedAt": $0.updatedAt.timeIntervalSince1970,
+            "pinned": $0.isPinned == true, "archived": $0.isArchived == true,
+            "canRename": selected?.canManageSessions == true && $0.sessionID != nil,
+            "canOrganize": selected?.canOrganizeSessions == true && $0.sessionID != nil && $0.hasSavedHistory] as [String: Any]
         },
         "messages": messages.map { ["id": $0.id.uuidString, "role": $0.role, "text": $0.text,
           "status": $0.status ?? "", "remoteID": $0.remoteID ?? ""] },

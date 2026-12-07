@@ -327,7 +327,7 @@ private enum class ProviderRoute { ChooseModel, SetUp }
     onDetail: (Boolean) -> Unit, onHosts: () -> Unit, onPairHost: () -> Unit, onSettings: () -> Unit, onProviders: () -> Unit,
     onWorkspace: () -> Unit,
 ) {
-    var managingChatID by rememberSaveable { mutableStateOf<String?>(null) }
+    var managingChatID by rememberSaveable(state.remote.hostID) { mutableStateOf<String?>(null) }
     val manageChat: (String) -> Unit = { managingChatID = it }
     val starting = !detail && !state.isRemote && state.chats.isEmpty() && state.model.isBlank() &&
         drafts.keys.none { it.startsWith("local:") }
@@ -366,7 +366,8 @@ private enum class ProviderRoute { ChooseModel, SetUp }
             }
         },
     )
-    if (!state.isRemote && !state.isIncognito) state.chats.firstOrNull { it.id == managingChatID }?.let { chat ->
+    val chats = if (state.isRemote) state.remote.sessions else state.chats
+    chats.firstOrNull { it.id == managingChatID && it.hasHistoryActions(state) }?.let { chat ->
         ChatHistorySheet(state, chat, model, onDismiss = { managingChatID = null })
     }
 }
@@ -383,6 +384,10 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
     val remote = state.isRemote
     val folder = if (remote) state.remote.folder else state.folderID
     val source = if (remote) state.remote.sessions else state.chats
+    var showRemoteArchive by rememberSaveable(state.remote.hostID) {
+        mutableStateOf(state.remote.sessions.any { it.id == state.remote.conversationID && it.isArchived })
+    }
+    val showArchive = if (remote) showRemoteArchive else folder == archivedFolderID
     val search = query
     val draftOnly = remember(drafts, remote, folder, source, search) {
         if (remote || folder != "all") emptyList()
@@ -393,8 +398,8 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
             }
         }
     }
-    var chats by remember(state.remote.hostID, folder) { mutableStateOf(emptyList<SidebarChatRow>()) }
-    LaunchedEffect(source, state.remote.hostID, folder, search) {
+    var chats by remember(state.remote.hostID, folder, showArchive) { mutableStateOf(emptyList<SidebarChatRow>()) }
+    LaunchedEffect(source, state.remote.hostID, folder, showArchive, search) {
         chats = withContext(Dispatchers.Default) {
             var previous: String? = null
             val pinned = mutableListOf<SidebarChatRow>()
@@ -402,8 +407,8 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                 for (chat in source) {
                     ensureActive()
                     val inFolder = when {
-                        remote -> chat.cwd == folder
-                        folder == archivedFolderID -> chat.isArchived
+                        remote -> chat.cwd == folder && chat.isArchived == showArchive
+                        showArchive -> chat.isArchived
                         else -> !chat.isArchived && (folder == "all" || chat.folderID == folder)
                     }
                     if (!inFolder) continue
@@ -446,8 +451,10 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
         })
     }, floatingActionButton = {
         if (!starting) ExtendedFloatingActionButton(onClick = {
-            if (state.isRemote) model.command("remoteOpen", "cwd" to state.remote.folder)
-            else model.command("new")
+            if (state.isRemote) {
+                showRemoteArchive = false
+                model.command("remoteOpen", "cwd" to state.remote.folder)
+            } else model.command("new")
             onOpen()
         }, expanded = true, icon = { Icon(Icons.Outlined.Add, null) }, text = { Text("New chat") })
     }) { padding ->
@@ -473,14 +480,15 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                 placeholder = { Text("Search chats") }, leadingIcon = { Icon(Icons.Outlined.Search, null) }, singleLine = true,
                 shape = RoundedCornerShape(28.dp))
             if (state.isRemote) {
-                LazyRowFolders(state.remote, onSelect = { model.command("folder", "cwd" to it) })
+                LazyRowFolders(state.remote, showArchive = showArchive, onToggleArchive = { showRemoteArchive = !showRemoteArchive },
+                    onSelect = { model.command("folder", "cwd" to it) })
                 if (state.remote.busy || state.remote.discovering) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (state.remote.status.isNotEmpty()) Text(state.remote.status,
                     Modifier.padding(horizontal = 20.dp, vertical = 6.dp), style = MaterialTheme.typography.labelMedium)
             }
             if (chats.isEmpty() && draftOnly.isEmpty()) {
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    if (folder == archivedFolderID && !remote && query.isEmpty()) {
+                    if (showArchive && query.isEmpty()) {
                         EmptyState(Icons.Outlined.Archive, "No archived chats", "Use Organize chat to archive a conversation.")
                     } else EmptyState(Icons.Outlined.ChatBubbleOutline,
                         if (query.isNotEmpty()) "No matching chats" else "A fresh start",
@@ -516,11 +524,11 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                                 supportingContent = { Text(draft?.let { "Draft · ${it.preview}" } ?: chat.subtitle,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                 leadingContent = { Icon(if (chat.isPinned) Icons.Outlined.PushPin else Icons.Outlined.ChatBubbleOutline, null) },
-                                trailingContent = if (remote) null else ({
-                                    IconButton(onClick = { onManageChat(chat.id) }, enabled = !state.isIncognito) {
+                                trailingContent = if (chat.hasHistoryActions(state)) ({
+                                    IconButton(onClick = { onManageChat(chat.id) }) {
                                         Icon(Icons.Outlined.MoreVert, "Actions for ${chat.title}")
                                     }
-                                }),
+                                }) else null,
                                 colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent))
                         }
                     }
@@ -530,8 +538,12 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
     }
 }
 
-@Composable private fun LazyRowFolders(remote: RemoteState, onSelect: (String) -> Unit) {
+@Composable private fun LazyRowFolders(remote: RemoteState, showArchive: Boolean, onToggleArchive: () -> Unit, onSelect: (String) -> Unit) {
     androidx.compose.foundation.lazy.LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (remote.canOrganizeSessions || remote.sessions.any { it.isArchived }) item {
+            FilterChip(selected = showArchive, onClick = onToggleArchive,
+                label = { Text("Archived") }, leadingIcon = { Icon(Icons.Outlined.Archive, null) })
+        }
         items(remote.folders, key = { it.cwd }) { folder ->
             FilterChip(selected = folder.cwd == remote.folder, onClick = { onSelect(folder.cwd) },
                 label = { Text(folder.name) }, leadingIcon = { Icon(Icons.Outlined.Folder, null, Modifier.size(18.dp)) })
@@ -551,9 +563,9 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
     var pinching by remember { mutableStateOf(false) }
     val list = rememberLazyListState()
     val draftKey = state.draftKey
-    val savedChat = remember(state.chatID, state.chats, state.isRemote, state.isIncognito) {
-        state.chats.firstOrNull { it.id == state.chatID }.takeUnless { state.isRemote || state.isIncognito }
-    }
+    val savedChats = if (state.isRemote) state.remote.sessions else state.chats
+    val chatID = if (state.isRemote) state.remote.conversationID else state.chatID
+    val savedChat = remember(chatID, savedChats) { savedChats.firstOrNull { it.id == chatID } }
     val editor = rememberDraftEditor(draftKey, model)
     val importingAttachments = draftKey != null && model.importingAttachmentsFor == draftKey
     val dictation = rememberChatDictation(draftKey)
@@ -649,9 +661,8 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                 if (state.awake) AwakeIndicator()
                 Column(Modifier.weight(1f, fill = false)) {
                     Text(state.activeTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    val subtitle = if (state.isRemote) state.remote.workspaceLabel
-                        else if (savedChat?.isArchived == true) "Archived · ${state.model.ifBlank { "Choose a model" }}"
-                        else state.model.ifBlank { "Choose a model" }
+                    val contextLabel = if (state.isRemote) state.remote.workspaceLabel else state.model.ifBlank { "Choose a model" }
+                    val subtitle = if (savedChat?.isArchived == true) "Archived · $contextLabel" else contextLabel
                     Text(subtitle,
                         style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -680,9 +691,9 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                             if (state.isRemote) model.conversationFiles.exportMarkdown(state.activeTitle, messages)
                             else shareOptions = true
                         })
-                    if (savedChat != null) {
+                    if (savedChat?.hasHistoryActions(state) == true) {
                         DropdownMenuItem(text = { Text("Organize chat") }, leadingIcon = { Icon(Icons.Outlined.Folder, null) },
-                            onClick = { showActions = false; onManageChat(state.chatID) })
+                            onClick = { showActions = false; onManageChat(chatID) })
                     }
                     DropdownMenuItem(text = { Text("Keep screen awake") },
                         trailingIcon = { Checkbox(checked = state.awake, onCheckedChange = null) },
