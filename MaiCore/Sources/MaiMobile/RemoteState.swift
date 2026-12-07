@@ -549,6 +549,8 @@ private typealias RemoteMessage = ACPConversationMessage
       onAcceptance?(false)
       return
     }
+    var prompt = prompt
+    prompt.clientMessageID = messageID
     var accepted = false
     let delivery = (id: messageID, hostID: selectedHostID, chatID: conversationID)
     run(onFinish: { if !accepted { onAcceptance?(false) } }) {

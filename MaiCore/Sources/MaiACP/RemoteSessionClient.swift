@@ -6,12 +6,16 @@ public struct RemotePromptRequest: Sendable {
   public var command: String?
   public var skillID: String?
   public var attachments: [ContentPart]
+  public var clientMessageID: UUID?
 
-  public init(text: String, command: String? = nil, skillID: String? = nil, attachments: [ContentPart] = []) {
+  public init(text: String, command: String? = nil, skillID: String? = nil, attachments: [ContentPart] = [],
+    clientMessageID: UUID? = nil
+  ) {
     self.text = text
     self.command = command
     self.skillID = skillID
     self.attachments = attachments
+    self.clientMessageID = clientMessageID
   }
 
   public var draft: String {

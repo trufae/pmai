@@ -320,6 +320,7 @@ public actor ACPServer {
           "workspacePrompts": .integer(incognito ? 0 : 1),
           "workspaceTerminal": .integer(!incognito && Self.hasPTY ? 1 : 0),
           "historyRewind": .integer(1), "promptReplay": .integer(2), "injection": .integer(incognito ? 0 : 1),
+          "clientMessageId": .integer(1),
           "agents": .integer(incognito ? 0 : 1),
           "messageEditing": .integer(1),
           "messagePinning": .integer(1),
@@ -1748,7 +1749,19 @@ public actor ACPServer {
       }) else {
         throw JSONRPCError.invalidParams("prompt is empty")
       }
-      let prompt = AgentMessage(role: .user, content: content)
+      let metadata = fields["_meta"]?.objectValue?["pmai"]?.objectValue
+      let prompt: AgentMessage
+      if let value = metadata?["clientMessageId"] {
+        guard let id = value.stringValue.flatMap(UUID.init(uuidString:))?.uuidString else {
+          throw JSONRPCError.invalidParams("Invalid client message ID")
+        }
+        guard !saved.transcript.contains(where: { $0.id.caseInsensitiveCompare(id) == .orderedSame }) else {
+          throw JSONRPCError.invalidParams("This message was already submitted")
+        }
+        prompt = AgentMessage(id: id, role: .user, content: content)
+      } else {
+        prompt = AgentMessage(role: .user, content: content)
+      }
       promptID = prompt.id
       saved.transcript.append(prompt)
     }

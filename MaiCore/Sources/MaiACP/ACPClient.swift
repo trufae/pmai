@@ -111,6 +111,7 @@ public actor ACPClient {
   private var supportsPromptImages = false
   private var supportsHistoryRewind = false
   private var supportsPromptReplay = false
+  private var supportsClientMessageID = false
   private var supportsMessageEditing = false
   private var supportsMessagePinning = false
   private var busy = false
@@ -650,7 +651,11 @@ public actor ACPClient {
     emit: @escaping @Sendable (ProviderEvent) async -> Void
   ) async throws -> ProviderStopReason {
     let blocks = try ACP.promptBlocks(text: request.draft, attachments: request.attachments)
-    return try await sendPrompt(ACP.Method.sessionPrompt, fields: ["prompt": .array(blocks)],
+    var fields: [String: JSONValue] = ["prompt": .array(blocks)]
+    if supportsClientMessageID, let id = request.clientMessageID {
+      fields["_meta"] = .object(["pmai": .object(["clientMessageId": .string(id.uuidString)])])
+    }
+    return try await sendPrompt(ACP.Method.sessionPrompt, fields: fields,
       requiresImages: request.attachments.contains { if case .image = $0 { true } else { false } }, emit: emit)
   }
 
@@ -813,6 +818,7 @@ public actor ACPClient {
     supportsYolo = false
     supportsHistoryRewind = false
     supportsPromptReplay = false
+    supportsClientMessageID = false
     supportsMessageEditing = false
     supportsMessagePinning = false
     supportsAgentProfiles = false
@@ -1017,6 +1023,7 @@ public actor ACPClient {
       supportsHistoryRewind = pmaiCapabilities?["historyRewind"]?.intValue == 1
       // Version two lets the host resolve an assistant reply to its original prompt.
       supportsPromptReplay = (pmaiCapabilities?["promptReplay"]?.intValue ?? 0) >= 2
+      supportsClientMessageID = pmaiCapabilities?["clientMessageId"]?.intValue == 1
       supportsMessageEditing = pmaiCapabilities?["messageEditing"]?.intValue == 1
       supportsMessagePinning = pmaiCapabilities?["messagePinning"]?.intValue == 1
       if configuration.systemPrompt != nil && !codexPrompt,

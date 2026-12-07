@@ -415,6 +415,13 @@ class MaiRepository(application: Application) {
         snapshot.remote.deliveredPrompt?.let { delivery ->
             resolveHostPrompt(delivery.target.key, delivery.id, restore = false)
         }
+        if (snapshot.isRemote && snapshot.remote.connected && !snapshot.remote.busy) {
+            val key = snapshot.draftKey ?: return
+            val id = drafts.state.value[key]?.pendingHostPrompt?.id ?: return
+            if (snapshot.remote.messages.any { it.role == "user" && it.remoteID.equals(id, ignoreCase = true) }) {
+                resolveHostPrompt(key, id, restore = false)
+            }
+        }
     }
 
     private fun reconcileRestoredSend(snapshot: AppState, sent: PendingSend?) {
