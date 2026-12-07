@@ -58,6 +58,7 @@ private typealias RemoteMessage = ACPConversationMessage
   private var replyFailure: (conversationID: String, message: String, retryRemoteID: String?)?
   private var completedReply: (id: UUID, hostID: String, chatID: String)?
   private var activeReplyID: UUID?
+  private var responding = false
   let workspace: RemoteWorkspaceState
   let terminal = MobileTerminal()
   private var options: [RemoteSessionOption] = []
@@ -217,7 +218,7 @@ private typealias RemoteMessage = ACPConversationMessage
     run {
       let attempt = self.generation
       let client = try self.makeClient(profile,
-        cwd: session.cwd, session: session.sessionID, updates: true, generation: attempt)
+        cwd: session.cwd, session: session.sessionID, resumeID: session.id, updates: true, generation: attempt)
       self.client = client
       self.status = "Opening chat…"
       if profile.backend != .openCode, session.sessionID != nil {
@@ -226,25 +227,28 @@ private typealias RemoteMessage = ACPConversationMessage
         self.messages = []
       }
       let sessionID = try await client.connect()
+      if session.sessionID != nil { try await client.resumeUpdates() }
       try Task.checkCancellation()
       guard self.generation == attempt, let index = self.index else { return }
       self.finishHistoryReplay()
       if let current = self.bookmarks[index].sessions.firstIndex(where: { $0.id == session.id }) {
         self.bookmarks[index].sessions[current].sessionID = sessionID
       }
-      self.connected = true
       let canRewind = await client.historyRewindSupported()
       let canPinMessages = await client.messagePinningSupported()
       let canAttachImages = await client.promptImagesSupported()
       let canReplayPrompt = await client.promptReplaySupported()
       let options = try await client.configurationOptions()
+      let isConnected = await client.isConnected
       guard self.generation == attempt, !Task.isCancelled else { return }
+      guard isConnected else { throw JSONRPCTransportError.closed }
+      self.connected = true
       self.canRewind = canRewind
       self.canPinMessages = canPinMessages
       self.canAttachImages = canAttachImages
       self.canReplayPrompt = canReplayPrompt
       self.options = options
-      self.status = "Connected"
+      self.status = self.responding ? "Replying…" : "Connected"
       try await self.persistConversation()
       self.refreshLegacyCapabilities(hostID: targetHost, profile: profile, generation: attempt)
     }
@@ -534,7 +538,15 @@ private typealias RemoteMessage = ACPConversationMessage
     }
   }
 
-  func stop() { operation?.cancel(); answer(nil) }
+  func stop() {
+    answer(nil)
+    if connected, responding || activeReplyID != nil, let client {
+      status = "Stopping…"
+      Task { await client.cancel() }
+    } else {
+      operation?.cancel()
+    }
+  }
 
   func setMessagePinned(_ id: String, hostID: String, conversationID: String, pinned: Bool) throws {
     guard connected, operation == nil, canPinMessages, let client,
@@ -744,6 +756,7 @@ private typealias RemoteMessage = ACPConversationMessage
     connected = false
     modelRetry = nil
     activeReplyID = nil
+    responding = false
     options = []
     canRewind = false
     canPinMessages = false
@@ -793,11 +806,12 @@ private typealias RemoteMessage = ACPConversationMessage
   }
 
   private func makeClient(_ profile: RemoteHostConnection, cwd: String? = nil,
-    session: String? = nil, updates: Bool = false, generation attempt: Int = 0) throws -> any RemoteSessionClient {
+    session: String? = nil, resumeID: String? = nil, updates: Bool = false,
+    generation attempt: Int = 0) throws -> any RemoteSessionClient {
     let onUpdate: (@Sendable (JSONValue) async -> Void)?
     if updates { onUpdate = { [weak self] update in await self?.receive(update, generation: attempt) } }
     else { onUpdate = nil }
-    return try profile.makeSession(cwd: cwd, sessionID: session, onUpdate: onUpdate,
+    return try profile.makeSession(cwd: cwd, sessionID: session, resumeID: resumeID, onUpdate: onUpdate,
       onPermission: { [weak self] request in await self?.ask(request, generation: attempt) },
       onDisconnect: { [weak self] in await self?.connectionClosed(generation: attempt) })
   }
@@ -809,11 +823,16 @@ private typealias RemoteMessage = ACPConversationMessage
       onDisconnect: { [weak self] in await self?.connectionClosed(generation: attempt) })
   }
 
-  private func connectionClosed(generation attempt: Int) {
+  private func connectionClosed(generation attempt: Int) async {
     guard generation == attempt else { return }
+    let saveReply = responding && operation == nil
     connected = false
+    responding = false
+    modelRetry = nil
     status = "Disconnected"
     answer(nil)
+    if operation == nil { busy = false }
+    if saveReply { await saveObservedReply(generation: attempt) }
   }
 
   private func receive(_ value: JSONValue, generation attempt: Int) async {
@@ -823,6 +842,18 @@ private typealias RemoteMessage = ACPConversationMessage
       options = RemoteSessionOption.parse(fields["configOptions"])
     } else if kind == "_pmai/session_state" {
       modelRetry = MobileModelRetry.decode(fields["retry"])
+      if let running = fields["running"]?.boolValue {
+        let finished = responding && !running
+        responding = running
+        if connected, operation == nil {
+          busy = running
+          status = running ? "Replying…" : "Connected"
+          if finished {
+            answer(nil)
+            await saveObservedReply(generation: attempt)
+          }
+        }
+      }
     } else if kind == ACP.Update.agentMessageChunk.rawValue,
       let metadata = fields["_meta"]?.objectValue?["pmai"]?.objectValue, metadata["replyError"]?.boolValue == true {
       replyFailure = (conversationID, ACP.ContentBlock.text(from: fields["content"]), metadata["retryPromptId"]?.stringValue)
@@ -847,6 +878,12 @@ private typealias RemoteMessage = ACPConversationMessage
     self.cachedHistory = nil
   }
 
+  private func saveObservedReply(generation attempt: Int) async {
+    do { try await persistConversation() } catch {
+      if generation == attempt { self.error = error.localizedDescription }
+    }
+  }
+
   private func run(
     discovery: Bool = false, disconnectOnFailure: Bool = true,
     onFinish: (() -> Void)? = nil, _ body: @escaping @MainActor () async throws -> Void
@@ -869,6 +906,7 @@ private typealias RemoteMessage = ACPConversationMessage
         if disconnectOnFailure {
           finishHistoryReplay(discard: true)
           connected = false
+          responding = false
           status = error is CancellationError ? "Stopped" : "Connection failed"
           await client?.disconnect()
           guard generation == attempt else { return }
@@ -878,8 +916,8 @@ private typealias RemoteMessage = ACPConversationMessage
         }
       }
       guard generation == attempt else { return }
-      answer(nil)
-      busy = false
+      if !responding { answer(nil) }
+      busy = connected && responding
       discovering = false
       operation = nil
     }
