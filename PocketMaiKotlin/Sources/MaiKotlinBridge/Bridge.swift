@@ -43,3 +43,13 @@ public func maiExecute(command: String) {
 public func maiWebRequest(request: String, reply: @escaping (String) -> Void) {
   Task { @MainActor in engine?.webRequest(request, reply: reply) }
 }
+
+public func maiConversationArchive(request: String, reply: @escaping (String) -> Void) {
+  Task { @MainActor in
+    guard let engine else {
+      reply("{\"error\":\"PocketMai is still starting.\"}")
+      return
+    }
+    reply(await engine.conversationArchiveRequest(request))
+  }
+}

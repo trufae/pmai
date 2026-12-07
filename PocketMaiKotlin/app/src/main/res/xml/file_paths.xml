@@ -1,1 +1,4 @@
-<paths><cache-path name="exports" path="exports/" /></paths>
+<paths>
+    <cache-path name="exports" path="exports/" />
+    <files-path name="conversations" path="pocketmai/conversation-files/exports/" />
+</paths>

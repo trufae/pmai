@@ -4,7 +4,6 @@ package org.mai.kotlin
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.Intent
 import android.widget.TextView
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
@@ -53,7 +52,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.content.FileProvider
 import io.noties.markwon.Markwon
 import io.noties.markwon.ext.tables.TablePlugin
 import kotlinx.coroutines.Dispatchers
@@ -113,6 +111,7 @@ private enum class ProviderRoute { ChooseModel, SetUp }
     var workspaceScreen by rememberSaveable { mutableStateOf("") }
     var runningApp by rememberSaveable { mutableStateOf("") }
     var providerRoute by rememberSaveable { mutableStateOf<ProviderRoute?>(null) }
+    var conversationFiles by rememberSaveable { mutableStateOf(false) }
     val screenState = rememberSaveableStateHolder()
     val wideWindow = LocalConfiguration.current.screenWidthDp >= 840
     LaunchedEffect(invitation) {
@@ -129,6 +128,13 @@ private enum class ProviderRoute { ChooseModel, SetUp }
         }
         return
     }
+    ConversationFileDialogs(state, model.conversationFiles, conversationFiles,
+        closeSettings = { conversationFiles = false }, viewChats = {
+            model.command("local")
+            model.command("selectFolder", "id" to "all")
+            detail = false
+            destination = Destination.Chats
+        })
     BackHandler(enabled = !terminal && (providerRoute != null || runningApp.isNotEmpty() ||
         (detail && !wideWindow) || destination != Destination.Chats)) {
         when {
@@ -185,7 +191,8 @@ private enum class ProviderRoute { ChooseModel, SetUp }
                         })
                         Destination.Apps -> WebXdcLibrary(state, model, onOpen = { runningApp = it })
                         Destination.Settings -> SettingsScreen(state, model, theme, onTheme,
-                            onProviders = { providerRoute = ProviderRoute.ChooseModel })
+                            onProviders = { providerRoute = ProviderRoute.ChooseModel },
+                            onConversationFiles = { conversationFiles = true })
                     }
                 }
             }
@@ -407,6 +414,7 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
     }
     var selectedMessage by remember { mutableStateOf<Message?>(null) }
     var showActions by remember { mutableStateOf(false) }
+    var shareOptions by rememberSaveable { mutableStateOf(false) }
     val showActivity = !state.isRemote && state.generating && activity.isNotEmpty()
     val showStream = !state.isRemote && state.streamed.isNotEmpty()
     val endIndex = runs.size + listOf(showActivity, showStream, state.busy).count { it }
@@ -466,9 +474,15 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                     if (state.isRemote) DropdownMenuItem(text = { Text("Open terminal") },
                         leadingIcon = { Icon(Icons.Outlined.Terminal, null) }, enabled = state.remote.folder.isNotBlank(),
                         onClick = { showActions = false; model.openTerminal() })
-                    if (messages.isNotEmpty()) DropdownMenuItem(text = { Text("Share conversation") },
+                    if (messages.isNotEmpty()) DropdownMenuItem(text = {
+                        Text(if (state.isRemote) "Share as Markdown" else "Share conversation")
+                    },
                         leadingIcon = { Icon(Icons.Outlined.Share, null) },
-                        onClick = { showActions = false; shareConversation(context, state.activeTitle, messages) })
+                        onClick = {
+                            showActions = false
+                            if (state.isRemote) model.conversationFiles.exportMarkdown(state.activeTitle, messages)
+                            else shareOptions = true
+                        })
                     DropdownMenuItem(text = { Text("Keep screen awake") },
                         trailingIcon = { Checkbox(checked = state.awake, onCheckedChange = null) },
                         onClick = { showActions = false; model.command("awake", "enabled" to (!state.awake).toString()) })
@@ -542,6 +556,11 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
             }
         }
     }
+    if (shareOptions && !state.isRemote) ConversationShareSheet(
+        archiveEnabled = !state.generating && state.chats.any { it.id == state.chatID },
+        close = { shareOptions = false }, shareArchive = { model.conversationFiles.export(state.chatID) },
+        shareMarkdown = { model.conversationFiles.exportMarkdown(state.activeTitle, messages) },
+    )
     selectedMessage?.let { message -> MessageActions(message, state, model, onDismiss = { selectedMessage = null }) }
 }
 
@@ -745,6 +764,7 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
 
 @Composable private fun SettingsScreen(
     state: AppState, model: MaiViewModel, theme: String, onTheme: (String) -> Unit, onProviders: () -> Unit,
+    onConversationFiles: () -> Unit,
 ) {
     var section by rememberSaveable { mutableStateOf("General") }
     var editingPrompt by remember { mutableStateOf<Prompt?>(null) }
@@ -771,6 +791,11 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                     leadingContent = { Icon(Icons.Outlined.Tune, null) },
                     trailingContent = { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null) },
                     modifier = Modifier.clickable(onClick = onProviders))
+                ListItem(headlineContent = { Text("Conversation files") },
+                    supportingContent = { Text("Import and share local conversations") },
+                    leadingContent = { Icon(Icons.Outlined.FolderOpen, null) },
+                    trailingContent = { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null) },
+                    modifier = Modifier.clickable(onClick = onConversationFiles))
                 HorizontalDivider()
             }
             item { Text("Appearance", style = MaterialTheme.typography.titleMedium) }
@@ -825,16 +850,6 @@ private fun dateGroup(timestamp: Long): String {
 private fun copyText(context: Context, text: String) {
     (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("PocketMai", text))
 }
-private fun shareConversation(context: Context, title: String, messages: List<Message>) {
-    val directory = context.cacheDir.resolve("exports").apply { mkdirs() }
-    val file = directory.resolve("conversation.md")
-    file.writeText("# $title\n\n" + messages.joinToString("\n\n") { "## ${it.role}\n\n${it.text}" })
-    val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
-    context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
-        type = "text/markdown"; putExtra(Intent.EXTRA_STREAM, uri); addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    }, "Share conversation"))
-}
-
 @Composable private fun AwakeTitle(awake: Boolean, onToggle: () -> Unit, content: @Composable () -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     Box {

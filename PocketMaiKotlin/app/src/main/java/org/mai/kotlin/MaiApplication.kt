@@ -259,6 +259,7 @@ class MaiViewModel(application: Application, private val saved: SavedStateHandle
     val state = repository.state
     internal val terminals = repository.terminals
     internal val drafts = repository.drafts.state
+    internal val conversationFiles = ConversationFiles(application, viewModelScope)
     private var restored = false
 
     init {

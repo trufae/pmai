@@ -77,6 +77,13 @@ native build automatically. Each variant has separate staged native libraries.
   vision model. Remote hosts currently accept converted text documents.
   Activity recreation retains Swift state and active work;
   the composer draft is saved by the Android ViewModel.
+* **Conversation files:** from a saved local chat, open **Chat actions → Share
+  conversation** and choose **PocketMai file** to continue the chat on another
+  device, or **Markdown** for a readable transcript. **Settings → Conversation
+  files** can share all saved local chats or import a file using Android Files.
+  PocketMai files include messages and embedded attachments. Import skips
+  conversations already on the device and leaves provider settings and
+  credentials in place. Remote chats can be shared as Markdown.
 * **Hosts:** local and saved remote hosts, pinning, renaming, removal,
   reconnect/disconnect, host workspaces and saved/discovered remote sessions.
   Use `/remote serve --protocol forwiroh` in pmai, scan its QR or paste its connection link,
