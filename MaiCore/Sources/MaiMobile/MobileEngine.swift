@@ -27,6 +27,7 @@ import Observation
   @ObservationIgnored private var pendingSnapshot: (@Sendable () -> String)?
   @ObservationIgnored private var snapshotTask: Task<Void, Never>?
   private var webTasks: [String: Task<Void, Never>] = [:]
+  @ObservationIgnored private var audioTasks: [UUID: Task<String, Error>] = [:]
   private let pebble: PebbleBridge
   private var pebblePrompts: [UserPrompt] = []
   private var pebbleChatID: UUID?
@@ -83,6 +84,43 @@ import Observation
   }
 
   public func configureRemote(identity: Data?) { remote.configure(identity: identity) }
+
+  public func audioTranscriptionRequest(_ json: String) async -> String {
+    let response: [String: String]
+    do {
+      let request = try JSONDecoder().decode([String: String].self, from: Data(json.utf8))
+      guard let token = request["token"].flatMap(UUID.init(uuidString:)), audioTasks[token] == nil,
+        let filename = request["filename"], !filename.isEmpty, filename.utf8.count <= 512,
+        let mime = request["mime"], mime.hasPrefix("audio/") || mime == "application/ogg"
+      else { throw AudioAPIError.invalidRequest("Choose a supported audio file to transcribe.") }
+      guard let provider = chat.providers.first(where: { $0.id == request["provider"] && $0.kind == .openAI }),
+        let endpoint = provider.baseURL, endpoint.absoluteString == request["endpoint"]
+      else { throw AudioAPIError.invalidRequest("Choose an audio provider again. Its settings changed.") }
+      guard let client = try OpenAIConfiguredProviderFactory().makeProvider(from: provider, environment: [:])
+        as? OpenAICompatibleProvider
+      else { throw AudioAPIError.invalidRequest("The selected provider does not support audio transcription.") }
+      let chosen = request["model"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+      let model = chosen.isEmpty ? (GroqSpeech.isDirectEndpoint(endpoint) ? GroqSpeech.defaultTranscriptionModel : "whisper-1") : chosen
+      let root = directory.appendingPathComponent("audio-inbox").resolvingSymlinksInPath()
+      let file = root.appendingPathComponent(token.uuidString.lowercased() + ".audio").resolvingSymlinksInPath()
+      let task = Task.detached(priority: .userInitiated) {
+        let values = try file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+        guard file.deletingLastPathComponent().path == root.path, values.isRegularFile == true,
+          let size = values.fileSize, (1...25_000_000).contains(size)
+        else { throw AudioAPIError.invalidRequest("Choose an audio file under 25 MB.") }
+        let audio = try Data(contentsOf: file)
+        try Task.checkCancellation()
+        return try await client.transcribeAudio(audio: audio, filename: filename, model: model, contentType: mime)
+      }
+      audioTasks[token] = task
+      defer { audioTasks[token] = nil }
+      response = ["text": try await task.value]
+    } catch {
+      response = ["error": error.localizedDescription]
+    }
+    let data = try? JSONSerialization.data(withJSONObject: response)
+    return data.map { String(decoding: $0, as: UTF8.self) } ?? "{\"error\":\"Could not read the transcript.\"}"
+  }
 
   public func conversationArchiveRequest(_ json: String) async -> String {
     var response: [String: Any]
@@ -510,6 +548,8 @@ import Observation
       case "restartMessage": try chat.retryMessage(value("id"), restarting: true)
       case "stop": chat.stop(); tools.cancelApprovals()
       case "dismissError": chat.errorMessage = nil; remote.error = ""; tools.error = ""
+      case "cancelAudioTranscription":
+        if let token = UUID(uuidString: value("token")) { audioTasks[token]?.cancel() }
       default: throw CocoaError(.coderInvalidValue)
       }
     } catch {
@@ -586,7 +626,8 @@ import Observation
       "selectedPromptID": chat.selectedPromptID,
       "selectedProviderID": chat.selectedProviderID,
       "providers": chat.providers.map { ["id": $0.id, "name": $0.displayName ?? $0.id,
-        "baseURL": $0.baseURL?.absoluteString ?? "", "apiKey": $0.apiKey ?? "", "model": $0.defaultModel ?? ""] },
+        "baseURL": $0.baseURL?.absoluteString ?? "", "apiKey": $0.apiKey ?? "", "model": $0.defaultModel ?? "",
+        "kind": $0.kind.rawValue] },
       "organization": folders.snapshot,
       "agent": tools.snapshot,
       "models": chat.models.map { ["id": $0.id] },

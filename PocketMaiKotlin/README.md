@@ -102,16 +102,18 @@ native build automatically. Each variant has separate staged native libraries.
 * **Chat notifications:** in **Settings → General**, turn on **Reply notifications**
   or **Tool approval notifications**. PocketMai can alert you while its process
   is running in the background. Tap an alert to open the corresponding chat.
-* **Conversation files:** from a saved local chat, open **Chat actions → Share
-  conversation** and choose **PocketMai file** to continue the chat on another
-  device, or **Markdown** for a readable transcript. **Settings → Conversation
-  files** can save a backup of all local chats or import a file using Android Files.
-  PocketMai files include messages and embedded attachments. Import skips
-  conversations already on the device and leaves provider settings and
-  credentials in place. Remote chats can be shared as Markdown.
-  PocketMai also accepts shared text, images and supported documents from
-  other Android apps. Choose the current chat or a new chat to review the
-  shared content in the composer before sending.
+* **Conversation files:** open **Chat actions → Share conversation** to export a
+  local or paired chat as Markdown, Word (`.docx`), or EPUB. Choose **PocketMai
+  file** in a saved local chat to continue it on another device with its
+  attachments. **Settings → Conversation files** can save a backup of all
+  local chats or import a file using Android Files. Import skips conversations
+  already on the device and keeps the device’s provider settings and credentials.
+* **Shared files:** open Markdown from Android Files, or share it to PocketMai
+  and choose **Open Markdown**. Share photos or screenshots to attach the
+  originals or extract Latin-script text offline. For a shared audio file, choose
+  **Transcribe audio** and confirm the configured endpoint that will receive it.
+  The endpoint must support OpenAI-compatible audio transcriptions. You can copy
+  extracted text or add it to a local or paired chat draft before sending.
 * **Hosts:** local and saved remote hosts, pinning, renaming, removal,
   reconnect/disconnect, host workspaces and saved/discovered remote sessions.
   Use `/remote serve --protocol forwiroh` in pmai, scan its QR or paste its connection link,
@@ -142,9 +144,9 @@ native build automatically. Each variant has separate staged native libraries.
   The public PocketMai JavaScript API is generated from MaiCore's shared implementation.
   Inference uses the Swift provider without exposing API keys to JavaScript.
 
-This is a new Android client, not complete iOS parity. Voice,
-on-device models, stdio MCP, WebXDC speech/realtime channels and WebXDC
-chat-scope tool loops are not implemented. WebXDC inference is isolated from
+The Android client still lacks live voice conversations, on-device models,
+stdio MCP, WebXDC speech/realtime channels and WebXDC chat-scope tool loops.
+WebXDC inference is isolated from
 chat history. WebXDC file import returns an empty list; status updates are local
 to this device. Imported archives have file-count/size limits and cannot escape
 their app directory. Camera, microphone and location access are disabled.
@@ -160,7 +162,7 @@ Kotlin Compose → ViewModel/StateFlow → generated Java/JNI API
     → MaiMobile facade → MaiChat / AgentRuntime / MaiMCP / MaiACP / providers
 ```
 
-`Sources/MaiKotlinBridge` exports three Swift functions. `swift-java`'s
+`Sources/MaiKotlinBridge` exports the Swift bridge functions. `swift-java`'s
 `JExtractSwiftPlugin` generates Java methods, callback interfaces and JNI
 entry points. No native signatures are manually duplicated in Kotlin/Java.
 `MaiCore/Sources/MaiMobile` owns the shared application facade; JSON carries data snapshots

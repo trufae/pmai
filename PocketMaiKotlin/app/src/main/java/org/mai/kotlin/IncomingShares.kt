@@ -10,6 +10,7 @@ import androidx.lifecycle.SavedStateHandle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -51,8 +52,10 @@ internal class IncomingShares(
 ) {
     private val mutableState = MutableStateFlow(IncomingShareState(content = saved.get<Bundle>(pendingKey)?.let(SharedContent::restore)))
     val state = mutableState.asStateFlow()
+    private var textOperation: Job? = null
 
     fun receive(intent: Intent) {
+        cancelTextExtraction()
         val result = runCatching { read(intent) }
         val content = result.getOrNull()
         saved[pendingKey] = content?.bundle()
@@ -74,12 +77,21 @@ internal class IncomingShares(
         uris.map { context.recognizeSharedImage(it) }.filter(String::isNotBlank).joinToString("\n\n")
     }
 
+    fun transcribeAudio(provider: ProviderInfo, model: String) {
+        val mime = state.value.content?.mime
+        extractText("Transcribing audio…", "The provider returned no transcript.") { uris ->
+            uris.map { context.transcribeSharedAudio(it, mime, provider, model) }.filter(String::isNotBlank).joinToString("\n\n")
+        }
+    }
+
+    fun cancelTextExtraction() { textOperation?.cancel() }
+
     private fun extractText(description: String, emptyMessage: String, extract: suspend (List<Uri>) -> String) {
         val current = state.value
         val content = current.content ?: return
         if (current.busy || content.archive || content.uris.isEmpty()) return
         mutableState.value = current.copy(processingText = description, error = null)
-        scope.launch {
+        textOperation = scope.launch {
             try {
                 val text = withContext(Dispatchers.IO) { extract(content.uris) }
                 require(text.isNotBlank()) { emptyMessage }
@@ -93,6 +105,7 @@ internal class IncomingShares(
                     ?: "PocketMai could not extract text from the shared files.")
             } finally {
                 mutableState.value = state.value.copy(processingText = null)
+                textOperation = null
             }
         }
     }

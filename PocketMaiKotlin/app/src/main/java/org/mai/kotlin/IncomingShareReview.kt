@@ -13,11 +13,15 @@ import androidx.compose.material.icons.automirrored.outlined.Chat
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.DocumentScanner
+import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
@@ -29,6 +33,8 @@ import kotlinx.coroutines.withContext
     share: IncomingShareState, currentKey: String?, currentTitle: String,
     addToDraft: (String?) -> Unit, importArchive: (Uri) -> Unit, dismiss: () -> Unit,
     extractImageText: () -> Unit, useOriginalFiles: () -> Unit,
+    transcriptionProviders: List<ProviderInfo>, selectedProviderID: String,
+    transcribeAudio: (ProviderInfo, String) -> Unit, cancelTextExtraction: () -> Unit,
 ) {
     val content = share.content
     if (content == null) {
@@ -54,14 +60,16 @@ import kotlinx.coroutines.withContext
                 val markdown = content.uris.singleOrNull()?.takeIf { uri ->
                     runCatching { context.isMarkdownFile(uri) }.getOrDefault(false)
                 }
-                val images = content.uris.isNotEmpty() && content.uris.all { uri ->
-                    val mime = runCatching { context.contentResolver.getType(uri) }.getOrNull() ?: content.mime
-                    mime?.startsWith("image/") == true
+                val types = content.uris.map { uri -> runCatching { context.contentResolver.getType(uri) }.getOrNull() }
+                val images = types.isNotEmpty() && types.all { (it ?: content.mime)?.startsWith("image/") == true }
+                val audio = types.isNotEmpty() && types.all { mime ->
+                    mime.isAudioFileType() || ((mime == null || mime == "application/octet-stream") && content.mime.isAudioFileType())
                 }
-                SharedFileActions(markdown, images)
+                SharedFileActions(markdown, images, audio, ready = true)
             }
         }
     }
+    var chooseAudioProvider by rememberSaveable(content) { mutableStateOf(false) }
     ModalBottomSheet(onDismissRequest = dismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true,
             confirmValueChange = { !share.busy || it != SheetValue.Hidden })) {
@@ -88,25 +96,68 @@ import kotlinx.coroutines.withContext
                     .verticalScroll(rememberScrollState())) { Text(extracted) }
                 Row(Modifier.padding(horizontal = 16.dp)) {
                     TextButton(onClick = { copyText(context, extracted) }) { Text("Copy text") }
-                    TextButton(enabled = !share.busy, onClick = useOriginalFiles) { Text("Use original files") }
+                    if (!actions.audio) TextButton(enabled = !share.busy, onClick = useOriginalFiles) { Text("Use original files") }
                 }
             } else if (actions.images) {
                 ListItem(headlineContent = { Text("Extract text from images") },
                     leadingContent = { Icon(Icons.Outlined.DocumentScanner, null) },
                     modifier = Modifier.clickable(enabled = !share.busy, onClick = extractImageText))
+            } else if (actions.audio) {
+                ListItem(headlineContent = { Text("Transcribe audio") }, leadingContent = { Icon(Icons.Outlined.GraphicEq, null) },
+                    modifier = Modifier.clickable(enabled = !share.busy) { chooseAudioProvider = true })
             }
-            if (currentKey != null) ListItem(headlineContent = { Text(if (extracted == null) "Add to current chat" else "Add text to current chat") },
-                supportingContent = { Text(currentTitle, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                leadingContent = { Icon(Icons.AutoMirrored.Outlined.Chat, null) },
-                modifier = Modifier.clickable(enabled = !share.busy) { addToDraft(currentKey) })
-            ListItem(headlineContent = { Text(if (extracted == null) "New chat on this device" else "Add text to a new chat") },
-                leadingContent = { Icon(Icons.Outlined.Add, null) },
-                modifier = Modifier.clickable(enabled = !share.busy) { addToDraft(null) })
-            TextButton(onClick = dismiss, enabled = !share.busy, modifier = Modifier.padding(horizontal = 16.dp)) {
+            if ((actions.ready || content.uris.isEmpty()) && (!actions.audio || extracted != null)) {
+                if (currentKey != null) ListItem(headlineContent = { Text(if (extracted == null) "Add to current chat" else "Add text to current chat") },
+                    supportingContent = { Text(currentTitle, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    leadingContent = { Icon(Icons.AutoMirrored.Outlined.Chat, null) },
+                    modifier = Modifier.clickable(enabled = !share.busy) { addToDraft(currentKey) })
+                ListItem(headlineContent = { Text(if (extracted == null) "New chat on this device" else "Add text to a new chat") },
+                    leadingContent = { Icon(Icons.Outlined.Add, null) },
+                    modifier = Modifier.clickable(enabled = !share.busy) { addToDraft(null) })
+            }
+            TextButton(onClick = if (share.processingText == null) dismiss else cancelTextExtraction,
+                enabled = !share.adding, modifier = Modifier.padding(horizontal = 16.dp)) {
                 Text("Cancel")
             }
         }
     }
+    if (chooseAudioProvider && actions.audio) AudioTranscriptionDialog(transcriptionProviders, selectedProviderID,
+        onDismiss = { chooseAudioProvider = false }, onTranscribe = { provider, model ->
+            chooseAudioProvider = false
+            transcribeAudio(provider, model)
+        })
 }
 
-private data class SharedFileActions(val markdown: Uri? = null, val images: Boolean = false)
+private data class SharedFileActions(val markdown: Uri? = null, val images: Boolean = false, val audio: Boolean = false, val ready: Boolean = false)
+
+@Composable private fun AudioTranscriptionDialog(providers: List<ProviderInfo>, selectedProviderID: String,
+    onDismiss: () -> Unit, onTranscribe: (ProviderInfo, String) -> Unit) {
+    var chosenID by rememberSaveable { mutableStateOf(selectedProviderID) }
+    val provider = providers.firstOrNull { it.id == chosenID } ?: providers.firstOrNull()
+    var choosing by rememberSaveable { mutableStateOf(false) }
+    var model by rememberSaveable(provider?.id) { mutableStateOf("") }
+    AlertDialog(onDismissRequest = onDismiss, title = { Text("Transcribe audio") }, text = {
+        if (provider == null) Text("Set up an OpenAI-compatible provider that supports audio transcription in Settings.")
+        else Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            val host = Uri.parse(provider.baseURL).host
+            val destination = if (host.isNullOrBlank() || host == provider.name) provider.name else "${provider.name} ($host)"
+            Text("Send the audio to $destination for transcription.")
+            if (providers.size > 1) Box {
+                OutlinedButton(onClick = { choosing = true }) { Text("Choose provider") }
+                DropdownMenu(expanded = choosing, onDismissRequest = { choosing = false }) {
+                    for (candidate in providers) DropdownMenuItem(text = { Text(candidate.name) }, onClick = {
+                        chosenID = candidate.id
+                        choosing = false
+                    })
+                }
+            }
+            OutlinedTextField(value = model, onValueChange = { model = it.take(128) },
+                label = { Text("Transcription model (optional)") }, singleLine = true)
+        }
+    }, confirmButton = {
+        if (provider == null) TextButton(onClick = onDismiss) { Text("Done") }
+        else TextButton(onClick = { onTranscribe(provider, model.trim()) }) { Text("Transcribe") }
+    }, dismissButton = {
+        if (provider != null) TextButton(onClick = onDismiss) { Text("Cancel") }
+    })
+}

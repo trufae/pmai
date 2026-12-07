@@ -39,7 +39,8 @@ data class ChatSummary(
     val isArchived: Boolean = false,
     val canRenameRemotely: Boolean = false, val canOrganizeRemotely: Boolean = false,
 )
-data class ProviderInfo(val id: String, val name: String, val baseURL: String, val apiKey: String, val model: String)
+data class ProviderInfo(val id: String, val name: String, val baseURL: String, val apiKey: String, val model: String,
+    val kind: String = "openai")
 data class ChatFolder(val id: String, val name: String)
 data class ToolGroupInfo(val id: String, val name: String, val description: String, val enabled: Boolean, val tools: List<String>)
 data class Prompt(val id: String, val name: String, val text: String)
@@ -228,7 +229,8 @@ data class AppState(
                     approvals = a.optJSONArray("approvals").objects().map { LocalApproval(it.getString("id"), it.getString("name"), it.getString("description"), it.getString("arguments")) },
                     groups = a.optJSONArray("groups").objects().map { group -> ToolGroupInfo(group.getString("id"), group.getString("name"), group.getString("description"), group.getBoolean("enabled"),
                         group.getJSONArray("tools").let { names -> (0 until names.length()).map { names.getString(it) } }) }),
-                providers = j.optJSONArray("providers").objects().map { ProviderInfo(it.getString("id"), it.getString("name"), it.getString("baseURL"), it.getString("apiKey"), it.getString("model")) },
+                providers = j.optJSONArray("providers").objects().map { ProviderInfo(it.getString("id"), it.getString("name"),
+                    it.getString("baseURL"), it.getString("apiKey"), it.getString("model"), it.optString("kind", "openai")) },
                 selectedProviderID = j.optString("selectedProviderID"), folderID = organization.optString("selected", "all"),
                 folders = organization.optJSONArray("folders").objects().map { ChatFolder(it.getString("id"), it.getString("name")) },
             )
