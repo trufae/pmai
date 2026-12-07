@@ -38,6 +38,7 @@
 - [Build requirements, commands, diagnostics, and releases](build.md)
 - [Native Mac app](mac-app.md)
 - [Kotlin Android app](../PocketMaiKotlin/README.md)
+- [Mobile roadmap for Android, Meta Quest 3, and Apple Watch](mobile-roadmap.md)
 - [Deprecated Swift Android preview](../PocketMaiAndroid/README.md)
 - [Pebble Time 2 companion](../PebbleApp/README.md)
 - [iOS background execution](ios-background.md)
