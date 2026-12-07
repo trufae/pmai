@@ -1424,15 +1424,7 @@ public actor ACPServer {
   private func sessionRequest(_ id: String) async throws -> AgentRequest {
     guard let saved = sessions[id]?.saved else { throw JSONRPCTransportError.closed }
     let agent = saved.definition ?? self.agent
-    var toolPolicy = agent.toolPolicy
-    if saved.toolsEnabled == false {
-      for group in await runtime.availableToolGroups() {
-        toolPolicy.setGroupMode(.disabled, for: group)
-      }
-      for tool in await runtime.availableTools() {
-        toolPolicy.tools[tool.name] = .disabled
-      }
-    }
+    let toolsEnabled = saved.toolsEnabled != false
     return AgentRequest(
       agentID: agent.id,
       provider: agent.provider,
@@ -1442,16 +1434,16 @@ public actor ACPServer {
       toolNames: agent.toolNames,
       toolGroupNames: agent.toolGroupNames,
       subagentNames: agent.subagentNames,
-      toolChoice: agent.toolChoice,
+      toolChoice: toolsEnabled ? agent.toolChoice : .none,
       responseFormat: agent.responseFormat,
       options: agent.options,
       limits: agent.limits,
       stream: true,
-      toolCallingStrategy: agent.toolCallingStrategy,
-      useToolProxy: agent.useToolProxy,
-      proxyExposedTools: agent.proxyExposedTools,
-      toolPolicy: toolPolicy,
-      toolDelegation: agent.toolDelegation,
+      toolCallingStrategy: toolsEnabled ? agent.toolCallingStrategy : .off,
+      useToolProxy: toolsEnabled && agent.useToolProxy,
+      proxyExposedTools: toolsEnabled ? agent.proxyExposedTools : nil,
+      toolPolicy: toolsEnabled ? agent.toolPolicy : .init(),
+      toolDelegation: toolsEnabled ? agent.toolDelegation : .inline,
       retry: agent.retry, autocompact: agent.autocompact, context: agent.context,
       sessionID: saved.providerSessionID ?? id)
 

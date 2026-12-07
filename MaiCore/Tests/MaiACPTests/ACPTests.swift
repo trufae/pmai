@@ -1637,8 +1637,9 @@ func acpSessionConfiguration() async throws {
   try await runtime.register(tool: ClosureTool(definition: ToolDefinition(
     name: "fixture_tool", description: "Fixture tool", parameters: []
   )) { _, _ in ToolOutput(text: "fixture") })
+  try await runtime.register(tool: ACPSettingsHostTool())
   let agent = AgentDefinition(
-    id: "main", instructions: "", provider: "first", model: "a", toolNames: ["fixture_tool"])
+    id: "main", instructions: "", provider: "first", model: "a", toolNames: ["fixture_tool", "fixture_host"])
   let (transport, worker) = PipeTransport.pair()
   let server = ACPServer(
     runtime: runtime, agent: agent, bridge: ACPPermissionBridge(), sessionDirectory: directory,
@@ -1680,12 +1681,15 @@ func acpSessionConfiguration() async throws {
     toolDisabled.first(where: { $0.id == "tools.tool.fixture_tool" })?.currentValue == .bool(false))
   let toolsDisabled = try await set("tools.enabled", .bool(false))
   #expect(toolsDisabled.first(where: { $0.id == "tools.enabled" })?.currentValue == .bool(false))
+  let document = ContentPart.file(.init(name: "request.txt", mimeType: "text/plain", text: "File-only fixture."))
+  let blocks = try ACP.promptBlocks(text: "", attachments: [document])
   _ = try await client.request(
     ACP.Method.sessionPrompt,
     params: .object([
-      "sessionId": .string(id), "prompt": .array([ACP.ContentBlock.text("without tools").json]),
+      "sessionId": .string(id), "prompt": .array(blocks),
     ]), timeout: 5)
   #expect(await second.requests.last?.tools.isEmpty == true)
+  #expect(await second.requests.last?.messages.last?.text == "Attached file: request.txt\nFile-only fixture.")
   let toolsRestored = try await set("tools.enabled", .bool(true))
   #expect(
     toolsRestored.first(where: { $0.id == "tools.tool.fixture_tool" })?.currentValue == .bool(false))
@@ -1698,6 +1702,7 @@ func acpSessionConfiguration() async throws {
     ]), timeout: 5)
   #expect(await second.requests.last?.model == "b")
   #expect(await second.requests.last?.options.reasoningEffort == "high")
+  #expect(await second.requests.last?.tools.contains { $0.name == "list_tools" } == true)
   #expect(await first.requests.isEmpty)
   let another = try await client.request(
     ACP.Method.sessionNew, params: .object(["cwd": .string(workspaceRoot.path)]), timeout: 5)
@@ -1736,11 +1741,21 @@ func acpSessionConfiguration() async throws {
   await serving2.value
 }
 
+private struct ACPSettingsHostTool: AgentTool {
+  let definition = ToolDefinition(name: "fixture_host", description: "Fixture host tool", parameters: [])
+  var isHostTool: Bool { true }
+
+  func call(arguments: JSONValue, context: ToolExecutionContext) async throws -> ToolOutput {
+    ToolOutput(text: "fixture")
+  }
+}
+
 private actor ACPSettingsProvider: ChatProvider {
   nonisolated let descriptor: ProviderDescriptor
   private(set) var requests: [ProviderRequest] = []
   init(id: String) {
-    descriptor = .init(id: ProviderID(id), displayName: "OpenAI-compatible", defaultModel: "a")
+    descriptor = .init(id: ProviderID(id), displayName: "OpenAI-compatible",
+      capabilities: [.streaming, .nativeToolCalling], defaultModel: "a")
   }
   func availableModels() -> [ModelDescriptor] { [.init(id: "a"), .init(id: "b")] }
   func complete(_ request: ProviderRequest, emit: @escaping ProviderEventHandler) async throws
