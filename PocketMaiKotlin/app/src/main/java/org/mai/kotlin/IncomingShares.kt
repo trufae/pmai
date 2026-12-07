@@ -19,16 +19,18 @@ import java.io.File
 import java.util.Locale
 import java.util.UUID
 
-internal data class SharedContent(val text: String, val uris: List<Uri>, val archive: Boolean) {
+internal data class SharedContent(val text: String, val uris: List<Uri>, val archive: Boolean, val mime: String? = null) {
     fun bundle() = Bundle().apply {
         putString("text", text)
         putParcelableArrayList("uris", ArrayList(uris))
         putBoolean("archive", archive)
+        putString("mime", mime)
     }
 
     companion object {
         fun restore(saved: Bundle) = SharedContent(saved.getString("text").orEmpty(),
-            BundleCompat.getParcelableArrayList(saved, "uris", Uri::class.java).orEmpty(), saved.getBoolean("archive"))
+            BundleCompat.getParcelableArrayList(saved, "uris", Uri::class.java).orEmpty(), saved.getBoolean("archive"),
+            saved.getString("mime"))
     }
 }
 
@@ -36,7 +38,10 @@ internal data class SharedDraft(val key: String, val newChatID: String? = null)
 
 internal data class IncomingShareState(
     val content: SharedContent? = null, val adding: Boolean = false, val error: String? = null, val added: SharedDraft? = null,
-)
+    val processingText: String? = null, val extractedText: String? = null,
+) {
+    val busy get() = adding || processingText != null
+}
 
 internal class IncomingShares(
     private val context: Application,
@@ -51,22 +56,51 @@ internal class IncomingShares(
         val result = runCatching { read(intent) }
         val content = result.getOrNull()
         saved[pendingKey] = content?.bundle()
-        mutableState.value = state.value.copy(content = content,
+        mutableState.value = state.value.copy(content = content, extractedText = null,
             error = result.exceptionOrNull()?.message ?: if (content == null) "Share text or a file to start a draft." else null)
     }
 
     fun dismiss() {
-        if (state.value.adding) return
+        if (state.value.busy) return
         saved.remove<Bundle>(pendingKey)
-        mutableState.value = state.value.copy(content = null, error = null)
+        mutableState.value = state.value.copy(content = null, error = null, extractedText = null)
     }
 
     fun takeDraft() { mutableState.value = state.value.copy(added = null) }
 
+    fun useOriginalFiles() { mutableState.value = state.value.copy(extractedText = null, error = null) }
+
+    fun extractImageText() = extractText("Extracting text…", "No text was found in the shared images.") { uris ->
+        uris.map { context.recognizeSharedImage(it) }.filter(String::isNotBlank).joinToString("\n\n")
+    }
+
+    private fun extractText(description: String, emptyMessage: String, extract: suspend (List<Uri>) -> String) {
+        val current = state.value
+        val content = current.content ?: return
+        if (current.busy || content.archive || content.uris.isEmpty()) return
+        mutableState.value = current.copy(processingText = description, error = null)
+        scope.launch {
+            try {
+                val text = withContext(Dispatchers.IO) { extract(content.uris) }
+                require(text.isNotBlank()) { emptyMessage }
+                val latest = state.value
+                if (latest.content === content) mutableState.value = latest.copy(extractedText = text)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                val latest = state.value
+                if (latest.content === content) mutableState.value = latest.copy(error = failure.localizedMessage
+                    ?: "PocketMai could not extract text from the shared files.")
+            } finally {
+                mutableState.value = state.value.copy(processingText = null)
+            }
+        }
+    }
+
     fun addToDraft(currentKey: String?, canAttachImages: Boolean) {
         val current = state.value
         val content = current.content ?: return
-        if (current.adding || content.archive || currentKey?.isIncognitoDraft() == true) return
+        if (current.busy || content.archive || currentKey?.isIncognitoDraft() == true) return
         val target = if (currentKey != null) SharedDraft(currentKey) else {
             val id = UUID.randomUUID().toString().uppercase(Locale.ROOT)
             SharedDraft(localDraftKey(id), newChatID = id)
@@ -76,22 +110,22 @@ internal class IncomingShares(
             val staged = mutableListOf<Attachment>()
             var applied = false
             try {
-                withContext(Dispatchers.IO) {
+                if (current.extractedText == null) withContext(Dispatchers.IO) {
                     for (uri in content.uris) {
                         staged += AttachmentImporter.import(context, uri, canAttachImages)
                         require(staged.size <= maxDraftAttachments) { "Attach at most $maxDraftAttachments items per message." }
                     }
                 }
                 drafts.update(target.key) { draft ->
-                    val text = if (content.text.isBlank()) draft.text
-                        else if (draft.text.isEmpty()) content.text else draft.text + "\n\n" + content.text
+                    val text = listOf(draft.text, content.text, current.extractedText.orEmpty())
+                        .filter(String::isNotBlank).joinToString("\n\n")
                     draft.appendingAttachments(staged).copy(text = text)
                 }
                 applied = true
                 val latest = state.value
                 if (latest.content === content) {
                     saved.remove<Bundle>(pendingKey)
-                    mutableState.value = latest.copy(content = null, adding = false, added = target)
+                    mutableState.value = latest.copy(content = null, adding = false, extractedText = null, added = target)
                 } else {
                     mutableState.value = latest.copy(adding = false, added = target)
                 }
@@ -130,7 +164,7 @@ internal class IncomingShares(
             require(text.length <= maximumSharedText) { "This text is too long to share directly. Share it as a text file." }
             val archive = intent.type == "application/vnd.pocketmai+json"
             require(!archive || uris.size == 1) { "Choose one PocketMai file to import." }
-            return if (text.isBlank() && uris.isEmpty()) null else SharedContent(text, uris, archive)
+            return if (text.isBlank() && uris.isEmpty()) null else SharedContent(text, uris, archive, intent.type)
         }
     }
 }

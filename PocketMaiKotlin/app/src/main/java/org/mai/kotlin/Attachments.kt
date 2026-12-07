@@ -32,11 +32,7 @@ internal object AttachmentImporter {
         val mime = context.contentResolver.getType(uri) ?: "application/octet-stream"
         if (mime.startsWith("image/")) {
             require(canAttachImages) { "This host does not accept photos. Choose another chat to attach the image." }
-            val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { decoder, info, _ ->
-                val scale = minOf(1.0, 2048.0 / maxOf(info.size.width, info.size.height))
-                decoder.setTargetSize(maxOf(1, (info.size.width * scale).toInt()), maxOf(1, (info.size.height * scale).toInt()))
-                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-            }
+            val bitmap = context.decodeSharedImage(uri)
             val file = root.resolve("${UUID.randomUUID()}.jpg")
             try {
                 file.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it)) }
@@ -102,3 +98,10 @@ internal fun Context.sharedFilename(uri: Uri): String? =
     contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
         if (it.moveToFirst()) it.getString(0) else null
     }?.substringAfterLast('/')?.substringAfterLast('\\')?.takeUnless(String::isBlank)
+
+internal fun Context.decodeSharedImage(uri: Uri): Bitmap =
+    ImageDecoder.decodeBitmap(ImageDecoder.createSource(contentResolver, uri)) { decoder, info, _ ->
+        val scale = minOf(1.0, 2048.0 / maxOf(info.size.width, info.size.height))
+        decoder.setTargetSize(maxOf(1, (info.size.width * scale).toInt()), maxOf(1, (info.size.height * scale).toInt()))
+        decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+    }

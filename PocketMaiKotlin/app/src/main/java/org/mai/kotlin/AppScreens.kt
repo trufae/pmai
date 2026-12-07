@@ -243,7 +243,8 @@ private enum class ProviderRoute { ChooseModel, SetUp }
     IncomingShareReview(share, state.draftKey.takeUnless { state.isIncognito },
         state.activeTitle.takeUnless { state.isIncognito }.orEmpty(),
         addToDraft = { key -> model.incomingShares.addToDraft(key, state.canAttachImagesTo(key)) },
-        importArchive = model.conversationFiles::import, dismiss = model.incomingShares::dismiss)
+        importArchive = model.conversationFiles::import, dismiss = model.incomingShares::dismiss,
+        extractImageText = model.incomingShares::extractImageText, useOriginalFiles = model.incomingShares::useOriginalFiles)
     LaunchedEffect(share.added) {
         val target = share.added ?: return@LaunchedEffect
         model.incomingShares.takeDraft()
