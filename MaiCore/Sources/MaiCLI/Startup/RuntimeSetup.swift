@@ -238,7 +238,7 @@ extension MaiCLI {
     environment: [String: String], startup: CLIStartupTiming
   ) async throws -> RuntimeSetup {
     await runtime.configureInternetAccess(.init(airplaneModeEnabled: configuration?.airplane ?? false))
-    await runtime.configureToolsEnabled(configuration?.toolsEnabled ?? true)
+    await runtime.configureToolsEnabled(!options.incognito && (configuration?.toolsEnabled ?? true))
     // Flags deliberately override a connection. Ambient variables only fill
     // missing settings; a named provider owns its endpoint and credentials.
     func resolvedBaseURL(_ configured: URL?) throws -> URL? {
@@ -255,6 +255,14 @@ extension MaiCLI {
     }
 
     var providers = configuration?.providers ?? []
+    if options.incognito {
+      if let selected = providers.first(where: { $0.id == selectedProvider.rawValue }),
+        !IncognitoChat.supports(selected.kind)
+      {
+        throw CLIError.incognitoProvider(selected.id)
+      }
+      providers.removeAll { !IncognitoChat.supports($0.kind) }
+    }
     var implicitProviders: [ConfiguredProvider] = []
     // An explicit flag or environment setting can still bootstrap a connection.
     // An unconfigured launch leaves the list empty until /provider add.
@@ -306,7 +314,7 @@ extension MaiCLI {
       startup.mark("provider \(provider.id) registered")
     }
     var catalogs: [MCPServerCatalog] = []
-    if let configuration {
+    if let configuration, !options.incognito {
       for server in configuration.mcpServers where server.enabled {
         let source = try await plugins.makeMCPToolSource(
           kind: server.kind, configuration: server, environment: environment)

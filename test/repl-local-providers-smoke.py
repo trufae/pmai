@@ -58,12 +58,68 @@ def check_provider_repair(binary, root):
             thread.join()
 
 
+def check_incognito(binary, root):
+    requests = SimpleQueue()
+
+    class Provider(JSONProvider):
+        def do_GET(self):
+            self.respond({'data': [{'id': 'fixture-model'}]})
+
+        def do_POST(self):
+            requests.put(json.loads(self.rfile.read(int(self.headers['Content-Length']))))
+            self.respond({'choices': [{'message': {'role': 'assistant', 'content': 'Fixture reply'},
+                                       'finish_reason': 'stop'}]})
+
+    project = root / 'incognito-project'
+    project.mkdir()
+    (project / 'pmai.json').write_text('Ignored project configuration')
+    (project / 'AGENTS.md').write_text('Project instruction sentinel')
+    home = root / 'incognito-home'
+    config = home / 'config' / 'config.json'
+    config.parent.mkdir(parents=True)
+    with ThreadingHTTPServer(('127.0.0.1', 0), Provider) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            config.write_text(json.dumps({
+                'providers': [{'id': 'fixture', 'kind': 'openai',
+                               'baseURL': f'http://127.0.0.1:{server.server_port}/v1'}],
+                'agents': [{'id': 'main', 'provider': 'fixture', 'model': 'fixture-model',
+                            'instructions': 'Saved instruction sentinel', 'toolNames': ['run'],
+                            'options': {'additional': {'store': True}}}],
+            }))
+            original_config = config.read_bytes()
+            command = [binary, '--home', str(home), '--no-markdown', '--no-stream']
+            env = clean_environment() | {'PMAI_HISTORY': str(home / 'input-history')}
+            output = run_repl([*command, '-i'], ['Private first', 'Private follow-up', '/new', 'Private reset'],
+                              cwd=project, env=env)
+            assert output.count('Fixture reply') == 3, output
+            output = run_repl([*command, '--incognito', 'Private one-shot'], cwd=project, env=env)
+            assert output.strip() == 'Fixture reply', output
+            bodies = [requests.get_nowait() for _ in range(4)]
+            assert all(body['store'] is False and 'tools' not in body for body in bodies), bodies
+            assert 'sentinel' not in json.dumps(bodies) and str(project) not in json.dumps(bodies), bodies
+            turns = [[m['content'] for m in body['messages'] if m['role'] != 'system'] for body in bodies]
+            assert turns == [['Private first'], ['Private first', 'Fixture reply', 'Private follow-up'],
+                             ['Private reset'], ['Private one-shot']], turns
+            refused = subprocess.run([*command, '--incognito', '--resume'], cwd=project, env=env,
+                                     text=True, capture_output=True, timeout=30)
+            assert refused.returncode != 0 and 'requires a fresh session' in refused.stderr, refused
+            assert set(project.iterdir()) == {project / 'pmai.json', project / 'AGENTS.md'}
+            assert set(home.rglob('*')) == {config.parent, config}
+            assert config.read_bytes() == original_config
+        finally:
+            server.shutdown()
+            thread.join()
+
+
 def main():
     binary = str(Path(sys.argv[1]).resolve())
     environment = {key: value for key, value in os.environ.items()
                    if not key.startswith(('PMAI_', 'MAI_', 'OPENAI_', 'HF_'))}
     with tempfile.TemporaryDirectory(prefix='pmai-local-providers-') as directory:
         root = Path(directory)
+        check_incognito(binary, root)
         check_provider_repair(binary, root)
         config = root / 'config.json'
         config.write_text(json.dumps({

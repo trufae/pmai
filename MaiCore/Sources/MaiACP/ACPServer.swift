@@ -75,6 +75,7 @@ public actor ACPServer {
   private let sessionDirectory: URL?
   private let workspaceRoots: [URL]?
   private let workspace: (any ACPWorkspaceRepository)?
+  private let incognito: Bool
   private let fileConfiguration: MaiFileWorkspaceConfiguration?
   private let todoHome: AgentHome?
   private let promptCatalog: @Sendable (URL) -> PromptCatalog
@@ -104,18 +105,27 @@ public actor ACPServer {
     authorize: @escaping @Sendable () throws -> Void = {},
     localREPL: (@Sendable (String, JSONValue) async throws -> JSONValue)? = nil,
     terminalIdleTimeout: @escaping @Sendable () -> TimeInterval = { 0 },
-    extensionHandler: @escaping @Sendable (String, JSONValue?) throws -> JSONValue? = { _, _ in nil
-    }
+    extensionHandler: @escaping @Sendable (String, JSONValue?) throws -> JSONValue? = { _, _ in nil },
+    incognito: Bool = false
   ) {
     self.profileDocument = profileDocument
     self.runtime = runtime
-    self.agent = agent
+    if incognito {
+      var inference = IncognitoChat.agent(provider: agent.provider, model: agent.model,
+        instructions: agent.instructions,
+        stream: agent.stream, reasoningEffort: agent.options.reasoningEffort)
+      inference.limits = agent.limits
+      self.agent = inference
+    } else {
+      self.agent = agent
+    }
     self.bridge = bridge
-    self.sessionDirectory = sessionDirectory
+    self.sessionDirectory = incognito ? nil : sessionDirectory
     self.workspaceRoots = (workspaceRoots ?? workspaceRoot.map { [$0] })?.map {
       $0.resolvingSymlinksInPath().standardizedFileURL
     }
-    self.workspace = workspace
+    self.workspace = incognito ? nil : workspace
+    self.incognito = incognito
     self.fileConfiguration = fileConfiguration
     self.todoHome = todoHome
     self.promptCatalog = promptCatalog
@@ -128,8 +138,10 @@ public actor ACPServer {
   /// Serves the client on the given transport (usually this process's stdio)
   /// until it disconnects.
   public func serve(on transport: any JSONRPCTransport) async {
-    for tool in VoiceAgentTools.tools(supervisor: runtime.supervisor) {
-      try? await runtime.register(tool: tool, replacingExisting: true)
+    if !incognito {
+      for tool in VoiceAgentTools.tools(supervisor: runtime.supervisor) {
+        try? await runtime.register(tool: tool, replacingExisting: true)
+      }
     }
     let peer = JSONRPCPeer(
       transport: transport,
@@ -188,7 +200,7 @@ public actor ACPServer {
 
   private func handle(method: String, params: JSONValue?) async throws -> JSONValue {
     guard connected else { throw JSONRPCTransportError.closed }
-    if let result = try extensionHandler(method, params) { return result }
+    if !incognito, let result = try extensionHandler(method, params) { return result }
     try authorize()
     if method == ACP.Method.initialize {
       guard params?.objectValue?["protocolVersion"]?.intValue == ACP.protocolVersion else {
@@ -200,6 +212,15 @@ public actor ACPServer {
       return initializeResult()
     }
     guard initialized else { throw JSONRPCError.invalidParams("initialize is required") }
+    if incognito {
+      switch method {
+      case ACP.Method.authenticate, ACP.Method.sessionNew, ACP.Method.sessionPrompt,
+        ACP.Method.sessionSetConfigOption, ACP.Method.sessionRewind, ACP.Method.sessionEditMessage, "ping":
+        break
+      default:
+        throw JSONRPCError.methodNotFound(method)
+      }
+    }
     switch method {
     case ACP.Method.authenticate:
       return .object([:])
@@ -285,14 +306,16 @@ public actor ACPServer {
       ]),
       "agentCapabilities": .object([
         "_meta": .object(["pmai": .object([
-          "workspaceFiles": .integer(1), "permissionEditing": .integer(1), "yolo": .integer(1),
-          "workspaceTodos": .integer(todoHome == nil ? 0 : 1),
-          "workspacePrompts": .integer(1),
-          "workspaceTerminal": .integer(Self.hasPTY ? 1 : 0),
-          "historyRewind": .integer(1), "injection": .integer(1), "agents": .integer(1),
+          "incognito": .integer(incognito ? 1 : 0),
+          "workspaceFiles": .integer(incognito ? 0 : 1), "permissionEditing": .integer(incognito ? 0 : 1),
+          "yolo": .integer(incognito ? 0 : 1), "workspaceTodos": .integer(incognito || todoHome == nil ? 0 : 1),
+          "workspacePrompts": .integer(incognito ? 0 : 1),
+          "workspaceTerminal": .integer(!incognito && Self.hasPTY ? 1 : 0),
+          "historyRewind": .integer(1), "injection": .integer(incognito ? 0 : 1),
+          "agents": .integer(incognito ? 0 : 1),
           "messageEditing": .integer(1),
-          "voice": .integer(1),
-          "agentProfiles": .integer(profileDocument == nil ? 0 : 1),
+          "voice": .integer(incognito ? 0 : 1),
+          "agentProfiles": .integer(incognito || profileDocument == nil ? 0 : 1),
         ])]),
         "loadSession": .bool(sessionDirectory != nil || workspace != nil),
         "sessionCapabilities": .object(
@@ -808,7 +831,7 @@ public actor ACPServer {
   }
 
   private func newSession(params: JSONValue?) async throws -> JSONValue {
-    let cwd = try directory(params: params)
+    let cwd = incognito ? FileManager.default.temporaryDirectory : try directory(params: params)
     let id = UUID().uuidString.lowercased()
     let saved = SavedSession(
       id: id, agentID: agent.id, workingDirectory: cwd,
@@ -1243,6 +1266,18 @@ public actor ACPServer {
       RemoteSessionOption.Choice($0.rawValue, $0.displayName)
     }
     if !efforts.contains(where: { $0.id == effort }) { efforts.append(.init(effort, effort)) }
+    let inferenceOptions: [RemoteSessionOption] = [
+      .init(
+        id: "provider", name: "Provider", category: "_provider",
+        currentValue: .string(definition.provider.rawValue), choices: providerChoices),
+      .init(
+        id: "model", name: "Model", category: "model", currentValue: .string(definition.model),
+        choices: models),
+      .init(
+        id: "reasoning", name: "Reasoning", category: "thought_level",
+        currentValue: .string(effort), choices: efforts)
+    ]
+    if incognito { return inferenceOptions }
     let definitions = await runtime.availableTools()
     let groups = await runtime.availableToolGroups()
     let modes = definition.toolModes(in: groups, usage: await runtime.toolUsageSnapshot())
@@ -1280,16 +1315,7 @@ public actor ACPServer {
     if !agentChoices.contains(where: { $0.id == definition.id }) {
       agentChoices.append(.init(definition.id, definition.displayName, group: "This conversation"))
     }
-    return [
-      .init(
-        id: "provider", name: "Provider", category: "_provider",
-        currentValue: .string(definition.provider.rawValue), choices: providerChoices),
-      .init(
-        id: "model", name: "Model", category: "model", currentValue: .string(definition.model),
-        choices: models),
-      .init(
-        id: "reasoning", name: "Reasoning", category: "thought_level",
-        currentValue: .string(effort), choices: efforts),
+    return inferenceOptions + [
       .init(id: "agent", name: "Agent", category: "agent",
         currentValue: .string(definition.id), choices: agentChoices),
       .init(
@@ -1306,6 +1332,9 @@ public actor ACPServer {
       let key = fields["configId"]?.stringValue, let value = fields["value"],
       var saved = sessions[id]?.saved
     else { throw JSONRPCError.invalidParams("Unknown session or setting") }
+    if incognito, !["provider", "model", "reasoning"].contains(key) {
+      throw JSONRPCError.invalidParams("Only inference settings are available in incognito chat")
+    }
     if key == "tools.review" {
       guard let review = value.boolValue else { throw JSONRPCError.invalidParams("Use a boolean for tool review") }
       sessions[id]?.saved.reviewTools = review
@@ -1648,7 +1677,7 @@ public actor ACPServer {
       throw JSONRPCError.invalidParams("prompt is empty")
     }
     #if !os(iOS)
-    let activity = try LocalGitWorkspace(directory: saved.workingDirectory).registerRun(
+    let activity = incognito ? nil : try LocalGitWorkspace(directory: saved.workingDirectory).registerRun(
       agent: saved.definition?.id ?? agent.id,
       title: AgentChat.isPlaceholderTitle(saved.displayTitle) ? AgentChat.derivedTitle(from: text) ?? saved.displayTitle : saved.displayTitle,
       conversationID: id)
@@ -1681,7 +1710,9 @@ public actor ACPServer {
     let task = Task { [weak self] in
       guard let self else { throw JSONRPCTransportError.closed }
       return try await AgentExecutionScope.$current.withValue(scope) {
-        try await self.completePrompt(request, process: process, session: id)
+        try await IncognitoChat.$active.withValue(self.incognito) {
+          try await self.completePrompt(request, process: process, session: id)
+        }
       }
     }
     sessions[id]?.task = task

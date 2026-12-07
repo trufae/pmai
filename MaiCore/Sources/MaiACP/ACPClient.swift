@@ -29,6 +29,7 @@ public actor ACPClient {
     public var forwirohInvitation: String?
     public var mcpServers: [JSONValue] = []
     public var forwardTools = true
+    public var requiresIncognito = false
     /// Start each provider turn from the host's prepared conversation.
     public var replaceContext = false
     /// Install the host's instructions as the native base prompt.
@@ -965,6 +966,9 @@ public actor ACPClient {
         .objectValue?["list"]?.objectValue != nil
       let pmaiCapabilities = initialized.objectValue?["agentCapabilities"]?.objectValue?["_meta"]?
         .objectValue?["pmai"]?.objectValue
+      if configuration.requiresIncognito, pmaiCapabilities?["incognito"]?.intValue != 1 {
+        throw JSONRPCError.invalidParams("The worker did not confirm incognito mode.")
+      }
       supportsInjection = pmaiCapabilities?["injection"]?.intValue == 1
       supportsAgentProfiles = pmaiCapabilities?["agentProfiles"]?.intValue == 1
       supportsAgents = pmaiCapabilities?["agents"]?.intValue == 1

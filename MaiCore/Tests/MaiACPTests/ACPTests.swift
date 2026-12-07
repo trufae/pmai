@@ -27,6 +27,57 @@ func acpFileLockContention() throws {
   withExtendedLifetime(acquired) {}
 }
 
+@Test("Incognito ACP keeps turns in memory and rejects workspace access")
+func acpIncognitoChat() async throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent("acp-incognito-\(UUID())")
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let runtime = AgentRuntime()
+  let provider = ACPSettingsProvider(id: "fixture")
+  try await runtime.register(provider)
+  await runtime.configureMemory("Saved memory sentinel")
+  await runtime.configureWorkingDirectoryContext(true)
+  let (transport, worker) = PipeTransport.pair()
+  let agent = IncognitoChat.agent(provider: provider.descriptor.id, model: "a")
+  let server = ACPServer(runtime: runtime, agent: agent, bridge: ACPPermissionBridge(),
+    sessionDirectory: directory, incognito: true)
+  let serving = Task { await server.serve(on: worker) }
+  let peer = JSONRPCPeer(transport: transport)
+  await peer.start()
+  func request(_ method: String, _ fields: [String: JSONValue] = [:]) async throws -> JSONValue {
+    try await peer.request(method, params: .object(fields), timeout: promptReplyTimeout)
+  }
+  do {
+    let response = try await request(ACP.Method.initialize, ["protocolVersion": .integer(ACP.protocolVersion)])
+    let capabilities = try #require(response["agentCapabilities"])
+    #expect(capabilities["_meta"]?["pmai"]?["incognito"]?.intValue == 1)
+    #expect(capabilities["loadSession"]?.boolValue == false)
+    let session = try await request(ACP.Method.sessionNew)
+    let id = try #require(session["sessionId"])
+    await #expect(throws: JSONRPCError.self) { _ = try await request(ACP.Method.sessionList) }
+    await #expect(throws: JSONRPCError.self) { _ = try await request(ACP.Method.workspaceFiles) }
+    await #expect(throws: JSONRPCError.self) {
+      _ = try await request(ACP.Method.sessionSetConfigOption,
+        ["sessionId": id, "configId": .string("tools.enabled"), "value": .bool(true)])
+    }
+    for text in ["Private question", "Private follow-up"] {
+      _ = try await request(ACP.Method.sessionPrompt, ["sessionId": id,
+        "prompt": .array([.object(["type": .string("text"), "text": .string(text)])])])
+    }
+    let requests = await provider.requests
+    #expect(requests.allSatisfy { $0.tools.isEmpty && $0.toolChoice == .none })
+    #expect(requests.last?.messages.map(\.text) == [
+      IncognitoChat.instructions, "Private question", "configured", "Private follow-up",
+    ])
+    #expect(!FileManager.default.fileExists(atPath: directory.path))
+  } catch {
+    await peer.close()
+    await serving.value
+    throw error
+  }
+  await peer.close()
+  await serving.value
+}
+
 #if os(Windows)
 @Test("Windows ACP launches a PATH executable and preserves request data and literal arguments")
 func windowsACPStdioRoundTrip() async throws {

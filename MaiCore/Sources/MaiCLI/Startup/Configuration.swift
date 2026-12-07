@@ -48,10 +48,8 @@ extension MaiCLI {
       }
       return (try MaiConfiguration.load(from: URL(fileURLWithPath: expanded)), expanded)
     }
-    let candidates = [
-      FileManager.default.currentDirectoryPath + "/pmai.json",
-      defaultConfigurationPath(environment: environment, home: resolvedHome(options: options, environment: environment)),
-    ]
+    let global = defaultConfigurationPath(environment: environment, home: resolvedHome(options: options, environment: environment))
+    let candidates = options.incognito ? [global] : [FileManager.default.currentDirectoryPath + "/pmai.json", global]
     for path in candidates where FileManager.default.fileExists(atPath: path) {
       return (try MaiConfiguration.load(from: URL(fileURLWithPath: path)), path)
     }

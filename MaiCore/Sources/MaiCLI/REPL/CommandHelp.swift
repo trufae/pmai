@@ -1379,6 +1379,7 @@ extension MaiCLI {
         --config PATH       load plugins, providers, tools, MCPs, agents, and approvals
         -E                  edit the user config in $EDITOR (or vim, nano, notepad) and exit
         -h, --help          show this help
+        -i, --incognito     start a fresh chat in memory, with tools and project context off
         --history PATH      persist editable input history (or PMAI_HISTORY)
         --home DIR          keep configuration, project index and shared state in DIR (or PMAI_HOME)
         --image PATH        attach an image (repeatable)

@@ -55,6 +55,7 @@ struct CLIOptions {
   var toolAgent: String?
   var effortOverride: String?
   var saveDefaults = false
+  var incognito = false
   var baseURLOverride: URL?
   var apiKeyOverride: String?
   var systemOverride: String?
@@ -162,6 +163,8 @@ struct CLIOptions {
         effortOverride = effort.rawValue
       case "--save-defaults":
         saveDefaults = true
+      case "-i", "--incognito":
+        incognito = true
       case "--api-key":
         apiKeyOverride = try Self.value(after: argument, in: arguments, index: &index)
       case "--system":
@@ -248,6 +251,14 @@ struct CLIOptions {
       self.modelOverride = selection.model
     }
     if !positional.isEmpty { initialPrompt = positional.joined(separator: " ") }
+    if incognito, resume || box != nil || workingDirectory != nil || !additionalDirectories.isEmpty
+      || worktree != nil || reuseWorktree != nil || !pluginPaths.isEmpty || saveDefaults
+      || compactAgent != nil || toolAgent != nil || listProjects || listChats || editConfig
+      || printConfig || update || vimAction != nil || pinPrompt || outcomePath != nil
+      || serve == .mcp || acpRoot != nil || !acpPaths.isEmpty || acpSessionDirectory != nil || tailcatGateway != nil
+    {
+      throw CLIError.incognitoConflict
+    }
     if pinPrompt, initialPrompt == nil || serve != nil {
       throw CLIError.unknownOption("--pin-prompt requires a one-shot prompt")
     }
@@ -330,6 +341,8 @@ enum ServeMode: String, Sendable {
 }
 
 enum CLIError: LocalizedError {
+  case incognitoConflict
+  case incognitoProvider(String)
   case invalidURL(String)
   case missingValue(String)
   case unknownOption(String)
@@ -353,6 +366,10 @@ enum CLIError: LocalizedError {
 
   var errorDescription: String? {
     switch self {
+    case .incognitoConflict:
+      "Incognito chat requires a fresh session. Remove options for projects, saved chats, tools, or persistent output."
+    case .incognitoProvider(let id):
+      "Provider '\(id)' cannot be used in incognito chat. Choose a model provider."
     case .noProject: "No project is open."
     case .stdinServesProtocol:
       "--stdin cannot be combined with --acp or --mcp: they own standard input."

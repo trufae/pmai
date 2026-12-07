@@ -53,6 +53,10 @@ extension MaiCLI {
       #endif
       launchOptions = standalone || showHelp || showVersion ? nil
         : try CLIOptions(arguments: arguments, environment: environment)
+      if let launchOptions, launchOptions.incognito {
+        try await runIncognito(launchOptions, environment: environment, startup: startup)
+        return
+      }
       if let path = launchOptions?.workingDirectory {
         let directory = try startupDirectory(path, option: "--cd", environment: environment)
         try enterStartupDirectory(directory)
