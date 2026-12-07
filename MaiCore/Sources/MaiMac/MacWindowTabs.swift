@@ -110,6 +110,7 @@ final class MacWindowTabs: NSObject {
   @objc private func windowClosed(_ notification: Notification) {
     guard let window = notification.object as? NSWindow,
       let entry = windows.removeValue(forKey: ObjectIdentifier(window)) else { return }
+    entry.workspace.closeIncognito()
     // Keep navigation and the selected conversation, including its unsent draft.
     // Closing a tab never stops or disconnects the shared conversation.
     closed.append(entry.workspace)

@@ -10,6 +10,7 @@ final class MacConversation: Identifiable {
   let hostID: UUID?
   var hostName: String
   let cwd: String
+  let incognito: Bool
   var sessionID: String?
   var title: String
   var messages: [ACPConversationMessage] = [] {
@@ -21,6 +22,7 @@ final class MacConversation: Identifiable {
   var showWebXDC = false
 
   func startWebXDC(_ app: WebXDCAppInfo) {
+    guard !incognito else { return }
     if webXDC?.app.id != app.id {
       stopWebXDC()
       webXDC = MacWebXDCSession(app: app, conversation: self)
@@ -77,12 +79,13 @@ final class MacConversation: Identifiable {
   }
   private var permissions: [PermissionRequest] = []
   private var draftKey: String? {
-    sessionID.map { "mac.draft.\(hostID?.uuidString ?? "local").\($0)" }
+    incognito ? nil : sessionID.map { "mac.draft.\(hostID?.uuidString ?? "local").\($0)" }
   }
 
   init(hostID: UUID?, hostName: String, cwd: String, sessionID: String?, title: String,
-    home: AgentHome = .resolve()) {
+    home: AgentHome = .resolve(), incognito: Bool = false) {
     self.home = home
+    self.incognito = incognito
     aliases = CommandAliasStore(home: home)
     self.hostID = hostID
     self.hostName = hostName
@@ -177,14 +180,14 @@ final class MacConversation: Identifiable {
 
   func send() {
     do {
-      if let output = try aliases.handle(draft) {
+      if !incognito, let output = try aliases.handle(draft) {
         messages.append(.init(role: "assistant", text: output))
         draft = ""
         error = nil
         return
       }
     } catch { self.error = error.localizedDescription; return }
-    if voice.handleCommand(draft, in: self) { draft = ""; return }
+    if !incognito, voice.handleCommand(draft, in: self) { draft = ""; return }
     guard canSend, !closing, client != nil else { return }
     let submitted = attachments
     let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -206,6 +209,7 @@ final class MacConversation: Identifiable {
     restoreDraft: Bool = false, literal: Bool = false,
     completion: ((Result<String, Error>) -> Void)? = nil) {
     guard connected, !busy, !closing, let client else { return }
+    let literal = literal || incognito
     let expansion: [String]?
     do {
       if !literal, let output = try aliases.handle(text) {
@@ -257,7 +261,7 @@ final class MacConversation: Identifiable {
             .filter { !$0.isEmpty }.joined(separator: "\n\n")
           self.messages.append(.init(role: "user", text: displayText))
           if self.title == "New Chat" { self.title = String(displayText.prefix(80)) }
-          self.voice.beginReply()
+          if !self.incognito { self.voice.beginReply() }
           sentPrompt = true
           let reason = try await client.prompt(request) { _ in }
           remainingAttachments.removeAll()
@@ -268,14 +272,14 @@ final class MacConversation: Identifiable {
           if self.draft.isEmpty { self.draft = text }
           self.attachments.insert(contentsOf: remainingAttachments, at: 0)
         }
-        if sentPrompt { self.voice.finishReply("", error: error.localizedDescription) }
+        if sentPrompt, !self.incognito { self.voice.finishReply("", error: error.localizedDescription) }
         completion?(.failure(error))
         throw error
       }
       self.attachments.insert(contentsOf: remainingAttachments, at: 0)
       let reply = self.messages.reversed().prefix(while: { $0.role != "user" }).reversed()
         .filter { $0.role == "assistant" }.map(\.text).joined(separator: "\n\n")
-      if sentPrompt { self.voice.finishReply(reply) }
+      if sentPrompt, !self.incognito { self.voice.finishReply(reply) }
       completion?(.success(reply))
       self.status = "Ready"
       self.didChange?()
@@ -319,7 +323,7 @@ final class MacConversation: Identifiable {
   func importAttachments(_ urls: [URL]) {
     guard !importingAttachments, !urls.isEmpty else { return }
     importingAttachments = true
-    let local = hostID == nil
+    let local = hostID == nil && !incognito
     Task {
       defer { importingAttachments = false }
       do {

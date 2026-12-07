@@ -167,6 +167,9 @@ private struct MacWorkspaceCommands: Commands {
     CommandGroup(replacing: .newItem) {
       Button("New Chat") { workspace?.newChat() }.keyboardShortcut("n")
         .disabled(workspace == nil || workspace?.cwd.isEmpty == true || workspace?.busy == true)
+      Button("New Incognito Chat") { workspace?.newIncognitoChat() }
+        .keyboardShortcut("n", modifiers: [.command, .option])
+        .disabled(workspace == nil || workspace?.busy == true)
       Button("New Window") { openWindow(id: "workspace") }
         .keyboardShortcut("n", modifiers: [.command, .shift])
       Button("New Tab") { tabs.newTab(backend: backend) { openWindow(id: "workspace", value: $0) } }
@@ -194,7 +197,7 @@ private struct MacWorkspaceCommands: Commands {
         withAnimation { workspace?.showInspector.toggle() }
       }
       .keyboardShortcut("o", modifiers: .command)
-      .disabled(workspace == nil)
+      .disabled(workspace == nil || workspace?.incognitoConversation != nil)
       Menu("Workspace Tools") {
         ForEach(workspace?.inspectorPages ?? MacWorkspacePage.available(isRemote: false)) { page in
           Button(page.title, systemImage: page.icon) {
@@ -218,7 +221,8 @@ private struct MacWorkspaceCommands: Commands {
         .keyboardShortcut("r", modifiers: [.command, .shift])
         .disabled(workspace == nil)
       Button("Open in Terminal") { workspace?.openTerminal() }
-        .disabled(workspace == nil || workspace?.hostID != nil || workspace?.cwd.isEmpty == true)
+        .disabled(workspace == nil || workspace?.hostID != nil || workspace?.cwd.isEmpty == true
+          || workspace?.incognitoConversation != nil)
     }
     CommandMenu("Servers") {
       Button("Manage Servers…") { openWindow(id: "servers") }

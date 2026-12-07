@@ -22,35 +22,37 @@ struct MacConversationDetails: View {
 
   var body: some View {
     VStack(spacing: 0) {
-      VStack(alignment: .leading, spacing: 10) {
-        HStack {
-          if let option = agentOption { optionControl(option) }
-          else { Text("Agent").font(.headline); Spacer() }
-          if conversation.canEditAgentProfiles {
-            Button { editAgent(creating: true) } label: { Image(systemName: "plus") }
-              .buttonStyle(.borderless).help("New agent from this chat’s settings")
-              .accessibilityLabel("New Agent")
-            Menu {
-              Button("Edit Agent…", systemImage: "pencil") { editAgent(creating: false) }
-                .disabled(savedAgent == nil)
-              Divider()
-              Button("Delete Agent…", systemImage: "trash", role: .destructive) { deleting = savedAgent }
-                .disabled(savedAgent == nil || (conversation.agentProfiles?.agents.filter(\.isEnabled).count ?? 0) < 2)
-            } label: { Image(systemName: "ellipsis.circle") }
-              .menuStyle(.borderlessButton).fixedSize().help("Create and manage agents")
-              .accessibilityLabel("Manage agents")
+      if !conversation.incognito {
+        VStack(alignment: .leading, spacing: 10) {
+          HStack {
+            if let option = agentOption { optionControl(option) }
+            else { Text("Agent").font(.headline); Spacer() }
+            if conversation.canEditAgentProfiles {
+              Button { editAgent(creating: true) } label: { Image(systemName: "plus") }
+                .buttonStyle(.borderless).help("New agent from this chat’s settings")
+                .accessibilityLabel("New Agent")
+              Menu {
+                Button("Edit Agent…", systemImage: "pencil") { editAgent(creating: false) }
+                  .disabled(savedAgent == nil)
+                Divider()
+                Button("Delete Agent…", systemImage: "trash", role: .destructive) { deleting = savedAgent }
+                  .disabled(savedAgent == nil || (conversation.agentProfiles?.agents.filter(\.isEnabled).count ?? 0) < 2)
+              } label: { Image(systemName: "ellipsis.circle") }
+                .menuStyle(.borderlessButton).fixedSize().help("Create and manage agents")
+                .accessibilityLabel("Manage agents")
+            }
           }
-        }
-        if let current = conversation.agentProfiles?.current, !current.description.isEmpty {
-          Text(current.description).font(.caption).foregroundStyle(.secondary).lineLimit(3)
-        }
-        Text("Settings below apply to this chat.").font(.caption).foregroundStyle(.secondary)
-        if let savedAgent, let current = conversation.agentProfiles?.current, current != savedAgent {
-          Button("Save to Agent…", systemImage: "square.and.arrow.down") { editAgent(creating: false) }
-            .font(.caption)
-        }
-      }.padding(16).disabled(unavailable)
-      Divider()
+          if let current = conversation.agentProfiles?.current, !current.description.isEmpty {
+            Text(current.description).font(.caption).foregroundStyle(.secondary).lineLimit(3)
+          }
+          Text("Settings below apply to this chat.").font(.caption).foregroundStyle(.secondary)
+          if let savedAgent, let current = conversation.agentProfiles?.current, current != savedAgent {
+            Button("Save to Agent…", systemImage: "square.and.arrow.down") { editAgent(creating: false) }
+              .font(.caption)
+          }
+        }.padding(16).disabled(unavailable)
+        Divider()
+      }
       Form {
         Section("Model & Reasoning") {
           ForEach(modelOptions) { option in
@@ -101,10 +103,12 @@ struct MacConversationDetails: View {
             }
           }.disabled(unavailable)
         }
-        Section {
-          DisclosureGroup("Workspace") {
-            LabeledContent("Host", value: conversation.hostName)
-            Text(conversation.cwd).font(.caption).textSelection(.enabled)
+        if !conversation.incognito {
+          Section {
+            DisclosureGroup("Workspace") {
+              LabeledContent("Host", value: conversation.hostName)
+              Text(conversation.cwd).font(.caption).textSelection(.enabled)
+            }
           }
         }
       }.formStyle(.grouped)

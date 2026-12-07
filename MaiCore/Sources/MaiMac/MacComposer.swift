@@ -5,7 +5,7 @@ import SwiftUI
 struct MacComposer: View {
   @Binding var text: String
   var prompts: PromptCatalog
-  var aliases: CommandAliasStore
+  var aliases: CommandAliasStore?
   var submit: () -> Void
   @State private var completion = MacPromptCompletion()
 
@@ -29,7 +29,7 @@ struct MacComposer: View {
 private struct MacComposerEditor: NSViewRepresentable {
   @Binding var text: String
   var prompts: PromptCatalog
-  var aliases: CommandAliasStore
+  var aliases: CommandAliasStore?
   var completion: MacPromptCompletion
   var submit: () -> Void
   private var typography = MacChatTypography()
@@ -64,7 +64,8 @@ private struct MacComposerEditor: NSViewRepresentable {
     editor.autoresizingMask = [.width]
     editor.textContainer?.widthTracksTextView = true
     editor.setAccessibilityLabel("Message")
-    editor.setAccessibilityHelp("Return sends. Shift-Return adds a new line. Type / for aliases, prompts and skills, or /alias to manage aliases; Tab completes.")
+    editor.setAccessibilityHelp(aliases == nil ? "Return sends. Shift-Return adds a new line."
+      : "Return sends. Shift-Return adds a new line. Type / for aliases, prompts and skills, or /alias to manage aliases; Tab completes.")
     scroll.documentView = editor
     return scroll
   }

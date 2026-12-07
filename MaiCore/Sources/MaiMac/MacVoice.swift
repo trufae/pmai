@@ -85,6 +85,7 @@ final class MacVoice {
   }
 
   func start(_ mode: Mode, in conversation: MacConversation) {
+    guard !conversation.incognito else { return }
     let previousTurn = turnTask
     stop()
     self.conversation = conversation
@@ -321,10 +322,12 @@ struct MacVoiceCommands: Commands {
     CommandMenu("Voice") {
       Button("Start Voice Conversation") {
         if let chat = workspace?.selected { _ = chat.voice.handleCommand("/voice on", in: chat) }
-      }.disabled(workspace?.selected?.connected != true || (workspace?.selected?.busy == true && workspace?.selected?.canUseVoiceAgent != true))
+      }.disabled(workspace?.selected?.connected != true || workspace?.selected?.incognito == true
+        || (workspace?.selected?.busy == true && workspace?.selected?.canUseVoiceAgent != true))
       Button("Record or Send Voice") {
         if let chat = workspace?.selected { chat.voice.toggleCapture(in: chat) }
-      }.keyboardShortcut(.space, modifiers: .control).disabled(workspace?.selected == nil)
+      }.keyboardShortcut(.space, modifiers: .control)
+        .disabled(workspace?.selected == nil || workspace?.selected?.incognito == true)
       Button("Send Voice Turn") { workspace?.selected?.voice.finishCapture() }
         .keyboardShortcut("t", modifiers: .control).disabled(workspace?.selected?.voice.state != .listening)
       Button("Discard Voice Turn") { workspace?.selected?.voice.discard() }

@@ -26,7 +26,10 @@ final class MacWorkspace {
     get { backend.conversations }
     set { backend.conversations = newValue }
   }
-  var selectedID: UUID?
+  var selectedID: UUID? {
+    didSet { if selectedID != oldValue { closeIncognito() } }
+  }
+  private(set) var incognitoConversation: MacConversation?
   var search = ""
   var focusConversationSearch = false
   var sidebarSection: MacSidebarSection? = .folders
@@ -56,19 +59,21 @@ final class MacWorkspace {
     }
   }
 
-  var selected: MacConversation? { conversations.first { $0.id == selectedID } }
+  var selected: MacConversation? { incognitoConversation ?? conversations.first { $0.id == selectedID } }
   var host: ACPRemoteHost? { hosts.first { $0.id == hostID } }
   var hostName: String { host?.name ?? "This Mac" }
   var inspectorLocation: MacWorkspaceLocation? {
+    guard incognitoConversation == nil else { return nil }
     let path = selected?.cwd ?? cwd
     guard !path.isEmpty, hostID == nil || host != nil else { return nil }
     return MacWorkspaceLocation(host: host, hostStore: backend.hostStore, cwd: path)
   }
   var inspectorPages: [MacWorkspacePage] {
-    MacWorkspacePage.available(isRemote: hostID != nil)
+    incognitoConversation == nil ? MacWorkspacePage.available(isRemote: hostID != nil) : []
   }
 
   func showWorkspacePage(_ page: MacWorkspacePage) {
+    guard incognitoConversation == nil else { return }
     inspectorPage = page
     showInspector = true
   }
@@ -208,6 +213,7 @@ final class MacWorkspace {
 
   func open(_ info: ACPSessionInfo? = nil, forkPrompt: String? = nil, attachments: [MacAttachment] = []) {
     guard !busy, !cwd.isEmpty, hostID == nil || host != nil else { return }
+    closeIncognito()
     sidebarSection = .conversations
     showArchived = info?.isArchived == true
     if let info, let existing = conversations.first(where: {
@@ -240,12 +246,29 @@ final class MacWorkspace {
 
   func newChat() { open() }
 
+  func newIncognitoChat() {
+    guard !busy else { return }
+    closeIncognito()
+    let conversation = MacConversation(hostID: nil, hostName: "This Mac", cwd: "",
+      sessionID: nil, title: "Incognito Chat", home: home, incognito: true)
+    showInspector = false
+    incognitoConversation = conversation
+    conversation.connect(preparing: prepareConnection(for: conversation))
+  }
+
+  func closeIncognito() {
+    guard let conversation = incognitoConversation else { return }
+    incognitoConversation = nil
+    Task { await conversation.close() }
+  }
+
   func reconnect(_ conversation: MacConversation) {
     conversation.connect(preparing: prepareConnection(for: conversation))
   }
 
   func select(_ conversation: MacConversation) {
     guard !busy else { return }
+    closeIncognito()
     selectedID = conversation.id
     sidebarSection = .conversations
     remember()
@@ -459,8 +482,24 @@ final class MacWorkspace {
       return try profile.makeSession(cwd: conversation.cwd, sessionID: conversation.sessionID,
         onUpdate: update, onPermission: permission, onDisconnect: disconnect)
     }
-    return ACPClient(configuration: try localConfiguration(cwd: conversation.cwd, sessionID: conversation.sessionID),
+    return ACPClient(configuration: conversation.incognito ? try incognitoConfiguration()
+      : try localConfiguration(cwd: conversation.cwd, sessionID: conversation.sessionID),
       onUpdate: update, onPermission: permission, onDisconnect: disconnect)
+  }
+
+  private func incognitoConfiguration() throws -> ACPClient.Configuration {
+    let environment = MacCLI.environment
+    let directory = FileManager.default.temporaryDirectory
+    // The app's own executable also runs the shared CLI when launched with flags.
+    let executable = try Bundle.main.executableURL?.path
+      ?? MacCLI.executable(environment: environment, workingDirectory: directory)
+    var configuration = ACPClient.Configuration(command: executable,
+      arguments: ["--acp", "--incognito", "--home", home.rootURL.path],
+      environment: environment, workingDirectory: directory, permission: .reject,
+      readClientFiles: false)
+    configuration.requiresIncognito = true
+    configuration.forwardTools = false
+    return configuration
   }
 
   func localConfiguration(cwd: String, sessionID: String? = nil) throws -> ACPClient.Configuration {
@@ -524,7 +563,7 @@ final class MacWorkspace {
   }
 
   func openTerminal() {
-    guard hostID == nil, !cwd.isEmpty else { return }
+    guard incognitoConversation == nil, hostID == nil, !cwd.isEmpty else { return }
     // Transfer this conversation to the terminal only after its writer has
     // disconnected. Two front ends must not write the same transcript.
     let conversation = selected

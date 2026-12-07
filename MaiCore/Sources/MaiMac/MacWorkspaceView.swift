@@ -9,6 +9,7 @@ struct MacWorkspaceView: View {
   @Bindable var workspace: MacWorkspace
   let openFork: (MacConversation, ACPSessionInfo, String, [MacAttachment]) -> Void
   @State private var columns = NavigationSplitViewVisibility.all
+  @State private var showIncognitoSettings = false
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.openWindow) private var openWindow
 
@@ -70,16 +71,33 @@ struct MacWorkspaceView: View {
       }
       Button("New Chat", systemImage: "square.and.pencil", action: workspace.newChat)
         .help("New Chat (⌘N)").disabled(workspace.cwd.isEmpty || workspace.busy)
+      if let conversation = workspace.incognitoConversation {
+        if conversation.connected, !conversation.options.isEmpty {
+          Button("Chat Settings", systemImage: "slider.horizontal.3") {
+            showIncognitoSettings = true
+          }.popover(isPresented: $showIncognitoSettings) {
+            MacConversationDetails(conversation: conversation).frame(width: 350, height: 240)
+          }
+        }
+        Button("Close Incognito Chat", systemImage: "lock.open", action: workspace.closeIncognito)
+      } else {
+        Button("New Incognito Chat", systemImage: "lock", action: workspace.newIncognitoChat)
+          .help("New Incognito Chat (⌥⌘N)").disabled(workspace.busy)
+      }
     }
     ToolbarItem {
       let title = workspace.showInspector ? "Hide Workspace Tools" : "Show Workspace Tools"
       Button(title, systemImage: "sidebar.right") { workspace.showInspector.toggle() }
         .help("\(title) (⌘O)")
+        .disabled(workspace.incognitoConversation != nil)
     }
   }
 
   private var subtitle: String {
-    [workspace.selected?.modelName, workspace.hostName,
+    if let incognito = workspace.incognitoConversation {
+      return [incognito.modelName, "This Mac"].compactMap { $0 }.joined(separator: " · ")
+    }
+    return [workspace.selected?.modelName, workspace.hostName,
       workspace.cwd.isEmpty ? nil : URL(fileURLWithPath: workspace.cwd).lastPathComponent]
       .compactMap { $0 }.joined(separator: " · ")
   }
@@ -121,7 +139,8 @@ struct MacChatView: View {
               VStack(alignment: .leading, spacing: 12) {
                 Image(systemName: "sparkle").font(.largeTitle).foregroundStyle(.tint)
                 Text("What would you like to work on?").font(.title2.weight(.semibold))
-                Text(conversation.cwd).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+                Text(conversation.incognito ? "This chat stays in memory. Tools and project context are off." : conversation.cwd)
+                  .font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
               }.padding(.vertical, 50)
             }
             ForEach(conversation.messageRuns.suffix(from: firstVisibleIndex)) { run in
@@ -330,19 +349,23 @@ struct MacChatView: View {
       }
       HStack(alignment: .center, spacing: 12) {
         Menu {
-          Button("Webxdc Apps…", systemImage: "app") { showApps = true }
-          Divider()
+          if !conversation.incognito {
+            Button("Webxdc Apps…", systemImage: "app") { showApps = true }
+            Divider()
+          }
           Button("Images…", systemImage: "photo") { chooseAttachments(images: true) }
           Button("Documents and Files…", systemImage: "doc") { chooseAttachments() }
-          Button("Folder…", systemImage: "folder") { chooseAttachments(folders: true) }
-            .disabled(conversation.hostID != nil)
+          if !conversation.incognito, conversation.hostID == nil {
+            Button("Folder…", systemImage: "folder") { chooseAttachments(folders: true) }
+          }
         } label: {
           Image(systemName: "plus").frame(width: 28, height: 28)
         }
         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
         .disabled(conversation.importingAttachments)
         .help("Start a webxdc app or attach files").accessibilityLabel("Add attachments or apps")
-        MacComposer(text: $conversation.draft, prompts: conversation.prompts, aliases: conversation.aliases, submit: send)
+        MacComposer(text: $conversation.draft, prompts: conversation.prompts,
+          aliases: conversation.incognito ? nil : conversation.aliases, submit: send)
           .id(conversation.id)
           .zIndex(1)
           .overlay(alignment: .topLeading) {
@@ -351,7 +374,7 @@ struct MacChatView: View {
                 .padding(.top, 6).allowsHitTesting(false)
             }
           }
-        MacVoiceButton(conversation: conversation)
+        if !conversation.incognito { MacVoiceButton(conversation: conversation) }
         Group {
           if conversation.busy {
             Button(action: conversation.stop) { Label("Stop", systemImage: "stop.fill") }
@@ -377,7 +400,7 @@ struct MacChatView: View {
   }
 
   private func send() {
-    if let openFork, let prompt = PromptSlashCommand.argument(for: "fork", in: conversation.draft) {
+    if !conversation.incognito, let openFork, let prompt = PromptSlashCommand.argument(for: "fork", in: conversation.draft) {
       conversation.fork(prompt: prompt, open: openFork)
     } else {
       conversation.send()
