@@ -550,6 +550,16 @@ public final class PortableChat {
 
   public func stop() { replyTask?.cancel() }
 
+  public func setMessagePinned(_ id: String, pinned: Bool) throws {
+    guard !isGenerating else { throw PortableChatError.busy }
+    guard let message = chat.messages.first(where: { $0.id == id }),
+      [.user, .assistant].contains(message.role), message.isPinned != pinned else { return }
+    var updated = chat
+    updated.messages.setMessagePinned(pinned, id: id)
+    if !isIncognito { try saveChat(updated) }
+    chat = updated
+  }
+
   public func editMessage(_ id: String, text: String) throws {
     guard !isGenerating else { throw PortableChatError.busy }
     guard let i = chat.messages.firstIndex(where: { $0.id == id }),

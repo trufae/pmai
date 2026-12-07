@@ -201,6 +201,10 @@ internal fun Modifier.handleHardwareEnter(onSend: () -> Unit, onNewLine: () -> U
                 context.startActivity(Intent.createChooser(share, "Share message"))
                 onDismiss()
             }
+            if (state.canPin(message)) MessageActionRow(if (message.isPinned) "Unpin message" else "Pin message", Icons.Outlined.PushPin) {
+                state.togglePin(message, model)
+                onDismiss()
+            }
             if (canEdit) MessageActionRow(if (state.isRemote) "Edit and resend" else "Edit", Icons.Outlined.Edit) {
                 editing = true
             }

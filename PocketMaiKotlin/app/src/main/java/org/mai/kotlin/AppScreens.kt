@@ -563,6 +563,7 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
     var fontSize by remember { mutableFloatStateOf(appearance.getFloat("messageFontSize", 16f).coerceIn(6f, 43f)) }
     var pinching by remember { mutableStateOf(false) }
     val list = rememberLazyListState()
+    val scrollScope = rememberCoroutineScope()
     val draftKey = state.draftKey
     val savedChats = if (state.isRemote) state.remote.sessions else state.chats
     val chatID = if (state.isRemote) state.remote.conversationID else state.chatID
@@ -584,6 +585,11 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
         if (playback.error.isNotEmpty()) speechMessages.showSnackbar(playback.error)
     }
     val messages = state.activeMessages
+    val pinnedMessages = remember(messages) { messages.filter { it.isPinned } }
+    var showPinnedMessages by rememberSaveable(draftKey) { mutableStateOf(false) }
+    LaunchedEffect(pinnedMessages.isEmpty()) {
+        if (pinnedMessages.isEmpty()) showPinnedMessages = false
+    }
     val runs = remember(messages) { toolMessageRuns(messages) }
     val activity = remember(state.agent.activity, state.reasoning) {
         state.agent.activity + if (state.reasoning.isEmpty()) emptyList()
@@ -647,7 +653,7 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
         contentKey, viewportHeight, retry, replyError) {
         if (followLatest && !searchOpen && !pinching && endIndex > 0) list.scrollToItem(endIndex)
     }
-    Scaffold(modifier.fillMaxHeight(), snackbarHost = { SnackbarHost(speechMessages) }, topBar = {
+    Scaffold(modifier.fillMaxHeight(), snackbarHost = { SnackbarHost(speechMessages) }, topBar = { Column {
         if (searchOpen) ChatSearchBar(searchQuery, onQueryChange = { searchQuery = it; searchIndex = 0 },
             selected = selectedIndex, resultCount = results?.hits?.size,
             onPrevious = { searchIndex = (selectedIndex + matches.size - 1) % matches.size },
@@ -712,7 +718,10 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                 }
             }
         })
-    }, bottomBar = { Column {
+        if (!searchOpen && pinnedMessages.isNotEmpty()) {
+            PinnedMessagesBar(pinnedMessages.size) { showPinnedMessages = true }
+        }
+    } }, bottomBar = { Column {
         if (playback.active) Surface(tonalElevation = 3.dp) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.End) {
                 TextButton(onClick = playback::stop) {
@@ -813,6 +822,16 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
         close = { shareOptions = false }, shareArchive = { model.conversationFiles.export(state.chatID) },
         shareMarkdown = { model.conversationFiles.exportMarkdown(state.activeTitle, messages) },
     )
+    if (showPinnedMessages && pinnedMessages.isNotEmpty()) {
+        PinnedMessagesSheet(state, pinnedMessages, model, onDismiss = { showPinnedMessages = false }) { message ->
+            val row = runs.indexOfFirst { run -> run.any { it.id == message.id } }
+            if (row >= 0) {
+                followLatest = false
+                showPinnedMessages = false
+                scrollScope.launch { list.scrollToItem(row) }
+            }
+        }
+    }
     selectedMessage?.let { selected ->
         val index = messages.indexOfFirst { it.id == selected.id }
         val message = messages.getOrNull(index) ?: selected
@@ -886,6 +905,7 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
     val openActions = onActions?.let { { it(message) } }
     if (message.role == "user") {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            if (message.isPinned) Icon(Icons.Outlined.PushPin, "Pinned", Modifier.padding(top = 16.dp).size(18.dp))
             if (openActions != null) MessageActionButton("Prompt actions", openActions)
             Surface(Modifier.weight(1f, fill = false), color = MaterialTheme.colorScheme.secondaryContainer,
                 shape = RoundedCornerShape(24.dp, 24.dp, 4.dp, 24.dp)) {
@@ -908,6 +928,7 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                 }
                 Text(label, Modifier.weight(1f),
                     style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                if (message.isPinned) Icon(Icons.Outlined.PushPin, "Pinned", Modifier.size(18.dp))
                 if (reasoning) TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "Hide" else "Show") }
                 if (openActions != null) {
                     val label = when (message.role) {

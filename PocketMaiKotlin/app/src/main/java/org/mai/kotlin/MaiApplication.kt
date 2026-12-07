@@ -31,6 +31,7 @@ import java.util.concurrent.Executors
 data class Message(
     val id: String, val role: String, val text: String, val status: String = "",
     val attachments: List<Attachment> = emptyList(), val remoteID: String = "", val isPartialReply: Boolean = false,
+    val isPinned: Boolean = false,
 )
 data class ChatSummary(
     val id: String, val title: String, val subtitle: String, val updated: Long,
@@ -125,7 +126,7 @@ data class AppState(
             fun messages(a: JSONArray?) = a.objects().map {
                 Message(it.getString("id"), it.getString("role"), it.getString("text"), it.optString("status"),
                     it.optJSONArray("attachments").objects().map { attachment -> Attachment(attachment.optString("path"), attachment.getString("name"), attachment.getString("mime")) },
-                    it.optString("remoteID"), it.optBoolean("partialReply"))
+                    it.optString("remoteID"), it.optBoolean("partialReply"), it.optBoolean("pinned"))
             }
             return AppState(
                 ready = j.optBoolean("ready"), awake = j.optBoolean("awake"), error = j.optString("error"),

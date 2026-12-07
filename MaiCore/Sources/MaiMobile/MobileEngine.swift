@@ -424,6 +424,11 @@ import Observation
           chat.sendDraft(attachments: parts)
         }
       case "editMessage": try chat.editMessage(value("id"), text: value("text"))
+      case "pinMessage":
+        guard chat.chat.id == UUID(uuidString: value("conversationID")), let pinned = Bool(value("pinned")) else {
+          throw CocoaError(.coderInvalidValue)
+        }
+        try chat.setMessagePinned(value("id"), pinned: pinned)
       case "deleteMessage": try chat.deleteMessage(value("id"))
       case "retryMessage": try chat.retryMessage(value("id"))
       case "restartMessage": try chat.retryMessage(value("id"), restarting: true)
@@ -511,7 +516,7 @@ import Observation
         }.joined(separator: "\n")
         return ["id": message.id, "role": calls.isEmpty && results.isEmpty ? message.role.rawValue : "tool",
           "text": ([text] + calls + results).filter { !$0.isEmpty }.joined(separator: "\n\n"),
-          "partialReply": message.isPartialReply,
+          "partialReply": message.isPartialReply, "pinned": message.isPinned,
           "attachments": Self.attachmentSummaries(message, directory: directory)]
       }
       do {
