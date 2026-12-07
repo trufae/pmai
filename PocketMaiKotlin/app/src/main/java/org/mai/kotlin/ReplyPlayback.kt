@@ -2,6 +2,8 @@ package org.mai.kotlin
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
@@ -15,6 +17,10 @@ import java.util.Locale
 
 internal class ReplyPlayback(private val context: Context) {
     private val handler = Handler(Looper.getMainLooper())
+    private val audioManager = context.getSystemService(AudioManager::class.java)
+    private val audioAttributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
+    private var focus: AudioFocusRequest? = null
     private var engine: TextToSpeech? = null
     private var generation = 0
     var active by mutableStateOf(false)
@@ -47,6 +53,8 @@ internal class ReplyPlayback(private val context: Context) {
         engine?.stop()
         engine?.shutdown()
         engine = null
+        focus?.let { audioManager.abandonAudioFocusRequest(it) }
+        focus = null
     }
 
     private fun read(speaker: TextToSpeech, request: Int, text: String) {
@@ -58,8 +66,18 @@ internal class ReplyPlayback(private val context: Context) {
             fail("Install an offline voice for your language in Android’s text-to-speech settings.")
             return
         }
-        speaker.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
-            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+        speaker.setAudioAttributes(audioAttributes)
+        val focusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+            .setAudioAttributes(audioAttributes)
+            .setOnAudioFocusChangeListener({ change ->
+                if (change < 0 && generation == request) fail("Read aloud was interrupted.")
+            }, handler)
+            .build()
+        if (audioManager.requestAudioFocus(focusRequest) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+            fail("Audio is unavailable. Try reading aloud again in a moment.")
+            return
+        }
+        focus = focusRequest
         val chunks = replySpeechChunks(text.trim(), TextToSpeech.getMaxSpeechInputLength()).filter(String::isNotBlank)
         var index = 0
         fun enqueue() {
