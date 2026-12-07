@@ -1,5 +1,6 @@
 package org.mai.kotlin
 
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.view.WindowManager
@@ -43,10 +44,7 @@ class MainActivity : ComponentActivity() {
                     isAppearanceLightNavigationBars = lightBarBackground
                 }
             }
-            val colors = if (android.os.Build.VERSION.SDK_INT >= 31) {
-                if (dark) dynamicDarkColorScheme(this) else dynamicLightColorScheme(this)
-            } else if (dark) darkColorScheme(primary = Color(0xFFB6C4FF)) else lightColorScheme(primary = Color(0xFF455CA8))
-            MaterialTheme(colorScheme = colors) {
+            MaterialTheme(colorScheme = pocketMaiColors(this, dark)) {
                 val state by model.state.collectAsStateWithLifecycle()
                 DisposableEffect(state.isIncognito) {
                     if (android.os.Build.VERSION.SDK_INT >= 33) {
@@ -91,3 +89,7 @@ class MainActivity : ComponentActivity() {
         super.onStop()
     }
 }
+
+internal fun pocketMaiColors(context: Context, dark: Boolean): ColorScheme = if (android.os.Build.VERSION.SDK_INT >= 31) {
+    if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+} else if (dark) darkColorScheme(primary = Color(0xFFB6C4FF)) else lightColorScheme(primary = Color(0xFF455CA8))

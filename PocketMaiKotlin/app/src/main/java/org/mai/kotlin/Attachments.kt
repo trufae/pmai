@@ -28,9 +28,7 @@ data class Attachment(val path: String, val name: String, val mime: String) {
 internal object AttachmentImporter {
     fun import(context: Context, uri: Uri, canAttachImages: Boolean): List<Attachment> {
         val root = context.filesDir.resolve("pocketmai/incoming").apply { mkdirs() }
-        val name = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
-            if (it.moveToFirst()) it.getString(0) else null
-        }?.substringAfterLast('/')?.substringAfterLast('\\') ?: "document"
+        val name = context.sharedFilename(uri) ?: "document"
         val mime = context.contentResolver.getType(uri) ?: "application/octet-stream"
         if (mime.startsWith("image/")) {
             require(canAttachImages) { "This host does not accept photos. Choose another chat to attach the image." }
@@ -99,3 +97,8 @@ internal object AttachmentImporter {
         } catch (error: Exception) { file.delete(); throw error }
     }
 }
+
+internal fun Context.sharedFilename(uri: Uri): String? =
+    contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+        if (it.moveToFirst()) it.getString(0) else null
+    }?.substringAfterLast('/')?.substringAfterLast('\\')?.takeUnless(String::isBlank)
