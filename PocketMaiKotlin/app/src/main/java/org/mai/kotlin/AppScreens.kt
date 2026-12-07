@@ -327,6 +327,8 @@ private enum class ProviderRoute { ChooseModel, SetUp }
     onDetail: (Boolean) -> Unit, onHosts: () -> Unit, onPairHost: () -> Unit, onSettings: () -> Unit, onProviders: () -> Unit,
     onWorkspace: () -> Unit,
 ) {
+    var managingChatID by rememberSaveable { mutableStateOf<String?>(null) }
+    val manageChat: (String) -> Unit = { managingChatID = it }
     val starting = !detail && !state.isRemote && state.chats.isEmpty() && state.model.isBlank() &&
         drafts.keys.none { it.startsWith("local:") }
     val expanded = splitChats && !starting
@@ -342,7 +344,7 @@ private enum class ProviderRoute { ChooseModel, SetUp }
         listPane = {
             AnimatedPane(Modifier.preferredWidth(340.dp)) {
                 ChatList(state, drafts, model, Modifier.fillMaxWidth(), showSelection = !expanded || detail,
-                    onOpen = { onDetail(true) }, onHosts = onHosts, onWorkspace = onWorkspace,
+                    onOpen = { onDetail(true) }, onManageChat = manageChat, onHosts = onHosts, onWorkspace = onWorkspace,
                     starting = starting, onSetUp = {
                         onDetail(true)
                         onProviders()
@@ -359,11 +361,14 @@ private enum class ProviderRoute { ChooseModel, SetUp }
                 } else key(state.draftKey) {
                     ConversationScreen(state, drafts[state.draftKey] ?: ChatDraft(), model, Modifier.fillMaxWidth(), pickAttachments,
                         showBack = !expanded, onBack = { onDetail(false) }, onSettings = onSettings, onProviders = onProviders,
-                        onWorkspace = onWorkspace)
+                        onWorkspace = onWorkspace, onManageChat = manageChat)
                 }
             }
         },
     )
+    if (!state.isRemote && !state.isIncognito) state.chats.firstOrNull { it.id == managingChatID }?.let { chat ->
+        ChatHistorySheet(state, chat, model, onDismiss = { managingChatID = null })
+    }
 }
 
 private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
@@ -371,9 +376,9 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
 @Composable private fun ChatList(
     state: AppState, drafts: Map<String, ChatDraft>, model: MaiViewModel, modifier: Modifier, onOpen: () -> Unit, onHosts: () -> Unit,
     onWorkspace: () -> Unit, starting: Boolean, showSelection: Boolean, onSetUp: () -> Unit, onPairHost: () -> Unit,
+    onManageChat: (String) -> Unit,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
-    var moving by remember { mutableStateOf<ChatSummary?>(null) }
     val host = state.remote.hosts.firstOrNull { it.id == state.remote.hostID }
     val remote = state.isRemote
     val folder = if (remote) state.remote.folder else state.folderID
@@ -495,7 +500,11 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                                 supportingContent = { Text(draft?.let { "Draft · ${it.preview}" } ?: chat.subtitle,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                 leadingContent = { Icon(Icons.Outlined.ChatBubbleOutline, null) },
-                                trailingContent = { if (!state.isRemote) IconButton(onClick = { moving = chat }) { Icon(Icons.AutoMirrored.Outlined.DriveFileMove, "Move conversation to folder") } },
+                                trailingContent = if (remote) null else ({
+                                    IconButton(onClick = { onManageChat(chat.id) }, enabled = !state.isIncognito) {
+                                        Icon(Icons.Outlined.MoreVert, "Actions for ${chat.title}")
+                                    }
+                                }),
                                 colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent))
                         }
                     }
@@ -503,7 +512,6 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
             }
         }
     }
-    moving?.let { chat -> MoveChatSheet(state, chat, model, onDismiss = { moving = null }) }
 }
 
 @Composable private fun LazyRowFolders(remote: RemoteState, onSelect: (String) -> Unit) {
@@ -519,6 +527,7 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
     state: AppState, draft: ChatDraft, model: MaiViewModel, modifier: Modifier,
     pickAttachments: (String, DraftAttachmentSource) -> Unit,
     showBack: Boolean, onBack: () -> Unit, onSettings: () -> Unit, onProviders: () -> Unit, onWorkspace: () -> Unit,
+    onManageChat: (String) -> Unit,
 ) {
     val context = LocalContext.current
     val appearance = remember(context) { context.getSharedPreferences("appearance", Context.MODE_PRIVATE) }
@@ -651,6 +660,10 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                             if (state.isRemote) model.conversationFiles.exportMarkdown(state.activeTitle, messages)
                             else shareOptions = true
                         })
+                    if (!state.isRemote && !state.isIncognito && state.chats.any { it.id == state.chatID }) {
+                        DropdownMenuItem(text = { Text("Organize chat") }, leadingIcon = { Icon(Icons.Outlined.Folder, null) },
+                            onClick = { showActions = false; onManageChat(state.chatID) })
+                    }
                     DropdownMenuItem(text = { Text("Keep screen awake") },
                         trailingIcon = { Checkbox(checked = state.awake, onCheckedChange = null) },
                         onClick = { showActions = false; model.command("awake", "enabled" to (!state.awake).toString()) })

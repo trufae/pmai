@@ -382,6 +382,9 @@ import Observation
       case "open":
         guard let id = UUID(uuidString: value("id")) else { throw CocoaError(.coderInvalidValue) }
         try chat.openChat(id, restoreDraft: value("restoreDraft") == "true")
+      case "renameChat":
+        guard let id = UUID(uuidString: value("id")) else { throw CocoaError(.coderInvalidValue) }
+        try chat.renameChat(id, to: value("title"))
       case "openAlertChat":
         guard let request = UUID(uuidString: value("requestID")),
           let id = UUID(uuidString: value("chatID")) else { return }

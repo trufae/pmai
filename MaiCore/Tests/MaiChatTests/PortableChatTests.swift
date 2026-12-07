@@ -36,6 +36,28 @@ private func portableTestDirectory() -> URL {
 }
 
 @Test @MainActor
+func portableRenameKeepsTheOriginalConversation() async throws {
+  let directory = portableTestDirectory()
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let provider = PortableTestProvider()
+  let store = try PortableChat(directory: directory, makeProvider: { _ in provider })
+  try store.chooseModel("fixture-model")
+  await store.send("Original prompt")
+  let original = store.chat
+  try store.newChat()
+  let openID = store.chat.id
+  try store.renameChat(original.id, to: "  Named conversation  ")
+  #expect(store.chat.id == openID)
+  #expect(store.chats.first { $0.id == original.id }?.displayTitle == "Named conversation")
+
+  let reopened = try PortableChat(directory: directory)
+  try reopened.openChat(original.id)
+  #expect(reopened.chat.displayTitle == "Named conversation")
+  #expect(reopened.chat.messages == original.messages)
+  #expect(reopened.chat.sessionID == original.sessionID)
+}
+
+@Test @MainActor
 func portableSettingsAndPromptRoundTrip() throws {
   let directory = portableTestDirectory()
   defer { try? FileManager.default.removeItem(at: directory) }

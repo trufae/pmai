@@ -30,6 +30,7 @@ public struct PortableChatConfiguration: Codable, Sendable {
 
 public enum PortableChatError: LocalizedError {
   case invalidURL, missingModel, emptyPromptName, busy, lastProvider, providerUnavailable, incognitoProvider
+  case chatUnavailable, emptyChatTitle
 
   public var errorDescription: String? {
     switch self {
@@ -40,6 +41,8 @@ public enum PortableChatError: LocalizedError {
     case .lastProvider: "Add another provider before removing the last one."
     case .providerUnavailable: "This chat’s provider was removed. Select a provider before sending."
     case .incognitoProvider: "Choose a model provider that supports incognito chats."
+    case .chatUnavailable: "This saved chat is no longer available."
+    case .emptyChatTitle: "Enter a title for the chat."
     }
   }
 }
@@ -275,6 +278,24 @@ public final class PortableChat {
     try saveSettings()
   }
 
+  public func renameChat(_ id: UUID, to title: String) throws {
+    let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !title.isEmpty else { throw PortableChatError.emptyChatTitle }
+    try updateSavedChat(id) { $0.title = title }
+  }
+
+  private func updateSavedChat(_ id: UUID, change: (inout AgentChat) -> Void) throws {
+    guard !isGenerating || chat.id != id else { throw PortableChatError.busy }
+    guard !isIncognito, let saved = chats.first(where: { $0.id == id }) else {
+      throw PortableChatError.chatUnavailable
+    }
+    var updated = chat.id == id ? chat : saved
+    change(&updated)
+    updated.touch()
+    try saveChat(updated, evenIfDisposable: true)
+    if chat.id == id { chat = updated }
+  }
+
   /// Copies a conversation into the local library without changing the open
   /// conversation or overwriting another version of the same transcript.
   public func importConversation(_ conversation: AgentChat) async throws -> Bool {
@@ -428,7 +449,6 @@ public final class PortableChat {
       chat.primaryAgent = currentAgent()
       if let replacingMessages {
         chat.messages = replacingMessages
-        if replacingMessages.isEmpty { chat.title = AgentChat.placeholderTitle }
       }
       chat.messages.removeAll { $0.role == .system }
       if !chat.primaryAgent.instructions.isEmpty {
@@ -637,7 +657,11 @@ public final class PortableChat {
   private func persistChat() throws {
     chat.updatedAt = Date()
     guard !isIncognito else { return }
-    try files.save(chat)
+    try saveChat(chat)
+  }
+
+  private func saveChat(_ chat: AgentChat, evenIfDisposable: Bool = false) throws {
+    try files.save(chat, evenIfDisposable: evenIfDisposable)
     chats.removeAll { $0.id == chat.id }
     if !chat.isDisposable { chats.append(chat) }
     chats.sort(by: AgentChat.precedes)

@@ -1,0 +1,64 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+package org.mai.kotlin
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+
+private enum class HistoryAction { Menu, Rename, Move }
+
+@Composable internal fun ChatHistorySheet(state: AppState, chat: ChatSummary, model: MaiViewModel, onDismiss: () -> Unit) {
+    var action by rememberSaveable(chat.id) { mutableStateOf(HistoryAction.Menu) }
+    val canEdit = !state.generating || state.chatID != chat.id
+    when (action) {
+        HistoryAction.Menu -> ModalBottomSheet(onDismissRequest = onDismiss) {
+            Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
+                Text(chat.title, Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+                    style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                ListItem(headlineContent = { Text("Rename") }, leadingContent = { Icon(Icons.Outlined.Edit, null) },
+                    modifier = Modifier.clickable(enabled = canEdit) { action = HistoryAction.Rename })
+                ListItem(headlineContent = { Text("Move to folder") }, leadingContent = { Icon(Icons.AutoMirrored.Outlined.DriveFileMove, null) },
+                    modifier = Modifier.clickable { action = HistoryAction.Move })
+            }
+        }
+        HistoryAction.Rename -> {
+            var title by rememberSaveable(chat.id) { mutableStateOf(chat.title) }
+            val newTitle = title.trim()
+            val canSave = canEdit && newTitle.isNotEmpty() && newTitle != chat.title
+            val save = {
+                model.command("renameChat", "id" to chat.id, "title" to newTitle)
+                onDismiss()
+            }
+            AlertDialog(onDismissRequest = onDismiss, title = { Text("Rename chat") }, text = {
+                OutlinedTextField(title, { title = it }, label = { Text("Chat title") }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { if (canSave) save() }))
+            }, confirmButton = { TextButton(onClick = save, enabled = canSave) { Text("Save") } },
+                dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
+        }
+        HistoryAction.Move -> MoveChatSheet(state, chat, model, onDismiss)
+    }
+}
