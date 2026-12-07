@@ -16,7 +16,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import org.json.JSONObject
 
 @Composable internal fun AgentSettings(state: AppState, model: MaiViewModel, section: String, modifier: Modifier) {
     var query by rememberSaveable(section) { mutableStateOf("") }
@@ -28,10 +27,7 @@ import org.json.JSONObject
     var removeSkill by remember { mutableStateOf<SkillInfo?>(null) }
     val editable = !state.generating
     LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (section != "Remote") item {
-            Text("On this device", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-            if (state.isRemote) Text("These settings apply to local chats. The Remote tab controls the connected host.", style = MaterialTheme.typography.bodySmall)
-        }
+        item { SectionLabel("On this device") }
         when (section) {
             "Tools" -> {
                 item { Text("Give your assistant tools", style = MaterialTheme.typography.headlineSmall) }
@@ -93,32 +89,7 @@ import org.json.JSONObject
                 }
                 if (state.agent.skills.isEmpty()) item { EmptyState(Icons.Outlined.AutoAwesome, "Build your own playbook", "Add instructions for a task you repeat, with a description of when the assistant should use them.") }
             }
-            "Remote" -> {
-                item { Text("Remote chat settings", style = MaterialTheme.typography.headlineSmall) }
-                item { Text("These options come from the connected host. Its tools, skills and MCP services run there; permission requests appear on this device.") }
-                if (state.remote.options.isEmpty()) item { EmptyState(Icons.Outlined.Tune, "Open a remote chat", "Connect to a saved conversation to load the host’s available models and tool settings.") }
-                items(state.remote.options, key = { it.getString("id") }) { option ->
-                    val id = option.getString("id")
-                    if (option.getString("type") == "boolean") ListItem(headlineContent = { Text(option.getString("name")) },
-                        supportingContent = { Text(option.optString("description")) },
-                        trailingContent = { Switch(option.getBoolean("currentValue"), { model.command("remoteOption", "id" to id, "value" to it.toString()) }, enabled = !state.remote.busy) })
-                    else {
-                        var menu by remember { mutableStateOf(false) }
-                        val choices = option.optJSONArray("options").objects()
-                        val current = option.getString("currentValue")
-                        ListItem(headlineContent = { Text(option.getString("name")) }, supportingContent = {
-                            Text(choices.firstOrNull { it.getString("value") == current }?.getString("name") ?: current)
-                        }, trailingContent = { Box {
-                            IconButton(onClick = { menu = true }, enabled = !state.remote.busy) { Icon(Icons.Outlined.ArrowDropDown, "Choose ${option.getString("name")}") }
-                            DropdownMenu(menu, { menu = false }) { choices.forEach { choice ->
-                                DropdownMenuItem(text = { Text(choice.getString("name")) }, onClick = {
-                                    menu = false; model.command("remoteOption", "id" to id, "value" to JSONObject.quote(choice.getString("value")))
-                                })
-                            } }
-                        } })
-                    }
-                }
-            }
+
         }
     }
     if (addingMcp || editingMcp != null) {

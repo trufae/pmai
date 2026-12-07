@@ -287,11 +287,14 @@ private typealias RemoteMessage = ACPConversationMessage
   }
 
   func setOption(_ id: String, value: String) {
-    guard !busy, let client else { return }
-    run {
+    guard !busy, connected, let client else { return }
+    run(disconnectOnFailure: false) {
+      let attempt = self.generation
       let value = try JSONDecoder().decode(JSONValue.self, from: Data(value.utf8))
       _ = try await client.setConfigurationOption(id: id, value: value)
-      self.options = try await client.configurationOptions()
+      let updated = try await client.configurationOptions()
+      guard self.generation == attempt, !Task.isCancelled else { return }
+      self.options = updated
     }
   }
 
@@ -443,7 +446,8 @@ private typealias RemoteMessage = ACPConversationMessage
   }
 
   private func run(
-    discovery: Bool = false, onFinish: (() -> Void)? = nil, _ body: @escaping @MainActor () async throws -> Void
+    discovery: Bool = false, disconnectOnFailure: Bool = true,
+    onFinish: (() -> Void)? = nil, _ body: @escaping @MainActor () async throws -> Void
   ) {
     guard operation == nil else { return }
     busy = !discovery
@@ -460,12 +464,14 @@ private typealias RemoteMessage = ACPConversationMessage
       } catch {
         guard generation == attempt else { return }
         self.error = error is CancellationError ? "" : error.localizedDescription
-        connected = false
-        status = error is CancellationError ? "Stopped" : "Connection failed"
-        await client?.disconnect()
-        guard generation == attempt else { return }
-        do { try await persistConversation() } catch {
-          if generation == attempt { self.error = error.localizedDescription }
+        if disconnectOnFailure {
+          connected = false
+          status = error is CancellationError ? "Stopped" : "Connection failed"
+          await client?.disconnect()
+          guard generation == attempt else { return }
+          do { try await persistConversation() } catch {
+            if generation == attempt { self.error = error.localizedDescription }
+          }
         }
       }
       guard generation == attempt else { return }

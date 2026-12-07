@@ -354,7 +354,13 @@ import Observation
         let id = value("id")
         if !id.isEmpty, UUID(uuidString: id) == nil { return }
         remote.answer(value("option").isEmpty ? nil : value("option"), id: UUID(uuidString: id))
-      case "remoteOption": remote.setOption(value("id"), value: value("value"))
+      case "remoteOption":
+        guard value("hostID").isEmpty || (remote.selectedHostID == value("hostID")
+          && remote.conversationID == value("conversationID")) else {
+          remote.error = "The selected remote chat changed. Reopen its settings to make changes."
+          return
+        }
+        remote.setOption(value("id"), value: value("value"))
       case "provider":
         guard !chat.isGenerating, !chat.isLoadingModels else { throw PortableChatError.busy }
         chat.baseURL = value("baseURL")

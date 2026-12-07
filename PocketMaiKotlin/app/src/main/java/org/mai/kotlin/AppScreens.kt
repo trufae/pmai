@@ -252,9 +252,11 @@ private enum class ProviderRoute { ChooseModel, SetUp }
                             destination = Destination.Chats; detail = false
                         })
                         Destination.Apps -> WebXdcLibrary(state, model, onOpen = { runningApp = it })
-                        Destination.Settings -> SettingsScreen(state, model, theme, onTheme,
-                            onProviders = { providerRoute = ProviderRoute.ChooseModel },
-                            onConversationFiles = { conversationFiles = true })
+                        Destination.Settings -> key(state.remote.hostID, state.remote.conversationID) {
+                            SettingsScreen(state, model, theme, onTheme,
+                                onProviders = { providerRoute = ProviderRoute.ChooseModel },
+                                onConversationFiles = { conversationFiles = true })
+                        }
                     }
                 }
             }
@@ -546,8 +548,9 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
             onPrevious = { searchIndex = (selectedIndex + matches.size - 1) % matches.size },
             onNext = { searchIndex = (selectedIndex + 1) % matches.size }, onClose = closeSearch)
         else TopAppBar(title = {
-            val titleAction = if (state.isRemote) Modifier else Modifier.clickable(
-                role = Role.Button, onClickLabel = "Choose provider and model", onClick = onProviders,
+            val titleAction = Modifier.clickable(
+                role = Role.Button, onClickLabel = if (state.isRemote) "Open host settings" else "Choose provider and model",
+                onClick = if (state.isRemote) onSettings else onProviders,
             )
             Row(titleAction.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -561,7 +564,7 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                         style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                if (!state.isRemote) Icon(Icons.Outlined.ArrowDropDown, null, Modifier.size(20.dp))
+                Icon(Icons.Outlined.ArrowDropDown, null, Modifier.size(20.dp))
             }
         }, navigationIcon = {
             if (showBack) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back to chats") }
@@ -888,26 +891,30 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
     state: AppState, model: MaiViewModel, theme: String, onTheme: (String) -> Unit, onProviders: () -> Unit,
     onConversationFiles: () -> Unit,
 ) {
-    var section by rememberSaveable { mutableStateOf("General") }
+    var section by rememberSaveable { mutableStateOf(if (state.isRemote) "Host" else "General") }
     var editingPrompt by remember { mutableStateOf<Prompt?>(null) }
     var addingPrompt by remember { mutableStateOf(false) }
-    val sections = listOf("General", "Tools", "MCP", "Skills", "Pebble") + if (state.isRemote) listOf("Remote") else emptyList()
+    val sections = if (state.isRemote) listOf("Host", "Tools", "App") else listOf("General", "Tools", "MCP", "Skills", "Pebble")
     Scaffold(topBar = { Column {
-        TopAppBar(title = { Text("Settings") })
+        TopAppBar(title = { Text(if (state.isRemote) "Remote chat settings" else "Settings") })
         SecondaryScrollableTabRow(selectedTabIndex = sections.indexOf(section).coerceAtLeast(0), edgePadding = 12.dp) {
             sections.forEach { name -> Tab(selected = name == section, onClick = { section = name }, text = { Text(name) }) }
         }
     } }) { padding ->
+        if (state.isRemote && section != "App") {
+            RemoteChatSettings(state.remote, tools = section == "Tools", model = model, modifier = Modifier.padding(padding))
+            return@Scaffold
+        }
         if (section == "Pebble") {
             PebbleSettings(state.pebble, model, Modifier.padding(padding))
             return@Scaffold
         }
-        if (section != "General") {
+        if (!state.isRemote && section != "General") {
             AgentSettings(state, model, section, Modifier.padding(padding))
             return@Scaffold
         }
         LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            item {
+            if (!state.isRemote) item {
                 ListItem(headlineContent = { Text("Providers & models") },
                     supportingContent = { Text(state.model.ifBlank { "Set up a provider or choose a model" }) },
                     leadingContent = { Icon(Icons.Outlined.Tune, null) },
@@ -918,20 +925,19 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                     leadingContent = { Icon(Icons.Outlined.FolderOpen, null) },
                     trailingContent = { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null) },
                     modifier = Modifier.clickable(onClick = onConversationFiles))
-                ChatNotificationSettings(model.chatNotifications)
-                HorizontalDivider()
             }
+            item { ChatNotificationSettings(model.chatNotifications); HorizontalDivider() }
             item { Text("Appearance", style = MaterialTheme.typography.titleMedium) }
             item { SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                 listOf("system", "light", "dark").forEachIndexed { index, item ->
                     SegmentedButton(selected = theme == item, onClick = { onTheme(item) }, shape = SegmentedButtonDefaults.itemShape(index, 3)) { Text(item.replaceFirstChar { it.uppercase() }) }
                 }
             } }
-            item { HorizontalDivider(); Spacer(Modifier.height(16.dp)); Row(verticalAlignment = Alignment.CenterVertically) {
+            if (!state.isRemote) item { HorizontalDivider(); Spacer(Modifier.height(16.dp)); Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("System prompts", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
                 IconButton(onClick = { addingPrompt = true }, enabled = !state.generating) { Icon(Icons.Outlined.Add, "Add prompt") }
             } }
-            items(state.prompts, key = { it.id }) { prompt ->
+            if (!state.isRemote) items(state.prompts, key = { it.id }) { prompt ->
                 ListItem(headlineContent = { Text(prompt.name) }, supportingContent = { Text(prompt.text, maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     leadingContent = { RadioButton(selected = prompt.id == state.selectedPromptID, onClick = null) },
                     trailingContent = { IconButton(onClick = { editingPrompt = prompt }, enabled = !state.generating) { Icon(Icons.Outlined.Edit, "Edit prompt") } },
@@ -964,7 +970,7 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
         Text(description, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
-@Composable private fun SectionLabel(text: String) { Text(text, Modifier.padding(horizontal = 20.dp, vertical = 14.dp), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary) }
+@Composable internal fun SectionLabel(text: String) { Text(text, Modifier.padding(horizontal = 20.dp, vertical = 14.dp), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary) }
 private fun dateGroup(timestamp: Long): String {
     val date = Instant.ofEpochMilli(timestamp).atZone(ZoneId.systemDefault()).toLocalDate()
     val today = LocalDate.now()
