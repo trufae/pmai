@@ -61,6 +61,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.window.core.layout.WindowSizeClass
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.LocalDate
@@ -105,7 +106,7 @@ private enum class ProviderRoute { ChooseModel, SetUp }
 @OptIn(ExperimentalMaterial3AdaptiveApi::class)
 @Composable internal fun PocketMaiApp(
     state: AppState, drafts: Map<String, ChatDraft>, model: MaiViewModel, theme: String, onTheme: (String) -> Unit,
-    initialChatID: String?, invitation: String, consumeInvitation: () -> Unit,
+    invitation: String, consumeInvitation: () -> Unit,
 ) {
     val terminal = model.terminals.visible
     val pickAttachments = rememberDraftAttachmentPicker(model)
@@ -118,7 +119,7 @@ private enum class ProviderRoute { ChooseModel, SetUp }
     var runningApp by rememberSaveable { mutableStateOf("") }
     var providerRoute by rememberSaveable { mutableStateOf<ProviderRoute?>(null) }
     var conversationFiles by rememberSaveable { mutableStateOf(false) }
-    var launchChatID by rememberSaveable { mutableStateOf(initialChatID) }
+    val launchChatKey = model.launchChatKey
     var openingLocalChatID by rememberSaveable { mutableStateOf<String?>(null) }
     val screenState = rememberSaveableStateHolder()
     val windowInfo = currentWindowAdaptiveInfo()
@@ -127,7 +128,7 @@ private enum class ProviderRoute { ChooseModel, SetUp }
         windowInfo.windowSizeClass.isHeightAtLeastBreakpoint(WindowSizeClass.HEIGHT_DP_MEDIUM_LOWER_BOUND)
     LaunchedEffect(invitation) {
         if (invitation.isNotEmpty()) {
-            launchChatID = null
+            model.finishLaunchNavigation()
             openingLocalChatID = null
             providerRoute = null
             hostInvitation = invitation; addingHost = true; destination = Destination.Hosts
@@ -164,30 +165,39 @@ private enum class ProviderRoute { ChooseModel, SetUp }
         }
     }
     val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
     val alertKey by model.chatAlert.collectAsStateWithLifecycle()
     val share by model.incomingShares.state.collectAsStateWithLifecycle()
-    LaunchedEffect(launchChatID) {
-        val id = launchChatID ?: return@LaunchedEffect
-        launchChatID = null
-        if (state.isRemote || state.isIncognito || addingHost || destination != Destination.Chats ||
-            alertKey != null || share.content != null || share.error != null) return@LaunchedEffect
-        val hasDraft = localDraftKey(id) in drafts
-        if (!hasDraft && state.chats.none { it.id == id }) return@LaunchedEffect
-        if (state.chatID == id) detail = true
-        else {
-            openingLocalChatID = id
-            model.command("open", "id" to id, "restoreDraft" to hasDraft.toString())
+    val hasLaunchIntent = alertKey != null || invitation.isNotEmpty() || share.content != null || share.error != null
+    LaunchedEffect(launchChatKey, hasLaunchIntent) {
+        if (launchChatKey == null) return@LaunchedEffect
+        val target = ChatTarget.fromKey(launchChatKey)
+        if (hasLaunchIntent || state.isIncognito || target == null) {
+            model.finishLaunchNavigation()
+            return@LaunchedEffect
+        }
+        val hasDraft = target.hostID.isEmpty() && target.key in drafts
+        detail = if (hasDraft && state.draftKey != target.key) {
+            openingLocalChatID = target.chatID
+            model.command("open", "id" to target.chatID, "restoreDraft" to "true")
+            false
+        } else if (target.hostID.isNotEmpty() || hasDraft || state.chats.any { it.id == target.chatID }) {
+            model.openSavedChat(target)
+        } else false
+        model.finishLaunchNavigation()
+        if (target.hostID.isNotEmpty() && !detail) {
+            scope.launch { snackbar.showSnackbar("This remote chat could not be opened.") }
         }
     }
-    val localChatID = state.chatID.takeIf { detail && !state.isRemote }
-    val canSaveLocalChat = !state.isIncognito && launchChatID == null && openingLocalChatID == null
-    LaunchedEffect(localChatID, canSaveLocalChat) {
-        if (canSaveLocalChat) model.lastLocalChatID = localChatID
+    val chatKey = state.draftKey.takeIf { detail }
+    val canSaveChat = !state.isIncognito && launchChatKey == null && openingLocalChatID == null
+    LaunchedEffect(chatKey, canSaveChat) {
+        if (canSaveChat) model.lastChatKey = chatKey
     }
     LaunchedEffect(alertKey) {
-        val target = alertKey?.let(ChatAlertTarget::fromKey) ?: return@LaunchedEffect
+        val target = alertKey?.let(ChatTarget::fromKey) ?: return@LaunchedEffect
         openingLocalChatID = null
-        val opened = model.openChatAlert(target)
+        val opened = model.openSavedChat(target)
         model.dismissChatAlert(target)
         if (opened) {
             model.terminals.dismiss()
@@ -244,6 +254,10 @@ private enum class ProviderRoute { ChooseModel, SetUp }
             snackbar.showSnackbar(error, actionLabel = "Dismiss", duration = SnackbarDuration.Long)
             model.command("dismissError")
         }
+    }
+    if (launchChatKey != null) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        return
     }
     PendingToolApproval(state, model)
     if (runningApp.isNotEmpty()) {
@@ -606,8 +620,7 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                 if (state.awake) AwakeIndicator()
                 Column(Modifier.weight(1f, fill = false)) {
                     Text(state.activeTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    val subtitle = if (state.isRemote && state.remote.connected) state.remote.workspaceLabel
-                        else if (state.isRemote) state.remote.status.ifBlank { state.remote.workspaceLabel }
+                    val subtitle = if (state.isRemote) state.remote.workspaceLabel
                         else state.model.ifBlank { "Choose a model" }
                     Text(subtitle,
                         style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -668,6 +681,15 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
             Column(Modifier.imePadding().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp)) {
                 if (!state.isRemote && state.model.isEmpty()) TextButton(onClick = onProviders) {
                     Icon(Icons.Outlined.Settings, null); Spacer(Modifier.width(8.dp)); Text("Set up a provider")
+                }
+                if (state.isRemote && !state.remote.connected && !state.remote.busy && state.remote.conversationID.isNotEmpty()) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(state.remote.status.ifBlank { "Disconnected" }, Modifier.weight(1f),
+                            style = MaterialTheme.typography.labelMedium)
+                        TextButton(onClick = {
+                            model.command("remoteOpen", "id" to state.remote.conversationID, "cwd" to state.remote.folder)
+                        }) { Text("Reconnect") }
+                    }
                 }
                 if (draftKey != null) ComposerAttachments(draft.attachments) { item -> model.removeAttachment(draftKey, item) }
                 if (dictating) Text(if (dictation.phase == DictationPhase.Listening) "Listening…" else "Transcribing…",

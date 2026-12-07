@@ -310,11 +310,15 @@ class MaiViewModel(application: Application, private val saved: SavedStateHandle
     internal val incomingShares = IncomingShares(application, repository.drafts, saved, viewModelScope)
     internal val chatNotifications = repository.chatNotifications
     internal val chatAlert = saved.getStateFlow<String?>("chatAlert", null)
-    internal var lastLocalChatID: String?
-        get() = navigation.getString("openLocalChat", null)
+    internal var lastChatKey: String?
+        get() = navigation.getString("openChat", null)
+            ?: navigation.getString("openLocalChat", null)?.let(::localDraftKey)
         set(value) {
-            if (value != lastLocalChatID) navigation.edit().putString("openLocalChat", value).apply()
+            if (value != lastChatKey) navigation.edit().remove("openLocalChat").putString("openChat", value).apply()
         }
+    internal var launchChatKey by mutableStateOf<String?>(null)
+        private set
+    private var initializedNavigation = false
     internal var importingAttachmentsFor by mutableStateOf<String?>(null)
         private set
     internal var attachmentError by mutableStateOf<String?>(null)
@@ -355,13 +359,21 @@ class MaiViewModel(application: Application, private val saved: SavedStateHandle
 
     fun openTerminal() = repository.openTerminal()
 
-    internal fun requestChatAlert(target: ChatAlertTarget) { saved["chatAlert"] = target.key }
+    internal fun initializeNavigation(restoreChat: Boolean) {
+        if (initializedNavigation) return
+        initializedNavigation = true
+        if (restoreChat) launchChatKey = lastChatKey
+    }
 
-    internal fun dismissChatAlert(target: ChatAlertTarget) {
+    internal fun finishLaunchNavigation() { launchChatKey = null }
+
+    internal fun requestChatAlert(target: ChatTarget) { saved["chatAlert"] = target.key }
+
+    internal fun dismissChatAlert(target: ChatTarget) {
         if (chatAlert.value == target.key) saved["chatAlert"] = null
     }
 
-    internal suspend fun openChatAlert(target: ChatAlertTarget): Boolean {
+    internal suspend fun openSavedChat(target: ChatTarget): Boolean {
         val current = state.first { it.ready && (it.draftKey == target.key || (!it.generating && !it.remote.busy)) }
         if (current.draftKey == target.key) return true
         val id = UUID.randomUUID().toString().uppercase(Locale.ROOT)

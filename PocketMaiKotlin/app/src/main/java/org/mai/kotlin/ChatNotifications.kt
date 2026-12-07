@@ -29,36 +29,11 @@ import androidx.compose.ui.semantics.Role
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import org.json.JSONObject
-import java.util.Locale
-import java.util.UUID
 
-data class ChatAlertTarget(val chatID: String, val hostID: String = "") {
-    val key get() = if (hostID.isEmpty()) localDraftKey(chatID) else remoteDraftKey(hostID, chatID)
-
-    companion object {
-        fun fromKey(key: String): ChatAlertTarget? {
-            val parts = key.split(':')
-            return when {
-                parts.size == 2 && parts[0] == "local" -> parse(parts[1], "")
-                parts.size == 3 && parts[0] == "remote" -> parse(parts[2], parts[1])
-                else -> null
-            }
-        }
-
-        internal fun parse(chatID: String, hostID: String): ChatAlertTarget? {
-            fun canonical(value: String): String? = try {
-                UUID.fromString(value).toString().takeIf { it.equals(value, ignoreCase = true) }?.uppercase(Locale.ROOT)
-            } catch (_: IllegalArgumentException) { null }
-            val host = if (hostID.isEmpty()) "" else canonical(hostID) ?: return null
-            return ChatAlertTarget(canonical(chatID) ?: return null, host)
-        }
-    }
-}
-
-data class ChatReplyCompletion(val id: String, val target: ChatAlertTarget) {
+data class ChatReplyCompletion(val id: String, val target: ChatTarget) {
     companion object {
         internal fun decode(json: JSONObject?): ChatReplyCompletion? {
-            val target = json?.let { ChatAlertTarget.parse(it.optString("chatID"), it.optString("hostID")) } ?: return null
+            val target = json?.let { ChatTarget.parse(it.optString("chatID"), it.optString("hostID")) } ?: return null
             val id = json.optString("id").takeIf(String::isNotEmpty) ?: return null
             return ChatReplyCompletion(id, target)
         }
@@ -70,10 +45,10 @@ data class ChatAlertReceipt(val id: String, val opened: Boolean)
 private const val notificationEntry = "org.mai.kotlin.ChatNotificationTarget"
 private const val notificationAction = "org.mai.kotlin.OPEN_CHAT_NOTIFICATION"
 
-internal fun Intent.chatAlertTarget(): ChatAlertTarget? {
+internal fun Intent.chatAlertTarget(): ChatTarget? {
     if (action != notificationAction || component?.className != notificationEntry) return null
     val route = data?.takeIf { it.scheme == "pocketmai-internal" && it.authority == "chat" } ?: return null
-    return route.lastPathSegment?.let(ChatAlertTarget::fromKey)
+    return route.lastPathSegment?.let(ChatTarget::fromKey)
 }
 
 internal enum class ChatAlertKind(val channel: String, val nameInSettings: String, val id: Int,
@@ -116,7 +91,7 @@ internal class ChatNotifications(private val context: Context) {
         }
     }
 
-    private fun post(kind: ChatAlertKind, target: ChatAlertTarget) {
+    private fun post(kind: ChatAlertKind, target: ChatTarget) {
         if (appVisible || !enabled(kind) || !systemEnabled()) return
         manager.createNotificationChannel(NotificationChannel(kind.channel, kind.nameInSettings, NotificationManager.IMPORTANCE_DEFAULT))
         val intent = Intent(notificationAction).setClassName(context, notificationEntry)
@@ -138,13 +113,13 @@ internal class ChatNotifications(private val context: Context) {
         }
     }
 
-    private fun pendingApprovals(state: AppState): Map<ChatAlertTarget, Set<String>> = buildMap {
-        if (!state.isIncognito && state.agent.approvals.isNotEmpty()) ChatAlertTarget.parse(state.chatID, "")?.let { target ->
+    private fun pendingApprovals(state: AppState): Map<ChatTarget, Set<String>> = buildMap {
+        if (!state.isIncognito && state.agent.approvals.isNotEmpty()) ChatTarget.parse(state.chatID, "")?.let { target ->
             put(target, state.agent.approvals.map { it.id }.toSet())
         }
         val remote = state.remote
         if (remote.permissionID.isNotEmpty() && remote.hostID.isNotEmpty()) {
-            ChatAlertTarget.parse(remote.conversationID, remote.hostID)?.let { target -> put(target, setOf(remote.permissionID)) }
+            ChatTarget.parse(remote.conversationID, remote.hostID)?.let { target -> put(target, setOf(remote.permissionID)) }
         }
     }
 }
