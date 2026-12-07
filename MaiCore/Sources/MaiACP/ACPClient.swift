@@ -536,7 +536,7 @@ public actor ACPClient {
     } catch {
       await disconnect()
       try Task.checkCancellation()
-      if transport is ForwirohWebSocketTransport { throw error }
+      if transport is NIOWebSocketTransport { throw error }
       if !(error is CancellationError), !transport.recentErrorOutput.isEmpty {
         throw ACPClientError.launchFailed(
           command: configuration.command, detail: transport.recentErrorOutput)
@@ -818,6 +818,14 @@ public actor ACPClient {
     -> any JSONRPCTransport
   {
     if url.scheme != "forwiroh" {
+      #if os(Android)
+        // FoundationNetworking can stall after a successful WebSocket upgrade on Android.
+        if url.scheme?.lowercased() == "ws" {
+          let transport = try NIOWebSocketTransport(url: url, bearerToken: configuration.bearerToken, overForwiroh: false)
+          try await transport.waitForUpgrade()
+          return transport
+        }
+      #endif
       return try WebSocketJSONRPCTransport(url: url, bearerToken: configuration.bearerToken)
     }
     if pairing {
@@ -826,14 +834,9 @@ public actor ACPClient {
     let tunnel = try await ForwirohRemote.shared.connect(url: url)
     do {
       try Task.checkCancellation()
-      let transport = try ForwirohWebSocketTransport(
+      let transport = try NIOWebSocketTransport(
         url: tunnel.url, bearerToken: configuration.bearerToken)
-      try await withTaskCancellationHandler {
-        try await transport.waitForUpgrade()
-        try Task.checkCancellation()
-      } onCancel: {
-        transport.close()
-      }
+      try await transport.waitForUpgrade()
       forwirohTunnel = tunnel
       return transport
     } catch {
@@ -999,7 +1002,7 @@ public actor ACPClient {
     } catch {
       await disconnect()
       try Task.checkCancellation()
-      if transport is ForwirohWebSocketTransport { throw error }
+      if transport is NIOWebSocketTransport { throw error }
       throw ACPClientError.launchFailed(
         command: configuration.command,
         detail: transport.recentErrorOutput.isEmpty

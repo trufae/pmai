@@ -28,13 +28,14 @@ import Testing
 }
 
 #if os(macOS) || os(Linux)
-  @Test func forwirohWebSocketKeepsHTTP401DistinctFromTransportFailure() async throws {
+  @Test(arguments: [true, false]) func webSocketKeepsHTTP401DistinctFromTransportFailure(overForwiroh: Bool) async throws {
     let server = Process()
     let ready = Pipe()
+    let path = overForwiroh ? "/acp" : "/my%20gateway/acp/"
     server.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
     server.standardOutput = ready
     server.arguments = ["-u", "-c", #"""
-      import socket
+      import socket, sys
       with socket.socket() as server:
           server.bind(('127.0.0.1', 0))
           server.listen()
@@ -49,8 +50,9 @@ import Testing
                   if not data:
                       raise RuntimeError('WebSocket request closed prematurely')
                   request += data
+              assert request.split(b'\r\n', 1)[0].split(b' ')[1] == sys.argv[1].encode()
               connection.sendall(b'HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n')
-      """#]
+      """#, path]
     try server.run()
     defer {
       if server.isRunning { server.terminate() }
@@ -58,8 +60,8 @@ import Testing
     }
     let port = try #require(Int(String(decoding: ready.fileHandleForReading.availableData, as: UTF8.self)
       .trimmingCharacters(in: .whitespacesAndNewlines)))
-    let transport = try ForwirohWebSocketTransport(
-      url: #require(URL(string: "ws://127.0.0.1:\(port)/acp")), bearerToken: "fixture")
+    let transport = try NIOWebSocketTransport(
+      url: #require(URL(string: "ws://127.0.0.1:\(port)\(path)")), bearerToken: "fixture", overForwiroh: overForwiroh)
     defer { transport.close() }
     await #expect(throws: ACPClientError.gatewayUnauthorized) {
       try await transport.waitForUpgrade()

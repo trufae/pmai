@@ -81,7 +81,7 @@ func acpResumableGateway() async throws {
     "_meta": .object(["pmai": .object(["resumeId": .string(resumeID)])]),
   ])
   let firstPermission = AsyncStream<JSONValue>.makeStream()
-  let firstTransport = try ForwirohWebSocketTransport(url: url, bearerToken: token)
+  let firstTransport = try NIOWebSocketTransport(url: url, bearerToken: token)
   let first = JSONRPCPeer(transport: firstTransport, onRequest: { _, params in
     firstPermission.continuation.yield(params ?? .null)
     // Closing the peer cancels this handler, without sending a denial to the worker.
@@ -101,7 +101,7 @@ func acpResumableGateway() async throws {
   let decisions = AsyncStream<JSONValue>.makeStream()
   let states = AsyncStream<Bool>.makeStream()
   let arrivals = AsyncStream<Bool>.makeStream()
-  let second = JSONRPCPeer(transport: try ForwirohWebSocketTransport(url: url, bearerToken: token), onRequest: { _, params in
+  let second = JSONRPCPeer(transport: try NIOWebSocketTransport(url: url, bearerToken: token), onRequest: { _, params in
     replayed.continuation.yield(params ?? .null)
     for await decision in decisions.stream { return decision }
     throw CancellationError()

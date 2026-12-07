@@ -5,9 +5,8 @@ import NIOHTTP1
 import NIOPosix
 import NIOWebSocket
 
-/// The loopback WebSocket leg of an encrypted Forwiroh TCP tunnel.
-/// SwiftNIO handles the upgrade and frames consistently on Apple, Linux and Android.
-final class ForwirohWebSocketTransport: JSONRPCTransport, @unchecked Sendable {
+/// A cleartext WebSocket on a direct connection or inside an encrypted Forwiroh tunnel.
+final class NIOWebSocketTransport: JSONRPCTransport, @unchecked Sendable {
   private static let group = MultiThreadedEventLoopGroup(numberOfThreads: 1)
   fileprivate static let maximumSize = 16 * 1024 * 1024
   private let lock = NSLock()
@@ -16,46 +15,42 @@ final class ForwirohWebSocketTransport: JSONRPCTransport, @unchecked Sendable {
   private var channel: Channel?
   private var tasks: [Task<Void, Never>] = []
   private var upgradeResolved = false
+  private let overForwiroh: Bool
   private let ready: EventLoopPromise<Void>
   private let incoming = AsyncStream<JSONRPCMessage>.makeStream(bufferingPolicy: .unbounded)
   private let outgoing = AsyncStream<Data>.makeStream(bufferingPolicy: .bufferingOldest(256))
 
-  init(url: URL, bearerToken: String?) throws {
-    guard url.scheme == "ws", url.host == "127.0.0.1", let port = url.port,
-      (1...65535).contains(port), url.path == "/acp", url.user == nil, url.password == nil,
-      url.query == nil, url.fragment == nil
-    else { throw JSONRPCError.invalidParams("Forwiroh requires a loopback ACP listener") }
+  init(url: URL, bearerToken: String?, overForwiroh: Bool = true) throws {
+    try ACPRemoteConnection.validate(url: url)
+    guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: true),
+      parts.scheme?.lowercased() == "ws", let host = url.host
+    else { throw JSONRPCError.invalidParams("Use a ws:// gateway URL") }
+    if overForwiroh, host != "127.0.0.1" || parts.port == nil || parts.percentEncodedPath != "/acp" {
+      throw JSONRPCError.invalidParams("Forwiroh requires a loopback ACP listener")
+    }
+    let port = parts.port ?? 80
+    guard (1...65535).contains(port) else { throw JSONRPCError.invalidParams("Invalid gateway port") }
     guard bearerToken?.contains(where: { $0.isNewline || $0 == "\r" }) != true else {
       throw JSONRPCError.invalidParams("Invalid gateway token")
     }
+    let address = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+    let authority = address.contains(":") ? "[\(address)]:\(port)" : "\(address):\(port)"
+    let path = parts.percentEncodedPath.isEmpty ? "/" : parts.percentEncodedPath
+    self.overForwiroh = overForwiroh
     ready = Self.group.next().makePromise(of: Void.self)
     let bootstrap = ClientBootstrap(group: Self.group)
-      .connectTimeout(.seconds(10))
+      .connectTimeout(.seconds(overForwiroh ? 10 : 30))
       .channelOption(ChannelOptions.tcpOption(.tcp_nodelay), value: 1)
-      .channelInitializer { [weak self] channel in
-        guard let self else { return channel.close() }
-        guard self.attach(channel) else { return channel.close() }
-        let request = UpgradeRequest(owner: self, port: port, token: bearerToken)
-        let upgrader = NIOWebSocketClientUpgrader(
-          maxFrameSize: Self.maximumSize, automaticErrorHandling: false
-        ) { channel, _ in
-          channel.pipeline.addHandler(Frames(owner: self)).map { self.resolveUpgrade(.success(())) }
-        }
-        let upgrade: NIOHTTPClientUpgradeSendableConfiguration = (
-          upgraders: [upgrader],
-          completionHandler: { context in
-            context.pipeline.removeHandler(request, promise: nil)
-          })
-        return channel.pipeline.addHTTPClientHandlers(withClientUpgrade: upgrade)
-          .flatMap { channel.pipeline.addHandler(request) }
-      }
     let ready = ready
     let outgoing = outgoing
     let started: [Task<Void, Never>] = [
       Task { [weak self] in
         do {
-          let address = try SocketAddress(ipAddress: "127.0.0.1", port: port)
-          let channel = try await bootstrap.connect(to: address).get()
+          let channel = try await bootstrap.connect(host: address, port: port).get()
+          try await channel.eventLoop.flatSubmit { [weak self] in
+            guard let self, self.attach(channel) else { return channel.close() }
+            return self.startUpgrade(channel, authority: authority, path: path, token: bearerToken)
+          }.get()
           try await ready.futureResult.get()
           for await bytes in outgoing.stream {
             try Task.checkCancellation()
@@ -67,7 +62,7 @@ final class ForwirohWebSocketTransport: JSONRPCTransport, @unchecked Sendable {
       },
       Task { [weak self] in
         // A cached stream, fresh peer dial, and new stream can each take 15 seconds.
-        do { try await Task.sleep(for: .seconds(60)) } catch { return }
+        do { try await Task.sleep(for: .seconds(overForwiroh ? 60 : 30)) } catch { return }
         guard let self, !self.lock.withLock({ self.upgradeResolved }) else { return }
         self.fail(JSONRPCTransportError.timedOut("WebSocket upgrade"))
       },
@@ -80,7 +75,12 @@ final class ForwirohWebSocketTransport: JSONRPCTransport, @unchecked Sendable {
   var isRunning: Bool { lock.withLock { !closed } }
   var connectionError: (any Error)? { lock.withLock { failure } }
   var recentErrorOutput: String { connectionError?.localizedDescription ?? "" }
-  func waitForUpgrade() async throws { try await ready.futureResult.get() }
+  func waitForUpgrade() async throws {
+    try await withTaskCancellationHandler {
+      try await ready.futureResult.get()
+      try Task.checkCancellation()
+    } onCancel: { close() }
+  }
   func messages() -> AsyncStream<JSONRPCMessage> { incoming.stream }
 
   func send(_ message: JSONRPCMessage) throws {
@@ -119,6 +119,20 @@ final class ForwirohWebSocketTransport: JSONRPCTransport, @unchecked Sendable {
       return true
     }
   }
+
+  private func startUpgrade(_ channel: Channel, authority: String, path: String, token: String?) -> EventLoopFuture<Void> {
+    let request = UpgradeRequest(owner: self, authority: authority, path: path, token: token)
+    let upgrader = NIOWebSocketClientUpgrader(
+      maxFrameSize: Self.maximumSize, automaticErrorHandling: false
+    ) { channel, _ in
+      channel.pipeline.addHandler(Frames(owner: self)).map { self.resolveUpgrade(.success(())) }
+    }
+    let upgrade: NIOHTTPClientUpgradeSendableConfiguration = (
+      upgraders: [upgrader],
+      completionHandler: { context in context.pipeline.removeHandler(request, promise: nil) })
+    return channel.pipeline.addHTTPClientHandlers(withClientUpgrade: upgrade)
+      .flatMap { channel.pipeline.addHandler(request) }
+  }
   fileprivate func resolveUpgrade(_ result: Result<Void, any Error>) {
     let complete = lock.withLock {
       guard !upgradeResolved else { return false }
@@ -129,7 +143,7 @@ final class ForwirohWebSocketTransport: JSONRPCTransport, @unchecked Sendable {
   }
   fileprivate func fail(_ error: any Error) {
     let failure: any Error
-    if error is IOError || error is ChannelError {
+    if overForwiroh, error is IOError || error is ChannelError {
       failure = ForwirohConnectionError(stage: .webSocket, retryable: true, detail: String(describing: error))
     } else {
       failure = error
@@ -158,16 +172,20 @@ final class ForwirohWebSocketTransport: JSONRPCTransport, @unchecked Sendable {
 private final class UpgradeRequest: ChannelInboundHandler, RemovableChannelHandler, Sendable {
   typealias InboundIn = HTTPClientResponsePart
   typealias OutboundOut = HTTPClientRequestPart
-  let owner: ForwirohWebSocketTransport
-  let port: Int
+  let owner: NIOWebSocketTransport
+  let authority: String
+  let path: String
   let token: String?
-  init(owner: ForwirohWebSocketTransport, port: Int, token: String?) {
-    self.owner = owner; self.port = port; self.token = token
+  init(owner: NIOWebSocketTransport, authority: String, path: String, token: String?) {
+    self.owner = owner
+    self.authority = authority
+    self.path = path
+    self.token = token
   }
-  func channelActive(context: ChannelHandlerContext) {
-    var headers = HTTPHeaders([("Host", "127.0.0.1:\(port)")])
+  func handlerAdded(context: ChannelHandlerContext) {
+    var headers = HTTPHeaders([("Host", authority)])
     if let token { headers.add(name: "Authorization", value: "Bearer \(token)") }
-    let head = HTTPRequestHead(version: .http1_1, method: .GET, uri: "/acp", headers: headers)
+    let head = HTTPRequestHead(version: .http1_1, method: .GET, uri: path, headers: headers)
     context.write(wrapOutboundOut(.head(head)), promise: nil)
     context.writeAndFlush(wrapOutboundOut(.end(nil)), promise: nil)
   }
@@ -187,11 +205,11 @@ private final class UpgradeRequest: ChannelInboundHandler, RemovableChannelHandl
 private final class Frames: ChannelInboundHandler, @unchecked Sendable {
   typealias InboundIn = WebSocketFrame
   typealias OutboundOut = WebSocketFrame
-  let owner: ForwirohWebSocketTransport
+  let owner: NIOWebSocketTransport
   var fragmented: Data?
   var heartbeat: RepeatedTask?
   var waitingForPong = false
-  init(owner: ForwirohWebSocketTransport) { self.owner = owner }
+  init(owner: NIOWebSocketTransport) { self.owner = owner }
   func handlerAdded(context: ChannelHandlerContext) {
     let channel = context.channel
     heartbeat = channel.eventLoop.scheduleRepeatedTask(initialDelay: .seconds(20), delay: .seconds(20)) {
@@ -203,7 +221,7 @@ private final class Frames: ChannelInboundHandler, @unchecked Sendable {
       }
       self.waitingForPong = true
       channel.writeAndFlush(
-        ForwirohWebSocketTransport.frame(.ping, data: channel.allocator.buffer(capacity: 0)), promise: nil)
+        NIOWebSocketTransport.frame(.ping, data: channel.allocator.buffer(capacity: 0)), promise: nil)
     }
   }
   func handlerRemoved(context: ChannelHandlerContext) { heartbeat?.cancel() }
@@ -226,7 +244,7 @@ private final class Frames: ChannelInboundHandler, @unchecked Sendable {
         if frame.opcode == .pong { waitingForPong = false }
         else if frame.opcode == .ping {
           context.writeAndFlush(
-            wrapOutboundOut(ForwirohWebSocketTransport.frame(.pong, data: frame.data)), promise: nil)
+            wrapOutboundOut(NIOWebSocketTransport.frame(.pong, data: frame.data)), promise: nil)
         } else { owner.fail(JSONRPCTransportError.closed) }
       case .text, .continuation:
         guard (frame.opcode == .text && fragmented == nil)
@@ -234,7 +252,7 @@ private final class Frames: ChannelInboundHandler, @unchecked Sendable {
           throw JSONRPCError.invalidParams("Invalid WebSocket continuation")
         }
         var bytes = fragmented ?? Data()
-        guard bytes.count + frame.data.readableBytes <= ForwirohWebSocketTransport.maximumSize else {
+        guard bytes.count + frame.data.readableBytes <= NIOWebSocketTransport.maximumSize else {
           throw JSONRPCError.invalidParams("ACP message exceeds 16 MiB")
         }
         bytes.append(contentsOf: frame.data.readableBytesView)

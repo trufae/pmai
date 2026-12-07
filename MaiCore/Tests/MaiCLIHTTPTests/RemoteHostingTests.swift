@@ -95,7 +95,7 @@ func remoteHostingClients() async throws {
     let state = try await host.snapshot()
     let uri = try #require(state.pairingURI)
     let profile = try ACPRemoteConnection.parse(uri)
-    let pairing = JSONRPCPeer(transport: try ForwirohWebSocketTransport(url: profile.url, bearerToken: profile.token))
+    let pairing = JSONRPCPeer(transport: try NIOWebSocketTransport(url: profile.url, bearerToken: profile.token))
     await pairing.start()
     let rejected = Task {
       try await pairing.request("_pmai/pair", params: .object([
@@ -109,7 +109,7 @@ func remoteHostingClients() async throws {
     await pairing.close()
     #expect(try await host.snapshot().clients.isEmpty)
 
-    let acceptedPeer = JSONRPCPeer(transport: try ForwirohWebSocketTransport(url: profile.url, bearerToken: profile.token))
+    let acceptedPeer = JSONRPCPeer(transport: try NIOWebSocketTransport(url: profile.url, bearerToken: profile.token))
     await acceptedPeer.start()
     let accepted = Task {
       try await acceptedPeer.request("_pmai/pair", params: .object([
@@ -121,7 +121,7 @@ func remoteHostingClients() async throws {
     await acceptedPeer.close()
     #expect(try await host.snapshot().clients.first?.connections == 0)
 
-    let transport = try ForwirohWebSocketTransport(url: profile.url, bearerToken: token)
+    let transport = try NIOWebSocketTransport(url: profile.url, bearerToken: token)
     let client = JSONRPCPeer(transport: transport)
     await client.start()
     #expect(try await client.request("inspect", timeout: 15).objectValue?["ready"]?.boolValue == true)
@@ -134,7 +134,7 @@ func remoteHostingClients() async throws {
     #expect(!transport.isRunning)
     #expect(try await host.snapshot().clients.isEmpty)
     await client.close()
-    let cancelledPeer = JSONRPCPeer(transport: try ForwirohWebSocketTransport(url: profile.url, bearerToken: profile.token))
+    let cancelledPeer = JSONRPCPeer(transport: try NIOWebSocketTransport(url: profile.url, bearerToken: profile.token))
     await cancelledPeer.start()
     let cancelled = Task {
       try await cancelledPeer.request("_pmai/pair", params: .object([
