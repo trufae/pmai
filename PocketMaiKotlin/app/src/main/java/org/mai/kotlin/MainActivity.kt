@@ -20,7 +20,9 @@ class MainActivity : ComponentActivity() {
     private var invitation by mutableStateOf("")
     override fun onStart() {
         super.onStart()
-        model.chatNotifications.activityVisible(true, model.state.value)
+        val state = model.state.value
+        model.chatNotifications.activityVisible(true, state)
+        if (state.isRemote && state.remote.conversationID.isNotEmpty()) model.command("remoteForeground")
     }
     override fun onResume() {
         super.onResume()

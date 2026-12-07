@@ -80,6 +80,7 @@ private typealias RemoteMessage = ACPConversationMessage
   private var preparation: Task<Void, Error>?
   private var reconnectTask: Task<Void, Never>?
   private var reconnectDelay: Int? = 1
+  private var shouldReconnect = false
   private var connectionFailure: (any Error)?
   private var generation = 0
 
@@ -244,6 +245,7 @@ private typealias RemoteMessage = ACPConversationMessage
     let previousClient = client
     client = nil
     connectionFailure = nil
+    shouldReconnect = false
     status = reconnecting ? "Reconnecting…" : "Opening chat…"
     run {
       let attempt = self.generation
@@ -291,7 +293,7 @@ private typealias RemoteMessage = ACPConversationMessage
   }
 
   private func scheduleReconnect() {
-    guard reconnectTask == nil, !connected, operation == nil, let index, let delay = reconnectDelay,
+    guard shouldReconnect, reconnectTask == nil, !connected, operation == nil, let index, let delay = reconnectDelay,
       bookmarks[index].sessions.contains(where: {
         $0.id == conversationID && $0.cwd == selectedFolder && $0.sessionID != nil
       }) else { return }
@@ -312,6 +314,12 @@ private typealias RemoteMessage = ACPConversationMessage
       self.connectConversation(session, profile: self.bookmarks[index].profile,
         hostID: self.selectedHostID, reconnecting: true)
     }
+  }
+
+  func resumeConnectionOnForeground() {
+    guard shouldReconnect, !connected, operation == nil, reconnectTask == nil, reconnectDelay == nil else { return }
+    reconnectDelay = 1
+    scheduleReconnect()
   }
 
   func openWorktreeChat(hostID: String, source: String, path: String, sessionID: String) throws {
@@ -822,6 +830,7 @@ private typealias RemoteMessage = ACPConversationMessage
     reconnectTask?.cancel()
     reconnectTask = nil
     reconnectDelay = 1
+    shouldReconnect = false
     connectionFailure = nil
     capabilityLookup?.cancel()
     capabilityLookup = nil
@@ -906,6 +915,7 @@ private typealias RemoteMessage = ACPConversationMessage
   private func connectionClosed(generation attempt: Int, failure: any Error = JSONRPCTransportError.closed) async {
     guard generation == attempt else { return }
     connectionFailure = failure
+    shouldReconnect = RemoteConnectionRecovery.shouldRetry(failure)
     let saveReply = responding && operation == nil
     connected = false
     responding = false
@@ -915,7 +925,7 @@ private typealias RemoteMessage = ACPConversationMessage
     if operation == nil { busy = false }
     if saveReply { await saveObservedReply(generation: attempt) }
     if generation == attempt, operation == nil {
-      if RemoteConnectionRecovery.shouldRetry(failure) { scheduleReconnect() }
+      if shouldReconnect { scheduleReconnect() }
       else { error = failure.localizedDescription }
     }
   }
@@ -1019,8 +1029,9 @@ private typealias RemoteMessage = ACPConversationMessage
       busy = connected && responding
       discovering = false
       operation = nil
-      if !Task.isCancelled, !connected,
-        reconnect ?? (connectionFailure.map(RemoteConnectionRecovery.shouldRetry) == true) {
+      if !connected {
+        if let reconnect { shouldReconnect = reconnect }
+        if Task.isCancelled { shouldReconnect = false }
         scheduleReconnect()
       }
     }
