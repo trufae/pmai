@@ -84,6 +84,7 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.4")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material3:material3-adaptive-navigation-suite")
+    implementation("androidx.compose.material3.adaptive:adaptive-layout")
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.webkit:webkit:1.14.0")
     implementation("androidx.camera:camera-camera2:1.6.2")

@@ -21,10 +21,17 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
+import androidx.compose.material3.adaptive.ExperimentalMaterial3AdaptiveApi
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffoldDefaults
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteType
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
+import androidx.compose.material3.adaptive.layout.AnimatedPane
+import androidx.compose.material3.adaptive.layout.ListDetailPaneScaffold
+import androidx.compose.material3.adaptive.layout.PaneAdaptedValue
+import androidx.compose.material3.adaptive.layout.PaneScaffoldDirective
+import androidx.compose.material3.adaptive.layout.ThreePaneScaffoldValue
+import androidx.compose.material3.adaptive.layout.calculatePaneScaffoldDirective
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -39,9 +46,9 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -49,6 +56,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.window.core.layout.WindowSizeClass
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -92,6 +100,7 @@ private enum class Destination(val label: String, val icon: ImageVector) {
 
 private enum class ProviderRoute { ChooseModel, SetUp }
 
+@OptIn(ExperimentalMaterial3AdaptiveApi::class)
 @Composable internal fun PocketMaiApp(
     state: AppState, drafts: Map<String, ChatDraft>, model: MaiViewModel, theme: String, onTheme: (String) -> Unit,
     invitation: String, consumeInvitation: () -> Unit,
@@ -108,7 +117,10 @@ private enum class ProviderRoute { ChooseModel, SetUp }
     var conversationFiles by rememberSaveable { mutableStateOf(false) }
     var pendingSharedDraft by rememberSaveable { mutableStateOf<String?>(null) }
     val screenState = rememberSaveableStateHolder()
-    val wideWindow = LocalConfiguration.current.screenWidthDp >= 840
+    val windowInfo = currentWindowAdaptiveInfo()
+    val paneDirective = calculatePaneScaffoldDirective(windowInfo)
+    val splitChats = paneDirective.maxHorizontalPartitions > 1 &&
+        windowInfo.windowSizeClass.isHeightAtLeastBreakpoint(WindowSizeClass.HEIGHT_DP_MEDIUM_LOWER_BOUND)
     LaunchedEffect(invitation) {
         if (invitation.isNotEmpty()) {
             providerRoute = null
@@ -131,7 +143,7 @@ private enum class ProviderRoute { ChooseModel, SetUp }
             destination = Destination.Chats
         })
     BackHandler(enabled = !terminal && (providerRoute != null || runningApp.isNotEmpty() ||
-        (detail && !wideWindow) || destination != Destination.Chats)) {
+        (detail && !splitChats) || destination != Destination.Chats)) {
         when {
             providerRoute != null -> providerRoute = null
             runningApp.isNotEmpty() -> runningApp = ""
@@ -206,10 +218,10 @@ private enum class ProviderRoute { ChooseModel, SetUp }
             onTerminal = model::openTerminal, onClose = { showWorkspace = false })
         return
     }
-    val hideNavigation = providerRoute != null || (destination == Destination.Chats && detail && !wideWindow)
+    val hideNavigation = providerRoute != null || (destination == Destination.Chats && detail && !splitChats)
     if (terminal) TerminalScreen(model)
     else NavigationSuiteScaffold(layoutType = if (hideNavigation) NavigationSuiteType.None
-        else NavigationSuiteScaffoldDefaults.calculateFromAdaptiveInfo(currentWindowAdaptiveInfo()), navigationSuiteItems = {
+        else NavigationSuiteScaffoldDefaults.calculateFromAdaptiveInfo(windowInfo), navigationSuiteItems = {
         Destination.entries.forEach { item ->
             item(selected = destination == item, onClick = { destination = item },
                 icon = { Icon(item.icon, contentDescription = null) }, label = { Text(item.label) })
@@ -223,7 +235,8 @@ private enum class ProviderRoute { ChooseModel, SetUp }
                 }
                 screenState.SaveableStateProvider(destination.name) {
                     when (destination) {
-                        Destination.Chats -> ChatsScreen(state, drafts, model, detail, wideWindow, onDetail = { detail = it },
+                        Destination.Chats -> ChatsScreen(state, drafts, model, detail, paneDirective, splitChats,
+                            onDetail = { detail = it },
                             onHosts = { destination = Destination.Hosts }, onSettings = { destination = Destination.Settings },
                             onPairHost = {
                                 destination = Destination.Hosts
@@ -253,19 +266,28 @@ private enum class ProviderRoute { ChooseModel, SetUp }
     }
 }
 
+@OptIn(ExperimentalMaterial3AdaptiveApi::class)
 @Composable private fun ChatsScreen(
-    state: AppState, drafts: Map<String, ChatDraft>, model: MaiViewModel, detail: Boolean, wideWindow: Boolean,
+    state: AppState, drafts: Map<String, ChatDraft>, model: MaiViewModel, detail: Boolean,
+    directive: PaneScaffoldDirective, splitChats: Boolean,
     onDetail: (Boolean) -> Unit, onHosts: () -> Unit, onPairHost: () -> Unit, onSettings: () -> Unit, onProviders: () -> Unit,
     onWorkspace: () -> Unit,
 ) {
-    val panes = rememberSaveableStateHolder()
     val starting = !detail && !state.isRemote && state.chats.isEmpty() && state.model.isBlank() &&
         drafts.keys.none { it.startsWith("local:") }
-    val expanded = wideWindow && !starting
-    Row(Modifier.fillMaxSize()) {
-        if (expanded || !detail) {
-            panes.SaveableStateProvider("history") {
-                ChatList(state, drafts, model, Modifier.then(if (expanded) Modifier.width(340.dp) else Modifier.fillMaxWidth()),
+    val expanded = splitChats && !starting
+    val paneCount = if (expanded) 2 else 1
+    ListDetailPaneScaffold(
+        directive = directive.copy(maxHorizontalPartitions = paneCount),
+        // A scaffold navigation target requests focus, which would open the search or composer keyboard.
+        value = ThreePaneScaffoldValue(
+            primary = if (expanded || detail) PaneAdaptedValue.Expanded else PaneAdaptedValue.Hidden,
+            secondary = if (expanded || !detail) PaneAdaptedValue.Expanded else PaneAdaptedValue.Hidden,
+            tertiary = PaneAdaptedValue.Hidden,
+        ),
+        listPane = {
+            AnimatedPane(Modifier.preferredWidth(340.dp)) {
+                ChatList(state, drafts, model, Modifier.fillMaxWidth(), showSelection = !expanded || detail,
                     onOpen = { onDetail(true) }, onHosts = onHosts, onWorkspace = onWorkspace,
                     starting = starting, onSetUp = {
                         onDetail(true)
@@ -273,25 +295,28 @@ private enum class ProviderRoute { ChooseModel, SetUp }
                     },
                     onPairHost = onPairHost)
             }
-        }
-        if (expanded) VerticalDivider()
-        if (expanded || detail) {
-            panes.SaveableStateProvider("conversation") {
-                key(state.draftKey) {
-                    ConversationScreen(state, drafts[state.draftKey] ?: ChatDraft(), model, Modifier.weight(1f),
+        },
+        detailPane = {
+            AnimatedPane {
+                if (expanded && !detail) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        EmptyState(Icons.AutoMirrored.Outlined.Chat, "Select a chat", "Open a conversation or start a new chat.")
+                    }
+                } else key(state.draftKey) {
+                    ConversationScreen(state, drafts[state.draftKey] ?: ChatDraft(), model, Modifier.fillMaxWidth(),
                         showBack = !expanded, onBack = { onDetail(false) }, onSettings = onSettings, onProviders = onProviders,
                         onWorkspace = onWorkspace)
                 }
             }
-        }
-    }
+        },
+    )
 }
 
 private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
 
 @Composable private fun ChatList(
     state: AppState, drafts: Map<String, ChatDraft>, model: MaiViewModel, modifier: Modifier, onOpen: () -> Unit, onHosts: () -> Unit,
-    onWorkspace: () -> Unit, starting: Boolean, onSetUp: () -> Unit, onPairHost: () -> Unit,
+    onWorkspace: () -> Unit, starting: Boolean, showSelection: Boolean, onSetUp: () -> Unit, onPairHost: () -> Unit,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var moving by remember { mutableStateOf<ChatSummary?>(null) }
@@ -391,14 +416,15 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                 chats.forEach { (chat, heading) ->
                     if (heading != null) item(key = "group-${chat.id}") { SectionLabel(heading) }
                     item(key = chat.id) {
-                        val selected = chat.id == if (state.isRemote) state.remote.conversationID else state.chatID
+                        val selected = showSelection && chat.id == if (remote) state.remote.conversationID else state.chatID
                         val draft = drafts[if (remote) remoteDraftKey(state.remote.hostID, chat.id) else localDraftKey(chat.id)]
                         Surface(onClick = {
                             if (state.isRemote) model.command("remoteOpen", "id" to chat.id, "cwd" to chat.cwd)
                             else model.command("open", "id" to chat.id)
                             onOpen()
                         }, color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
-                            shape = RoundedCornerShape(20.dp), modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp)) {
+                            shape = RoundedCornerShape(20.dp), modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp)
+                                .semantics { this.selected = selected }) {
                             ListItem(headlineContent = { Text(chat.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
                                 supportingContent = { Text(draft?.let { "Draft · ${it.preview}" } ?: chat.subtitle,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis) },
