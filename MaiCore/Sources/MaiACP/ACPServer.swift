@@ -635,10 +635,17 @@ public actor ACPServer {
     }
     let listings: [ACPSessionInfo]
     if fields["includeConversations"]?.boolValue == true, let repository, let workspace {
-      let paths = repository.worktrees.filter(\.canBrowse).map(\.path)
-      listings = try await workspace.snapshot().sessions.filter { info in
-        paths.contains(where: { info.cwd == $0 || info.cwd.hasPrefix($0 + "/") })
-          && canAccess(URL(fileURLWithPath: info.cwd).resolvingSymlinksInPath())
+      let paths = repository.worktrees.filter(\.canBrowse).map {
+        (worktree: $0.path, resolved: AgentProject.standardizedPath($0.path))
+      }.sorted { $0.resolved.count > $1.resolved.count }
+      listings = try await workspace.snapshot().sessions.compactMap { info in
+        let cwd = AgentProject.standardizedPath(info.cwd)
+        guard let (worktree, resolved) = paths.first(where: { cwd == $0.resolved || cwd.hasPrefix($0.resolved + "/") }),
+          canAccess(URL(fileURLWithPath: cwd, isDirectory: true)) else { return nil }
+        // Git and the project store can spell the same path differently (for example /private/var and /var).
+        var listed = info
+        listed.cwd = worktree + cwd.dropFirst(resolved.count)
+        return listed
       }
     } else { listings = [] }
     let activeAgents: [WorkspaceGitActivity]?

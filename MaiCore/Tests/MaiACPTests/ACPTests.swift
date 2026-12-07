@@ -1384,6 +1384,9 @@ func acpWorktreeFork() async throws {
   }
   let checkoutURL = URL(fileURLWithPath: checkout, isDirectory: true)
   let root = try #require(context.repository?.root)
+  let inspected = try await workspaceGit("inspect", cwd: repo.path)
+  let main = try #require(inspected.repository?.currentWorktree)
+  #expect(inspected.conversations(in: main).map(\.sessionID) == [original.id.uuidString.lowercased()])
   #expect(context.removableWorktreePaths == [checkout])
   await #expect(throws: JSONRPCError.self) { try await workspaceGit("removeWorktree", path: checkout) }
   await #expect(throws: JSONRPCError.self) { try await workspaceGit("removeWorktree", path: root) }
