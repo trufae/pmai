@@ -70,6 +70,7 @@ final class UsageStatsStore: ObservableObject {
   }
 
   static func recordContext(_ usage: ContextUsage, request: ChatCompletionRequest, assistantText: String? = nil) {
+    guard !IncognitoChat.active else { return }
     if case .followUpSuggestions = request.oneShotResponseFormat { return }
     // Auxiliary title/summary calls have transient conversation IDs. Retain only
     // a bounded set; this is live telemetry, never a duplicate durable history.
@@ -100,6 +101,7 @@ final class UsageStatsStore: ObservableObject {
   }
 
   static func record(_ stats: GenerationStats, assistantMessageID: UUID?) {
+    guard !IncognitoChat.active else { return }
     shared.record(stats, assistantMessageID: assistantMessageID)
   }
 

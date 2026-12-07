@@ -480,6 +480,7 @@ enum PromptComposer {
   static func systemPrompt(
     settings: AppSettings, conversation: Conversation, soul: AgentSoul = AgentSoul()
   ) -> String {
+    if IncognitoChat.active { return IncognitoChat.instructions }
     let promptID = conversation.systemPromptID ?? settings.defaultSystemPromptID
     let base =
       settings.systemPrompts.first(where: { $0.id == promptID })?.text

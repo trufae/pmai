@@ -7,6 +7,29 @@ import XCTest
 final class GenerationStatsTests: XCTestCase {
   private let start = Date(timeIntervalSince1970: 1_000)
 
+  func testIncognitoTurnDoesNotExposeSavedPromptOrRecordChatTelemetry() {
+    var settings = AppSettings()
+    settings.memory = "Saved personal notes"
+    settings.systemPrompts = [.init(name: "Saved assistant", text: "Saved custom instructions")]
+    var conversation = Conversation()
+    conversation.enabledTools.insert(.memory)
+    conversation.messages = [ChatMessage(role: .user, text: "Private question")]
+    let messageID = UUID()
+    let request = ChatCompletionRequest(conversation: conversation, settings: settings,
+      context: "", assistantMessageID: messageID)
+    let stats = GenerationStats(providerLabel: "Incognito fixture", modelID: "test",
+      inputTokens: 10, outputTokens: 10, receivedTextTokens: 10)
+    IncognitoChat.$active.withValue(true) {
+      XCTAssertEqual(PromptComposer.systemPrompt(settings: settings, conversation: conversation),
+        IncognitoChat.instructions)
+      UsageStatsStore.recordContext(.init(usedTokens: 20), request: request)
+      UsageStatsStore.record(stats, assistantMessageID: messageID)
+    }
+    XCTAssertNil(UsageStatsStore.shared.contexts[conversation.id])
+    XCTAssertNil(UsageStatsStore.shared.pendingStats(for: messageID))
+    XCTAssertFalse(UsageStatsStore.shared.totals.contains { $0.providerLabel == "Incognito fixture" })
+  }
+
   @MainActor
   func testContextLimitAndTelemetry() throws {
     var conversation = Conversation()

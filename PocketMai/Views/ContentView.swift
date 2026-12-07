@@ -14,6 +14,7 @@ struct ContentView: View {
   @StateObject private var sidebarStoreObservation = AppStoreViewObservation(scope: .sidebar)
   @StateObject private var settingsStoreObservation = AppStoreViewObservation(scope: .settings)
   @State private var showingSettings = false
+  @State private var showingIncognito = false
   @State private var workspacePage: ChatWorkspacePage = .files
   @State private var workspaceLocationOverride: FileBrowserLocation?
   @State private var showingWorkspace = false
@@ -229,6 +230,7 @@ struct ContentView: View {
                     newRemoteConversation()
                   }
                 },
+                onNewIncognitoChat: newIncognitoChat,
                 onRemoteChatReady: { hosts.activeChat = $0 },
                 onShowRemoteFolders: { setDrawerDepth(2, animation: historyPanelAnimation) },
                 onShowWorkspace: { showWorkspace($0) }
@@ -343,6 +345,9 @@ struct ContentView: View {
     .sheet(isPresented: $showingSettings) {
       SettingsView(store: store, storeObservation: settingsStoreObservation)
         .environmentObject(store)
+    }
+    .fullScreenCover(isPresented: $showingIncognito) {
+      IncognitoChatView(settings: store.settings)
     }
     .sheet(item: $remoteFolderPickerHost) { host in
       FileBrowserView(location: .remote(host, cwd: host.cwd), onSelectRemoteFolder: { cwd in
@@ -514,6 +519,9 @@ struct ContentView: View {
         if hosts.selectedHost == nil { newLocalConversation() } else { newRemoteConversation() }
       }
       .disabled(store.selectedConversationIsLoading || hosts.selectedHost?.requiresApproval == true)
+      KeyboardAction(title: "New Incognito Chat", key: "n", modifiers: [.command, .option]) {
+        newIncognitoChat()
+      }
       KeyboardAction(title: "Toggle Sidebar", key: "s", modifiers: [.command, .control]) {
         if keyboardNavigation {
           if layout.pinsSidebar { sidebarIsCollapsed = true }
@@ -661,6 +669,11 @@ struct ContentView: View {
       isShowingBookmarksFolder = false
       store.newConversation()
     }
+  }
+
+  private func newIncognitoChat() {
+    setWorkspaceVisible(false)
+    closeHistoryPanel { showingIncognito = true }
   }
 
   private func browseFiles(folderID: String? = nil, cwd: String? = nil) {

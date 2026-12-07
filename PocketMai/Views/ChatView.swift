@@ -136,6 +136,7 @@ struct ChatView: View {
   var remoteHosts: HostNavigationStore? = nil
   let onShowHistory: () -> Void
   let onNewChat: () -> Void
+  var onNewIncognitoChat: () -> Void = {}
   var onRemoteChatReady: (RemoteAgentChat) -> Void = { _ in }
   var onShowRemoteFolders: () -> Void = {}
   var onShowWorkspace: (ChatWorkspacePage) -> Void = { _ in }
@@ -445,11 +446,14 @@ struct ChatView: View {
     chatLayout
       .overlay(alignment: .topTrailing) {
         if usesCompactLandscapeLayout {
-          FloatingActionIcon(
-            systemImage: "square.and.pencil", accessibilityLabel: "New Chat", compact: true,
-            action: onNewChat
-          )
-          .disabled(!canStartNewChat)
+          HStack(spacing: 8) {
+            incognitoButton
+            FloatingActionIcon(
+              systemImage: "square.and.pencil", accessibilityLabel: "New Chat", compact: true,
+              action: onNewChat
+            )
+            .disabled(!canStartNewChat)
+          }
           .padding(8)
           .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
         }
@@ -518,6 +522,7 @@ struct ChatView: View {
               systemImage: "safari", accessibilityLabel: "Reopen browser", compact: true
             ) { store.reopenBrowserSession() }
           }
+          incognitoButton
           FloatingActionIcon(
             systemImage: "square.and.pencil", accessibilityLabel: "New Chat", compact: true,
             action: onNewChat
@@ -537,6 +542,11 @@ struct ChatView: View {
     .allowsHitTesting(showsChatHeader)
     .accessibilityHidden(!showsChatHeader)
     .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: showsChatHeader)
+  }
+
+  private var incognitoButton: some View {
+    FloatingActionIcon(systemImage: "lock", accessibilityLabel: "New Incognito Chat",
+      compact: true, action: onNewIncognitoChat)
   }
 
   // Size classes follow rotation without mistaking a portrait keyboard for landscape.
