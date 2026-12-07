@@ -32,7 +32,7 @@ import kotlinx.coroutines.withContext
 @Composable internal fun IncomingShareReview(
     share: IncomingShareState, currentKey: String?, currentTitle: String,
     addToDraft: (String?) -> Unit, importArchive: (Uri) -> Unit, dismiss: () -> Unit,
-    extractImageText: () -> Unit, useOriginalFiles: () -> Unit,
+    extractDocumentText: () -> Unit, useOriginalFiles: () -> Unit,
     transcriptionProviders: List<ProviderInfo>, selectedProviderID: String,
     transcribeAudio: (ProviderInfo, String) -> Unit, cancelTextExtraction: () -> Unit,
 ) {
@@ -61,11 +61,15 @@ import kotlinx.coroutines.withContext
                     runCatching { context.isMarkdownFile(uri) }.getOrDefault(false)
                 }
                 val types = content.uris.map { uri -> runCatching { context.contentResolver.getType(uri) }.getOrNull() }
-                val images = types.isNotEmpty() && types.all { (it ?: content.mime)?.startsWith("image/") == true }
+                val extractable = types.isNotEmpty() && types.zip(content.uris).all { (mime, uri) ->
+                    val type = mime ?: content.mime
+                    type?.startsWith("image/") == true || type == "application/pdf" ||
+                        isPdf(type, runCatching { context.sharedFilename(uri) }.getOrNull())
+                }
                 val audio = types.isNotEmpty() && types.all { mime ->
                     mime.isAudioFileType() || ((mime == null || mime == "application/octet-stream") && content.mime.isAudioFileType())
                 }
-                SharedFileActions(markdown, images, audio, ready = true)
+                SharedFileActions(markdown, extractable, audio, ready = true)
             }
         }
     }
@@ -98,10 +102,10 @@ import kotlinx.coroutines.withContext
                     TextButton(onClick = { copyText(context, extracted) }) { Text("Copy text") }
                     if (!actions.audio) TextButton(enabled = !share.busy, onClick = useOriginalFiles) { Text("Use original files") }
                 }
-            } else if (actions.images) {
-                ListItem(headlineContent = { Text("Extract text from images") },
+            } else if (actions.extractable) {
+                ListItem(headlineContent = { Text("Extract text") },
                     leadingContent = { Icon(Icons.Outlined.DocumentScanner, null) },
-                    modifier = Modifier.clickable(enabled = !share.busy, onClick = extractImageText))
+                    modifier = Modifier.clickable(enabled = !share.busy, onClick = extractDocumentText))
             } else if (actions.audio) {
                 ListItem(headlineContent = { Text("Transcribe audio") }, leadingContent = { Icon(Icons.Outlined.GraphicEq, null) },
                     modifier = Modifier.clickable(enabled = !share.busy) { chooseAudioProvider = true })
@@ -128,7 +132,7 @@ import kotlinx.coroutines.withContext
         })
 }
 
-private data class SharedFileActions(val markdown: Uri? = null, val images: Boolean = false, val audio: Boolean = false, val ready: Boolean = false)
+private data class SharedFileActions(val markdown: Uri? = null, val extractable: Boolean = false, val audio: Boolean = false, val ready: Boolean = false)
 
 @Composable private fun AudioTranscriptionDialog(providers: List<ProviderInfo>, selectedProviderID: String,
     onDismiss: () -> Unit, onTranscribe: (ProviderInfo, String) -> Unit) {

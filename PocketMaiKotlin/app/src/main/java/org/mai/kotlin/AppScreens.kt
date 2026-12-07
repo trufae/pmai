@@ -244,7 +244,7 @@ private enum class ProviderRoute { ChooseModel, SetUp }
         state.activeTitle.takeUnless { state.isIncognito }.orEmpty(),
         addToDraft = { key -> model.incomingShares.addToDraft(key, state.canAttachImagesTo(key)) },
         importArchive = model.conversationFiles::import, dismiss = model.incomingShares::dismiss,
-        extractImageText = model.incomingShares::extractImageText, useOriginalFiles = model.incomingShares::useOriginalFiles,
+        extractDocumentText = model.incomingShares::extractDocumentText, useOriginalFiles = model.incomingShares::useOriginalFiles,
         transcriptionProviders = state.providers.filter { it.kind == "openai" && it.baseURL.isNotBlank() },
         selectedProviderID = state.selectedProviderID, transcribeAudio = model.incomingShares::transcribeAudio,
         cancelTextExtraction = model.incomingShares::cancelTextExtraction)

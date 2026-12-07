@@ -73,8 +73,15 @@ internal class IncomingShares(
 
     fun useOriginalFiles() { mutableState.value = state.value.copy(extractedText = null, error = null) }
 
-    fun extractImageText() = extractText("Extracting text…", "No text was found in the shared images.") { uris ->
-        uris.map { context.recognizeSharedImage(it) }.filter(String::isNotBlank).joinToString("\n\n")
+    fun extractDocumentText() {
+        val shareType = state.value.content?.mime
+        extractText("Extracting text…", "No text was found in the shared files.") { uris ->
+            uris.map { uri ->
+                val type = context.contentResolver.getType(uri) ?: shareType
+                if (isPdf(type, context.sharedFilename(uri))) context.recognizeSharedPdf(uri)
+                else context.recognizeSharedImage(uri)
+            }.filter(String::isNotBlank).joinToString("\n\n")
+        }
     }
 
     fun transcribeAudio(provider: ProviderInfo, model: String) {
@@ -95,6 +102,7 @@ internal class IncomingShares(
             try {
                 val text = withContext(Dispatchers.IO) { extract(content.uris) }
                 require(text.isNotBlank()) { emptyMessage }
+                require(text.length <= maximumSharedText) { "The result is too long to copy. Share fewer files or pages at a time." }
                 val latest = state.value
                 if (latest.content === content) mutableState.value = latest.copy(extractedText = text)
             } catch (cancelled: CancellationException) {

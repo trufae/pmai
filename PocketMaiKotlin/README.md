@@ -90,8 +90,8 @@ native build automatically. Each variant has separate staged native libraries.
   multiple saved providers, named system prompts, photo attachments and document import.
   Code blocks have a copy button, wide tables scroll horizontally, and chat search
   includes code and table cells.
-  PDF text is extracted on Android; scanned PDFs can be sent as pages to a local
-  vision model. Remote hosts currently accept converted text documents.
+  PDF text is extracted on Android. Scanned PDFs can be sent as page images to
+  a vision model, or converted to text on-device for a text-only host.
   Activity recreation retains Swift state and active work;
   the composer draft is saved by the Android ViewModel.
 * **Voice:** tap the microphone to dictate into the draft. Edit or review the
@@ -109,8 +109,9 @@ native build automatically. Each variant has separate staged native libraries.
   local chats or import a file using Android Files. Import skips conversations
   already on the device and keeps the device’s provider settings and credentials.
 * **Shared files:** open Markdown from Android Files, or share it to PocketMai
-  and choose **Open Markdown**. Share photos or screenshots to attach the
-  originals or extract Latin-script text offline. For a shared audio file, choose
+  and choose **Open Markdown**. Share photos, screenshots or PDFs and choose
+  **Extract text** to read Latin-script text offline. PDF pages that already have
+  selectable text use that text. For a shared audio file, choose
   **Transcribe audio** and confirm the configured endpoint that will receive it.
   The endpoint must support OpenAI-compatible audio transcriptions. You can copy
   extracted text or add it to a local or paired chat draft before sending.
