@@ -29,6 +29,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        val initialChatID = if (savedInstanceState == null && intent.chatAlertTarget() == null &&
+            (intent.action == Intent.ACTION_MAIN || intent.action == null)) model.lastLocalChatID else null
         if (savedInstanceState == null) receiveIntent(intent)
         setContent {
             val prefs = remember { getSharedPreferences("appearance", MODE_PRIVATE) }
@@ -64,7 +66,7 @@ class MainActivity : ComponentActivity() {
                 val drafts by model.drafts.collectAsStateWithLifecycle()
                 PocketMaiApp(state, drafts, model, theme, onTheme = {
                     theme = it; prefs.edit().putString("theme", it).apply()
-                }, invitation = invitation, consumeInvitation = { invitation = "" })
+                }, initialChatID = initialChatID, invitation = invitation, consumeInvitation = { invitation = "" })
             }
         }
     }

@@ -1,6 +1,7 @@
 package org.mai.kotlin
 
 import android.app.Application
+import android.content.Context
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -301,6 +302,7 @@ class MaiRepository(application: Application) {
 
 class MaiViewModel(application: Application, private val saved: SavedStateHandle) : AndroidViewModel(application) {
     private val repository = (application as MaiApplication).repository
+    private val navigation = application.getSharedPreferences("navigation", Context.MODE_PRIVATE)
     val state = repository.state
     internal val terminals = repository.terminals
     internal val drafts = repository.drafts.state
@@ -308,6 +310,11 @@ class MaiViewModel(application: Application, private val saved: SavedStateHandle
     internal val incomingShares = IncomingShares(application, repository.drafts, saved, viewModelScope)
     internal val chatNotifications = repository.chatNotifications
     internal val chatAlert = saved.getStateFlow<String?>("chatAlert", null)
+    internal var lastLocalChatID: String?
+        get() = navigation.getString("openLocalChat", null)
+        set(value) {
+            if (value != lastLocalChatID) navigation.edit().putString("openLocalChat", value).apply()
+        }
     internal var importingAttachmentsFor by mutableStateOf<String?>(null)
         private set
     internal var attachmentError by mutableStateOf<String?>(null)

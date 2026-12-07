@@ -105,7 +105,7 @@ private enum class ProviderRoute { ChooseModel, SetUp }
 @OptIn(ExperimentalMaterial3AdaptiveApi::class)
 @Composable internal fun PocketMaiApp(
     state: AppState, drafts: Map<String, ChatDraft>, model: MaiViewModel, theme: String, onTheme: (String) -> Unit,
-    invitation: String, consumeInvitation: () -> Unit,
+    initialChatID: String?, invitation: String, consumeInvitation: () -> Unit,
 ) {
     val terminal = model.terminals.visible
     val pickAttachments = rememberDraftAttachmentPicker(model)
@@ -118,7 +118,8 @@ private enum class ProviderRoute { ChooseModel, SetUp }
     var runningApp by rememberSaveable { mutableStateOf("") }
     var providerRoute by rememberSaveable { mutableStateOf<ProviderRoute?>(null) }
     var conversationFiles by rememberSaveable { mutableStateOf(false) }
-    var pendingSharedDraft by rememberSaveable { mutableStateOf<String?>(null) }
+    var launchChatID by rememberSaveable { mutableStateOf(initialChatID) }
+    var openingLocalChatID by rememberSaveable { mutableStateOf<String?>(null) }
     val screenState = rememberSaveableStateHolder()
     val windowInfo = currentWindowAdaptiveInfo()
     val paneDirective = calculatePaneScaffoldDirective(windowInfo)
@@ -126,6 +127,8 @@ private enum class ProviderRoute { ChooseModel, SetUp }
         windowInfo.windowSizeClass.isHeightAtLeastBreakpoint(WindowSizeClass.HEIGHT_DP_MEDIUM_LOWER_BOUND)
     LaunchedEffect(invitation) {
         if (invitation.isNotEmpty()) {
+            launchChatID = null
+            openingLocalChatID = null
             providerRoute = null
             hostInvitation = invitation; addingHost = true; destination = Destination.Hosts
             consumeInvitation()
@@ -162,8 +165,28 @@ private enum class ProviderRoute { ChooseModel, SetUp }
     }
     val snackbar = remember { SnackbarHostState() }
     val alertKey by model.chatAlert.collectAsStateWithLifecycle()
+    val share by model.incomingShares.state.collectAsStateWithLifecycle()
+    LaunchedEffect(launchChatID) {
+        val id = launchChatID ?: return@LaunchedEffect
+        launchChatID = null
+        if (state.isRemote || state.isIncognito || addingHost || destination != Destination.Chats ||
+            alertKey != null || share.content != null || share.error != null) return@LaunchedEffect
+        val hasDraft = localDraftKey(id) in drafts
+        if (!hasDraft && state.chats.none { it.id == id }) return@LaunchedEffect
+        if (state.chatID == id) detail = true
+        else {
+            openingLocalChatID = id
+            model.command("open", "id" to id, "restoreDraft" to hasDraft.toString())
+        }
+    }
+    val localChatID = state.chatID.takeIf { detail && !state.isRemote }
+    val canSaveLocalChat = !state.isIncognito && launchChatID == null && openingLocalChatID == null
+    LaunchedEffect(localChatID, canSaveLocalChat) {
+        if (canSaveLocalChat) model.lastLocalChatID = localChatID
+    }
     LaunchedEffect(alertKey) {
         val target = alertKey?.let(ChatAlertTarget::fromKey) ?: return@LaunchedEffect
+        openingLocalChatID = null
         val opened = model.openChatAlert(target)
         model.dismissChatAlert(target)
         if (opened) {
@@ -173,12 +196,10 @@ private enum class ProviderRoute { ChooseModel, SetUp }
             runningApp = ""
             addingHost = false
             conversationFiles = false
-            pendingSharedDraft = null
             destination = Destination.Chats
             detail = true
         } else snackbar.showSnackbar("This conversation could not be opened.")
     }
-    val share by model.incomingShares.state.collectAsStateWithLifecycle()
     IncomingShareReview(share, state.draftKey.takeUnless { state.isIncognito },
         state.activeTitle.takeUnless { state.isIncognito }.orEmpty(), model.incomingShares::addToDraft,
         model.conversationFiles::import, model.incomingShares::dismiss)
@@ -201,23 +222,25 @@ private enum class ProviderRoute { ChooseModel, SetUp }
                 if (state.isRemote) model.command("local")
                 model.command("selectFolder", "id" to "all")
                 model.command("open", "id" to newID, "restoreDraft" to "true")
-                pendingSharedDraft = target.key
+                openingLocalChatID = newID
                 detail = false
             }
         } else {
             snackbar.showSnackbar("Shared content saved in the selected draft.")
         }
     }
-    LaunchedEffect(state.draftKey, pendingSharedDraft) {
-        if (pendingSharedDraft != null && state.draftKey == pendingSharedDraft) {
+    LaunchedEffect(state.draftKey, openingLocalChatID) {
+        val id = openingLocalChatID ?: return@LaunchedEffect
+        if (state.draftKey == localDraftKey(id)) {
             detail = true
-            pendingSharedDraft = null
+            openingLocalChatID = null
         }
     }
     val error = if (state.isRemote) state.remote.error.ifEmpty { state.error }
         else state.error.ifEmpty { state.agent.error }
     LaunchedEffect(error) {
         if (error.isNotEmpty()) {
+            openingLocalChatID = null
             snackbar.showSnackbar(error, actionLabel = "Dismiss", duration = SnackbarDuration.Long)
             model.command("dismissError")
         }
