@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.doOnLayout
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -118,6 +119,7 @@ private enum class ProviderRoute { ChooseModel, SetUp }
     var runningApp by rememberSaveable { mutableStateOf("") }
     var providerRoute by rememberSaveable { mutableStateOf<ProviderRoute?>(null) }
     var conversationFiles by rememberSaveable { mutableStateOf(false) }
+    var pendingSharedDraft by rememberSaveable { mutableStateOf<String?>(null) }
     val screenState = rememberSaveableStateHolder()
     val wideWindow = LocalConfiguration.current.screenWidthDp >= 840
     LaunchedEffect(invitation) {
@@ -151,6 +153,41 @@ private enum class ProviderRoute { ChooseModel, SetUp }
         }
     }
     val snackbar = remember { SnackbarHostState() }
+    val share by model.incomingShares.state.collectAsStateWithLifecycle()
+    IncomingShareReview(share, state.draftKey, state.activeTitle, model.incomingShares::addToDraft,
+        model.conversationFiles::import, model.incomingShares::dismiss)
+    LaunchedEffect(share.added) {
+        val target = share.added ?: return@LaunchedEffect
+        model.incomingShares.takeDraft()
+        val newID = target.newChatID
+        if (newID != null && (state.generating || (state.isRemote && state.remote.busy))) {
+            snackbar.showSnackbar("Shared content saved as a new local draft.")
+        } else if (newID != null || state.draftKey == target.key) {
+            model.terminals.dismiss()
+            providerRoute = null
+            workspaceScreen = ""
+            runningApp = ""
+            addingHost = false
+            conversationFiles = false
+            destination = Destination.Chats
+            if (newID == null) detail = true
+            else {
+                if (state.isRemote) model.command("local")
+                model.command("selectFolder", "id" to "all")
+                model.command("open", "id" to newID, "restoreDraft" to "true")
+                pendingSharedDraft = target.key
+                detail = false
+            }
+        } else {
+            snackbar.showSnackbar("Shared content saved in the selected draft.")
+        }
+    }
+    LaunchedEffect(state.draftKey, pendingSharedDraft) {
+        if (pendingSharedDraft != null && state.draftKey == pendingSharedDraft) {
+            detail = true
+            pendingSharedDraft = null
+        }
+    }
     LaunchedEffect(state.error, state.remote.error, state.agent.error) {
         val error = state.error.ifEmpty { state.remote.error }.ifEmpty { state.agent.error }
         if (error.isNotEmpty()) snackbar.showSnackbar(error, actionLabel = "Dismiss", duration = SnackbarDuration.Long)

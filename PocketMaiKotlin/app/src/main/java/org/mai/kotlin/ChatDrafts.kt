@@ -6,11 +6,18 @@ import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONException
 import org.json.JSONObject
 
+internal const val maxDraftAttachments = 12
+
 internal data class ChatDraft(
     val text: String = "", val attachments: List<Attachment> = emptyList(), val submittedID: String? = null,
 ) {
     val isEmpty get() = text.isEmpty() && attachments.isEmpty()
     val preview get() = text.trim().take(100).ifBlank { attachments.firstOrNull()?.name.orEmpty() }
+
+    fun appendingAttachments(items: List<Attachment>): ChatDraft {
+        require(attachments.size + items.size <= maxDraftAttachments) { "Attach at most $maxDraftAttachments items per message." }
+        return copy(attachments = attachments + items, submittedID = null)
+    }
 }
 
 internal fun localDraftKey(chatID: String) = "local:$chatID"

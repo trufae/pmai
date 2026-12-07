@@ -90,6 +90,9 @@ native build automatically. Each variant has separate staged native libraries.
   PocketMai files include messages and embedded attachments. Import skips
   conversations already on the device and leaves provider settings and
   credentials in place. Remote chats can be shared as Markdown.
+  PocketMai also accepts shared text, images and supported documents from
+  other Android apps. Choose the current chat or a new chat to review the
+  shared content in the composer before sending.
 * **Hosts:** local and saved remote hosts, pinning, renaming, removal,
   reconnect/disconnect, host workspaces and saved/discovered remote sessions.
   Use `/remote serve --protocol forwiroh` in pmai, scan its QR or paste its connection link,

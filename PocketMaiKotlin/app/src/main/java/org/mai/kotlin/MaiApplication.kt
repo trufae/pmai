@@ -260,6 +260,7 @@ class MaiViewModel(application: Application, private val saved: SavedStateHandle
     internal val terminals = repository.terminals
     internal val drafts = repository.drafts.state
     internal val conversationFiles = ConversationFiles(application, viewModelScope)
+    internal val incomingShares = IncomingShares(application, repository.drafts, saved, viewModelScope)
     private var restored = false
 
     init {
@@ -300,10 +301,7 @@ class MaiViewModel(application: Application, private val saved: SavedStateHandle
     fun command(action: String, vararg fields: Pair<String, String>) = repository.execute(action, *fields)
 
     fun addAttachments(key: String, items: List<Attachment>) {
-        repository.drafts.update(key) { draft ->
-            require(draft.attachments.size + items.size <= 12) { "Attach at most 12 items per message." }
-            draft.copy(attachments = draft.attachments + items, submittedID = null)
-        }
+        repository.drafts.update(key) { it.appendingAttachments(items) }
     }
 
     fun removeAttachment(key: String, item: Attachment) = repository.removeAttachment(key, item)

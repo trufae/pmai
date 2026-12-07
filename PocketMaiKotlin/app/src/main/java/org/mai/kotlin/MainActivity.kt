@@ -6,14 +6,15 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
 
 class MainActivity : ComponentActivity() {
+    private val model: MaiViewModel by viewModels()
     private var invitation by mutableStateOf("")
     override fun onResume() {
         super.onResume()
@@ -23,7 +24,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        invitation = intent.dataString?.takeIf { it.startsWith("pmai-acp://connect/") }.orEmpty()
+        if (savedInstanceState == null) receiveIntent(intent)
         setContent {
             val prefs = remember { getSharedPreferences("appearance", MODE_PRIVATE) }
             var theme by remember { mutableStateOf(prefs.getString("theme", "system") ?: "system") }
@@ -32,7 +33,6 @@ class MainActivity : ComponentActivity() {
                 if (dark) dynamicDarkColorScheme(this) else dynamicLightColorScheme(this)
             } else if (dark) darkColorScheme(primary = Color(0xFFB6C4FF)) else lightColorScheme(primary = Color(0xFF455CA8))
             MaterialTheme(colorScheme = colors) {
-                val model: MaiViewModel = viewModel()
                 val state by model.state.collectAsStateWithLifecycle()
                 DisposableEffect(state.awake) {
                     val flag = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
@@ -48,7 +48,14 @@ class MainActivity : ComponentActivity() {
     }
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        invitation = intent.dataString?.takeIf { it.startsWith("pmai-acp://connect/") }.orEmpty()
+        receiveIntent(intent)
+    }
+
+    private fun receiveIntent(intent: Intent) {
+        when (intent.action) {
+            Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE -> model.incomingShares.receive(intent)
+            Intent.ACTION_VIEW -> invitation = intent.dataString?.takeIf { it.startsWith("pmai-acp://connect/") }.orEmpty()
+        }
     }
     override fun onStop() {
         (application as MaiApplication).repository.terminals.persist()
