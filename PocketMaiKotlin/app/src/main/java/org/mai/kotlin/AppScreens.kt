@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.*
 import androidx.compose.material.icons.outlined.*
@@ -461,13 +462,14 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
     var pinching by remember { mutableStateOf(false) }
     val list = rememberLazyListState()
     val draftKey = state.draftKey
+    val editor = rememberDraftEditor(draftKey, model)
     val importingAttachments = draftKey != null && model.importingAttachmentsFor == draftKey
     val dictation = rememberChatDictation(draftKey)
     val playback = rememberReplyPlayback(draftKey)
     val dictating = dictation.phase != DictationPhase.Idle
-    val canSend = draftKey != null && !state.busy && !dictating && !importingAttachments &&
-        (draft.text.isNotBlank() || draft.attachments.isNotEmpty()) &&
+    val canSubmit = draftKey != null && !state.busy && !dictating && !importingAttachments &&
         (if (state.isRemote) state.remote.connected else state.model.isNotBlank())
+    val canSend = canSubmit && (editor.field.text.isNotBlank() || draft.attachments.isNotEmpty())
     var dictationOptions by remember(draftKey) { mutableStateOf(false) }
     val speechMessages = remember(draftKey) { SnackbarHostState() }
     LaunchedEffect(dictation.error) {
@@ -508,7 +510,8 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
     val endIndex = runs.size + listOf(showActivity, showStream, showWorking, showIssue).count { it }
     var followLatest by rememberSaveable { mutableStateOf(true) }
     val submitDraft = {
-        if (canSend) {
+        if (canSubmit && (editor.field.text.isNotBlank() || draft.attachments.isNotEmpty())) {
+            editor.saveEdits()
             followLatest = true
             model.send(draftKey)
         }
@@ -614,9 +617,10 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                     Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium)
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     AttachmentButton(state, model.importingAttachmentsFor != null, pickAttachments)
-                    OutlinedTextField(draft.text, { model.draft(it, draftKey) },
-                        Modifier.weight(1f).sendOnHardwareEnter(submitDraft),
-                        placeholder = { Text("Message") }, maxLines = 6, shape = RoundedCornerShape(28.dp),
+                    OutlinedTextField(
+                        state = editor.field, modifier = Modifier.weight(1f).sendOnHardwareEnter(submitDraft),
+                        placeholder = { Text("Message") }, lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 6),
+                        shape = RoundedCornerShape(28.dp),
                         trailingIcon = {
                             DictationControl(dictation, draftKey, dictationOptions, { dictationOptions = it }, playback::stop) { text ->
                                 draftKey?.let { model.appendDictation(it, text) }
