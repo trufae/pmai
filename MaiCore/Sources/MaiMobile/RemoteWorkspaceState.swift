@@ -290,6 +290,11 @@ enum MobileRemoteDisk {
     review.showCommit(id, profile: profile, preparation: preparation)
   }
 
+  func reviewWorktree(_ path: String) {
+    guard let profile else { return }
+    review.showWorktree(path, profile: profile, preparation: preparation)
+  }
+
   func hide() {
     consoleVisible = false
     filesVisible = false

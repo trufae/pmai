@@ -17,6 +17,8 @@ import Observation
   private var search = ""
   private var hasMore = false
   private var commit: WorkspaceGitCommit?
+  private var worktree: WorkspaceGitRepository.Worktree?
+  private var worktreeChats: [ACPSessionInfo]?
   private var error = ""
 
   func load(_ pane: Pane, profile: RemoteHostConnection, preparation: Task<Void, Error>?) {
@@ -47,7 +49,7 @@ import Observation
   }
 
   func history(query: String?, profile: RemoteHostConnection, preparation: Task<Void, Error>?) {
-    guard pane == .git, commit == nil, task == nil, let head = repository?.head else { return }
+    guard pane == .git, commit == nil, worktree == nil, task == nil, let head = repository?.head else { return }
     if let query {
       search = String(query.prefix(160)).trimmingCharacters(in: .whitespacesAndNewlines)
       commits = []
@@ -68,7 +70,7 @@ import Observation
   }
 
   func showCommit(_ id: String, profile: RemoteHostConnection, preparation: Task<Void, Error>?) {
-    guard pane == .git, task == nil, let commit = commits.first(where: { $0.id == id }) else { return }
+    guard pane == .git, worktree == nil, task == nil, let commit = commits.first(where: { $0.id == id }) else { return }
     self.commit = commit
     files = []
     selection = nil
@@ -86,6 +88,36 @@ import Observation
     files = []
     selection = nil
     commit = nil
+    error = ""
+  }
+
+  func showWorktree(_ path: String, profile: RemoteHostConnection, preparation: Task<Void, Error>?) {
+    guard pane == .git, task == nil, commit == nil,
+      let checkout = repository?.worktrees.first(where: { $0.path == path && $0.canBrowse }) else { return }
+    worktree = checkout
+    worktreeChats = nil
+    read(profile: profile, preparation: preparation) { connection in
+      guard let context = try await connection.gitContext(includeConversations: true),
+        let current = context.repository?.worktrees.first(where: { $0.path == path && $0.canBrowse }) else {
+        throw WorkspaceFileError("This worktree is no longer available on the host.")
+      }
+      try Task.checkCancellation()
+      self.worktree = current
+      self.worktreeChats = context.conversations(in: current).filter { $0.isArchived != true }
+    }
+  }
+
+  func chatsInOpenWorktree(_ path: String) -> [ACPSessionInfo]? {
+    guard pane == .git, worktree?.path == path else { return nil }
+    return worktreeChats
+  }
+
+  func closeWorktree() {
+    guard pane == .git, worktree != nil else { return }
+    task?.cancel()
+    task = nil
+    worktree = nil
+    worktreeChats = nil
     error = ""
   }
 
@@ -151,6 +183,8 @@ import Observation
     search = ""
     hasMore = false
     commit = nil
+    worktree = nil
+    worktreeChats = nil
     error = ""
   }
 
@@ -183,11 +217,18 @@ import Observation
         ["ref": $0.ref, "name": $0.name, "remote": $0.isRemote] as [String: Any]
       },
       "worktrees": worktrees.prefix(1_000).map {
-        ["path": $0.path, "branch": $0.branchLabel, "current": $0.path == repository?.currentWorktree?.path] as [String: Any]
+        ["path": $0.path, "branch": $0.branchLabel, "current": $0.path == repository?.currentWorktree?.path,
+          "canOpen": $0.canBrowse] as [String: Any]
       },
       "commits": commits.map(commitSummary),
       "commit": commit.map(commitSummary) as Any? ?? NSNull(),
-      "commitChanges": commit == nil ? [:] : fileSnapshot]
+      "commitChanges": commit == nil ? [:] : fileSnapshot,
+      "worktree": worktree.map(worktreeSnapshot) as Any? ?? NSNull()]
+  }
+
+  private func worktreeSnapshot(_ worktree: WorkspaceGitRepository.Worktree) -> [String: Any] {
+    ["path": worktree.path, "branch": worktree.branchLabel, "loaded": worktreeChats != nil,
+      "chats": (worktreeChats ?? []).map { ["id": $0.sessionID, "title": $0.title, "cwd": $0.cwd] }]
   }
 
   private func commitSummary(_ commit: WorkspaceGitCommit) -> [String: Any] {

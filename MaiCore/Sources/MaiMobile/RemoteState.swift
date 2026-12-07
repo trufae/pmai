@@ -251,6 +251,35 @@ private typealias RemoteMessage = ACPConversationMessage
     return true
   }
 
+  func openWorktreeChat(hostID: String, source: String, path: String, sessionID: String) throws {
+    guard selectedHostID == hostID, selectedFolder == source, let index,
+      let chats = workspace.review.chatsInOpenWorktree(path) else {
+      throw WorkspaceFileError("The workspace changed. Open the worktree again.")
+    }
+    guard !busy, !discovering else {
+      throw WorkspaceFileError("Wait for the current host operation to finish.")
+    }
+    if sessionID.isEmpty {
+      open("", cwd: path)
+      return
+    }
+    guard let info = chats.first(where: { $0.sessionID == sessionID }) else {
+      throw WorkspaceFileError("This chat is no longer listed in the worktree.")
+    }
+    let existing = bookmarks[index].sessions.firstIndex { $0.sessionID == info.sessionID }
+    var session = existing.map { bookmarks[index].sessions[$0] }
+      ?? RemoteConversation(sessionID: info.sessionID, cwd: info.cwd)
+    session.title = info.title
+    session.cwd = info.cwd
+    session.applyOrganization(info)
+    if let updatedAt = info.updatedAt { session.updatedAt = updatedAt }
+    if let existing { bookmarks[index].sessions[existing] = session }
+    else { bookmarks[index].sessions.append(session) }
+    if conversationID != session.id || selectedFolder != session.cwd || !connected {
+      open(session.id, cwd: session.cwd)
+    }
+  }
+
   func organizeChat(_ id: String, hostID: String, action: ACPSessionAction, title: String?) throws {
     guard hostID == selectedHostID, let index,
       let session = bookmarks[index].sessions.first(where: { $0.id == id }), let sessionID = session.sessionID

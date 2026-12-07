@@ -1,3 +1,4 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 package org.mai.kotlin
 
 import androidx.compose.foundation.clickable
@@ -10,7 +11,9 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.AccountTree
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.*
@@ -28,7 +31,9 @@ import java.text.DateFormat
 import java.util.Date
 
 data class WorkspaceBranch(val ref: String, val name: String, val remote: Boolean)
-data class WorkspaceWorktree(val path: String, val branch: String, val current: Boolean)
+data class WorkspaceWorktree(val path: String, val branch: String, val current: Boolean, val canOpen: Boolean)
+data class WorktreeChat(val id: String, val title: String, val cwd: String)
+data class WorkspaceWorktreeChats(val path: String, val branch: String, val loaded: Boolean, val chats: List<WorktreeChat>)
 data class WorkspaceCommit(val id: String, val subject: String, val author: String, val time: Long) {
     val title get() = subject.ifBlank { "Commit ${id.take(7)}" }
 
@@ -45,6 +50,7 @@ data class WorkspaceGitState(
     val branches: List<WorkspaceBranch> = emptyList(), val worktrees: List<WorkspaceWorktree> = emptyList(),
     val commits: List<WorkspaceCommit> = emptyList(), val commit: WorkspaceCommit? = null,
     val changes: WorkspaceChangesState = WorkspaceChangesState(),
+    val worktree: WorkspaceWorktreeChats? = null,
 ) {
     internal companion object {
         fun decode(json: JSONObject?): WorkspaceGitState {
@@ -59,11 +65,18 @@ data class WorkspaceGitState(
                     WorkspaceBranch(it.getString("ref"), it.getString("name"), it.getBoolean("remote"))
                 },
                 worktrees = json.optJSONArray("worktrees").objects().map {
-                    WorkspaceWorktree(it.getString("path"), it.getString("branch"), it.getBoolean("current"))
+                    WorkspaceWorktree(it.getString("path"), it.getString("branch"),
+                        it.getBoolean("current"), it.optBoolean("canOpen"))
                 },
                 commits = json.optJSONArray("commits").objects().map(WorkspaceCommit::decode),
                 commit = json.optJSONObject("commit")?.let(WorkspaceCommit::decode),
                 changes = WorkspaceChangesState.decode(json.optJSONObject("commitChanges")),
+                worktree = json.optJSONObject("worktree")?.let { tree ->
+                    WorkspaceWorktreeChats(tree.getString("path"), tree.getString("branch"), tree.getBoolean("loaded"),
+                        tree.optJSONArray("chats").objects().map {
+                            WorktreeChat(it.getString("id"), it.getString("title"), it.getString("cwd"))
+                        })
+                },
             )
         }
     }
@@ -71,7 +84,10 @@ data class WorkspaceGitState(
 
 private enum class GitSection(val title: String) { Commits("Commits"), Branches("Branches"), Worktrees("Worktrees") }
 
-@Composable internal fun WorkspaceGitPane(state: WorkspaceGitState, model: MaiViewModel) {
+@Composable internal fun WorkspaceGitPane(
+    state: WorkspaceGitState, model: MaiViewModel, hostBusy: Boolean, openingChat: Boolean,
+    chatError: String, onOpenChat: (String, String) -> Unit,
+) {
     var section by rememberSaveable { mutableStateOf(GitSection.Commits) }
     val commitList = key(state.search) { rememberLazyListState() }
     val context = LocalContext.current
@@ -146,8 +162,13 @@ private enum class GitSection(val title: String) { Commits("Commits"), Branches(
                     ListItem(headlineContent = { Text(worktree.branch) },
                         supportingContent = { Text(worktree.path, maxLines = 1, overflow = TextOverflow.MiddleEllipsis) },
                         overlineContent = if (worktree.current) ({ Text("Current worktree") }) else null,
+                        modifier = Modifier.clickable(enabled = worktree.canOpen && !state.loading,
+                            onClickLabel = "Open worktree chats") {
+                            model.command("workspaceGitWorktree", "path" to worktree.path)
+                        },
                         trailingContent = {
-                            IconButton(onClick = { copyText(context, worktree.path) }) {
+                            if (worktree.canOpen) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null)
+                            else IconButton(onClick = { copyText(context, worktree.path) }) {
                                 Icon(Icons.Outlined.ContentCopy, "Copy worktree path")
                             }
                         },
@@ -156,6 +177,56 @@ private enum class GitSection(val title: String) { Commits("Commits"), Branches(
                 if (state.worktreeCount > state.worktrees.size) item {
                     Text("Showing ${state.worktrees.size} of ${state.worktreeCount} worktrees.", Modifier.padding(16.dp))
                 }
+            }
+        }
+    }
+    state.worktree?.let { worktree ->
+        WorktreeChatsSheet(worktree, hostBusy, openingChat, chatError.ifEmpty { state.error },
+            onDismiss = { if (!openingChat) model.command("workspaceGitCloseWorktree") },
+            onOpenChat = { sessionID -> onOpenChat(worktree.path, sessionID) })
+    }
+}
+
+@Composable private fun WorktreeChatsSheet(
+    worktree: WorkspaceWorktreeChats, hostBusy: Boolean, openingChat: Boolean, error: String,
+    onDismiss: () -> Unit, onOpenChat: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    ModalBottomSheet(onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        ListItem(
+            headlineContent = { Text(worktree.branch, style = MaterialTheme.typography.titleLarge) },
+            supportingContent = { Text(worktree.path, maxLines = 1, overflow = TextOverflow.MiddleEllipsis) },
+            trailingContent = {
+                IconButton(onClick = { copyText(context, worktree.path) }) {
+                    Icon(Icons.Outlined.ContentCopy, "Copy worktree path")
+                }
+            },
+        )
+        val canOpen = worktree.loaded && !hostBusy && !openingChat
+        if (error.isNotBlank()) GitError(error)
+        else if (!worktree.loaded || openingChat) LinearProgressIndicator(Modifier.fillMaxWidth())
+        else if (hostBusy) {
+            Text("Wait for the current host operation to finish.", Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
+        }
+        FilledTonalButton(enabled = canOpen, onClick = { onOpenChat("") },
+            modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp)) {
+            Text("New chat here")
+        }
+        LazyColumn(Modifier.heightIn(min = 160.dp, max = 400.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
+            if (worktree.loaded && worktree.chats.isEmpty()) item {
+                Text("No saved chats in this worktree.", Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
+            }
+            if (worktree.chats.isNotEmpty()) item { SectionLabel("Saved chats") }
+            items(worktree.chats, key = { it.id }) { chat ->
+                ListItem(
+                    headlineContent = { Text(chat.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    supportingContent = if (chat.cwd != worktree.path) ({
+                        Text(chat.cwd, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                    }) else null,
+                    leadingContent = { Icon(Icons.Outlined.ChatBubbleOutline, null) },
+                    modifier = Modifier.clickable(enabled = canOpen) { onOpenChat(chat.id) },
+                )
             }
         }
     }

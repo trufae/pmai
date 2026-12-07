@@ -22,6 +22,7 @@ import Observation
   private var catalogRequested = false
   private var sendReceipt: (id: UUID, accepted: Bool)?
   private var alertOpenReceipt: (id: UUID, opened: Bool)?
+  private var worktreeOpenReceipt: (id: UUID, error: String)?
   @ObservationIgnored private var alertOpenRequest: UUID?
   @ObservationIgnored private var pendingSnapshot: (@Sendable () -> String)?
   @ObservationIgnored private var snapshotTask: Task<Void, Never>?
@@ -348,6 +349,17 @@ import Observation
       case "workspaceGitCommit": remote.workspace.reviewCommit(value("id"))
       case "workspaceGitFile": remote.workspace.review.select(Int(value("id")), in: .git)
       case "workspaceGitCloseCommit": remote.workspace.review.closeCommit()
+      case "workspaceGitWorktree": remote.workspace.reviewWorktree(value("path"))
+      case "workspaceGitCloseWorktree": remote.workspace.review.closeWorktree()
+      case "workspaceOpenWorktreeChat":
+        guard let request = UUID(uuidString: value("requestID")) else { return }
+        do {
+          try remote.openWorktreeChat(hostID: value("hostID"), source: value("cwd"),
+            path: value("path"), sessionID: value("sessionID"))
+          worktreeOpenReceipt = (request, "")
+        } catch {
+          worktreeOpenReceipt = (request, error.localizedDescription)
+        }
       case "workspaceTodos": try remote.prepareWorkspace(); remote.workspace.showReview(.todos)
       case "workspaceDismiss": remote.workspace.hide()
       case "workspaceClose": remote.workspace.close()
@@ -528,6 +540,7 @@ import Observation
       "sendReceipt": sendReceipt.map { ["id": $0.id.uuidString, "accepted": $0.accepted] as [String: Any] } as Any? ?? NSNull(),
       "completedReply": chat.completedReply.map { ["id": $0.id.uuidString, "chatID": $0.chatID.uuidString] } as Any? ?? NSNull(),
       "alertOpenReceipt": alertOpenReceipt.map { ["id": $0.id.uuidString, "opened": $0.opened] as [String: Any] } as Any? ?? NSNull(),
+      "worktreeOpenReceipt": worktreeOpenReceipt.map { ["id": $0.id.uuidString, "error": $0.error] } as Any? ?? NSNull(),
       "selectedPromptID": chat.selectedPromptID,
       "selectedProviderID": chat.selectedProviderID,
       "providers": chat.providers.map { ["id": $0.id, "name": $0.displayName ?? $0.id,

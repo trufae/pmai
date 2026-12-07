@@ -200,6 +200,9 @@ shows the current branch, branches and worktrees, and searchable commit history
 with per-file diffs. **To-dos** shows open and completed tasks on hosts that
 share their project list. The workspace toolbar opens the terminal for the selected project.
 
+In **Git → Worktrees**, tap a checkout to resume a saved chat or start a new
+one there. Each chat keeps its own draft and working directory.
+
 Workspace tools use `MaiACP.RemoteHostConnection` and `WorkspaceConnection`
 through `MaiMobile`, with connections independent of the chat.
 

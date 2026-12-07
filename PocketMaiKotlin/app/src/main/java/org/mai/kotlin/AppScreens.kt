@@ -118,6 +118,10 @@ private enum class ProviderRoute { ChooseModel, SetUp }
     var addingHost by rememberSaveable { mutableStateOf(false) }
     var hostInvitation by rememberSaveable { mutableStateOf("") }
     var showWorkspace by rememberSaveable { mutableStateOf(false) }
+    var openingWorktreeChat by remember { mutableStateOf(false) }
+    var worktreeChatError by remember(state.remote.hostID, state.remote.folder, state.remote.git.worktree?.path) {
+        mutableStateOf("")
+    }
     var workspaceTab by rememberSaveable(state.remote.hostID, state.remote.folder) { mutableStateOf(WorkspaceTab.Files) }
     var runningApp by rememberSaveable { mutableStateOf("") }
     var providerRoute by rememberSaveable { mutableStateOf<ProviderRoute?>(null) }
@@ -280,7 +284,26 @@ private enum class ProviderRoute { ChooseModel, SetUp }
     }
     if (showWorkspace && state.isRemote && state.remote.folder.isNotBlank() && !terminal) {
         RemoteWorkspaceScreen(state.remote, model, tab = workspaceTab, onTab = { workspaceTab = it },
-            onTerminal = model::openTerminal, onClose = { showWorkspace = false })
+            onTerminal = model::openTerminal, onClose = { showWorkspace = false },
+            openingWorktreeChat = openingWorktreeChat, worktreeChatError = worktreeChatError,
+            onOpenWorktreeChat = { path, sessionID ->
+                if (!openingWorktreeChat) {
+                    openingWorktreeChat = true
+                    worktreeChatError = ""
+                    scope.launch {
+                        try {
+                            val failure = model.openWorktreeChat(state.remote, path, sessionID)
+                            if (failure.isEmpty()) {
+                                showWorkspace = false
+                                destination = Destination.Chats
+                                detail = true
+                            } else worktreeChatError = failure
+                        } finally {
+                            openingWorktreeChat = false
+                        }
+                    }
+                }
+            })
         return
     }
     val hideNavigation = showRemoteSettings || providerRoute != null || (destination == Destination.Chats && detail && !splitChats)

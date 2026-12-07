@@ -52,7 +52,9 @@ internal enum class WorkspaceTab(val label: String) { Files("Files"), Changes("C
 
 @Composable internal fun RemoteWorkspaceScreen(remote: RemoteState, model: MaiViewModel,
     archivesOnly: Boolean = false, tab: WorkspaceTab = WorkspaceTab.Files,
-    onTab: (WorkspaceTab) -> Unit = {}, onTerminal: (() -> Unit)? = null, onClose: () -> Unit) {
+    onTab: (WorkspaceTab) -> Unit = {}, onTerminal: (() -> Unit)? = null,
+    openingWorktreeChat: Boolean = false, worktreeChatError: String = "",
+    onOpenWorktreeChat: (String, String) -> Unit = { _, _ -> }, onClose: () -> Unit) {
     val tabs = when {
         archivesOnly -> listOf(WorkspaceTab.Files)
         remote.backend == "openCode" -> listOf(WorkspaceTab.Files, WorkspaceTab.Changes)
@@ -112,7 +114,8 @@ internal enum class WorkspaceTab(val label: String) { Files("Files"), Changes("C
                 WorkspaceTab.Changes -> WorkspaceChangesPane(remote.changes) { id ->
                     model.command("workspaceChangesSelect", "id" to id.toString())
                 }
-                WorkspaceTab.Git -> WorkspaceGitPane(remote.git, model)
+                WorkspaceTab.Git -> WorkspaceGitPane(remote.git, model, remote.busy || remote.discovering,
+                    openingWorktreeChat, worktreeChatError, onOpenWorktreeChat)
                 WorkspaceTab.Todos -> WorkspaceTodosPane(remote.todos)
             }
         }

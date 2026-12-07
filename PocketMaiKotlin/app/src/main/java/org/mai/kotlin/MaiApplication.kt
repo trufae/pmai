@@ -43,6 +43,7 @@ data class ProviderInfo(val id: String, val name: String, val baseURL: String, v
 data class ChatFolder(val id: String, val name: String)
 data class ToolGroupInfo(val id: String, val name: String, val description: String, val enabled: Boolean, val tools: List<String>)
 data class Prompt(val id: String, val name: String, val text: String)
+data class WorktreeOpenReceipt(val id: String, val error: String)
 data class Host(val id: String, val name: String, val address: String, val pinned: Boolean, val connected: Boolean)
 data class Folder(val cwd: String, val name: String)
 data class ConsoleEntry(val id: String, val command: String, val output: String, val error: Boolean, val complete: Boolean)
@@ -112,6 +113,7 @@ data class AppState(
     val pebble: PebbleState = PebbleState(),
     val sendReceiptID: String = "", val sendAccepted: Boolean = false,
     val completedReply: ChatReplyCompletion? = null, val alertOpenReceipt: ChatAlertReceipt? = null,
+    val worktreeOpenReceipt: WorktreeOpenReceipt? = null,
 ) {
     val isRemote get() = remote.hostID.isNotEmpty()
     val isIncognito get() = incognito && !isRemote
@@ -143,6 +145,9 @@ data class AppState(
                 sendReceiptID = receipt?.optString("id").orEmpty(), sendAccepted = receipt?.optBoolean("accepted") == true,
                 completedReply = ChatReplyCompletion.decode(j.optJSONObject("completedReply")),
                 alertOpenReceipt = j.optJSONObject("alertOpenReceipt")?.let { ChatAlertReceipt(it.getString("id"), it.getBoolean("opened")) },
+                worktreeOpenReceipt = j.optJSONObject("worktreeOpenReceipt")?.let {
+                    WorktreeOpenReceipt(it.getString("id"), it.getString("error"))
+                },
                 baseURL = j.optString("baseURL"), apiKey = j.optString("apiKey"), model = j.optString("model"),
                 chatID = j.optString("chatID"), title = j.optString("title", "New chat"),
                 incognito = j.optBoolean("incognito"),
@@ -522,6 +527,13 @@ class MaiViewModel(application: Application, private val saved: SavedStateHandle
         val id = UUID.randomUUID().toString().uppercase(Locale.ROOT)
         command("openAlertChat", "requestID" to id, "chatID" to target.chatID, "hostID" to target.hostID)
         return state.first { it.alertOpenReceipt?.id == id }.alertOpenReceipt?.opened == true
+    }
+
+    internal suspend fun openWorktreeChat(remote: RemoteState, path: String, sessionID: String): String {
+        val requestID = UUID.randomUUID().toString().uppercase(Locale.ROOT)
+        command("workspaceOpenWorktreeChat", "requestID" to requestID, "hostID" to remote.hostID,
+            "cwd" to remote.folder, "path" to path, "sessionID" to sessionID)
+        return state.first { it.worktreeOpenReceipt?.id == requestID }.worktreeOpenReceipt?.error.orEmpty()
     }
     fun draft(value: String, key: String? = state.value.draftKey) {
         if (key != null && (!key.isIncognitoDraft() || key == state.value.draftKey)) {
