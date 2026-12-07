@@ -42,6 +42,7 @@ private typealias RemoteMessage = ACPConversationMessage
   private var options: [RemoteSessionOption] = []
   private var canRewind = false
   private var messages: [RemoteMessage] = []
+  private var cachedHistory: [RemoteMessage]?
   private var permission: (id: UUID, request: JSONValue)?
   private var permissionReply: CheckedContinuation<String?, Never>?
   private let directory: URL
@@ -190,9 +191,15 @@ private typealias RemoteMessage = ACPConversationMessage
         cwd: session.cwd, session: session.sessionID, updates: true, generation: attempt)
       self.client = client
       self.status = "Opening chat…"
+      if profile.backend != .openCode, session.sessionID != nil {
+        // ACP replays the transcript on load. Keep the saved copy visible while reducing the replay.
+        self.cachedHistory = self.messages
+        self.messages = []
+      }
       let sessionID = try await client.connect()
       try Task.checkCancellation()
       guard self.generation == attempt, let index = self.index else { return }
+      self.finishHistoryReplay()
       if let current = self.bookmarks[index].sessions.firstIndex(where: { $0.id == session.id }) {
         self.bookmarks[index].sessions[current].sessionID = sessionID
       }
@@ -357,6 +364,7 @@ private typealias RemoteMessage = ACPConversationMessage
 
   func disconnect() {
     workspace.close()
+    finishHistoryReplay(discard: true)
     generation += 1
     operation?.cancel()
     operation = nil
@@ -441,7 +449,7 @@ private typealias RemoteMessage = ACPConversationMessage
     if kind == "config_option_update" {
       options = RemoteSessionOption.parse(fields["configOptions"])
     } else if kind == "_pmai/message_snapshot" {
-      let previous = messages
+      let previous = cachedHistory ?? messages
       let restored = await Task.detached(priority: .userInitiated) {
         var messages = previous
         ACPConversationTranscript.apply(value, to: &messages)
@@ -449,9 +457,16 @@ private typealias RemoteMessage = ACPConversationMessage
       }.value
       guard generation == attempt, !Task.isCancelled else { return }
       messages = restored
+      cachedHistory = nil
     } else {
       ACPConversationTranscript.apply(value, to: &messages)
     }
+  }
+
+  private func finishHistoryReplay(discard: Bool = false) {
+    guard let cachedHistory else { return }
+    if discard || messages.isEmpty { messages = cachedHistory }
+    self.cachedHistory = nil
   }
 
   private func run(
@@ -474,6 +489,7 @@ private typealias RemoteMessage = ACPConversationMessage
         guard generation == attempt else { return }
         self.error = error is CancellationError ? "" : error.localizedDescription
         if disconnectOnFailure {
+          finishHistoryReplay(discard: true)
           connected = false
           status = error is CancellationError ? "Stopped" : "Connection failed"
           await client?.disconnect()
@@ -516,7 +532,7 @@ private typealias RemoteMessage = ACPConversationMessage
     let connected = connected
     let permission = permission
     let options = options
-    let messages = messages
+    let messages = cachedHistory ?? messages
     let state = MobileSnapshotFields(values: workspace.snapshot.merging([
       "selectedHostID": selectedHostID, "selectedFolder": selectedFolder,
       "selectedBackend": (selected?.profile.backend ?? .acp).rawValue,
