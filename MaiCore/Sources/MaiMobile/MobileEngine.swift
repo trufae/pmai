@@ -81,6 +81,57 @@ import Observation
 
   public func configureRemote(identity: Data?) { remote.configure(identity: identity) }
 
+  public func conversationArchiveRequest(_ json: String) async -> String {
+    var response: [String: Any]
+    do {
+      let request = try JSONDecoder().decode([String: String].self, from: Data(json.utf8))
+      guard let token = request["token"].flatMap(UUID.init(uuidString:)) else {
+        throw CocoaError(.coderInvalidValue)
+      }
+      let transfer = MobileConversationArchive(directory: directory.appendingPathComponent("conversation-files"))
+      switch request["action"] {
+      case "export":
+        guard !chat.isGenerating else { throw PortableChatError.busy }
+        let conversations: [AgentChat]
+        if let value = request["chatID"] {
+          guard let id = UUID(uuidString: value) else { throw CocoaError(.coderInvalidValue) }
+          conversations = chat.chats.filter { $0.id == id }
+        } else {
+          conversations = chat.chats
+        }
+        let filename = try await Task.detached(priority: .userInitiated) {
+          try transfer.write(conversations, token: token)
+        }.value
+        response = ["filename": filename]
+      case "import":
+        let conversations = try await Task.detached(priority: .userInitiated) {
+          try transfer.read(token)
+        }.value
+        var imported = 0
+        var skipped = 0
+        var failures = 0
+        var saveError: String?
+        for conversation in conversations {
+          do {
+            if try await chat.importConversation(conversation) { imported += 1 }
+            else { skipped += 1 }
+          } catch {
+            failures += 1
+            saveError = error.localizedDescription
+          }
+        }
+        response = ["imported": imported, "skipped": skipped, "failed": failures]
+        response["saveError"] = saveError
+      default:
+        throw CocoaError(.coderInvalidValue)
+      }
+    } catch {
+      response = ["error": error.localizedDescription]
+    }
+    let data = try? JSONSerialization.data(withJSONObject: response)
+    return data.map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+  }
+
   /// Kotlin checks the per-app permission before entering this API. Keys never
   /// cross into JavaScript; requests use the shared configured provider.
   public func webRequest(_ json: String, reply: @escaping (String) -> Void) {

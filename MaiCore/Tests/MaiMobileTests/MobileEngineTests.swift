@@ -55,6 +55,51 @@ private func command(_ fields: [String: String]) throws -> String {
   #expect(reloaded.chat.chats.isEmpty)
 }
 
+// A conversation can be moved through a PocketMai file with its attachments.
+// Reimporting it must keep the existing transcript and the device's provider.
+@Test(.timeLimit(.minutes(1))) @MainActor func portableConversationTransfer() async throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let source = directory.appendingPathComponent("source")
+  let destination = directory.appendingPathComponent("destination")
+  let engine = try MobileEngine(directory: source, update: { _ in }, makeProvider: { _ in CaptureProvider() })
+  engine.chat.apiKey = "fixture-secret"
+  try engine.chat.saveProvider()
+  try engine.chat.chooseModel("fixture")
+  let attachment = ContentPart.image(.init(source: .data(Data([1, 2, 3])), mimeType: "image/png", name: "photo.png"))
+  await engine.chat.send("Move this", attachments: [attachment])
+  let id = engine.chat.chat.id
+  let token = UUID().uuidString.lowercased()
+  let result = try await state(engine.conversationArchiveRequest(command(["action": "export", "token": token])))
+  let path = source.appendingPathComponent("conversation-files/exports/\(token)")
+    .appendingPathComponent(try #require(result["filename"] as? String))
+  let data = try Data(contentsOf: path)
+  let portable = try MaiArchive.decode(from: data)
+  #expect(portable.settings == nil)
+  #expect(!String(decoding: data, as: UTF8.self).contains("fixture-secret"))
+  #expect(portable.chats?.first?.messages.contains { $0.content.contains(attachment) } == true)
+
+  let receiver = try MobileEngine(directory: destination, update: { _ in })
+  receiver.chat.apiKey = "local-secret"
+  try receiver.chat.saveProvider()
+  let incoming = destination.appendingPathComponent("conversation-files/incoming/\(token).json")
+  try FileManager.default.createDirectory(at: incoming.deletingLastPathComponent(), withIntermediateDirectories: true)
+  try data.write(to: incoming)
+  let request = try command(["action": "import", "token": token])
+  #expect(try await state(receiver.conversationArchiveRequest(request))["imported"] as? Int == 1)
+  var changed = portable
+  changed.chats?[0].title = "Keep the local copy"
+  try changed.encoded().write(to: incoming)
+  #expect(try await state(receiver.conversationArchiveRequest(request))["skipped"] as? Int == 1)
+  try Data("invalid archive".utf8).write(to: incoming)
+  #expect(try await state(receiver.conversationArchiveRequest(request))["error"] as? String != nil)
+  let reopened = try MobileEngine(directory: destination, update: { _ in })
+  try reopened.chat.openChat(id)
+  #expect(reopened.chat.chat.title == engine.chat.chat.title)
+  #expect(reopened.chat.messages == engine.chat.messages)
+  #expect(reopened.chat.apiKey == "local-secret")
+}
+
 // Android only clears the draft after Swift confirms its own message was saved.
 @Test(.timeLimit(.minutes(1))) @MainActor func sendReceiptMatchesSavedMessage() async throws {
   let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

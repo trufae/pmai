@@ -215,17 +215,34 @@ public final class PortableChat {
     try saveSettings()
   }
 
+  /// Copies a conversation into the local library without changing the open
+  /// conversation or overwriting another version of the same transcript.
+  public func importConversation(_ conversation: AgentChat) async throws -> Bool {
+    guard chat.id != conversation.id else { return false }
+    let files = files
+    let saved = try await Task.detached(priority: .userInitiated) {
+      try files.save(conversation, replacingExisting: false)
+    }.value
+    if saved, !chats.contains(where: { $0.id == conversation.id }) {
+      chats.append(conversation)
+      chats.sort(by: AgentChat.precedes)
+    }
+    return saved
+  }
+
   private func restoreSelection(from saved: AgentChat) {
     if let provider = providers.first(where: { $0.id == saved.primaryAgent.provider.rawValue }) {
       configuration.provider = provider
       selectedProviderID = provider.id
       baseURL = provider.baseURL?.absoluteString ?? ""
       apiKey = provider.apiKey ?? ""
+      model = saved.primaryAgent.model
       unavailableProviderID = nil
     } else {
       unavailableProviderID = saved.primaryAgent.provider.rawValue
+      model = ""
     }
-    model = saved.primaryAgent.model
+    models = []
     // A resumed chat keeps its prompt, even if the named template was edited.
     let matching = prompts.first { $0.text == saved.primaryAgent.instructions }
     if let matching {

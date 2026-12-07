@@ -194,11 +194,15 @@ public struct ChatFileStore<Chat: StoredChat>: Sendable {
   }
 
   /// Writes the chat unless it is disposable. Answers whether it was written.
-  /// An existing file is left alone either way; use `delete` to remove one.
+  /// Set `replacingExisting` to false to leave an existing file in place, even
+  /// if it cannot be decoded. Use `delete` to remove a chat file.
   @discardableResult
-  public func save(_ chat: Chat, evenIfDisposable: Bool = false) throws -> Bool {
+  public func save(
+    _ chat: Chat, evenIfDisposable: Bool = false, replacingExisting: Bool = true
+  ) throws -> Bool {
     return try ChatStorageAccess.withLock(at: fileURL(for: chat.id)) {
       guard evenIfDisposable || !chat.isDisposable else { return false }
+      guard replacingExisting || !fileExists(for: chat.id) else { return false }
     try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
       if let paged = chat as? any PagedStoredChat {
         guard paged.historyWindow == nil else { throw ChatHistoryError.partialExport }
