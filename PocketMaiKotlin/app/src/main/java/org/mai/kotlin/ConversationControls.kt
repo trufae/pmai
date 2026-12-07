@@ -236,6 +236,8 @@ internal fun Modifier.handleHardwareEnter(onSend: () -> Unit, onNewLine: () -> U
     )
 }
 
+internal const val archivedFolderID = "archived"
+
 @Composable internal fun FolderSelector(state: AppState, model: MaiViewModel) {
     var menu by remember { mutableStateOf(false) }
     var managing by remember { mutableStateOf(false) }
@@ -243,13 +245,20 @@ internal fun Modifier.handleHardwareEnter(onSend: () -> Unit, onNewLine: () -> U
         Box(Modifier.weight(1f)) {
             TextButton(onClick = { menu = true }) {
                 Icon(Icons.Outlined.Folder, null); Spacer(Modifier.width(8.dp))
-                Text(when (state.folderID) { "all" -> "All chats"; "unfiled" -> "Unfiled"; else -> state.folders.firstOrNull { it.id == state.folderID }?.name ?: "All chats" })
+                Text(when (state.folderID) {
+                    "all" -> "All chats"
+                    "unfiled" -> "Unfiled"
+                    archivedFolderID -> "Archived"
+                    else -> state.folders.firstOrNull { it.id == state.folderID }?.name ?: "All chats"
+                })
                 Icon(Icons.Outlined.ArrowDropDown, null)
             }
             DropdownMenu(menu, { menu = false }) {
                 (listOf(ChatFolder("all", "All chats"), ChatFolder("unfiled", "Unfiled")) + state.folders).forEach { folder ->
                     DropdownMenuItem(text = { Text(folder.name) }, onClick = { menu = false; model.command("selectFolder", "id" to folder.id) })
                 }
+                DropdownMenuItem(text = { Text("Archived") }, leadingIcon = { Icon(Icons.Outlined.Archive, null) },
+                    onClick = { menu = false; model.command("selectFolder", "id" to archivedFolderID) })
             }
         }
         IconButton(onClick = { managing = true }) { Icon(Icons.Outlined.CreateNewFolder, "Manage conversation folders") }

@@ -390,6 +390,11 @@ import Observation
           throw CocoaError(.coderInvalidValue)
         }
         try chat.setChatPinned(id, pinned: pinned)
+      case "archiveChat":
+        guard let id = UUID(uuidString: value("id")), let archived = Bool(value("archived")) else {
+          throw CocoaError(.coderInvalidValue)
+        }
+        try chat.setChatArchived(id, archived: archived)
       case "openAlertChat":
         guard let request = UUID(uuidString: value("requestID")),
           let id = UUID(uuidString: value("chatID")) else { return }
@@ -489,7 +494,7 @@ import Observation
       "chats": chat.chats.map {
         ["id": $0.id.uuidString, "title": $0.displayTitle,
           "model": $0.primaryAgent.model, "updatedAt": $0.updatedAt.timeIntervalSince1970,
-          "folderID": folders.folder(for: $0.id.uuidString), "pinned": $0.isPinned]
+          "folderID": folders.folder(for: $0.id.uuidString), "pinned": $0.isPinned, "archived": $0.isArchived]
       },
     ])
     return {

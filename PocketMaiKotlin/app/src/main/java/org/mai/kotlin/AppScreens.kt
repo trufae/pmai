@@ -401,7 +401,12 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
             val recent = buildList {
                 for (chat in source) {
                     ensureActive()
-                    if (if (remote) chat.cwd != folder else folder != "all" && chat.folderID != folder) continue
+                    val inFolder = when {
+                        remote -> chat.cwd == folder
+                        folder == archivedFolderID -> chat.isArchived
+                        else -> !chat.isArchived && (folder == "all" || chat.folderID == folder)
+                    }
+                    if (!inFolder) continue
                     if (!chat.title.contains(search, ignoreCase = true) && !chat.subtitle.contains(search, ignoreCase = true)) continue
                     if (chat.isPinned) {
                         pinned.add(SidebarChatRow(chat, "Pinned".takeIf { pinned.isEmpty() }))
@@ -475,7 +480,9 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
             }
             if (chats.isEmpty() && draftOnly.isEmpty()) {
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    EmptyState(Icons.Outlined.ChatBubbleOutline,
+                    if (folder == archivedFolderID && !remote && query.isEmpty()) {
+                        EmptyState(Icons.Outlined.Archive, "No archived chats", "Use Organize chat to archive a conversation.")
+                    } else EmptyState(Icons.Outlined.ChatBubbleOutline,
                         if (query.isNotEmpty()) "No matching chats" else "A fresh start",
                         if (state.isRemote) "Choose a workspace or start a chat with this host." else "Start a conversation. Your chats are saved on this device.")
                 }
@@ -544,6 +551,9 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
     var pinching by remember { mutableStateOf(false) }
     val list = rememberLazyListState()
     val draftKey = state.draftKey
+    val savedChat = remember(state.chatID, state.chats, state.isRemote, state.isIncognito) {
+        state.chats.firstOrNull { it.id == state.chatID }.takeUnless { state.isRemote || state.isIncognito }
+    }
     val editor = rememberDraftEditor(draftKey, model)
     val importingAttachments = draftKey != null && model.importingAttachmentsFor == draftKey
     val dictation = rememberChatDictation(draftKey)
@@ -640,6 +650,7 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                 Column(Modifier.weight(1f, fill = false)) {
                     Text(state.activeTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     val subtitle = if (state.isRemote) state.remote.workspaceLabel
+                        else if (savedChat?.isArchived == true) "Archived · ${state.model.ifBlank { "Choose a model" }}"
                         else state.model.ifBlank { "Choose a model" }
                     Text(subtitle,
                         style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -669,7 +680,7 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                             if (state.isRemote) model.conversationFiles.exportMarkdown(state.activeTitle, messages)
                             else shareOptions = true
                         })
-                    if (!state.isRemote && !state.isIncognito && state.chats.any { it.id == state.chatID }) {
+                    if (savedChat != null) {
                         DropdownMenuItem(text = { Text("Organize chat") }, leadingIcon = { Icon(Icons.Outlined.Folder, null) },
                             onClick = { showActions = false; onManageChat(state.chatID) })
                     }

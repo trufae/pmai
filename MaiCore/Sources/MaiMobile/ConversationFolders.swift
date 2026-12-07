@@ -23,7 +23,10 @@ private struct FolderSettings: Codable {
   }
   func folder(for chat: String) -> String { settings.assignments[chat] ?? "unfiled" }
   func assignNew(_ chat: String) throws {
-    if settings.folders.contains(where: { $0.id == selected }) {
+    if selected == "archived" {
+      settings.selected = "all"
+      try save()
+    } else if settings.folders.contains(where: { $0.id == selected }) {
       settings.assignments[chat] = selected
       try save()
     }

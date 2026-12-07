@@ -48,6 +48,7 @@ func portableChatOrganizationKeepsTheOriginalConversation() async throws {
   let openID = store.chat.id
   try store.renameChat(original.id, to: "  Named conversation  ")
   try store.setChatPinned(original.id, pinned: true)
+  try store.setChatArchived(original.id, archived: true)
   #expect(store.chat.id == openID)
   #expect(store.chats.first { $0.id == original.id }?.displayTitle == "Named conversation")
 
@@ -55,8 +56,11 @@ func portableChatOrganizationKeepsTheOriginalConversation() async throws {
   try reopened.openChat(original.id)
   #expect(reopened.chat.displayTitle == "Named conversation")
   #expect(reopened.chat.isPinned)
+  #expect(reopened.chat.isArchived)
   #expect(reopened.chat.messages == original.messages)
   #expect(reopened.chat.sessionID == original.sessionID)
+  try reopened.setChatArchived(original.id, archived: false)
+  #expect(try PortableChat(directory: directory).chats.first { $0.id == original.id }?.isArchived == false)
 }
 
 @Test @MainActor

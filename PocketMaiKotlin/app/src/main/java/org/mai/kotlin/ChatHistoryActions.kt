@@ -5,12 +5,16 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
+import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material.icons.outlined.Unarchive
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
@@ -19,6 +23,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -35,8 +40,9 @@ private enum class HistoryAction { Menu, Rename, Move }
     var action by rememberSaveable(chat.id) { mutableStateOf(HistoryAction.Menu) }
     val canEdit = !state.generating || state.chatID != chat.id
     when (action) {
-        HistoryAction.Menu -> ModalBottomSheet(onDismissRequest = onDismiss) {
-            Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
+        HistoryAction.Menu -> ModalBottomSheet(onDismissRequest = onDismiss,
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
                 Text(chat.title, Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
                     style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 ListItem(headlineContent = { Text("Rename") }, leadingContent = { Icon(Icons.Outlined.Edit, null) },
@@ -47,8 +53,16 @@ private enum class HistoryAction { Menu, Rename, Move }
                         model.command("pinChat", "id" to chat.id, "pinned" to (!chat.isPinned).toString())
                         onDismiss()
                     })
-                ListItem(headlineContent = { Text("Move to folder") }, leadingContent = { Icon(Icons.AutoMirrored.Outlined.DriveFileMove, null) },
-                    modifier = Modifier.clickable { action = HistoryAction.Move })
+                if (!chat.isArchived) {
+                    ListItem(headlineContent = { Text("Move to folder") }, leadingContent = { Icon(Icons.AutoMirrored.Outlined.DriveFileMove, null) },
+                        modifier = Modifier.clickable { action = HistoryAction.Move })
+                }
+                ListItem(headlineContent = { Text(if (chat.isArchived) "Restore from archive" else "Archive") },
+                    leadingContent = { Icon(if (chat.isArchived) Icons.Outlined.Unarchive else Icons.Outlined.Archive, null) },
+                    modifier = Modifier.clickable(enabled = canEdit) {
+                        model.command("archiveChat", "id" to chat.id, "archived" to (!chat.isArchived).toString())
+                        onDismiss()
+                    })
             }
         }
         HistoryAction.Rename -> {

@@ -35,6 +35,7 @@ data class Message(
 data class ChatSummary(
     val id: String, val title: String, val subtitle: String, val updated: Long,
     val cwd: String = "", val folderID: String = "unfiled", val isPinned: Boolean = false,
+    val isArchived: Boolean = false,
 )
 data class ProviderInfo(val id: String, val name: String, val baseURL: String, val apiKey: String, val model: String)
 data class ChatFolder(val id: String, val name: String)
@@ -142,7 +143,7 @@ data class AppState(
                 chats = j.optJSONArray("chats").objects().map {
                     ChatSummary(it.getString("id"), it.getString("title"), it.optString("model"),
                         (it.optDouble("updatedAt") * 1000).toLong(), folderID = it.optString("folderID", "unfiled"),
-                        isPinned = it.optBoolean("pinned"))
+                        isPinned = it.optBoolean("pinned"), isArchived = it.optBoolean("archived"))
                 },
                 remote = RemoteState(
                     hostID = r.optString("selectedHostID"), folder = r.optString("selectedFolder"), conversationID = r.optString("conversationID"),
