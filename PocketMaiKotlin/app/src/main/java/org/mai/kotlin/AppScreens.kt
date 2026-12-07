@@ -121,6 +121,8 @@ private enum class ProviderRoute { ChooseModel, SetUp }
     var workspaceTab by rememberSaveable(state.remote.hostID, state.remote.folder) { mutableStateOf(WorkspaceTab.Files) }
     var runningApp by rememberSaveable { mutableStateOf("") }
     var providerRoute by rememberSaveable { mutableStateOf<ProviderRoute?>(null) }
+    var remoteSettingsTarget by rememberSaveable { mutableStateOf<String?>(null) }
+    val showRemoteSettings = state.isRemote && remoteSettingsTarget != null && remoteSettingsTarget == state.draftKey
     var conversationFiles by rememberSaveable { mutableStateOf(false) }
     val launchChatKey = model.launchChatKey
     var openingLocalChatID by rememberSaveable { mutableStateOf<String?>(null) }
@@ -134,6 +136,7 @@ private enum class ProviderRoute { ChooseModel, SetUp }
             model.finishLaunchNavigation()
             openingLocalChatID = null
             providerRoute = null
+            remoteSettingsTarget = null
             hostInvitation = invitation; addingHost = true; destination = Destination.Hosts
             consumeInvitation()
         }
@@ -151,6 +154,9 @@ private enum class ProviderRoute { ChooseModel, SetUp }
             detail = false
         }
     }
+    LaunchedEffect(state.draftKey) {
+        if (remoteSettingsTarget != state.draftKey) remoteSettingsTarget = null
+    }
     ConversationFileDialogs(state, model.conversationFiles, conversationFiles,
         closeSettings = { conversationFiles = false }, viewChats = {
             model.command("local")
@@ -158,9 +164,10 @@ private enum class ProviderRoute { ChooseModel, SetUp }
             detail = false
             destination = Destination.Chats
         })
-    BackHandler(enabled = !terminal && (providerRoute != null || runningApp.isNotEmpty() ||
+    BackHandler(enabled = !terminal && (showRemoteSettings || providerRoute != null || runningApp.isNotEmpty() ||
         (detail && !splitChats) || destination != Destination.Chats)) {
         when {
+            showRemoteSettings -> remoteSettingsTarget = null
             providerRoute != null -> providerRoute = null
             runningApp.isNotEmpty() -> runningApp = ""
             destination != Destination.Chats -> destination = Destination.Chats
@@ -205,6 +212,7 @@ private enum class ProviderRoute { ChooseModel, SetUp }
         if (opened) {
             model.terminals.dismiss()
             providerRoute = null
+            remoteSettingsTarget = null
             showWorkspace = false
             runningApp = ""
             addingHost = false
@@ -226,6 +234,7 @@ private enum class ProviderRoute { ChooseModel, SetUp }
         } else if (newID != null || state.draftKey == target.key) {
             model.terminals.dismiss()
             providerRoute = null
+            remoteSettingsTarget = null
             showWorkspace = false
             runningApp = ""
             addingHost = false
@@ -274,7 +283,7 @@ private enum class ProviderRoute { ChooseModel, SetUp }
             onTerminal = model::openTerminal, onClose = { showWorkspace = false })
         return
     }
-    val hideNavigation = providerRoute != null || (destination == Destination.Chats && detail && !splitChats)
+    val hideNavigation = showRemoteSettings || providerRoute != null || (destination == Destination.Chats && detail && !splitChats)
     if (terminal) TerminalScreen(model)
     else NavigationSuiteScaffold(layoutType = if (hideNavigation) NavigationSuiteType.None
         else NavigationSuiteScaffoldDefaults.calculateFromAdaptiveInfo(windowInfo), navigationSuiteItems = {
@@ -285,6 +294,11 @@ private enum class ProviderRoute { ChooseModel, SetUp }
     }) {
         Scaffold(snackbarHost = { SnackbarHost(snackbar) }, contentWindowInsets = WindowInsets(0)) { padding ->
             Box(Modifier.fillMaxSize().padding(padding)) {
+                if (showRemoteSettings) {
+                    SettingsScreen(state, model, theme, onTheme, onProviders = {}, onConversationFiles = {},
+                        onBack = { remoteSettingsTarget = null })
+                    return@Box
+                }
                 providerRoute?.let { route ->
                     ProvidersScreen(state, model, startSetup = route == ProviderRoute.SetUp, onClose = { providerRoute = null })
                     return@Box
@@ -293,7 +307,10 @@ private enum class ProviderRoute { ChooseModel, SetUp }
                     when (destination) {
                         Destination.Chats -> ChatsScreen(state, drafts, model, detail, paneDirective, splitChats, pickAttachments,
                             onDetail = { if (it) detail = true else backFromChat() },
-                            onHosts = { destination = Destination.Hosts }, onSettings = { destination = Destination.Settings },
+                            onHosts = { destination = Destination.Hosts }, onSettings = {
+                                if (state.isRemote) remoteSettingsTarget = state.draftKey
+                                else destination = Destination.Settings
+                            },
                             onPairHost = {
                                 destination = Destination.Hosts
                                 addingHost = true
@@ -1085,14 +1102,16 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
 
 @Composable private fun SettingsScreen(
     state: AppState, model: MaiViewModel, theme: String, onTheme: (String) -> Unit, onProviders: () -> Unit,
-    onConversationFiles: () -> Unit,
+    onConversationFiles: () -> Unit, onBack: (() -> Unit)? = null,
 ) {
     var section by rememberSaveable { mutableStateOf(if (state.isRemote) "Host" else "General") }
     var editingPrompt by remember { mutableStateOf<Prompt?>(null) }
     var addingPrompt by remember { mutableStateOf(false) }
     val sections = if (state.isRemote) listOf("Host", "Tools", "App") else listOf("General", "Tools", "MCP", "Skills", "Pebble")
     Scaffold(topBar = { Column {
-        TopAppBar(title = { Text(if (state.isRemote) "Remote chat settings" else "Settings") })
+        TopAppBar(title = { Text(if (state.isRemote) "Remote chat settings" else "Settings") }, navigationIcon = {
+            if (onBack != null) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back to chat") }
+        })
         SecondaryScrollableTabRow(selectedTabIndex = sections.indexOf(section).coerceAtLeast(0), edgePadding = 12.dp) {
             sections.forEach { name -> Tab(selected = name == section, onClick = { section = name }, text = { Text(name) }) }
         }

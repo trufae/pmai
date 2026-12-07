@@ -21,7 +21,7 @@ data class RemoteChatOption(
     val id: String, val name: String, val category: String, val description: String,
     val current: String, val checked: Boolean?, val choices: List<RemoteOptionChoice>,
 ) {
-    val isTool get() = id == "tools.enabled" || id.startsWith("tools.tool.") || category.startsWith("tools/")
+    val isTool get() = id.startsWith("tools.") || category == "tools" || category.startsWith("tools/")
     val displayValue get() = choices.firstOrNull { it.id == current }?.name ?: current.ifEmpty { "Host default" }
 
     internal companion object {
@@ -78,7 +78,7 @@ data class RemoteChatOption(
             options.groupBy { it.category.substringAfter('/', "") }.forEach { (group, settings) ->
                 if (group.isNotEmpty()) item(key = "group-$group") { SectionLabel(group) }
                 items(settings, key = { it.id }) { option ->
-                    val enabled = editable && (option.id == "tools.enabled" || !tools || toolsEnabled != false)
+                    val enabled = editable && (!option.id.startsWith("tools.tool.") || toolsEnabled != false)
                     if (option.checked != null) {
                         ListItem(
                             headlineContent = { Text(option.name) },
@@ -115,7 +115,8 @@ data class RemoteChatOption(
                 query, { query = it }, Modifier.fillMaxWidth(), placeholder = { Text("Search choices") },
                 leadingIcon = { Icon(Icons.Outlined.Search, null) }, singleLine = true,
             )
-            LazyColumn(Modifier.heightIn(max = 420.dp), contentPadding = PaddingValues(vertical = 8.dp)) {
+            LazyColumn(Modifier.heightIn(min = 192.dp, max = 420.dp),
+                contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp)) {
                 if (filtered.isEmpty()) item { Text("No matching choices", Modifier.padding(16.dp)) }
                 filtered.groupBy { it.group }.forEach { (group, choices) ->
                     if (group.isNotEmpty()) item(key = "group-$group") { SectionLabel(group) }

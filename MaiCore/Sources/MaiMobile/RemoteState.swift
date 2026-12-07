@@ -514,8 +514,7 @@ private typealias RemoteMessage = ACPConversationMessage
     run(disconnectOnFailure: false) {
       let attempt = self.generation
       let value = try JSONDecoder().decode(JSONValue.self, from: Data(value.utf8))
-      _ = try await client.setConfigurationOption(id: id, value: value)
-      let updated = try await client.configurationOptions()
+      let updated = try await client.setConfigurationOption(id: id, value: value)
       guard self.generation == attempt, !Task.isCancelled else { return }
       self.options = updated
     }
