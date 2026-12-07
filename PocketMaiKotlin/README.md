@@ -97,6 +97,9 @@ native build automatically. Each variant has separate staged native libraries.
   on-device recognition or the Android speech service, which may send audio
   online. Long-press an assistant reply and choose **Read aloud** to play it
   with an installed offline voice. Use **Stop reading** to end playback.
+* **Chat notifications:** in **Settings → General**, turn on **Reply notifications**
+  or **Tool approval notifications**. PocketMai can alert you while its process
+  is running in the background. Tap an alert to open the corresponding chat.
 * **Conversation files:** from a saved local chat, open **Chat actions → Share
   conversation** and choose **PocketMai file** to continue the chat on another
   device, or **Markdown** for a readable transcript. **Settings → Conversation

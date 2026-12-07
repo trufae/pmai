@@ -18,7 +18,7 @@ class MainActivity : ComponentActivity() {
     private var invitation by mutableStateOf("")
     override fun onStart() {
         super.onStart()
-        model.chatNotifications.appVisible = true
+        model.chatNotifications.activityVisible(true, model.state.value)
     }
     override fun onResume() {
         super.onResume()
@@ -66,7 +66,7 @@ class MainActivity : ComponentActivity() {
         }
     }
     override fun onStop() {
-        if (!isChangingConfigurations) model.chatNotifications.appVisible = false
+        if (!isChangingConfigurations) model.chatNotifications.activityVisible(false, model.state.value)
         (application as MaiApplication).repository.terminals.persist()
         super.onStop()
     }

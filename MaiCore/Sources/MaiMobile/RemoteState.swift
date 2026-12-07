@@ -42,7 +42,7 @@ private typealias RemoteMessage = ACPConversationMessage
   private var options: [RemoteSessionOption] = []
   private var canRewind = false
   private var messages: [RemoteMessage] = []
-  private var permission: JSONValue?
+  private var permission: (id: UUID, request: JSONValue)?
   private var permissionReply: CheckedContinuation<String?, Never>?
   private let directory: URL
   private let clientName: String
@@ -379,7 +379,8 @@ private typealias RemoteMessage = ACPConversationMessage
     }
   }
 
-  func answer(_ option: String?) {
+  func answer(_ option: String?, id: UUID? = nil) {
+    guard id == nil || permission?.id == id else { return }
     permission = nil
     let reply = permissionReply
     permissionReply = nil
@@ -388,13 +389,14 @@ private typealias RemoteMessage = ACPConversationMessage
 
   private func ask(_ request: JSONValue, generation attempt: Int) async -> String? {
     guard generation == attempt, !Task.isCancelled, permissionReply == nil else { return nil }
+    let id = UUID()
     return await withTaskCancellationHandler {
       await withCheckedContinuation { continuation in
         if Task.isCancelled { continuation.resume(returning: nil); return }
-        permission = request
+        permission = (id, request)
         permissionReply = continuation
       }
-    } onCancel: { Task { @MainActor [weak self] in self?.answer(nil) } }
+    } onCancel: { Task { @MainActor [weak self] in self?.answer(nil, id: id) } }
   }
 
   private func makeClient(_ profile: RemoteHostConnection, cwd: String? = nil,
@@ -516,12 +518,12 @@ private typealias RemoteMessage = ACPConversationMessage
       {
         folders.append(.init(cwd: cwd, name: URL(fileURLWithPath: cwd).lastPathComponent))
       }
-      let permissionObject = permission.flatMap { try? JSONEncoder().encode($0) }
+      let permissionObject = permission.flatMap { try? JSONEncoder().encode($0.request) }
         .flatMap { try? JSONSerialization.jsonObject(with: $0) }
       let optionsObject = (try? JSONEncoder().encode(options.map(\.json)))
         .flatMap { try? JSONSerialization.jsonObject(with: $0) } ?? []
       return state.values.merging([
-        "permission": permissionObject ?? NSNull(), "options": optionsObject,
+        "permission": permissionObject ?? NSNull(), "permissionID": permission?.id.uuidString ?? "", "options": optionsObject,
         "hosts": bookmarks.sorted { $0.pinned && !$1.pinned }.map {
           ["id": $0.id, "name": $0.profile.name, "address": $0.profile.url.absoluteString,
             "pinned": $0.pinned, "connected": $0.id == selectedHostID && connected] as [String: Any]

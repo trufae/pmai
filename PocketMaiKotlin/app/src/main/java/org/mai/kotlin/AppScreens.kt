@@ -210,6 +210,7 @@ private enum class ProviderRoute { ChooseModel, SetUp }
         val error = state.error.ifEmpty { state.remote.error }.ifEmpty { state.agent.error }
         if (error.isNotEmpty()) snackbar.showSnackbar(error, actionLabel = "Dismiss", duration = SnackbarDuration.Long)
     }
+    PendingToolApproval(state, model)
     if (runningApp.isNotEmpty()) {
         WebXdcRunner(runningApp, state, model, onClose = { runningApp = "" })
         return
@@ -264,9 +265,16 @@ private enum class ProviderRoute { ChooseModel, SetUp }
         model.command("pair", "invitation" to invitationText.trim(), "name" to name)
         addingHost = false; hostInvitation = ""
     }
-    state.remote.permission?.let { permission -> PermissionDialog(permission) { choice ->
-        model.command("permission", "option" to choice.orEmpty())
-    } }
+}
+
+@Composable private fun PendingToolApproval(state: AppState, model: MaiViewModel) {
+    val permission = state.remote.permission
+    if (permission != null) {
+        PermissionDialog(permission) { choice ->
+            model.command("permission", "id" to state.remote.permissionID, "option" to choice.orEmpty())
+        }
+        return
+    }
     state.agent.approvals.firstOrNull()?.let { approval ->
         AlertDialog(onDismissRequest = { model.command("toolApproval", "id" to approval.id, "choice" to "deny") },
             title = { Text("Allow ${approval.name}?") }, text = { Column(Modifier.verticalScroll(rememberScrollState())) {

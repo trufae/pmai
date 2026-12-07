@@ -350,7 +350,10 @@ import Observation
       case "renameHost": remote.editHost(value("id"), name: value("name"))
       case "pinHost": remote.editHost(value("id"), name: nil, pin: true)
       case "removeHost": remote.editHost(value("id"), name: nil, remove: true)
-      case "permission": remote.answer(value("option").isEmpty ? nil : value("option"))
+      case "permission":
+        let id = value("id")
+        if !id.isEmpty, UUID(uuidString: id) == nil { return }
+        remote.answer(value("option").isEmpty ? nil : value("option"), id: UUID(uuidString: id))
       case "remoteOption": remote.setOption(value("id"), value: value("value"))
       case "provider":
         guard !chat.isGenerating, !chat.isLoadingModels else { throw PortableChatError.busy }
