@@ -642,7 +642,7 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
     LaunchedEffect(draft.followUps.isEmpty()) {
         if (draft.followUps.isEmpty()) showFollowUps = false
     }
-    var dictationOptions by remember(draftKey) { mutableStateOf(false) }
+    var dictationOptions by remember(draftKey) { mutableStateOf<DictationOptions?>(null) }
     val speechMessages = remember(draftKey) { SnackbarHostState() }
     LaunchedEffect(dictation.error) {
         if (dictation.error.isNotEmpty()) speechMessages.showSnackbar(dictation.error)
@@ -805,7 +805,7 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                         onClick = { showActions = false; model.command("awake", "enabled" to (!state.awake).toString()) })
                     if (draftKey != null && !state.isIncognito) DropdownMenuItem(text = { Text("Dictation options") },
                         leadingIcon = { Icon(Icons.Outlined.Mic, null) }, enabled = !dictating,
-                        onClick = { showActions = false; dictationOptions = true })
+                        onClick = { showActions = false; dictationOptions = DictationOptions.ChangeMode })
                     if (state.isIncognito) DropdownMenuItem(text = { Text("Close Incognito Chat") },
                         enabled = !state.busy, onClick = {
                             showActions = false

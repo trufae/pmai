@@ -13,6 +13,16 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Mic
@@ -20,10 +30,16 @@ import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -31,6 +47,7 @@ import java.util.Locale
 
 internal enum class DictationMode { OnDevice, SpeechService }
 internal enum class DictationPhase { Idle, Listening, Transcribing }
+internal enum class DictationOptions { ChangeMode, StartDictation }
 
 internal class ChatDictation(private val context: Context) {
     private val handler = Handler(Looper.getMainLooper())
@@ -168,9 +185,12 @@ internal class ChatDictation(private val context: Context) {
 }
 
 @Composable internal fun DictationControl(dictation: ChatDictation, draftKey: String?,
-    optionsOpen: Boolean, onOptions: (Boolean) -> Unit, onStart: () -> Unit, onText: (String) -> Unit) {
+    options: DictationOptions?, onOptions: (DictationOptions?) -> Unit, onStart: () -> Unit, onText: (String) -> Unit) {
     val context = LocalContext.current
     val preferences = remember(context) { context.getSharedPreferences("speech", Context.MODE_PRIVATE) }
+    var mode by remember(preferences) {
+        mutableStateOf(if (preferences.getBoolean("useSpeechService", false)) DictationMode.SpeechService else DictationMode.OnDevice)
+    }
     val latestOnText by rememberUpdatedState(onText)
     // Drop a pending permission result when the composer changes or closes.
     key(dictation) {
@@ -199,27 +219,50 @@ internal class ChatDictation(private val context: Context) {
             DictationPhase.Listening -> IconButton(onClick = dictation::stop) { Icon(Icons.Outlined.Stop, "Finish dictation") }
             DictationPhase.Transcribing -> IconButton(onClick = dictation::cancel) { Icon(Icons.Outlined.Close, "Cancel dictation") }
             DictationPhase.Idle -> IconButton(enabled = draftKey != null && permissionMode == null, onClick = {
-                val mode = if (preferences.getBoolean("useSpeechService", false)) DictationMode.SpeechService else DictationMode.OnDevice
-                if (!dictation.supports(mode)) onOptions(true) else begin(mode)
+                if (!dictation.supports(mode)) onOptions(DictationOptions.StartDictation) else begin(mode)
             }) { Icon(Icons.Outlined.Mic, "Dictate message") }
         }
-        if (optionsOpen && draftKey != null) {
-            val onDevice = dictation.supports(DictationMode.OnDevice)
-            val system = dictation.supports(DictationMode.SpeechService)
-            fun choose(mode: DictationMode) {
-                preferences.edit().putBoolean("useSpeechService", mode == DictationMode.SpeechService).apply()
-                onOptions(false)
-                begin(mode)
-            }
-            AlertDialog(onDismissRequest = { onOptions(false) }, title = { Text("Dictate message") }, text = {
-                Text(if (onDevice || system) "On-device recognition keeps audio on this device. Your Android speech service may send audio online."
-                    else "Android speech recognition is unavailable on this device. You can still type your message.")
-            }, confirmButton = {
-                if (system) TextButton(onClick = { choose(DictationMode.SpeechService) }) { Text("Use speech service") }
-            }, dismissButton = {
-                TextButton(onClick = { onOptions(false) }) { Text("Cancel") }
-                if (onDevice) TextButton(onClick = { choose(DictationMode.OnDevice) }) { Text("On device") }
-            })
+        if (options != null && draftKey != null) {
+            DictationOptionsDialog(dictation, mode, startAfterSelection = options == DictationOptions.StartDictation,
+                onDismiss = { onOptions(null) }, onConfirm = { chosen ->
+                    mode = chosen
+                    preferences.edit().putBoolean("useSpeechService", chosen == DictationMode.SpeechService).apply()
+                    onOptions(null)
+                    if (options == DictationOptions.StartDictation) begin(chosen)
+                })
         }
     }
+}
+
+@Composable private fun DictationOptionsDialog(dictation: ChatDictation, current: DictationMode,
+    startAfterSelection: Boolean, onDismiss: () -> Unit, onConfirm: (DictationMode) -> Unit) {
+    val available = DictationMode.entries.filter(dictation::supports)
+    var selected by remember(current) { mutableStateOf(current.takeIf { it in available }) }
+    AlertDialog(onDismissRequest = onDismiss, title = { Text("Dictation options") }, text = {
+        Column(Modifier.verticalScroll(rememberScrollState()).selectableGroup()) {
+            for (mode in DictationMode.entries) {
+                val enabled = mode in available
+                Row(Modifier.fillMaxWidth().selectable(selected == mode, enabled = enabled, role = Role.RadioButton,
+                    onClick = { selected = mode }).padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(selected = selected == mode, onClick = null, enabled = enabled)
+                    Spacer(Modifier.width(12.dp))
+                    Column {
+                        Text(if (mode == DictationMode.OnDevice) "On device" else "Android speech service",
+                            style = MaterialTheme.typography.bodyLarge)
+                        Text(if (!enabled) "Unavailable on this device"
+                            else if (mode == DictationMode.OnDevice) "Keeps audio on this device" else "May send audio online",
+                            style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }
+        }
+    }, confirmButton = {
+        val choice = selected?.takeIf { it in available }
+        if (available.isEmpty()) TextButton(onClick = onDismiss) { Text("Done") }
+        else TextButton(enabled = choice != null, onClick = { if (choice != null) onConfirm(choice) }) {
+            Text(if (startAfterSelection) "Start dictation" else "Save")
+        }
+    }, dismissButton = {
+        if (available.isNotEmpty()) TextButton(onClick = onDismiss) { Text("Cancel") }
+    })
 }
