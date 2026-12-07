@@ -618,7 +618,8 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
     val showStream = !state.isRemote && state.streamed.isNotEmpty()
     val retry = if (state.isRemote) state.remote.replyRetry else state.replyRetry.takeUnless { state.isIncognito }
     val replyError = if (state.isRemote) state.remote.replyError else state.replyError
-    val retryPromptID = state.retryPromptID.takeUnless { state.isRemote || state.busy }.orEmpty()
+    val retryPromptID = (if (state.isRemote) state.remote.retryPromptID else state.retryPromptID)
+        .takeUnless { state.busy }.orEmpty()
     val canChangeModel = !state.isIncognito && !state.busy && if (state.isRemote) {
         state.remote.connected && state.remote.options.any { option ->
             (option.category == "model" || option.id == "model" || option.id == "provider")
@@ -814,7 +815,9 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                         ReplyIssue(retry, replyError,
                             onRetry = if (retryPromptID.isNotEmpty()) ({
                                 followLatest = true
-                                model.command("retryFailedReply", "id" to retryPromptID, "conversationID" to state.chatID)
+                                if (state.isRemote) model.command("remoteRetryFailedReply", "id" to retryPromptID,
+                                    "hostID" to state.remote.hostID, "conversationID" to state.remote.conversationID)
+                                else model.command("retryFailedReply", "id" to retryPromptID, "conversationID" to state.chatID)
                             }) else null,
                             onChangeModel = (if (state.isRemote) onSettings else onProviders).takeIf { canChangeModel })
                     }

@@ -69,6 +69,7 @@ data class RemoteState(
     val connected: Boolean = false, val busy: Boolean = false, val discovering: Boolean = false, val status: String = "",
     val error: String = "", val hosts: List<Host> = emptyList(), val folders: List<Folder> = emptyList(),
     val replyError: String = "", val replyRetry: ReplyRetry? = null,
+    val retryPromptID: String = "",
     val sessions: List<ChatSummary> = emptyList(), val messages: List<Message> = emptyList(),
     val permission: JSONObject? = null,
     val permissionID: String = "",
@@ -159,6 +160,7 @@ data class AppState(
                     connected = r.optBoolean("connected"), busy = r.optBoolean("busy"), discovering = r.optBoolean("discovering"),
                     status = r.optString("status"), error = r.optString("error"),
                     replyError = r.optString("replyError"), replyRetry = ReplyRetry.decode(r.optJSONObject("replyRetry")),
+                    retryPromptID = r.optString("retryPromptID"),
                     hosts = r.optJSONArray("hosts").objects().map { Host(it.getString("id"), it.getString("name"), it.getString("address"), it.getBoolean("pinned"), it.getBoolean("connected")) },
                     folders = r.optJSONArray("folders").objects().map { Folder(it.getString("cwd"), it.getString("name")) },
                     sessions = r.optJSONArray("sessions").objects().map {

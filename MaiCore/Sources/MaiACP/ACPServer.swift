@@ -1705,6 +1705,7 @@ public actor ACPServer {
       throw JSONRPCError.invalidParams("A prompt is already running in this session")
     }
     let text: String
+    let promptID: String
     if replay {
       guard sessions[id]?.voiceBusy != true else {
         throw JSONRPCError.invalidParams("A voice prompt is already running in this session")
@@ -1725,6 +1726,7 @@ public actor ACPServer {
       }
       let prompt = saved.transcript[index]
       text = prompt.text
+      promptID = prompt.id
       if fields["restart"]?.boolValue == true {
         saved.transcript = Array(saved.transcript.prefix { $0.role == .system || $0.role == .developer }) + [prompt]
       } else {
@@ -1739,7 +1741,9 @@ public actor ACPServer {
       }) else {
         throw JSONRPCError.invalidParams("prompt is empty")
       }
-      saved.transcript.append(AgentMessage(role: .user, content: content))
+      let prompt = AgentMessage(role: .user, content: content)
+      promptID = prompt.id
+      saved.transcript.append(prompt)
     }
     #if !os(iOS)
     let activity = incognito ? nil : try LocalGitWorkspace(directory: saved.workingDirectory).registerRun(
@@ -1824,7 +1828,12 @@ public actor ACPServer {
       await sessionState(id)
       return .object(["stopReason": .string(ACP.StopReason.cancelled.rawValue)])
     } catch {
-      try? await finishInterruptedPrompt(id, addNotice: sessions[id]?.promptStartedTools == true)
+      let ranTools = sessions[id]?.promptStartedTools == true
+      let streamedReply = sessions[id]?.liveUpdates.contains {
+        $0.objectValue?["sessionUpdate"]?.stringValue == ACP.Update.agentMessageChunk.rawValue
+      } == true
+      try? await finishInterruptedPrompt(id, addNotice: ranTools)
+      let canRetry = !ranTools && !streamedReply && sessions[id]?.saved.transcript.last?.id == promptID
       sessions[id]?.task = nil
       sessions[id]?.busy = false
       sessions[id]?.liveUpdates = []
@@ -1835,7 +1844,9 @@ public actor ACPServer {
       await sendUpdate(session: id, update: .object([
         "sessionUpdate": .string(ACP.Update.agentMessageChunk.rawValue),
         "content": ACP.ContentBlock.text(message).json,
-        "_meta": .object(["pmai": .object(["replyError": .bool(true)])]),
+        "_meta": .object(["pmai": .object([
+          "replyError": .bool(true), "retryPromptId": canRetry ? .string(promptID) : .null,
+        ])]),
       ]), remember: true)
       return .object(["stopReason": .string(ACP.StopReason.refusal.rawValue)])
     }

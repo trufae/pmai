@@ -305,6 +305,8 @@ import Observation
           conversationID: value("conversationID"), pinned: pinned)
       case "remoteDelete": remote.changeMessage(value("id"), text: nil)
       case "remoteRetry": remote.retryMessage(value("id"))
+      case "remoteRetryFailedReply":
+        remote.retryFailedReply(value("id"), hostID: value("hostID"), conversationID: value("conversationID"))
       case "remoteRestart": remote.retryMessage(value("id"), restarting: true)
       case "disconnect": remote.disconnect()
       case "shellOpen":

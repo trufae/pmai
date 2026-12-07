@@ -748,11 +748,15 @@ func acpReportsReplyFailure(afterTool: Bool) async throws {
   #expect(result.objectValue?["stopReason"]?.stringValue == ACP.StopReason.refusal.rawValue)
   let transcript = frames.last { $0["sessionUpdate"]?.stringValue == "_pmai/message_snapshot" }?["messages"]?.arrayValue
   let texts = try #require(transcript).compactMap { $0.objectValue?["text"]?.stringValue }
+  let retryID = failure["_meta"]?.objectValue?["pmai"]?.objectValue?["retryPromptId"]
   if afterTool {
     #expect(texts.contains("Fixture tool completed"))
     #expect(texts.last?.hasPrefix("The previous prompt was interrupted.") == true)
+    #expect(retryID == .null)
   } else {
     #expect(texts == ["Try the provider"])
+    let promptID = try #require(transcript?.first?.objectValue?["remoteID"]?.stringValue)
+    #expect(retryID == .string(promptID))
   }
 }
 
