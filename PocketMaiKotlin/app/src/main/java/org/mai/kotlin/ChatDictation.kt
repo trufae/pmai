@@ -35,8 +35,12 @@ internal enum class DictationPhase { Idle, Listening, Transcribing }
 internal class ChatDictation(private val context: Context) {
     private val handler = Handler(Looper.getMainLooper())
     private var recognizer: SpeechRecognizer? = null
-    private val timeout = Runnable { cancel(); error = "Dictation timed out. Try again or type your message." }
+    private var onText: ((String) -> Unit)? = null
+    private val listeningTimeout = Runnable { stop() }
+    private val transcriptionTimeout = Runnable { finish(message = "Dictation timed out. Try again or type your message.") }
     var phase by mutableStateOf(DictationPhase.Idle)
+        private set
+    var partialText by mutableStateOf("")
         private set
     var error by mutableStateOf("")
         private set
@@ -59,13 +63,17 @@ internal class ChatDictation(private val context: Context) {
                 SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
             } else SpeechRecognizer.createSpeechRecognizer(context)
             recognizer = service
+            this.onText = onText
             service.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) = Unit
                 override fun onBeginningOfSpeech() = Unit
                 override fun onRmsChanged(rmsdB: Float) = Unit
                 override fun onBufferReceived(buffer: ByteArray?) = Unit
-                override fun onPartialResults(partialResults: Bundle?) = Unit
                 override fun onEvent(eventType: Int, params: Bundle?) = Unit
+
+                override fun onPartialResults(partialResults: Bundle?) {
+                    if (recognizer === service) recognizedText(partialResults)?.let { partialText = it }
+                }
 
                 override fun onEndOfSpeech() {
                     if (recognizer === service) waitForText()
@@ -73,17 +81,12 @@ internal class ChatDictation(private val context: Context) {
 
                 override fun onResults(results: Bundle?) {
                     if (recognizer !== service) return
-                    val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                        ?.firstOrNull { it.isNotBlank() }?.trim()
-                    cancel()
-                    if (text == null) error = "No speech was recognized. Try again."
-                    else onText(text)
+                    finish(recognizedText(results), "No speech was recognized. Try again.")
                 }
 
                 override fun onError(code: Int) {
                     if (recognizer !== service) return
-                    cancel()
-                    error = when (code) {
+                    val message = when (code) {
                         SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Allow microphone access to dictate a message."
                         SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "No speech was recognized. Try again."
                         SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ->
@@ -92,13 +95,15 @@ internal class ChatDictation(private val context: Context) {
                             "The speech service could not connect. Try again or type your message."
                         else -> "Dictation stopped. Try again or type your message."
                     }
+                    finish(message = message)
                 }
             })
             phase = DictationPhase.Listening
-            handler.postDelayed(timeout, 60_000)
+            handler.postDelayed(listeningTimeout, 60_000)
             service.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                .putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag()))
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
+                .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true))
         } catch (_: RuntimeException) {
             cancel()
             error = "Could not start dictation. Check your microphone access or type your message."
@@ -111,21 +116,40 @@ internal class ChatDictation(private val context: Context) {
         try {
             recognizer?.stopListening()
         } catch (_: RuntimeException) {
-            cancel()
-            error = "Dictation stopped. Try again or type your message."
+            finish(message = "Dictation stopped. Try again or type your message.")
         }
     }
 
     private fun waitForText() {
+        if (phase != DictationPhase.Listening) return
         phase = DictationPhase.Transcribing
-        handler.removeCallbacks(timeout)
-        handler.postDelayed(timeout, 15_000)
+        handler.removeCallbacks(listeningTimeout)
+        handler.postDelayed(transcriptionTimeout, 15_000)
+    }
+
+    private fun recognizedText(results: Bundle?): String? =
+        results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+            ?.firstOrNull { it.isNotBlank() }?.trim()
+
+    private fun finish(finalText: String? = null, message: String) {
+        val text = finalText ?: partialText
+        val deliver = onText
+        cancel()
+        if (text.isNotEmpty()) deliver?.invoke(text)
+        if (finalText == null) error = if (text.isNotEmpty()) "Partial dictation added to your draft." else message
+    }
+
+    fun interrupt() {
+        if (phase != DictationPhase.Idle) finish(message = "Dictation was interrupted.")
     }
 
     fun cancel() {
         val service = recognizer
         recognizer = null
-        handler.removeCallbacks(timeout)
+        onText = null
+        partialText = ""
+        handler.removeCallbacks(listeningTimeout)
+        handler.removeCallbacks(transcriptionTimeout)
         phase = DictationPhase.Idle
         service?.cancel()
         service?.destroy()
@@ -139,7 +163,7 @@ internal class ChatDictation(private val context: Context) {
     val context = LocalContext.current.applicationContext
     val dictation = remember(context, draftKey) { ChatDictation(context) }
     DisposableEffect(dictation) { onDispose(dictation::cancel) }
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { dictation.cancel() }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { dictation.interrupt() }
     return dictation
 }
 

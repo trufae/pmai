@@ -831,8 +831,13 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                 }
                 if (draft.followUps.isNotEmpty()) QueuedFollowUpsBar(draft.followUps.size, advancingFollowUps) { showFollowUps = true }
                 if (draftKey != null) ComposerAttachments(draft.attachments) { item -> model.removeAttachment(draftKey, item) }
-                if (dictating) Text(if (dictation.phase == DictationPhase.Listening) "Listening…" else "Transcribing…",
-                    Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium)
+                if (dictating) {
+                    Text(if (dictation.phase == DictationPhase.Listening) "Listening…" else "Transcribing…",
+                        Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium)
+                    if (dictation.partialText.isNotEmpty()) Text(dictation.partialText,
+                        Modifier.padding(horizontal = 8.dp, vertical = 4.dp), maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (!state.isIncognito) AttachmentButton(state, model.importingAttachmentsFor != null, pickAttachments, onWorkspace)
                     OutlinedTextField(
