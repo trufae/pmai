@@ -148,16 +148,16 @@ internal class ChatDictation(private val context: Context) {
         results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
             ?.firstOrNull { it.isNotBlank() }?.trim()
 
-    private fun finish(finalText: String? = null, message: String) {
+    private fun finish(finalText: String? = null, message: String?) {
         val text = finalText ?: partialText
         val deliver = onText
         cancel()
         if (text.isNotEmpty()) deliver?.invoke(text)
-        if (finalText == null) error = if (text.isNotEmpty()) "Partial dictation added to your draft." else message
+        if (finalText == null && message != null) error = if (text.isNotEmpty()) "Partial dictation added to your draft." else message
     }
 
-    fun interrupt() {
-        if (phase != DictationPhase.Idle) finish(message = "Dictation was interrupted.")
+    fun interrupt(showNotice: Boolean = true) {
+        if (phase != DictationPhase.Idle) finish(message = "Dictation was interrupted.".takeIf { showNotice })
     }
 
     fun cancel() {
@@ -184,8 +184,8 @@ internal class ChatDictation(private val context: Context) {
     return dictation
 }
 
-@Composable internal fun DictationControl(dictation: ChatDictation, draftKey: String?,
-    options: DictationOptions?, onOptions: (DictationOptions?) -> Unit, onStart: () -> Unit, onText: (String) -> Unit) {
+@Composable internal fun rememberDictationStarter(dictation: ChatDictation, draftKey: String?,
+    options: DictationOptions?, onOptions: (DictationOptions?) -> Unit, onStart: () -> Unit, onText: (String) -> Unit): (() -> Unit)? {
     val context = LocalContext.current
     val preferences = remember(context) { context.getSharedPreferences("speech", Context.MODE_PRIVATE) }
     var mode by remember(preferences) {
@@ -193,7 +193,7 @@ internal class ChatDictation(private val context: Context) {
     }
     val latestOnText by rememberUpdatedState(onText)
     // Drop a pending permission result when the composer changes or closes.
-    key(dictation) {
+    return key(dictation) {
         var permissionMode by remember { mutableStateOf<DictationMode?>(null) }
         fun start(mode: DictationMode) {
             onStart()
@@ -215,13 +215,6 @@ internal class ChatDictation(private val context: Context) {
                 permission.launch(Manifest.permission.RECORD_AUDIO)
             }
         }
-        when (dictation.phase) {
-            DictationPhase.Listening -> IconButton(onClick = dictation::stop) { Icon(Icons.Outlined.Stop, "Finish dictation") }
-            DictationPhase.Transcribing -> IconButton(onClick = dictation::cancel) { Icon(Icons.Outlined.Close, "Cancel dictation") }
-            DictationPhase.Idle -> IconButton(enabled = draftKey != null && permissionMode == null, onClick = {
-                if (!dictation.supports(mode)) onOptions(DictationOptions.StartDictation) else begin(mode)
-            }) { Icon(Icons.Outlined.Mic, "Dictate message") }
-        }
         if (options != null && draftKey != null) {
             DictationOptionsDialog(dictation, mode, startAfterSelection = options == DictationOptions.StartDictation,
                 onDismiss = { onOptions(null) }, onConfirm = { chosen ->
@@ -230,6 +223,20 @@ internal class ChatDictation(private val context: Context) {
                     onOptions(null)
                     if (options == DictationOptions.StartDictation) begin(chosen)
                 })
+        }
+        val request: () -> Unit = {
+            if (!dictation.supports(mode)) onOptions(DictationOptions.StartDictation) else begin(mode)
+        }
+        request.takeIf { draftKey != null && permissionMode == null }
+    }
+}
+
+@Composable internal fun DictationControl(dictation: ChatDictation, begin: (() -> Unit)?) {
+    when (dictation.phase) {
+        DictationPhase.Listening -> IconButton(onClick = dictation::stop) { Icon(Icons.Outlined.Stop, "Finish dictation") }
+        DictationPhase.Transcribing -> IconButton(onClick = dictation::cancel) { Icon(Icons.Outlined.Close, "Cancel dictation") }
+        DictationPhase.Idle -> IconButton(enabled = begin != null, onClick = { begin?.invoke() }) {
+            Icon(Icons.Outlined.Mic, "Dictate message")
         }
     }
 }

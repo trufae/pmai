@@ -98,7 +98,10 @@ native build automatically. Each variant has separate staged native libraries.
   text before sending. **Chat actions → Dictation options** lets you choose
   on-device recognition or the Android speech service, which may send audio
   online. Long-press an assistant reply and choose **Read aloud** to play it
-  with an installed offline voice. Use **Stop reading** to end playback.
+  with an installed offline voice. With an empty composer, tap the waveform
+  button to enter **Voice mode**. Speak, review the draft, and send when ready.
+  PocketMai reads completed replies in that chat aloud. **Done** returns to the
+  regular composer, and leaving the app ends voice mode.
 * **Chat notifications:** in **Settings → General**, turn on **Reply notifications**
   or **Tool approval notifications**. PocketMai can alert you while its process
   is running in the background. Tap an alert to open the corresponding chat.
@@ -148,7 +151,7 @@ native build automatically. Each variant has separate staged native libraries.
   The public PocketMai JavaScript API is generated from MaiCore's shared implementation.
   Inference uses the Swift provider without exposing API keys to JavaScript.
 
-The Android client still lacks live voice conversations, on-device models,
+The Android client still lacks full-duplex live voice, on-device chat models,
 stdio MCP, WebXDC speech/realtime channels and WebXDC chat-scope tool loops.
 WebXDC inference is isolated from
 chat history. WebXDC file import returns an empty list; status updates are local

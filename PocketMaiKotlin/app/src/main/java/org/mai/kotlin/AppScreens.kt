@@ -61,6 +61,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.window.core.layout.WindowSizeClass
 import kotlinx.coroutines.Dispatchers
@@ -635,6 +637,20 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
     val importingAttachments = draftKey != null && model.importingAttachmentsFor == draftKey
     val dictation = rememberChatDictation(draftKey)
     val playback = rememberReplyPlayback(draftKey)
+    val speechMarkdown = remember(context) { transcriptMarkdown(context) }
+    var voiceMode by remember(draftKey) { mutableStateOf(false) }
+    var spokenReplyID by remember(draftKey) { mutableStateOf<String?>(null) }
+    fun enterVoiceMode() {
+        spokenReplyID = state.replyCompletion?.id
+        voiceMode = true
+        keyboard?.hide()
+    }
+    fun exitVoiceMode() {
+        voiceMode = false
+        dictation.interrupt(showNotice = false)
+        playback.stop()
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { voiceMode = false }
     val dictating = dictation.phase != DictationPhase.Idle
     val hostDisconnected = state.isRemote && !state.remote.connected && state.remote.conversationID.isNotEmpty()
     val unconfirmedPrompt = draft.pendingHostPrompt?.takeUnless { state.busy || model.hasPendingSend }
@@ -644,12 +660,19 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
         (if (state.isRemote) state.remote.connected else state.model.isNotBlank())
     val canQueue = composerReady && !hostDisconnected && state.activeReplyID.isNotEmpty()
     val hasDraft = editor.field.text.isNotBlank() || draft.attachments.isNotEmpty()
+    val showVoiceAction = canSendNow && !hasDraft && !state.isIncognito
     val advancingFollowUps = draftKey != null && model.advancingFollowUpsKey == draftKey
     var showFollowUps by rememberSaveable(draftKey) { mutableStateOf(false) }
     LaunchedEffect(draft.followUps.isEmpty()) {
         if (draft.followUps.isEmpty()) showFollowUps = false
     }
     var dictationOptions by remember(draftKey) { mutableStateOf<DictationOptions?>(null) }
+    val beginDictation = if (state.isIncognito) null else rememberDictationStarter(
+        dictation, draftKey, dictationOptions, { dictationOptions = it },
+        onStart = { playback.stop(); if (voiceMode) keyboard?.hide() }, onText = { text ->
+            draftKey?.let { model.appendDictation(it, text) }
+        },
+    )
     val speechMessages = remember(draftKey) { SnackbarHostState() }
     LaunchedEffect(dictation.error) {
         if (dictation.error.isNotEmpty()) speechMessages.showSnackbar(dictation.error)
@@ -671,6 +694,16 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
         }
     }
     val messages = state.activeMessages
+    val replyCompletion = state.replyCompletion
+    LaunchedEffect(voiceMode, replyCompletion, dictating, state.busy) {
+        if (voiceMode && !dictating && !state.busy && replyCompletion != null &&
+            replyCompletion.target.key == draftKey && replyCompletion.id != spokenReplyID) {
+            spokenReplyID = replyCompletion.id
+            messages.lastOrNull { it.role == "assistant" && !it.isPartialReply && it.text.isNotBlank() }?.let { reply ->
+                playback.start(speechMarkdown.toMarkdown(reply.text).toString())
+            }
+        }
+    }
     val pinnedMessages = remember(messages) { messages.filter { it.isPinned } }
     var showPinnedMessages by rememberSaveable(draftKey) { mutableStateOf(false) }
     LaunchedEffect(pinnedMessages.isEmpty()) {
@@ -703,8 +736,13 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
         }
     }
     BackHandler(enabled = searchOpen, onBack = closeSearch)
-    BackHandler(enabled = dictating, onBack = dictation::cancel)
-    LaunchedEffect(searchOpen) { if (searchOpen) dictation.cancel() }
+    BackHandler(enabled = voiceMode, onBack = ::exitVoiceMode)
+    BackHandler(enabled = dictating && !voiceMode, onBack = dictation::cancel)
+    LaunchedEffect(searchOpen) {
+        if (searchOpen) {
+            if (voiceMode) exitVoiceMode() else dictation.cancel()
+        }
+    }
     LaunchedEffect(hit) {
         if (hit != null && list.layoutInfo.visibleItemsInfo.none { it.index == hit.row }) list.scrollToItem(hit.row)
     }
@@ -803,6 +841,14 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                     DropdownMenuItem(text = { Text("Keep screen awake") },
                         trailingIcon = { Checkbox(checked = state.awake, onCheckedChange = null) },
                         onClick = { showActions = false; model.command("awake", "enabled" to (!state.awake).toString()) })
+                    if (draftKey != null && !state.isIncognito) DropdownMenuItem(text = { Text("Voice mode") },
+                        leadingIcon = { Icon(Icons.Outlined.GraphicEq, null) },
+                        trailingIcon = { Checkbox(checked = voiceMode, onCheckedChange = null) },
+                        enabled = voiceMode || canSendNow,
+                        onClick = {
+                            showActions = false
+                            if (voiceMode) exitVoiceMode() else enterVoiceMode()
+                        })
                     if (draftKey != null && !state.isIncognito) DropdownMenuItem(text = { Text("Dictation options") },
                         leadingIcon = { Icon(Icons.Outlined.Mic, null) }, enabled = !dictating,
                         onClick = { showActions = false; dictationOptions = DictationOptions.ChangeMode })
@@ -851,6 +897,12 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                         TextButton(onClick = { reviewPromptID = unconfirmedPrompt.id }) { Text("Review message") }
                     }
                 }
+                if (voiceMode) Row(Modifier.fillMaxWidth().padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.GraphicEq, null, Modifier.size(20.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Voice mode", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+                    TextButton(onClick = ::exitVoiceMode) { Text("Done") }
+                }
                 if (draft.followUps.isNotEmpty()) QueuedFollowUpsBar(draft.followUps.size, advancingFollowUps) { showFollowUps = true }
                 if (draftKey != null) ComposerAttachments(draft.attachments) { item -> model.removeAttachment(draftKey, item) }
                 if (dictating) {
@@ -868,11 +920,9 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                         placeholder = { Text("Message") }, lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 6),
                         shape = RoundedCornerShape(28.dp),
                         keyboardOptions = if (state.isIncognito) KeyboardOptions(autoCorrectEnabled = false) else KeyboardOptions.Default,
-                        trailingIcon = if (state.isIncognito) null else ({
-                            DictationControl(dictation, draftKey, dictationOptions, { dictationOptions = it }, playback::stop) { text ->
-                                draftKey?.let { model.appendDictation(it, text) }
-                            }
-                        }), enabled = draftKey != null)
+                        trailingIcon = if (state.isIncognito || (voiceMode && showVoiceAction)) null
+                            else ({ DictationControl(dictation, beginDictation) }),
+                        enabled = draftKey != null)
                     if (state.busy && canQueue && hasDraft) {
                         IconButton(onClick = { model.stopReply(draftKey) }) { Icon(Icons.Outlined.Stop, "Stop reply") }
                         FilledIconButton(onClick = submitDraft, modifier = Modifier.size(56.dp)
@@ -881,6 +931,14 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                         FilledIconButton(onClick = { model.stopReply(draftKey) },
                             modifier = Modifier.size(56.dp)) {
                             Icon(Icons.Outlined.Stop, if (hostDisconnected) "Cancel connection" else "Stop reply")
+                        }
+                    } else if (showVoiceAction) {
+                        FilledTonalIconButton(enabled = beginDictation != null, onClick = {
+                            if (!voiceMode) enterVoiceMode()
+                            beginDictation?.invoke()
+                        }, modifier = Modifier.size(56.dp)) {
+                            if (voiceMode) Icon(Icons.Outlined.Mic, "Speak")
+                            else Icon(Icons.Outlined.GraphicEq, "Start voice mode")
                         }
                     } else FilledIconButton(onClick = submitDraft, enabled = canSendNow && hasDraft,
                         modifier = Modifier.size(56.dp)) { Icon(Icons.AutoMirrored.Outlined.Send, "Send message") }
@@ -1017,7 +1075,7 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
         }
         MessageActions(message, retryPrompt, state, model, onReadAloud = {
             dictation.cancel()
-            playback.start(transcriptMarkdown(context).toMarkdown(message.text).toString())
+            playback.start(speechMarkdown.toMarkdown(message.text).toString())
         }, onQuote = if (index >= 0 && draftKey != null && message.role == "assistant" && message.text.isNotBlank()) ({
             dictation.cancel()
             if (searchOpen) closeSearch()
