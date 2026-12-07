@@ -1452,20 +1452,24 @@ func acpSessionRecovery() async throws {
   let runtime = AgentRuntime()
   try await runtime.register(HelloProvider())
   let agent = AgentDefinition(id: "main", instructions: "", provider: .hello, model: "hello")
-  func connection() async -> (JSONRPCPeer, Task<Void, Never>, ChunkRecorder) {
+  func connection() async -> (JSONRPCPeer, Task<Void, Never>, ChunkRecorder, MessageSnapshotRecorder) {
     let (clientTransport, serverTransport) = PipeTransport.pair()
     let server = ACPServer(runtime: runtime, agent: agent, bridge: ACPPermissionBridge(),
       sessionDirectory: root.appendingPathComponent("sessions"), workspaceRoot: root)
     let serving = Task { await server.serve(on: serverTransport) }
     let recorder = ChunkRecorder()
+    let snapshots = MessageSnapshotRecorder()
     let client = JSONRPCPeer(transport: clientTransport, onNotification: { _, params in
       let update = params?.objectValue?["update"]?.objectValue
       await recorder.append(ACP.ContentBlock.text(from: update?["content"]))
+      if update?["sessionUpdate"]?.stringValue == "_pmai/message_snapshot" {
+        await snapshots.record(update?["messages"]?.arrayValue ?? [])
+      }
     })
     await client.start()
-    return (client, serving, recorder)
+    return (client, serving, recorder, snapshots)
   }
-  let (first, firstServer, _) = await connection()
+  let (first, firstServer, _, firstSnapshots) = await connection()
   let initialized = try await first.request("initialize", params: .object(["protocolVersion": .integer(1)]), timeout: 5)
   #expect(initialized.objectValue?["agentCapabilities"]?.objectValue?["loadSession"] == .bool(true))
   let created = try await first.request("session/new", params: .object(["cwd": .string(root.path)]), timeout: 5)
@@ -1473,7 +1477,11 @@ func acpSessionRecovery() async throws {
   _ = try await first.request("session/prompt", params: .object([
     "sessionId": .string(id), "prompt": .array([ACP.ContentBlock.text("remember this").json])
   ]), timeout: promptReplyTimeout)
-  let (second, secondServer, replay) = await connection()
+  let messageID = try #require(await firstSnapshots.last.first?.objectValue?["remoteID"]?.stringValue)
+  let pin = ["sessionId": JSONValue.string(id), "messageId": .string(messageID)]
+  _ = try await first.request(ACP.Method.sessionPinMessage,
+    params: .object(pin.merging(["pinned": .bool(true)]) { _, new in new }), timeout: 5)
+  let (second, secondServer, replay, secondSnapshots) = await connection()
   _ = try await second.request("initialize", params: .object(["protocolVersion": .integer(1)]), timeout: 5)
   let load: JSONValue = .object(["sessionId": .string(id), "cwd": .string(root.path)])
   await #expect(throws: JSONRPCError.self) { try await second.request("session/load", params: load, timeout: 5) }
@@ -1481,6 +1489,10 @@ func acpSessionRecovery() async throws {
   await firstServer.value
   _ = try await second.request("session/load", params: load, timeout: 5)
   #expect(await replay.joined.contains("remember this"))
+  #expect(await secondSnapshots.last.first?.objectValue?["pinned"]?.boolValue == true)
+  _ = try await second.request(ACP.Method.sessionPinMessage,
+    params: .object(pin.merging(["pinned": .bool(false)]) { _, new in new }), timeout: 5)
+  #expect(await secondSnapshots.last.first?.objectValue?["pinned"]?.boolValue == false)
   await #expect(throws: JSONRPCError.self) {
     try await second.request("session/new", params: .object(["cwd": .string("/etc")]), timeout: 5)
   }

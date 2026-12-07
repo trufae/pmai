@@ -112,6 +112,7 @@ public actor ACPClient {
   private var supportsHistoryRewind = false
   private var supportsPromptReplay = false
   private var supportsMessageEditing = false
+  private var supportsMessagePinning = false
   private var busy = false
   private var internetAccess = InternetAccessPolicy()
   /// The delta sink for the prompt in flight; only one prompt runs at a time.
@@ -165,6 +166,7 @@ public actor ACPClient {
   public func promptImagesSupported() async -> Bool { supportsPromptImages }
   public func promptReplaySupported() async -> Bool { supportsPromptReplay }
   public func messageEditingSupported() async -> Bool { supportsMessageEditing }
+  public func messagePinningSupported() async -> Bool { supportsMessagePinning }
 
   public func configurationOptions() async throws -> [RemoteSessionOption] {
     if !sessionLoaded { _ = try await connect() }
@@ -226,6 +228,17 @@ public actor ACPClient {
     var params: [String: JSONValue] = ["sessionId": .string(sessionID)]
     params["messageId"] = messageID.map(JSONValue.string) ?? .null
     _ = try await peer.request(ACP.Method.sessionRewind, params: .object(params), timeout: 60)
+  }
+
+  public func setMessagePinned(_ messageID: String, pinned: Bool) async throws {
+    guard !busy, sessionLoaded, supportsMessagePinning, let sessionID, let peer else {
+      throw JSONRPCError.invalidParams("Connect to an idle host that supports message pins.")
+    }
+    busy = true
+    defer { busy = false }
+    _ = try await peer.request(ACP.Method.sessionPinMessage, params: .object([
+      "sessionId": .string(sessionID), "messageId": .string(messageID), "pinned": .bool(pinned),
+    ]), timeout: 60)
   }
 
   public func editMessage(_ messageID: String, text: String?) async throws {
@@ -801,6 +814,7 @@ public actor ACPClient {
     supportsHistoryRewind = false
     supportsPromptReplay = false
     supportsMessageEditing = false
+    supportsMessagePinning = false
     supportsAgentProfiles = false
     supportsAgents = false
     supportsVoice = false
@@ -1004,6 +1018,7 @@ public actor ACPClient {
       // Version two lets the host resolve an assistant reply to its original prompt.
       supportsPromptReplay = (pmaiCapabilities?["promptReplay"]?.intValue ?? 0) >= 2
       supportsMessageEditing = pmaiCapabilities?["messageEditing"]?.intValue == 1
+      supportsMessagePinning = pmaiCapabilities?["messagePinning"]?.intValue == 1
       if configuration.systemPrompt != nil && !codexPrompt,
         initialized.objectValue?["agentCapabilities"]?.objectValue?["sessionCapabilities"]?
           .objectValue?["systemPrompt"]?.objectValue?["mode"]?.objectValue?["override"]?.objectValue

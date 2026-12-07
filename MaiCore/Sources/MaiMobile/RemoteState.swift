@@ -61,6 +61,7 @@ private typealias RemoteMessage = ACPConversationMessage
   let terminal = MobileTerminal()
   private var options: [RemoteSessionOption] = []
   private var canRewind = false
+  private var canPinMessages = false
   private var canAttachImages = false
   private var canReplayPrompt = false
   private var messages: [RemoteMessage] = []
@@ -232,11 +233,13 @@ private typealias RemoteMessage = ACPConversationMessage
       }
       self.connected = true
       let canRewind = await client.historyRewindSupported()
+      let canPinMessages = await client.messagePinningSupported()
       let canAttachImages = await client.promptImagesSupported()
       let canReplayPrompt = await client.promptReplaySupported()
       let options = try await client.configurationOptions()
       guard self.generation == attempt, !Task.isCancelled else { return }
       self.canRewind = canRewind
+      self.canPinMessages = canPinMessages
       self.canAttachImages = canAttachImages
       self.canReplayPrompt = canReplayPrompt
       self.options = options
@@ -394,6 +397,24 @@ private typealias RemoteMessage = ACPConversationMessage
 
   func stop() { operation?.cancel(); answer(nil) }
 
+  func setMessagePinned(_ id: String, hostID: String, conversationID: String, pinned: Bool) throws {
+    guard connected, operation == nil, canPinMessages, let client,
+      selectedHostID == hostID, self.conversationID == conversationID,
+      let remoteID = messages.first(where: { $0.id.uuidString == id })?.remoteID else {
+      throw JSONRPCError.invalidParams("This remote message is unavailable for pinning.")
+    }
+    run(disconnectOnFailure: false) {
+      let attempt = self.generation
+      try await client.setMessagePinned(remoteID, pinned: pinned)
+      try Task.checkCancellation()
+      guard self.generation == attempt else { return }
+      if let position = self.messages.firstIndex(where: { $0.remoteID == remoteID }) {
+        self.messages[position].isPinned = pinned
+      }
+      try await self.persistConversation(touch: false)
+    }
+  }
+
   func retryMessage(_ id: String, restarting: Bool = false) {
     guard !busy, connected, let client,
       let selected = messages.first(where: { $0.id.uuidString == id }) else { return }
@@ -550,6 +571,7 @@ private typealias RemoteMessage = ACPConversationMessage
     modelRetry = nil
     options = []
     canRewind = false
+    canPinMessages = false
     canAttachImages = false
     canReplayPrompt = false
     status = "Disconnected"
@@ -688,10 +710,10 @@ private typealias RemoteMessage = ACPConversationMessage
     }
   }
 
-  private func persistConversation() async throws {
+  private func persistConversation(touch: Bool = true) async throws {
     if let index, let c = bookmarks[index].sessions.firstIndex(where: { $0.id == conversationID }) {
       bookmarks[index].sessions[c].messages = messages
-      bookmarks[index].sessions[c].updatedAt = Date()
+      if touch { bookmarks[index].sessions[c].updatedAt = Date() }
     }
     try await persist()
   }
@@ -719,6 +741,7 @@ private typealias RemoteMessage = ACPConversationMessage
       "selectedBackend": (selected?.profile.backend ?? .acp).rawValue,
       "conversationID": conversationID, "connected": connected, "busy": busy, "discovering": discovering,
       "canRewind": canRewind, "canReplayPrompt": canReplayPrompt, "canAttachImages": canAttachImages,
+      "canPinMessages": canPinMessages,
       "terminal": terminal.snapshot,
       "canOrganizeSessions": selected?.canOrganizeSessions == true,
       "status": status, "error": error,
@@ -751,7 +774,7 @@ private typealias RemoteMessage = ACPConversationMessage
             "canRename": selected?.canManageSessions == true && $0.sessionID != nil,
             "canOrganize": selected?.canOrganizeSessions == true && $0.sessionID != nil && $0.hasSavedHistory] as [String: Any]
         },
-        "messages": messages.map { ["id": $0.id.uuidString, "role": $0.role, "text": $0.text,
+        "messages": messages.map { ["id": $0.id.uuidString, "role": $0.role, "text": $0.text, "pinned": $0.isPinned,
           "status": $0.status ?? "", "remoteID": $0.remoteID ?? ""] },
       ]) { _, value in value }
     }

@@ -218,7 +218,8 @@ public actor ACPServer {
       switch method {
       case ACP.Method.authenticate, ACP.Method.sessionNew, ACP.Method.sessionPrompt,
         ACP.Method.sessionReplayPrompt,
-        ACP.Method.sessionSetConfigOption, ACP.Method.sessionRewind, ACP.Method.sessionEditMessage, "ping":
+        ACP.Method.sessionSetConfigOption, ACP.Method.sessionRewind, ACP.Method.sessionEditMessage,
+        ACP.Method.sessionPinMessage, "ping":
         break
       default:
         throw JSONRPCError.methodNotFound(method)
@@ -243,6 +244,8 @@ public actor ACPServer {
       return try await rewindSession(params: params)
     case ACP.Method.sessionEditMessage:
       return try await editMessage(params: params)
+    case ACP.Method.sessionPinMessage:
+      return try await setMessagePinned(params: params)
     case ACP.Method.sessionRunTool:
       return try await runTool(params: params)
     case ACP.Method.workspaceFiles:
@@ -319,6 +322,7 @@ public actor ACPServer {
           "historyRewind": .integer(1), "promptReplay": .integer(2), "injection": .integer(incognito ? 0 : 1),
           "agents": .integer(incognito ? 0 : 1),
           "messageEditing": .integer(1),
+          "messagePinning": .integer(1),
           "voice": .integer(incognito ? 0 : 1),
           "agentProfiles": .integer(incognito || profileDocument == nil ? 0 : 1),
         ])]),
@@ -1162,6 +1166,30 @@ public actor ACPServer {
     defer { sessions[id]?.busy = false }
     try await save(saved)
     sessions[id]?.saved = saved
+    await messageSnapshot(session: id)
+    return .object([:])
+  }
+
+  private func setMessagePinned(params: JSONValue?) async throws -> JSONValue {
+    guard let fields = params?.objectValue, let id = fields["sessionId"]?.stringValue,
+      let messageID = fields["messageId"]?.stringValue, let pinned = fields["pinned"]?.boolValue,
+      var saved = sessions[id]?.saved else {
+      throw JSONRPCError.invalidParams("Provide a session, message ID, and pin state")
+    }
+    guard sessions[id]?.busy != true, sessions[id]?.voiceBusy != true, !loadingSessions.contains(id) else {
+      throw JSONRPCError.invalidParams("Wait for the current response before changing pins")
+    }
+    guard let message = saved.transcript.first(where: { $0.id == messageID }),
+      message.role == .user || message.role == .assistant else {
+      throw JSONRPCError.invalidParams("This message cannot be pinned")
+    }
+    sessions[id]?.busy = true
+    defer { sessions[id]?.busy = false }
+    if message.isPinned != pinned {
+      saved.transcript.setMessagePinned(pinned, id: messageID)
+      try await save(saved)
+      sessions[id]?.saved.transcript = saved.transcript
+    }
     await messageSnapshot(session: id)
     return .object([:])
   }

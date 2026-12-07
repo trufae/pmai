@@ -299,6 +299,10 @@ import Observation
         }
       case "remoteStop": remote.stop()
       case "remoteEdit": remote.changeMessage(value("id"), text: value("text"))
+      case "remotePinMessage":
+        guard let pinned = Bool(value("pinned")) else { throw CocoaError(.coderInvalidValue) }
+        try remote.setMessagePinned(value("id"), hostID: value("hostID"),
+          conversationID: value("conversationID"), pinned: pinned)
       case "remoteDelete": remote.changeMessage(value("id"), text: nil)
       case "remoteRetry": remote.retryMessage(value("id"))
       case "remoteRestart": remote.retryMessage(value("id"), restarting: true)

@@ -44,6 +44,8 @@ public protocol RemoteSessionClient: AnyObject, Sendable {
   func replayPrompt(_ messageID: String, restarting: Bool,
     emit: @escaping @Sendable (ProviderEvent) async -> Void) async throws -> ProviderStopReason
   func messageEditingSupported() async -> Bool
+  func messagePinningSupported() async -> Bool
+  func setMessagePinned(_ messageID: String, pinned: Bool) async throws
   /// Replaces a message's text. Nil removes the message.
   func editMessage(_ messageID: String, text: String?) async throws
   func connect() async throws -> String
@@ -71,6 +73,12 @@ public protocol RemoteSessionClient: AnyObject, Sendable {
 }
 
 extension RemoteSessionClient {
+  public func messagePinningSupported() async -> Bool { false }
+
+  public func setMessagePinned(_ messageID: String, pinned: Bool) async throws {
+    throw JSONRPCError.invalidParams("This host does not support message pins.")
+  }
+
   public func promptImagesSupported() async -> Bool { false }
 
   public func promptReplaySupported() async -> Bool { false }

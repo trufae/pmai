@@ -19,10 +19,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
 internal fun AppState.canPin(message: Message): Boolean =
-    !busy && !isRemote && (message.role == "user" || message.role == "assistant")
+    !busy && (message.role == "user" || message.role == "assistant") &&
+        (!isRemote || (remote.connected && remote.canPinMessages && message.remoteID.isNotEmpty()))
 
 internal fun AppState.togglePin(message: Message, model: MaiViewModel) {
-    model.command("pinMessage", "id" to message.id, "conversationID" to chatID, "pinned" to (!message.isPinned).toString())
+    val pinned = (!message.isPinned).toString()
+    if (isRemote) model.command("remotePinMessage", "id" to message.id, "hostID" to remote.hostID,
+        "conversationID" to remote.conversationID, "pinned" to pinned)
+    else model.command("pinMessage", "id" to message.id, "conversationID" to chatID, "pinned" to pinned)
 }
 
 @Composable internal fun PinnedMessagesBar(count: Int, onClick: () -> Unit) {

@@ -14,11 +14,12 @@ public struct ACPConversationMessage: Codable, Identifiable, Equatable, Sendable
   public var createdAt: Date?
   public var remoteID: String?
   public var toolTiming: ToolRunTiming?
+  public var isPinned: Bool
 
   public init(
     id: UUID = UUID(), role: String, text: String, toolID: String? = nil,
     status: String? = nil, toolName: String? = nil, toolInput: JSONValue? = nil,
-    createdAt: Date? = Date(), remoteID: String? = nil, toolTiming: ToolRunTiming? = nil
+    createdAt: Date? = Date(), remoteID: String? = nil, toolTiming: ToolRunTiming? = nil, isPinned: Bool = false
   ) {
     self.id = id
     self.role = role
@@ -30,10 +31,11 @@ public struct ACPConversationMessage: Codable, Identifiable, Equatable, Sendable
     self.createdAt = createdAt
     self.remoteID = remoteID
     self.toolTiming = toolTiming
+    self.isPinned = isPinned
   }
 
   private enum CodingKeys: String, CodingKey {
-    case id, role, text, toolID, status, toolName, toolInput, createdAt, remoteID, toolTiming
+    case id, role, text, toolID, status, toolName, toolInput, createdAt, remoteID, toolTiming, isPinned
   }
 
   public init(from decoder: Decoder) throws {
@@ -49,6 +51,7 @@ public struct ACPConversationMessage: Codable, Identifiable, Equatable, Sendable
     createdAt = try values.decodeIfPresent(Date.self, forKey: .createdAt)
     remoteID = try values.decodeIfPresent(String.self, forKey: .remoteID)
     toolTiming = try values.decodeIfPresent(ToolRunTiming.self, forKey: .toolTiming)
+    isPinned = try values.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
   }
 }
 
@@ -89,7 +92,7 @@ public enum ACPConversationTranscript {
         if !message.text.isEmpty {
           messages.append(.object([
             "remoteID": .string(message.id), "role": .string(message.role.rawValue),
-            "text": .string(message.text),
+            "text": .string(message.text), "pinned": .bool(message.isPinned),
           ]))
         }
       }
@@ -126,7 +129,7 @@ public enum ACPConversationTranscript {
           toolID: fields["toolID"]?.stringValue, status: fields["status"]?.stringValue,
           toolName: fields["toolName"]?.stringValue, toolInput: fields["toolInput"],
           createdAt: fields["created"]?.numberValue.map { Date(timeIntervalSince1970: $0 / 1000) },
-          remoteID: remoteID, toolTiming: timing(from: fields["_pmaiTiming"]))
+          remoteID: remoteID, toolTiming: timing(from: fields["_pmaiTiming"]), isPinned: fields["pinned"]?.boolValue == true)
       }
       if object["preserveHistory"]?.boolValue == true {
         // OpenCode's active context can omit earlier messages or content parts.
