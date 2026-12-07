@@ -636,21 +636,26 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
     var invitation by rememberSaveable { mutableStateOf(initial) }
     var name by rememberSaveable { mutableStateOf("") }
     var scanning by remember { mutableStateOf(false) }
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Text("Connect a remote host", style = MaterialTheme.typography.headlineSmall)
-            Text("On your computer, run /remote serve --protocol forwiroh in pmai. Paste its connection link, then approve this device on the host. For OpenCode, paste the pairing link from opencode pair --remote.")
+            Text("Scan the QR code or paste the connection link, then approve this device on the host.")
             OutlinedButton(onClick = { scanning = true }, modifier = Modifier.fillMaxWidth()) {
                 Icon(Icons.Outlined.QrCodeScanner, null); Spacer(Modifier.width(8.dp)); Text("Scan host QR code")
             }
-            OutlinedTextField(invitation, { invitation = it }, label = { Text("Connection link") }, minLines = 2, maxLines = 5, modifier = Modifier.fillMaxWidth())
-            TextButton(onClick = {
-                val clip = (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip
-                invitation = clip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
-            }) { Icon(Icons.Outlined.ContentPaste, null); Spacer(Modifier.width(8.dp)); Text("Paste link") }
+            OutlinedTextField(invitation, { invitation = it }, label = { Text("Connection link") },
+                minLines = 2, maxLines = 5, modifier = Modifier.fillMaxWidth(), trailingIcon = {
+                    IconButton(onClick = {
+                        val clip = (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip
+                        invitation = clip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+                    }) { Icon(Icons.Outlined.ContentPaste, "Paste link") }
+                })
             OutlinedTextField(name, { name = it }, label = { Text("Host name (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             Button(onClick = { onPair(invitation, name) }, enabled = invitation.trim().startsWith("pmai-acp://connect/") && !busy,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text("Pair host") }
+            Text("Run /remote serve --protocol forwiroh in pmai or opencode pair --remote in your terminal.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
     if (scanning) ScanHostQr(onClose = { scanning = false }, onResult = { value ->
