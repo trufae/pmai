@@ -125,8 +125,8 @@ def main(binary):
                     assert time.monotonic() < deadline, screen
                     read_for(.05)
 
-            def click_tab(label):
-                column = screen[1].index(label) + 1
+            def click_tab(label, offset=0):
+                column = screen[1].index(label) + offset + 1
                 send(f'\x1b[<0;{column};1M\x1b[<0;{column};1m')
 
             try:
@@ -268,7 +268,8 @@ def main(binary):
                 # The message goes to the fork immediately alongside the copied chat history.
                 send('/fork FORKED_TAB_REQUEST detail\r')
                 wait_for('✓ took')
-                wait_until(lambda: '1 Tab parent' in screen.get(1, '') and '2 FORKED_TAB_REQUEST detail' in screen[1])
+                wait_until(lambda: '^1 Tab parent [x]' in screen.get(1, '')
+                           and re.search(r'\^2 FORKED_TAB_REQUEST.*\[x\]', screen[1]))
                 assert users(requests[-1]) == ['ROOT_REQUEST', 'FORKED_TAB_REQUEST detail'], requests[-1]
                 assert any(m['role'] == 'assistant' and 'ANSWER_ROOT_REQUEST' in m['content']
                            for m in requests[-1]['messages']), requests[-1]
@@ -294,23 +295,23 @@ def main(binary):
 
                 tab_home = root / 'tab-home'
                 master_old = master
-                master, process = launch(home=tab_home, columns=57)
+                master, process = launch(home=tab_home, columns=64)
                 os.close(master_old)
                 captured.clear()
                 screen.clear()
-                wait_until(lambda: 'New chat' in screen.get(1, '') and prompt in screen.get(26, ''))
+                wait_until(lambda: '^1 New chat [x]' in screen.get(1, '') and prompt in screen.get(26, ''))
                 send('unsent first tab\x0e')  # Ctrl+N opens a fresh tab without submitting the draft.
-                wait_until(lambda: '2 New chat' in screen.get(1, '') and 'unsent first tab' not in screen[26])
+                wait_until(lambda: '^2 New chat' in screen.get(1, '') and 'unsent first tab' not in screen[26])
                 send('/chat rename Beta\r')
-                wait_until(lambda: '2 Beta' in screen.get(1, ''))
+                wait_until(lambda: '^2 Beta' in screen.get(1, ''))
                 send('/tab\r')
                 wait_for('Select a tab')
                 send('k\r')
                 wait_until(lambda: 'unsent first tab' in screen[26])
                 send('\x7f' * len('unsent first tab') + '/chat rename Alpha\r')
-                wait_until(lambda: '1 Alpha' in screen.get(1, ''))
+                wait_until(lambda: '^1 Alpha' in screen.get(1, ''))
                 send('/tab title Parser review\r')
-                wait_until(lambda: '1 Parser review' in screen.get(1, ''))
+                wait_until(lambda: '^1 Parser review' in screen.get(1, ''))
                 send('TAB_FIRST\r')
                 wait_for('PARTIAL_TAB_FIRST')
                 send('/tab next\rTAB_SECOND\r')
@@ -328,7 +329,7 @@ def main(binary):
                 wait_until(lambda: saved_reply('Alpha', 'ANSWER_TAB_FIRST'))
                 assert 'ANSWER_TAB_FIRST' not in output(), screen
                 send('\x1b[49;5u')  # Ctrl+1 using kitty's keyboard protocol.
-                wait_until(lambda: 'ANSWER_TAB_FIRST' in output() and '1 Parser review' in screen.get(1, ''))
+                wait_until(lambda: 'ANSWER_TAB_FIRST' in output() and '^1 Parser review' in screen.get(1, ''))
                 send('\x03')
                 wait_for('Nothing to cancel.')
                 send('unsent alpha')
@@ -343,8 +344,8 @@ def main(binary):
                 send('\x7f' * len('unsent alpha') + '/tab list\r')
                 wait_for('1. * Parser review')
                 send('/tab title none\r')
-                wait_until(lambda: '1 Alpha' in screen.get(1, ''))
-                send('/tab close 2\r')
+                wait_until(lambda: '^1 Alpha' in screen.get(1, ''))
+                click_tab('Beta [x]', offset=len('Beta '))
                 wait_for('Closed tab 2.')
                 held_tabs['TAB_SECOND'].set()
                 wait_until(lambda: saved_reply('Beta', 'ANSWER_TAB_SECOND'))
@@ -352,16 +353,16 @@ def main(binary):
                 assert 'Beta' not in screen[1], screen
 
                 click_tab('+')
-                wait_until(lambda: '2 New chat' in screen.get(1, ''))
+                wait_until(lambda: '^2 New chat' in screen.get(1, ''))
                 send('/chat rename A longer second tab\r/tab new A longer third tab\r')
-                wait_until(lambda: '3 A longer third tab' in screen.get(1, ''))
+                wait_until(lambda: '^3 A longer third tab' in screen.get(1, ''))
                 assert '‹' in screen[1], screen
                 send('\x1b[<64;10;1M')
-                wait_until(lambda: '1 Alpha' in screen.get(1, '') and '›' in screen[1])
+                wait_until(lambda: '^1 Alpha' in screen.get(1, '') and '›' in screen[1])
                 click_tab('›')
-                wait_until(lambda: '3 A longer third tab' in screen.get(1, ''))
+                wait_until(lambda: '^3 A longer third tab' in screen.get(1, ''))
                 click_tab('‹')
-                wait_until(lambda: '1 Alpha' in screen.get(1, ''))
+                wait_until(lambda: '^1 Alpha' in screen.get(1, ''))
                 click_tab('Alpha')
                 send('\x1b[51;5u/tab list\r')
                 wait_for('3. * A longer third tab')
@@ -373,11 +374,13 @@ def main(binary):
                 wait_for('1. * Alpha')
                 send('unsent in closed tab\x04')  # Ctrl+D closes the selected tab even with a draft.
                 wait_for('Closed tab 1.')
-                wait_until(lambda: '1 A longer second tab' in screen.get(1, ''))
-                send('/tab close 2\r/tab close\r')
-                wait_until(lambda: '1 New chat' in screen.get(1, ''))
+                wait_until(lambda: '^1 A longer second tab' in screen.get(1, ''))
+                send('/tab close 2\r')
+                wait_for('Closed tab 2.')
+                click_tab('A longer second tab [x]', offset=len('A longer second tab '))
+                wait_until(lambda: '^1 New chat [x]' in screen.get(1, ''))
                 send('\x1b[116;5u')  # Ctrl+T using kitty's keyboard protocol.
-                wait_until(lambda: '2 New chat' in screen.get(1, ''))
+                wait_until(lambda: '^2 New chat' in screen.get(1, ''))
                 send('\x04')
                 wait_for('Closed tab 2.')
                 send('\x04')  # Ctrl+D on the last tab exits the REPL.

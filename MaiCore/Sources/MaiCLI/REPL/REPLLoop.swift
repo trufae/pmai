@@ -798,8 +798,8 @@ extension MaiCLI {
         openChatTab(chat)
         await restoreSavedSubagents()
         await saveWorkspace(&workspace, store: store, terminal: terminal, keepingTabs: tabs)
-      case .close:
-        if let index = tabs.firstIndex(of: session.id) { await closeChatTab(at: index) }
+      case .close(let id):
+        if let index = tabs.firstIndex(of: id ?? session.id) { await closeChatTab(at: index) }
         return
       case .slot(let number):
         guard number > 0, number <= tabs.count else {

@@ -5,7 +5,7 @@ enum REPLTabSelection: Sendable {
   case chat(UUID)
   case new
   case fork
-  case close
+  case close(UUID?)
 }
 
 /// One row on the alternate screen. Its hit targets use terminal cell widths.
@@ -55,9 +55,17 @@ struct TerminalChatTabs {
   mutating func layout(width: Int) -> [Cell] {
     guard width >= 2, !tabs.isEmpty else { return [] }
     let add = Cell(text: " + ", selected: false, action: .select(.new))
+    let close = "[x] "
+    let closeWidth = close.count + 1
     let available = width - (width >= 6 ? 3 : 0)
-    let labels = tabs.enumerated().map { " \($0.offset + 1) \($0.element.marker)\($0.element.title) " }
-    let widths = labels.map { min(30, TerminalScreen.displayWidth($0)) }
+    let numbers = tabs.indices.map { index in
+      let slot = index + 1
+      return " \(slot <= 9 ? "^" : "")\(slot)"
+    }
+    let titles = tabs.map { " \($0.marker)\($0.title)" }
+    let widths = tabs.indices.map {
+      min(30, numbers[$0].count + TerminalScreen.displayWidth(titles[$0]) + closeWidth)
+    }
     let overflow = widths.reduce(0, +) + tabs.count - 1 > available
     let controls = overflow && available >= 8
     let space = available - (controls ? 4 : 0)
@@ -80,12 +88,24 @@ struct TerminalChatTabs {
     var index = offset
     while index < tabs.count {
       let gap = index == offset ? 0 : 1
-      if gap + widths[index] > space - used, index != offset { break }
-      let label = Self.clip(labels[index], to: min(widths[index], space - used))
+      let remaining = space - used - gap
+      if widths[index] > remaining, index != offset { break }
+      let width = min(widths[index], remaining)
+      let tab = tabs[index]
+      let number = numbers[index]
+      let showsClose = width >= number.count + closeWidth
+      let titleWidth = width - number.count - (showsClose ? closeWidth : 0)
+      let label = width >= number.count
+        ? number + Self.clip(titles[index], to: titleWidth)
+        : String(number.dropFirst().prefix(width))
       if gap > 0 { cells.append(Cell(text: " ", selected: false, action: nil)) }
-      cells.append(Cell(text: label, selected: tabs[index].id == selected,
-        action: .select(.chat(tabs[index].id))))
+      cells.append(Cell(text: showsClose ? label + " " : label, selected: tab.id == selected,
+        action: .select(.chat(tab.id))))
       used += gap + TerminalScreen.displayWidth(label)
+      if showsClose {
+        cells.append(Cell(text: close, selected: tab.id == selected, action: .select(.close(tab.id))))
+        used += closeWidth
+      }
       index += 1
     }
     if used < space, width >= 6 {
@@ -100,8 +120,8 @@ struct TerminalChatTabs {
   }
 
   private static func clip(_ label: String, to width: Int) -> String {
+    guard width > 0 else { return "" }
     guard TerminalScreen.displayWidth(label) > width else { return label }
-    if width < 3 { return String(label.trimmingCharacters(in: .whitespaces).prefix(width)) }
     var result = ""
     var remaining = width - 1
     for character in label {

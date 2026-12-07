@@ -741,13 +741,13 @@ extension MaiCLI {
     /tab list             List open tabs and mark the active tab
     /tab title TEXT|none  Set or clear the current tab's temporary title
 
-    Buffer mode shows tabs on row 1. Click a tab to switch or + to open one.
+    Buffer mode shows tabs on row 1. Click a tab to switch, [x] to close it, or + to open one.
     Scroll over the strip or click ‹ and › to reveal more tabs.
     Ctrl+N or Ctrl+T opens a new tab. Ctrl+D closes the current tab or exits on the last tab.
     Ctrl+1 through Ctrl+9 switch tabs on terminals that report those keys.
     /tab fork keeps both chats open. Each chat can continue independently.
     A running reply finishes in its own chat, even after its tab closes.
-    /tab close opens a fresh conversation when it closes the last tab.
+    Clicking [x] or using /tab close on the last tab opens a fresh conversation.
     """
 
   static let chatHelp: String = """

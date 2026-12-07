@@ -950,7 +950,7 @@ final class TerminalLineEditor {
     case .byte(14), .byte(20):  // Ctrl+N, Ctrl+T
       return .switchTab(.new)
     case .byte(4):  // Ctrl+D
-      return activePrompt.hasMultipleTabs ? .switchTab(.close) : .exitREPL
+      return activePrompt.hasMultipleTabs ? .switchTab(.close(nil)) : .exitREPL
     default:
       return key
     }
