@@ -193,11 +193,15 @@ func providerIssuesReachTheMobileConversation(toolsEnabled: Bool) async throws {
     let snapshot = try state(update)
     if let receipt = snapshot["sendReceipt"] as? [String: Any], receipt["id"] as? String == id {
       accepted = receipt["accepted"] as? Bool == true
+      if snapshot["isGenerating"] as? Bool == true {
+        #expect(snapshot["activeReplyID"] as? String == id)
+      }
       if snapshot["isGenerating"] as? Bool == false { break }
     }
   }
   #expect(accepted)
   let completion = try #require(state(engine.snapshotJSON())["completedReply"] as? [String: String])
+  #expect(completion["id"] == id)
   #expect(completion["chatID"] == engine.chat.chat.id.uuidString)
   let reloaded = try MobileEngine(directory: directory, update: { _ in })
   let user = try #require(reloaded.chat.messages.first)
@@ -226,7 +230,8 @@ func providerIssuesReachTheMobileConversation(toolsEnabled: Bool) async throws {
   engine.observe()
   engine.execute(try command(["action": "newIncognito"]))
   let id = engine.chat.chat.id.uuidString
-  engine.execute(try command(["action": "send", "text": "Private message", "requestID": UUID().uuidString,
+  let requestID = UUID().uuidString
+  engine.execute(try command(["action": "send", "text": "Private message", "requestID": requestID,
     "conversationID": id]))
   for await update in updates {
     let snapshot = try state(update)
@@ -235,6 +240,7 @@ func providerIssuesReachTheMobileConversation(toolsEnabled: Bool) async throws {
     {
       #expect(snapshot["incognito"] as? Bool == true)
       #expect(snapshot["completedReply"] is NSNull)
+      #expect(snapshot["privateReplyCompletionID"] as? String == requestID)
       #expect((snapshot["chats"] as? [[String: Any]])?.isEmpty == true)
       break
     }
@@ -248,6 +254,7 @@ func providerIssuesReachTheMobileConversation(toolsEnabled: Bool) async throws {
   #expect(reopened.chat.chats.isEmpty)
   engine.execute(try command(["action": "closeIncognito"]))
   #expect(!engine.chat.isIncognito)
+  #expect(engine.chat.privateReplyCompletionID == nil)
   #expect(engine.chat.chat.id == regularID)
 }
 

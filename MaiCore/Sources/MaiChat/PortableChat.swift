@@ -79,7 +79,9 @@ public final class PortableChat {
   public private(set) var hasDiscoveredModels = false
   public private(set) var modelDiscoveryError: String?
   public private(set) var isGenerating = false
+  public var activeReplyID: UUID? { isGenerating ? runID : nil }
   public private(set) var completedReply: (id: UUID, chatID: UUID)?
+  public private(set) var privateReplyCompletionID: UUID?
   public private(set) var isLoadingModels = false
   public private(set) var streamedText = ""
   public private(set) var streamedReasoning = ""
@@ -237,6 +239,7 @@ public final class PortableChat {
     if incognito, !isIncognito { beforeIncognito = (chat, draft) }
     if !incognito { beforeIncognito = nil }
     isIncognito = incognito
+    privateReplyCompletionID = nil
     chat = AgentChat(primaryAgent: currentAgent())
     draft = ""
     guard !incognito else { return }
@@ -250,6 +253,7 @@ public final class PortableChat {
     dismissReplyFailure()
     beforeIncognito = nil
     isIncognito = false
+    privateReplyCompletionID = nil
     chat = previous.chat
     draft = previous.draft
     errorMessage = nil
@@ -454,7 +458,7 @@ public final class PortableChat {
     guard !isGenerating, !isLoadingModels else { return }
     errorMessage = nil
     replyFailure = nil
-    let id = UUID()
+    let id = (onAcceptance == nil ? nil : UUID(uuidString: message.id)) ?? UUID()
     do {
       let connection = try providerConfiguration()
       let incognito = isIncognito
@@ -520,7 +524,7 @@ public final class PortableChat {
       chat.messages = transcript
       try persistChat()
       if !incognito { try? removeReplyCheckpoint() }
-      if !incognito, let prompt = transcript.lastIndex(where: { $0.id == message.id }),
+      if let prompt = transcript.lastIndex(where: { $0.id == message.id }),
         transcript.dropFirst(prompt + 1).contains(where: { reply in
           reply.role == .assistant && reply.content.contains { part in
             if case .text(let text) = part { return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -528,7 +532,8 @@ public final class PortableChat {
           }
         })
       {
-        completedReply = (id, chat.id)
+        if incognito { privateReplyCompletionID = id }
+        else { completedReply = (id, chat.id) }
       }
       status = ""
     } catch {

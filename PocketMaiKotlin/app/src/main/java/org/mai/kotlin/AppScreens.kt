@@ -596,9 +596,16 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
     val dictation = rememberChatDictation(draftKey)
     val playback = rememberReplyPlayback(draftKey)
     val dictating = dictation.phase != DictationPhase.Idle
-    val canSubmit = draftKey != null && !state.busy && !dictating && !importingAttachments &&
+    val composerReady = draftKey != null && !dictating && !importingAttachments && !model.hasPendingSend
+    val canSendNow = composerReady && !state.busy &&
         (if (state.isRemote) state.remote.connected else state.model.isNotBlank())
-    val canSend = canSubmit && (editor.field.text.isNotBlank() || draft.attachments.isNotEmpty())
+    val canQueue = composerReady && state.activeReplyID.isNotEmpty()
+    val hasDraft = editor.field.text.isNotBlank() || draft.attachments.isNotEmpty()
+    val advancingFollowUps = draftKey != null && model.advancingFollowUpsKey == draftKey
+    var showFollowUps by rememberSaveable(draftKey) { mutableStateOf(false) }
+    LaunchedEffect(draft.followUps.isEmpty()) {
+        if (draft.followUps.isEmpty()) showFollowUps = false
+    }
     var dictationOptions by remember(draftKey) { mutableStateOf(false) }
     val speechMessages = remember(draftKey) { SnackbarHostState() }
     LaunchedEffect(dictation.error) {
@@ -662,10 +669,13 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
     val endIndex = runs.size + listOf(showActivity, showStream, showWorking, showIssue).count { it }
     var followLatest by rememberSaveable { mutableStateOf(true) }
     val submitDraft = {
-        if (canSubmit && (editor.field.text.isNotBlank() || draft.attachments.isNotEmpty())) {
+        if (draftKey != null && hasDraft && (canSendNow || canQueue)) {
             editor.saveEdits()
             followLatest = true
-            model.send(draftKey)
+            if (canQueue) {
+                model.queueFollowUp(draftKey, state.activeReplyID)
+                editor.reconcile()
+            } else model.send(draftKey)
         }
     }
     val viewportHeight by remember { derivedStateOf { list.layoutInfo.viewportSize.height } }
@@ -785,6 +795,7 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                         }) { Text("Reconnect") }
                     }
                 }
+                if (draft.followUps.isNotEmpty()) QueuedFollowUpsBar(draft.followUps.size, advancingFollowUps) { showFollowUps = true }
                 if (draftKey != null) ComposerAttachments(draft.attachments) { item -> model.removeAttachment(draftKey, item) }
                 if (dictating) Text(if (dictation.phase == DictationPhase.Listening) "Listening…" else "Transcribing…",
                     Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium)
@@ -801,10 +812,14 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                                 draftKey?.let { model.appendDictation(it, text) }
                             }
                         }), enabled = draftKey != null)
-                    if (state.busy) FilledIconButton(onClick = {
-                        model.command(if (state.isRemote) "remoteStop" else "stop")
-                    }, Modifier.size(56.dp)) { Icon(Icons.Outlined.Stop, "Stop reply") }
-                    else FilledIconButton(onClick = submitDraft, enabled = canSend,
+                    if (state.busy && canQueue && hasDraft) {
+                        IconButton(onClick = { model.stopReply(draftKey) }) { Icon(Icons.Outlined.Stop, "Stop reply") }
+                        FilledIconButton(onClick = submitDraft, modifier = Modifier.size(56.dp)
+                            .semantics { contentDescription = "Queue follow-up" }) { Icon(Icons.Outlined.ScheduleSend, null) }
+                    } else if (state.busy) {
+                        FilledIconButton(onClick = { model.stopReply(draftKey) },
+                            modifier = Modifier.size(56.dp)) { Icon(Icons.Outlined.Stop, "Stop reply") }
+                    } else FilledIconButton(onClick = submitDraft, enabled = canSendNow && hasDraft,
                         modifier = Modifier.size(56.dp)) { Icon(Icons.AutoMirrored.Outlined.Send, "Send message") }
                 }
             }
@@ -871,6 +886,26 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
         close = { shareOptions = false }, shareArchive = { model.conversationFiles.export(state.chatID) },
         shareMarkdown = { model.conversationFiles.exportMarkdown(state.activeTitle, messages) },
     )
+    if (draftKey != null && showFollowUps && draft.followUps.isNotEmpty()) {
+        QueuedFollowUpsSheet(draft.followUps, model.inFlightFollowUpID,
+            canResume = canSendNow && !advancingFollowUps,
+            canEdit = { !importingAttachments && draft.attachments.size + it.attachments.size <= maxDraftAttachments },
+            onDismiss = { showFollowUps = false },
+            onResume = {
+                showFollowUps = false
+                followLatest = true
+                model.resumeFollowUps(draftKey)
+            },
+            onEdit = { item ->
+                editor.saveEdits()
+                model.removeFollowUp(draftKey, item, moveToDraft = true)
+                editor.reconcile()
+                showFollowUps = false
+                focusComposer = true
+            },
+            onRemove = { item -> model.removeFollowUp(draftKey, item, moveToDraft = false) },
+        )
+    }
     if (showPinnedMessages && pinnedMessages.isNotEmpty()) {
         PinnedMessagesSheet(state, pinnedMessages, model, onDismiss = { showPinnedMessages = false }) { message ->
             val row = runs.indexOfFirst { run -> run.any { it.id == message.id } }

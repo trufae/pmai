@@ -88,7 +88,8 @@ internal fun Modifier.handleHardwareEnter(onSend: () -> Unit, onNewLine: () -> U
     var menu by remember { mutableStateOf(false) }
     val draftKey = state.draftKey
     Box {
-        IconButton(onClick = { menu = true }, enabled = draftKey != null && !importing && !state.busy, modifier = Modifier.size(48.dp)) {
+        IconButton(onClick = { menu = true }, enabled = draftKey != null && !importing &&
+            (!state.busy || state.activeReplyID.isNotEmpty()), modifier = Modifier.size(48.dp)) {
             if (importing) CircularProgressIndicator(Modifier.size(20.dp))
             else Icon(Icons.Outlined.Add, if (state.isRemote) "Add to remote chat" else "Add photo or document")
         }

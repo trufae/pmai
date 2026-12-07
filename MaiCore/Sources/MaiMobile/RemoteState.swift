@@ -57,6 +57,7 @@ private typealias RemoteMessage = ACPConversationMessage
   private var modelRetry: MobileModelRetry?
   private var replyFailure: (conversationID: String, message: String, retryRemoteID: String?)?
   private var completedReply: (id: UUID, hostID: String, chatID: String)?
+  private var activeReplyID: UUID?
   let workspace: RemoteWorkspaceState
   let terminal = MobileTerminal()
   private var options: [RemoteSessionOption] = []
@@ -472,10 +473,17 @@ private typealias RemoteMessage = ACPConversationMessage
   private func promptAndSave(displayText: String = "", after messageID: UUID? = nil,
     _ prompt: () async throws -> ProviderStopReason) async throws {
     let attempt = generation
+    let replyID = messageID ?? UUID()
+    activeReplyID = replyID
     // Replay can use a host prompt that has no visible text in the cache.
     let previousReplies = messageID == nil ? Set(messages.filter { $0.role == "assistant" }.map(\.id)) : []
     if replyFailure?.conversationID == conversationID { replyFailure = nil }
-    defer { if generation == attempt { modelRetry = nil } }
+    defer {
+      if generation == attempt {
+        modelRetry = nil
+        activeReplyID = nil
+      }
+    }
     let reason: ProviderStopReason
     do {
       reason = try await prompt()
@@ -506,7 +514,7 @@ private typealias RemoteMessage = ACPConversationMessage
       $0.role == "assistant" && !previousReplies.contains($0.id)
         && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }) else { return }
-    completedReply = (UUID(), selectedHostID, conversationID)
+    completedReply = (replyID, selectedHostID, conversationID)
   }
 
   func setOption(_ id: String, value: String) {
@@ -583,6 +591,7 @@ private typealias RemoteMessage = ACPConversationMessage
     discovering = false
     connected = false
     modelRetry = nil
+    activeReplyID = nil
     options = []
     canRewind = false
     canPinMessages = false
@@ -754,6 +763,7 @@ private typealias RemoteMessage = ACPConversationMessage
       "selectedHostID": selectedHostID, "selectedFolder": selectedFolder,
       "selectedBackend": (selected?.profile.backend ?? .acp).rawValue,
       "conversationID": conversationID, "connected": connected, "busy": busy, "discovering": discovering,
+      "activeReplyID": activeReplyID?.uuidString ?? "",
       "canRewind": canRewind, "canReplayPrompt": canReplayPrompt, "canAttachImages": canAttachImages,
       "canPinMessages": canPinMessages,
       "terminal": terminal.snapshot,

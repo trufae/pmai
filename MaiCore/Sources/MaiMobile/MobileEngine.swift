@@ -511,6 +511,8 @@ import Observation
       "chatID": chat.chat.id.uuidString, "title": chat.chat.displayTitle,
       "incognito": chat.isIncognito,
       "isGenerating": chat.isGenerating, "isLoadingModels": chat.isLoadingModels,
+      "activeReplyID": chat.activeReplyID?.uuidString ?? "",
+      "privateReplyCompletionID": chat.privateReplyCompletionID?.uuidString ?? "",
       "hasDiscoveredModels": chat.hasDiscoveredModels, "modelDiscoveryError": chat.modelDiscoveryError ?? "",
       "streamedText": chat.streamedText, "streamedReasoning": chat.streamedReasoning,
       "error": errorConversationID == nil ? error : "", "status": chat.status,

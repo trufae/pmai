@@ -67,6 +67,7 @@ data class RemoteState(
     val hostID: String = "", val folder: String = "", val conversationID: String = "",
     val backend: String = "acp",
     val connected: Boolean = false, val busy: Boolean = false, val discovering: Boolean = false, val status: String = "",
+    val activeReplyID: String = "",
     val error: String = "", val hosts: List<Host> = emptyList(), val folders: List<Folder> = emptyList(),
     val replyError: String = "", val replyRetry: ReplyRetry? = null,
     val retryPromptID: String = "",
@@ -95,6 +96,8 @@ data class AppState(
     val apiKey: String = "", val model: String = "", val chatID: String = "",
     val incognito: Boolean = false,
     val title: String = "New chat", val generating: Boolean = false, val loadingModels: Boolean = false,
+    val localReplyID: String = "",
+    val privateReplyCompletionID: String = "",
     val hasDiscoveredModels: Boolean = false, val modelDiscoveryError: String = "",
     val streamed: String = "", val reasoning: String = "", val status: String = "",
     val replyError: String = "", val replyRetry: ReplyRetry? = null,
@@ -113,6 +116,8 @@ data class AppState(
     val isIncognito get() = incognito && !isRemote
     val busy get() = if (isRemote) remote.busy else generating || loadingModels
     val activeMessages get() = if (isRemote) remote.messages else messages
+    val activeReplyID get() = if (isRemote) remote.activeReplyID else localReplyID
+    val replyCompletion get() = if (isRemote) remote.completedReply else completedReply
     val activeTitle get() = when {
         isRemote -> remote.sessions.firstOrNull { it.id == remote.conversationID }?.title ?: "Remote chat"
         isIncognito -> "Incognito Chat"
@@ -141,6 +146,8 @@ data class AppState(
                 chatID = j.optString("chatID"), title = j.optString("title", "New chat"),
                 incognito = j.optBoolean("incognito"),
                 generating = j.optBoolean("isGenerating"), loadingModels = j.optBoolean("isLoadingModels"),
+                localReplyID = j.optString("activeReplyID"),
+                privateReplyCompletionID = j.optString("privateReplyCompletionID"),
                 hasDiscoveredModels = j.optBoolean("hasDiscoveredModels"), modelDiscoveryError = j.optString("modelDiscoveryError"),
                 streamed = j.optString("streamedText"), reasoning = j.optString("streamedReasoning"),
                 replyError = j.optString("replyError"), replyRetry = ReplyRetry.decode(j.optJSONObject("replyRetry")),
@@ -159,6 +166,7 @@ data class AppState(
                     backend = r.optString("selectedBackend", "acp"),
                     connected = r.optBoolean("connected"), busy = r.optBoolean("busy"), discovering = r.optBoolean("discovering"),
                     status = r.optString("status"), error = r.optString("error"),
+                    activeReplyID = r.optString("activeReplyID"),
                     replyError = r.optString("replyError"), replyRetry = ReplyRetry.decode(r.optJSONObject("replyRetry")),
                     retryPromptID = r.optString("retryPromptID"),
                     hosts = r.optJSONArray("hosts").objects().map { Host(it.getString("id"), it.getString("name"), it.getString("address"), it.getBoolean("pinned"), it.getBoolean("connected")) },
@@ -231,8 +239,13 @@ class MaiRepository(application: Application) {
     private val snapshots = Executors.newSingleThreadExecutor()
     internal val drafts = ChatDrafts(application)
     internal val chatNotifications = ChatNotifications(application)
-    private data class PendingSend(val id: String, val key: String, val draft: ChatDraft)
-    private var pending: PendingSend? = null
+    private data class PendingSend(val id: String, val key: String, val attachments: List<Attachment>, val queued: Boolean = false)
+    private data class FollowUpWait(val key: String, val replyID: String)
+    private var pending by mutableStateOf<PendingSend?>(null)
+    private var waitForReply by mutableStateOf<FollowUpWait?>(null)
+    internal val advancingFollowUpsKey get() = waitForReply?.key
+    internal val inFlightFollowUpID get() = pending?.takeIf { it.queued }?.id
+    internal val hasPendingSend get() = pending != null
     internal val terminals = TerminalSessions(application) { action, fields -> execute(action, *fields) }
     init {
         try {
@@ -255,6 +268,7 @@ class MaiRepository(application: Application) {
                         mutableState.value = decoded
                         main.post {
                             reconcileSend(decoded)
+                            if (decoded === state.value) advanceFollowUps(decoded)
                             previous.draftKey?.takeIf { it.isIncognitoDraft() && it != decoded.draftKey }
                                 ?.let(drafts::leaveIncognito)
                             chatNotifications.receive(previous, decoded)
@@ -273,27 +287,99 @@ class MaiRepository(application: Application) {
     }
     fun openTerminal() = terminals.open(state.value)
 
+    private fun canSend(current: AppState): Boolean = current.ready && !current.busy && pending == null &&
+        (if (current.isRemote) current.remote.connected else current.model.isNotBlank())
+
+    private fun newSendID() = UUID.randomUUID().toString().uppercase(Locale.ROOT)
+
     fun send(key: String?) {
         val current = state.value
-        if (key == null || key != current.draftKey || !current.ready || current.busy || pending != null) return
+        if (key == null || key != current.draftKey || !canSend(current)) return
         reconcileSend(current)
         val draft = drafts.state.value[key] ?: return
         if (draft.text.isBlank() && draft.attachments.isEmpty()) return
-        if (current.isRemote && !current.remote.connected) return
-        if (!current.isRemote && current.model.isBlank()) return
-        val id = UUID.randomUUID().toString().uppercase(Locale.ROOT)
-        pending = PendingSend(id, key, draft)
+        val id = newSendID()
         drafts.update(key) { it.copy(submittedID = id) }
+        dispatch(current, PendingSend(id, key, draft.attachments), draft.text)
+    }
+
+    internal fun queueFollowUp(key: String, replyID: String) {
+        val current = state.value
+        if (key != current.draftKey || replyID.isBlank() || hasPendingSend) return
+        val draft = drafts.state.value[key] ?: return
+        if (draft.text.isBlank() && draft.attachments.isEmpty()) return
+        val item = QueuedFollowUp(newSendID(), draft.text, draft.attachments)
+        drafts.update(key) { ChatDraft(followUps = it.followUps + item) }
+        if (draft.followUps.isEmpty()) {
+            waitForReply = FollowUpWait(key, replyID)
+            advanceFollowUps(current)
+        }
+    }
+
+    internal fun resumeFollowUps(key: String) {
+        val current = state.value
+        if (key == current.draftKey && canSend(current)) sendNextFollowUp(key, current)
+    }
+
+    private fun advanceFollowUps(current: AppState) {
+        val waiting = waitForReply ?: return
+        if (waiting.key != current.draftKey) {
+            waitForReply = null
+            return
+        }
+        if (current.busy || pending != null) return
+        waitForReply = null
+        val completion = current.replyCompletion
+        val completed = if (current.isIncognito) current.privateReplyCompletionID == waiting.replyID
+            else completion?.id == waiting.replyID && completion.target.key == waiting.key
+        if (canSend(current) && completed) {
+            sendNextFollowUp(waiting.key, current)
+        }
+    }
+
+    private fun sendNextFollowUp(key: String, current: AppState) {
+        val first = drafts.state.value[key]?.followUps?.firstOrNull() ?: return
+        // After a process interruption an unconfirmed submission can be reviewed
+        // in the draft. Sending it automatically could duplicate it on the host.
+        if (first.submitted) return
+        drafts.update(key) { it.copy(followUps = listOf(first.copy(submitted = true)) + it.followUps.drop(1)) }
+        waitForReply = FollowUpWait(key, first.id)
+        dispatch(current, PendingSend(first.id, key, first.attachments, queued = true), first.text)
+    }
+
+    internal fun stopReply(key: String?) {
+        if (key != state.value.draftKey) return
+        if (key == advancingFollowUpsKey) waitForReply = null
+        execute(if (state.value.isRemote) "remoteStop" else "stop")
+    }
+
+    internal fun removeFollowUp(key: String, item: QueuedFollowUp, moveToDraft: Boolean) {
+        if (pending?.id == item.id) return
+        val current = drafts.state.value[key] ?: return
+        if (current.followUps.none { it.id == item.id }) return
+        if (moveToDraft && current.attachments.size + item.attachments.size > maxDraftAttachments) return
+        drafts.update(key) { draft ->
+            val remaining = draft.followUps.filterNot { it.id == item.id }
+            if (moveToDraft) draft.copy(
+                text = listOf(item.text, draft.text).filter(String::isNotEmpty).joinToString("\n\n"),
+                attachments = item.attachments + draft.attachments, submittedID = null, followUps = remaining,
+            ) else draft.copy(followUps = remaining)
+        }
+        deleteUnusedAttachments(key, item.attachments)
+    }
+
+    private fun dispatch(current: AppState, sent: PendingSend, text: String) {
+        pending = sent
         execute(if (current.isRemote) "remoteSend" else "send",
-            "requestID" to id, "hostID" to current.remote.hostID,
+            "requestID" to sent.id, "hostID" to current.remote.hostID,
             "conversationID" to if (current.isRemote) current.remote.conversationID else current.chatID,
-            "text" to draft.text, "attachments" to Attachment.encode(draft.attachments))
+            "text" to text, "attachments" to Attachment.encode(sent.attachments))
     }
 
     fun removeAttachment(key: String, item: Attachment) {
         drafts.update(key) { it.copy(attachments = it.attachments - item, submittedID = null) }
         val sent = pending
-        if (sent?.key != key || item !in sent.draft.attachments) File(item.path).delete()
+        if (sent?.key != key || item !in sent.attachments) deleteUnusedAttachments(key, listOf(item))
     }
 
     private fun reconcileSend(snapshot: AppState) {
@@ -306,22 +392,42 @@ class MaiRepository(application: Application) {
         if (sent?.key == key || (snapshot.isRemote && (!snapshot.remote.connected || snapshot.remote.busy))) return
         // Android may have stopped after Swift saved the message but before the receipt reached Kotlin.
         val draft = drafts.state.value[key] ?: return
-        val id = draft.submittedID ?: return
-        finishSend(PendingSend(id, key, draft), snapshot.activeMessages.any { it.role == "user" && it.id == id })
+        draft.submittedID?.let { id ->
+            finishSend(PendingSend(id, key, draft.attachments), snapshot.activeMessages.any { it.role == "user" && it.id == id })
+        }
+        for (item in draft.followUps) {
+            if (item.submitted && snapshot.activeMessages.any { it.role == "user" && it.id == item.id }) {
+                finishSend(PendingSend(item.id, key, item.attachments, queued = true), accepted = true)
+            }
+        }
     }
 
     private fun finishSend(sent: PendingSend, accepted: Boolean) {
         if (sent.key.isIncognitoDraft() && sent.key != state.value.draftKey) return
         drafts.update(sent.key) { current ->
+            if (sent.queued) return@update current.copy(followUps = current.followUps.mapNotNull { item ->
+                when {
+                    item.id != sent.id -> item
+                    accepted -> null
+                    else -> item.copy(submitted = false)
+                }
+            })
             val matches = current.submittedID == sent.id
-            ChatDraft(
+            current.copy(
                 text = if (accepted && matches) "" else current.text,
-                attachments = if (accepted) current.attachments - sent.draft.attachments.toSet() else current.attachments,
+                attachments = if (accepted) current.attachments - sent.attachments.toSet() else current.attachments,
                 submittedID = if (matches) null else current.submittedID,
             )
         }
-        val keptFiles = drafts.state.value[sent.key]?.attachments.orEmpty()
-        (sent.draft.attachments - keptFiles.toSet()).forEach { File(it.path).delete() }
+        if (sent.queued && !accepted && waitForReply?.replyID == sent.id) waitForReply = null
+        deleteUnusedAttachments(sent.key, sent.attachments)
+    }
+
+    private fun deleteUnusedAttachments(key: String, candidates: List<Attachment>) {
+        val keptPaths = drafts.state.value[key]?.referencedAttachments.orEmpty().mapTo(mutableSetOf()) { it.path }
+        for (candidate in candidates) {
+            if (candidate.path !in keptPaths) File(candidate.path).delete()
+        }
     }
 
     fun execute(action: String, vararg fields: Pair<String, String>) {
@@ -338,6 +444,9 @@ class MaiViewModel(application: Application, private val saved: SavedStateHandle
     val state = repository.state
     internal val terminals = repository.terminals
     internal val drafts = repository.drafts.state
+    internal val advancingFollowUpsKey get() = repository.advancingFollowUpsKey
+    internal val inFlightFollowUpID get() = repository.inFlightFollowUpID
+    internal val hasPendingSend get() = repository.hasPendingSend
     internal val conversationFiles = ConversationFiles(application, viewModelScope)
     internal val incomingShares = IncomingShares(application, repository.drafts, saved, viewModelScope)
     internal val chatNotifications = repository.chatNotifications
@@ -466,6 +575,19 @@ class MaiViewModel(application: Application, private val saved: SavedStateHandle
     internal fun dismissAttachmentError() { attachmentError = null }
 
     fun removeAttachment(key: String, item: Attachment) = repository.removeAttachment(key, item)
+    internal fun queueFollowUp(key: String, replyID: String) {
+        if (key != importingAttachmentsFor) repository.queueFollowUp(key, replyID)
+    }
+
+    internal fun resumeFollowUps(key: String) {
+        if (key != importingAttachmentsFor) repository.resumeFollowUps(key)
+    }
+
+    internal fun removeFollowUp(key: String, item: QueuedFollowUp, moveToDraft: Boolean) =
+        repository.removeFollowUp(key, item, moveToDraft)
+
+    internal fun stopReply(key: String?) = repository.stopReply(key)
+
     fun send(key: String?) {
         if (key != importingAttachmentsFor) repository.send(key)
     }
