@@ -165,14 +165,12 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
   private var scrollDrawGeneration: UInt64 = 0
   private var outputBatch: String?
   private var view: TerminalView?
+  private var savedViews: [UUID: (view: TerminalView, open: Bool)] = [:]
   private var aggregateSections: [String: (Int, TerminalOutputBuffer.Version)] = [:]
   private var aggregateOrder: [String] = []
   private var viewTask: Task<Void, Never>?
   private var viewDiffDirectory: URL?
-  private var viewJobsOperation: (@Sendable (Int) async -> String)?
   private var viewGeneration = UUID()
-  private var viewPromptOperation: (@Sendable (String) async throws -> String)?
-  private var viewPromptReply: (conversation: String, id: String, text: String)?
   private var viewSearching = false
   private enum ViewSeparatorDrag {
     case pressed(column: Int, row: Int)
@@ -233,10 +231,8 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       if ui.mode != .buffer {
         picker = nil
         view = nil
+        savedViews.removeAll()
         stopViewTask()
-        viewJobsOperation = nil
-        viewPromptOperation = nil
-        viewPromptReply = nil
         viewSeparatorDrag = nil
         scrollbarDrag = nil
       }
@@ -287,7 +283,21 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     lock.withLock {
       guard tabs != chatTabs.tabs || selected != chatTabs.selected else { return }
       let previousOrigin = contentOrigin
+      let previousTab = chatTabs.selected
+      let changedTab = previousTab != selected
+      if changedTab, let previousTab { rememberView(in: previousTab, open: true) }
       chatTabs.update(tabs, selected: selected)
+      if !savedViews.isEmpty {
+        let openTabs = Set(tabs.map(\.id))
+        savedViews = savedViews.filter { openTabs.contains($0.key) }
+      }
+      if changedTab {
+        let restored = savedViews[selected]?.open == true ? savedViews.removeValue(forKey: selected)?.view : nil
+        if view != nil || restored != nil {
+          presentView(restored)
+          return
+        }
+      }
       guard active, ui.mode == .buffer else { return }
       if previousOrigin != contentOrigin {
         redrawBuffer()
@@ -322,6 +332,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     for id in archivedConversations where id != selectedConversation {
       if id == voiceConversation { continue }
       if view?.source == .conversation(id) { continue }
+      if savedViews.values.contains(where: { $0.view.source == .conversation(id) }) { continue }
       // A deliberately anchored reading position stays pinned until released.
       if conversations[id]?.transcript.isFollowing == true { conversations[id] = nil }
     }
@@ -523,14 +534,14 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
 
   func watchViewJobs(_ operation: @escaping @Sendable (Int) async -> String) {
     lock.withLock {
-      viewJobsOperation = operation
+      view?.jobsOperation = operation
       watchViewJobsLocked()
     }
   }
 
   private func watchViewJobsLocked() {
     guard active, ui.mode == .buffer, view?.source == .jobs,
-      viewTask == nil, let operation = viewJobsOperation else { return }
+      viewTask == nil, let operation = view?.jobsOperation else { return }
     let generation = viewGeneration
     viewTask = Task.detached(priority: .utility) { [weak self] in
       while !Task.isCancelled {
@@ -551,7 +562,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     setView(.prompt, title: title)
     lock.withLock {
       guard view?.source == .prompt else { return }
-      viewPromptOperation = operation
+      view?.promptOperation = operation
       view?.updateText("Waiting for a completed reply…")
       if active, ui.mode == .buffer { drawViewRows(); placeCaret() }
     }
@@ -561,14 +572,14 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
   /// Message identity ensures identical replies in separate turns still run the prompt.
   func updateViewPrompt(_ messages: [AgentMessage]) {
     lock.withLock {
-      guard view?.source == .prompt, let operation = viewPromptOperation,
+      guard view?.source == .prompt, let operation = view?.promptOperation,
         let reply = try? TranscriptCopy.text(for: .lastAssistantReply, in: messages),
         let message = reply.messages.first else { return }
-      if let previous = viewPromptReply,
+      if let previous = view?.promptReply,
         previous.conversation == selectedConversation, previous.id == message.id,
         previous.text == reply.text { return }
       stopViewTask()
-      viewPromptReply = (selectedConversation, message.id, reply.text)
+      view?.promptReply = (selectedConversation, message.id, reply.text)
       let generation = viewGeneration
       view?.updateText("Running prompt…")
       viewTask = Task { [weak self] in
@@ -589,6 +600,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
   private func updateViewText(_ text: String, source: TerminalViewSource, generation: UUID) {
     lock.withLock {
       guard generation == viewGeneration, view?.source == source else { return }
+      if source == .prompt { viewTask = nil }
       view?.updateText(text)
       if active, ui.mode == .buffer { drawViewRows(); placeCaret() }
     }
@@ -597,30 +609,60 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
   func setView(_ source: TerminalViewSource?, title: String = "") {
     lock.withLock {
       guard ui.mode == .buffer else { return }
+      guard let source else { closeViewLocked(); return }
       let label = title.components(separatedBy: .controlCharacters).joined(separator: " ")
-      stopViewTask()
-      viewJobsOperation = nil
-      viewPromptOperation = nil
-      viewPromptReply = nil
-      aggregateSections = [:]
-      aggregateOrder = []
-      let previous = view
-      view = source.map {
-        let sidebar = $0 == .sessions || $0 == .forks
-        return TerminalView(source: $0, title: label, preferredHeight: previous?.preferredHeight,
-          preferredWidth: sidebar ? min(36, columns / 2) : previous?.preferredWidth,
-          vertical: sidebar || previous?.vertical == true,
-          fullscreen: !sidebar && previous?.fullscreen == true, markdown: markdownTemplate)
-      }
-      evictArchivedConversations()
-      viewSeparatorDrag = nil
-      scrollbarDrag = nil
-      clampInputRows()
-      guard active else { return }
-      refreshSize()
-      write(mouseTracking)
-      redrawBuffer()
+      let sidebar = source == .sessions || source == .forks
+      let next = TerminalView(source: source, title: label, preferredHeight: view?.preferredHeight,
+        preferredWidth: sidebar ? min(36, columns / 2) : view?.preferredWidth,
+        vertical: sidebar || view?.vertical == true,
+        fullscreen: !sidebar && view?.fullscreen == true, markdown: markdownTemplate)
+      if let tab = chatTabs.selected { savedViews[tab] = nil }
+      presentView(next)
     }
+  }
+
+  func toggleView() {
+    lock.withLock {
+      guard ui.mode == .buffer else { return }
+      if view != nil {
+        closeViewLocked()
+      } else if let tab = chatTabs.selected, let saved = savedViews.removeValue(forKey: tab) {
+        presentView(saved.view)
+      } else {
+        presentView(TerminalView(source: .tools(nil), title: "tools", markdown: markdownTemplate))
+      }
+    }
+  }
+
+  private func closeViewLocked() {
+    guard view != nil else { return }
+    if let tab = chatTabs.selected { rememberView(in: tab, open: false) }
+    presentView(nil)
+  }
+
+  private func rememberView(in tab: UUID, open: Bool) {
+    guard var view else { return }
+    view.focused = false
+    if view.source == .prompt, viewTask != nil { view.promptReply = nil }
+    savedViews[tab] = (view, open)
+  }
+
+  private func presentView(_ next: TerminalView?) {
+    stopViewTask()
+    aggregateSections = [:]
+    aggregateOrder = []
+    view = next
+    if view?.source == .conversations { view?.buffer.clear() }
+    evictArchivedConversations()
+    viewSearching = false
+    viewSeparatorDrag = nil
+    scrollbarDrag = nil
+    clampInputRows()
+    guard active else { return }
+    refreshSize()
+    watchViewJobsLocked()
+    write(mouseTracking)
+    redrawBuffer()
   }
 
   var viewShowsSessions: Bool { lock.withLock { view?.source == .sessions } }
@@ -779,18 +821,25 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
   func handleMouse(_ event: TerminalMouseEvent, allowViewFocus: Bool) -> TerminalMouseSelection? {
     if case .press = event.action { dismissSelection() }
     let (handled, selection) = handleTabMouse(event)
-    if handled { return selection.map(TerminalMouseSelection.tab) }
+    if handled { return selection }
     if case .scroll(let direction, let horizontal) = event.action {
       if !horizontal { scrollOutput(wheel: direction, pages: 0, toEnd: nil, mouse: event) }
       return nil
     }
     var historyRequest: (loader: @Sendable (Bool) -> Void, earlier: Bool)?
-    var sessionSelection: REPLAgentSwitch?
+    var viewSelection: TerminalMouseSelection?
     lock.withLock {
       guard active, ui.mode == .buffer else { return }
       refreshSize()
       // Mouse hit-testing must use the viewport after any queued wheel reports.
       if scrollDrawScheduled { drawScrollFrame() }
+      if case .press = event.action, viewHeight > 0, isInViewFooter(event),
+        event.column - viewColumn < viewPickerButton.count, let view, let tab = chatTabs.selected {
+        viewSeparatorDrag = nil
+        scrollbarDrag = nil
+        viewSelection = .pickView(tab, title: view.title)
+        return
+      }
       let targetsView = scrollbarDrag?.view ?? isInView(event)
       if handleScrollbarMouse(event) {
         if !targetsView, let conversation = conversations[selectedConversation],
@@ -810,7 +859,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
           let index = view?.buffer.visibleLine(at: event.row - contentOrigin),
           sessions.rows.indices.contains(index) {
           setViewFocus(false)
-          sessionSelection = .session(chatID: sessions.chatID, pid: sessions.rows[index].pid)
+          viewSelection = .agent(.session(chatID: sessions.chatID, pid: sessions.rows[index].pid))
           return
         }
         let inOutput = isInOutput(event)
@@ -867,10 +916,10 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       redrawBuffer()
     }
     if let historyRequest { historyRequest.loader(historyRequest.earlier) }
-    return sessionSelection.map(TerminalMouseSelection.agent)
+    return viewSelection
   }
 
-  private func handleTabMouse(_ event: TerminalMouseEvent) -> (Bool, REPLTabSelection?) {
+  private func handleTabMouse(_ event: TerminalMouseEvent) -> (Bool, TerminalMouseSelection?) {
     lock.withLock {
       guard active, contentOrigin == 2, event.row == 1 else { return (false, nil) }
       let action: TerminalChatTabs.Action?
@@ -889,7 +938,8 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       case .release, .drag: return (false, nil)
       }
       switch action {
-      case .select(let target): return (true, target)
+      case .select(let target): return (true, .tab(target))
+      case .toggleView: return (true, chatTabs.selected.map(TerminalMouseSelection.toggleView))
       case .scroll(let direction):
         chatTabs.scroll(direction)
         drawChatTabs()
@@ -1727,16 +1777,37 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
   func closePicker(confirming: Bool = false) -> Int? {
     lock.withLock {
       guard let picker, !confirming || picker.selected != nil else { return nil }
-      self.picker = nil
-      if active, ui.mode == .buffer { redrawBuffer() }
+      dismissPicker()
       return confirming ? picker.selected : nil
     }
   }
 
+  func clickPicker(_ event: TerminalMouseEvent) -> Int? {
+    lock.withLock {
+      refreshSize()
+      guard var picker else { return nil }
+      let (vertical, horizontal) = pickerMargins
+      guard ((horizontal + 1)...(columns - horizontal)).contains(event.column) else { return nil }
+      let items = picker.visibleItems(height: rows - 2 * vertical - 2)
+      let index = items.startIndex + event.row - vertical - 2
+      guard items.indices.contains(index) else { return nil }
+      dismissPicker()
+      return items[index]
+    }
+  }
+
+  private func dismissPicker() {
+    picker = nil
+    if active, ui.mode == .buffer { redrawBuffer() }
+  }
+
+  private var pickerMargins: (vertical: Int, horizontal: Int) {
+    (min(3, max(0, (rows - 5) / 2)), min(3, max(0, (columns - 16) / 2)))
+  }
+
   private func drawPicker() {
     guard var picker else { return }
-    let verticalMargin = min(3, max(0, (rows - 5) / 2))
-    let horizontalMargin = min(3, max(0, (columns - 16) / 2))
+    let (verticalMargin, horizontalMargin) = pickerMargins
     let height = rows - verticalMargin * 2
     let width = columns - horizontalMargin * 2
     let column = horizontalMargin + 1
@@ -1782,7 +1853,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     let position = visible.count < count ? " · \(picker.position)/\(count)" : ""
     let controls = picker.filter == nil ? "/ filter · ↑/↓, j/k, wheel" : "↑/↓, wheel · Ctrl+U clear"
     frame += move(row: rows - verticalMargin, column: column)
-      + edge("\(controls) · Enter select · Esc cancel\(position)", left: "╰", right: "╯") + Self.reset
+      + edge("\(controls) · Click or Enter select · Esc cancel\(position)", left: "╰", right: "╯") + Self.reset
     writeFixedRows(frame, showingPicker: true)
   }
 
@@ -1815,6 +1886,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
   }
   private var viewColumn: Int { isVerticalView ? outputColumns + 2 : 1 }
   private var viewFooterRow: Int { isVerticalView ? statusRow : contentOrigin + viewHeight }
+  private var viewPickerButton: String { viewColumns >= 3 ? "[≡]" : "" }
   private var outputColumn: Int { 1 }
   private var outputColumns: Int { isVerticalView ? columns - viewColumns - 1 : columns }
   private var outputOrigin: Int { contentOrigin + (viewHeight > 0 && !isVerticalView ? viewHeight + 1 : 0) }
@@ -1920,7 +1992,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
   private func drawChatTabs() {
     guard contentOrigin == 2 else { drawnTabCells = []; return }
     let width = max(0, columns - 1)
-    drawnTabCells = chatTabs.layout(width: width)
+    drawnTabCells = chatTabs.layout(width: width, viewOpen: view != nil)
     let background = bufferColorsEnabled
       ? TerminalLineEditor.backgroundColorCode(ui.backgroundLine) : nil
     let foreground = bufferColorsEnabled
@@ -2060,7 +2132,9 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       : " · \(view!.buffer.scrollPercentage(width: width, height: contentHeight))%"
     let label = "── view: \(view?.title ?? "")\(position) · \(focus)\(resizeHint) ──"
     let separatorWidth = isVerticalView ? viewColumns : columns
-    let text = Self.truncated(label, width: separatorWidth)
+    let button = viewPickerButton
+    let prefix = !button.isEmpty && separatorWidth > button.count ? button + " " : button
+    let text = prefix + Self.truncated(label, width: separatorWidth - prefix.count)
     let padded = text + String(repeating: " ", count: max(0, separatorWidth - Self.displayWidth(text)))
     let background = TerminalLineEditor.backgroundColorCode(focused ? ui.selectionBackground : ui.backgroundLine)
     let foreground = TerminalLineEditor.foregroundColorCode(focused ? ui.selectionForeground : ui.foreground)

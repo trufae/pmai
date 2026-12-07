@@ -495,6 +495,13 @@ extension MaiCLI {
         }
         handled.wait()
       }
+      editor.onViewCommand = { argument, tab in
+        let handled = DispatchSemaphore(value: 0)
+        if case .terminated = continuation.yield(.viewCommand(argument, tab: tab, reply: { handled.signal() })) {
+          return
+        }
+        handled.wait()
+      }
     }
 
     func loadSessionHistory() async -> Bool {
@@ -593,6 +600,7 @@ extension MaiCLI {
       }
       guard let screen else { return }
       screen.setChatTabs(tabBar(), selected: session.id)
+      screen.watchViewDiffs(in: AgentExecutionScope.directory)
       if screen.viewShowsSessions { screen.updateViewSessions(await sessionTree()) }
       if screen.viewShowsForks { screen.updateViewForks(await forkTree()) }
       if !screen.viewNeedsMessages || session.historyWindow == nil { messageViewHistory = nil }
@@ -905,6 +913,71 @@ extension MaiCLI {
         "'\(chat.displayTitle)' is waiting for input. Open it with /chat use \(id.uuidString.prefix(8)).")
     }
 
+    func handleViewCommand(_ argument: String) async {
+      let action = argument.lowercased()
+      if action == "forks" {
+        savedForks = nil
+        let tree = await forkTree()
+        if let screen, screen.isBufferMode {
+          screen.setView(.forks, title: "conversation forks")
+          screen.updateViewForks(tree)
+        } else { await terminal.line(tree) }
+        return
+      }
+      guard let screen, screen.isBufferMode else {
+        await terminal.line(
+          "error: /view requires ui.mode=buffer. Run /set ui.mode buffer in an interactive terminal.",
+          to: .standardError)
+        return
+      }
+      switch action {
+      case "", "help": await terminal.line(viewHelp); return
+      case "clear": screen.clearView(); return
+      case "toggle": screen.toggleView(); return
+      case "off": screen.closeView(); return
+      default: break
+      }
+      do {
+        let processes = await conversationTabs()
+        let selection = try viewSource(
+          argument, processes: processes, tools: Set(await runtime.availableTools().map(\.name)),
+          mainConversation: "chat:\(session.id)")
+        for process in processes where process.depth > 0
+          && (selection.source == .conversations
+            || selection.source == .conversation("agent:\(process.pid.rawValue)"))
+        {
+          let messages = await runtime.supervisor.transcript(process.pid)
+          screen.seedConversation(
+            "agent:\(process.pid.rawValue)", messages: session.redactor?.unredact(messages) ?? messages)
+        }
+        if selection.source == .prompt {
+          let instructions = argument.split(maxSplits: 1, whereSeparator: \.isWhitespace)
+          let template = try viewPromptTemplate(
+            String(instructions[1]), catalog: configuration?.promptCatalog() ?? PromptCatalog())
+          var request = chatRequest()
+          request.messages = []
+          let promptRequest = request
+          let redactor = session.redactor
+          screen.runViewPrompt(title: selection.title) { reply in
+            let output = try await runtime.summarize(reply, request: promptRequest) { source in
+              UserPrompt.message(text: template, arguments: source)
+            }
+            return redactor?.unredact(output) ?? output
+          }
+        } else {
+          screen.setView(selection.source, title: selection.title)
+          if selection.source == .jobs {
+            screen.watchViewJobs { width in
+              let processes = await runtime.supervisor.processes()
+              return await terminal.renderJobs(processes, width: width)
+            }
+          }
+        }
+      } catch {
+        await terminal.line("error: \(error.localizedDescription)", to: .standardError)
+      }
+    }
+
     func refreshChatIdentity() async {
       session.redactor = await runtime.contentRedactor(sessionID: session.sessionID)
       await terminal.configureRedactor(session.redactor)
@@ -1149,7 +1222,6 @@ extension MaiCLI {
       if screen?.viewNeedsHistory == true {
         screen?.updateViewHistory((try? REPLHistoryCommand.run("", editor: editor)) ?? "No input history.")
       }
-      screen?.watchViewDiffs(in: AgentExecutionScope.directory)
       loop.readerParked = false
       let availableProviders = await runtime.availableProviders()
       let availableToolGroups = await runtime.availableToolGroups()
@@ -1887,6 +1959,9 @@ extension MaiCLI {
           case .switchTab(_, let reply):
             reply()
             await terminal.note("Switch tabs after \(name) finishes.")
+          case .viewCommand(_, _, let reply):
+            reply()
+            await terminal.note("Change the view after \(name) finishes.")
           case .approval(let request, let reply) where appSession:
             await receiveApproval(request, reply)
           case .approvalFinished(let reply) where appSession:
@@ -3210,6 +3285,14 @@ extension MaiCLI {
         defer { reply() }
         guard !loop.exiting else { return false }
         await switchChatTab(selection)
+      case .viewCommand(let argument, let tab, let reply):
+        defer { reply() }
+        guard !loop.exiting, session.id == tab, remoteShell == nil else { return false }
+        await handleViewCommand(argument)
+        await refreshConversation()
+        if screen?.viewNeedsHistory == true {
+          screen?.updateViewHistory((try? REPLHistoryCommand.run("", editor: editor)) ?? "No input history.")
+        }
       case .switchAgent(let selection, let reply):
         defer { reply() }
         guard modalPrompt(for: session.id) == nil, !loop.exiting else { return false }
@@ -3824,69 +3907,7 @@ extension MaiCLI {
             return false
           }
           if name == "/view" {
-            if argument.lowercased() == "forks" {
-              savedForks = nil
-              let tree = await forkTree()
-              if let screen, screen.isBufferMode {
-                screen.setView(.forks, title: "conversation forks")
-                screen.updateViewForks(tree)
-              } else { await terminal.line(tree) }
-              await releaseIfIdle(workspace: workspace)
-              return false
-            }
-            if let screen, screen.isBufferMode {
-              if argument.isEmpty || argument == "help" {
-                await terminal.line(viewHelp)
-              } else if argument.lowercased() == "clear" {
-                screen.clearView()
-              } else {
-                do {
-                  let processes = await conversationTabs()
-                  let selection = try viewSource(
-                    argument, processes: processes,
-                    tools: Set(await runtime.availableTools().map(\.name)),
-                    mainConversation: "chat:\(session.id)")
-                  for process in processes where process.depth > 0
-                    && (selection.source == .conversations
-                      || selection.source == .conversation("agent:\(process.pid.rawValue)"))
-                  {
-                    let messages = await runtime.supervisor.transcript(process.pid)
-                    screen.seedConversation(
-                      "agent:\(process.pid.rawValue)",
-                      messages: session.redactor?.unredact(messages) ?? messages)
-                  }
-                  if selection.source == .prompt {
-                    let instructions = argument.split(maxSplits: 1, whereSeparator: \.isWhitespace)
-                    let template = try viewPromptTemplate(
-                      String(instructions[1]), catalog: configuration?.promptCatalog() ?? PromptCatalog())
-                    var request = chatRequest()
-                    request.messages = []
-                    let promptRequest = request
-                    let redactor = session.redactor
-                    screen.runViewPrompt(title: selection.title) { reply in
-                      let output = try await runtime.summarize(reply, request: promptRequest) { source in
-                        UserPrompt.message(text: template, arguments: source)
-                      }
-                      return redactor?.unredact(output) ?? output
-                    }
-                  } else {
-                    screen.setView(selection.source, title: selection.title)
-                    if selection.source == .jobs {
-                      screen.watchViewJobs { width in
-                        let processes = await runtime.supervisor.processes()
-                        return await terminal.renderJobs(processes, width: width)
-                      }
-                    }
-                  }
-                } catch {
-                  await terminal.line("error: \(error.localizedDescription)", to: .standardError)
-                }
-              }
-            } else {
-              await terminal.line(
-                "error: /view requires ui.mode=buffer. Run /set ui.mode buffer in an interactive terminal.",
-                to: .standardError)
-            }
+            await handleViewCommand(argument)
             await releaseIfIdle(workspace: workspace)
             return false
           }
@@ -5108,7 +5129,7 @@ extension MaiCLI {
         case .switchAgent(let selection, let reply):
           deferredEvents.append(.switchAgent(selection, reply: {}))
           reply()
-        case .switchTab(_, let reply):
+        case .switchTab(_, let reply), .viewCommand(_, _, let reply):
           reply()
         default:
           deferredEvents.append(event)

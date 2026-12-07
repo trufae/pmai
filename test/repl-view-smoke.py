@@ -143,6 +143,17 @@ def main(binary):
             def click(column, row):
                 return f'\x1b[<0;{column};{row}M\x1b[<0;{column};{row}m'
 
+            def click_picker_item(label):
+                text = captured.decode(errors='replace')
+                moves = list(MOVE.finditer(text))
+                for index, move in enumerate(moves):
+                    end = moves[index + 1].start() if index + 1 < len(moves) else len(text)
+                    if CSI.sub('', text[move.end():end]).strip('│ ›') == label:
+                        row, column = map(int, move.groups())
+                        send(click(column + 1, row))
+                        return
+                raise AssertionError((label, text))
+
             def wait_until(condition):
                 deadline = time.monotonic() + 15
                 while not condition():
@@ -154,6 +165,9 @@ def main(binary):
                 if '── view:' in screen.get(rows - 1, ''):
                     return rows - 1
                 return next(row for row in range(1, rows) if '── view:' in screen.get(row, ''))
+
+            def view_closed():
+                return all('── view:' not in screen.get(row, '') for row in range(1, rows))
 
             def top():
                 return '\n'.join(screen.get(row, '') for row in range(2, separator()))
@@ -198,6 +212,29 @@ def main(binary):
 
             try:
                 wait_for('> ')
+                wait_until(lambda: screen.get(1, '').startswith(' = '))
+                send(click(2, 1))
+                wait_for('── view: tools')
+                send('/view toggle\r')
+                wait_until(view_closed)
+                send('/view toggle\r')
+                wait_for('── view: tools')
+                assert '[≡]' in screen[separator()], screen
+                send('unfinished draft' + click(2, separator()))
+                wait_for('Select a view')
+                click_picker_item('message log')
+                wait_for('── view: message log')
+                assert 'unfinished draft' in screen[rows], screen
+                send('\x7f' * len('unfinished draft') + click(2, separator()))
+                wait_for('Select a view')
+                click_picker_item('Close view')
+                wait_until(view_closed)
+                send(click(2, 1))
+                wait_for('── view: message log')
+                send(click(2, 1))
+                wait_until(view_closed)
+                send(click(2, 1))
+                wait_for('── view: message log')
                 send('/view history\r')
                 wait_for('── view: input history')
                 assert '/view history' in top(), screen
@@ -541,15 +578,17 @@ def main(binary):
                 assert '\x1b[48;2;22;58;36m' in styled_screen[added_row], styled_screen[added_row]
                 assert '\x1b[38;2;255;217;221m' in styled_screen[removed_row], styled_screen[removed_row]
                 # A timer refresh must keep the chosen viewport even when the diff grows.
-                (root / 'file.txt').write_text(''.join(f'NEW_DIFF_{i:02d}\n' for i in range(40)))
+                diff_text = ''.join(f'NEW_DIFF_{i:02d}\n' for i in range(40))
+                (root / 'file.txt').write_text(diff_text)
                 wait_for('+NEW_DIFF_00')
-                send('\t' + 'j' * 10)
-                read_for()
+                send('\tJ')
+                wait_until(lambda: 'view focused' in screen[separator()]
+                           and 'NEW_DIFF_' in top() and '+NEW_DIFF_00' not in top())
                 anchored = top()
-                with (root / 'file.txt').open('a') as output:
-                    output.write('REFRESH_END\n')
-                read_for(5.2)
-                assert top() == anchored, screen
+                visible_line = re.search(r'NEW_DIFF_\d+', anchored)[0]
+                (root / 'file.txt').write_text(diff_text.replace(visible_line, 'REFRESH_VISIBLE') + 'REFRESH_END\n')
+                wait_for('+REFRESH_VISIBLE')
+                assert top() == anchored.replace(visible_line, 'REFRESH_VISIBLE'), screen
                 send('G')
                 wait_for('+REFRESH_END')
                 send('g\t')
@@ -729,7 +768,7 @@ def main(binary):
                 os.close(slave)
                 captured.clear()
                 screen.clear()
-                wait_for(f'{root.name}> ')
+                wait_until(lambda: screen.get(rows, '').startswith(root.name) and '> ' in screen[rows])
                 send('/view pins\r')
                 wait_for('── view: pinned messages')
                 assert 'READ_ANSWER' in top(), screen
@@ -822,7 +861,11 @@ def main(binary):
                 # even where a short row leaves blank cells beside its text.
                 send(click(2, 2) + '/theme color bgco')
                 wait_for('/theme color bgco')
-                send(click(view_column + 1, rows - 1) + '/discardquery')
+                send(click(view_column + 1, rows - 1))
+                wait_for('Select a view')
+                send('\x1b')
+                wait_for('── view: message log')
+                send(click(view_column + 5, rows - 1) + '/discardquery')
                 wait_for('/discardquery')
                 assert 'view focused' in screen[rows - 1], screen
                 send(click(2, rows - 1) + 'lor #123456\r')
@@ -939,6 +982,16 @@ def main(binary):
                 send('/view off\r')
                 wait_for('files_read')
                 assert 'GROUP_LINE' in '\n'.join(screen.values()), screen
+                send('/view log\r')
+                wait_for('── view: message log')
+                send('/tab new Separate view\r')
+                wait_until(lambda: '^2 Separate view' in screen.get(1, '') and view_closed())
+                send(click(2, 1))
+                wait_for('── view: tools')
+                send('/tab use 1\r')
+                wait_for('── view: message log')
+                send('/tab close 2\r')
+                wait_for('Closed tab 2.')
                 quit_repl()
                 output = run_repl([binary, '--config', str(config), '--home', str(root / 'pipe-home')],
                                  ['/view thinking', '/help view'], cwd=root, env=env, allow_errors=True)

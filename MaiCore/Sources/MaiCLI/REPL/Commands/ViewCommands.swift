@@ -3,6 +3,14 @@ import MaiACP
 import MaiCore
 
 extension MaiCLI {
+  static let viewChoices: [(command: String, title: String)] = [
+    ("tools", "tools"), ("off", "Close view"), ("current", "current conversation"),
+    ("main", "main"), ("agents", "agent conversations"), ("sessions", "sessions"),
+    ("forks", "conversation forks"), ("pins", "pinned messages"), ("log", "message log"),
+    ("history", "input history"), ("todo", "project todo"), ("jobs", "jobs · live 2s"),
+    ("iconlog", "tool icons"), ("thinking", "thinking"), ("voice", "voice"), ("diffs", "git diff"),
+  ]
+
   static func viewSource(
     _ argument: String, processes: [AgentProcessInfo], tools: Set<String>, mainConversation: String
   ) throws -> (source: TerminalViewSource?, title: String) {
@@ -40,7 +48,7 @@ extension MaiCLI {
     let target = name == "agent" ? rest : argument
     guard !target.isEmpty else {
       throw JSONRPCError.invalidParams(
-        "Usage: /view <off|clear|current|pins|log|history|todo|jobs|sessions|forks|iconlog|thinking|voice|tools [NAME]|diffs|prompt TEXT|agents|AGENT>. /help view")
+        "Usage: /view <toggle|off|clear|current|pins|log|history|todo|jobs|sessions|forks|iconlog|thinking|voice|tools [NAME]|diffs|prompt TEXT|agents|AGENT>. /help view")
     }
     let rawPID = target.replacingOccurrences(of: "agent#", with: "")
       .trimmingCharacters(in: CharacterSet(charactersIn: "#@"))
@@ -100,6 +108,9 @@ extension MaiCLI {
     /view prompt TEXT      Apply instructions after each reply, using the compact model
     /view clear            Clear view output without changing its source or UI mode
     /view off              Close the view
+    /view toggle           Toggle this tab's view, defaulting to tools on first open
+
+    Click = in the tab strip to toggle the view or [≡] in the split bar to choose a source or close it.
     """
 }
 

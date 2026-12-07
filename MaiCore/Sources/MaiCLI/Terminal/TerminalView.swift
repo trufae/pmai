@@ -47,6 +47,8 @@ struct TerminalMouseEvent {
 enum TerminalMouseSelection {
   case tab(REPLTabSelection)
   case agent(REPLAgentSwitch)
+  case toggleView(UUID)
+  case pickView(UUID, title: String)
 }
 
 /// A session tree belongs to one chat tab. Each displayed logical row has a stable focus target.
@@ -106,6 +108,9 @@ struct TerminalView {
   var todoText: String?
   var text: String?
   var sessions: TerminalSessionTree?
+  var jobsOperation: (@Sendable (Int) async -> String)?
+  var promptOperation: (@Sendable (String) async throws -> String)?
+  var promptReply: (conversation: String, id: String, text: String)?
 
   /// Snapshots are independent of the conversation transcript.
   mutating func updateText(_ text: String) {

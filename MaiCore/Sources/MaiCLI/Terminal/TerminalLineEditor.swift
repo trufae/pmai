@@ -281,6 +281,7 @@ final class TerminalLineEditor {
   var onVoiceControl: (@Sendable (REPLVoiceControl) -> Void)?
   var onTabSwitch: (@Sendable (REPLTabSelection) -> Void)?
   var onAgentSwitch: (@Sendable (REPLAgentSwitch) -> Void)?
+  var onViewCommand: (@Sendable (String, UUID) -> Void)?
   private var conversationDrafts: [String: (bytes: [UInt8], cursor: Int, pasted: IndexSet)] = [:]
   /// A surface that owns the tty for the whole session. While one is
   /// installed the editor neither changes the terminal mode nor draws a
@@ -340,15 +341,16 @@ final class TerminalLineEditor {
     }
   }
 
-  /// The REPL input thread runs this between lines, with the buffer still owning the tty.
+  /// The input thread runs this over the buffer, including while editing a draft.
   func readPicker(_ picker: TerminalListPicker, on screen: TerminalScreen, cancelled: @escaping () -> Bool) -> Int? {
     guard !cancelled(), screen.showPicker(picker) else { return nil }
+    let previousSurface = surface
     surface = screen
     pickerCancelled = cancelled
     var filter: String?
     defer {
       pickerCancelled = nil
-      surface = nil
+      surface = previousSurface
       _ = screen.closePicker()
     }
     drawnSize = (Self.terminalColumns(), Self.terminalRows())
@@ -366,12 +368,15 @@ final class TerminalLineEditor {
            .text([106]) where filter == nil:
         screen.movePicker(by: 1)
       case .mouse(let event):
-        if case .scroll(let direction, horizontal: false) = event.action {
-          screen.movePicker(by: direction)
+        switch event.action {
+        case .press:
+          if let selected = screen.clickPicker(event) { return selected }
+        case .scroll(let direction, horizontal: false): screen.movePicker(by: direction)
+        default: break
         }
       case .byte(13), .byte(10):
         if let selected = screen.closePicker(confirming: true) { return selected }
-      case .escape, .byte(3): return nil
+      case .escape, .byte(3), .refreshPrompt, .exitREPL: return nil
       case .byte(26): screen.suspendProcess()
       case .resize:
         drawnSize = (Self.terminalColumns(), Self.terminalRows())
@@ -935,6 +940,18 @@ final class TerminalLineEditor {
     switch selection {
     case .tab(let tab): onTabSwitch?(tab)
     case .agent(let agent): onAgentSwitch?(agent)
+    case .toggleView(let tab):
+      dismissCompletion()
+      onViewCommand?("toggle", tab)
+    case .pickView(let tab, let title):
+      guard let screen = surface as? TerminalScreen, let onViewCommand else { return false }
+      dismissCompletion()
+      let choices = MaiCLI.viewChoices
+      let picker = TerminalListPicker(title: "Select a view", labels: choices.map(\.title),
+        selected: choices.firstIndex { $0.title == title } ?? 0)
+      if let selected = readPicker(picker, on: screen, cancelled: { false }) {
+        onViewCommand(choices[selected].command, tab)
+      }
     }
     return true
   }

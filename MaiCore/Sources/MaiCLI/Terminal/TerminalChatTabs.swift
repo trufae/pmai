@@ -25,6 +25,7 @@ struct TerminalChatTabs {
 
   enum Action {
     case select(REPLTabSelection)
+    case toggleView
     case scroll(Int)
   }
 
@@ -52,12 +53,16 @@ struct TerminalChatTabs {
     revealSelected = false
   }
 
-  mutating func layout(width: Int) -> [Cell] {
+  mutating func layout(width: Int, viewOpen: Bool) -> [Cell] {
     guard width >= 2, !tabs.isEmpty else { return [] }
+    let toggle = Cell(text: " = ", selected: viewOpen, action: .toggleView)
     let add = Cell(text: " + ", selected: false, action: .select(.new))
     let close = "[x] "
     let closeWidth = close.count + 1
-    let available = width - (width >= 6 ? 3 : 0)
+    let showsToggle = width >= 5
+    let tabWidth = width - (showsToggle ? toggle.text.count : 0)
+    let showsAdd = tabWidth >= 6
+    let available = tabWidth - (showsAdd ? add.text.count : 0)
     let numbers = tabs.indices.map { index in
       let slot = index + 1
       return " \(slot <= 9 ? "^" : "")\(slot)"
@@ -80,6 +85,7 @@ struct TerminalChatTabs {
     }
 
     var cells: [Cell] = []
+    if showsToggle { cells.append(toggle) }
     if controls {
       cells.append(Cell(text: offset > 0 ? "‹ " : "  ", selected: false,
         action: offset > 0 ? .scroll(-1) : nil))
@@ -108,14 +114,14 @@ struct TerminalChatTabs {
       }
       index += 1
     }
-    if used < space, width >= 6 {
+    if used < space, showsAdd {
       cells.append(Cell(text: String(repeating: " ", count: space - used), selected: false, action: nil))
     }
     if controls {
       cells.append(Cell(text: index < tabs.count ? " ›" : "  ", selected: false,
         action: index < tabs.count ? .scroll(1) : nil))
     }
-    if width >= 6 { cells.append(add) }
+    if showsAdd { cells.append(add) }
     return cells
   }
 

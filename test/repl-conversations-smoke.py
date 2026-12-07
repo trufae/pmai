@@ -295,7 +295,7 @@ def main(binary):
 
                 tab_home = root / 'tab-home'
                 master_old = master
-                master, process = launch(home=tab_home, columns=64)
+                master, process = launch(home=tab_home, columns=67)
                 os.close(master_old)
                 captured.clear()
                 screen.clear()
