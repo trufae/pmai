@@ -88,6 +88,8 @@ native build automatically. Each variant has separate staged native libraries.
   retry or restart from a user message, streaming replies,
   cancellation with saved partial replies, Markdown, model selection and
   multiple saved providers, named system prompts, photo attachments and document import.
+  Code blocks have a copy button, wide tables scroll horizontally, and chat search
+  includes code and table cells.
   PDF text is extracted on Android; scanned PDFs can be sent as pages to a local
   vision model. Remote hosts currently accept converted text documents.
   Activity recreation retains Swift state and active work;

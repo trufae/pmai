@@ -22,7 +22,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
-internal data class ChatSearchHit(val row: Int, val messageID: String, val block: Int, val start: Int, val end: Int)
+internal data class ChatSearchHit(val row: Int, val messageID: String, val block: Int, val fragment: Int, val start: Int, val end: Int)
 internal data class ChatSearchResults(val query: String, val hits: List<ChatSearchHit>)
 
 @Composable internal fun rememberChatSearch(
@@ -30,12 +30,14 @@ internal data class ChatSearchResults(val query: String, val hits: List<ChatSear
 ): ChatSearchResults? {
     val context = LocalContext.current
     val markdown = remember(context) { transcriptMarkdown(context, styledBlocks = true) }
-    val corpus by produceState<List<Pair<Message, List<String>>?>?>(null, runs, active, markdown) {
+    val corpus by produceState<List<Pair<Message, List<List<String>>>?>?>(null, runs, active, markdown) {
         value = if (active) withContext(Dispatchers.Default) {
             runs.map { run ->
                 ensureActive()
                 run.first().takeUnless { it.isActivity || it.text.isBlank() }?.let { message ->
-                    message to markdown.renderTranscript(message.text).map { it.text.toString() }
+                    message to markdown.renderTranscript(message.text).map { block ->
+                        block.searchFragments.map(CharSequence::toString)
+                    }
                 }
             }
         } else null
@@ -47,14 +49,16 @@ internal data class ChatSearchResults(val query: String, val hits: List<ChatSear
                     rows.forEachIndexed { index, row ->
                         if (row == null) return@forEachIndexed
                         val (message, blocks) = row
-                        blocks.forEachIndexed { block, text ->
-                            var start = 0
-                            while (start < text.length) {
-                                ensureActive()
-                                val match = text.indexOf(query, start, ignoreCase = true)
-                                if (match < 0) break
-                                start = match + query.length
-                                add(ChatSearchHit(index, message.id, block, match, start))
+                        blocks.forEachIndexed { block, fragments ->
+                            fragments.forEachIndexed { fragment, text ->
+                                var start = 0
+                                while (start < text.length) {
+                                    ensureActive()
+                                    val match = text.indexOf(query, start, ignoreCase = true)
+                                    if (match < 0) break
+                                    start = match + query.length
+                                    add(ChatSearchHit(index, message.id, block, fragment, match, start))
+                                }
                             }
                         }
                     }

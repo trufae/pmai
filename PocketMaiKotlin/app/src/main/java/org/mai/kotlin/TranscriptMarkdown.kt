@@ -1,11 +1,15 @@
 package org.mai.kotlin
 
 import android.content.Context
+import android.graphics.Typeface
+import android.text.Layout
 import android.text.SpannableString
 import android.text.Spanned
+import android.text.TextPaint
 import android.text.style.BackgroundColorSpan
 import android.text.style.ForegroundColorSpan
 import android.widget.TextView
+import android.view.Gravity
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.relocation.BringIntoViewRequester
@@ -22,6 +26,12 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.CollectionInfo
+import androidx.compose.ui.semantics.CollectionItemInfo
+import androidx.compose.ui.semantics.collectionInfo
+import androidx.compose.ui.semantics.collectionItemInfo
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -34,9 +44,12 @@ import io.noties.markwon.AbstractMarkwonPlugin
 import io.noties.markwon.Markwon
 import io.noties.markwon.MarkwonVisitor
 import io.noties.markwon.ext.tables.TablePlugin
+import org.commonmark.ext.gfm.tables.TableBlock
+import org.commonmark.ext.gfm.tables.TableCell
 import org.commonmark.node.FencedCodeBlock
 import org.commonmark.node.IndentedCodeBlock
 import org.commonmark.node.Node
+import org.commonmark.node.Paragraph
 
 internal val LocalMessageFontSize = compositionLocalOf { 16f }
 
@@ -46,33 +59,56 @@ internal fun transcriptMarkdown(context: Context, styledBlocks: Boolean = false)
     }.build()
 
 internal sealed interface TranscriptBlock {
-    val text: CharSequence
+    val searchFragments: List<CharSequence>
 
-    data class Prose(override val text: Spanned) : TranscriptBlock
-    data class Code(override val text: String, val language: String) : TranscriptBlock
+    data class Prose(val text: Spanned) : TranscriptBlock {
+        override val searchFragments get() = listOf(text)
+    }
+    data class Code(val text: String, val language: String) : TranscriptBlock {
+        override val searchFragments get() = listOf(text)
+    }
+    data class Table(val rows: List<List<Cell>>) : TranscriptBlock {
+        override val searchFragments get() = rows.flatten().map { it.text }
+    }
+    data class Cell(val text: Spanned, val header: Boolean, val alignment: TableCell.Alignment?)
 }
 
-private class TranscriptBlockSpan(val block: TranscriptBlock)
+private class TranscriptBlockSpan(val render: (Markwon) -> TranscriptBlock)
 
 private class TranscriptBlockPlugin : AbstractMarkwonPlugin() {
     override fun configureVisitor(builder: MarkwonVisitor.Builder) {
         builder.on(FencedCodeBlock::class.java) { visitor, node ->
             val language = node.info.orEmpty().takeWhile { !it.isWhitespace() }
-            visitor.composeBlock(node, TranscriptBlock.Code(node.literal, language))
+            visitor.composeBlock(node) { TranscriptBlock.Code(node.literal, language) }
         }
         builder.on(IndentedCodeBlock::class.java) { visitor, node ->
-            visitor.composeBlock(node, TranscriptBlock.Code(node.literal, ""))
+            visitor.composeBlock(node) { TranscriptBlock.Code(node.literal, "") }
+        }
+        builder.on(TableBlock::class.java) { visitor, node ->
+            visitor.composeBlock(node) { markdown -> markdown.renderTable(node) }
         }
     }
 
-    private fun MarkwonVisitor.composeBlock(node: Node, block: TranscriptBlock) {
+    private fun MarkwonVisitor.composeBlock(node: Node, render: (Markwon) -> TranscriptBlock) {
         blockStart(node)
         val offset = length()
         builder().append('\uFFFC')
-        setSpans(offset, TranscriptBlockSpan(block))
+        setSpans(offset, TranscriptBlockSpan(render))
         blockEnd(node)
     }
 }
+
+private fun Node.children(): List<Node> = generateSequence(firstChild) { it.next }.toList()
+
+private fun Markwon.renderTable(table: TableBlock): TranscriptBlock.Table = TranscriptBlock.Table(
+    table.children().flatMap { section -> section.children().map { row ->
+        row.children().filterIsInstance<TableCell>().map { cell ->
+            val paragraph = Paragraph()
+            cell.children().forEach(paragraph::appendChild)
+            TranscriptBlock.Cell(render(paragraph), cell.isHeader, cell.alignment)
+        }
+    } },
+)
 
 internal fun Markwon.renderTranscript(text: String): List<TranscriptBlock> {
     val rendered = toMarkdown(text)
@@ -89,7 +125,7 @@ internal fun Markwon.renderTranscript(text: String): List<TranscriptBlock> {
         var start = 0
         for (span in spans) {
             prose(start, rendered.getSpanStart(span))
-            add(span.block)
+            add(span.render(this@renderTranscript))
             start = rendered.getSpanEnd(span)
         }
         prose(start, rendered.length)
@@ -109,13 +145,15 @@ internal fun Markwon.renderTranscript(text: String): List<TranscriptBlock> {
             when (block) {
                 is TranscriptBlock.Prose -> MarkdownProse(markdown, block.text, onLongPress, colorOverride, hit)
                 is TranscriptBlock.Code -> TranscriptCode(block, hit)
+                is TranscriptBlock.Table -> TranscriptTable(markdown, block, onLongPress, hit)
             }
         } }
     }
 }
 
 @Composable private fun MarkdownProse(markdown: Markwon, text: Spanned, onLongPress: (() -> Unit)?,
-    colorOverride: Color?, hit: ChatSearchHit?) {
+    colorOverride: Color?, hit: ChatSearchHit?,
+    gravity: Int = Gravity.START, bold: Boolean = false) {
     val color = (colorOverride ?: MaterialTheme.colorScheme.onSurface).toArgb()
     val link = MaterialTheme.colorScheme.primary.toArgb()
     val highlight = MaterialTheme.colorScheme.tertiaryContainer.toArgb()
@@ -134,6 +172,8 @@ internal fun Markwon.renderTranscript(text: String): List<TranscriptBlock> {
     AndroidView(factory = { TextView(it).apply { setLineSpacing(6f, 1f) } },
         modifier = Modifier.fillMaxWidth().bringIntoViewRequester(requester), update = { view ->
             view.textSize = fontSize
+            view.gravity = Gravity.TOP or gravity
+            view.setTypeface(Typeface.DEFAULT, if (bold) Typeface.BOLD else Typeface.NORMAL)
             view.setTextColor(color)
             view.setLinkTextColor(link)
             view.setTextIsSelectable(onLongPress == null)
@@ -151,6 +191,55 @@ internal fun Markwon.renderTranscript(text: String): List<TranscriptBlock> {
                 }
             }
         })
+}
+
+@Composable private fun TranscriptTable(markdown: Markwon, block: TranscriptBlock.Table,
+    onLongPress: (() -> Unit)?, hit: ChatSearchHit?) {
+    val columns = block.rows.maxOfOrNull { it.size }?.takeIf { it > 0 } ?: return
+    val density = LocalDensity.current
+    val fontSize = LocalMessageFontSize.current.sp
+    val widths = remember(block, columns, density, fontSize) {
+        val paint = TextPaint().apply { textSize = with(density) { fontSize.toPx() } }
+        MutableList(columns) { 88.dp }.apply {
+            block.rows.forEach { row -> row.forEachIndexed { column, cell ->
+                if (this[column] < 264.dp) {
+                    paint.typeface = if (cell.header) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                    val width = with(density) { Layout.getDesiredWidth(cell.text, paint).toDp() } + 24.dp
+                    this[column] = maxOf(this[column], width.coerceAtMost(264.dp))
+                }
+            } }
+        }
+    }
+    val colors = MaterialTheme.colorScheme
+    val width = widths.reduce { total, column -> total + column }
+    Surface(Modifier.widthIn(max = width).fillMaxWidth(), shape = MaterialTheme.shapes.medium, color = colors.surfaceContainerLow) {
+        Column(Modifier.horizontalScroll(rememberScrollState()).width(width)
+            .semantics { collectionInfo = CollectionInfo(block.rows.size, columns) }) {
+            var fragment = 0
+            block.rows.forEachIndexed { rowIndex, row ->
+                val heading = row.any { it.header }
+                Surface(color = if (heading) colors.surfaceContainerHighest else colors.surfaceContainerLow) {
+                    Row(Modifier.fillMaxWidth()) {
+                        row.forEachIndexed { column, cell ->
+                            val cellHit = hit?.takeIf { it.fragment == fragment }
+                            fragment++
+                            Box(Modifier.width(widths[column]).semantics {
+                                collectionItemInfo = CollectionItemInfo(rowIndex, 1, column, 1)
+                            }.padding(horizontal = 12.dp, vertical = 7.dp)) {
+                                val gravity = when (cell.alignment) {
+                                    TableCell.Alignment.CENTER -> Gravity.CENTER_HORIZONTAL
+                                    TableCell.Alignment.RIGHT -> Gravity.RIGHT
+                                    else -> Gravity.LEFT
+                                }
+                                MarkdownProse(markdown, cell.text, onLongPress, null, cellHit, gravity, bold = cell.header)
+                            }
+                        }
+                    }
+                }
+                if (rowIndex < block.rows.lastIndex) HorizontalDivider(color = colors.outlineVariant)
+            }
+        }
+    }
 }
 
 @Composable private fun TranscriptCode(block: TranscriptBlock.Code, hit: ChatSearchHit?) {
