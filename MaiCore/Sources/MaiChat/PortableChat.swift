@@ -427,11 +427,15 @@ public final class PortableChat {
       if case .text(let text) = part { return text }
       return nil
     }.joined(separator: "\n")
-    replyTask = Task { await send(message, titleText: text, replacingMessages: prefix) }
+    let chatID = chat.id
+    replyTask = Task {
+      guard chat.id == chatID, !Task.isCancelled else { return }
+      await send(message, titleText: text, replacingMessages: prefix, resetTitle: restarting)
+    }
   }
 
   private func send(
-    _ message: AgentMessage, titleText: String, replacingMessages: [AgentMessage]? = nil,
+    _ message: AgentMessage, titleText: String, replacingMessages: [AgentMessage]? = nil, resetTitle: Bool = false,
     onAcceptance: ((Bool) -> Void)? = nil
   ) async {
     var accepted = false
@@ -463,6 +467,7 @@ public final class PortableChat {
         chat.messages.insert(.system(chat.primaryAgent.instructions), at: 0)
       }
       chat.messages.append(message)
+      if resetTitle { chat.title = AgentChat.placeholderTitle }
       chat.refreshTitle(from: titleText)
       do {
         if !incognito { try removeReplyCheckpoint() }
