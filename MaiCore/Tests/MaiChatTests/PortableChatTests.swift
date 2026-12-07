@@ -91,6 +91,43 @@ func portableModelDiscoveryAndStreamingHistory() async throws {
   #expect(store.messages.map(\.text) == ["Hello", "Hello world"])
 }
 
+@Test @MainActor
+func failedProviderEditsRetainTheSelectedEndpoint() throws {
+  let directory = portableTestDirectory()
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let store = try PortableChat(directory: directory)
+  try store.saveProvider(id: "original", name: "Original", baseURL: "http://10.0.2.2:8080/v1", apiKey: "fixture", model: "local-model")
+  #expect(throws: PortableChatError.self) {
+    try store.saveProvider(id: "invalid", name: "Invalid", baseURL: "http://", apiKey: "invalid", model: "other-model")
+  }
+  let reopened = try PortableChat(directory: directory)
+  #expect(store.selectedProviderID == "original")
+  #expect(store.baseURL == reopened.baseURL && reopened.baseURL == "http://10.0.2.2:8080/v1")
+  #expect(store.apiKey == reopened.apiKey && reopened.apiKey == "fixture")
+  #expect(store.model == reopened.model && reopened.model == "local-model")
+
+  let settings = directory.appendingPathComponent("settings.json")
+  try FileManager.default.removeItem(at: settings)
+  try FileManager.default.createDirectory(at: settings, withIntermediateDirectories: false)
+  #expect(throws: (any Error).self) { try store.chooseModel("other-model") }
+  #expect(store.model == "local-model")
+}
+
+@Test @MainActor
+func providerEditsDoNotCarryHeadersBetweenEndpoints() throws {
+  let directory = portableTestDirectory()
+  defer { try? FileManager.default.removeItem(at: directory) }
+  try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+  var settings = PortableChatConfiguration()
+  settings.provider.headers = ["X-API-Key": "fixture"]
+  try MaiJSONCoding.default.makeEncoder().encode(settings).write(to: directory.appendingPathComponent("settings.json"))
+  let store = try PortableChat(directory: directory)
+  try store.saveProvider(baseURL: "https://api.openai.com/v1/", apiKey: "", model: "")
+  #expect(store.providers.first?.headers == ["X-API-Key": "fixture"])
+  try store.saveProvider(baseURL: "http://10.0.2.2:8080/v1", apiKey: "", model: "")
+  #expect(try PortableChat(directory: directory).providers.first?.headers.isEmpty == true)
+}
+
 private struct CheckpointReplyProvider: ChatProvider {
   let descriptor = ProviderDescriptor(id: "openai", displayName: "Checkpoint fixture")
   let partialWritten: @Sendable () -> Void

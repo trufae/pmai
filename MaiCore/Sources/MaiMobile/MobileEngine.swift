@@ -361,11 +361,9 @@ import Observation
         }
         remote.setOption(value("id"), value: value("value"))
       case "provider":
-        guard !chat.isGenerating, !chat.isLoadingModels else { throw PortableChatError.busy }
-        chat.baseURL = value("baseURL")
-        chat.apiKey = value("apiKey")
-        chat.model = value("model")
-        try chat.saveProvider(id: value("id").isEmpty ? nil : value("id"), name: value("name"))
+        try chat.saveProvider(id: value("id"), name: value("name"), baseURL: value("baseURL"),
+          apiKey: value("apiKey"), model: value("model"))
+        if value("discover") == "true" { chat.discoverModels() }
       case "selectProvider": try chat.selectProvider(value("id"))
       case "removeProvider": try chat.removeProvider(value("id"))
       case "models": chat.discoverModels()
@@ -462,6 +460,7 @@ import Observation
       "chatID": chat.chat.id.uuidString, "title": chat.chat.displayTitle,
       "incognito": chat.isIncognito,
       "isGenerating": chat.isGenerating, "isLoadingModels": chat.isLoadingModels,
+      "hasDiscoveredModels": chat.hasDiscoveredModels, "modelDiscoveryError": chat.modelDiscoveryError ?? "",
       "streamedText": chat.streamedText, "streamedReasoning": chat.streamedReasoning,
       "error": errorConversationID == nil ? error : "", "status": chat.status,
       "replyError": errorConversationID == chat.chat.id ? error : "",

@@ -34,9 +34,16 @@ private enum class ProviderPreset(val label: String, val baseURL: String) {
     val selected = state.providers.firstOrNull { it.id == state.selectedProviderID }
     var adding by rememberSaveable { mutableStateOf(startSetup && selected == null) }
     var editingID by rememberSaveable { mutableStateOf(if (startSetup) selected?.id else null) }
+    var pendingSetupModel by rememberSaveable { mutableStateOf<String?>(null) }
+    var modelQuery by rememberSaveable(state.selectedProviderID) { mutableStateOf("") }
     val editing = state.providers.firstOrNull { it.id == editingID }
     var removing by remember { mutableStateOf<ProviderInfo?>(null) }
     val enabled = !state.generating && !state.loadingModels
+    val models = remember(state.model, state.models) { (listOf(state.model) + state.models).filter(String::isNotBlank).distinct() }
+    val filteredModels = remember(models, modelQuery) { models.filter { it.contains(modelQuery.trim(), ignoreCase = true) } }
+    LaunchedEffect(state.model, pendingSetupModel) {
+        if (pendingSetupModel != null && state.model == pendingSetupModel) onClose()
+    }
     Scaffold(topBar = {
         TopAppBar(title = { Text("Providers & models") }, navigationIcon = {
             IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") }
@@ -44,7 +51,7 @@ private enum class ProviderPreset(val label: String, val baseURL: String) {
             if (state.model.isNotBlank()) TextButton(onClick = onClose) { Text("Done") }
         })
     }) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
+        Box(Modifier.fillMaxSize().padding(padding).imePadding(), contentAlignment = Alignment.TopCenter) {
             LazyColumn(Modifier.widthIn(max = 600.dp).fillMaxHeight(),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -72,18 +79,46 @@ private enum class ProviderPreset(val label: String, val baseURL: String) {
                         HorizontalDivider(Modifier.padding(vertical = 8.dp))
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Text("Model", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                            TextButton(onClick = { model.command("models") }, enabled = enabled) { Text("Find models") }
+                            TextButton(onClick = { model.command("models") }, enabled = enabled) {
+                                Text(when {
+                                    state.loadingModels -> "Finding models…"
+                                    state.modelDiscoveryError.isNotEmpty() -> "Try again"
+                                    else -> "Find models"
+                                })
+                            }
                         }
                         if (state.loadingModels) LinearProgressIndicator(Modifier.fillMaxWidth())
-                        else if (state.model.isBlank() && state.models.isEmpty()) Text(
-                            "Find models or enter a model ID in the provider settings.",
-                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        else if (state.modelDiscoveryError.isNotEmpty()) Surface(
+                            shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.errorContainer,
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                        ) {
+                            Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                                Text("Couldn’t load models", style = MaterialTheme.typography.titleSmall)
+                                Text(state.modelDiscoveryError, style = MaterialTheme.typography.bodyMedium)
+                                TextButton(onClick = { editingID = selected.id }, enabled = enabled) { Text("Edit provider") }
+                            }
+                        } else if (state.models.isEmpty() && (state.hasDiscoveredModels || state.model.isBlank())) {
+                            Text(if (state.hasDiscoveredModels) "This provider returned no models. Enter a model ID in its settings."
+                                else "Find models or enter a model ID in the provider settings.",
+                                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (models.size > 6) OutlinedTextField(
+                            modelQuery, { modelQuery = it }, Modifier.fillMaxWidth().padding(top = 8.dp),
+                            label = { Text("Search models") }, singleLine = true,
+                            leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                            trailingIcon = if (modelQuery.isNotEmpty()) ({
+                                IconButton(onClick = { modelQuery = "" }) { Icon(Icons.Outlined.Close, "Clear model search") }
+                            }) else null,
                         )
+                        if (modelQuery.isNotBlank() && filteredModels.isEmpty()) Text("No matching models")
                     }
-                    items((listOf(state.model) + state.models).filter { it.isNotBlank() }.distinct(), key = { it }) { id ->
+                    items(filteredModels, key = { it }) { id ->
                         ListItem(headlineContent = { Text(id) }, leadingContent = {
                             RadioButton(selected = state.model == id, onClick = null)
-                        }, modifier = Modifier.clickable(enabled = enabled) { model.command("model", "id" to id) })
+                        }, modifier = Modifier.clickable(enabled = enabled) {
+                            if (startSetup) pendingSetupModel = id
+                            model.command("model", "id" to id)
+                        })
                     }
                 }
             }
@@ -144,12 +179,17 @@ private enum class ProviderPreset(val label: String, val baseURL: String) {
                     visualTransformation = if (reveal) VisualTransformation.None else PasswordVisualTransformation(), trailingIcon = {
                         IconButton(onClick = { reveal = !reveal }) { Icon(if (reveal) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility, if (reveal) "Hide API key" else "Show API key") }
                     })
-                OutlinedTextField(selectedModel, { selectedModel = it }, label = { Text("Default model ID") }, supportingText = { Text("Enter a model ID or use Find models after saving.") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(selectedModel, { selectedModel = it }, label = { Text("Model ID (optional)") },
+                    supportingText = { Text("Leave blank to find models from this provider.") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Button(onClick = {
+                    val modelID = selectedModel.trim()
+                    if (startSetup && modelID.isNotEmpty()) pendingSetupModel = modelID
                     model.command("provider", "id" to id, "name" to name.trim().ifEmpty { endpoint.host.orEmpty() },
-                        "baseURL" to url.trim(), "apiKey" to key, "model" to selectedModel.trim())
+                        "baseURL" to url.trim(), "apiKey" to key, "model" to modelID, "discover" to modelID.isEmpty().toString())
                     closeEditor()
-                }, enabled = validURL, modifier = Modifier.fillMaxWidth()) { Text("Save provider") }
+                }, enabled = validURL, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (selectedModel.isBlank()) "Save & find models" else "Save provider")
+                }
                 if (editing != null && state.providers.size > 1) {
                     TextButton(onClick = { removing = editing; closeEditor() }) { Text("Remove provider") }
                 }

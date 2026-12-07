@@ -246,8 +246,9 @@ private enum class ProviderRoute { ChooseModel, SetUp }
             openingLocalChatID = null
         }
     }
-    val error = if (state.isRemote) state.remote.error.ifEmpty { state.error }
-        else state.error.ifEmpty { state.agent.error }
+    val localError = state.error.takeUnless { providerRoute != null && it == state.modelDiscoveryError }.orEmpty()
+    val error = if (state.isRemote) state.remote.error.ifEmpty { localError }
+        else localError.ifEmpty { state.agent.error }
     LaunchedEffect(error) {
         if (error.isNotEmpty()) {
             openingLocalChatID = null

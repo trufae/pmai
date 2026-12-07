@@ -73,6 +73,8 @@ public final class PortableChat {
   public private(set) var isIncognito = false
   public private(set) var chats: [AgentChat] = []
   public private(set) var models: [ModelDescriptor] = []
+  public private(set) var hasDiscoveredModels = false
+  public private(set) var modelDiscoveryError: String?
   public private(set) var isGenerating = false
   public private(set) var completedReply: (id: UUID, chatID: UUID)?
   public private(set) var isLoadingModels = false
@@ -148,18 +150,20 @@ public final class PortableChat {
 
   public var messages: [AgentMessage] { chat.conversationMessages }
 
-  public func saveProvider(id: String? = nil, name: String? = nil) throws {
+  public func saveProvider(id: String? = nil, name: String? = nil, baseURL: String? = nil,
+    apiKey: String? = nil, model: String? = nil) throws {
     guard !isGenerating, !isLoadingModels else { throw PortableChatError.busy }
-    var provider = try providerConfiguration(allowMissingProvider: true)
-    if let id, !id.isEmpty { provider.id = id }
+    let id = (id?.isEmpty == false ? id : nil) ?? configuration.provider.id
+    let existing = providers.first { $0.id == id } ?? ConfiguredProvider(id: id, kind: .openAICompatible)
+    var provider = try providerConfiguration(baseURL: baseURL, apiKey: apiKey, model: model, existing: existing)
     if let name, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { provider.displayName = name }
-    configuration.provider = provider
-    if let i = providers.firstIndex(where: { $0.id == provider.id }) { providers[i] = provider }
-    else { providers.append(provider) }
+    try persistProvider(provider)
+    self.baseURL = provider.baseURL?.absoluteString ?? ""
+    self.apiKey = provider.apiKey ?? ""
+    self.model = provider.defaultModel ?? ""
     selectedProviderID = provider.id
     unavailableProviderID = nil
-    models = []
-    try saveSettings()
+    resetModelDiscovery()
     status = "Provider saved"
   }
 
@@ -172,7 +176,7 @@ public final class PortableChat {
     baseURL = provider.baseURL?.absoluteString ?? ""
     apiKey = provider.apiKey ?? ""
     model = provider.defaultModel ?? ""
-    models = []
+    resetModelDiscovery()
     try saveSettings()
   }
 
@@ -186,9 +190,10 @@ public final class PortableChat {
 
   public func chooseModel(_ id: String) throws {
     guard !isGenerating else { throw PortableChatError.busy }
+    var provider = configuration.provider
+    provider.defaultModel = id
+    try persistProvider(provider)
     model = id
-    configuration.provider.defaultModel = id
-    try saveSettings()
   }
 
   public func selectPrompt(_ id: String) throws {
@@ -297,7 +302,7 @@ public final class PortableChat {
       unavailableProviderID = saved.primaryAgent.provider.rawValue
       model = ""
     }
-    models = []
+    resetModelDiscovery()
     // A resumed chat keeps its prompt, even if the named template was edited.
     let matching = prompts.first { $0.text == saved.primaryAgent.instructions }
     if let matching {
@@ -321,16 +326,28 @@ public final class PortableChat {
   public func refreshModels() async {
     guard !isLoadingModels, !isGenerating else { return }
     isLoadingModels = true
+    modelDiscoveryError = nil
+    hasDiscoveredModels = false
     errorMessage = nil
     defer { isLoadingModels = false }
     do {
       let provider = try makeProvider(providerConfiguration())
-      models = try await provider.availableModels()
+      let discovered = try await provider.availableModels()
       try Task.checkCancellation()
+      models = discovered
+      hasDiscoveredModels = true
       status = "\(models.count) models available"
     } catch {
+      modelDiscoveryError = error.localizedDescription
       errorMessage = error.localizedDescription
     }
+  }
+
+  private func resetModelDiscovery() {
+    if let modelDiscoveryError, errorMessage == modelDiscoveryError { errorMessage = nil }
+    modelDiscoveryError = nil
+    hasDiscoveredModels = false
+    models = []
   }
 
   public func sendDraft(
@@ -592,17 +609,26 @@ public final class PortableChat {
       model: model, toolChoice: .none)
   }
 
-  private func providerConfiguration(allowMissingProvider: Bool = false) throws -> ConfiguredProvider {
-    guard allowMissingProvider || unavailableProviderID == nil else { throw PortableChatError.providerUnavailable }
-    let value = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+  private func providerConfiguration(baseURL: String? = nil, apiKey: String? = nil, model: String? = nil,
+    existing: ConfiguredProvider? = nil) throws -> ConfiguredProvider {
+    guard existing != nil || unavailableProviderID == nil else { throw PortableChatError.providerUnavailable }
+    let value = (baseURL ?? self.baseURL).trimmingCharacters(in: .whitespacesAndNewlines)
     guard let url = URL(string: value), let host = url.host, !host.isEmpty,
       ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
       url.user == nil, url.password == nil, url.fragment == nil, url.query == nil
     else { throw PortableChatError.invalidURL }
-    var provider = configuration.provider
+    var provider = existing ?? configuration.provider
+    if let previous = provider.baseURL,
+      previous.scheme?.lowercased() != url.scheme?.lowercased()
+        || previous.host?.lowercased() != host.lowercased() || previous.port != url.port
+    {
+      // Headers and other endpoint-specific credential sources belong to their original server.
+      provider = ConfiguredProvider(id: provider.id, kind: provider.kind, displayName: provider.displayName,
+        timeout: provider.timeout)
+    }
     provider.baseURL = url
-    provider.apiKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-    let selectedModel = model.trimmingCharacters(in: .whitespacesAndNewlines)
+    provider.apiKey = (apiKey ?? self.apiKey).trimmingCharacters(in: .whitespacesAndNewlines)
+    let selectedModel = (model ?? self.model).trimmingCharacters(in: .whitespacesAndNewlines)
     provider.defaultModel = selectedModel.isEmpty ? nil : selectedModel
     try provider.validate()
     return provider
@@ -622,6 +648,22 @@ public final class PortableChat {
       providers[i] = configuration.provider
     }
     configuration.providers = providers
+    try writeSettings(configuration)
+  }
+
+  private func persistProvider(_ provider: ConfiguredProvider) throws {
+    var updatedProviders = providers
+    if let i = updatedProviders.firstIndex(where: { $0.id == provider.id }) { updatedProviders[i] = provider }
+    else { updatedProviders.append(provider) }
+    var updated = configuration
+    updated.provider = provider
+    updated.providers = updatedProviders
+    try writeSettings(updated)
+    configuration = updated
+    providers = updatedProviders
+  }
+
+  private func writeSettings(_ configuration: PortableChatConfiguration) throws {
     try FileManager.default.createDirectory(
       at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
     let url = directory.appendingPathComponent("settings.json")
