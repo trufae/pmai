@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -129,7 +130,8 @@ import kotlinx.coroutines.withContext
     preview?.takeIf { it in items }?.let { AttachmentPreview(it) { preview = null } }
 }
 
-@Composable internal fun MessageActions(message: Message, state: AppState, model: MaiViewModel, onDismiss: () -> Unit) {
+@Composable internal fun MessageActions(message: Message, state: AppState, model: MaiViewModel,
+    onReadAloud: () -> Unit, onDismiss: () -> Unit) {
     val context = LocalContext.current
     var editing by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
@@ -144,6 +146,10 @@ import kotlinx.coroutines.withContext
     if (!editing && !deleting && !resubmitting) ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
             Text("Message", Modifier.padding(horizontal = 24.dp, vertical = 12.dp), style = MaterialTheme.typography.titleLarge)
+            if (message.role == "assistant" && message.text.isNotBlank()) TextButton(onClick = {
+                onDismiss()
+                onReadAloud()
+            }, modifier = Modifier.fillMaxWidth()) { Icon(Icons.AutoMirrored.Outlined.VolumeUp, null); Spacer(Modifier.width(12.dp)); Text("Read aloud") }
             TextButton(onClick = {
                 (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("PocketMai", message.text)); onDismiss()
             }, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Outlined.ContentCopy, null); Spacer(Modifier.width(12.dp)); Text("Copy") }

@@ -441,11 +441,15 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
     val list = rememberLazyListState()
     val draftKey = state.draftKey
     val dictation = rememberChatDictation(draftKey)
+    val playback = rememberReplyPlayback(draftKey)
     val dictating = dictation.phase != DictationPhase.Idle
     var dictationOptions by remember(draftKey) { mutableStateOf(false) }
     val speechMessages = remember(draftKey) { SnackbarHostState() }
     LaunchedEffect(dictation.error) {
         if (dictation.error.isNotEmpty()) speechMessages.showSnackbar(dictation.error)
+    }
+    LaunchedEffect(playback.error) {
+        if (playback.error.isNotEmpty()) speechMessages.showSnackbar(playback.error)
     }
     val messages = state.activeMessages
     val runs = remember(messages) { toolMessageRuns(messages) }
@@ -553,7 +557,16 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                 }
             }
         })
-    }, bottomBar = {
+    }, bottomBar = { Column {
+        if (playback.active) Surface(tonalElevation = 3.dp) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = playback::stop) {
+                    Icon(Icons.Outlined.Stop, null)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Stop reading")
+                }
+            }
+        }
         if (searchOpen) Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.ime.union(WindowInsets.navigationBars)))
         else Surface(tonalElevation = 3.dp) {
             Column(Modifier.imePadding().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp)) {
@@ -568,7 +581,7 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                     OutlinedTextField(draft.text, { model.draft(it, draftKey) }, Modifier.weight(1f),
                         placeholder = { Text("Message") }, maxLines = 6, shape = RoundedCornerShape(28.dp),
                         trailingIcon = {
-                            DictationControl(dictation, draftKey, dictationOptions, { dictationOptions = it }) { text ->
+                            DictationControl(dictation, draftKey, dictationOptions, { dictationOptions = it }, playback::stop) { text ->
                                 draftKey?.let { model.appendDictation(it, text) }
                             }
                         }, enabled = draftKey != null)
@@ -581,7 +594,7 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                 }
             }
         }
-    }) { padding ->
+    } }) { padding ->
         Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
             if (messages.isEmpty() && !state.busy) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 EmptyState(Icons.Outlined.AutoAwesome, "What’s on your mind?",
@@ -631,7 +644,12 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
         close = { shareOptions = false }, shareArchive = { model.conversationFiles.export(state.chatID) },
         shareMarkdown = { model.conversationFiles.exportMarkdown(state.activeTitle, messages) },
     )
-    selectedMessage?.let { message -> MessageActions(message, state, model, onDismiss = { selectedMessage = null }) }
+    selectedMessage?.let { message ->
+        MessageActions(message, state, model, onReadAloud = {
+            dictation.cancel()
+            playback.start(transcriptMarkdown(context).toMarkdown(message.text).toString())
+        }, onDismiss = { selectedMessage = null })
+    }
 }
 
 @Composable private fun ToolActivity(messages: List<Message>, onLongPress: ((Message) -> Unit)? = null) {

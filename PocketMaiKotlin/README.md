@@ -92,6 +92,11 @@ native build automatically. Each variant has separate staged native libraries.
   vision model. Remote hosts currently accept converted text documents.
   Activity recreation retains Swift state and active work;
   the composer draft is saved by the Android ViewModel.
+* **Voice:** tap the microphone to dictate into the draft. Edit or review the
+  text before sending. **Chat actions → Dictation options** lets you choose
+  on-device recognition or the Android speech service, which may send audio
+  online. Long-press an assistant reply and choose **Read aloud** to play it
+  with an installed offline voice. Use **Stop reading** to end playback.
 * **Conversation files:** from a saved local chat, open **Chat actions → Share
   conversation** and choose **PocketMai file** to continue the chat on another
   device, or **Markdown** for a readable transcript. **Settings → Conversation

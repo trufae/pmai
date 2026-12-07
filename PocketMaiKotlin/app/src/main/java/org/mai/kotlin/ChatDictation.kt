@@ -144,14 +144,17 @@ internal class ChatDictation(private val context: Context) {
 }
 
 @Composable internal fun DictationControl(dictation: ChatDictation, draftKey: String?,
-    optionsOpen: Boolean, onOptions: (Boolean) -> Unit, onText: (String) -> Unit) {
+    optionsOpen: Boolean, onOptions: (Boolean) -> Unit, onStart: () -> Unit, onText: (String) -> Unit) {
     val context = LocalContext.current
     val preferences = remember(context) { context.getSharedPreferences("speech", Context.MODE_PRIVATE) }
     val latestOnText by rememberUpdatedState(onText)
     // Drop a pending permission result when the composer changes or closes.
     key(dictation) {
         var permissionMode by remember { mutableStateOf<DictationMode?>(null) }
-        fun start(mode: DictationMode) = dictation.start(mode) { latestOnText(it) }
+        fun start(mode: DictationMode) {
+            onStart()
+            dictation.start(mode) { latestOnText(it) }
+        }
         val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             val mode = permissionMode
             permissionMode = null
