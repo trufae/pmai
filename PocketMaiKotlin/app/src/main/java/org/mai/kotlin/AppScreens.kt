@@ -163,6 +163,10 @@ private enum class ProviderRoute { ChooseModel, SetUp }
                 when (destination) {
                     Destination.Chats -> ChatsScreen(state, draft, attachments, model, detail, onDetail = { detail = it },
                         onHosts = { destination = Destination.Hosts }, onSettings = { destination = Destination.Settings },
+                        onPairHost = {
+                            destination = Destination.Hosts
+                            addingHost = true
+                        },
                         onProviders = {
                             providerRoute = if (state.model.isBlank()) ProviderRoute.SetUp else ProviderRoute.ChooseModel
                         },
@@ -198,15 +202,21 @@ private enum class ProviderRoute { ChooseModel, SetUp }
 
 @Composable private fun ChatsScreen(
     state: AppState, draft: String, attachments: List<Attachment>, model: MaiViewModel, detail: Boolean,
-    onDetail: (Boolean) -> Unit, onHosts: () -> Unit, onSettings: () -> Unit, onProviders: () -> Unit,
+    onDetail: (Boolean) -> Unit, onHosts: () -> Unit, onPairHost: () -> Unit, onSettings: () -> Unit, onProviders: () -> Unit,
     onWorkspace: (String) -> Unit,
 ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val expanded = maxWidth >= 840.dp
+        val starting = !detail && !state.isRemote && state.chats.isEmpty() && state.model.isBlank()
+        val expanded = maxWidth >= 840.dp && !starting
         Row(Modifier.fillMaxSize()) {
             if (expanded || !detail) {
                 ChatList(state, model, Modifier.then(if (expanded) Modifier.width(340.dp) else Modifier.fillMaxWidth()),
-                    onOpen = { onDetail(true) }, onHosts = onHosts, onWorkspace = onWorkspace)
+                    onOpen = { onDetail(true) }, onHosts = onHosts, onWorkspace = onWorkspace,
+                    starting = starting, onSetUp = {
+                        onDetail(true)
+                        onProviders()
+                    },
+                    onPairHost = onPairHost)
             }
             if (expanded) VerticalDivider()
             if (expanded || detail) ConversationScreen(state, draft, attachments, model, Modifier.weight(1f),
@@ -218,7 +228,10 @@ private enum class ProviderRoute { ChooseModel, SetUp }
 
 private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
 
-@Composable private fun ChatList(state: AppState, model: MaiViewModel, modifier: Modifier, onOpen: () -> Unit, onHosts: () -> Unit, onWorkspace: (String) -> Unit) {
+@Composable private fun ChatList(
+    state: AppState, model: MaiViewModel, modifier: Modifier, onOpen: () -> Unit, onHosts: () -> Unit,
+    onWorkspace: (String) -> Unit, starting: Boolean, onSetUp: () -> Unit, onPairHost: () -> Unit,
+) {
     var query by rememberSaveable { mutableStateOf("") }
     var moving by remember { mutableStateOf<ChatSummary?>(null) }
     val host = state.remote.hosts.firstOrNull { it.id == state.remote.hostID }
@@ -256,12 +269,28 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
             IconButton(onClick = onHosts) { Icon(Icons.Outlined.Dns, "Choose host") }
         })
     }, floatingActionButton = {
-        ExtendedFloatingActionButton(onClick = {
+        if (!starting) ExtendedFloatingActionButton(onClick = {
             if (state.isRemote) model.command("remoteOpen", "cwd" to state.remote.folder)
             else model.command("new")
             model.draft(""); onOpen()
         }, expanded = true, icon = { Icon(Icons.Outlined.Add, null) }, text = { Text("New chat") })
     }) { padding ->
+        if (starting) {
+            Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
+                Column(Modifier.widthIn(max = 400.dp).verticalScroll(rememberScrollState()).padding(24.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Start a chat", style = MaterialTheme.typography.headlineSmall)
+                    Text("Connect a model provider or use an agent on your computer.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Button(onClick = onSetUp, modifier = Modifier.fillMaxWidth()) { Text("Set up a provider") }
+                    val hasHosts = state.remote.hosts.isNotEmpty()
+                    OutlinedButton(onClick = if (hasHosts) onHosts else onPairHost, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (hasHosts) "Choose a host" else "Pair a host")
+                    }
+                }
+            }
+            return@Scaffold
+        }
         Column(Modifier.fillMaxSize().padding(padding)) {
             if (!state.isRemote) FolderSelector(state, model)
             OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
