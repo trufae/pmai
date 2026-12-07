@@ -1,8 +1,9 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 package org.mai.kotlin
 
-import android.content.Intent
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.BackHandler
@@ -27,6 +28,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -118,6 +120,8 @@ internal enum class WorkspaceTab(val label: String) { Files("Files"), Changes("C
     var text by remember { mutableStateOf("") }
     var folderName by rememberSaveable { mutableStateOf<String?>(null) }
     var path by rememberSaveable { mutableStateOf(remote.browserPath) }
+    var pickerPath by rememberSaveable(remote.hostID, remote.folder) { mutableStateOf<String?>(null) }
+    var stagingUpload by remember { mutableStateOf(false) }
     LaunchedEffect(remote.browserPath) { path = remote.browserPath }
     LaunchedEffect(remote.filePath) {
         if (remote.filePath.isNotEmpty()) { viewing = true; editing = false; text = remote.previewText.orEmpty() }
@@ -131,15 +135,29 @@ internal enum class WorkspaceTab(val label: String) { Files("Files"), Changes("C
         }
     }
     val upload = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) scope.launch {
+        val destination = pickerPath
+        pickerPath = null
+        if (uri != null && destination != null) scope.launch {
+            localError = ""
+            stagingUpload = true
+            var staged: Attachment? = null
             try {
-                val staged = withContext(Dispatchers.IO) { stageAttachment(context, uri) }
-                model.command("fileUpload", "path" to staged.path, "name" to staged.name)
-            } catch (e: Exception) { localError = e.localizedMessage.orEmpty() }
+                val file = withContext(Dispatchers.IO) { stageAttachment(context, uri).also { staged = it } }
+                model.command("fileUpload", "path" to file.path, "name" to file.name,
+                    "hostID" to remote.hostID, "cwd" to remote.folder, "directory" to destination)
+                staged = null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                localError = e.localizedMessage ?: "PocketMai could not read the selected file."
+            } finally {
+                staged?.let { File(it.path).delete() }
+                stagingUpload = false
+            }
         }
     }
     Column(modifier.fillMaxWidth()) {
-        if (remote.workspaceBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (remote.workspaceBusy || stagingUpload) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (localError.isNotEmpty()) Text(localError, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
         if (viewing) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -185,7 +203,15 @@ internal enum class WorkspaceTab(val label: String) { Files("Files"), Changes("C
                 Spacer(Modifier.weight(1f))
                 if (remote.writeEnabled) {
                     IconButton(enabled = !remote.workspaceBusy, onClick = { folderName = "" }) { Icon(Icons.Outlined.CreateNewFolder, "New folder") }
-                    IconButton(enabled = !remote.workspaceBusy, onClick = { upload.launch(arrayOf("*/*")) }) { Icon(Icons.Outlined.Upload, "Upload file") }
+                    IconButton(enabled = !remote.workspaceBusy && !stagingUpload, onClick = {
+                        pickerPath = remote.browserPath
+                        try {
+                            upload.launch(arrayOf("*/*"))
+                        } catch (_: ActivityNotFoundException) {
+                            pickerPath = null
+                            localError = "Android could not open a file picker."
+                        }
+                    }) { Icon(Icons.Outlined.Upload, "Upload file") }
                 } else Text("Read only", style = MaterialTheme.typography.labelSmall)
             }
             LazyColumn(Modifier.weight(1f)) {

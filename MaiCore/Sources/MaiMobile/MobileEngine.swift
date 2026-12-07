@@ -350,7 +350,14 @@ import Observation
       case "filesHidden": remote.workspace.hidden(value("enabled") == "true")
       case "fileOpen": try remote.prepareWorkspace(); remote.workspace.open(value("path"))
       case "fileSave": remote.workspace.save(value("text"))
-      case "fileUpload": remote.workspace.upload(value("path"), name: value("name"))
+      case "fileUpload":
+        let source = value("path")
+        guard remote.selectedHostID == value("hostID"), remote.selectedFolder == value("cwd") else {
+          MobileRemoteDisk.remove(source)
+          remote.error = "The remote workspace changed. Open the destination folder and choose the file again."
+          return
+        }
+        remote.workspace.upload(source, name: value("name"), destinationDirectory: value("directory"))
       case "fileMkdir": remote.workspace.mkdir(value("name"))
       case "consoleRun": try remote.prepareWorkspace(); remote.workspace.execute(value("command"))
       case "consoleStop": remote.workspace.stop()

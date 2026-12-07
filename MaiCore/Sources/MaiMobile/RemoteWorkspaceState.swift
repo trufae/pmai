@@ -156,12 +156,27 @@ enum MobileRemoteDisk {
     }
   }
 
-  func upload(_ source: String, name: String) {
-    guard writeEnabled, !busy, !name.isEmpty, name != ".", name != "..",
-      !name.contains("/"), !name.contains("\\"), !name.contains("\0") else { return }
-    let destination = URL(fileURLWithPath: path).appendingPathComponent(name).path
-    run { connection in
-      defer { MobileRemoteDisk.remove(source) }
+  func upload(_ source: String, name: String, destinationDirectory: String) {
+    let rejection: String?
+    if path != destinationDirectory || profile == nil {
+      rejection = "The destination folder changed. Choose the file again from the folder you want."
+    } else if busy {
+      rejection = "Wait for the current file operation to finish, then choose the file again."
+    } else if !writeEnabled {
+      rejection = "This workspace is read only."
+    } else if name.isEmpty || name == "." || name == ".." ||
+      name.contains("/") || name.contains("\\") || name.contains("\0") {
+      rejection = "Choose a file with a valid name."
+    } else {
+      rejection = nil
+    }
+    if let rejection {
+      MobileRemoteDisk.remove(source)
+      error = rejection
+      return
+    }
+    let destination = URL(fileURLWithPath: destinationDirectory).appendingPathComponent(name).path
+    run(onFinish: { MobileRemoteDisk.remove(source) }) { connection in
       let url = URL(fileURLWithPath: source)
       let data = try await MobileRemoteDisk.run {
         let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? Int.max
@@ -178,12 +193,13 @@ enum MobileRemoteDisk {
     downloadPath = ""
   }
 
-  private func run(_ body: @escaping @MainActor (WorkspaceConnection) async throws -> Void) {
+  private func run(onFinish: (() -> Void)? = nil, _ body: @escaping @MainActor (WorkspaceConnection) async throws -> Void) {
     guard !busy, let profile else { return }
     busy = true
     error = ""
     let attempt = generation
     fileOperation = Task {
+      defer { onFinish?() }
       do {
         if profile.backend != .openCode { try await preparation?.value }
         try Task.checkCancellation()

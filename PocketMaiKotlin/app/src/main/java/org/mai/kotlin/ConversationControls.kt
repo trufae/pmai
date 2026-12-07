@@ -104,7 +104,7 @@ internal fun Modifier.handleHardwareEnter(onSend: () -> Unit, onNewLine: () -> U
                     if (draftKey != null) pick(draftKey, DraftAttachmentSource.Documents)
                     menu = false
                 })
-            if (state.isRemote && state.remote.folder.isNotBlank()) {
+            if (state.isRemote && state.remote.backend != "openCode" && state.remote.folder.isNotBlank()) {
                 DropdownMenuItem(
                     text = { Text("Upload to workspace") },
                     leadingIcon = { Icon(Icons.Outlined.UploadFile, null) },
