@@ -47,6 +47,7 @@ public actor ACPServer {
     var processes: [AgentPID] = []
     var liveUpdates: [JSONValue] = []
     var busy = false
+    var modelRetry: JSONValue?
     var children: [AgentPID: Task<AgentResult, Error>] = [:]
     var voicePID: AgentPID?
     var voiceBusy = false
@@ -1444,9 +1445,11 @@ public actor ACPServer {
   }
 
   private func sessionState(_ id: String) async {
+    let running = sessions[id]?.busy == true
+    if !running { sessions[id]?.modelRetry = nil }
     await sendUpdate(session: id, update: .object([
       "sessionUpdate": .string("_pmai/session_state"),
-      "running": .bool(sessions[id]?.busy == true),
+      "running": .bool(running), "retry": sessions[id]?.modelRetry ?? .null,
     ]))
   }
 
@@ -1760,8 +1763,13 @@ public actor ACPServer {
       sessions[id]?.liveUpdates = []
       await messageSnapshot(session: id)
       await sessionState(id)
-      // A run that never produced text should still tell the editor why.
-      await update(session: id, kind: .agentMessageChunk, text: error.localizedDescription)
+      // Keep the text for older ACP clients. PocketMai can display it as a turn failure.
+      let message = error.localizedDescription
+      await sendUpdate(session: id, update: .object([
+        "sessionUpdate": .string(ACP.Update.agentMessageChunk.rawValue),
+        "content": ACP.ContentBlock.text(message).json,
+        "_meta": .object(["pmai": .object(["replyError": .bool(true)])]),
+      ]), remember: true)
       return .object(["stopReason": .string(ACP.StopReason.refusal.rawValue)])
     }
   }
@@ -1839,9 +1847,18 @@ public actor ACPServer {
   private func forward(_ event: AgentEvent, session id: String) async {
     // Child agents report through the same handler; the editor gets the served
     // agent's own stream, and children stay behind the tool result they become.
+    if case .provider(let context, _) = event, context.depth == 0, sessions[id]?.modelRetry != nil {
+      sessions[id]?.modelRetry = nil
+      await sessionState(id)
+    }
     switch event {
     case .started(let context, _) where context.depth == 0:
       if let pid = context.pid, sessions[id]?.processes.contains(pid) == false { sessions[id]?.processes.append(pid) }
+    case .retrying(let context, let attempt, let limit, let delay, let error) where context.depth == 0:
+      sessions[id]?.modelRetry = .object([
+        "attempt": .integer(attempt), "limit": .integer(limit), "delaySeconds": .number(delay), "error": .string(error),
+      ])
+      await sessionState(id)
     case .provider(let context, .textDelta(let text)) where context.depth == 0 && !text.isEmpty:
       await update(session: id, kind: .agentMessageChunk, text: text)
     case .provider(let context, .reasoningDelta(let text))

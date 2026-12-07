@@ -681,6 +681,66 @@ func acpServerServesARuntime() async throws {
   serving.cancel()
 }
 
+@Test("ACP reports provider retries and tags the final failure for chat clients")
+func acpReportsReplyFailure() async throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let provider = ACPQuotaProvider()
+  let runtime = AgentRuntime(approvalHandler: AllowAllApprovals())
+  try await runtime.register(provider)
+  let agent = AgentDefinition(id: "main", instructions: "", provider: provider.descriptor.id,
+    model: "fixture", retry: .init(attempts: 1, delaySeconds: 0))
+  try await runtime.register(agent: agent)
+  let (transport, worker) = PipeTransport.pair()
+  let server = ACPServer(runtime: runtime, agent: agent, bridge: ACPPermissionBridge())
+  let serving = Task { await server.serve(on: worker) }
+  defer { serving.cancel() }
+  let (updates, receipt) = AsyncStream<[String: JSONValue]>.makeStream()
+  let peer = JSONRPCPeer(transport: transport, onNotification: { method, params in
+    if method == ACP.Method.sessionUpdate, let update = params?.objectValue?["update"]?.objectValue {
+      receipt.yield(update)
+    }
+  })
+  await peer.start()
+  _ = try await peer.request(ACP.Method.initialize, params: .object(["protocolVersion": .integer(1)]), timeout: 5)
+  let session = try await peer.request(ACP.Method.sessionNew, params: .object(["cwd": .string(directory.path)]), timeout: 5)
+  let id = try #require(session.objectValue?["sessionId"]?.stringValue)
+  let result = try await peer.request(ACP.Method.sessionPrompt, params: .object([
+    "sessionId": .string(id), "prompt": .array([ACP.ContentBlock.text("Try the provider").json]),
+  ]), timeout: promptReplyTimeout)
+  receipt.finish()
+  await peer.close()
+
+  var frames: [[String: JSONValue]] = []
+  for await update in updates { frames.append(update) }
+  let states = frames.filter { $0["sessionUpdate"]?.stringValue == "_pmai/session_state" }
+  let retries = states.compactMap { $0["retry"]?.objectValue }
+  let retry = try #require(retries.first)
+  #expect(retry["attempt"]?.intValue == 1)
+  #expect(retry["limit"]?.intValue == 1)
+  #expect(retry["error"]?.stringValue == ACPQuotaProvider.message)
+  #expect(states.last?["retry"] == .null)
+  #expect(states.last?["running"]?.boolValue == false)
+  let failure = try #require(frames.last { $0["sessionUpdate"]?.stringValue == ACP.Update.agentMessageChunk.rawValue })
+  #expect(failure["_meta"]?.objectValue?["pmai"]?.objectValue?["replyError"]?.boolValue == true)
+  #expect(ACP.ContentBlock.text(from: failure["content"]) == ACPQuotaProvider.message)
+  #expect(result.objectValue?["stopReason"]?.stringValue == ACP.StopReason.refusal.rawValue)
+}
+
+private struct ACPQuotaProvider: ChatProvider {
+  let descriptor = ProviderDescriptor(id: "quota-fixture", displayName: "Quota fixture")
+  static let message = "Provider returned HTTP 429: Free usage limit reached."
+
+  struct QuotaError: LocalizedError {
+    var errorDescription: String? { ACPQuotaProvider.message }
+  }
+
+  func complete(_ request: ProviderRequest, emit: @escaping ProviderEventHandler) async throws -> ProviderResponse {
+    throw QuotaError()
+  }
+}
+
 @Test("Remote approval edits and injected input reach the next model turn during a busy session")
 func acpInteractiveRun() async throws {
   let call = ToolCall(id: "review", name: "echo", arguments: .object(["text": .string("original")]))
