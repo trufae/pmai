@@ -64,7 +64,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -264,24 +263,6 @@ private enum class ProviderRoute { ChooseModel, SetUp }
     }) { invitationText, name ->
         model.command("pair", "invitation" to invitationText.trim(), "name" to name)
         addingHost = false; hostInvitation = ""
-    }
-}
-
-@Composable private fun PendingToolApproval(state: AppState, model: MaiViewModel) {
-    val permission = state.remote.permission
-    if (permission != null) {
-        PermissionDialog(permission) { choice ->
-            model.command("permission", "id" to state.remote.permissionID, "option" to choice.orEmpty())
-        }
-        return
-    }
-    state.agent.approvals.firstOrNull()?.let { approval ->
-        AlertDialog(onDismissRequest = { model.command("toolApproval", "id" to approval.id, "choice" to "deny") },
-            title = { Text("Allow ${approval.name}?") }, text = { Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text(approval.description, style = MaterialTheme.typography.bodyMedium)
-                SelectionContainer { Text(approval.arguments, Modifier.padding(top = 16.dp), style = MaterialTheme.typography.bodySmall) }
-            } }, confirmButton = { TextButton(onClick = { model.command("toolApproval", "id" to approval.id, "choice" to "approve") }) { Text("Allow once") } },
-            dismissButton = { TextButton(onClick = { model.command("toolApproval", "id" to approval.id, "choice" to "deny") }) { Text("Deny") } })
     }
 }
 
@@ -891,19 +872,6 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
     if (scanning) ScanHostQr(onClose = { scanning = false }, onResult = { value ->
         invitation = value; scanning = false
     })
-}
-
-@Composable private fun PermissionDialog(permission: JSONObject, answer: (String?) -> Unit) {
-    val tool = permission.optJSONObject("toolCall")
-    AlertDialog(onDismissRequest = { answer(null) }, title = { Text(tool?.optString("title") ?: "Tool approval") },
-        text = { Column(Modifier.verticalScroll(rememberScrollState())) {
-            Text(tool?.toString(2) ?: "The remote agent is requesting permission to run a tool.")
-            permission.optJSONArray("options").objects().forEach { option ->
-                OutlinedButton(onClick = { answer(option.getString("optionId")) }, modifier = Modifier.fillMaxWidth()) {
-                    Text(option.optString("name", option.getString("optionId")))
-                }
-            }
-        } }, confirmButton = {}, dismissButton = { TextButton(onClick = { answer(null) }) { Text("Deny") } })
 }
 
 @Composable private fun SettingsScreen(
