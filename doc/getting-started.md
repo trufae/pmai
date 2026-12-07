@@ -68,6 +68,22 @@ it. Use `pmai --vim update` to refresh the integration or `pmai --vim uninstall`
 to remove it. In the REPL, use `/help` for the command list, `/help COMMAND` for
 a quick reference, and `/longhelp COMMAND` for syntax and examples.
 
+## Incognito chats
+
+Run `pmai -i` to open an incognito chat, or use `pmai --incognito "your question"`
+for a single reply. In the macOS and GNOME apps, use the lock button or choose
+**New Incognito Chat**. On iOS, tap the lock beside the new-chat button. On
+Android, choose **New Incognito Chat** from the chat list menu.
+Enter prompts after starting `pmai -i` to keep the prompt text out of your
+shell's command history.
+
+An incognito chat uses a model provider directly and keeps its transcript and
+draft in memory until you close it. It has no project or folder, and starts
+with previous chats, saved memory, project instructions, and tools disabled.
+Follow-up messages can refer to earlier turns in that same incognito chat.
+With a hosted model, the provider still receives your messages. Use an on-device
+model to keep inference on the device.
+
 ## Project storage
 
 Project data uses an existing `.pmai` directory when present. Otherwise chats,
