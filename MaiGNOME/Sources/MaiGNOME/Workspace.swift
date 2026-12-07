@@ -130,7 +130,16 @@ struct LaunchOptions: Sendable {
     return arguments
   }
 
-  func worker(cwd: String, session: String?) throws -> ACPClient.Configuration {
+  func worker(cwd: String, session: String?, incognito: Bool = false) throws -> ACPClient.Configuration {
+    if incognito {
+      var configuration = ACPClient.Configuration(command: try pmaiExecutable(),
+        arguments: ["--acp", "--incognito", "--home", home.rootURL.path],
+        environment: environment, workingDirectory: FileManager.default.temporaryDirectory,
+        permission: .reject, readClientFiles: false)
+      configuration.requiresIncognito = true
+      configuration.forwardTools = false
+      return configuration
+    }
     let directory = URL(fileURLWithPath: cwd, isDirectory: true)
     var configuration = ACPClient.Configuration(
       command: "pmai", arguments: ["--acp"] + arguments(cwd: cwd, session: session),

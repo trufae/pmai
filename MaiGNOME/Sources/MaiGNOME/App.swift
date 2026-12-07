@@ -58,6 +58,8 @@ final class GNOMEWindow: @unchecked Sendable {
   private let search = gtk_search_entry_new()!
   private let archived = gtk_toggle_button_new()!
   private let new = iconButton("list-add-symbolic", "New Chat")
+  private let newIncognito = iconButton("changes-prevent-symbolic", "New Incognito Chat")
+  private let closeIncognito = iconButton("window-close-symbolic", "Close Incognito Chat")
   private let title = label("PocketMai", wrap: false)
   private let status = label("")
   private let transcript = TranscriptView()
@@ -83,6 +85,7 @@ final class GNOMEWindow: @unchecked Sendable {
     let cwd: String
     let sessionID: String?
     let hostID: UUID?
+    var incognito = false
   }
 
   private struct Draft {
@@ -137,7 +140,7 @@ final class GNOMEWindow: @unchecked Sendable {
   private var drafts: [Selection: Draft] = [:]
   private var busy: Bool { operation != nil }
   private var savedSelection: Selection? {
-    guard let selection, selection.sessionID != nil, recordedSelection || snapshot.sessions.contains(where: {
+    guard let selection, !selection.incognito, selection.sessionID != nil, recordedSelection || snapshot.sessions.contains(where: {
       $0.sessionID == selection.sessionID && $0.cwd == selection.cwd
     }) else { return nil }
     return selection
@@ -198,6 +201,7 @@ final class GNOMEWindow: @unchecked Sendable {
     let refresh = iconButton("view-refresh-symbolic", "Refresh Conversations")
     adw_header_bar_pack_start(OpaquePointer(header), folder)
     adw_header_bar_pack_end(OpaquePointer(header), new)
+    adw_header_bar_pack_end(OpaquePointer(header), newIncognito)
     adw_header_bar_pack_end(OpaquePointer(header), refresh)
     adw_header_bar_set_show_end_title_buttons(OpaquePointer(header), 0)
     append(sidebar, header)
@@ -233,6 +237,9 @@ final class GNOMEWindow: @unchecked Sendable {
       guard let self else { return }
       self.select(.init(cwd: self.project, sessionID: nil, hostID: self.host?.id), title: "New Chat")
     }
+    signal(newIncognito, "clicked") { [weak self] in
+      self?.select(.init(cwd: "", sessionID: nil, hostID: nil, incognito: true), title: "Incognito Chat")
+    }
     signal(search, "search-changed") { [weak self] in self?.renderChatList() }
     signal(archived, "toggled") { [weak self] in self?.renderChatList() }
   }
@@ -259,6 +266,8 @@ final class GNOMEWindow: @unchecked Sendable {
     popover(toolsMenu, content: toolsBox, width: 360, header: toolsSearch)
     signal(toolsSearch, "search-changed") { [weak self] in self?.renderTools() }
     adw_header_bar_pack_end(OpaquePointer(header), terminal)
+    adw_header_bar_pack_end(OpaquePointer(header), closeIncognito)
+    signal(closeIncognito, "clicked") { [weak self] in self?.select(nil, title: "PocketMai") }
     adw_header_bar_pack_end(OpaquePointer(header), agentsMenu)
     adw_header_bar_pack_end(OpaquePointer(header), toolsMenu)
     adw_header_bar_pack_end(OpaquePointer(header), configurationMenu)
@@ -428,7 +437,7 @@ final class GNOMEWindow: @unchecked Sendable {
         } else {
           // A running worker keeps its runtime, but the completion list can
           // pick up locally saved prompts and skills immediately.
-          if self.host == nil, let selection = self.selection,
+          if self.host == nil, let selection = self.selection, !selection.incognito,
             let catalog = try? self.launch.localPrompts(cwd: selection.cwd) {
             self.prompts = catalog
             self.updateCompletion()
@@ -604,7 +613,7 @@ final class GNOMEWindow: @unchecked Sendable {
       operation = nil
       connecting = false
     }
-    if let selection {
+    if let selection, !selection.incognito {
       let key = savedSelection ?? Selection(cwd: selection.cwd, sessionID: nil, hostID: selection.hostID)
       drafts[key] = Draft(text: editorText(editor), attachments: attachments)
     }
@@ -653,7 +662,7 @@ final class GNOMEWindow: @unchecked Sendable {
     let id = generation
     let workspace = launch.workspace
     let launch = self.launch
-    let host = self.host
+    let host = item.incognito ? nil : self.host
     let remoteSetup = self.remoteSetup
     let disconnecting = self.disconnecting
     self.disconnecting = nil
@@ -664,7 +673,7 @@ final class GNOMEWindow: @unchecked Sendable {
     operation = Task { [weak self] in
       await disconnecting?.value
       await previous?.disconnect()
-      if host == nil, let session = item.sessionID {
+      if host == nil, !item.incognito, let session = item.sessionID {
         let saved = try? await workspace.load(sessionID: session, cwd: item.cwd)
         if let saved {
           let transcript = ACPConversationTranscript.saved(saved.transcript)
@@ -706,7 +715,7 @@ final class GNOMEWindow: @unchecked Sendable {
               onGTK { [weak self] in self?.disconnected(session: id, message: message) }
             })
         } else {
-          worker = ACPClient(configuration: try launch.worker(cwd: item.cwd, session: item.sessionID),
+          worker = ACPClient(configuration: try launch.worker(cwd: item.cwd, session: item.sessionID, incognito: item.incognito),
             onUpdate: update, onPermission: permission, onDisconnect: disconnect)
         }
       } catch {
@@ -727,21 +736,21 @@ final class GNOMEWindow: @unchecked Sendable {
         let prompts = (try? await worker.promptCatalog()) ?? PromptCatalog(builtins: [])
         onGTK { [weak self] in
           guard let self, self.generation == id, !self.closing else { return }
-          self.selection = Selection(cwd: item.cwd, sessionID: session, hostID: item.hostID)
+          self.selection = Selection(cwd: item.cwd, sessionID: session, hostID: item.hostID, incognito: item.incognito)
           self.connected = true
           self.connecting = false
           self.canRewind = canRewind
           self.canEditMessages = canEditMessages
           self.operation = nil
-          if !self.loading.isEmpty || self.messages.isEmpty { self.messages = self.loading }
+          if item.incognito || !self.loading.isEmpty || self.messages.isEmpty { self.messages = self.loading }
           self.loading = []
           self.options = options
           self.prompts = prompts
           self.updateCompletion()
           self.renderOptions()
           self.transcript.render(self.messages, showWelcome: false)
-          self.setStatus("")
-          self.refreshWorkspace()
+          self.setStatus(item.incognito ? "This chat stays in memory. Tools and project context are off." : "")
+          if !item.incognito { self.refreshWorkspace() }
           self.updateControls()
           _ = gtk_widget_grab_focus(self.editor)
         }
@@ -851,7 +860,7 @@ final class GNOMEWindow: @unchecked Sendable {
   }
 
   private func localCommand(for text: String) -> (ComposerCommand, String)? {
-    guard let parsed = PromptSlashCommand.parse(text),
+    guard selection?.incognito != true, let parsed = PromptSlashCommand.parse(text),
       let command = ComposerCommand(rawValue: PromptSlashCommand.normalized(parsed.command)),
       text.hasPrefix("/") || promptEntry(named: parsed.command)?.kind == .system || promptEntry(named: parsed.command) == nil
     else { return nil }
@@ -908,7 +917,7 @@ final class GNOMEWindow: @unchecked Sendable {
     let submitted = attachments
     guard !text.isEmpty || !submitted.isEmpty else { return }
     var prompt = RemotePromptRequest(text: text, attachments: submitted.map(\.content))
-    if let command = PromptSlashCommand.parse(text), let entry = promptEntry(named: command.command),
+    if selection?.incognito != true, let command = PromptSlashCommand.parse(text), let entry = promptEntry(named: command.command),
       entry.kind != .system
     {
       prompt.text = entry.invocation != nil || entry.skillID != nil ? command.remainder
@@ -940,7 +949,7 @@ final class GNOMEWindow: @unchecked Sendable {
         self.finishPermissions()
         switch result {
         case .success(let reason):
-          self.recordedSelection = true
+          self.recordedSelection = self.selection?.incognito != true
           self.setStatus(reason == .cancelled ? "Reply stopped" : "")
         case .failure(let error):
           if self.messages.last?.id == optimistic.id { self.messages.removeLast() }
@@ -953,7 +962,7 @@ final class GNOMEWindow: @unchecked Sendable {
         if let agents { self.agents = agents; self.renderAgents() }
         self.transcript.render(self.messages, showWelcome: false)
         self.updateControls()
-        self.refreshWorkspace()
+        if self.selection?.incognito != true { self.refreshWorkspace() }
       }
     }
     updateControls()
@@ -969,7 +978,9 @@ final class GNOMEWindow: @unchecked Sendable {
   private func pickAttachment() {
     guard let selection else { return }
     let id = generation
-    chooseFile(window: window, folder: false, directory: selection.hostID == nil ? selection.cwd : launch.directory.path) { [weak self] url in
+    let directory = selection.incognito ? FileManager.default.temporaryDirectory.path
+      : selection.hostID == nil ? selection.cwd : launch.directory.path
+    chooseFile(window: window, folder: false, directory: directory) { [weak self] url in
       guard let self, self.generation == id, !self.closing, !self.importing else { return }
       self.importing = true
       self.updateControls()
@@ -1422,6 +1433,9 @@ final class GNOMEWindow: @unchecked Sendable {
     gtk_widget_set_visible(stop, sending ? 1 : 0)
     gtk_widget_set_visible(connectButton, !connected && !busy && selection != nil ? 1 : 0)
     gtk_widget_set_sensitive(new, busy ? 0 : 1)
+    gtk_widget_set_sensitive(newIncognito, busy || selection?.incognito == true ? 0 : 1)
+    gtk_widget_set_visible(closeIncognito, selection?.incognito == true ? 1 : 0)
+    gtk_widget_set_sensitive(closeIncognito, busy ? 0 : 1)
     gtk_widget_set_sensitive(terminal, busy ? 0 : 1)
     gtk_widget_set_sensitive(configurationMenu, connected && !busy ? 1 : 0)
     gtk_widget_set_sensitive(toolsBox, connected && !busy ? 1 : 0)
