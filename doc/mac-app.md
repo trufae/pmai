@@ -171,7 +171,10 @@ chat for voice turns and wait until it is idle. Typed drafts and attachments are
 preserved when a spoken message is sent. Switching away from the chat stops audio.
 
 Use **(+) → Webxdc Apps…** to import a `.xdc` archive or start an installed app
-directly inside the chat. **Hide** retains the running browser; **Open [app]** in
+directly inside the chat. Choose **Create…** for a blank app, or select an app to
+edit its files, switch revisions, restore a revision as a new one, or export the
+selected revision as a `.xdc` archive. Saving a file creates a revision. Choose
+**Start** again to run a different revision. **Hide** retains the running browser; **Open [app]** in
 the composer brings it back. **Stop App** closes it. Imports, app revisions, and
 status updates live in `$PMAI_HOME/WebXDCApps`; each app has its own persistent
 WebKit storage. Importing an identical archive preserves its identity and data.

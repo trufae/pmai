@@ -1,4 +1,5 @@
 import Foundation
+import MaiCore
 
 public struct WebXDCRevision: Codable, Identifiable, Sendable, Equatable {
   public var number: Int
@@ -77,6 +78,12 @@ public struct WebXDCStore: Sendable {
     let url = rootURL
     try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
     return url
+  }
+
+  /// Coordinates desktop library changes with local chat workers.
+  public func withLibraryLock<T>(_ body: () throws -> T) throws -> T {
+    let lock = try MaiFileLock(url: ensureRoot().appendingPathComponent(".library.lock"))
+    return try withExtendedLifetime(lock, body)
   }
 
   public func appURL(_ id: UUID) -> URL {
@@ -380,6 +387,22 @@ public struct WebXDCStore: Sendable {
   // MARK: - Export / import
 
   public func exportXDC(_ app: WebXDCAppInfo, revision: Int? = nil) throws -> URL {
+    let exportDirectory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("webxdc-export", isDirectory: true)
+    try FileManager.default.createDirectory(
+      at: exportDirectory, withIntermediateDirectories: true)
+    let url = exportDirectory.appendingPathComponent(exportFilename(app, revision: revision))
+    try exportXDC(app, revision: revision, to: url)
+    return url
+  }
+
+  public func exportFilename(_ app: WebXDCAppInfo, revision: Int? = nil) -> String {
+    let safeName = app.name.replacingOccurrences(
+      of: "[^A-Za-z0-9._-]+", with: "-", options: .regularExpression)
+    return "\(safeName.isEmpty ? "app" : safeName)-r\(revision ?? app.currentRevision).xdc"
+  }
+
+  public func exportXDC(_ app: WebXDCAppInfo, revision: Int? = nil, to url: URL) throws {
     let revisionNumber = revision ?? app.currentRevision
     let root = revisionURL(app, revision: revisionNumber)
     var entries: [(path: String, data: Data)] = []
@@ -394,16 +417,7 @@ public struct WebXDCStore: Sendable {
       let manifest = "name = \"\(app.name.replacingOccurrences(of: "\"", with: "'"))\"\n"
       entries.append(("manifest.toml", Data(manifest.utf8)))
     }
-    let safeName = app.name.replacingOccurrences(
-      of: "[^A-Za-z0-9._-]+", with: "-", options: .regularExpression)
-    let exportDirectory = FileManager.default.temporaryDirectory
-      .appendingPathComponent("webxdc-export", isDirectory: true)
-    try FileManager.default.createDirectory(
-      at: exportDirectory, withIntermediateDirectories: true)
-    let url = exportDirectory.appendingPathComponent(
-      "\(safeName.isEmpty ? "app" : safeName)-r\(revisionNumber).xdc")
     try ZipArchiveWriter.write(entries: entries, to: url)
-    return url
   }
 
   @discardableResult

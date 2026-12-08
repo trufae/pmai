@@ -18,10 +18,18 @@ final class MacWebXDCApps {
   func importApp(_ url: URL) throws -> WebXDCAppInfo {
     let access = url.startAccessingSecurityScopedResource()
     defer { if access { url.stopAccessingSecurityScopedResource() } }
-    let app = try store.importXDC(from: url, fallbackName: url.deletingPathExtension().lastPathComponent).app
+    let app = try store.withLibraryLock {
+      try store.importXDC(from: url, fallbackName: url.deletingPathExtension().lastPathComponent).app
+    }
     reload()
     return app
   }
+  func deleteApp(_ app: WebXDCAppInfo) throws {
+    guard !isRunning(app) else { throw WebXDCError.message("Stop this app in all chats before deleting it.") }
+    try store.deleteApp(id: app.id)
+    updates[app.id] = nil
+  }
+  func isRunning(_ app: WebXDCAppInfo) -> Bool { listeners[app.id]?.isEmpty == false }
   fileprivate func history(_ app: UUID) -> [MacWebXDCUpdate] {
     if let history = updates[app] { return history }
     let url = store.appURL(app).appendingPathComponent("updates.json")
@@ -257,32 +265,62 @@ struct MacWebXDCLauncher: View {
   let conversation: MacConversation
   @Environment(\.dismiss) private var dismiss
   @State private var error: String?
+  @State private var selectedID: UUID?
+  @State private var newName = ""
+  @State private var creating = false
   private var library: MacWebXDCApps { .shared }
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
       HStack {
         Text("Webxdc Apps").font(.title2.bold())
         Spacer()
+        Button("Create…") { newName = ""; creating = true }
         Button("Import .xdc…", action: importApp)
         Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
       }
       if library.apps.isEmpty {
         ContentUnavailableView("No apps yet", systemImage: "app.dashed",
-          description: Text("Import a .xdc app from PocketMai or another webxdc host, then start it in this chat."))
+          description: Text("Create an app or import a .xdc archive."))
       } else {
-        List(library.apps) { app in
-          HStack {
-            VStack(alignment: .leading, spacing: 4) {
+        HSplitView {
+          List(library.apps, selection: $selectedID) { app in
+            VStack(alignment: .leading, spacing: 3) {
               Text(app.name).font(.headline)
-              if !app.appDescription.isEmpty { Text(app.appDescription).foregroundStyle(.secondary) }
+              Text("Revision \(app.currentRevision)").font(.caption).foregroundStyle(.secondary)
             }
-            Spacer()
-            Button("Start") { conversation.startWebXDC(app); dismiss() }
-          }.padding(.vertical, 6)
+            .padding(.vertical, 3).tag(app.id)
+          }.frame(minWidth: 160, idealWidth: 205)
+          if let app = library.apps.first(where: { $0.id == selectedID }) {
+            MacWebXDCAppDetails(app: app) {
+              conversation.startWebXDC(app)
+              dismiss()
+            }.id(app.id)
+          } else {
+            ContentUnavailableView("Select an App", systemImage: "app")
+          }
         }
       }
       if let error { Text(error).foregroundStyle(.red).textSelection(.enabled) }
-    }.padding(20).frame(width: 580, height: 420).onAppear { library.reload() }
+    }.padding(20).frame(minWidth: 690, minHeight: 450)
+      .onAppear {
+        library.reload()
+        selectedID = conversation.webXDC?.app.id ?? library.apps.first?.id
+      }
+      .alert("Create Webxdc App", isPresented: $creating) {
+        TextField("App name", text: $newName)
+        Button("Create", action: createApp)
+        Button("Cancel", role: .cancel) {}
+      }
+  }
+  private func createApp() {
+    do {
+      let app = try library.store.withLibraryLock {
+        try library.store.createApp(name: newName, description: "")
+      }
+      library.reload()
+      selectedID = app.id
+      error = nil
+    } catch { self.error = error.localizedDescription }
   }
   private func importApp() {
     let panel = NSOpenPanel()

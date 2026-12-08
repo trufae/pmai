@@ -23,7 +23,7 @@ final class MacConversation: Identifiable {
 
   func startWebXDC(_ app: WebXDCAppInfo) {
     guard !incognito else { return }
-    if webXDC?.app.id != app.id {
+    if webXDC?.app.id != app.id || webXDC?.app.currentRevision != app.currentRevision {
       stopWebXDC()
       webXDC = MacWebXDCSession(app: app, conversation: self)
     }
