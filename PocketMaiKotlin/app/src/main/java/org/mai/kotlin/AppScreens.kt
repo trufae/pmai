@@ -1123,10 +1123,18 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                 }
             }
             if (!searchOpen && !followLatest && list.canScrollForward) {
-                FilledTonalButton(onClick = { followLatest = true }, modifier = Modifier.align(Alignment.BottomCenter).padding(8.dp)) {
-                    Icon(Icons.Outlined.ArrowDownward, null, Modifier.size(18.dp))
+                val label = when {
+                    retry != null -> "Show retry status"
+                    replyError.isNotEmpty() -> "Show reply error"
+                    else -> "Jump to latest"
+                }
+                FilledTonalButton(onClick = { followLatest = true },
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(8.dp)
+                        .semantics { if (showIssue) liveRegion = LiveRegionMode.Polite }) {
+                    Icon(if (replyError.isNotEmpty() && retry == null) Icons.Outlined.ErrorOutline
+                        else Icons.Outlined.ArrowDownward, null, Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Jump to latest")
+                    Text(label)
                 }
             }
         }

@@ -1,5 +1,7 @@
 package org.mai.kotlin
 
+import android.net.Uri
+import android.util.Patterns
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -19,11 +21,17 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import java.text.NumberFormat
 
@@ -31,6 +39,22 @@ import java.text.NumberFormat
 @Composable internal fun ReplyIssue(retry: ReplyRetry?, error: String,
     onRetry: (() -> Unit)? = null, onChangeModel: (() -> Unit)? = null) {
     val colors = MaterialTheme.colorScheme
+    val message = retry?.error ?: error
+    val details = remember(message) {
+        buildAnnotatedString {
+            append(message)
+            val matches = Patterns.WEB_URL.matcher(message)
+            val style = TextLinkStyles(style = SpanStyle(textDecoration = TextDecoration.Underline))
+            while (matches.find()) {
+                val url = matches.group()?.trimEnd('.', ',', ';', ':') ?: continue
+                val uri = Uri.parse(url).normalizeScheme()
+                if ((uri.scheme == "https" || uri.scheme == "http") && !uri.host.isNullOrBlank() &&
+                    uri.encodedUserInfo == null) {
+                    addLink(LinkAnnotation.Url(uri.toString(), style), matches.start(), matches.start() + url.length)
+                }
+            }
+        }
+    }
     val title = if (retry == null) "Couldn’t finish the reply" else {
         val delay = NumberFormat.getNumberInstance().apply { maximumFractionDigits = 1 }.format(retry.delaySeconds)
         "Retry ${retry.attempt} of ${retry.limit} · ${delay}s delay"
@@ -51,7 +75,7 @@ import java.text.NumberFormat
                 Text(title, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.titleSmall)
             }
             SelectionContainer {
-                Text(retry?.error ?: error, style = MaterialTheme.typography.bodyMedium)
+                Text(details, style = MaterialTheme.typography.bodyMedium)
             }
             if (retry == null && (onRetry != null || onChangeModel != null)) {
                 val buttons = ButtonDefaults.textButtonColors(contentColor = colors.onErrorContainer)
