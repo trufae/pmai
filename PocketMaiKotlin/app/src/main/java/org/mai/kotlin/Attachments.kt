@@ -5,12 +5,15 @@ import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.webkit.MimeTypeMap
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.UUID
+
+internal const val maxExtractedTextBytes = 1_500_000
 
 data class Attachment(val path: String, val name: String, val mime: String) {
     fun json() = JSONObject().put("path", path).put("name", name).put("mime", mime)
@@ -21,12 +24,19 @@ data class Attachment(val path: String, val name: String, val mime: String) {
 }
 
 internal object AttachmentImporter {
-    suspend fun import(context: Context, uri: Uri, canAttachImages: Boolean): List<Attachment> {
+    suspend fun import(context: Context, uri: Uri, canAttachImages: Boolean, mimeHint: String?): List<Attachment> {
         val root = context.filesDir.resolve("pocketmai/incoming").apply { mkdirs() }
         val name = context.sharedFilename(uri) ?: "document"
         val mime = context.contentResolver.getType(uri) ?: "application/octet-stream"
-        if (mime.startsWith("image/")) {
-            require(canAttachImages) { "This host does not accept photos. Choose another chat to attach the image." }
+        if (isSharedImage(mime, name, mimeHint)) {
+            if (!canAttachImages) {
+                val text = context.recognizeSharedImage(uri)
+                require(text.isNotBlank()) { "No text was found in $name. Choose an image with readable text." }
+                val file = root.resolve("${UUID.randomUUID()}.document")
+                try {
+                    return listOf(extractedTextAttachment(file, name, text))
+                } catch (error: Exception) { file.delete(); throw error }
+            }
             val bitmap = context.decodeSharedImage(uri)
             val file = root.resolve("${UUID.randomUUID()}.jpg")
             try {
@@ -68,10 +78,21 @@ internal object AttachmentImporter {
 
     private fun pdfTextAttachment(file: File, name: String, text: String): Attachment {
         require(text.isNotBlank()) { "No text was found in the PDF." }
-        require(text.toByteArray().size <= maxPdfTextBytes) { "The extracted document text exceeds 1.5 MB." }
+        return extractedTextAttachment(file, name, text)
+    }
+
+    private fun extractedTextAttachment(file: File, name: String, text: String): Attachment {
+        require(text.toByteArray().size <= maxExtractedTextBytes) { "The extracted text exceeds 1.5 MB." }
         file.writeText(text)
         return Attachment(file.path, "$name.md", "text/markdown")
     }
+}
+
+internal fun isSharedImage(mime: String?, name: String?, mimeHint: String?): Boolean {
+    if (mime != null && mime != "application/octet-stream" && mime != "*/*") return mime.startsWith("image/")
+    val extension = name?.substringAfterLast('.', "")?.lowercase()
+    return mimeHint?.startsWith("image/") == true || (extension != null &&
+        MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension)?.startsWith("image/") == true)
 }
 
 internal suspend fun Context.copySharedAttachment(uri: Uri, destination: File) {

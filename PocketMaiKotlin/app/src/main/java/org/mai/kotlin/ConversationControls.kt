@@ -50,13 +50,13 @@ internal fun Modifier.handleHardwareEnter(onSend: () -> Unit, onNewLine: () -> U
 @Composable internal fun rememberDraftAttachmentPicker(state: AppState, model: MaiViewModel): (String, DraftAttachmentSource) -> Unit {
     var pickerTarget by rememberSaveable { mutableStateOf<String?>(null) }
     var pickerCanAttachImages by rememberSaveable { mutableStateOf(false) }
-    fun receive(uris: List<Uri>) {
+    fun receive(uris: List<Uri>, mimeHint: String? = null) {
         val target = pickerTarget ?: return
         pickerTarget = null
-        model.importDraftAttachments(target, uris, pickerCanAttachImages)
+        model.importDraftAttachments(target, uris, pickerCanAttachImages, mimeHint)
     }
-    val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(8), ::receive)
-    val documents = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments(), ::receive)
+    val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(8)) { receive(it, "image/*") }
+    val documents = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { receive(it) }
     val error = model.attachmentError
     if (error != null) AlertDialog(
         onDismissRequest = model::dismissAttachmentError,
@@ -95,7 +95,9 @@ internal fun Modifier.handleHardwareEnter(onSend: () -> Unit, onNewLine: () -> U
             else Icon(Icons.Outlined.Add, "Add to message")
         }
         DropdownMenu(menu, { menu = false }) {
-            if (state.canAttachImagesTo(draftKey)) DropdownMenuItem(text = { Text("Photos") }, leadingIcon = { Icon(Icons.Outlined.Photo, null) },
+            DropdownMenuItem(
+                text = { Text(if (state.canAttachImagesTo(draftKey)) "Photos" else "Text from photos") },
+                leadingIcon = { Icon(Icons.Outlined.Photo, null) },
                 onClick = {
                     if (draftKey != null) pick(draftKey, DraftAttachmentSource.Photos)
                     menu = false

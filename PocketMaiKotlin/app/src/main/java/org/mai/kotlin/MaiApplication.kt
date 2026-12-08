@@ -667,7 +667,7 @@ class MaiViewModel(application: Application, private val saved: SavedStateHandle
 
     fun command(action: String, vararg fields: Pair<String, String>) = repository.execute(action, *fields)
 
-    internal fun importDraftAttachments(key: String, uris: List<Uri>, canAttachImages: Boolean) {
+    internal fun importDraftAttachments(key: String, uris: List<Uri>, canAttachImages: Boolean, mimeHint: String?) {
         if (key.isIncognitoDraft() || uris.isEmpty() || importingAttachmentsFor != null) return
         importingAttachmentsFor = key
         attachmentError = null
@@ -679,7 +679,7 @@ class MaiViewModel(application: Application, private val saved: SavedStateHandle
                 withContext(Dispatchers.IO) {
                     for (uri in uris) {
                         ensureActive()
-                        staged += AttachmentImporter.import(context, uri, canAttachImages)
+                        staged += AttachmentImporter.import(context, uri, canAttachImages, mimeHint)
                         require(staged.size <= maxDraftAttachments) { "Attach at most $maxDraftAttachments items per message." }
                     }
                 }

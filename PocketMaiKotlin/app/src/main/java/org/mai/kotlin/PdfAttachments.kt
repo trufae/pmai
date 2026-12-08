@@ -17,7 +17,6 @@ import java.io.StringWriter
 import java.util.UUID
 
 private const val maxScanPages = 12
-internal const val maxPdfTextBytes = 1_500_000
 
 internal fun isPdf(mime: String?, name: String?): Boolean = mime == "application/pdf" || name?.endsWith(".pdf", true) == true
 
@@ -40,7 +39,7 @@ internal suspend fun Context.readPdfPages(file: File): List<String> {
                 super.endPage(page)
                 val text = pageText.toString().trim()
                 totalBytes += text.toByteArray().size
-                require(totalBytes <= maxPdfTextBytes) { "The extracted document text exceeds 1.5 MB." }
+                require(totalBytes <= maxExtractedTextBytes) { "The extracted document text exceeds 1.5 MB." }
                 pages[currentPageNo - 1] = text
                 pageText.buffer.setLength(0)
             }

@@ -32,7 +32,7 @@ import kotlinx.coroutines.withContext
 import java.util.Locale
 
 @Composable internal fun IncomingShareReview(
-    share: IncomingShareState, currentKey: String?, currentTitle: String,
+    share: IncomingShareState, currentKey: String?, currentTitle: String, currentChatAcceptsImages: Boolean,
     addToDraft: (String?) -> Unit, importArchive: (Uri) -> Unit, dismiss: () -> Unit,
     extractDocumentText: (List<Uri>) -> Unit, useOriginalDocuments: () -> Unit,
     transcriptionProviders: List<ProviderInfo>, selectedProviderID: String,
@@ -65,16 +65,21 @@ import java.util.Locale
                 }
                 val audio = mutableListOf<Uri>()
                 val extractable = mutableListOf<Uri>()
+                val images = mutableListOf<Uri>()
                 for (uri in content.uris) {
                     val mime = runCatching { context.contentResolver.getType(uri) }.getOrNull()
                     val name = runCatching { context.sharedFilename(uri) }.getOrNull()
                     val type = mime ?: content.mime
                     when {
                         sharedAudioMime(mime, name, content.mime) != null -> audio.add(uri)
-                        type?.startsWith("image/") == true || isPdf(type, name) -> extractable.add(uri)
+                        isSharedImage(mime, name, content.mime) -> {
+                            images.add(uri)
+                            extractable.add(uri)
+                        }
+                        isPdf(type, name) -> extractable.add(uri)
                     }
                 }
-                SharedFileActions(markdown, extractable, audio, ready = true)
+                SharedFileActions(markdown, extractable, images, audio, ready = true)
             }
         }
     }
@@ -133,8 +138,12 @@ import java.util.Locale
             }
             if ((actions.ready || content.uris.isEmpty()) && audio.isEmpty()) {
                 val textOnly = extracted != null && remaining.isEmpty()
+                val imageText = !currentChatAcceptsImages && actions.images.any { it in remaining }
                 if (currentKey != null) ListItem(headlineContent = { Text(if (textOnly) "Add text to current chat" else "Add to current chat") },
-                    supportingContent = { Text(currentTitle, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    supportingContent = {
+                        Text(currentTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (imageText) Text("Photos are added as recognized text.")
+                    },
                     leadingContent = { Icon(Icons.AutoMirrored.Outlined.Chat, null) },
                     modifier = Modifier.clickable(enabled = !share.busy) { addToDraft(currentKey) })
                 ListItem(headlineContent = { Text(if (textOnly) "Add text to a new chat" else "New chat on this device") },
@@ -158,4 +167,4 @@ import java.util.Locale
 }
 
 private data class SharedFileActions(val markdown: Uri? = null, val extractable: List<Uri> = emptyList(),
-    val audio: List<Uri> = emptyList(), val ready: Boolean = false)
+    val images: List<Uri> = emptyList(), val audio: List<Uri> = emptyList(), val ready: Boolean = false)

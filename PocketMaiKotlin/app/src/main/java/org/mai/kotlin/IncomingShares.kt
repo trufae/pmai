@@ -172,7 +172,7 @@ internal class IncomingShares(
             try {
                 withContext(Dispatchers.IO) {
                     for (uri in current.remainingFiles) {
-                        staged += AttachmentImporter.import(context, uri, canAttachImages)
+                        staged += AttachmentImporter.import(context, uri, canAttachImages, content.mime)
                         require(staged.size <= maxDraftAttachments) { "Attach at most $maxDraftAttachments items per message." }
                     }
                 }

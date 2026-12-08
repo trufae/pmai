@@ -266,6 +266,7 @@ private enum class ProviderRoute { ChooseModel, SetUp }
     }
     IncomingShareReview(share, state.draftKey.takeUnless { state.isIncognito },
         state.activeTitle.takeUnless { state.isIncognito }.orEmpty(),
+        currentChatAcceptsImages = state.canAttachImagesTo(state.draftKey),
         addToDraft = { key -> model.incomingShares.addToDraft(key, state.canAttachImagesTo(key)) },
         importArchive = model.conversationFiles::import, dismiss = model.incomingShares::dismiss,
         extractDocumentText = model.incomingShares::extractDocumentText, useOriginalDocuments = model.incomingShares::useOriginalDocuments,

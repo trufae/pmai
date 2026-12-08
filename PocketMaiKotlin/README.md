@@ -101,7 +101,8 @@ native build automatically. Each variant has separate staged native libraries.
   In a pmai chat, the picker also lists the paired host’s saved message templates.
   PDF text is extracted on Android. Pages without selectable text are sent as
   images when the chat accepts images, or read with on-device text recognition
-  for a text-only host.
+  for a text-only host. Use **Add to message → Text from photos** in a text-only
+  host chat to attach the text recognized in a photo or screenshot.
   Activity recreation retains Swift state and active work;
   the composer draft is saved by the Android ViewModel.
 * **Voice:** tap the microphone to dictate at the cursor or replace selected
