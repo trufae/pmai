@@ -133,6 +133,7 @@ data class AppState(
     val agentProfiles: List<AgentProfile> = emptyList(),
     val currentAgentName: String = "",
     val webXdcApps: List<XdcApp> = emptyList(),
+    val webXdcHelloWorldPrompt: String = "",
 ) {
     val isRemote get() = remote.hostID.isNotEmpty()
     val isIncognito get() = incognito && !isRemote
@@ -180,6 +181,7 @@ data class AppState(
                 webXdcApps = j.optJSONArray("webXdcApps").objects().map {
                     XdcApp(it.getString("id"), it.getString("name"), it.optString("description"), it.getInt("revision"))
                 },
+                webXdcHelloWorldPrompt = j.optString("webXdcHelloWorldPrompt"),
                 baseURL = j.optString("baseURL"), apiKey = j.optString("apiKey"), model = j.optString("model"),
                 chatID = j.optString("chatID"), title = j.optString("title", "New chat"),
                 incognito = j.optBoolean("incognito"),

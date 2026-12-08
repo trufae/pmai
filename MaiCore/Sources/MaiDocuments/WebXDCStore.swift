@@ -45,6 +45,9 @@ public enum WebXDCError: LocalizedError {
 }
 
 public struct WebXDCStore: Sendable {
+  public static let helloWorldPrompt =
+    "Create a WebXDC app called Hello World that displays “Hello, world!”. Use the WebXDC tools to save it in Apps."
+
   public let rootURL: URL
 
   public init(rootURL: URL) { self.rootURL = rootURL }

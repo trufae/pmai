@@ -312,7 +312,7 @@ private enum class ProviderRoute { ChooseModel, SetUp }
         val key = localDraftKey(id)
         if (state.draftKey == key) {
             if (model.drafts.value[key]?.text.isNullOrEmpty()) {
-                model.draft("Create a WebXDC app called Hello World that displays “Hello, world!”. Use the WebXDC tools to save it in Apps.", key)
+                model.draft(state.webXdcHelloWorldPrompt, key)
             }
             openingWebXdcChatID = null
             navigate(Destination.Chats)

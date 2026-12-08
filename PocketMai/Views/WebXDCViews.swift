@@ -1077,6 +1077,7 @@ enum WebXDCRuntimePolicy {
 // MARK: - Apps panel
 
 struct WebXDCAppsPanel: View {
+  let onCreate: () -> Void
   @EnvironmentObject private var store: AppStore
   @Environment(\.dismiss) private var dismiss
   @State private var path: [UUID] = []
@@ -1090,10 +1091,7 @@ struct WebXDCAppsPanel: View {
     NavigationStack(path: $path) {
       List {
         if apps.isEmpty {
-          Text(
-            "No apps yet. Enable the WebXDC Apps tool in a chat and ask the assistant to create one, or import a .xdc file."
-          )
-          .foregroundStyle(.secondary)
+          Text("No apps yet.").foregroundStyle(.secondary)
         }
         ForEach(apps) { app in
           NavigationLink(value: app.id) {
@@ -1117,7 +1115,10 @@ struct WebXDCAppsPanel: View {
         ) { reload() }
       }
       .toolbar {
-        ToolbarItem(placement: .cancellationAction) {
+        ToolbarItemGroup(placement: .cancellationAction) {
+          Button(action: onCreate) {
+            Label("Create", systemImage: "plus")
+          }
           Button {
             showingImporter = true
           } label: {

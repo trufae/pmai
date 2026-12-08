@@ -1203,6 +1203,17 @@ final class AppStore: ObservableObject {
     createAndSelectNewConversation(languageOverrideIdentifier: inheritedLanguageOverride)
   }
 
+  func newWebXDCConversation() {
+    conversationSelectionGeneration += 1
+    let languageOverride = currentConversation?.effectiveLanguageOverrideIdentifier
+    discardSelectedDisposableConversation()
+    let id = createAndSelectNewConversation(languageOverrideIdentifier: languageOverride) { conversation in
+      conversation.toolsEnabled = true
+      conversation.toolSelection = ToolSelection(native: [.webxdc])
+    }
+    replaceComposerDraft(with: WebXDCStore.helloWorldPrompt, in: id)
+  }
+
   func createAccessoryConversation() -> UUID {
     let conversation = makeNewConversation()
     conversations.insert(conversation, at: 0)
@@ -1446,15 +1457,20 @@ final class AppStore: ObservableObject {
     return conversation
   }
 
-  private func createAndSelectNewConversation(languageOverrideIdentifier: String? = nil) {
+  @discardableResult
+  private func createAndSelectNewConversation(languageOverrideIdentifier: String? = nil,
+    configure: (inout Conversation) -> Void = { _ in }
+  ) -> UUID {
     var conversation = makeNewConversation()
     conversation.languageOverrideIdentifier = Conversation.normalizedLanguageOverride(
       languageOverrideIdentifier)
+    configure(&conversation)
     conversations.insert(conversation, at: 0)
     sortConversations()
     setSelectedConversationID(conversation.id)
     selectedConversationIDs.removeAll()
     saveConversations()
+    return conversation.id
   }
 
   private func setSelectedConversationID(_ id: UUID?) {

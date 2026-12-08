@@ -35,6 +35,7 @@ struct ContentView: View {
   @State private var sidebarSelectionGeneration = 0
   @State private var isShowingBookmarksFolder = false
   @State private var sidebarIsCollapsed = false
+  @State private var creatingWebXDCApp = false
   @State private var keyboardNavigation = false
 
   private struct RemoteConnectionLifecycle: Equatable {
@@ -369,9 +370,18 @@ struct ContentView: View {
       isPresented: Binding(
         get: { store.showingWebXDCApps },
         set: { store.showingWebXDCApps = $0 }),
-      onDismiss: { store.pendingWebXDCImports.removeAll() }
+      onDismiss: {
+        store.pendingWebXDCImports.removeAll()
+        if creatingWebXDCApp {
+          creatingWebXDCApp = false
+          openWebXDCBuilder()
+        }
+      }
     ) {
-      WebXDCAppsPanel()
+      WebXDCAppsPanel(onCreate: {
+        creatingWebXDCApp = true
+        store.showingWebXDCApps = false
+      })
         .environmentObject(store)
     }
     .onChange(of: showingSettings) { _, isShowing in
@@ -677,6 +687,15 @@ struct ContentView: View {
   private func newIncognitoChat() {
     setWorkspaceVisible(false)
     closeHistoryPanel { showingIncognito = true }
+  }
+
+  private func openWebXDCBuilder() {
+    sidebarSelectionGeneration += 1
+    hosts.selectHost(nil, isOffline: store.settings.isOffline)
+    isShowingBookmarksFolder = false
+    setWorkspaceVisible(false)
+    closeHistoryPanel()
+    store.newWebXDCConversation()
   }
 
   private func browseFiles(folderID: String? = nil, cwd: String? = nil) {

@@ -737,6 +737,7 @@ import Observation
     let snapshot = MobileSnapshotFields(values: [
       "ready": true, "awake": awake.isEnabled,
       "webXdcApps": tools.webxdc.snapshot,
+      "webXdcHelloWorldPrompt": WebXDCStore.helloWorldPrompt,
       "agentProfiles": chat.agentProfiles.map {
         ["id": $0.id.uuidString, "name": $0.name, "providerID": $0.providerID, "model": $0.model,
           "promptID": $0.promptID?.uuidString ?? "", "tools": $0.toolNames.sorted(),
