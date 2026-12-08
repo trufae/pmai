@@ -644,13 +644,13 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
             }
         }
     }
-    if (newChatOptions) NewChatSheet(state,
+    if (newChatOptions) NewChatSheet(state, model,
         onDismiss = { newChatOptions = false },
         onStart = { agentID ->
             newChatOptions = false
             if (remote) {
                 showRemoteArchive = false
-                model.command("remoteOpen", "cwd" to state.remote.folder)
+                model.command("remoteOpen", "cwd" to state.remote.folder, "hostID" to state.remote.hostID, "agentID" to agentID)
             } else model.command("new", "agentID" to agentID)
             onOpen()
         },
@@ -884,9 +884,11 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                 if (state.awake) AwakeIndicator()
                 Column(Modifier.weight(1f, fill = false)) {
                     Text(state.activeTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    val contextLabel = if (state.isRemote) state.remote.workspaceLabel
-                        else listOf(state.currentAgentName, state.model).filter(String::isNotBlank).joinToString(" · ")
-                            .ifBlank { "Choose a model" }
+                    val contextLabel = if (state.isRemote) {
+                        val agent = state.remote.options.firstOrNull { it.id == "agent" }?.displayValue.orEmpty()
+                        listOf(agent, state.remote.workspaceLabel).filter(String::isNotBlank).joinToString(" · ")
+                    } else listOf(state.currentAgentName, state.model).filter(String::isNotBlank).joinToString(" · ")
+                        .ifBlank { "Choose a model" }
                     val subtitle = if (savedChat?.isArchived == true) "Archived · $contextLabel" else contextLabel
                     Text(subtitle,
                         style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1267,12 +1269,17 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
     }
 }
 
-@Composable private fun NewChatSheet(state: AppState,
+@Composable private fun NewChatSheet(state: AppState, model: MaiViewModel,
     onDismiss: () -> Unit, onStart: (String) -> Unit, onIncognito: () -> Unit, onManageAgents: () -> Unit) {
     val remote = state.isRemote
     val location = if (remote) state.remote.workspaceLabel else "On this device"
     val canStart = if (remote) !state.remote.busy && !state.remote.discovering else !state.generating
     val canStartIncognito = !state.generating && !state.remote.busy
+    val host = state.remote
+    fun loadHostAgents() = model.command("remoteNewChatAgents", "hostID" to host.hostID, "cwd" to host.folder)
+    LaunchedEffect(host.hostID, host.folder, host.discovering) {
+        if (remote && !host.discovering) loadHostAgents()
+    }
     ModalBottomSheet(onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(bottom = 16.dp)) {
@@ -1286,7 +1293,23 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                     leadingContent = { Icon(Icons.Outlined.Lock, null) },
                     modifier = Modifier.clickable(enabled = canStartIncognito, role = Role.Button, onClick = onIncognito))
             }
-            if (!remote) {
+            if (remote) {
+                if (host.loadingNewChatAgents) item {
+                    LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 24.dp))
+                }
+                if (host.newChatAgentsError.isNotEmpty()) item {
+                    ListItem(headlineContent = { Text("Couldn’t load host agents") },
+                        supportingContent = { Text(host.newChatAgentsError, maxLines = 3, overflow = TextOverflow.Ellipsis) },
+                        trailingContent = { TextButton(onClick = ::loadHostAgents) { Text("Retry") } })
+                }
+                if (host.newChatAgents.isNotEmpty()) item { HorizontalDivider(); SectionLabel("Host agents") }
+                items(host.newChatAgents, key = { it.id }) { agent ->
+                    ListItem(headlineContent = { Text(agent.name) }, supportingContent = {
+                        if (agent.detail.isNotBlank()) Text(agent.detail, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }, leadingContent = { Icon(Icons.Outlined.PersonOutline, null) },
+                        modifier = Modifier.clickable(enabled = canStart, role = Role.Button) { onStart(agent.id) })
+                }
+            } else {
                 if (state.agentProfiles.isNotEmpty()) item { HorizontalDivider(); SectionLabel("Agents") }
                 items(state.agentProfiles, key = { it.id }) { profile ->
                     ListItem(headlineContent = { Text(profile.name) }, supportingContent = { Text(profile.summary(state)) },

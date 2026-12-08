@@ -360,7 +360,13 @@ import Observation
       case "host": remote.selectHost(value("id"))
       case "local": remote.disconnect(); remote.selectedHostID = ""; remote.conversationID = ""
       case "folder": remote.selectFolder(value("cwd"))
-      case "remoteOpen": remote.open(value("id"), cwd: value("cwd"))
+      case "remoteOpen":
+        if let host = command["hostID"], host != remote.selectedHostID {
+          throw JSONRPCError.invalidParams("The selected host changed. Open New chat again.")
+        }
+        remote.open(value("id"), cwd: value("cwd"), agentID: value("agentID").isEmpty ? nil : value("agentID"))
+      case "remoteNewChatAgents":
+        remote.loadNewChatAgents(hostID: value("hostID"), cwd: value("cwd"))
       case "remoteForeground": remote.resumeConnectionOnForeground()
       case "remoteOrganizeChat":
         guard let action = ACPSessionAction(rawValue: value("organizeAction")) else { throw CocoaError(.coderInvalidValue) }

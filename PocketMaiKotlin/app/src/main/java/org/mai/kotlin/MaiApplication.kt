@@ -47,6 +47,7 @@ data class Prompt(val id: String, val name: String, val text: String)
 data class ChatDeletion(val id: String, val target: ChatTarget)
 data class WorktreeOpenReceipt(val id: String, val error: String, val created: Boolean)
 data class Host(val id: String, val name: String, val address: String, val pinned: Boolean, val connected: Boolean)
+data class HostChatAgent(val id: String, val name: String, val detail: String)
 data class Folder(val cwd: String, val name: String)
 data class ConsoleEntry(val id: String, val command: String, val output: String, val error: Boolean, val complete: Boolean)
 data class RemoteFile(val path: String, val name: String, val directory: Boolean)
@@ -84,6 +85,9 @@ data class RemoteState(
     val canRewind: Boolean = false,
     val canPinMessages: Boolean = false,
     val canInspectAgents: Boolean = false,
+    val newChatAgents: List<HostChatAgent> = emptyList(),
+    val loadingNewChatAgents: Boolean = false,
+    val newChatAgentsError: String = "",
     val canReplayPrompt: Boolean = false,
     val canAttachImages: Boolean = false,
     val canOrganizeSessions: Boolean = false,
@@ -207,6 +211,11 @@ data class AppState(
                     canRewind = r.optBoolean("canRewind"),
                     canPinMessages = r.optBoolean("canPinMessages"),
                     canInspectAgents = r.optBoolean("canInspectAgents"),
+                    newChatAgents = r.optJSONArray("newChatAgents").objects().map {
+                        HostChatAgent(it.getString("id"), it.getString("name"), it.optString("detail"))
+                    },
+                    loadingNewChatAgents = r.optBoolean("loadingNewChatAgents"),
+                    newChatAgentsError = r.optString("newChatAgentsError"),
                     canReplayPrompt = r.optBoolean("canReplayPrompt"),
                     canAttachImages = r.optBoolean("canAttachImages"),
                     canOrganizeSessions = r.optBoolean("canOrganizeSessions"),

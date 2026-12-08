@@ -29,6 +29,7 @@ private struct RemoteConversation: Codable, Identifiable, Sendable {
   var messages: [RemoteMessage] = []
   var isPinned: Bool?
   var isArchived: Bool?
+  var pendingAgentID: String?
 
   var hasSavedHistory: Bool {
     !AgentChat.isPlaceholderTitle(title) || !messages.isEmpty || isPinned != nil || isArchived != nil
@@ -69,6 +70,10 @@ private typealias RemoteMessage = ACPConversationMessage
   private var canAttachImages = false
   private var canReplayPrompt = false
   private var canInspectAgents = false
+  private var newChatAgents: [RemoteChatAgent] = []
+  private var loadingNewChatAgents = false
+  private var newChatAgentsError = ""
+  @ObservationIgnored private var newChatAgentsTask: Task<Void, Never>?
   private var messages: [RemoteMessage] = []
   private var cachedHistory: [RemoteMessage]?
   private var permission: (id: UUID, request: JSONValue)?
@@ -221,15 +226,23 @@ private typealias RemoteMessage = ACPConversationMessage
     try await persist()
   }
 
-  @discardableResult func open(_ id: String, cwd: String, hostID: String? = nil) -> Bool {
+  @discardableResult func open(_ id: String, cwd: String, hostID: String? = nil, agentID: String? = nil) -> Bool {
     let targetHost = hostID ?? selectedHostID
     guard !busy, let index = bookmarks.firstIndex(where: { $0.id == targetHost }),
       id.isEmpty || bookmarks[index].sessions.contains(where: { $0.id == id })
     else { return false }
+    if let agentID {
+      guard id.isEmpty, targetHost == selectedHostID, cwd == selectedFolder,
+        newChatAgents.contains(where: { $0.id == agentID })
+      else {
+        error = "Reopen New chat to choose an available agent on this host."
+        return false
+      }
+    }
     disconnect()
     selectedHostID = targetHost
     if id.isEmpty {
-      let conversation = RemoteConversation(cwd: cwd.isEmpty ? selectedFolder : cwd)
+      let conversation = RemoteConversation(cwd: cwd.isEmpty ? selectedFolder : cwd, pendingAgentID: agentID)
       bookmarks[index].sessions.append(conversation)
       conversationID = conversation.id
     } else { conversationID = id }
@@ -262,19 +275,41 @@ private typealias RemoteMessage = ACPConversationMessage
         self.messages = []
       }
       let sessionID = try await client.connect()
+      try Task.checkCancellation()
+      guard self.generation == attempt, let index = self.index,
+        let current = self.bookmarks[index].sessions.firstIndex(where: { $0.id == session.id }) else { return }
+      self.bookmarks[index].sessions[current].sessionID = sessionID
+      let agentOptions: [RemoteSessionOption]?
+      if let agentID = session.pendingAgentID {
+        // Keep the new session's ID before applying the profile so retrying the
+        // setup after a disconnect reopens the same empty conversation.
+        try await self.persist()
+        try Task.checkCancellation()
+        guard self.generation == attempt else { return }
+        let updated = try await client.setConfigurationOption(id: "agent", value: .string(agentID))
+        try Task.checkCancellation()
+        guard self.generation == attempt, let index = self.index,
+          let current = self.bookmarks[index].sessions.firstIndex(where: { $0.id == session.id }) else { return }
+        guard updated.contains(where: { $0.id == "agent" && $0.currentValue == .string(agentID) }) else {
+          throw JSONRPCError.invalidParams("The host did not confirm the selected agent.")
+        }
+        self.bookmarks[index].sessions[current].pendingAgentID = nil
+        agentOptions = updated
+      } else {
+        agentOptions = nil
+      }
       if session.sessionID != nil { try await client.resumeUpdates() }
       try Task.checkCancellation()
-      guard self.generation == attempt, let index = self.index else { return }
+      guard self.generation == attempt else { return }
       self.finishHistoryReplay()
-      if let current = self.bookmarks[index].sessions.firstIndex(where: { $0.id == session.id }) {
-        self.bookmarks[index].sessions[current].sessionID = sessionID
-      }
       let canRewind = await client.historyRewindSupported()
       let canPinMessages = await client.messagePinningSupported()
       let canAttachImages = await client.promptImagesSupported()
       let canReplayPrompt = await client.promptReplaySupported()
       let canInspectAgents = await client.workspaceAgentsSupported()
-      let options = try await client.configurationOptions()
+      let options: [RemoteSessionOption]
+      if let agentOptions { options = agentOptions }
+      else { options = try await client.configurationOptions() }
       let isConnected = await client.isConnected
       try Task.checkCancellation()
       guard self.generation == attempt else { return }
@@ -293,6 +328,50 @@ private typealias RemoteMessage = ACPConversationMessage
       self.reconnectDelay = 1
       self.refreshLegacyCapabilities(hostID: hostID, profile: profile, generation: attempt)
     }
+  }
+
+  func loadNewChatAgents(hostID: String, cwd: String) {
+    guard hostID == selectedHostID, cwd == selectedFolder,
+      newChatAgentsTask == nil, let index else { return }
+    let profile = bookmarks[index].profile
+    let fallback = profile.backend == .openCode ? [] : options.first { $0.id == "agent" }?.choices.map {
+      RemoteChatAgent(id: $0.id, name: $0.name, detail: "")
+    } ?? []
+    let attempt = generation
+    loadingNewChatAgents = true
+    newChatAgents = []
+    newChatAgentsError = ""
+    newChatAgentsTask = Task {
+      defer {
+        if !Task.isCancelled {
+          self.loadingNewChatAgents = false
+          self.newChatAgentsTask = nil
+        }
+      }
+      do {
+        let client = try profile.makeSession(cwd: cwd)
+        let result: Result<[RemoteChatAgent], any Error>
+        do { result = .success(try await client.newChatAgents()) }
+        catch { result = .failure(error) }
+        await client.disconnect()
+        try Task.checkCancellation()
+        guard self.generation == attempt, self.selectedFolder == cwd else { return }
+        let agents = try result.get()
+        self.newChatAgents = agents.isEmpty ? fallback : agents
+      } catch {
+        if !Task.isCancelled, self.generation == attempt, self.selectedFolder == cwd {
+          self.newChatAgentsError = error.localizedDescription
+        }
+      }
+    }
+  }
+
+  private func clearNewChatAgents() {
+    newChatAgentsTask?.cancel()
+    newChatAgentsTask = nil
+    loadingNewChatAgents = false
+    newChatAgentsError = ""
+    newChatAgents = []
   }
 
   func workspaceAgentRequest(hostID: String, chatID: String, agentID: String?) async throws -> String {
@@ -887,11 +966,13 @@ private typealias RemoteMessage = ACPConversationMessage
       status = "Disconnected"
     }
     workspace.close()
+    clearNewChatAgents()
     selectedFolder = cwd
   }
 
   func disconnect() {
     workspace.close()
+    clearNewChatAgents()
     finishHistoryReplay(discard: true)
     generation += 1
     reconnectTask?.cancel()
@@ -1138,6 +1219,8 @@ private typealias RemoteMessage = ACPConversationMessage
       "activeReplyID": activeReplyID?.uuidString ?? "",
       "canRewind": canRewind, "canReplayPrompt": canReplayPrompt, "canAttachImages": canAttachImages,
       "canPinMessages": canPinMessages, "canInspectAgents": canInspectAgents,
+      "newChatAgents": newChatAgents.map { ["id": $0.id, "name": $0.name, "detail": $0.detail] },
+      "loadingNewChatAgents": loadingNewChatAgents, "newChatAgentsError": newChatAgentsError,
       "canForkWorktreeChat": connected && selected?.profile.backend != .openCode
         && selected?.sessions.contains(where: {
           $0.id == conversationID && $0.cwd == selectedFolder && $0.sessionID != nil && $0.hasSavedHistory
