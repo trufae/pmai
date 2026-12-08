@@ -178,6 +178,7 @@ native build automatically. Each variant has separate staged native libraries.
   exports the active revision's files. Apps run in WebView
   with distinct HTTPS origins and storage, persisted/replayed status updates,
   explicit chat-composer handoff and per-app inference/internet permissions.
+  Reimporting a removed app starts with fresh permissions and WebView storage.
   The public PocketMai JavaScript API is generated from MaiCore's shared implementation.
   Inference uses the Swift provider without exposing API keys to JavaScript.
 

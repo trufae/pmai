@@ -33,6 +33,7 @@ import androidx.webkit.WebViewFeature
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -49,7 +50,10 @@ import java.util.UUID
 data class XdcRevision(val number: Int, val note: String, val date: Double)
 
 data class XdcApp(val id: String, val name: String, val description: String, val revision: Int? = null,
-    val revisions: List<XdcRevision> = emptyList())
+    val revisions: List<XdcRevision> = emptyList(), val installationID: String? = null) {
+    internal val permissionStore get() = "xdc-${installationID ?: id}"
+    internal val webHost get() = installationID?.let { "pocketmai-$it.invalid" } ?: "${id.lowercase(Locale.ROOT)}.webxdc.local"
+}
 
 internal const val webXdcMime = "application/webxdc+zip"
 internal fun isWebXdcMime(mime: String?): Boolean =
@@ -86,7 +90,10 @@ internal class XdcLibrary(private val context: Context) {
 
     fun app(id: String): XdcApp {
         val metadata = JSONObject(directory(id).resolve("metadata.json").readText())
-        return XdcApp(id, metadata.getString("name"), metadata.optString("description"))
+        val installationID = metadata.optString("installationID").takeIf { value ->
+            runCatching { UUID.fromString(value).toString() == value }.getOrDefault(false)
+        }
+        return XdcApp(id, metadata.getString("name"), metadata.optString("description"), installationID = installationID)
     }
     fun apps(): List<XdcApp> = root.listFiles().orEmpty().filter { it.name.matches(Regex("[a-f0-9]{40}")) }
         .map { app(it.name) }.sortedBy { it.name.lowercase() }
@@ -115,14 +122,24 @@ internal class XdcLibrary(private val context: Context) {
                 archive.inputStream().use { XdcArchive.extract(it, staging.resolve("content")) }
                 val manifest = staging.resolve("content/manifest.toml").takeIf { it.isFile }?.readText().orEmpty()
                 fun field(name: String) = Regex("(?m)^\\s*$name\\s*=\\s*\"([^\"]*)\"").find(manifest)?.groupValues?.get(1)
-                val metadata = JSONObject().put("name", field("name") ?: "WebXDC app").put("description", field("description").orEmpty())
+                val metadata = JSONObject().put("name", field("name") ?: "WebXDC app")
+                    .put("description", field("description").orEmpty())
+                    .put("installationID", UUID.randomUUID().toString())
                 staging.resolve("metadata.json").writeText(metadata.toString())
-                check(staging.renameTo(directory(id))) { "Cannot save imported app" }
+                val destination = directory(id)
+                check(staging.renameTo(destination) || destination.isDirectory) { "Cannot save imported app" }
             } finally { staging.deleteRecursively() }
             return app(id)
         } finally { archive.delete() }
     }
     fun remove(id: String) { check(directory(id).deleteRecursively()) { "Cannot remove app" } }
+
+    fun clearPermissions(app: XdcApp) {
+        val prefs = context.getSharedPreferences(app.permissionStore, Context.MODE_PRIVATE)
+        if (prefs.all.isNotEmpty() && !context.deleteSharedPreferences(app.permissionStore)) {
+            check(prefs.edit().clear().commit()) { "App removed. PocketMai could not clear its old permissions." }
+        }
+    }
 }
 
 @Composable fun WebXdcLibrary(state: AppState, model: MaiViewModel, canCreate: Boolean, onCreate: () -> Unit,
@@ -135,6 +152,7 @@ internal class XdcLibrary(private val context: Context) {
     var importing by remember { mutableStateOf(false) }
     var reviewingID by rememberSaveable { mutableStateOf<String?>(null) }
     var removing by remember { mutableStateOf<XdcApp?>(null) }
+    var deleting by remember { mutableStateOf(false) }
     var browsing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(installedAppID) {
@@ -220,32 +238,57 @@ internal class XdcLibrary(private val context: Context) {
         RemoteWorkspaceScreen(state.remote, workspace, model, archivesOnly = true, onClose = { browsing = false })
     }
     val reviewing = allApps.firstOrNull { it.id == reviewingID }
-    if (reviewing != null && removing == null) WebXdcAppDetails(reviewing, library, state.webXdcRevisionReceipt, model,
+    if (reviewing != null && removing == null) WebXdcAppDetails(reviewing, library, state.webXdcUpdateReceipt, model,
         onDismiss = { reviewingID = null }, onRun = { reviewingID = null; onOpen(reviewing.id) },
         onRemove = { removing = reviewing })
-    removing?.let { app -> AlertDialog(onDismissRequest = { removing = null }, title = { Text("Remove ${app.name}?") },
-        text = { Text("Its saved status updates and permissions will also be deleted.") },
-        confirmButton = { TextButton(onClick = { scope.launch {
-            try {
-                if (app.revision == null) {
-                    withContext(Dispatchers.IO) { library.remove(app.id) }
-                    apps = withContext(Dispatchers.IO) { library.apps() }
-                } else model.command("removeWebXdcApp", "id" to app.id)
-                reviewingID = null
-            }
-            catch (e: Exception) { error = e.localizedMessage.orEmpty() }
-            removing = null
-        } }) { Text("Remove") } }, dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancel") } }) }
+    removing?.let { app ->
+        AlertDialog(onDismissRequest = { if (!deleting) removing = null }, title = { Text("Remove ${app.name}?") },
+            text = { Text("Its saved status updates and permissions will also be deleted.") },
+            confirmButton = {
+                TextButton(enabled = !deleting, onClick = {
+                    if (deleting) return@TextButton
+                    deleting = true
+                    error = ""
+                    scope.launch {
+                        try {
+                            if (app.revision == null) {
+                                withContext(Dispatchers.IO) { library.remove(app.id) }
+                                apps = apps.filterNot { it.id == app.id }
+                            } else {
+                                val requestID = UUID.randomUUID().toString().uppercase(Locale.ROOT)
+                                model.command("removeWebXdcApp", "id" to app.id, "requestID" to requestID)
+                                val receipt = requireNotNull(model.state.first {
+                                    it.webXdcUpdateReceipt?.id == requestID
+                                }.webXdcUpdateReceipt)
+                                check(receipt.error.isEmpty()) { receipt.error }
+                            }
+                            reviewingID = null
+                            withContext(Dispatchers.IO) { library.clearPermissions(app) }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (failure: Exception) {
+                            reviewingID = null
+                            error = failure.localizedMessage ?: "PocketMai could not remove this app."
+                        } finally {
+                            deleting = false
+                            removing = null
+                        }
+                    }
+                }) { Text(if (deleting) "Removing…" else "Remove") }
+            }, dismissButton = {
+                TextButton(enabled = !deleting, onClick = { removing = null }) { Text("Cancel") }
+            })
+    }
 }
 
 @Composable private fun WebXdcAppDetails(app: XdcApp, library: XdcLibrary, receipt: SettingsUpdateReceipt?, model: MaiViewModel,
     onDismiss: () -> Unit, onRun: () -> Unit, onRemove: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val prefs = remember(app.id) { context.getSharedPreferences("xdc-${app.id}", Context.MODE_PRIVATE) }
-    var inference by remember(app.id) { mutableStateOf(prefs.getBoolean("inference", false)) }
-    var internet by remember(app.id) { mutableStateOf(prefs.getBoolean("internet", false)) }
-    var chatBridge by remember(app.id) { mutableStateOf(prefs.getBoolean("chat", false)) }
+    val prefs = remember(app.permissionStore) { context.getSharedPreferences(app.permissionStore, Context.MODE_PRIVATE) }
+    var inference by remember(prefs) { mutableStateOf(prefs.getBoolean("inference", false)) }
+    var internet by remember(prefs) { mutableStateOf(prefs.getBoolean("internet", false)) }
+    var chatBridge by remember(prefs) { mutableStateOf(prefs.getBoolean("chat", false)) }
     var revisionRequest by remember(app.id) { mutableStateOf<String?>(null) }
     var sharing by remember(app.id) { mutableStateOf(false) }
     var error by rememberSaveable(app.id) { mutableStateOf("") }
@@ -360,19 +403,19 @@ internal class XdcLibrary(private val context: Context) {
     }
     val directory = remember(app.id) { library.directory(app) }
     val content = remember(app.id, app.revision) { library.contentDirectory(app) }
-    val prefs = remember(id) { context.getSharedPreferences("xdc-$id", Context.MODE_PRIVATE) }
-    var inference by remember(id) { mutableStateOf(prefs.getBoolean("inference", false)) }
-    var internet by remember(id) { mutableStateOf(prefs.getBoolean("internet", false)) }
-    var chatBridge by remember(id) { mutableStateOf(prefs.getBoolean("chat", false)) }
+    val prefs = remember(app.permissionStore) { context.getSharedPreferences(app.permissionStore, Context.MODE_PRIVATE) }
+    var inference by remember(prefs) { mutableStateOf(prefs.getBoolean("inference", false)) }
+    var internet by remember(prefs) { mutableStateOf(prefs.getBoolean("internet", false)) }
+    var chatBridge by remember(prefs) { mutableStateOf(prefs.getBoolean("chat", false)) }
     var permissions by remember { mutableStateOf(false) }
     var requestedPermission by remember { mutableStateOf<JSONObject?>(null) }
     var draftToChat by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
     val latestModel by rememberUpdatedState(model)
-    val host = "$id.webxdc.local"
+    val host = app.webHost
     val origin = "https://$host"
     val supported = remember { WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) }
-    val pending = remember(id, internet) { mutableSetOf<String>() }
+    val pending = remember(host, internet, app.revision) { mutableSetOf<String>() }
     var webView by remember { mutableStateOf<WebView?>(null) }
     val updatesFile = remember { directory.resolve("updates.json") }
     fun updates(): JSONArray = if (updatesFile.exists()) JSONArray(updatesFile.readText()) else JSONArray()
@@ -397,7 +440,7 @@ internal class XdcLibrary(private val context: Context) {
         Column(Modifier.fillMaxSize().padding(padding)) {
             if (error.isNotEmpty()) Text(error, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
             if (!supported) EmptyState(Icons.Outlined.Update, "Update Android System WebView", "This app needs document-start scripts and origin-scoped messaging to run WebXDC securely.")
-            else key(id, internet, app.revision) {
+            else key(host, internet, app.revision) {
                 AndroidView(modifier = Modifier.fillMaxSize(), factory = {
                     val loader = WebViewAssetLoader.Builder().setDomain(host)
                         .addPathHandler("/", WebViewAssetLoader.InternalStoragePathHandler(context, content)).build()

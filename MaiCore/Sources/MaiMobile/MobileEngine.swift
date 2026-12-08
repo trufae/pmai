@@ -25,7 +25,7 @@ import Observation
   private var alertOpenReceipt: (id: UUID, opened: Bool)?
   private var providerUpdateReceipt: (id: UUID, error: String)?
   private var agentSaveReceipt: (id: UUID, error: String)?
-  private var webXdcRevisionReceipt: (id: UUID, error: String)?
+  private var webXdcUpdateReceipt: (id: UUID, error: String)?
   private var deletedChat: (id: UUID, chatID: String, hostID: String)?
   private var worktreeOpenReceipt: (id: UUID, error: String, created: Bool)?
   @ObservationIgnored private var alertOpenRequest: UUID?
@@ -364,7 +364,7 @@ import Observation
     var requestID: UUID?
     var providerUpdateID: UUID?
     var agentSaveID: UUID?
-    var webXdcRevisionID: UUID?
+    var webXdcUpdateID: UUID?
     var remoteSend = false
     do {
       let command = try JSONDecoder().decode([String: String].self, from: Data(json.utf8))
@@ -630,16 +630,16 @@ import Observation
         remote.selectedHostID = ""
         remote.conversationID = ""
         try folders.execute(["action": "selectFolder", "id": "all"])
-      case "removeWebXdcApp":
+      case "removeWebXdcApp", "selectWebXdcRevision":
+        webXdcUpdateID = UUID(uuidString: value("requestID"))
         guard let id = UUID(uuidString: value("id")) else { throw CocoaError(.coderInvalidValue) }
-        try tools.webxdc.remove(id)
-      case "selectWebXdcRevision":
-        webXdcRevisionID = UUID(uuidString: value("requestID"))
-        guard let id = UUID(uuidString: value("id")), let revision = Int(value("revision")) else {
-          throw CocoaError(.coderInvalidValue)
+        if value("action") == "removeWebXdcApp" {
+          try tools.webxdc.remove(id)
+        } else {
+          guard let revision = Int(value("revision")) else { throw CocoaError(.coderInvalidValue) }
+          try tools.webxdc.selectRevision(revision, appID: id)
         }
-        try tools.webxdc.selectRevision(revision, appID: id)
-        if let webXdcRevisionID { webXdcRevisionReceipt = (webXdcRevisionID, "") }
+        if let webXdcUpdateID { webXdcUpdateReceipt = (webXdcUpdateID, "") }
       case "saveAgentProfile":
         agentSaveID = UUID(uuidString: value("agentSaveID"))
         let id = UUID(uuidString: value("id"))
@@ -749,8 +749,8 @@ import Observation
         providerUpdateReceipt = (providerUpdateID, error.localizedDescription)
       } else if let agentSaveID {
         agentSaveReceipt = (agentSaveID, error.localizedDescription)
-      } else if let webXdcRevisionID {
-        webXdcRevisionReceipt = (webXdcRevisionID, error.localizedDescription)
+      } else if let webXdcUpdateID {
+        webXdcUpdateReceipt = (webXdcUpdateID, error.localizedDescription)
       } else {
         if let requestID { sendReceipt = (requestID, false) }
         if remoteSend { remote.error = error.localizedDescription }
@@ -811,7 +811,7 @@ import Observation
     let snapshot = MobileSnapshotFields(values: [
       "ready": true, "awake": awake.isEnabled,
       "webXdcApps": tools.webxdc.snapshot,
-      "webXdcRevisionReceipt": webXdcRevisionReceipt.map { ["id": $0.id.uuidString, "error": $0.error] } as Any? ?? NSNull(),
+      "webXdcUpdateReceipt": webXdcUpdateReceipt.map { ["id": $0.id.uuidString, "error": $0.error] } as Any? ?? NSNull(),
       "webXdcHelloWorldPrompt": WebXDCStore.helloWorldPrompt,
       "agentProfiles": chat.agentProfiles.map {
         ["id": $0.id.uuidString, "name": $0.name, "providerID": $0.providerID, "model": $0.model,
