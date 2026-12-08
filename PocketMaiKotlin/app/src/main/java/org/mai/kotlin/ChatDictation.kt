@@ -2,14 +2,12 @@ package org.mai.kotlin
 
 import android.Manifest
 import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.speech.RecognitionListener
-import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -44,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import java.util.Locale
 
 internal enum class DictationMode { OnDevice, SpeechService }
 internal enum class DictationPhase { Idle, Listening, Transcribing }
@@ -61,6 +60,8 @@ internal class ChatDictation(private val context: Context) {
         private set
     var error by mutableStateOf("")
         private set
+    var missingModelLanguage by mutableStateOf<Locale?>(null)
+        private set
 
     fun supports(mode: DictationMode): Boolean = when (mode) {
         DictationMode.OnDevice -> Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
@@ -70,11 +71,12 @@ internal class ChatDictation(private val context: Context) {
 
     fun start(mode: DictationMode, onText: (String) -> Unit) {
         if (phase != DictationPhase.Idle) return
-        error = ""
+        clearError()
         if (!supports(mode)) {
             error = "This device has no speech recognizer for that option. You can still type."
             return
         }
+        val locale = context.speechLocale()
         try {
             val service = if (mode == DictationMode.OnDevice && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
@@ -106,7 +108,11 @@ internal class ChatDictation(private val context: Context) {
                     val message = when (code) {
                         SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Allow microphone access to dictate a message."
                         SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "No speech was recognized. Try again."
-                        SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ->
+                        SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> if (mode == DictationMode.OnDevice && canDownloadDictationModel) {
+                            missingModelLanguage = locale
+                            "Offline dictation needs the ${locale.displayName} speech model."
+                        } else "Dictation is unavailable for this language. Check your Android speech settings or type your message."
+                        SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED ->
                             "Dictation is unavailable for this language. Check your Android speech settings or type your message."
                         SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
                             "The speech service could not connect. Try again or type your message."
@@ -117,10 +123,7 @@ internal class ChatDictation(private val context: Context) {
             })
             phase = DictationPhase.Listening
             handler.postDelayed(listeningTimeout, 60_000)
-            service.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                .putExtra(RecognizerIntent.EXTRA_LANGUAGE, context.speechLocale().toLanguageTag())
-                .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true))
+            service.startListening(dictationIntent(locale))
         } catch (_: RuntimeException) {
             cancel()
             error = "Could not start dictation. Check your microphone access or type your message."
@@ -173,7 +176,10 @@ internal class ChatDictation(private val context: Context) {
     }
 
     fun microphoneDenied() { error = "Allow microphone access to dictate, or keep typing your message." }
-    fun clearError() { error = "" }
+    fun clearError() {
+        missingModelLanguage = null
+        error = ""
+    }
 }
 
 @Composable internal fun rememberChatDictation(draftKey: String?): ChatDictation {

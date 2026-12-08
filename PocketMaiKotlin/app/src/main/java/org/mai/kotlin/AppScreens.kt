@@ -667,15 +667,30 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
         if (draft.followUps.isEmpty()) showFollowUps = false
     }
     var dictationOptions by remember(draftKey) { mutableStateOf<DictationOptions?>(null) }
-    val beginDictation = if (state.isIncognito) null else rememberDictationStarter(
+    var downloadingDictationModel by remember(draftKey) { mutableStateOf(false) }
+    val dictationStarter = if (state.isIncognito) null else rememberDictationStarter(
         dictation, draftKey, dictationOptions, { dictationOptions = it },
         onStart = { playback.stop(); if (voiceMode) keyboard?.hide() }, onText = { text ->
             draftKey?.let { model.appendDictation(it, text) }
         },
     )
+    val beginDictation = dictationStarter.takeUnless { downloadingDictationModel }
     val speechMessages = remember(draftKey) { SnackbarHostState() }
     LaunchedEffect(dictation.error) {
-        if (dictation.error.isNotEmpty()) speechMessages.showSnackbar(dictation.error)
+        if (dictation.error.isNotEmpty()) {
+            val language = dictation.missingModelLanguage
+            val result = speechMessages.showSnackbar(dictation.error,
+                actionLabel = language?.let { "Download model" }, withDismissAction = language != null)
+            if (result == SnackbarResult.ActionPerformed && language != null) {
+                downloadingDictationModel = true
+                val modelDownload = try { context.downloadDictationModel(language) } finally { downloadingDictationModel = false }
+                speechMessages.showSnackbar(when (modelDownload) {
+                    DictationModelDownload.Ready -> "Speech model ready. Tap the microphone to dictate."
+                    DictationModelDownload.Requested -> "Speech model requested. Try dictating again when it’s ready."
+                    DictationModelDownload.Failed -> "Android couldn’t download the speech model. Check your connection or speech settings."
+                })
+            }
+        }
     }
     LaunchedEffect(playback.error) {
         if (playback.error.isNotEmpty()) {
@@ -850,7 +865,7 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                             if (voiceMode) exitVoiceMode() else enterVoiceMode()
                         })
                     if (draftKey != null && !state.isIncognito) DropdownMenuItem(text = { Text("Dictation options") },
-                        leadingIcon = { Icon(Icons.Outlined.Mic, null) }, enabled = !dictating,
+                        leadingIcon = { Icon(Icons.Outlined.Mic, null) }, enabled = !dictating && !downloadingDictationModel,
                         onClick = { showActions = false; dictationOptions = DictationOptions.ChangeMode })
                     if (state.isIncognito) DropdownMenuItem(text = { Text("Close Incognito Chat") },
                         enabled = !state.busy, onClick = {
@@ -905,6 +920,8 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                 }
                 if (draft.followUps.isNotEmpty()) QueuedFollowUpsBar(draft.followUps.size, advancingFollowUps) { showFollowUps = true }
                 if (draftKey != null) ComposerAttachments(draft.attachments) { item -> model.removeAttachment(draftKey, item) }
+                if (downloadingDictationModel) Text("Preparing offline dictation…",
+                    Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium)
                 if (dictating) {
                     Text(if (dictation.phase == DictationPhase.Listening) "Listening…" else "Transcribing…",
                         Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium)

@@ -99,7 +99,8 @@ native build automatically. Each variant has separate staged native libraries.
   on-device recognition or the Android speech service, which may send audio
   online. **Speech language** follows the device by default and can be changed
   here or in **Settings → General**. It applies to dictation and reply playback
-  and sets the starting language for on-device audio transcription. Long-press an
+  and sets the starting language for on-device audio transcription. On Android
+  13 and later, PocketMai can request a missing offline dictation model. Long-press an
   assistant reply and choose **Read aloud** to play it
   with an installed offline voice. With an empty composer, tap the waveform
   button to enter **Voice mode**. Speak, review the draft, and send when ready.
