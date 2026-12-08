@@ -15,12 +15,37 @@ public actor ACPServer {
     let mayRetry: Bool
   }
 
+  private struct SavedTurn: Codable {
+    enum Outcome: String, Codable {
+      case running, succeeded, failed, interrupted
+    }
+
+    let promptID: String
+    let outcome: Outcome
+    var replyID: String? = nil
+
+    var json: JSONValue {
+      .object([
+        "promptId": .string(promptID), "outcome": .string(outcome.rawValue),
+        "replyId": replyID.map(JSONValue.string) ?? .null,
+      ])
+    }
+
+    func matches(_ transcript: [AgentMessage], previous: [AgentMessage]) -> Bool {
+      guard let old = previous.lastIndex(where: { $0.id == promptID }),
+        let current = transcript.lastIndex(where: { $0.id == promptID })
+      else { return false }
+      return previous[old...] == transcript[current...]
+    }
+  }
+
   private struct SavedSession: Codable {
     var id: String
     var agentID: String
     var workingDirectory: URL
     var transcript: [AgentMessage]
     var promptInFlight: Bool?
+    var lastTurn: SavedTurn?
     var replyFailure: SavedReplyFailure?
     var title: String?
     var createdAt: Date?
@@ -1051,6 +1076,12 @@ public actor ACPServer {
         .flatMap { try? JSONDecoder().decode(SavedSession.self, from: $0) }
       var restored: SavedSession?
       if let conversation = try await workspace?.load(sessionID: id, cwd: cwd.path) {
+        let lastTurn = checkpoint.flatMap { saved -> SavedTurn? in
+          guard let turn = saved.lastTurn,
+            turn.matches(conversation.transcript, previous: saved.transcript)
+          else { return nil }
+          return turn
+        }
         let replyFailure = checkpoint.flatMap { saved -> SavedReplyFailure? in
           guard let failure = saved.replyFailure,
             let previous = saved.transcript.lastIndex(where: { $0.id == failure.promptID }),
@@ -1062,7 +1093,7 @@ public actor ACPServer {
         restored = SavedSession(
           id: id, agentID: agent.id, workingDirectory: cwd,
           transcript: conversation.transcript, promptInFlight: checkpoint?.promptInFlight,
-          replyFailure: replyFailure,
+          lastTurn: lastTurn, replyFailure: replyFailure,
           title: conversation.info.title, createdAt: conversation.createdAt,
           updatedAt: conversation.info.updatedAt, definition: conversation.agent,
           toolInputs: checkpoint?.toolInputs, toolTimings: checkpoint?.toolTimings, reviewTools: checkpoint?.reviewTools,
@@ -1081,6 +1112,9 @@ public actor ACPServer {
       if saved.promptInFlight == true {
         saved.transcript.append(.assistant(Self.interruptedPromptNotice))
         saved.promptInFlight = false
+        if let turn = saved.lastTurn {
+          saved.lastTurn = SavedTurn(promptID: turn.promptID, outcome: .interrupted)
+        }
         saved.replyFailure = nil
         try await save(saved)
       }
@@ -1167,6 +1201,7 @@ public actor ACPServer {
     }
     saved.transcript = Array(saved.transcript.prefix(end))
     saved.promptInFlight = false
+    saved.lastTurn = nil
     saved.replyFailure = nil
     saved.updatedAt = Date()
     do {
@@ -1204,6 +1239,7 @@ public actor ACPServer {
       try transcript.removeMessage(at: index)
     }
     saved.transcript = transcript.messages
+    saved.lastTurn = nil
     saved.replyFailure = nil
     saved.updatedAt = Date()
     do {
@@ -1526,12 +1562,13 @@ public actor ACPServer {
   private func sessionState(_ id: String) async {
     let running = sessions[id]?.busy == true
     if !running { sessions[id]?.modelRetry = nil }
-    let saved = running ? nil : sessions[id]?.saved
+    let saved = sessions[id]?.saved
     await sendUpdate(session: id, update: .object([
       "sessionUpdate": .string("_pmai/session_state"),
       "running": .bool(running), "retry": sessions[id]?.modelRetry ?? .null,
-      "replyError": saved?.replyFailure.map { .string($0.message) } ?? .null,
-      "retryPromptId": saved?.retryPromptID.map(JSONValue.string) ?? .null,
+      "lastTurn": saved?.lastTurn?.json ?? .null,
+      "replyError": running ? .null : saved?.replyFailure.map { .string($0.message) } ?? .null,
+      "retryPromptId": running ? .null : saved?.retryPromptID.map(JSONValue.string) ?? .null,
     ]))
   }
 
@@ -1829,12 +1866,12 @@ public actor ACPServer {
     sessions[id]?.busy = true
     sessions[id]?.liveUpdates = []
     sessions[id]?.promptStartedTools = false
-    await sessionState(id)
     if AgentChat.isPlaceholderTitle(saved.title ?? AgentChat.placeholderTitle) {
       saved.title = AgentChat.derivedTitle(from: text)
     }
     saved.updatedAt = Date()
     saved.promptInFlight = true
+    saved.lastTurn = replay ? nil : SavedTurn(promptID: promptID, outcome: .running)
     saved.replyFailure = nil
     do { try await save(saved) } catch {
       sessions[id]?.busy = false
@@ -1849,8 +1886,10 @@ public actor ACPServer {
     sessions[id]?.saved.title = saved.title
     sessions[id]?.saved.updatedAt = saved.updatedAt
     sessions[id]?.saved.promptInFlight = true
+    sessions[id]?.saved.lastTurn = saved.lastTurn
     sessions[id]?.saved.replyFailure = nil
     if replay { await messageSnapshot(session: id) }
+    await sessionState(id)
 
     let request = try await sessionRequest(id)
     guard connected, let process = sessions[id]?.processes.first else { throw JSONRPCTransportError.closed }
@@ -1876,6 +1915,16 @@ public actor ACPServer {
       sessions[id]?.saved.transcript = result.transcript
       sessions[id]?.saved.promptInFlight = false
       sessions[id]?.saved.updatedAt = Date()
+      if !replay {
+        let succeeded = result.stopReason != .cancelled && result.interruption == nil
+        var turn = SavedTurn(promptID: promptID, outcome: succeeded ? .succeeded : .interrupted)
+        if succeeded, let index = result.transcript.lastIndex(where: { $0.id == promptID }) {
+          turn.replyID = result.transcript[(index + 1)...].last(where: {
+            $0.role == .assistant && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+          })?.id
+        }
+        sessions[id]?.saved.lastTurn = turn
+      }
       try await checkpointAgents(id)
       sessions[id]?.task = nil
       sessions[id]?.busy = false
@@ -1985,6 +2034,10 @@ public actor ACPServer {
     }
     if addNotice { sessions[id]?.saved.transcript.append(.assistant(Self.interruptedPromptNotice)) }
     sessions[id]?.saved.promptInFlight = false
+    if let turn = sessions[id]?.saved.lastTurn {
+      sessions[id]?.saved.lastTurn = SavedTurn(
+        promptID: turn.promptID, outcome: replyFailure == nil ? .interrupted : .failed)
+    }
     sessions[id]?.saved.replyFailure = replyFailure
     sessions[id]?.saved.updatedAt = Date()
     if let saved = sessions[id]?.saved { try await save(saved) }

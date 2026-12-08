@@ -60,6 +60,7 @@ private typealias RemoteMessage = ACPConversationMessage
   private var replyFailure: (conversationID: String, message: String, retryRemoteID: String?)?
   private var completedReply: (id: UUID, hostID: String, chatID: String, messageID: UUID)?
   private var admittedOpenCodePrompt: (id: UUID, precedingPromptID: String?, text: String)?
+  private var pendingACPPrompt: UUID?
   private var deliveredPrompt: (id: UUID, hostID: String, chatID: String)?
   private var activeReplyID: UUID?
   private var responding = false
@@ -809,8 +810,10 @@ private typealias RemoteMessage = ACPConversationMessage
       onAcceptance?(true)
       try Task.checkCancellation()
       try await self.promptAndSave(displayText: text, after: messageID) {
+        if client is ACPClient { self.pendingACPPrompt = messageID }
         do {
           let reason = try await client.prompt(prompt) { _ in }
+          if self.pendingACPPrompt == messageID { self.pendingACPPrompt = nil }
           self.deliveredPrompt = delivery
           return reason
         } catch let failure as OpenCodeClient.SessionFailure {
@@ -1055,6 +1058,7 @@ private typealias RemoteMessage = ACPConversationMessage
     modelRetry = nil
     activeReplyID = nil
     admittedOpenCodePrompt = nil
+    pendingACPPrompt = nil
     responding = false
     options = []
     canRewind = false
@@ -1154,6 +1158,7 @@ private typealias RemoteMessage = ACPConversationMessage
       deliveredPrompt = (id, selectedHostID, conversationID)
     } else if kind == "_pmai/session_state" {
       modelRetry = MobileModelRetry.decode(fields["retry"])
+      if let turn = fields["lastTurn"]?.objectValue { observeACPTurn(turn) }
       if let error = fields["replyError"] {
         if let message = error.stringValue, !message.isEmpty {
           replyFailure = (conversationID, message, fields["retryPromptId"]?.stringValue)
@@ -1190,6 +1195,21 @@ private typealias RemoteMessage = ACPConversationMessage
     } else {
       ACPConversationTranscript.apply(value, to: &messages)
     }
+  }
+
+  private func observeACPTurn(_ turn: [String: JSONValue]) {
+    guard client is ACPClient, let pending = pendingACPPrompt,
+      turn["promptId"]?.stringValue.flatMap(UUID.init(uuidString:)) == pending,
+      let outcome = turn["outcome"]?.stringValue
+    else { return }
+    deliveredPrompt = (pending, selectedHostID, conversationID)
+    // Let the original request finish normally when its connection is open.
+    guard pending != activeReplyID, outcome != "running" else { return }
+    pendingACPPrompt = nil
+    guard outcome == "succeeded", let replyID = turn["replyId"]?.stringValue,
+      let reply = messages.last(where: { $0.role == "assistant" && $0.remoteID == replyID })
+    else { return }
+    completedReply = (pending, selectedHostID, conversationID, reply.id)
   }
 
   private func finishObservedOpenCodeReply(_ turn: [String: JSONValue]) {
