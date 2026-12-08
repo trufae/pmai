@@ -145,9 +145,8 @@ internal enum class WorkspaceTab(val label: String) {
                         "done" to done.toString(), "revision" to revision) },
                     delete = { index, revision -> todoRequest("delete", "index" to index.toString(), "revision" to revision) },
                 )
-                WorkspaceTab.Subagents -> WorkspaceSubagentsPane(remote, workspaceChatID, subagentID, agentRefresh,
-                    onSelect = { subagentID = it }, onRetry = { agentRefresh++ },
-                    reconnect = { model.command("remoteOpen", "id" to workspaceChatID, "cwd" to remote.folder) })
+                WorkspaceTab.Subagents -> WorkspaceSubagentsPane(remote, model, workspaceChatID, subagentID, agentRefresh,
+                    onSelect = { subagentID = it }, onRetry = { agentRefresh++ })
             }
         }
     }

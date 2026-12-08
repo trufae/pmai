@@ -65,8 +65,8 @@ private suspend fun requestSubagents(hostID: String, chatID: String, agentID: St
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable internal fun WorkspaceSubagentsPane(remote: RemoteState, chatID: String, agentID: String?, refresh: Int,
-    onSelect: (String) -> Unit, onRetry: () -> Unit, reconnect: () -> Unit) {
+@Composable internal fun WorkspaceSubagentsPane(remote: RemoteState, model: MaiViewModel, chatID: String,
+    agentID: String?, refresh: Int, onSelect: (String) -> Unit, onRetry: () -> Unit) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val parentReplyID = remote.activeReplyID.takeIf { agentID == null }.orEmpty()
     var result by remember(remote.hostID, chatID, agentID) { mutableStateOf<SubagentResponse?>(null) }
@@ -93,8 +93,7 @@ private suspend fun requestSubagents(hostID: String, chatID: String, agentID: St
     }
     val data = result
     when {
-        !remote.connected -> SubagentPlaceholder(remote.status.ifBlank { "Disconnected" },
-            action = "Reconnect", onAction = reconnect.takeUnless { remote.busy }, loading = remote.busy)
+        !remote.connected -> RemoteConnectionBanner(remote, model, Modifier.padding(horizontal = 16.dp))
         failure.isNotBlank() -> SubagentPlaceholder(failure, action = "Retry", onAction = onRetry)
         data == null -> SubagentPlaceholder("Loading subagents…", loading = true)
         agentID == null && data.agents.isEmpty() -> SubagentPlaceholder("No subagents in this chat.")

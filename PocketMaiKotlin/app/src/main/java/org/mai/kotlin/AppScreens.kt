@@ -984,16 +984,7 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                     Spacer(Modifier.width(8.dp))
                     Text(if (state.hasUnavailableProvider) "Choose another provider" else "Set up a provider")
                 }
-                if (hostDisconnected) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        if (state.remote.busy) CircularProgressIndicator(Modifier.padding(end = 8.dp).size(16.dp), strokeWidth = 2.dp)
-                        Text(state.remote.status.ifBlank { "Disconnected" }, Modifier.weight(1f),
-                            style = MaterialTheme.typography.labelMedium)
-                        if (!state.remote.busy) TextButton(onClick = {
-                            model.command("remoteOpen", "id" to state.remote.conversationID, "cwd" to state.remote.folder)
-                        }) { Text("Reconnect") }
-                    }
-                }
+                if (hostDisconnected) RemoteConnectionBanner(state.remote, model)
                 if (unconfirmedPrompt != null) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text("Delivery unconfirmed", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
@@ -1038,10 +1029,10 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                         IconButton(onClick = { model.stopReply(draftKey) }) { Icon(Icons.Outlined.Stop, "Stop reply") }
                         FilledIconButton(onClick = submitDraft, modifier = Modifier.size(56.dp)
                             .semantics { contentDescription = "Queue follow-up" }) { Icon(Icons.Outlined.ScheduleSend, null) }
-                    } else if (state.busy) {
+                    } else if (state.busy && !hostDisconnected) {
                         FilledIconButton(onClick = { model.stopReply(draftKey) },
                             modifier = Modifier.size(56.dp)) {
-                            Icon(Icons.Outlined.Stop, if (hostDisconnected) "Cancel connection" else "Stop reply")
+                            Icon(Icons.Outlined.Stop, "Stop reply")
                         }
                     } else if (showVoiceAction) {
                         FilledTonalIconButton(enabled = beginDictation != null, onClick = {

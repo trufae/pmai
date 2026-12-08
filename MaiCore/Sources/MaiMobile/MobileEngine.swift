@@ -405,6 +405,10 @@ import Observation
       case "remoteNewChatAgents":
         remote.loadNewChatAgents(hostID: value("hostID"), cwd: value("cwd"))
       case "remoteForeground": remote.resumeConnectionOnForeground()
+      case "remoteReconnect":
+        remote.reconnectConversation(hostID: value("hostID"), chatID: value("chatID"))
+      case "remoteCancelConnection":
+        remote.cancelConversationConnection(hostID: value("hostID"), chatID: value("chatID"))
       case "remoteOrganizeChat":
         guard let action = ACPSessionAction(rawValue: value("organizeAction")) else { throw CocoaError(.coderInvalidValue) }
         try remote.organizeChat(value("id"), hostID: value("hostID"), action: action, title: command["title"])

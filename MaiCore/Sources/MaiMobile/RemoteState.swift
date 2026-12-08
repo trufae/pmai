@@ -84,6 +84,7 @@ private typealias RemoteMessage = ACPConversationMessage
   private var operation: Task<Void, Never>?
   private var capabilityLookup: Task<Void, Never>?
   private var preparation: Task<Void, Error>?
+  private var connectingConversation = false
   private var reconnectTask: Task<Void, Never>?
   private var reconnectDelay: Int? = 1
   private var shouldReconnect = false
@@ -261,8 +262,11 @@ private typealias RemoteMessage = ACPConversationMessage
     connectionFailure = nil
     shouldReconnect = false
     status = reconnecting ? "Reconnecting…" : "Opening chat…"
-    run {
-      let attempt = self.generation
+    let attempt = generation
+    connectingConversation = true
+    run(onFinish: {
+      if self.generation == attempt { self.connectingConversation = false }
+    }) {
       await previousClient?.disconnect()
       try Task.checkCancellation()
       guard self.generation == attempt else { return }
@@ -430,9 +434,7 @@ private typealias RemoteMessage = ACPConversationMessage
 
   private func scheduleReconnect() {
     guard shouldReconnect, reconnectTask == nil, !connected, operation == nil, let index, let delay = reconnectDelay,
-      bookmarks[index].sessions.contains(where: {
-        $0.id == conversationID && $0.cwd == selectedFolder && $0.sessionID != nil
-      }) else { return }
+      bookmarks[index].sessions.contains(where: { $0.id == conversationID && $0.sessionID != nil }) else { return }
     let next = RemoteConnectionRecovery.nextReconnectDelay(after: delay, for: bookmarks[index].profile.url)
     reconnectDelay = next == delay ? nil : next
     error = ""
@@ -443,13 +445,36 @@ private typealias RemoteMessage = ACPConversationMessage
       await self?.operation?.value
       guard let self, self.generation == attempt, !Task.isCancelled else { return }
       self.reconnectTask = nil
-      guard !self.connected, self.operation == nil, let index = self.index,
-        let session = self.bookmarks[index].sessions.first(where: { $0.id == self.conversationID })
-      else { return }
-      self.generation += 1
-      self.connectConversation(session, profile: self.bookmarks[index].profile,
-        hostID: self.selectedHostID, reconnecting: true)
+      guard self.shouldReconnect else { return }
+      self.retryConversation()
     }
+  }
+
+  private func retryConversation(resetDelay: Bool = false) {
+    guard !connected, operation == nil, let index,
+      let session = bookmarks[index].sessions.first(where: { $0.id == conversationID }) else { return }
+    reconnectTask?.cancel()
+    reconnectTask = nil
+    if resetDelay { reconnectDelay = 1 }
+    capabilityLookup?.cancel()
+    capabilityLookup = nil
+    generation += 1
+    connectConversation(session, profile: bookmarks[index].profile, hostID: selectedHostID, reconnecting: true)
+  }
+
+  func reconnectConversation(hostID: String, chatID: String) {
+    guard hostID == selectedHostID, chatID == conversationID else { return }
+    retryConversation(resetDelay: true)
+  }
+
+  func cancelConversationConnection(hostID: String, chatID: String) {
+    guard hostID == selectedHostID, chatID == conversationID, !connected,
+      connectingConversation || reconnectTask != nil else { return }
+    reconnectTask?.cancel()
+    reconnectTask = nil
+    shouldReconnect = false
+    if connectingConversation { operation?.cancel() }
+    status = "Disconnected"
   }
 
   func resumeConnectionOnForeground() {
@@ -977,11 +1002,6 @@ private typealias RemoteMessage = ACPConversationMessage
 
   func selectFolder(_ cwd: String) {
     guard selectedFolder != cwd else { return }
-    if let reconnectTask {
-      reconnectTask.cancel()
-      self.reconnectTask = nil
-      status = "Disconnected"
-    }
     workspace.close()
     clearNewChatAgents()
     selectedFolder = cwd
@@ -992,6 +1012,7 @@ private typealias RemoteMessage = ACPConversationMessage
     clearNewChatAgents()
     finishHistoryReplay(discard: true)
     generation += 1
+    connectingConversation = false
     reconnectTask?.cancel()
     reconnectTask = nil
     reconnectDelay = 1
@@ -1079,7 +1100,7 @@ private typealias RemoteMessage = ACPConversationMessage
   }
 
   private func connectionClosed(generation attempt: Int, failure: any Error = JSONRPCTransportError.closed) async {
-    guard generation == attempt else { return }
+    guard generation == attempt, client != nil, operation?.isCancelled != true else { return }
     connectionFailure = failure
     shouldReconnect = RemoteConnectionRecovery.shouldRetry(failure)
     let saveReply = responding && operation == nil
@@ -1172,7 +1193,8 @@ private typealias RemoteMessage = ACPConversationMessage
         try await body()
       } catch {
         guard generation == attempt else { return }
-        self.error = error is CancellationError ? "" : error.localizedDescription
+        let cancelled = Task.isCancelled || error is CancellationError
+        self.error = cancelled ? "" : error.localizedDescription
         if disconnectOnFailure {
           let failure = (startedConnected ? connectionFailure : nil) ?? error
           // ACP wraps prompt errors after closing the client. Recovery opens the chat only.
@@ -1182,8 +1204,10 @@ private typealias RemoteMessage = ACPConversationMessage
           connected = false
           responding = false
           modelRetry = nil
-          status = error is CancellationError ? "Stopped" : "Connection failed"
-          await client?.disconnect()
+          status = cancelled ? (connectingConversation ? "Disconnected" : "Stopped") : "Connection failed"
+          let old = client
+          client = nil
+          await old?.disconnect()
           guard generation == attempt else { return }
           do { try await persistConversation() } catch {
             if generation == attempt { self.error = error.localizedDescription }
@@ -1233,6 +1257,7 @@ private typealias RemoteMessage = ACPConversationMessage
       "selectedHostID": selectedHostID, "selectedFolder": selectedFolder,
       "selectedBackend": (selected?.profile.backend ?? .acp).rawValue,
       "conversationID": conversationID, "connected": connected, "busy": busy, "discovering": discovering,
+      "connectingConversation": connectingConversation, "reconnectScheduled": reconnectTask != nil,
       "activeReplyID": activeReplyID?.uuidString ?? "",
       "canRewind": canRewind, "canReplayPrompt": canReplayPrompt, "canAttachImages": canAttachImages,
       "canPinMessages": canPinMessages, "canInspectAgents": canInspectAgents,

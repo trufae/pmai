@@ -61,14 +61,14 @@ data class RemoteChatOption(
                 style = MaterialTheme.typography.titleLarge)
         }
         when {
-            remote.busy && options.isEmpty() -> item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
             !remote.connected -> item {
                 if (remote.conversationID.isNotEmpty()) {
-                    Button(onClick = {
-                        model.command("remoteOpen", "id" to remote.conversationID, "cwd" to remote.folder)
-                    }, enabled = !remote.busy, modifier = Modifier.padding(horizontal = 24.dp)) { Text("Reconnect") }
+                    RemoteConnectionBanner(remote, model, Modifier.padding(horizontal = 24.dp))
+                } else if (remote.discovering || remote.busy) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
                 } else EmptyState(Icons.Outlined.Tune, "Open a remote chat", "Host settings belong to an open conversation.")
             }
+            remote.busy && options.isEmpty() -> item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
             options.isEmpty() -> item {
                 EmptyState(Icons.Outlined.Tune, if (tools) "Tools are managed by the host" else "No chat settings available",
                     if (tools) "This host controls its tool selection." else "This host does not expose provider or model settings.")
