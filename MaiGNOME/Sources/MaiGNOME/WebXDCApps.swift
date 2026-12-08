@@ -12,6 +12,7 @@ final class GNOMEWebXDCApps {
   private var selectedID: UUID?
 
   init(store: WebXDCStore, parent: Widget, isRunning: @escaping (UUID) -> Bool,
+    buildInChat: (() -> Void)?,
     launch: @escaping (WebXDCAppInfo) -> Void,
     onClose: @escaping () -> Void)
   {
@@ -26,6 +27,11 @@ final class GNOMEWebXDCApps {
     adw_header_bar_pack_start(OpaquePointer(header), create)
     signal(open, "clicked") { [weak self] in self?.importApp() }
     signal(create, "clicked") { [weak self] in self?.createApp() }
+    if let buildInChat {
+      let build = gtk_button_new_with_label("Build in Chat")!
+      adw_header_bar_pack_end(OpaquePointer(header), build)
+      signal(build, "clicked", buildInChat)
+    }
 
     let body = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8)!
     let scroll = gtk_scrolled_window_new()!

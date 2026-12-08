@@ -164,12 +164,15 @@ public struct WebXDCStore: Sendable {
       currentRevision: 1)
     let revURL = revisionURL(app, revision: 1)
     try FileManager.default.createDirectory(at: revURL, withIntermediateDirectories: true)
+    var installed = false
+    defer { if !installed { try? FileManager.default.removeItem(at: appURL(app.id)) } }
     let html = indexHTML ?? templateIndexHTML(name: trimmedName)
     try Data(html.utf8).write(to: revURL.appendingPathComponent("index.html"))
     let manifest = "name = \"\(trimmedName.replacingOccurrences(of: "\"", with: "'"))\"\n"
     try Data(manifest.utf8).write(to: revURL.appendingPathComponent("manifest.toml"))
     app.revisions[0].date = Date()
     try save(app)
+    installed = true
     return app
   }
 
@@ -235,12 +238,13 @@ public struct WebXDCStore: Sendable {
     guard let index = app.revisions.firstIndex(where: { $0.number == revision }) else {
       throw WebXDCError.message("Revision \(revision) does not exist.")
     }
-    try? FileManager.default.removeItem(at: revisionURL(app, revision: revision))
+    let revisionDirectory = revisionURL(app, revision: revision)
     app.revisions.remove(at: index)
     if app.currentRevision == revision {
       app.currentRevision = app.revisions.map(\.number).max() ?? 1
     }
     try save(app)
+    try? FileManager.default.removeItem(at: revisionDirectory)
     return app
   }
 
@@ -368,10 +372,9 @@ public struct WebXDCStore: Sendable {
     guard FileManager.default.fileExists(
       atPath: currentRevisionURL(app).appendingPathComponent(relative).path)
     else { throw WebXDCError.message("File '\(relative)' does not exist.") }
-    let updated = try beginRevision(app, note: "delete \(relative)")
-    try FileManager.default.removeItem(
-      at: currentRevisionURL(updated).appendingPathComponent(relative))
-    return updated
+    return try beginRevision(app, note: "delete \(relative)") { revision in
+      try FileManager.default.removeItem(at: revision.appendingPathComponent(relative))
+    }
   }
 
   public func iconData(_ app: WebXDCAppInfo, revision: Int? = nil) -> Data? {

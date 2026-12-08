@@ -47,7 +47,7 @@ final class GNOMEWindow: @unchecked Sendable {
   private let launch: LaunchOptions
   private let window: Widget
   private let remoteSetup: Task<Void, any Error>
-  private lazy var webXDCStore = WebXDCStore(rootURL: launch.home.rootURL.appendingPathComponent("WebXDCApps"))
+  private lazy var webXDCStore = WebXDCAuthoringTools.store(in: launch.home)
   private var appLibrary: GNOMEWebXDCApps?
   private var runningApp: GNOMEWebXDCRunner?
   private var split: Widget!
@@ -1436,13 +1436,22 @@ final class GNOMEWindow: @unchecked Sendable {
   private func openApps() {
     guard selection?.incognito != true else { return }
     if appLibrary == nil {
+      let canBuild = selection != nil && selection?.hostID == nil && options.contains {
+        $0.name == WebXDCAuthoringTools.createName && $0.currentValue.boolValue == true
+      }
       appLibrary = GNOMEWebXDCApps(store: webXDCStore, parent: window, isRunning: { [weak self] id in
         self?.runningApp?.appID == id
-      }, launch: { [weak self] app in
+      }, buildInChat: canBuild ? { [weak self] in self?.draftAppPrompt() } : nil, launch: { [weak self] app in
         self?.startApp(app)
       }, onClose: { [weak self] in self?.appLibrary = nil })
     }
     appLibrary?.present()
+  }
+
+  private func draftAppPrompt() {
+    appLibrary?.close()
+    setEditorText(editor, WebXDCAuthoringTools.builderDraft(editorText(editor)))
+    gtk_widget_grab_focus(editor)
   }
 
   private func startApp(_ app: WebXDCAppInfo) {

@@ -9,7 +9,7 @@ import WebKit
 @MainActor @Observable
 final class MacWebXDCApps {
   static let shared = MacWebXDCApps()
-  let store = WebXDCStore(rootURL: AgentHome.resolve().rootURL.appendingPathComponent("WebXDCApps"))
+  let store = WebXDCAuthoringTools.store(in: .resolve())
   private(set) var apps: [WebXDCAppInfo] = []
   private var updates: [UUID: [MacWebXDCUpdate]] = [:]
   private var listeners: [UUID: [UUID: (MacWebXDCUpdate) -> Void]] = [:]
@@ -274,7 +274,16 @@ struct MacWebXDCLauncher: View {
       HStack {
         Text("Webxdc Apps").font(.title2.bold())
         Spacer()
-        Button("Create…") { newName = ""; creating = true }
+        if conversation.hostID == nil,
+          let tool = conversation.options.first(where: { $0.name == WebXDCAuthoringTools.createName })
+        {
+          Button("Build in Chat") {
+            conversation.draft = WebXDCAuthoringTools.builderDraft(conversation.draft)
+            dismiss()
+          }.disabled(tool.currentValue.boolValue != true)
+            .help("Enable the Webxdc tools in Chat Settings to build apps with the assistant.")
+        }
+        Button("New App…") { newName = ""; creating = true }
         Button("Import .xdc…", action: importApp)
         Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
       }

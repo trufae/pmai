@@ -141,6 +141,8 @@ struct LaunchOptions: Sendable {
       return configuration
     }
     let directory = URL(fileURLWithPath: cwd, isDirectory: true)
+    var environment = self.environment
+    environment[WebXDCAuthoringTools.workerEnvironmentKey] = "1"
     var configuration = ACPClient.Configuration(
       command: "pmai", arguments: ["--acp"] + arguments(cwd: cwd, session: session),
       environment: environment, workingDirectory: directory,

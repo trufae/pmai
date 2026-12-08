@@ -1,8 +1,36 @@
 import Foundation
+import MaiCore
 import XCTest
 @testable import MaiDocuments
 
 final class WebXDCStoreTests: XCTestCase {
+  @MainActor
+  func testChatEditsCanBeRestoredAndExportedFromApps() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = WebXDCStore(rootURL: root.appendingPathComponent("apps"))
+    let tools = WebXDCAuthoringTools.makeTools(store: store)
+    let create = try XCTUnwrap(tools.first { $0.definition.name == "webxdc_create" })
+    let write = try XCTUnwrap(tools.first { $0.definition.name == "webxdc_write" })
+    let context = ToolExecutionContext(run: .init(runID: UUID(), parentRunID: nil, agentID: "builder", depth: 0), modelTurn: 1)
+    _ = try await create.call(arguments: .object(["name": .string("Demo"), "index_html": .string("Original")]),
+      context: context)
+    let app = try XCTUnwrap(store.listApps().first)
+    _ = try await write.call(arguments: .object([
+      "app": .string(app.id.uuidString), "path": .string("index.html"), "content": .string("Edited"),
+    ]), context: context)
+    let edited = try XCTUnwrap(store.app(id: app.id))
+    XCTAssertEqual(try store.readFile(edited, path: "index.html"), Data("Edited".utf8))
+
+    let restored = try store.rollback(edited, to: app.currentRevision)
+    let archive = root.appendingPathComponent("demo.xdc")
+    try store.exportXDC(restored, to: archive)
+    let other = WebXDCStore(rootURL: root.appendingPathComponent("imported"))
+    let imported = try other.importXDC(from: archive, fallbackName: "Demo").app
+    XCTAssertEqual(try other.readFile(imported, path: "index.html"), Data("Original".utf8))
+    XCTAssertEqual(try store.readFile(restored, path: "index.html", revision: edited.currentRevision), Data("Edited".utf8))
+  }
+
   // New apps must appear first, even after an older app is edited.
   func testListsNewestAddedAppsFirst() throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

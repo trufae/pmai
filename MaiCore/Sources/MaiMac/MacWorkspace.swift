@@ -3,6 +3,7 @@ import Foundation
 import MaiACP
 import MaiCore
 import MaiCLI
+import MaiDocuments
 import Observation
 
 enum MacSidebarSection: String, CaseIterable {
@@ -503,9 +504,10 @@ final class MacWorkspace {
   }
 
   func localConfiguration(cwd: String, sessionID: String? = nil) throws -> ACPClient.Configuration {
-    let environment = MacCLI.environment
+    var environment = MacCLI.environment
     let directory = URL(fileURLWithPath: cwd, isDirectory: true)
     let boxed = try ProjectBoxes(home: home, environment: environment).find(at: directory)?.enabled == true
+    if !boxed { environment[WebXDCAuthoringTools.workerEnvironmentKey] = "1" }
     let executable = boxed ? "pmai" : try MacCLI.executable(environment: environment, workingDirectory: directory)
     var arguments = ["--acp", "--home", home.rootURL.path]
     // CLI startup restores the chat's runtime configuration before registering

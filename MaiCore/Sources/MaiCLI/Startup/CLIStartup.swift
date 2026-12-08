@@ -1,6 +1,7 @@
 import Foundation
 import MaiCore
 import MaiACP
+import MaiDocuments
 import MaiLocalProviders
 import MaiMCP
 import MaiOpenAI
@@ -306,6 +307,9 @@ extension MaiCLI {
       }
       try await runtime.register(tools: remoteTools.tools())
       if options.serve == .acp {
+        if environment[WebXDCAuthoringTools.workerEnvironmentKey] == "1", environment["PMAI_BOX_ID"] == nil {
+          try await runtime.register(tools: WebXDCAuthoringTools.makeTools(store: WebXDCAuthoringTools.store(in: home)))
+        }
         try await registerTodoTools(in: runtime) {
           try home.todoURL(atWorkingDirectory: AgentExecutionScope.directory, createProject: true)
         }

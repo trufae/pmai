@@ -41,6 +41,9 @@ The build shares SwiftPM's scratch directory with the CLI.
 - Choose **New App…** for a blank app, or **Manage** to edit files, switch or
   restore revisions, and export the selected revision as a `.xdc` archive.
   Saving source creates a new revision.
+- Enable the `webxdc_*` tools in a local chat's **Tools** menu. **Apps → Build
+  in Chat** prepares an editable prompt for the assistant to create an app in
+  the local library. Use a worker from this checkout for the builder tools.
 
 The app uses `PMAI_HOME` and the normal project-local `.pmai` directories. Use
 `pmai-gnome --cd DIR --state STATE_DIR` for a project whose CLI chat storage was
