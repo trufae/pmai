@@ -99,8 +99,9 @@ native build automatically. Each variant has separate staged native libraries.
   Use **Add to message → Saved prompts** to create or reuse message templates in
   local and paired chat drafts. Templates can ask for details each time you use them.
   In a pmai chat, the picker also lists the paired host’s saved message templates.
-  PDF text is extracted on Android. Scanned PDFs can be sent as page images to
-  a vision model, or converted to text on-device for a text-only host.
+  PDF text is extracted on Android. Pages without selectable text are sent as
+  images when the chat accepts images, or read with on-device text recognition
+  for a text-only host.
   Activity recreation retains Swift state and active work;
   the composer draft is saved by the Android ViewModel.
 * **Voice:** tap the microphone to dictate at the cursor or replace selected

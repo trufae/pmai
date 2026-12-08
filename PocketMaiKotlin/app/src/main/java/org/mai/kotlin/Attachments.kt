@@ -40,19 +40,37 @@ internal object AttachmentImporter {
         val file = root.resolve("${UUID.randomUUID()}.document")
         try {
             context.copySharedAttachment(uri, file)
-            if (isPdf(mime, name)) {
-                val pages = context.readPdfPages(file)
-                val text = if (canAttachImages) pages.filter(String::isNotBlank).joinToString("\n\n") else extractPdfText(file, pages)
-                if (canAttachImages && text.isBlank()) {
-                    return pdfImageAttachments(file, root, name).also { file.delete() }
-                }
-                require(text.isNotBlank()) { "No text was found in the PDF." }
-                require(text.toByteArray().size <= maxPdfTextBytes) { "The extracted document text exceeds 1.5 MB." }
-                file.writeText(text)
-                return listOf(Attachment(file.path, "$name.md", "text/markdown"))
-            }
+            if (isPdf(mime, name)) return importPdf(context, file, name, canAttachImages)
             return listOf(Attachment(file.path, name, mime))
         } catch (error: Exception) { file.delete(); throw error }
+    }
+
+    private suspend fun importPdf(context: Context, file: File, name: String, canAttachImages: Boolean): List<Attachment> {
+        val pages = context.readPdfPages(file)
+        if (!canAttachImages) return listOf(pdfTextAttachment(file, name, extractPdfText(file, pages)))
+        val scannedPages = pages.indices.filter { pages[it].isBlank() }
+        if (scannedPages.isEmpty()) return listOf(pdfTextAttachment(file, name, pages.joinToString("\n\n")))
+
+        val text = pdfTextWithPageHeadings(pages)
+        require(text.isBlank() || scannedPages.size < maxDraftAttachments) {
+            "This PDF has too many scanned pages to attach with its text. Split it into smaller PDFs."
+        }
+        val images = pdfImageAttachments(file, name, scannedPages)
+        try {
+            if (text.isNotBlank()) return listOf(pdfTextAttachment(file, name, text)) + images
+            file.delete()
+            return images
+        } catch (error: Exception) {
+            images.forEach { File(it.path).delete() }
+            throw error
+        }
+    }
+
+    private fun pdfTextAttachment(file: File, name: String, text: String): Attachment {
+        require(text.isNotBlank()) { "No text was found in the PDF." }
+        require(text.toByteArray().size <= maxPdfTextBytes) { "The extracted document text exceeds 1.5 MB." }
+        file.writeText(text)
+        return Attachment(file.path, "$name.md", "text/markdown")
     }
 }
 

@@ -61,10 +61,13 @@ internal suspend fun extractPdfText(file: File, pages: List<String>): String {
             extracted[index] = recognizeImage(renderer.renderBitmap(index, maxSize = 2048))
         }
     }
-    return extracted.mapIndexedNotNull { index, text ->
+    return pdfTextWithPageHeadings(extracted)
+}
+
+internal fun pdfTextWithPageHeadings(pages: List<String>): String =
+    pages.mapIndexedNotNull { index, text ->
         text.takeIf(String::isNotBlank)?.let { "## Page ${index + 1}\n\n$it" }
     }.joinToString("\n\n")
-}
 
 internal suspend fun Context.recognizeSharedPdf(uri: Uri): String {
     val file = File.createTempFile("shared-", ".pdf", cacheDir)
@@ -74,15 +77,15 @@ internal suspend fun Context.recognizeSharedPdf(uri: Uri): String {
     } finally { file.delete() }
 }
 
-internal suspend fun pdfImageAttachments(file: File, root: File, name: String): List<Attachment> {
+internal suspend fun pdfImageAttachments(file: File, name: String, pages: List<Int>): List<Attachment> {
+    require(pages.size <= maxScanPages) { "PDFs can contain up to $maxScanPages scanned pages." }
     val images = mutableListOf<Attachment>()
     try {
         openPdf(file) { renderer ->
-            require(renderer.pageCount in 1..maxScanPages) { "Scanned PDFs are limited to $maxScanPages pages." }
-            for (index in 0 until renderer.pageCount) {
+            for (index in pages) {
                 currentCoroutineContext().ensureActive()
                 val bitmap = renderer.renderBitmap(index, maxSize = 1600)
-                val image = root.resolve("${UUID.randomUUID()}.jpg")
+                val image = file.resolveSibling("${UUID.randomUUID()}.jpg")
                 images += Attachment(image.path, "$name · page ${index + 1}", "image/jpeg")
                 try {
                     image.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.JPEG, 85, it)) }
