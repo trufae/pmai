@@ -1324,6 +1324,7 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                     trailingContent = { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null) },
                     modifier = Modifier.clickable(onClick = onConversationFiles))
             }
+            item { SpeechLanguageSettings() }
             item { ChatNotificationSettings(model.chatNotifications); HorizontalDivider() }
             item { Text("Appearance", style = MaterialTheme.typography.titleMedium) }
             item { SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {

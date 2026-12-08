@@ -40,12 +40,13 @@ internal class ReplyPlayback(private val context: Context) {
             return
         }
         val request = generation
+        val locale = context.speechLocale()
         active = true
         engine = TextToSpeech(context) { status ->
             handler.post {
                 val speaker = engine
                 if (request != generation || speaker == null) return@post
-                if (status == TextToSpeech.SUCCESS) read(speaker, request, text)
+                if (status == TextToSpeech.SUCCESS) read(speaker, request, text, locale)
                 else fail("Android text-to-speech is unavailable. Check your device’s speech settings.")
             }
         }
@@ -61,11 +62,12 @@ internal class ReplyPlayback(private val context: Context) {
         focus = null
     }
 
-    private fun read(speaker: TextToSpeech, request: Int, text: String) {
-        val locale = Locale.getDefault()
+    private fun read(speaker: TextToSpeech, request: Int, text: String, locale: Locale) {
         val voice = speaker.voice?.takeIf { it.locale == locale && it.installedOffline }
             ?: speaker.voices.orEmpty().filter { it.locale.language == locale.language && it.installedOffline }
-                .maxWithOrNull(compareBy<Voice>({ it.locale == locale }, { it.quality }))
+                .maxWithOrNull(compareBy<Voice>({ it.locale == locale },
+                    { locale.script.isNotEmpty() && it.locale.script == locale.script },
+                    { locale.country.isNotEmpty() && it.locale.country == locale.country }, { it.quality }))
         if (voice == null || speaker.setVoice(voice) != TextToSpeech.SUCCESS) {
             installVoiceIntent = Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA).setPackage(speaker.defaultEngine)
             fail("Read aloud needs an offline voice for ${locale.displayLanguage}.")

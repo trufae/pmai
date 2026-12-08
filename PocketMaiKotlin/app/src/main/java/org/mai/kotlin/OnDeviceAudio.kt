@@ -22,11 +22,11 @@ internal val onDeviceAudioSupported get() = Build.VERSION.SDK_INT >= Build.VERSI
 internal val onDeviceAudioLanguages = listOf("en-US", "es-ES", "fr-FR", "de-DE", "it-IT", "pt-BR", "pl-PL",
     "ru-RU", "tr-TR", "hi-IN", "ja-JP", "ko-KR", "cmn-Hans-CN", "cmn-Hant-TW", "vi-VN").map(Locale::forLanguageTag)
 
-internal fun defaultAudioLanguage(): Locale {
-    val system = Locale.getDefault()
-    val language = if (system.language == "zh") "cmn" else system.language
+internal fun defaultAudioLanguage(preferred: Locale): Locale {
+    val language = if (preferred.language == "zh") "cmn" else preferred.language
     val matches = onDeviceAudioLanguages.filter { it.language == language }
-    return matches.firstOrNull { it.country == system.country }
+    return matches.firstOrNull { it.country == preferred.country }
+        ?: matches.firstOrNull { preferred.script.isNotEmpty() && it.script == preferred.script }
         ?: matches.firstOrNull()
         ?: onDeviceAudioLanguages.first()
 }

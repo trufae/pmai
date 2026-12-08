@@ -35,6 +35,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -43,7 +44,6 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
-import java.util.Locale
 
 internal enum class DictationMode { OnDevice, SpeechService }
 internal enum class DictationPhase { Idle, Listening, Transcribing }
@@ -119,7 +119,7 @@ internal class ChatDictation(private val context: Context) {
             handler.postDelayed(listeningTimeout, 60_000)
             service.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                .putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE, context.speechLocale().toLanguageTag())
                 .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true))
         } catch (_: RuntimeException) {
             cancel()
@@ -187,7 +187,7 @@ internal class ChatDictation(private val context: Context) {
 @Composable internal fun rememberDictationStarter(dictation: ChatDictation, draftKey: String?,
     options: DictationOptions?, onOptions: (DictationOptions?) -> Unit, onStart: () -> Unit, onText: (String) -> Unit): (() -> Unit)? {
     val context = LocalContext.current
-    val preferences = remember(context) { context.getSharedPreferences("speech", Context.MODE_PRIVATE) }
+    val preferences = remember(context) { context.speechPreferences() }
     var mode by remember(preferences) {
         mutableStateOf(if (preferences.getBoolean("useSpeechService", false)) DictationMode.SpeechService else DictationMode.OnDevice)
     }
@@ -217,9 +217,10 @@ internal class ChatDictation(private val context: Context) {
         }
         if (options != null && draftKey != null) {
             DictationOptionsDialog(dictation, mode, startAfterSelection = options == DictationOptions.StartDictation,
-                onDismiss = { onOptions(null) }, onConfirm = { chosen ->
+                onDismiss = { onOptions(null) }, onConfirm = { chosen, language ->
                     mode = chosen
-                    preferences.edit().putBoolean("useSpeechService", chosen == DictationMode.SpeechService).apply()
+                    preferences.edit().putBoolean("useSpeechService", chosen == DictationMode.SpeechService)
+                        .putString(speechLanguageKey, language).apply()
                     onOptions(null)
                     if (options == DictationOptions.StartDictation) begin(chosen)
                 })
@@ -242,9 +243,12 @@ internal class ChatDictation(private val context: Context) {
 }
 
 @Composable private fun DictationOptionsDialog(dictation: ChatDictation, current: DictationMode,
-    startAfterSelection: Boolean, onDismiss: () -> Unit, onConfirm: (DictationMode) -> Unit) {
+    startAfterSelection: Boolean, onDismiss: () -> Unit, onConfirm: (DictationMode, String?) -> Unit) {
+    val context = LocalContext.current
     val available = DictationMode.entries.filter(dictation::supports)
     var selected by remember(current) { mutableStateOf(current.takeIf { it in available }) }
+    var language by rememberSaveable { mutableStateOf(context.speechLanguageTag()) }
+    var choosingLanguage by rememberSaveable { mutableStateOf(false) }
     AlertDialog(onDismissRequest = onDismiss, title = { Text("Dictation options") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()).selectableGroup()) {
             for (mode in DictationMode.entries) {
@@ -262,14 +266,19 @@ internal class ChatDictation(private val context: Context) {
                     }
                 }
             }
+            TextButton(onClick = { choosingLanguage = true }) { Text("Speech language · ${speechLanguageLabel(language)}") }
         }
     }, confirmButton = {
-        val choice = selected?.takeIf { it in available }
-        if (available.isEmpty()) TextButton(onClick = onDismiss) { Text("Done") }
-        else TextButton(enabled = choice != null, onClick = { if (choice != null) onConfirm(choice) }) {
+        val choice = selected?.takeIf { it in available } ?: current.takeUnless { startAfterSelection }
+        if (startAfterSelection && available.isEmpty()) TextButton(onClick = onDismiss) { Text("Done") }
+        else TextButton(enabled = choice != null, onClick = { if (choice != null) onConfirm(choice, language) }) {
             Text(if (startAfterSelection) "Start dictation" else "Save")
         }
     }, dismissButton = {
-        if (available.isNotEmpty()) TextButton(onClick = onDismiss) { Text("Cancel") }
+        if (!startAfterSelection || available.isNotEmpty()) TextButton(onClick = onDismiss) { Text("Cancel") }
     })
+    if (choosingLanguage) SpeechLanguageDialog(language, onClose = { choosingLanguage = false }) { tag ->
+        language = tag
+        choosingLanguage = false
+    }
 }

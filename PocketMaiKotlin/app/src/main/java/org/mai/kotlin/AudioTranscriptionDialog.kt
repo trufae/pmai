@@ -26,6 +26,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -33,8 +34,9 @@ import java.util.Locale
 
 @Composable internal fun AudioTranscriptionDialog(providers: List<ProviderInfo>, selectedProviderID: String,
     onDismiss: () -> Unit, onProvider: (ProviderInfo, String) -> Unit, onDevice: (Locale, Boolean) -> Unit) {
+    val context = LocalContext.current
     var useDevice by rememberSaveable { mutableStateOf(onDeviceAudioSupported) }
-    var languageTag by rememberSaveable { mutableStateOf(defaultAudioLanguage().toLanguageTag()) }
+    var languageTag by rememberSaveable { mutableStateOf(defaultAudioLanguage(context.speechLocale()).toLanguageTag()) }
     val locale = remember(languageTag) { Locale.forLanguageTag(languageTag) }
     val status by key(useDevice, locale) {
         produceState(AudioModelStatus.Checking) {

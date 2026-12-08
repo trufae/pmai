@@ -97,7 +97,10 @@ native build automatically. Each variant has separate staged native libraries.
 * **Voice:** tap the microphone to dictate into the draft. Edit or review the
   text before sending. **Chat actions → Dictation options** lets you choose
   on-device recognition or the Android speech service, which may send audio
-  online. Long-press an assistant reply and choose **Read aloud** to play it
+  online. **Speech language** follows the device by default and can be changed
+  here or in **Settings → General**. It applies to dictation and reply playback
+  and sets the starting language for on-device audio transcription. Long-press an
+  assistant reply and choose **Read aloud** to play it
   with an installed offline voice. With an empty composer, tap the waveform
   button to enter **Voice mode**. Speak, review the draft, and send when ready.
   PocketMai reads completed replies in that chat aloud. **Done** returns to the
