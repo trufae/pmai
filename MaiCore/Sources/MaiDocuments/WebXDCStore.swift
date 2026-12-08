@@ -169,18 +169,34 @@ public struct WebXDCStore: Sendable {
   public func beginRevision(_ app: WebXDCAppInfo, note: String, from source: Int? = nil) throws
     -> WebXDCAppInfo
   {
+    try beginRevision(app, note: note, from: source) { _ in }
+  }
+
+  private func beginRevision(_ app: WebXDCAppInfo, note: String, from source: Int? = nil,
+    prepare: (URL) throws -> Void
+  ) throws -> WebXDCAppInfo
+  {
     var app = app
     let sourceNumber = source ?? app.currentRevision
     guard app.revisions.contains(where: { $0.number == sourceNumber }) else {
       throw WebXDCError.message("Revision \(sourceNumber) does not exist.")
     }
-    let next = (app.revisions.map(\.number).max() ?? 0) + 1
+    let files = FileManager.default
+    var next = (app.revisions.map(\.number).max() ?? 0) + 1
+    while files.fileExists(atPath: revisionURL(app, revision: next).path) { next += 1 }
     let sourceURL = revisionURL(app, revision: sourceNumber)
     let destinationURL = revisionURL(app, revision: next)
-    try FileManager.default.copyItem(at: sourceURL, to: destinationURL)
+    let staging = appURL(app.id).appendingPathComponent(".revision-\(UUID().uuidString)", isDirectory: true)
+    defer { try? files.removeItem(at: staging) }
+    try files.copyItem(at: sourceURL, to: staging)
+    try prepare(staging)
+    try files.moveItem(at: staging, to: destinationURL)
     app.revisions.append(WebXDCRevision(number: next, date: Date(), note: note))
     app.currentRevision = next
-    try save(app)
+    do { try save(app) } catch {
+      try? files.removeItem(at: destinationURL)
+      throw error
+    }
     return app
   }
 
@@ -310,15 +326,15 @@ public struct WebXDCStore: Sendable {
     }
     let isNew = !FileManager.default.fileExists(
       atPath: currentRevisionURL(app).appendingPathComponent(relative).path)
-    if !isNew, listFiles(app).count >= maxAppFiles {
+    if isNew, listFiles(app).count >= maxAppFiles {
       throw WebXDCError.message("An app is limited to \(maxAppFiles) files.")
     }
-    let updated = try beginRevision(app, note: "\(isNew ? "add" : "edit") \(relative)")
-    let url = currentRevisionURL(updated).appendingPathComponent(relative)
-    try FileManager.default.createDirectory(
-      at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-    try data.write(to: url, options: [.atomic])
-    return updated
+    return try beginRevision(app, note: "\(isNew ? "add" : "edit") \(relative)") { revision in
+      let url = revision.appendingPathComponent(relative)
+      try FileManager.default.createDirectory(
+        at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+      try data.write(to: url, options: [.atomic])
+    }
   }
 
   /// Writes a file in place after the editor UI explicitly created a revision.
