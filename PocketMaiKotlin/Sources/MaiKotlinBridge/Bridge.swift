@@ -81,3 +81,13 @@ public func maiWorkspaceAgents(request: String, reply: @escaping (String) -> Voi
     reply(await engine.workspaceAgentRequest(request))
   }
 }
+
+public func maiHostSavedPrompts(request: String, reply: @escaping (String) -> Void) {
+  Task { @MainActor in
+    guard let engine else {
+      reply("{\"error\":\"PocketMai is still starting.\"}")
+      return
+    }
+    reply(await engine.hostSavedPromptsRequest(request))
+  }
+}

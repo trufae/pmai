@@ -411,6 +411,23 @@ private typealias RemoteMessage = ACPConversationMessage
     return response
   }
 
+  func hostSavedPrompts(hostID: String, chatID: String) async throws -> String {
+    guard !chatID.isEmpty, chatID == conversationID, hostID == selectedHostID, connected,
+      let client = client as? ACPClient else { throw JSONRPCTransportError.closed }
+    let attempt = generation
+    let catalog = try await client.promptCatalog()
+    try Task.checkCancellation()
+    guard generation == attempt, connected else { throw JSONRPCTransportError.closed }
+    var seen = Set<String>()
+    let prompts = catalog.entries(of: .user).compactMap { entry -> JSONValue? in
+      let id = entry.promptID?.uuidString ?? entry.id
+      guard entry.invocation == nil, !entry.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+        seen.insert(id).inserted else { return nil }
+      return .object(["id": .string(id), "name": .string(entry.name), "text": .string(entry.text)])
+    }
+    return JSONValue.object(["prompts": .array(prompts)]).compactJSONString
+  }
+
   private func scheduleReconnect() {
     guard shouldReconnect, reconnectTask == nil, !connected, operation == nil, let index, let delay = reconnectDelay,
       bookmarks[index].sessions.contains(where: {

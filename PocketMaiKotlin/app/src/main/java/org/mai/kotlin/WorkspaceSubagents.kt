@@ -46,7 +46,7 @@ private suspend fun requestSubagents(hostID: String, chatID: String, agentID: St
     val response = suspendCancellableCoroutine<String> { continuation ->
         MaiKotlinBridge.maiWorkspaceAgents(request.toString()) { continuation.resume(it) }
         continuation.invokeOnCancellation {
-            MaiKotlinBridge.maiExecute(JSONObject().put("action", "cancelWorkspaceAgentRequest").put("token", token).toString())
+            MaiKotlinBridge.maiExecute(JSONObject().put("action", "cancelRemoteRead").put("token", token).toString())
         }
     }
     return withContext(Dispatchers.Default) {

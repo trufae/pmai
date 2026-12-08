@@ -29,7 +29,7 @@ import Observation
   @ObservationIgnored private var snapshotTask: Task<Void, Never>?
   private var webTasks: [String: Task<Void, Never>] = [:]
   @ObservationIgnored private var audioTasks: [UUID: Task<String, Error>] = [:]
-  @ObservationIgnored private var workspaceAgentTasks: [UUID: Task<String, Error>] = [:]
+  @ObservationIgnored private var remoteReadTasks: [UUID: Task<String, Error>] = [:]
   private let pebble: PebbleBridge
   private static let savedPromptsKey = "chat.savedPrompts"
   private var savedPrompts: [UserPrompt]
@@ -92,17 +92,30 @@ import Observation
   public func configureRemote(identity: Data?) { remote.configure(identity: identity) }
 
   public func workspaceAgentRequest(_ json: String) async -> String {
+    await remoteRead(json, kind: .agents)
+  }
+
+  public func hostSavedPromptsRequest(_ json: String) async -> String {
+    await remoteRead(json, kind: .savedPrompts)
+  }
+
+  private enum RemoteRead { case agents, savedPrompts }
+
+  private func remoteRead(_ json: String, kind: RemoteRead) async -> String {
     do {
       let request = try JSONDecoder().decode([String: String].self, from: Data(json.utf8))
-      guard let token = request["token"].flatMap(UUID.init(uuidString:)), workspaceAgentTasks[token] == nil,
+      guard let token = request["token"].flatMap(UUID.init(uuidString:)), remoteReadTasks[token] == nil,
         let hostID = request["hostID"], let chatID = request["chatID"] else {
         throw CocoaError(.coderInvalidValue)
       }
       let task = Task {
-        try await remote.workspaceAgentRequest(hostID: hostID, chatID: chatID, agentID: request["agentID"])
+        return switch kind {
+        case .agents: try await remote.workspaceAgentRequest(hostID: hostID, chatID: chatID, agentID: request["agentID"])
+        case .savedPrompts: try await remote.hostSavedPrompts(hostID: hostID, chatID: chatID)
+        }
       }
-      workspaceAgentTasks[token] = task
-      defer { workspaceAgentTasks[token] = nil }
+      remoteReadTasks[token] = task
+      defer { remoteReadTasks[token] = nil }
       return try await task.value
     } catch {
       return JSONValue.object(["error": .string(error.localizedDescription)]).compactJSONString
@@ -630,8 +643,8 @@ import Observation
       case "dismissError": chat.errorMessage = nil; remote.error = ""; tools.error = ""
       case "cancelAudioTranscription":
         if let token = UUID(uuidString: value("token")) { audioTasks[token]?.cancel() }
-      case "cancelWorkspaceAgentRequest":
-        if let token = UUID(uuidString: value("token")) { workspaceAgentTasks[token]?.cancel() }
+      case "cancelRemoteRead":
+        if let token = UUID(uuidString: value("token")) { remoteReadTasks[token]?.cancel() }
       default: throw CocoaError(.coderInvalidValue)
       }
     } catch {

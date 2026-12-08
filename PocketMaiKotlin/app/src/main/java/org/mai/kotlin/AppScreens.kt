@@ -1095,7 +1095,8 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
         },
     )
     if (showSavedPrompts && draftKey != null && !state.isIncognito) {
-        SavedPromptsSheet(state.savedPrompts, model, canInsert = composerReady && !advancingFollowUps,
+        SavedPromptsSheet(state.savedPrompts, state.remote.takeIf { state.isRemote }, model,
+            canInsert = composerReady && !advancingFollowUps,
             onDismiss = { showSavedPrompts = false }, onInsert = { text ->
                 if (model.state.value.draftKey == draftKey && !model.hasPendingSend) {
                     editor.appendPrompt(text)
