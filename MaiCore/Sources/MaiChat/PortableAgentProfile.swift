@@ -31,7 +31,12 @@ public struct PortableAgentProfile: Codable, Equatable, Identifiable, Sendable {
   }
 
   public static func owns(_ agent: AgentDefinition) -> Bool {
-    agent.id.hasPrefix(prefix) && UUID(uuidString: String(agent.id.dropFirst(prefix.count))) != nil
+    id(of: agent) != nil
+  }
+
+  public static func id(of agent: AgentDefinition) -> UUID? {
+    guard agent.id.hasPrefix(prefix) else { return nil }
+    return UUID(uuidString: String(agent.id.dropFirst(prefix.count)))
   }
 
   private static let prefix = "pocketmai-agent-"

@@ -139,6 +139,7 @@ private enum class ProviderRoute { ChooseModel, SetUp }
     var conversationFiles by rememberSaveable { mutableStateOf(false) }
     val launchChatKey = model.launchChatKey
     var openingLocalChatID by rememberSaveable { mutableStateOf<String?>(null) }
+    var openingWebXdcChatID by rememberSaveable { mutableStateOf<String?>(null) }
     val screenState = rememberSaveableStateHolder()
     val windowInfo = currentWindowAdaptiveInfo()
     val paneDirective = calculatePaneScaffoldDirective(windowInfo)
@@ -149,6 +150,7 @@ private enum class ProviderRoute { ChooseModel, SetUp }
             model.finishLaunchNavigation()
             model.terminals.dismiss()
             openingLocalChatID = null
+            openingWebXdcChatID = null
             providerRoute = null
             remoteSettingsTarget = null
             hostInvitation = invitation
@@ -237,13 +239,14 @@ private enum class ProviderRoute { ChooseModel, SetUp }
         }
     }
     val chatKey = state.draftKey.takeIf { detail }
-    val canSaveChat = !state.isIncognito && launchChatKey == null && openingLocalChatID == null
+    val canSaveChat = !state.isIncognito && launchChatKey == null && openingLocalChatID == null && openingWebXdcChatID == null
     LaunchedEffect(chatKey, canSaveChat) {
         if (canSaveChat) model.lastChatKey = chatKey
     }
     LaunchedEffect(alertKey) {
         val target = alertKey?.let(ChatTarget::fromKey) ?: return@LaunchedEffect
         openingLocalChatID = null
+        openingWebXdcChatID = null
         val opened = model.openSavedChat(target)
         model.dismissChatAlert(target)
         if (opened) {
@@ -275,6 +278,7 @@ private enum class ProviderRoute { ChooseModel, SetUp }
         if (newID != null && (state.generating || (state.isRemote && state.remote.busy))) {
             snackbar.showSnackbar("Shared content saved as a new local draft.")
         } else if (newID != null || state.draftKey == target.key) {
+            openingWebXdcChatID = null
             model.terminals.dismiss()
             providerRoute = null
             remoteSettingsTarget = null
@@ -303,12 +307,25 @@ private enum class ProviderRoute { ChooseModel, SetUp }
             openingLocalChatID = null
         }
     }
+    LaunchedEffect(state.draftKey, openingWebXdcChatID) {
+        val id = openingWebXdcChatID ?: return@LaunchedEffect
+        val key = localDraftKey(id)
+        if (state.draftKey == key) {
+            if (model.drafts.value[key]?.text.isNullOrEmpty()) {
+                model.draft("Create a WebXDC app called Hello World that displays “Hello, world!”. Use the WebXDC tools to save it in Apps.", key)
+            }
+            openingWebXdcChatID = null
+            navigate(Destination.Chats)
+            detail = true
+        }
+    }
     val localError = state.error.takeUnless { providerRoute != null && it == state.modelDiscoveryError }.orEmpty()
     val error = if (state.isRemote) state.remote.error.ifEmpty { localError }
         else localError.ifEmpty { state.agent.error }
     LaunchedEffect(error) {
         if (error.isNotEmpty()) {
             openingLocalChatID = null
+            openingWebXdcChatID = null
             snackbar.showSnackbar(error, actionLabel = "Dismiss", duration = SnackbarDuration.Long)
             model.command("dismissError")
         }
@@ -391,7 +408,13 @@ private enum class ProviderRoute { ChooseModel, SetUp }
                                 providerRoute = if (state.model.isBlank()) ProviderRoute.SetUp else ProviderRoute.ChooseModel
                             },
                             onWorkspace = { workspaceTab = WorkspaceTab.Files; showWorkspace = true })
-                        Destination.Apps -> WebXdcLibrary(state, model, onOpen = { runningApp = it })
+                        Destination.Apps -> WebXdcLibrary(state, model,
+                            canCreate = openingWebXdcChatID == null && !state.generating && !state.loadingModels &&
+                                !state.remote.busy && !state.remote.discovering,
+                            onCreate = {
+                                if (openingWebXdcChatID == null) openingWebXdcChatID = model.startWebXdcChat()
+                            },
+                            onOpen = { runningApp = it })
                         Destination.Settings -> key(state.remote.hostID, state.remote.conversationID) {
                             SettingsScreen(state, model, theme, onTheme,
                                 onProviders = { providerRoute = ProviderRoute.ChooseModel },

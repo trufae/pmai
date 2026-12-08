@@ -256,6 +256,20 @@ public final class PortableChat {
     } else {
       prepared = nil
     }
+    try activateNewChat(prepared, incognito: incognito)
+  }
+
+  /// Starts a chat from an explicit setup without adding it to the agent library.
+  public func newChat(id: UUID, profile: PortableAgentProfile) throws {
+    guard !isGenerating, !isLoadingModels else { throw PortableChatError.busy }
+    let prepared = AgentChat(id: id, primaryAgent: try definition(for: profile, requiresModel: false))
+    guard try files.save(prepared, evenIfDisposable: true, replacingExisting: false) else {
+      throw PortableChatError.chatUnavailable
+    }
+    try activateNewChat(prepared, incognito: false)
+  }
+
+  private func activateNewChat(_ prepared: AgentChat?, incognito: Bool) throws {
     if isIncognito { dismissReplyFailure() }
     if isIncognito || incognito {
       errorMessage = nil
@@ -336,10 +350,10 @@ public final class PortableChat {
     try persistAgentProfiles(agentProfiles.filter { $0.id != id })
   }
 
-  private func definition(for profile: PortableAgentProfile) throws -> AgentDefinition {
+  private func definition(for profile: PortableAgentProfile, requiresModel: Bool = true) throws -> AgentDefinition {
     guard !profile.name.isEmpty else { throw PortableChatError.emptyAgentName }
     guard providers.contains(where: { $0.id == profile.providerID }) else { throw PortableChatError.providerUnavailable }
-    guard !profile.model.isEmpty else { throw PortableChatError.missingModel }
+    guard !requiresModel || !profile.model.isEmpty else { throw PortableChatError.missingModel }
     let prompt = prompts.first { $0.id == profile.promptID }
     if profile.promptID != nil, prompt == nil { throw PortableChatError.agentPromptUnavailable }
     return profile.definition(prompt: prompt)

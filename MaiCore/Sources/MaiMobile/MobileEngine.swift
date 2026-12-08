@@ -551,6 +551,20 @@ import Observation
         guard value("agentID").isEmpty || agentID != nil else { throw PortableChatError.agentUnavailable }
         try chat.newChat(agentID: agentID)
         try folders.assignNew(chat.chat.id.uuidString)
+      case "newWebXdcChat":
+        guard let id = UUID(uuidString: value("id")) else { throw CocoaError(.coderInvalidValue) }
+        guard !remote.busy, !remote.discovering else { throw PortableChatError.busy }
+        let profile = PortableAgentProfile(id: MobileWebXDC.builderID, name: "WebXDC builder",
+          providerID: chat.selectedProviderID, model: chat.model, promptID: chat.selectedPrompt?.id,
+          toolNames: MobileWebXDC.toolNames, mcpServerIDs: [])
+        try chat.newChat(id: id, profile: profile)
+        remote.disconnect()
+        remote.selectedHostID = ""
+        remote.conversationID = ""
+        try folders.execute(["action": "selectFolder", "id": "all"])
+      case "removeWebXdcApp":
+        guard let id = UUID(uuidString: value("id")) else { throw CocoaError(.coderInvalidValue) }
+        try tools.webxdc.remove(id)
       case "saveAgentProfile":
         let id = UUID(uuidString: value("id"))
         let promptID = UUID(uuidString: value("promptID"))
@@ -705,6 +719,7 @@ import Observation
     let failure = chat.replyFailure
     let snapshot = MobileSnapshotFields(values: [
       "ready": true, "awake": awake.isEnabled,
+      "webXdcApps": tools.webxdc.snapshot,
       "agentProfiles": chat.agentProfiles.map {
         ["id": $0.id.uuidString, "name": $0.name, "providerID": $0.providerID, "model": $0.model,
           "promptID": $0.promptID?.uuidString ?? "", "tools": $0.toolNames.sorted(),

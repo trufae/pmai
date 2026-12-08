@@ -129,6 +129,7 @@ data class AppState(
     val deletedChat: ChatDeletion? = null,
     val agentProfiles: List<AgentProfile> = emptyList(),
     val currentAgentName: String = "",
+    val webXdcApps: List<XdcApp> = emptyList(),
 ) {
     val isRemote get() = remote.hostID.isNotEmpty()
     val isIncognito get() = incognito && !isRemote
@@ -169,6 +170,9 @@ data class AppState(
                 },
                 agentProfiles = j.optJSONArray("agentProfiles").objects().map(AgentProfile::decode),
                 currentAgentName = j.optString("currentAgentName"),
+                webXdcApps = j.optJSONArray("webXdcApps").objects().map {
+                    XdcApp(it.getString("id"), it.getString("name"), it.optString("description"), it.getInt("revision"))
+                },
                 baseURL = j.optString("baseURL"), apiKey = j.optString("apiKey"), model = j.optString("model"),
                 chatID = j.optString("chatID"), title = j.optString("title", "New chat"),
                 incognito = j.optBoolean("incognito"),
@@ -592,6 +596,12 @@ class MaiViewModel(application: Application, private val saved: SavedStateHandle
     }
 
     fun openTerminal() = repository.openTerminal()
+
+    internal fun startWebXdcChat(): String {
+        val id = UUID.randomUUID().toString().uppercase(Locale.ROOT)
+        command("newWebXdcChat", "id" to id)
+        return id
+    }
 
     internal fun initializeNavigation(restoreChat: Boolean) {
         if (initializedNavigation) return

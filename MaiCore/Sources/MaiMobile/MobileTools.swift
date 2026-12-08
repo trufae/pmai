@@ -48,6 +48,7 @@ struct MobileModelRetry {
 
 @MainActor @Observable final class MobileTools: ApprovalHandler {
   private let directory: URL
+  let webxdc: MobileWebXDC
   private var settings: MobileAgentSettings
   private var definitions: [ToolDefinition] = []
   private var groups: [ToolGroupDefinition] = []
@@ -66,6 +67,7 @@ struct MobileModelRetry {
 
   init(directory: URL) throws {
     self.directory = directory
+    webxdc = MobileWebXDC(directory: directory)
     let file = directory.appendingPathComponent("agent.json")
     settings = FileManager.default.fileExists(atPath: file.path)
       ? try JSONDecoder().decode(MobileAgentSettings.self, from: Data(contentsOf: file)) : .init()
@@ -102,15 +104,13 @@ struct MobileModelRetry {
     activity = []
     defer { clearModelRetry() }
     let hasProfile = PortableAgentProfile.owns(agent)
-    guard settings.enabled, !hasProfile || !agent.toolNames.isEmpty || !agent.toolGroupNames.isEmpty else {
+    let buildsWebXDC = PortableAgentProfile.id(of: agent) == MobileWebXDC.builderID
+    guard buildsWebXDC || (settings.enabled && (!hasProfile || !agent.toolNames.isEmpty || !agent.toolGroupNames.isEmpty)) else {
       let response = try await provider.complete(request, emit: emit)
       return request.messages + [response.message]
     }
     let runtime = AgentRuntime(approvalHandler: self)
     try await runtime.register(provider)
-    let standard = try await standardTools()
-    definitions = standard.map(\.definition)
-    groups = try await toolFactory.toolGroups(context: toolContext)
     let policy = AgentToolPolicy(automatic: false,
       groups: Dictionary(uniqueKeysWithValues: (settings.disabledGroups ?? []).map { ($0, .disabled) }),
       tools: Dictionary(uniqueKeysWithValues: settings.disabledTools.map { ($0, .disabled) }))
@@ -118,16 +118,23 @@ struct MobileModelRetry {
       policy.mode(for: name, in: groups, enabled: true, useToolProxy: false) != .disabled
     }
     func selected(_ name: String) -> Bool { !hasProfile || agent.toolNames.contains(name) }
-    let enabled = standard.filter { allowed($0.definition.name) && selected($0.definition.name) }
-    try await runtime.register(tools: enabled)
-    let catalog = skills
-    let skillTools = MaiSkillTools.makeTools(catalog: { catalog })
-      .filter { allowed($0.definition.name) && selected($0.definition.name) }
-    try await runtime.register(tools: skillTools)
+    if buildsWebXDC {
+      try await runtime.register(tools: webxdc.authoringTools())
+    } else {
+      let standard = try await standardTools()
+      definitions = standard.map(\.definition)
+      groups = try await toolFactory.toolGroups(context: toolContext)
+      let enabled = standard.filter { allowed($0.definition.name) && selected($0.definition.name) }
+      try await runtime.register(tools: enabled)
+      let catalog = skills
+      let skillTools = MaiSkillTools.makeTools(catalog: { catalog })
+        .filter { allowed($0.definition.name) && selected($0.definition.name) }
+      try await runtime.register(tools: skillTools)
+    }
     var clients: [MCPClient] = []
     do {
       for server in settings.servers
-        where server.enabled && (!hasProfile || agent.toolGroupNames.contains("mcp/" + server.id))
+        where !buildsWebXDC && server.enabled && (!hasProfile || agent.toolGroupNames.contains("mcp/" + server.id))
       {
         let client = MCPClient(configuration: .init(id: server.id, displayName: server.name, url: server.url,
           headers: server.token.isEmpty ? [:] : ["Authorization": "Bearer \(server.token)"], defaultApproval: .confirm))
@@ -135,7 +142,7 @@ struct MobileModelRetry {
         _ = try await runtime.register(mcp: client)
       }
       let available = await runtime.availableTools()
-      let tools = Set(available.map(\.name).filter(allowed))
+      let tools = Set(available.map(\.name).filter { buildsWebXDC || allowed($0) })
       let scope = AgentExecutionScope(sessionID: request.sessionID ?? UUID().uuidString,
         workingDirectory: directory.appendingPathComponent("workspace"))
       let result = try await AgentExecutionScope.$current.withValue(scope) {

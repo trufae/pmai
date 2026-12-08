@@ -161,7 +161,9 @@ native build automatically. Each variant has separate staged native libraries.
 * **Remote settings:** models, tools and other options advertised by the host,
   using ACP's configuration protocol. Remote tool permission requests are shown
   on Android and answered on the same connection.
-* **Apps:** import `.xdc` files using Android Files, or browse the selected
+* **Apps:** tap **Create** to open a local chat with WebXDC tools and a Hello
+  World draft. Review and send it, then approve tool calls to save the app in
+  **Apps**. You can also import `.xdc` files using Android Files, or browse the selected
   remote workspace and download an archive through MaiACP. Apps run in WebView
   with distinct HTTPS origins and storage, persisted/replayed status updates,
   explicit chat-composer handoff and per-app inference/internet permissions.

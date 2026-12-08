@@ -1,4 +1,4 @@
-@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 package org.mai.kotlin
 
 import android.annotation.SuppressLint
@@ -33,14 +33,20 @@ import org.mai.kotlin.generated.MaiKotlinBridge
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.security.MessageDigest
+import java.util.UUID
 
-internal data class XdcApp(val id: String, val name: String, val description: String)
+data class XdcApp(val id: String, val name: String, val description: String, val revision: Int? = null)
 
 internal class XdcLibrary(private val context: Context) {
     private val root = context.filesDir.resolve("webxdc").apply { mkdirs() }
     fun directory(id: String): File {
         require(id.matches(Regex("[a-f0-9]{40}"))) { "Invalid app ID" }
         return root.resolve(id)
+    }
+    fun directory(app: XdcApp): File {
+        if (app.revision == null) return directory(app.id)
+        require(UUID.fromString(app.id).toString().equals(app.id, ignoreCase = true)) { "Invalid app ID" }
+        return context.filesDir.resolve("pocketmai/webxdc").resolve(app.id)
     }
     fun app(id: String): XdcApp {
         val metadata = JSONObject(directory(id).resolve("metadata.json").readText())
@@ -83,10 +89,12 @@ internal class XdcLibrary(private val context: Context) {
     fun remove(id: String) { check(directory(id).deleteRecursively()) { "Cannot remove app" } }
 }
 
-@Composable fun WebXdcLibrary(state: AppState, model: MaiViewModel, onOpen: (String) -> Unit) {
+@Composable fun WebXdcLibrary(state: AppState, model: MaiViewModel, canCreate: Boolean, onCreate: () -> Unit,
+    onOpen: (String) -> Unit) {
     val context = LocalContext.current
     val library = remember { XdcLibrary(context) }
     var apps by remember { mutableStateOf(emptyList<XdcApp>()) }
+    val allApps = remember(apps, state.webXdcApps) { (apps + state.webXdcApps).sortedBy { it.name.lowercase() } }
     var error by remember { mutableStateOf("") }
     var importing by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf<XdcApp?>(null) }
@@ -119,18 +127,34 @@ internal class XdcLibrary(private val context: Context) {
             finally { importing = false }
         }
     }
-    Scaffold(topBar = { TopAppBar(title = { Text("Apps") }) }, floatingActionButton = {
-        ExtendedFloatingActionButton(onClick = { picker.launch(arrayOf("*/*")) }, icon = { Icon(Icons.Outlined.FileOpen, null) }, text = { Text("Import .xdc") })
-    }) { padding ->
-        LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(bottom = 100.dp)) {
-            item { Text("Small apps, right here", Modifier.padding(20.dp), style = MaterialTheme.typography.headlineSmall) }
-            item { Text("Open WebXDC apps with their own saved state. Each app has separate storage and permissions.", Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.bodyMedium) }
-            if (state.isRemote) item { OutlinedButton(onClick = { browsing = true },
-                modifier = Modifier.padding(20.dp), enabled = !state.remote.busy) { Icon(Icons.Outlined.Dns, null); Spacer(Modifier.width(8.dp)); Text("Import from remote host") } }
+    Scaffold(topBar = { TopAppBar(title = { Text("Apps") }) }) { padding ->
+        LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(bottom = 16.dp)) {
+            item {
+                FlowRow(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = onCreate, enabled = canCreate && !importing) {
+                        Icon(Icons.Outlined.Add, null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Create")
+                    }
+                    OutlinedButton(onClick = { picker.launch(arrayOf("*/*")) }, enabled = !importing) {
+                        Icon(Icons.Outlined.FileOpen, null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Import .xdc")
+                    }
+                    if (state.isRemote) OutlinedButton(onClick = { browsing = true }, enabled = !state.remote.busy && !importing) {
+                        Icon(Icons.Outlined.Dns, null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Import from remote host")
+                    }
+                }
+            }
             if (importing) item { LinearProgressIndicator(Modifier.fillMaxWidth().padding(20.dp)) }
             if (error.isNotEmpty()) item { Text(error, Modifier.padding(20.dp), color = MaterialTheme.colorScheme.error) }
-            if (apps.isEmpty()) item { EmptyState(Icons.Outlined.Widgets, "Bring an app", "Import a .xdc file from Files or a download. Your app stays available offline.") }
-            items(apps, key = { it.id }) { app ->
+            if (allApps.isEmpty() && !importing) item {
+                Text("No apps yet.", Modifier.padding(20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            items(allApps, key = { it.id }) { app ->
                 ListItem(headlineContent = { Text(app.name) }, supportingContent = { Text(app.description) },
                     leadingContent = { Icon(Icons.Outlined.Widgets, null) }, modifier = Modifier.clickable { onOpen(app.id) },
                     trailingContent = { IconButton(onClick = { removing = app }) { Icon(Icons.Outlined.DeleteOutline, "Remove ${app.name}") } })
@@ -144,7 +168,12 @@ internal class XdcLibrary(private val context: Context) {
     removing?.let { app -> AlertDialog(onDismissRequest = { removing = null }, title = { Text("Remove ${app.name}?") },
         text = { Text("Its saved status updates and permissions will also be deleted.") },
         confirmButton = { TextButton(onClick = { scope.launch {
-            try { withContext(Dispatchers.IO) { library.remove(app.id) }; apps = withContext(Dispatchers.IO) { library.apps() } }
+            try {
+                if (app.revision == null) {
+                    withContext(Dispatchers.IO) { library.remove(app.id) }
+                    apps = withContext(Dispatchers.IO) { library.apps() }
+                } else model.command("removeWebXdcApp", "id" to app.id)
+            }
             catch (e: Exception) { error = e.localizedMessage.orEmpty() }
             removing = null
         } }) { Text("Remove") } }, dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancel") } }) }
@@ -154,8 +183,9 @@ internal class XdcLibrary(private val context: Context) {
 @Composable fun WebXdcRunner(id: String, state: AppState, model: MaiViewModel, onClose: () -> Unit) {
     val context = LocalContext.current
     val library = remember { XdcLibrary(context) }
-    val app = remember(id) { library.app(id) }
-    val directory = remember(id) { library.directory(id) }
+    val app = state.webXdcApps.firstOrNull { it.id == id } ?: remember(id) { library.app(id) }
+    val directory = remember(app.id) { library.directory(app) }
+    val content = directory.resolve(app.revision?.let { "rev-$it" } ?: "content")
     val prefs = remember(id) { context.getSharedPreferences("xdc-$id", Context.MODE_PRIVATE) }
     var inference by remember(id) { mutableStateOf(prefs.getBoolean("inference", false)) }
     var internet by remember(id) { mutableStateOf(prefs.getBoolean("internet", false)) }
@@ -193,10 +223,10 @@ internal class XdcLibrary(private val context: Context) {
         Column(Modifier.fillMaxSize().padding(padding)) {
             if (error.isNotEmpty()) Text(error, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
             if (!supported) EmptyState(Icons.Outlined.Update, "Update Android System WebView", "This app needs document-start scripts and origin-scoped messaging to run WebXDC securely.")
-            else key(id, internet) {
+            else key(id, internet, app.revision) {
                 AndroidView(modifier = Modifier.fillMaxSize(), factory = {
                     val loader = WebViewAssetLoader.Builder().setDomain(host)
-                        .addPathHandler("/", WebViewAssetLoader.InternalStoragePathHandler(context, directory.resolve("content"))).build()
+                        .addPathHandler("/", WebViewAssetLoader.InternalStoragePathHandler(context, content)).build()
                     WebView(it).apply {
                         webView = this
                         settings.javaScriptEnabled = true
