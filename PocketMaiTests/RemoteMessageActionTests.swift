@@ -564,23 +564,10 @@ final class RemoteMessageActionTests: XCTestCase {
 
   func testSidebarAndComposerRemainUsableDuringPendingDiscovery() async throws {
     try await withChat { chat, store, fixture, _ in
-      let requested = expectation(description: "Remote discovery requested")
-      let stopped = expectation(description: "Remote discovery cancelled")
-      fixture.holdDiscovery(requested: requested, stopped: stopped)
       let configuration = URLSessionConfiguration.ephemeral
       configuration.protocolClasses = [RemoteActionURLProtocol.self]
       let navigation = HostNavigationStore(remotes: store, httpConfiguration: configuration)
       defer { navigation.suspendConnections() }
-      navigation.selectHost(chat.bookmark.id, isOffline: false)
-      await fulfillment(of: [requested], timeout: 10)
-
-      XCTAssertTrue(navigation.loading)
-      navigation.selectConversation(chat.conversation.id)
-      XCTAssertEqual(navigation.selectedConversation?.id, chat.conversation.id)
-      navigation.toggleConversationPin(chat.conversation.id)
-      await store.flushPersistence()
-      XCTAssertTrue(navigation.isConversationPinned(chat.conversation.id))
-      XCTAssertTrue(navigation.loading)
       try await withLocalStore { local in
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let previousWindow = scene.keyWindow
@@ -600,7 +587,7 @@ final class RemoteMessageActionTests: XCTestCase {
           previousWindow?.makeKeyAndVisible()
         }
 
-        func editor(in view: UIView) -> (any UITextInput)? {
+        @MainActor func editor(in view: UIView) -> (UIView & UITextInput)? {
           if let field = view as? UITextField { return field }
           if let field = view as? UITextView { return field }
           return view.subviews.lazy.compactMap { editor(in: $0) }.first
@@ -611,7 +598,23 @@ final class RemoteMessageActionTests: XCTestCase {
           try await Task.sleep(for: .milliseconds(20))
         }
         let input = try XCTUnwrap(editor(in: host.view))
-        _ = (input as? UIView)?.becomeFirstResponder()
+        // The test inserts text directly. Keep system keyboard startup out of discovery.
+        if let field = input as? UITextField { field.inputView = UIView() }
+        if let view = input as? UITextView { view.inputView = UIView() }
+        XCTAssertTrue(input.becomeFirstResponder())
+
+        let requested = expectation(description: "Remote discovery requested")
+        let stopped = expectation(description: "Remote discovery cancelled")
+        fixture.holdDiscovery(requested: requested, stopped: stopped)
+        navigation.selectHost(chat.bookmark.id, isOffline: false)
+        await fulfillment(of: [requested], timeout: 10)
+
+        XCTAssertTrue(navigation.loading)
+        navigation.selectConversation(chat.conversation.id)
+        XCTAssertEqual(navigation.selectedConversation?.id, chat.conversation.id)
+        navigation.toggleConversationPin(chat.conversation.id)
+        XCTAssertTrue(navigation.isConversationPinned(chat.conversation.id))
+
         let draft = "Typed while the host was busy"
         input.insertText(draft)
         let draftDeadline = ContinuousClock.now + .seconds(10)
@@ -619,14 +622,15 @@ final class RemoteMessageActionTests: XCTestCase {
           try await Task.sleep(for: .milliseconds(20))
         }
         XCTAssertEqual(local.draftText(for: chat.conversation.id), draft)
-        XCTAssertTrue(navigation.loading)
-      }
+        XCTAssertTrue(navigation.loading, navigation.error ?? "Discovery ended before cancellation")
 
-      navigation.selectHost(nil, isOffline: false)
-      await fulfillment(of: [stopped], timeout: 10)
-      XCTAssertNil(navigation.selectedHostID)
-      XCTAssertFalse(navigation.loading)
-      XCTAssertTrue(store.host(chat.bookmark.id)?.pinnedConversationIDs?.contains(chat.conversation.id) == true)
+        navigation.selectHost(nil, isOffline: false)
+        await fulfillment(of: [stopped], timeout: 10)
+        XCTAssertNil(navigation.selectedHostID)
+        XCTAssertFalse(navigation.loading)
+        await store.flushPersistence()
+        XCTAssertTrue(store.host(chat.bookmark.id)?.pinnedConversationIDs?.contains(chat.conversation.id) == true)
+      }
     }
   }
 
