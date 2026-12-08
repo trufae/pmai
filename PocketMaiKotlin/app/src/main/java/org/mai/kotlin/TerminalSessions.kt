@@ -66,11 +66,11 @@ internal class TerminalSessions(private val app: Application, private val execut
         }
     }
 
-    fun open(state: AppState) {
+    fun open(state: AppState, cwd: String = state.remote.folder) {
         val host = state.remote.hosts.firstOrNull { it.id == state.remote.hostID }
-        if (state.isRemote && (host == null || state.remote.folder.isBlank())) return
+        if (state.isRemote && (host == null || cwd.isBlank())) return
         val location = if (host == null) TerminalLocation("", "On this device", "", "")
-            else TerminalLocation(host.id, host.name, host.address, state.remote.folder)
+            else TerminalLocation(host.id, host.name, host.address, cwd)
         selected = tabs.firstOrNull { it.location == location }?.id ?: add(location).id
         tabs.first { it.id == selected }.start()
         visible = true

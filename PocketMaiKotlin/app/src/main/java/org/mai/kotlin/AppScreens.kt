@@ -36,6 +36,7 @@ import androidx.compose.material3.adaptive.layout.PaneScaffoldDirective
 import androidx.compose.material3.adaptive.layout.ThreePaneScaffoldValue
 import androidx.compose.material3.adaptive.layout.calculatePaneScaffoldDirective
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
@@ -111,6 +112,11 @@ private enum class Destination(val label: String, val icon: ImageVector) {
 
 private enum class ProviderRoute { ChooseModel, SetUp }
 
+private val workspaceLocationSaver = listSaver<RemoteWorkspaceLocation?, String>(
+    save = { it?.let { location -> listOf(location.hostID, location.cwd, location.chatID) }.orEmpty() },
+    restore = { if (it.size == 3) RemoteWorkspaceLocation(it[0], it[1], it[2]) else null },
+)
+
 @OptIn(ExperimentalMaterial3AdaptiveApi::class)
 @Composable internal fun PocketMaiApp(
     state: AppState, drafts: Map<String, ChatDraft>, model: MaiViewModel, theme: String, onTheme: (String) -> Unit,
@@ -128,12 +134,13 @@ private enum class ProviderRoute { ChooseModel, SetUp }
     var incognitoReturnHost by rememberSaveable { mutableStateOf("") }
     var addingHost by rememberSaveable { mutableStateOf(false) }
     var hostInvitation by rememberSaveable { mutableStateOf("") }
-    var showWorkspace by rememberSaveable { mutableStateOf(false) }
+    var workspaceTarget by rememberSaveable(stateSaver = workspaceLocationSaver) { mutableStateOf<RemoteWorkspaceLocation?>(null) }
+    val workspace = workspaceTarget?.takeIf { it.matches(state.remote) }
     val worktreeChatRequest = model.worktreeChatRequest
-    var worktreeChatError by remember(state.remote.hostID, state.remote.folder, state.remote.git.worktree?.path) {
+    var worktreeChatError by remember(workspace, state.remote.git.worktree?.path) {
         mutableStateOf("")
     }
-    var workspaceTab by rememberSaveable(state.remote.hostID, state.remote.folder) { mutableStateOf(WorkspaceTab.Files) }
+    var workspaceTab by rememberSaveable { mutableStateOf(WorkspaceTab.Files) }
     var runningApp by rememberSaveable { mutableStateOf("") }
     var providerRoute by rememberSaveable { mutableStateOf<ProviderRoute?>(null) }
     var remoteSettingsTarget by rememberSaveable { mutableStateOf<String?>(null) }
@@ -170,16 +177,19 @@ private enum class ProviderRoute { ChooseModel, SetUp }
         return
     }
     val worktreeReceipt = state.worktreeOpenReceipt
-    LaunchedEffect(worktreeChatRequest, worktreeReceipt) {
+    LaunchedEffect(workspaceTarget, workspace, launchChatKey) {
+        if (workspace == null && launchChatKey == null) workspaceTarget = null
+    }
+    LaunchedEffect(worktreeChatRequest, worktreeReceipt, workspace) {
         if (worktreeReceipt != null && worktreeReceipt.id == worktreeChatRequest) {
             model.finishWorktreeChatRequest(worktreeReceipt.id)
             worktreeChatError = worktreeReceipt.error
             if (worktreeReceipt.error.isEmpty()) {
-                showWorkspace = false
+                workspaceTarget = null
                 navigate(Destination.Chats)
                 detail = true
-            } else if (worktreeReceipt.created && showWorkspace) {
-                model.command("workspaceGit")
+            } else if (worktreeReceipt.created && workspace != null) {
+                workspace.command(model, "workspaceGit")
             }
         }
     }
@@ -255,7 +265,7 @@ private enum class ProviderRoute { ChooseModel, SetUp }
             model.terminals.dismiss()
             providerRoute = null
             remoteSettingsTarget = null
-            showWorkspace = false
+            workspaceTarget = null
             runningApp = ""
             addingHost = false
             showHosts = false
@@ -285,7 +295,7 @@ private enum class ProviderRoute { ChooseModel, SetUp }
             model.terminals.dismiss()
             providerRoute = null
             remoteSettingsTarget = null
-            showWorkspace = false
+            workspaceTarget = null
             runningApp = ""
             addingHost = false
             showHosts = false
@@ -342,23 +352,22 @@ private enum class ProviderRoute { ChooseModel, SetUp }
         WebXdcRunner(runningApp, state, model, onClose = { runningApp = "" })
         return
     }
-    if (showWorkspace && state.isRemote && state.remote.folder.isNotBlank() && !terminal) {
-        RemoteWorkspaceScreen(state.remote, model, tab = workspaceTab, onTab = { workspaceTab = it },
-            onTerminal = model::openTerminal, onClose = { showWorkspace = false },
-            workspaceChatID = state.remote.conversationID.takeIf { detail }.orEmpty(),
+    if (workspace != null && !terminal) {
+        RemoteWorkspaceScreen(state.remote, workspace, model, tab = workspaceTab, onTab = { workspaceTab = it },
+            onTerminal = { model.openTerminal(workspace) }, onClose = { workspaceTarget = null },
             openingWorktreeChat = worktreeChatRequest != null, worktreeChatError = worktreeChatError,
-            canForkWorktreeChat = detail && state.remote.canForkWorktreeChat,
+            canForkWorktreeChat = workspace.chatID.isNotEmpty() && state.remote.canForkWorktreeChat,
             worktreeCreationFailureID = worktreeReceipt?.takeIf { it.created && it.error.isNotEmpty() }?.id,
             onCreateWorktreeChat = { name, base, fork ->
                 if (worktreeChatRequest == null) {
                     worktreeChatError = ""
-                    model.createWorktreeChat(state.remote, name, base, fork)
+                    model.createWorktreeChat(workspace, name, base, fork)
                 }
             },
             onOpenWorktreeChat = { path, sessionID, fork ->
                 if (worktreeChatRequest == null) {
                     worktreeChatError = ""
-                    model.openWorktreeChat(state.remote, path, sessionID, fork)
+                    model.openWorktreeChat(workspace, path, sessionID, fork)
                 }
             })
         return
@@ -410,7 +419,7 @@ private enum class ProviderRoute { ChooseModel, SetUp }
                             onProviders = {
                                 providerRoute = if (state.model.isBlank()) ProviderRoute.SetUp else ProviderRoute.ChooseModel
                             },
-                            onWorkspace = { workspaceTab = WorkspaceTab.Files; showWorkspace = true })
+                            onWorkspace = { workspaceTab = WorkspaceTab.Files; workspaceTarget = it })
                         Destination.Apps -> WebXdcLibrary(state, model,
                             canCreate = openingWebXdcChatID == null && !state.generating && !state.loadingModels &&
                                 !state.remote.busy && !state.remote.discovering,
@@ -454,7 +463,7 @@ private enum class ProviderRoute { ChooseModel, SetUp }
     state: AppState, drafts: Map<String, ChatDraft>, model: MaiViewModel, detail: Boolean,
     directive: PaneScaffoldDirective, splitChats: Boolean, pickAttachments: (String, DraftAttachmentSource) -> Unit,
     onDetail: (Boolean) -> Unit, onHosts: () -> Unit, onPairHost: () -> Unit, onSettings: () -> Unit, onProviders: () -> Unit,
-    onWorkspace: () -> Unit, onIncognito: () -> Unit, onManageAgents: () -> Unit,
+    onWorkspace: (RemoteWorkspaceLocation) -> Unit, onIncognito: () -> Unit, onManageAgents: () -> Unit,
 ) {
     var managingChatID by rememberSaveable(state.remote.hostID) { mutableStateOf<String?>(null) }
     val manageChat: (String) -> Unit = { managingChatID = it }
@@ -512,7 +521,7 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
 
 @Composable private fun ChatList(
     state: AppState, drafts: Map<String, ChatDraft>, model: MaiViewModel, modifier: Modifier, onOpen: () -> Unit, onHosts: () -> Unit,
-    onWorkspace: () -> Unit, starting: Boolean, showSelection: Boolean, onSetUp: () -> Unit, onPairHost: () -> Unit,
+    onWorkspace: (RemoteWorkspaceLocation) -> Unit, starting: Boolean, showSelection: Boolean, onSetUp: () -> Unit, onPairHost: () -> Unit,
     onManageChat: (String) -> Unit, onIncognito: () -> Unit, onManageAgents: () -> Unit,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
@@ -576,7 +585,7 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                 Icon(Icons.Outlined.ArrowDropDown, null, Modifier.size(20.dp))
             }
         }, actions = {
-            if (remote) WorkspaceButton(state.remote, onWorkspace)
+            if (remote) WorkspaceButton(state.remote.projectWorkspace, "Open project workspace", onWorkspace)
             else IconButton(onClick = model::openTerminal) { Icon(Icons.Outlined.Terminal, "Open terminal") }
         })
     }, floatingActionButton = {
@@ -701,7 +710,8 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
 @Composable private fun ConversationScreen(
     state: AppState, draft: ChatDraft, model: MaiViewModel, modifier: Modifier,
     pickAttachments: (String, DraftAttachmentSource) -> Unit,
-    showBack: Boolean, onBack: () -> Unit, onSettings: () -> Unit, onProviders: () -> Unit, onWorkspace: () -> Unit,
+    showBack: Boolean, onBack: () -> Unit, onSettings: () -> Unit, onProviders: () -> Unit,
+    onWorkspace: (RemoteWorkspaceLocation) -> Unit,
     onManageChat: (String) -> Unit,
 ) {
     val context = LocalContext.current
@@ -714,6 +724,7 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
     val savedChats = if (state.isRemote) state.remote.sessions else state.chats
     val chatID = if (state.isRemote) state.remote.conversationID else state.chatID
     val savedChat = remember(chatID, savedChats) { savedChats.firstOrNull { it.id == chatID } }
+    val chatWorkspace = state.remote.chatWorkspace
     val editor = rememberDraftEditor(draftKey, model)
     val composerFocus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
@@ -911,7 +922,8 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                     Text(state.activeTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     val contextLabel = if (state.isRemote) {
                         val agent = state.remote.options.firstOrNull { it.id == "agent" }?.displayValue.orEmpty()
-                        listOf(agent, state.remote.workspaceLabel).filter(String::isNotBlank).joinToString(" · ")
+                        listOf(agent, state.remote.workspaceLabel(chatWorkspace?.cwd.orEmpty()))
+                            .filter(String::isNotBlank).joinToString(" · ")
                     } else listOf(state.currentAgentName, state.model).filter(String::isNotBlank).joinToString(" · ")
                         .ifBlank { if (state.hasUnavailableProvider) "Choose a provider" else "Choose a model" }
                     val subtitle = if (savedChat?.isArchived == true) "Archived · $contextLabel" else contextLabel
@@ -924,7 +936,7 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
         }, navigationIcon = {
             if (showBack) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back to chats") }
         }, actions = {
-            if (state.isRemote) WorkspaceButton(state.remote, onWorkspace)
+            if (state.isRemote) WorkspaceButton(chatWorkspace, "Open chat workspace", onWorkspace)
             else if (!state.isIncognito) {
                 IconButton(onClick = model::openTerminal) { Icon(Icons.Outlined.Terminal, "Open terminal") }
             }
@@ -1024,7 +1036,8 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                 }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (!state.isIncognito) {
-                        AttachmentButton(state, model.importingAttachmentsFor != null, pickAttachments, onWorkspace,
+                        AttachmentButton(state, model.importingAttachmentsFor != null, pickAttachments,
+                            onWorkspace = chatWorkspace?.let { location -> { onWorkspace(location) } },
                             onSavedPrompts = if (composerReady) ({
                                 keyboard?.hide()
                                 showSavedPrompts = true
@@ -1320,7 +1333,7 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
 @Composable private fun NewChatSheet(state: AppState, model: MaiViewModel,
     onDismiss: () -> Unit, onStart: (String) -> Unit, onIncognito: () -> Unit, onManageAgents: () -> Unit) {
     val remote = state.isRemote
-    val location = if (remote) state.remote.workspaceLabel else "On this device"
+    val location = if (remote) state.remote.workspaceLabel() else "On this device"
     val canStart = if (remote) !state.remote.busy && !state.remote.discovering else !state.generating
     val canStartIncognito = !state.generating && !state.remote.busy
     val host = state.remote

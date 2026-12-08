@@ -18,10 +18,17 @@ enum MobileRemoteDisk {
   }
 }
 
+struct MobileWorkspaceLocation: Equatable {
+  let hostID: String
+  let cwd: String
+  let chatID: String
+}
+
 /// File/console work has its own connection and cancellation scope; chat stays usable.
 @MainActor @Observable final class RemoteWorkspaceState {
   private let directory: URL
   private var key = ""
+  private(set) var location: MobileWorkspaceLocation?
   private var profile: RemoteHostConnection?
   private var preparation: Task<Void, Error>?
   private var connection: WorkspaceConnection?
@@ -51,11 +58,16 @@ enum MobileRemoteDisk {
 
   init(directory: URL) { self.directory = directory }
 
-  func configure(hostID: String, profile: RemoteHostConnection, cwd: String, preparation: Task<Void, Error>? = nil) {
+  func configure(_ location: MobileWorkspaceLocation, profile: RemoteHostConnection, preparation: Task<Void, Error>? = nil) {
+    let hostID = location.hostID, cwd = location.cwd
     let nextKey = [hostID, profile.url.absoluteString, cwd].joined(separator: "\n")
-    guard key != nextKey else { return }
+    if key == nextKey {
+      self.location = location
+      return
+    }
     close()
     key = nextKey
+    self.location = location
     var profile = profile
     profile.cwd = cwd
     self.profile = profile
@@ -363,6 +375,7 @@ enum MobileRemoteDisk {
     profile = nil
     preparation = nil
     key = ""
+    location = nil
     terminalURL = nil
     buffer = .init()
     entries = []
@@ -382,7 +395,8 @@ enum MobileRemoteDisk {
   }
 
   var snapshot: [String: Any] {
-    ["browserPath": path, "browserRoot": root, "workspaceBusy": busy,
+    ["workspaceHostID": location?.hostID ?? "", "workspaceCwd": location?.cwd ?? "", "workspaceChatID": location?.chatID ?? "",
+      "browserPath": path, "browserRoot": root, "workspaceBusy": busy,
       "workspaceError": error, "writeEnabled": writeEnabled, "showHidden": showHidden,
       "workspaceChanges": review.changesSnapshot, "workspaceGit": review.gitSnapshot, "workspaceTodos": review.todosSnapshot,
       "hasMoreFiles": nextOffset != nil, "filePath": filePath,

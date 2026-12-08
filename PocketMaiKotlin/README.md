@@ -227,8 +227,9 @@ configure your own signing variables for an APK intended for distribution.
 ## Remote workspaces
 
 Pair a pmai/Forwiroh connection or an OpenCode pairing link in Hosts. Select a
-project, then open **Workspace** from the folder icon in the chat list or chat
-toolbar. **Files** supports browsing, downloads, sharing, and text previews.
+project, then open **Workspace** from the folder icon in the chat list. The
+folder icon in a conversation opens that chat's project, even when the list
+shows a different project. **Files** supports browsing, downloads, sharing, and text previews.
 When the host allows writes, Files also supports editing, uploads, and new folders.
 **Changes** shows unstaged Git diffs. On pmai hosts that expose Git, **Git**
 shows the current branch, branches and worktrees, and searchable commit history

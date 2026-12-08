@@ -94,6 +94,7 @@ data class RemoteState(
     val canAttachImages: Boolean = false,
     val canOrganizeSessions: Boolean = false,
     val canForkWorktreeChat: Boolean = false,
+    val workspaceLocation: RemoteWorkspaceLocation? = null,
     val browserRoot: String = "", val workspaceBusy: Boolean = false, val workspaceError: String = "",
     val changes: WorkspaceChangesState = WorkspaceChangesState(),
     val git: WorkspaceGitState = WorkspaceGitState(),
@@ -245,6 +246,9 @@ data class AppState(
                             ?.let { RemotePromptDelivery(receipt.optString("id"), it) }
                     },
                     browserRoot = r.optString("browserRoot"), workspaceBusy = r.optBoolean("workspaceBusy"),
+                    workspaceLocation = r.optString("workspaceHostID").takeIf(String::isNotEmpty)?.let { hostID ->
+                        RemoteWorkspaceLocation(hostID, r.optString("workspaceCwd"), r.optString("workspaceChatID"))
+                    },
                     changes = WorkspaceChangesState.decode(r.optJSONObject("workspaceChanges")),
                     git = WorkspaceGitState.decode(r.optJSONObject("workspaceGit")),
                     todos = WorkspaceTodosState.decode(r.optJSONObject("workspaceTodos")),
@@ -609,6 +613,11 @@ class MaiViewModel(application: Application, private val saved: SavedStateHandle
 
     fun openTerminal() = repository.openTerminal()
 
+    internal fun openTerminal(location: RemoteWorkspaceLocation) {
+        val current = state.value
+        if (location.matches(current.remote)) terminals.open(current, cwd = location.cwd)
+    }
+
     internal fun startWebXdcChat(): String {
         val id = UUID.randomUUID().toString().uppercase(Locale.ROOT)
         command("newWebXdcChat", "id" to id)
@@ -640,19 +649,20 @@ class MaiViewModel(application: Application, private val saved: SavedStateHandle
     internal var worktreeChatRequest by mutableStateOf<String?>(null)
         private set
 
-    internal fun openWorktreeChat(remote: RemoteState, path: String, sessionID: String, fork: Boolean) =
-        requestWorktreeChat("workspaceOpenWorktreeChat", remote, fork, "path" to path, "sessionID" to sessionID)
+    internal fun openWorktreeChat(location: RemoteWorkspaceLocation, path: String, sessionID: String, fork: Boolean) =
+        requestWorktreeChat("workspaceOpenWorktreeChat", location, fork, "path" to path, "sessionID" to sessionID)
 
-    internal fun createWorktreeChat(remote: RemoteState, name: String, base: String, fork: Boolean) =
-        requestWorktreeChat("workspaceCreateWorktreeChat", remote, fork, "name" to name.trim(),
+    internal fun createWorktreeChat(location: RemoteWorkspaceLocation, name: String, base: String, fork: Boolean) =
+        requestWorktreeChat("workspaceCreateWorktreeChat", location, fork, "name" to name.trim(),
             "base" to base.trim().ifEmpty { "HEAD" })
 
-    private fun requestWorktreeChat(action: String, remote: RemoteState, fork: Boolean, vararg fields: Pair<String, String>) {
+    private fun requestWorktreeChat(
+        action: String, location: RemoteWorkspaceLocation, fork: Boolean, vararg fields: Pair<String, String>,
+    ) {
         if (worktreeChatRequest != null) return
         val requestID = UUID.randomUUID().toString().uppercase(Locale.ROOT)
         worktreeChatRequest = requestID
-        command(action, "requestID" to requestID, "hostID" to remote.hostID, "cwd" to remote.folder,
-            "conversationID" to remote.conversationID, "fork" to fork.toString(), *fields)
+        location.command(this, action, "requestID" to requestID, "fork" to fork.toString(), *fields)
     }
 
     internal fun finishWorktreeChatRequest(id: String) {

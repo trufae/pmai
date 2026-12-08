@@ -127,6 +127,7 @@ internal class XdcLibrary(private val context: Context) {
             finally { importing = false }
         }
     }
+    val workspace = state.remote.projectWorkspace
     Scaffold(topBar = { TopAppBar(title = { Text("Apps") }) }) { padding ->
         LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(bottom = 16.dp)) {
             item {
@@ -142,7 +143,8 @@ internal class XdcLibrary(private val context: Context) {
                         Spacer(Modifier.width(8.dp))
                         Text("Import .xdc")
                     }
-                    if (state.isRemote) OutlinedButton(onClick = { browsing = true }, enabled = !state.remote.busy && !importing) {
+                    if (state.isRemote) OutlinedButton(onClick = { browsing = true },
+                        enabled = workspace != null && !state.remote.busy && !importing) {
                         Icon(Icons.Outlined.Dns, null)
                         Spacer(Modifier.width(8.dp))
                         Text("Import from remote host")
@@ -161,9 +163,9 @@ internal class XdcLibrary(private val context: Context) {
             }
         }
     }
-    if (browsing) androidx.compose.ui.window.Dialog(onDismissRequest = { browsing = false },
+    if (browsing && workspace != null) androidx.compose.ui.window.Dialog(onDismissRequest = { browsing = false },
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
-        RemoteWorkspaceScreen(state.remote, model, archivesOnly = true, onClose = { browsing = false })
+        RemoteWorkspaceScreen(state.remote, workspace, model, archivesOnly = true, onClose = { browsing = false })
     }
     removing?.let { app -> AlertDialog(onDismissRequest = { removing = null }, title = { Text("Remove ${app.name}?") },
         text = { Text("Its saved status updates and permissions will also be deleted.") },

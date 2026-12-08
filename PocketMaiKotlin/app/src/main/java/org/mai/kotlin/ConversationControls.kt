@@ -83,7 +83,7 @@ internal fun Modifier.handleHardwareEnter(onSend: () -> Unit, onNewLine: () -> U
 }
 
 @Composable internal fun AttachmentButton(
-    state: AppState, importing: Boolean, pick: (String, DraftAttachmentSource) -> Unit, onWorkspace: () -> Unit,
+    state: AppState, importing: Boolean, pick: (String, DraftAttachmentSource) -> Unit, onWorkspace: (() -> Unit)?,
     onSavedPrompts: (() -> Unit)?,
 ) {
     var menu by remember { mutableStateOf(false) }
@@ -113,7 +113,7 @@ internal fun Modifier.handleHardwareEnter(onSend: () -> Unit, onNewLine: () -> U
                     menu = false
                     onSavedPrompts?.invoke()
                 })
-            if (state.isRemote && state.remote.backend != "openCode" && state.remote.folder.isNotBlank()) {
+            if (onWorkspace != null && state.remote.backend != "openCode") {
                 DropdownMenuItem(
                     text = { Text("Upload to workspace") },
                     leadingIcon = { Icon(Icons.Outlined.UploadFile, null) },

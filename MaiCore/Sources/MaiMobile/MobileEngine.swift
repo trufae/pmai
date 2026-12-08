@@ -4,6 +4,7 @@ import MaiChat
 import MaiCore
 import MaiOpenAI
 import MaiDocuments
+import MaiStandardTools
 import Observation
 
 /// UI-independent mobile application facade. JSON is a snapshot of app data,
@@ -333,6 +334,13 @@ import Observation
     do {
       let command = try JSONDecoder().decode([String: String].self, from: Data(json.utf8))
       func value(_ key: String) -> String { command[key] ?? "" }
+      let location = MobileWorkspaceLocation(hostID: value("hostID"), cwd: value("cwd"), chatID: value("chatID"))
+      func activeWorkspace() throws -> RemoteWorkspaceState {
+        guard remote.workspace.location == location, remote.matchesWorkspaceLocation(location) else {
+          throw WorkspaceFileError("The remote workspace changed. Open the project again.")
+        }
+        return remote.workspace
+      }
       switch value("action") {
       case "saveMessagePrompt":
         let name = value("name").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -471,20 +479,24 @@ import Observation
         remote.runTerminal(id: value("id"), hostID: value("hostID"), cwd: value("cwd"), script: value("script"))
       case "terminalStop": remote.terminal.stop()
       case "terminalClose": remote.terminal.close()
-      case "browse": remote.browse(value("path").isEmpty ? "." : value("path"))
-      case "downloadXdc": try remote.prepareWorkspace(); remote.workspace.open(value("path"), archive: true)
+      case "browse": try activeWorkspace().browse(value("path").isEmpty ? "." : value("path"))
+      case "downloadXdc": try activeWorkspace().open(value("path"), archive: true)
       case "consumeDownload": remote.workspace.consumeDownload()
-      case "workspaceOpen": try remote.prepareWorkspace(); remote.workspace.show(console: value("kind") == "console")
-      case "workspaceChanges": try remote.prepareWorkspace(); remote.workspace.showReview(.changes)
-      case "workspaceChangesSelect": remote.workspace.review.select(Int(value("id")), in: .changes)
-      case "workspaceGit": try remote.prepareWorkspace(); remote.workspace.showReview(.git)
-      case "workspaceGitSearch": remote.workspace.reviewHistory(query: value("query"))
-      case "workspaceGitMore": remote.workspace.reviewHistory(query: nil)
-      case "workspaceGitCommit": remote.workspace.reviewCommit(value("id"))
-      case "workspaceGitFile": remote.workspace.review.select(Int(value("id")), in: .git)
-      case "workspaceGitCloseCommit": remote.workspace.review.closeCommit()
-      case "workspaceGitWorktree": remote.workspace.reviewWorktree(value("path"))
-      case "workspaceGitCloseWorktree": remote.workspace.review.closeWorktree()
+      case "workspaceOpen":
+        try remote.prepareWorkspace(location)
+        let console = value("kind") == "console"
+        remote.workspace.show(console: console)
+        if !console { remote.workspace.browse(value("path").isEmpty ? location.cwd : value("path")) }
+      case "workspaceChanges": try remote.prepareWorkspace(location); remote.workspace.showReview(.changes)
+      case "workspaceChangesSelect": try activeWorkspace().review.select(Int(value("id")), in: .changes)
+      case "workspaceGit": try remote.prepareWorkspace(location); remote.workspace.showReview(.git)
+      case "workspaceGitSearch": try activeWorkspace().reviewHistory(query: value("query"))
+      case "workspaceGitMore": try activeWorkspace().reviewHistory(query: nil)
+      case "workspaceGitCommit": try activeWorkspace().reviewCommit(value("id"))
+      case "workspaceGitFile": try activeWorkspace().review.select(Int(value("id")), in: .git)
+      case "workspaceGitCloseCommit": try activeWorkspace().review.closeCommit()
+      case "workspaceGitWorktree": try activeWorkspace().reviewWorktree(value("path"))
+      case "workspaceGitCloseWorktree": try activeWorkspace().review.closeWorktree()
       case "workspaceOpenWorktreeChat", "workspaceCreateWorktreeChat":
         guard let request = UUID(uuidString: value("requestID")) else { return }
         let creating = value("action") == "workspaceCreateWorktreeChat"
@@ -493,13 +505,11 @@ import Observation
           if creating || fork {
             let destination: RemoteState.WorktreeDestination = creating
               ? .new(name: value("name"), base: value("base")) : .existing(value("path"))
-            try remote.prepareWorktreeChat(hostID: value("hostID"), source: value("cwd"),
-              chatID: value("conversationID"), destination: destination, fork: fork) { [weak self] failure, created in
+            try remote.prepareWorktreeChat(in: location, destination: destination, fork: fork) { [weak self] failure, created in
                 self?.worktreeOpenReceipt = (request, failure, created)
               }
           } else {
-            try remote.openWorktreeChat(hostID: value("hostID"), source: value("cwd"),
-              path: value("path"), sessionID: value("sessionID"))
+            try remote.openWorktreeChat(in: location, path: value("path"), sessionID: value("sessionID"))
             worktreeOpenReceipt = (request, "", false)
           }
         } catch {
@@ -507,26 +517,28 @@ import Observation
         }
       case "workspaceTodos":
         guard let action = ACPWorkspaceTodoRequest.Action(rawValue: value("todoAction")) else { return }
-        try remote.workspaceTodos(hostID: value("hostID"), cwd: value("cwd"), chatID: value("chatID"),
+        if action != .list { _ = try activeWorkspace() }
+        try remote.workspaceTodos(in: location,
           request: .init(action, title: command["title"], index: Int(value("index")),
             isDone: Bool(value("done")), revision: command["revision"]),
           requestID: value("requestID"))
-      case "workspaceDismiss": remote.workspace.hide()
+      case "workspaceDismiss":
+        if remote.workspace.location == location { remote.workspace.hide() }
       case "workspaceClose": remote.workspace.close()
-      case "filesMore": remote.workspace.more()
-      case "filesUp": remote.workspace.up()
-      case "filesHidden": remote.workspace.hidden(value("enabled") == "true")
-      case "fileOpen": try remote.prepareWorkspace(); remote.workspace.open(value("path"))
-      case "fileSave": remote.workspace.save(value("text"))
+      case "filesMore": try activeWorkspace().more()
+      case "filesUp": try activeWorkspace().up()
+      case "filesHidden": try activeWorkspace().hidden(value("enabled") == "true")
+      case "fileOpen": try activeWorkspace().open(value("path"))
+      case "fileSave": try activeWorkspace().save(value("text"))
       case "fileUpload":
         let source = value("path")
-        guard remote.selectedHostID == value("hostID"), remote.selectedFolder == value("cwd") else {
+        guard let workspace = try? activeWorkspace() else {
           MobileRemoteDisk.remove(source)
           remote.error = "The remote workspace changed. Open the destination folder and choose the file again."
           return
         }
-        remote.workspace.upload(source, name: value("name"), destinationDirectory: value("directory"))
-      case "fileMkdir": remote.workspace.mkdir(value("name"))
+        workspace.upload(source, name: value("name"), destinationDirectory: value("directory"))
+      case "fileMkdir": try activeWorkspace().mkdir(value("name"))
       case "consoleRun": try remote.prepareWorkspace(); remote.workspace.execute(value("command"))
       case "consoleStop": remote.workspace.stop()
       case "consoleClear": remote.workspace.clear(history: value("history") == "true")

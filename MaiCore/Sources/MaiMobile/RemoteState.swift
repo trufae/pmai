@@ -499,8 +499,8 @@ private typealias RemoteMessage = ACPConversationMessage
     }
   }
 
-  func openWorktreeChat(hostID: String, source: String, path: String, sessionID: String) throws {
-    guard selectedHostID == hostID, selectedFolder == source, let index,
+  func openWorktreeChat(in location: MobileWorkspaceLocation, path: String, sessionID: String) throws {
+    guard workspace.location == location, matchesWorkspaceLocation(location), let index,
       let chats = workspace.review.chatsInOpenWorktree(path) else {
       throw WorkspaceFileError("The workspace changed. Open the worktree again.")
     }
@@ -533,10 +533,11 @@ private typealias RemoteMessage = ACPConversationMessage
     case new(name: String, base: String)
   }
 
-  func prepareWorktreeChat(hostID: String, source: String, chatID: String, destination: WorktreeDestination,
+  func prepareWorktreeChat(in location: MobileWorkspaceLocation, destination: WorktreeDestination,
     fork: Bool, onFinish: @escaping (_ error: String, _ created: Bool) -> Void
   ) throws {
-    guard selectedHostID == hostID, selectedFolder == source, conversationID == chatID, let index,
+    let source = location.cwd, chatID = location.chatID
+    guard workspace.location == location, matchesWorkspaceLocation(location), let index,
       bookmarks[index].profile.backend != .openCode else {
       throw WorkspaceFileError("The conversation or worktree changed. Open the worktree again.")
     }
@@ -571,8 +572,8 @@ private typealias RemoteMessage = ACPConversationMessage
     var result: (path: String, conversation: RemoteConversation?)?
     var failure = "The request was interrupted. Check Worktrees before trying again."
     run(disconnectOnFailure: false, onFinish: {
-      guard let result, self.generation == attempt, self.selectedHostID == hostID,
-        self.conversationID == chatID, self.selectedFolder == source, let index = self.index else {
+      guard let result, self.generation == attempt, self.matchesWorkspaceLocation(location),
+        let index = self.index else {
         if let createdName {
           onFinish("The worktree was created. Open \(createdName) from Worktrees to continue. \(failure)", true)
         } else {
@@ -601,7 +602,7 @@ private typealias RemoteMessage = ACPConversationMessage
           createdName = name.isEmpty ? URL(fileURLWithPath: path).lastPathComponent : name
         }
         try Task.checkCancellation()
-        guard self.generation == attempt, self.selectedFolder == source else { return }
+        guard self.generation == attempt, self.matchesWorkspaceLocation(location) else { return }
         guard let forkSource else {
           result = (path, nil)
           return
@@ -960,19 +961,27 @@ private typealias RemoteMessage = ACPConversationMessage
     }
   }
 
-  func prepareWorkspace() throws {
-    guard let index, !selectedFolder.isEmpty else {
-      throw WorkspaceFileError("Choose a remote project first.")
+  func matchesWorkspaceLocation(_ location: MobileWorkspaceLocation) -> Bool {
+    guard let index, location.hostID == selectedHostID, !location.cwd.isEmpty else { return false }
+    if location.chatID.isEmpty { return location.cwd == selectedFolder }
+    return location.chatID == conversationID && bookmarks[index].sessions.contains {
+      $0.id == location.chatID && $0.cwd == location.cwd
     }
-    workspace.configure(hostID: selectedHostID, profile: bookmarks[index].profile, cwd: selectedFolder, preparation: preparation)
   }
 
-  func workspaceTodos(hostID: String, cwd: String, chatID: String,
+  func prepareWorkspace(_ location: MobileWorkspaceLocation? = nil) throws {
+    let target = location ?? .init(hostID: selectedHostID, cwd: selectedFolder, chatID: "")
+    guard let index, matchesWorkspaceLocation(target) else {
+      throw WorkspaceFileError("The remote project changed. Open the workspace again.")
+    }
+    workspace.configure(target, profile: bookmarks[index].profile, preparation: preparation)
+  }
+
+  func workspaceTodos(in location: MobileWorkspaceLocation,
     request: ACPWorkspaceTodoRequest, requestID: String
   ) throws {
-    guard selectedHostID == hostID, selectedFolder == cwd,
-      chatID.isEmpty || chatID == conversationID else { return }
-    try prepareWorkspace()
+    try prepareWorkspace(location)
+    let chatID = location.chatID
     let chatClient = chatID.isEmpty ? nil : client as? ACPClient
     guard chatID.isEmpty || (connected && chatClient != nil) else {
       workspace.review.showTodoError("Reconnect this chat to manage its to-dos.")
@@ -1011,14 +1020,9 @@ private typealias RemoteMessage = ACPConversationMessage
     }
   }
 
-  func browse(_ path: String) {
-    do { try prepareWorkspace(); workspace.browse(path) }
-    catch { workspace.error = error.localizedDescription }
-  }
-
   func selectFolder(_ cwd: String) {
     guard selectedFolder != cwd else { return }
-    workspace.close()
+    if workspace.location?.chatID.isEmpty == true { workspace.close() }
     clearNewChatAgents()
     selectedFolder = cwd
   }
@@ -1281,7 +1285,7 @@ private typealias RemoteMessage = ACPConversationMessage
       "loadingNewChatAgents": loadingNewChatAgents, "newChatAgentsError": newChatAgentsError,
       "canForkWorktreeChat": connected && selected?.profile.backend != .openCode
         && selected?.sessions.contains(where: {
-          $0.id == conversationID && $0.cwd == selectedFolder && $0.sessionID != nil && $0.hasSavedHistory
+          $0.id == conversationID && $0.sessionID != nil && $0.hasSavedHistory
         }) == true,
       "terminal": terminal.snapshot,
       "canOrganizeSessions": selected?.canOrganizeSessions == true,

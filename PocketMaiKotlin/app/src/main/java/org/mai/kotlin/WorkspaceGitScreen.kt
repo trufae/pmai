@@ -91,7 +91,7 @@ data class WorkspaceGitState(
 private enum class GitSection(val title: String) { Commits("Commits"), Branches("Branches"), Worktrees("Worktrees") }
 
 @Composable internal fun WorkspaceGitPane(
-    state: WorkspaceGitState, model: MaiViewModel, hostBusy: Boolean, openingChat: Boolean,
+    state: WorkspaceGitState, location: RemoteWorkspaceLocation, model: MaiViewModel, hostBusy: Boolean, openingChat: Boolean,
     chatError: String, canForkChat: Boolean, creationFailureID: String?,
     onCreateWorktree: (name: String, base: String, fork: Boolean) -> Unit,
     onOpenChat: (path: String, sessionID: String, fork: Boolean) -> Unit,
@@ -121,7 +121,7 @@ private enum class GitSection(val title: String) { Commits("Commits"), Branches(
             )
             Box(Modifier.weight(1f)) {
                 WorkspaceChangesPane(state.changes, heading = "Changed files", empty = "No file changes in this commit.") {
-                    model.command("workspaceGitFile", "id" to it.toString())
+                    location.command(model, "workspaceGitFile", "id" to it.toString())
                 }
             }
         }
@@ -152,7 +152,7 @@ private enum class GitSection(val title: String) { Commits("Commits"), Branches(
             }
         }
         when (section) {
-            GitSection.Commits -> GitCommits(state, model, commitList)
+            GitSection.Commits -> GitCommits(state, location, model, commitList)
             GitSection.Branches -> LazyColumn {
                 items(state.branches, key = { it.ref }) { branch ->
                     val subtitle = when {
@@ -192,7 +192,7 @@ private enum class GitSection(val title: String) { Commits("Commits"), Branches(
                         overlineContent = if (worktree.current) ({ Text("Current worktree") }) else null,
                         modifier = Modifier.clickable(enabled = worktree.canOpen && !state.loading,
                             onClickLabel = "Open worktree chats") {
-                            model.command("workspaceGitWorktree", "path" to worktree.path)
+                            location.command(model, "workspaceGitWorktree", "path" to worktree.path)
                         },
                         trailingContent = {
                             if (worktree.canOpen) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null)
@@ -211,7 +211,7 @@ private enum class GitSection(val title: String) { Commits("Commits"), Branches(
     state.worktree?.let { worktree ->
         WorktreeChatsSheet(worktree, hostBusy, openingChat, chatError.ifEmpty { state.error },
             canForkChat = canForkChat,
-            onDismiss = { if (!openingChat) model.command("workspaceGitCloseWorktree") },
+            onDismiss = { if (!openingChat) location.command(model, "workspaceGitCloseWorktree") },
             onOpenChat = { sessionID -> onOpenChat(worktree.path, sessionID, false) },
             onForkChat = { onOpenChat(worktree.path, "", true) })
     }
@@ -306,12 +306,14 @@ private enum class GitSection(val title: String) { Commits("Commits"), Branches(
     }
 }
 
-@Composable private fun GitCommits(state: WorkspaceGitState, model: MaiViewModel, list: LazyListState) {
+@Composable private fun GitCommits(
+    state: WorkspaceGitState, location: RemoteWorkspaceLocation, model: MaiViewModel, list: LazyListState,
+) {
     val focus = LocalFocusManager.current
     var query by rememberSaveable(state.search) { mutableStateOf(state.search) }
     val search = {
         focus.clearFocus()
-        model.command("workspaceGitSearch", "query" to query)
+        location.command(model, "workspaceGitSearch", "query" to query)
     }
     if (state.hasHead) OutlinedTextField(
         query, { query = it.take(160) }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
@@ -332,12 +334,12 @@ private enum class GitSection(val title: String) { Commits("Commits"), Branches(
             ListItem(headlineContent = { Text(commit.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
                 supportingContent = { Text(commitDetails(commit), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 modifier = Modifier.clickable(enabled = !state.loading) {
-                    model.command("workspaceGitCommit", "id" to commit.id)
+                    location.command(model, "workspaceGitCommit", "id" to commit.id)
                 },
             )
         }
         if (state.hasMore && !state.loading) item {
-            TextButton(onClick = { model.command("workspaceGitMore") }, modifier = Modifier.fillMaxWidth()) {
+            TextButton(onClick = { location.command(model, "workspaceGitMore") }, modifier = Modifier.fillMaxWidth()) {
                 Text(if (state.error.isBlank()) "Load older commits" else "Retry loading commits")
             }
         }
