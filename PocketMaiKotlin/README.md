@@ -239,6 +239,9 @@ share their list. When the host allows edits, add tasks, tap a checkbox to compl
 or reopen a task, or delete it from its menu. The workspace toolbar opens the
 terminal for the selected project.
 
+On pmai hosts that save reply failures, reconnecting to a chat restores the
+provider's error and any safe retry action advertised by the host.
+
 In **Git → Worktrees**, tap a checkout to resume a saved chat or start a new
 one there. From a saved chat, **Fork current chat here** carries its history
 into a separate chat in the selected checkout. Each chat keeps its own draft

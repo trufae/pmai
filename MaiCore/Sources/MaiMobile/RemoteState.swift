@@ -1146,7 +1146,7 @@ private typealias RemoteMessage = ACPConversationMessage
       modelRetry = MobileModelRetry.decode(fields["retry"])
       if let error = fields["replyError"] {
         if let message = error.stringValue, !message.isEmpty {
-          replyFailure = (conversationID, message, nil)
+          replyFailure = (conversationID, message, fields["retryPromptId"]?.stringValue)
         } else if replyFailure?.conversationID == conversationID {
           replyFailure = nil
         }
