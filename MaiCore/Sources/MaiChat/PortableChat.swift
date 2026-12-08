@@ -301,6 +301,17 @@ public final class PortableChat {
     try updateSavedChat(id) { $0.isArchived = archived }
   }
 
+  public func deleteChat(_ id: UUID) throws {
+    guard !isGenerating || chat.id != id else { throw PortableChatError.busy }
+    guard !isIncognito else { throw PortableChatError.chatUnavailable }
+    try files.delete(id: id)
+    chats.removeAll { $0.id == id }
+    guard chat.id == id else { return }
+    dismissReplyFailure()
+    status = ""
+    do { try newChat() } catch { errorMessage = error.localizedDescription }
+  }
+
   private func updateSavedChat(_ id: UUID, change: (inout AgentChat) -> Void) throws {
     guard !isGenerating || chat.id != id else { throw PortableChatError.busy }
     guard !isIncognito, let saved = chats.first(where: { $0.id == id }) else {

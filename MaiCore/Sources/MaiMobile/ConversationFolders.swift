@@ -22,6 +22,9 @@ private struct FolderSettings: Codable {
       ? try JSONDecoder().decode(FolderSettings.self, from: Data(contentsOf: file)) : .init()
   }
   func folder(for chat: String) -> String { settings.assignments[chat] ?? "unfiled" }
+  func forgetChat(_ id: String) throws {
+    if settings.assignments.removeValue(forKey: id) != nil { try save() }
+  }
   func assignNew(_ chat: String) throws {
     if selected == "archived" {
       settings.selected = "all"

@@ -42,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -454,8 +455,15 @@ private enum class ProviderRoute { ChooseModel, SetUp }
         },
     )
     val chats = if (state.isRemote) state.remote.sessions else state.chats
-    chats.firstOrNull { it.id == managingChatID && it.hasHistoryActions(state) }?.let { chat ->
-        ChatHistorySheet(state, chat, model, onDismiss = { managingChatID = null })
+    managingChatID?.let { id ->
+        val saved = chats.firstOrNull { it.id == id && it.hasHistoryActions(state) }
+        val draft = if (!state.isRemote && !state.isIncognito) drafts[localDraftKey(id)] else null
+        val chat = saved ?: draft?.let { ChatSummary(id, "New chat", it.preview, updated = 0) }
+        if (chat != null) ChatHistorySheet(state, chat, model, draftOnly = saved == null,
+            onDismiss = { managingChatID = null }, onDelete = { target ->
+                if (target.key == state.draftKey) onDetail(false)
+                model.command("deleteChat", "id" to target.chatID, "hostID" to target.hostID)
+            })
     }
 }
 
@@ -573,25 +581,34 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
             } else LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 100.dp)) {
                 if (draftOnly.isNotEmpty()) item(key = "drafts") { SectionLabel("Drafts") }
                 items(draftOnly, key = { it.key }) { (key, draft) ->
+                    val id = key.removePrefix("local:")
                     ListItem(headlineContent = { Text("New chat") },
                         supportingContent = { Text(draft.preview, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         leadingContent = { Icon(Icons.Outlined.Edit, null) },
-                        modifier = Modifier.clickable {
-                            model.command("open", "id" to key.removePrefix("local:"), "restoreDraft" to "true")
-                            onOpen()
-                        })
+                        trailingContent = { IconButton(onClick = { onManageChat(id) }) {
+                            Icon(Icons.Outlined.MoreVert, "Draft actions")
+                        } },
+                        modifier = Modifier.combinedClickable(role = Role.Button, onLongClickLabel = "Draft actions",
+                            onLongClick = { onManageChat(id) }, onClick = {
+                                model.command("open", "id" to id, "restoreDraft" to "true")
+                                onOpen()
+                            }))
                 }
                 chats.forEach { (chat, heading) ->
                     if (heading != null) item(key = "group-${chat.id}") { SectionLabel(heading) }
                     item(key = chat.id) {
                         val selected = showSelection && chat.id == if (remote) state.remote.conversationID else state.chatID
                         val draft = drafts[if (remote) remoteDraftKey(state.remote.hostID, chat.id) else localDraftKey(chat.id)]
-                        Surface(onClick = {
-                            if (state.isRemote) model.command("remoteOpen", "id" to chat.id, "cwd" to chat.cwd)
-                            else model.command("open", "id" to chat.id)
-                            onOpen()
-                        }, color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
-                            shape = RoundedCornerShape(20.dp), modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp)
+                        val shape = RoundedCornerShape(20.dp)
+                        val actions: (() -> Unit)? = if (chat.hasHistoryActions(state)) ({ onManageChat(chat.id) }) else null
+                        Surface(color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
+                            shape = shape, modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp).clip(shape)
+                                .combinedClickable(role = Role.Button, onLongClick = actions, onLongClickLabel = "Chat actions",
+                                    onClick = {
+                                        if (remote) model.command("remoteOpen", "id" to chat.id, "cwd" to chat.cwd)
+                                        else model.command("open", "id" to chat.id)
+                                        onOpen()
+                                    })
                                 .semantics {
                                     this.selected = selected
                                     if (chat.isPinned) stateDescription = "Pinned"
@@ -600,8 +617,8 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                                 supportingContent = { Text(draft?.preview?.takeIf(String::isNotEmpty)?.let { "Draft · $it" } ?: chat.subtitle,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                 leadingContent = { Icon(if (chat.isPinned) Icons.Outlined.PushPin else Icons.Outlined.ChatBubbleOutline, null) },
-                                trailingContent = if (chat.hasHistoryActions(state)) ({
-                                    IconButton(onClick = { onManageChat(chat.id) }) {
+                                trailingContent = if (actions != null) ({
+                                    IconButton(onClick = actions) {
                                         Icon(Icons.Outlined.MoreVert, "Actions for ${chat.title}")
                                     }
                                 }) else null,

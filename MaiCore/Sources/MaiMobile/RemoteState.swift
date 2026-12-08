@@ -500,7 +500,9 @@ private typealias RemoteMessage = ACPConversationMessage
     return path
   }
 
-  func organizeChat(_ id: String, hostID: String, action: ACPSessionAction, title: String?) throws {
+  func organizeChat(_ id: String, hostID: String, action: ACPSessionAction, title: String?,
+    onDelete: (() -> Void)? = nil
+  ) throws {
     guard hostID == selectedHostID, let index,
       let session = bookmarks[index].sessions.first(where: { $0.id == id }), let sessionID = session.sessionID
     else { throw JSONRPCError.invalidParams("This remote chat is no longer available.") }
@@ -517,27 +519,52 @@ private typealias RemoteMessage = ACPConversationMessage
       guard bookmarks[index].canOrganizeSessions == true, session.hasSavedHistory else {
         throw JSONRPCError.invalidParams("This host does not support organizing this chat.")
       }
-    case .delete, .fork, .move:
+    case .delete:
+      guard bookmarks[index].canManageSessions == true else {
+        throw JSONRPCError.invalidParams("This host does not support deleting chats.")
+      }
+      guard conversationID != id || !responding else {
+        throw JSONRPCError.invalidParams("Stop the current reply before deleting this chat.")
+      }
+    case .fork, .move:
       throw JSONRPCError.invalidParams("Unsupported chat history action.")
     }
     let profile = bookmarks[index].profile
     run(disconnectOnFailure: false) {
       let attempt = self.generation
       let previousStatus = self.status
-      self.status = "Updating chat…"
+      let actionStatus = action == .delete ? "Deleting chat…" : "Updating chat…"
+      self.status = actionStatus
       defer {
-        if self.generation == attempt, self.status == "Updating chat…" { self.status = previousStatus }
+        if self.generation == attempt, self.status == actionStatus { self.status = previousStatus }
       }
       let result = try await self.withHostClient(profile, existing: self.connected ? self.client : nil) { client in
         try await client.manageSession(sessionID, cwd: session.cwd, action: action, title: title)
+      }
+      if let result, result.sessionID != sessionID {
+        throw JSONRPCError.invalidParams("The host returned a different chat.")
+      }
+      if action == .delete {
+        if let index = self.bookmarks.firstIndex(where: { $0.id == hostID }) {
+          self.bookmarks[index].sessions.removeAll { $0.id == id && $0.sessionID == sessionID }
+        }
+        if self.selectedHostID == hostID, self.conversationID == id {
+          self.disconnect()
+          self.conversationID = ""
+          self.messages = []
+          self.status = ""
+        }
+        let deletionGeneration = self.generation
+        do { try await self.persist() } catch {
+          if self.generation == deletionGeneration { self.error = error.localizedDescription }
+        }
+        onDelete?()
+        return
       }
       try Task.checkCancellation()
       guard self.generation == attempt, self.selectedHostID == hostID, let index = self.index,
         let current = self.bookmarks[index].sessions.firstIndex(where: { $0.id == id && $0.sessionID == sessionID })
       else { return }
-      if let result, result.sessionID != sessionID {
-        throw JSONRPCError.invalidParams("The host returned a different chat.")
-      }
       var updated = self.bookmarks[index].sessions[current]
       if let result { updated.applyOrganization(result) }
       switch action {
@@ -1146,7 +1173,7 @@ private typealias RemoteMessage = ACPConversationMessage
         "sessions": (selected?.sessions ?? []).sorted { $0.updatedAt > $1.updatedAt }.map {
           ["id": $0.id, "title": $0.title, "cwd": $0.cwd, "updatedAt": $0.updatedAt.timeIntervalSince1970,
             "pinned": $0.isPinned == true, "archived": $0.isArchived == true,
-            "canRename": selected?.canManageSessions == true && $0.sessionID != nil,
+            "canManage": selected?.canManageSessions == true && $0.sessionID != nil,
             "canOrganize": selected?.canOrganizeSessions == true && $0.sessionID != nil && $0.hasSavedHistory] as [String: Any]
         },
         "messages": messages.map { ["id": $0.id.uuidString, "role": $0.role, "text": $0.text, "pinned": $0.isPinned,

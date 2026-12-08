@@ -12,6 +12,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Unarchive
@@ -34,16 +35,22 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
-private enum class HistoryAction { Menu, Rename, Move }
+private enum class HistoryAction { Menu, Rename, Move, Delete }
 
 internal fun ChatSummary.hasHistoryActions(state: AppState): Boolean =
-    if (state.isRemote) canRenameRemotely || canOrganizeRemotely else !state.isIncognito
+    if (state.isRemote) canManageRemotely || canOrganizeRemotely else !state.isIncognito
 
-@Composable internal fun ChatHistorySheet(state: AppState, chat: ChatSummary, model: MaiViewModel, onDismiss: () -> Unit) {
+@Composable internal fun ChatHistorySheet(state: AppState, chat: ChatSummary, model: MaiViewModel, draftOnly: Boolean,
+    onDelete: (ChatTarget) -> Unit, onDismiss: () -> Unit) {
     var action by rememberSaveable(chat.id) { mutableStateOf(HistoryAction.Menu) }
     val remote = state.isRemote
     val canEdit = if (remote) !state.remote.busy && !state.remote.discovering else !state.generating || state.chatID != chat.id
-    val canRename = !remote || chat.canRenameRemotely
+    val canRename = !draftOnly && (!remote || chat.canManageRemotely)
+    val canOrganize = !draftOnly && (!remote || chat.canOrganizeRemotely)
+    val canDelete = !remote || chat.canManageRemotely
+    val target = ChatTarget(chat.id, state.remote.hostID)
+    val canDeleteNow = canEdit && model.importingAttachmentsFor != target.key &&
+        (state.draftKey != target.key || !model.hasPendingSend)
 
     fun organizeRemote(action: String, title: String = "") {
         model.command("remoteOrganizeChat", "hostID" to state.remote.hostID, "id" to chat.id,
@@ -60,7 +67,7 @@ internal fun ChatSummary.hasHistoryActions(state: AppState): Boolean =
                     ListItem(headlineContent = { Text("Rename") }, leadingContent = { Icon(Icons.Outlined.Edit, null) },
                         modifier = Modifier.clickable(enabled = canEdit) { action = HistoryAction.Rename })
                 }
-                if (!remote || chat.canOrganizeRemotely) {
+                if (canOrganize) {
                     ListItem(headlineContent = { Text(if (chat.isPinned) "Unpin" else "Pin to top") },
                         leadingContent = { Icon(Icons.Outlined.PushPin, null) },
                         modifier = Modifier.clickable(enabled = canEdit) {
@@ -69,11 +76,11 @@ internal fun ChatSummary.hasHistoryActions(state: AppState): Boolean =
                             onDismiss()
                         })
                 }
-                if (!remote && !chat.isArchived) {
+                if (!remote && !draftOnly && !chat.isArchived) {
                     ListItem(headlineContent = { Text("Move to folder") }, leadingContent = { Icon(Icons.AutoMirrored.Outlined.DriveFileMove, null) },
                         modifier = Modifier.clickable { action = HistoryAction.Move })
                 }
-                if (!remote || chat.canOrganizeRemotely) {
+                if (canOrganize) {
                     ListItem(headlineContent = { Text(if (chat.isArchived) "Restore from archive" else "Archive") },
                         leadingContent = { Icon(if (chat.isArchived) Icons.Outlined.Unarchive else Icons.Outlined.Archive, null) },
                         modifier = Modifier.clickable(enabled = canEdit) {
@@ -81,6 +88,12 @@ internal fun ChatSummary.hasHistoryActions(state: AppState): Boolean =
                             else model.command("archiveChat", "id" to chat.id, "archived" to (!chat.isArchived).toString())
                             onDismiss()
                         })
+                }
+                if (canDelete) {
+                    ListItem(headlineContent = { Text(if (draftOnly) "Delete draft" else "Delete chat",
+                        color = MaterialTheme.colorScheme.error) },
+                        leadingContent = { Icon(Icons.Outlined.DeleteOutline, null, tint = MaterialTheme.colorScheme.error) },
+                        modifier = Modifier.clickable(enabled = canDeleteNow) { action = HistoryAction.Delete })
                 }
             }
         }
@@ -101,5 +114,22 @@ internal fun ChatSummary.hasHistoryActions(state: AppState): Boolean =
                 dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
         }
         HistoryAction.Move -> MoveChatSheet(state, chat, model, onDismiss)
+        HistoryAction.Delete -> AlertDialog(
+            onDismissRequest = onDismiss,
+            title = { Text(if (draftOnly) "Delete draft?" else "Delete chat?") },
+            text = { Text(if (remote) {
+                val host = state.remote.hosts.firstOrNull { it.id == target.hostID }?.name ?: "the paired host"
+                "Delete “${chat.title}” from $host? It will disappear from other clients too."
+            } else if (draftOnly) {
+                "This removes the draft and its attachments from this device."
+            } else {
+                "This removes “${chat.title}” and its draft from this device."
+            }) },
+            confirmButton = { TextButton(enabled = canDeleteNow, onClick = {
+                onDismiss()
+                onDelete(target)
+            }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
+            dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        )
     }
 }

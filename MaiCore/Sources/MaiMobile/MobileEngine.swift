@@ -22,6 +22,7 @@ import Observation
   private var catalogRequested = false
   private var sendReceipt: (id: UUID, accepted: Bool)?
   private var alertOpenReceipt: (id: UUID, opened: Bool)?
+  private var deletedChat: (id: UUID, chatID: String, hostID: String)?
   private var worktreeOpenReceipt: (id: UUID, error: String, created: Bool)?
   @ObservationIgnored private var alertOpenRequest: UUID?
   @ObservationIgnored private var pendingSnapshot: (@Sendable () -> String)?
@@ -520,6 +521,18 @@ import Observation
       case "renameChat":
         guard let id = UUID(uuidString: value("id")) else { throw CocoaError(.coderInvalidValue) }
         try chat.renameChat(id, to: value("title"))
+      case "deleteChat":
+        guard let id = UUID(uuidString: value("id")) else { throw CocoaError(.coderInvalidValue) }
+        let hostID = value("hostID")
+        if hostID.isEmpty {
+          try chat.deleteChat(id)
+          deletedChat = (UUID(), id.uuidString, hostID)
+          try folders.forgetChat(id.uuidString)
+        } else {
+          try remote.organizeChat(id.uuidString, hostID: hostID, action: .delete, title: nil) { [weak self] in
+            self?.deletedChat = (UUID(), id.uuidString, hostID)
+          }
+        }
       case "pinChat":
         guard let id = UUID(uuidString: value("id")), let pinned = Bool(value("pinned")) else {
           throw CocoaError(.coderInvalidValue)
@@ -626,6 +639,9 @@ import Observation
     let failure = chat.replyFailure
     let snapshot = MobileSnapshotFields(values: [
       "ready": true, "awake": awake.isEnabled,
+      "deletedChat": deletedChat.map {
+        ["id": $0.id.uuidString, "chatID": $0.chatID, "hostID": $0.hostID]
+      } as Any? ?? NSNull(),
       "pebble": ["enabled": pebble.enabled, "listening": pebble.listening, "paired": pebble.paired,
         "pairing": pebble.pairing, "code": pebble.pairingCode ?? "", "error": pebble.error,
         "prompts": pebblePrompts.map { ["id": $0.id.uuidString, "name": $0.name, "text": $0.text] }],

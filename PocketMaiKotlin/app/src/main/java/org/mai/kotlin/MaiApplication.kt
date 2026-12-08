@@ -37,13 +37,14 @@ data class ChatSummary(
     val id: String, val title: String, val subtitle: String, val updated: Long,
     val cwd: String = "", val folderID: String = "unfiled", val isPinned: Boolean = false,
     val isArchived: Boolean = false,
-    val canRenameRemotely: Boolean = false, val canOrganizeRemotely: Boolean = false,
+    val canManageRemotely: Boolean = false, val canOrganizeRemotely: Boolean = false,
 )
 data class ProviderInfo(val id: String, val name: String, val baseURL: String, val apiKey: String, val model: String,
     val kind: String = "openai")
 data class ChatFolder(val id: String, val name: String)
 data class ToolGroupInfo(val id: String, val name: String, val description: String, val enabled: Boolean, val tools: List<String>)
 data class Prompt(val id: String, val name: String, val text: String)
+data class ChatDeletion(val id: String, val target: ChatTarget)
 data class WorktreeOpenReceipt(val id: String, val error: String, val created: Boolean)
 data class Host(val id: String, val name: String, val address: String, val pinned: Boolean, val connected: Boolean)
 data class Folder(val cwd: String, val name: String)
@@ -120,6 +121,7 @@ data class AppState(
     val sendReceiptID: String = "", val sendAccepted: Boolean = false,
     val completedReply: ChatReplyCompletion? = null, val alertOpenReceipt: ChatAlertReceipt? = null,
     val worktreeOpenReceipt: WorktreeOpenReceipt? = null,
+    val deletedChat: ChatDeletion? = null,
 ) {
     val isRemote get() = remote.hostID.isNotEmpty()
     val isIncognito get() = incognito && !isRemote
@@ -154,6 +156,10 @@ data class AppState(
                 worktreeOpenReceipt = j.optJSONObject("worktreeOpenReceipt")?.let {
                     WorktreeOpenReceipt(it.getString("id"), it.getString("error"), it.optBoolean("created"))
                 },
+                deletedChat = j.optJSONObject("deletedChat")?.let { deletion ->
+                    ChatTarget.parse(deletion.getString("chatID"), deletion.getString("hostID"))
+                        ?.let { ChatDeletion(deletion.getString("id"), it) }
+                },
                 baseURL = j.optString("baseURL"), apiKey = j.optString("apiKey"), model = j.optString("model"),
                 chatID = j.optString("chatID"), title = j.optString("title", "New chat"),
                 incognito = j.optBoolean("incognito"),
@@ -187,7 +193,7 @@ data class AppState(
                         ChatSummary(it.getString("id"), it.getString("title"), it.getString("cwd"),
                             (it.optDouble("updatedAt") * 1000).toLong(), cwd = it.getString("cwd"),
                             isPinned = it.optBoolean("pinned"), isArchived = it.optBoolean("archived"),
-                            canRenameRemotely = it.optBoolean("canRename"), canOrganizeRemotely = it.optBoolean("canOrganize"))
+                            canManageRemotely = it.optBoolean("canManage"), canOrganizeRemotely = it.optBoolean("canOrganize"))
                     },
                     messages = messages(r.optJSONArray("messages")), permission = r.optJSONObject("permission"),
                     permissionID = r.optString("permissionID"),
@@ -288,6 +294,12 @@ class MaiRepository(application: Application) {
                         mutableState.value = decoded
                         main.post {
                             reconcileSend(decoded)
+                            decoded.deletedChat?.takeUnless { it.id == previous.deletedChat?.id }?.let { deletion ->
+                                val key = deletion.target.key
+                                val attachments = drafts.state.value[key]?.referencedAttachments.orEmpty()
+                                drafts.update(key) { ChatDraft() }
+                                deleteUnusedAttachments(key, attachments)
+                            }
                             if (decoded === state.value) advanceFollowUps(decoded)
                             previous.draftKey?.takeIf { it.isIncognitoDraft() && it != decoded.draftKey }
                                 ?.let(drafts::leaveIncognito)
@@ -608,7 +620,8 @@ class MaiViewModel(application: Application, private val saved: SavedStateHandle
         if (worktreeChatRequest == id) worktreeChatRequest = null
     }
     fun draft(value: String, key: String? = state.value.draftKey) {
-        if (key != null && (!key.isIncognitoDraft() || key == state.value.draftKey)) {
+        val current = state.value
+        if (key != null && (key == current.draftKey || (!key.isIncognitoDraft() && key != current.deletedChat?.target?.key))) {
             repository.drafts.update(key) { it.copy(text = value, submittedID = null) }
         }
     }
@@ -639,6 +652,8 @@ class MaiViewModel(application: Application, private val saved: SavedStateHandle
                         require(staged.size <= maxDraftAttachments) { "Attach at most $maxDraftAttachments items per message." }
                     }
                 }
+                val current = state.value
+                if (key != current.draftKey && key == current.deletedChat?.target?.key) return@launch
                 repository.drafts.update(key) { it.appendingAttachments(staged) }
                 applied = true
             } catch (cancelled: CancellationException) {
