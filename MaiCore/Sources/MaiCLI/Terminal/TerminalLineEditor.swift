@@ -36,6 +36,7 @@ protocol LineEditorSurface: AnyObject {
   /// Clears the display while keeping the input and terminal layout.
   func clearScreen()
   func dismissSelection()
+  func copyTextSelection() -> Bool
   /// Scrolls by wheel events or pages; plain terminal surfaces ignore it.
   func scrollOutput(wheel: Int, pages: Int)
   /// Jumps to the beginning or end of the focused output frame.
@@ -67,6 +68,7 @@ protocol LineEditorSurface: AnyObject {
 
 extension LineEditorSurface {
   func dismissSelection() {}
+  func copyTextSelection() -> Bool { false }
 
   func acceptUserInput(text: String, styled: String) {
     acceptInput(styled: styled)
@@ -642,6 +644,7 @@ final class TerminalLineEditor {
         continue
       }
       if case .escape = key { surface?.dismissSelection() }
+      if case .byte(3) = key, surface?.copyTextSelection() == true { continue }
       if var query = viewSearch {
         switch key {
         case .byte(13):
@@ -1242,6 +1245,7 @@ final class TerminalLineEditor {
 
     while let key = readKey() {
       if case .escape = key { surface?.dismissSelection() }
+      if case .byte(3) = key, surface?.copyTextSelection() == true { continue }
       let selection = reverseSearchSelection(state, original: original)
       switch key {
       case .refreshPrompt:

@@ -588,6 +588,8 @@ Tab focuses the view and Enter expands it to fullscreen. `/view off` closes it.
 While browsing history, the status bar shows the scroll position as a percentage:
 `0%` is the beginning and `100%` is the latest output. The indicator disappears
 when following new output. A scrolled view shows its percentage in its separator.
+Drag across text in either pane to select it. Press Ctrl+C to copy the selection
+or Escape to clear it. Shift-drag still uses the terminal's own selection.
 Scrollbars are hidden by default to avoid gutter layout and rendering work.
 `/set ui.scrollbar N` enables a scrollbar when content exceeds the pane height
 and sets its width in characters: `0` hides it (the default), `1` uses one column,

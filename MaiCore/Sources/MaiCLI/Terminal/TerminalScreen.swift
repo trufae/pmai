@@ -178,6 +178,9 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
   }
   private var viewSeparatorDrag: ViewSeparatorDrag?
   private var scrollbarDrag: (view: Bool, grab: Int, row: Int)?
+  private var textSelection: TerminalTextSelection?
+  private var outputTextPane: TerminalTextSelection.Pane?
+  private var viewTextPane: TerminalTextSelection.Pane?
   private var paintedViewRows: [String] = []
   private var active = false
   private var resizeSource: (any DispatchSourceProtocol)?
@@ -229,6 +232,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       self.ui = ui
       if ui.scrollbar != previousUI.scrollbar { scrollbarDrag = nil }
       if ui.mode != .buffer {
+        textSelection = nil
         picker = nil
         view = nil
         savedViews.removeAll()
@@ -833,6 +837,14 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       refreshSize()
       // Mouse hit-testing must use the viewport after any queued wheel reports.
       if scrollDrawScheduled { drawScrollFrame() }
+      switch event.action {
+      case .drag, .release:
+        if textSelection?.dragging == true {
+          viewSelection = handleTextDrag(event, allowViewFocus: allowViewFocus)
+          return
+        }
+      default: break
+      }
       if case .press = event.action, viewHeight > 0, isInViewFooter(event),
         event.column - viewColumn < viewPickerButton.count, let view, let tab = chatTabs.selected {
         viewSeparatorDrag = nil
@@ -855,16 +867,11 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
         return
       }
       if case .press = event.action {
-        if allowViewFocus, isInView(event), let sessions = view?.sessions,
-          let index = view?.buffer.visibleLine(at: event.row - contentOrigin),
-          sessions.rows.indices.contains(index) {
-          setViewFocus(false)
-          viewSelection = .agent(.session(chatID: sessions.chatID, pid: sessions.rows[index].pid))
-          return
-        }
         let inOutput = isInOutput(event)
+        let inView = isInView(event)
         if allowViewFocus, viewHeight > 0 {
-          if isInView(event) || ((isVerticalView || view?.fullscreen == true) && isInViewFooter(event)) {
+          if (inView && sessionAtMouseRow(event.row) == nil)
+            || ((isVerticalView || view?.fullscreen == true) && isInViewFooter(event)) {
             setViewFocus(true)
           } else if inOutput || (event.row == statusRow && event.column <= statusColumns)
             || (event.row >= firstInputRow && event.row <= rows && event.column <= columns)
@@ -872,16 +879,11 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
             setViewFocus(false)
           }
         }
-        if inOutput {
-          let outputWidth = paneContentWidth(inView: false)
-          let contentColumn = outputColumn + (ui.scrollbar < 0 ? outputColumns - outputWidth : 0)
-          if (contentColumn..<(contentColumn + outputWidth)).contains(event.column),
-            transcript.toggleToolGroup(row: event.row - outputOrigin)
-          {
-            drawOutputRows()
-            placeCaret()
-            return
-          }
+        if let pane = inView ? viewTextPane : outputTextPane, pane.contains(event) {
+          let point = pane.point(at: event)
+          textSelection = TerminalTextSelection(inView: inView, anchor: point, end: point)
+          viewSeparatorDrag = nil
+          return
         }
       }
       guard viewHeight > 0, view?.fullscreen != true else { viewSeparatorDrag = nil; return }
@@ -917,6 +919,39 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     }
     if let historyRequest { historyRequest.loader(historyRequest.earlier) }
     return viewSelection
+  }
+
+  private func handleTextDrag(_ event: TerminalMouseEvent, allowViewFocus: Bool) -> TerminalMouseSelection? {
+    guard var selection = textSelection,
+      let pane = selection.inView ? viewTextPane : outputTextPane else { return nil }
+    selection.end = pane.point(at: event)
+    selection.moved = selection.moved || selection.anchor != selection.end || !pane.contains(event)
+    if case .release = event.action { selection.dragging = false }
+    if selection.dragging || selection.moved {
+      textSelection = selection
+      drawTextSelection(inView: selection.inView)
+      return nil
+    }
+
+    // Text rows may also be clickable. Activate them on release after a stationary press.
+    textSelection = nil
+    if selection.inView {
+      guard allowViewFocus, let session = sessionAtMouseRow(event.row) else { return nil }
+      setViewFocus(false)
+      return .agent(session)
+    }
+    if transcript.toggleToolGroup(row: event.row - outputOrigin) {
+      drawOutputRows()
+      placeCaret()
+    }
+    return nil
+  }
+
+  private func sessionAtMouseRow(_ row: Int) -> REPLAgentSwitch? {
+    guard let sessions = view?.sessions,
+      let index = view?.buffer.visibleLine(at: row - contentOrigin),
+      sessions.rows.indices.contains(index) else { return nil }
+    return .session(chatID: sessions.chatID, pid: sessions.rows[index].pid)
   }
 
   private func handleTabMouse(_ event: TerminalMouseEvent) -> (Bool, TerminalMouseSelection?) {
@@ -1077,6 +1112,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     scrollDrawGeneration &+= 1
     viewSeparatorDrag = nil
     scrollbarDrag = nil
+    textSelection = nil
     refreshSize()
     setCursorHidden(false)
     if view?.source == .diffs || view?.source == .jobs { stopViewTask() }
@@ -1557,12 +1593,52 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     lock.withLock {
       guard active, ui.mode == .buffer else { return }
       refreshSize()
-      // The terminal owns Shift+mouse selection. Erase and repaint the
-      // visible cells while keeping the transcript and view scroll anchors.
+      // Repaint to clear the app selection and any Shift+mouse selection
+      // held by the terminal while keeping both panes' scroll anchors.
       writeFrame {
         write("\u{1B}[2J")
         redrawBuffer()
       }
+    }
+  }
+
+  func copyTextSelection() -> Bool {
+    let text = lock.withLock { () -> String? in
+      guard active, textSelection != nil else { return nil }
+      refreshSize()
+      if scrollDrawScheduled { drawScrollFrame() }
+      guard let selection = textSelection,
+        let pane = selection.inView ? viewTextPane : outputTextPane else { return nil }
+      let text = selection.text(in: pane)
+      guard !text.isEmpty else { return nil }
+      textSelection = nil
+      drawTextSelection(inView: selection.inView)
+      return text
+    }
+    guard let text else { return false }
+    let copyInTerminal = ProcessInfo.processInfo.environment["SSH_TTY"] != nil
+    if copyInTerminal {
+      copyToTerminalClipboard(text)
+    } else {
+      Task {
+        do { try await SystemClipboard.write(text) }
+        catch { copyToTerminalClipboard(text) }
+      }
+    }
+    return true
+  }
+
+  private func copyToTerminalClipboard(_ text: String) {
+    let encoded = Data(text.utf8).base64EncodedString()
+    lock.withLock {
+      if active { write("\u{1B}]52;c;\(encoded)\u{7}") }
+    }
+  }
+
+  private func drawTextSelection(inView: Bool) {
+    writeFrame {
+      if inView { drawViewRows() } else { drawOutputRows() }
+      placeCaret()
     }
   }
 
@@ -1975,6 +2051,9 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     // Repaint the full buffer on resize, including the margins around the picker.
     let overlay = picker
     picker = nil
+    textSelection = nil
+    outputTextPane = nil
+    viewTextPane = nil
     paintedOutputRows = []
     paintedViewRows = []
     paintedPanelRows = []
@@ -2016,16 +2095,24 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     scrollDrawGeneration &+= 1
     lastOutputDraw = DispatchTime.now().uptimeNanoseconds
     drawViewRows()
-    guard outputHeight > 0 else { paintedOutputRows = []; return }
+    guard outputHeight > 0 else {
+      paintedOutputRows = []
+      outputTextPane = nil
+      if textSelection?.inView == false { textSelection = nil }
+      return
+    }
     var width = outputColumns
     var visible = TerminalConversationScope.$id.withValue(nil) {
       let selection = viewHeight > 0 ? view?.source.selection : nil
       transcript.configureExcluding(selection == .all ? nil : selection)
       transcript.configureHighlight(ui.highlight)
       width = paneContentWidth(inView: false)
-      return transcript.visibleRows(width: width, height: outputHeight).map(Self.eraseTrailingSpaces)
+      return transcript.visibleRows(width: width, height: outputHeight)
     }
     visible += Array(repeating: "", count: max(0, outputHeight - visible.count))
+    let column = outputColumn + (ui.scrollbar < 0 ? outputColumns - width : 0)
+    visible = selectedTextRows(visible, inView: false, row: outputOrigin, column: column, width: width)
+      .map(Self.eraseTrailingSpaces)
     if width < outputColumns {
       let bar = TerminalConversationScope.$id.withValue(nil) {
         transcript.scrollbar(width: width, height: outputHeight)
@@ -2047,6 +2134,34 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
 
   private var scrollbarColors: ConfiguredTerminalUI? {
     bufferColorsEnabled ? ui : nil
+  }
+
+  private func selectedTextRows(_ lines: [String], inView: Bool, row: Int, column: Int, width: Int)
+    -> [String]
+  {
+    let pane = TerminalTextSelection.Pane(row: row, column: column, width: width, lines: lines)
+    let previous = inView ? viewTextPane : outputTextPane
+    if inView { viewTextPane = pane } else { outputTextPane = pane }
+    guard let selection = textSelection, selection.inView == inView else { return lines }
+    // Drop a selection when reflow or scrolling replaces the cells it refers to.
+    guard let previous, previous.row == row, previous.column == column,
+      previous.width == width, selection.rows.upperBound < lines.count,
+      previous.lines[selection.rows].elementsEqual(lines[selection.rows]) else {
+      textSelection = nil
+      return lines
+    }
+    let colors = bufferColorsEnabled ? [
+      TerminalLineEditor.foregroundColorCode(ui.selectionForeground),
+      TerminalLineEditor.backgroundColorCode(ui.selectionBackground),
+    ].compactMap { $0 } : []
+    let highlight = "\u{1B}[\(colors.isEmpty ? "7" : colors.joined(separator: ";"))m"
+    var styled = lines
+    for row in selection.rows {
+      if let cells = selection.cells(in: row, width: width) {
+        styled[row] = TerminalTextSelection.transform(lines[row], cells: cells, highlight: highlight).styled
+      }
+    }
+    return styled
   }
 
   private func paneRow(
@@ -2100,7 +2215,13 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
 
   private func drawViewRows() {
     let height = viewHeight
-    guard height > 0 else { view?.focused = false; viewSeparatorDrag = nil; return }
+    guard height > 0 else {
+      view?.focused = false
+      viewSeparatorDrag = nil
+      viewTextPane = nil
+      if textSelection?.inView == true { textSelection = nil }
+      return
+    }
     updateViewBuffer()
     view?.buffer.configureColors(scrollbarColors)
     view?.buffer.configureHighlight(ui.highlight)
@@ -2110,11 +2231,14 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     let headerRows = voiceHeader == nil ? 0 : 1
     let contentHeight = max(1, height - headerRows)
     var visible = height > headerRows
-      ? view?.buffer.visibleRows(width: width, height: contentHeight).map(Self.eraseTrailingSpaces) ?? []
+      ? view?.buffer.visibleRows(width: width, height: contentHeight) ?? []
       : []
+    if visible.isEmpty, voiceHeader == nil { visible = [Self.truncated("No matching output yet.", width: width)] }
+    visible += Array(repeating: "", count: max(0, height - headerRows - visible.count))
+    let column = viewColumn + (ui.scrollbar < 0 ? viewColumns - width : 0)
+    visible = selectedTextRows(visible, inView: true, row: contentOrigin + headerRows, column: column,
+      width: width).map(Self.eraseTrailingSpaces)
     if let voiceHeader { visible.insert(voiceHeader, at: 0) }
-    if visible.isEmpty { visible = [Self.truncated("No matching output yet.", width: width)] }
-    visible += Array(repeating: "", count: max(0, height - visible.count))
     if width < viewColumns {
       let bar = view!.buffer.scrollbar(width: width, height: contentHeight)
       visible = visible.enumerated().map { index, text in

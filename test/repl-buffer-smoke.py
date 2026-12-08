@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise transcript navigation, live output, reflow, and terminal cleanup in a PTY."""
+import base64
 import codecs
 import fcntl
 import json
@@ -131,7 +132,7 @@ def main(binary):
                                   "    print('FULLSCREEN_READY', flush=True)\n"
                                   "    assert os.read(0, 1) == b'q'\n"
                                   "os.write(1, (f'\\x1b[?{mode}l').encode())\n")
-            env = clean_environment() | {'TERM': 'xterm-256color',
+            env = clean_environment() | {'TERM': 'xterm-256color', 'SSH_TTY': '/dev/pts/fixture',
                 'NO_PROXY': '127.0.0.1,localhost', 'EDITOR': f'{sys.executable} {editor}'}
             env.pop('NO_COLOR', None)
             master, slave = pty.openpty()
@@ -496,6 +497,16 @@ def main(binary):
                     wait_for('draft last')
                     assert output() == previous, screen
                     assert 'draft first' in screen[rows - 1] and 'draft last' in screen[rows], screen
+
+                # Drag backward across two transcript rows and copy the selection.
+                # The PTY acts as the clipboard receiver for a remote session.
+                row = next(row for row in range(2, rows - 3) if screen.get(row, '').startswith('ROW'))
+                expected = screen[row][6:].rstrip() + '\n' + screen[row + 1][:5]
+                send(f'\x1b[<0;5;{row + 1}M\x1b[<32;7;{row}M\x1b[<0;7;{row}m\x03')
+                wait_for('\x1b]52;c;')
+                clipboard = re.search(rb'\x1b\]52;c;([A-Za-z0-9+/=]+)\x07', captured)
+                assert clipboard and base64.b64decode(clipboard[1]).decode() == expected, captured
+                assert output() == previous and 'draft last' in screen[rows], screen
 
                 # The reserved last column is a two-color, proportional scrollbar.
                 track = range(2, rows - 2)
