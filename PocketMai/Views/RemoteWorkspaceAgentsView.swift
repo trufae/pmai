@@ -2,44 +2,6 @@ import MaiACP
 import MaiCore
 import SwiftUI
 
-enum RemoteWorkspaceAgent: Identifiable {
-  case pmai(AgentProcessRecord)
-  case openCode(OpenCodeChildSession)
-
-  var id: String {
-    switch self {
-    case .pmai(let record): record.id.uuidString
-    case .openCode(let info): info.id
-    }
-  }
-
-  var name: String {
-    switch self {
-    case .pmai(let record): record.displayName
-    case .openCode(let info): info.title
-    }
-  }
-
-  var detail: String? {
-    switch self {
-    case .pmai(let record): record.task.isEmpty ? record.pid.description : record.task
-    case .openCode(let info): info.agent
-    }
-  }
-
-  var state: AgentProcessState? {
-    switch self {
-    case .pmai(let record): record.state
-    case .openCode(let info): info.state
-    }
-  }
-
-  var indentation: CGFloat {
-    if case .pmai(let record) = self { return CGFloat(max(0, min(record.depth - 1, 4))) * 12 }
-    return 0
-  }
-}
-
 struct RemoteWorkspaceAgentsView: View {
   let chat: RemoteAgentChat
   let isOffline: Bool
@@ -99,7 +61,7 @@ struct RemoteWorkspaceAgentsView: View {
                   Spacer()
                   Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
                 }
-                .padding(.leading, agent.indentation)
+                .padding(.leading, CGFloat(agent.nesting) * 12)
                 .padding(.vertical, 4)
               }
             }

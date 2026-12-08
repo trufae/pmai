@@ -1148,13 +1148,7 @@ final class RemoteAgentChat {
 
   func workspaceAgents() async throws -> [RemoteWorkspaceAgent] {
     guard !isOffline() else { throw InternetAccessError.offline }
-    if let acp = client as? ACPClient {
-      return try await acp.sessionAgents().map(RemoteWorkspaceAgent.pmai)
-    }
-    if let openCode = client as? OpenCodeClient {
-      return try await openCode.childSessions().map(RemoteWorkspaceAgent.openCode)
-    }
-    return []
+    return try await client?.workspaceAgents() ?? []
   }
 
   func workspaceTodos(_ request: ACPWorkspaceTodoRequest) async throws -> ACPWorkspaceTodos {
@@ -1169,10 +1163,10 @@ final class RemoteAgentChat {
       return await Task.detached(priority: .userInitiated) {
         ACPConversationTranscript.saved(record.messages)
       }.value
-    case .openCode(let info):
+    case .openCode:
       guard !isOffline() else { throw InternetAccessError.offline }
-      guard let openCode = client as? OpenCodeClient else { throw JSONRPCTransportError.closed }
-      return try await openCode.childTranscript(info.id)
+      guard let client else { throw JSONRPCTransportError.closed }
+      return try await client.workspaceAgentTranscript(agent)
     }
   }
 
