@@ -47,7 +47,7 @@ import Observation
     let tools = try MobileTools(directory: directory)
     self.tools = tools
     chat = try PortableChat(directory: directory, makeProvider: makeProvider,
-      runTurn: { request, provider, emit in try await tools.run(request, provider: provider, emit: emit) })
+      runAgentTurn: { agent, request, provider, emit in try await tools.run(request, agent: agent, provider: provider, emit: emit) })
     remote = RemoteState(directory: directory.appendingPathComponent("remotes"), clientName: clientName)
     self.update = update
     pebble = PebbleBridge(preferences: preferences)
@@ -505,7 +505,23 @@ import Observation
         try chat.savePrompt(id: UUID(uuidString: value("id")),
           name: value("name"), text: value("text"))
       case "selectPrompt": try chat.selectPrompt(value("id"))
-      case "new": try chat.newChat(); try folders.assignNew(chat.chat.id.uuidString)
+      case "new":
+        let agentID = UUID(uuidString: value("agentID"))
+        guard value("agentID").isEmpty || agentID != nil else { throw PortableChatError.agentUnavailable }
+        try chat.newChat(agentID: agentID)
+        try folders.assignNew(chat.chat.id.uuidString)
+      case "saveAgentProfile":
+        let id = UUID(uuidString: value("id"))
+        let promptID = UUID(uuidString: value("promptID"))
+        guard value("id").isEmpty || id != nil else { throw PortableChatError.agentUnavailable }
+        guard value("promptID").isEmpty || promptID != nil else { throw PortableChatError.agentPromptUnavailable }
+        let tools = try JSONDecoder().decode(Set<String>.self, from: Data(value("tools").utf8))
+        let servers = try JSONDecoder().decode(Set<String>.self, from: Data(value("mcpServers").utf8))
+        try chat.saveAgentProfile(.init(id: id ?? UUID(), name: value("name"), providerID: value("providerID"),
+          model: value("model"), promptID: promptID, toolNames: tools, mcpServerIDs: servers), creating: id == nil)
+      case "removeAgentProfile":
+        guard let id = UUID(uuidString: value("id")) else { throw PortableChatError.agentUnavailable }
+        try chat.removeAgentProfile(id)
       case "newIncognito":
         try chat.newChat(incognito: true)
         remote.disconnect()
@@ -639,6 +655,12 @@ import Observation
     let failure = chat.replyFailure
     let snapshot = MobileSnapshotFields(values: [
       "ready": true, "awake": awake.isEnabled,
+      "agentProfiles": chat.agentProfiles.map {
+        ["id": $0.id.uuidString, "name": $0.name, "providerID": $0.providerID, "model": $0.model,
+          "promptID": $0.promptID?.uuidString ?? "", "tools": $0.toolNames.sorted(),
+          "mcpServers": $0.mcpServerIDs.sorted()] as [String: Any]
+      },
+      "currentAgentName": PortableAgentProfile.owns(chat.chat.primaryAgent) ? chat.chat.primaryAgent.displayName : "",
       "deletedChat": deletedChat.map {
         ["id": $0.id.uuidString, "chatID": $0.chatID, "hostID": $0.hostID]
       } as Any? ?? NSNull(),

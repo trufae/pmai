@@ -120,6 +120,7 @@ private enum class ProviderRoute { ChooseModel, SetUp }
     var destinationName by navigation
     val destination = Destination.entries.firstOrNull { it.name == destinationName } ?: Destination.Chats
     fun navigate(to: Destination) { destinationName = to.name }
+    var settingsEntrySection by rememberSaveable { mutableStateOf<String?>(null) }
     var detail by rememberSaveable { mutableStateOf(false) }
     var showHosts by rememberSaveable { mutableStateOf(false) }
     var incognitoReturnHost by rememberSaveable { mutableStateOf("") }
@@ -203,7 +204,10 @@ private enum class ProviderRoute { ChooseModel, SetUp }
             showRemoteSettings -> remoteSettingsTarget = null
             providerRoute != null -> providerRoute = null
             runningApp.isNotEmpty() -> runningApp = ""
-            destination != Destination.Chats -> navigate(Destination.Chats)
+            destination != Destination.Chats -> {
+                settingsEntrySection = null
+                navigate(Destination.Chats)
+            }
             else -> backFromChat()
         }
     }
@@ -344,7 +348,7 @@ private enum class ProviderRoute { ChooseModel, SetUp }
     else NavigationSuiteScaffold(layoutType = if (hideNavigation) NavigationSuiteType.None
         else NavigationSuiteScaffoldDefaults.calculateFromAdaptiveInfo(windowInfo), navigationSuiteItems = {
         Destination.entries.forEach { item ->
-            item(selected = destination == item, onClick = { navigate(item) },
+            item(selected = destination == item, onClick = { settingsEntrySection = null; navigate(item) },
                 icon = { Icon(item.icon, contentDescription = null) }, label = { Text(item.label) })
         }
     }) {
@@ -365,7 +369,10 @@ private enum class ProviderRoute { ChooseModel, SetUp }
                             onDetail = { if (it) detail = true else backFromChat() },
                             onHosts = { showHosts = true }, onSettings = {
                                 if (state.isRemote) remoteSettingsTarget = state.draftKey
-                                else navigate(Destination.Settings)
+                                else {
+                                    settingsEntrySection = null
+                                    navigate(Destination.Settings)
+                                }
                             },
                             onPairHost = {
                                 showHosts = true
@@ -376,6 +383,10 @@ private enum class ProviderRoute { ChooseModel, SetUp }
                                 model.command("newIncognito")
                                 detail = true
                             },
+                            onManageAgents = {
+                                settingsEntrySection = "Agents"
+                                navigate(Destination.Settings)
+                            },
                             onProviders = {
                                 providerRoute = if (state.model.isBlank()) ProviderRoute.SetUp else ProviderRoute.ChooseModel
                             },
@@ -384,7 +395,11 @@ private enum class ProviderRoute { ChooseModel, SetUp }
                         Destination.Settings -> key(state.remote.hostID, state.remote.conversationID) {
                             SettingsScreen(state, model, theme, onTheme,
                                 onProviders = { providerRoute = ProviderRoute.ChooseModel },
-                                onConversationFiles = { conversationFiles = true })
+                                onConversationFiles = { conversationFiles = true }, initialSection = settingsEntrySection,
+                                onBack = if (settingsEntrySection != null) ({
+                                    settingsEntrySection = null
+                                    navigate(Destination.Chats)
+                                }) else null)
                         }
                     }
                 }
@@ -413,7 +428,7 @@ private enum class ProviderRoute { ChooseModel, SetUp }
     state: AppState, drafts: Map<String, ChatDraft>, model: MaiViewModel, detail: Boolean,
     directive: PaneScaffoldDirective, splitChats: Boolean, pickAttachments: (String, DraftAttachmentSource) -> Unit,
     onDetail: (Boolean) -> Unit, onHosts: () -> Unit, onPairHost: () -> Unit, onSettings: () -> Unit, onProviders: () -> Unit,
-    onWorkspace: () -> Unit, onIncognito: () -> Unit,
+    onWorkspace: () -> Unit, onIncognito: () -> Unit, onManageAgents: () -> Unit,
 ) {
     var managingChatID by rememberSaveable(state.remote.hostID) { mutableStateOf<String?>(null) }
     val manageChat: (String) -> Unit = { managingChatID = it }
@@ -437,7 +452,7 @@ private enum class ProviderRoute { ChooseModel, SetUp }
                         onDetail(true)
                         onProviders()
                     },
-                    onPairHost = onPairHost, onIncognito = onIncognito)
+                    onPairHost = onPairHost, onIncognito = onIncognito, onManageAgents = onManageAgents)
             }
         },
         detailPane = {
@@ -472,7 +487,7 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
 @Composable private fun ChatList(
     state: AppState, drafts: Map<String, ChatDraft>, model: MaiViewModel, modifier: Modifier, onOpen: () -> Unit, onHosts: () -> Unit,
     onWorkspace: () -> Unit, starting: Boolean, showSelection: Boolean, onSetUp: () -> Unit, onPairHost: () -> Unit,
-    onManageChat: (String) -> Unit, onIncognito: () -> Unit,
+    onManageChat: (String) -> Unit, onIncognito: () -> Unit, onManageAgents: () -> Unit,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var newChatOptions by rememberSaveable(state.remote.hostID) { mutableStateOf(false) }
@@ -629,20 +644,18 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
             }
         }
     }
-    if (newChatOptions) NewChatSheet(
-        location = if (remote) state.remote.workspaceLabel else "On this device",
-        canStart = if (remote) !state.remote.busy && !state.remote.discovering else !state.generating,
-        canStartIncognito = !state.generating && !state.remote.busy,
+    if (newChatOptions) NewChatSheet(state,
         onDismiss = { newChatOptions = false },
-        onStart = {
+        onStart = { agentID ->
             newChatOptions = false
             if (remote) {
                 showRemoteArchive = false
                 model.command("remoteOpen", "cwd" to state.remote.folder)
-            } else model.command("new")
+            } else model.command("new", "agentID" to agentID)
             onOpen()
         },
         onIncognito = { newChatOptions = false; onIncognito() },
+        onManageAgents = { newChatOptions = false; onManageAgents() },
     )
 }
 
@@ -871,7 +884,9 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                 if (state.awake) AwakeIndicator()
                 Column(Modifier.weight(1f, fill = false)) {
                     Text(state.activeTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    val contextLabel = if (state.isRemote) state.remote.workspaceLabel else state.model.ifBlank { "Choose a model" }
+                    val contextLabel = if (state.isRemote) state.remote.workspaceLabel
+                        else listOf(state.currentAgentName, state.model).filter(String::isNotBlank).joinToString(" · ")
+                            .ifBlank { "Choose a model" }
                     val subtitle = if (savedChat?.isArchived == true) "Archived · $contextLabel" else contextLabel
                     Text(subtitle,
                         style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1252,19 +1267,37 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
     }
 }
 
-@Composable private fun NewChatSheet(location: String, canStart: Boolean, canStartIncognito: Boolean,
-    onDismiss: () -> Unit, onStart: () -> Unit, onIncognito: () -> Unit) {
+@Composable private fun NewChatSheet(state: AppState,
+    onDismiss: () -> Unit, onStart: (String) -> Unit, onIncognito: () -> Unit, onManageAgents: () -> Unit) {
+    val remote = state.isRemote
+    val location = if (remote) state.remote.workspaceLabel else "On this device"
+    val canStart = if (remote) !state.remote.busy && !state.remote.discovering else !state.generating
+    val canStartIncognito = !state.generating && !state.remote.busy
     ModalBottomSheet(onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
-            Text("New chat", Modifier.padding(horizontal = 24.dp, vertical = 8.dp), style = MaterialTheme.typography.titleLarge)
-            ListItem(headlineContent = { Text("Regular chat") }, supportingContent = { Text(location) },
-                leadingContent = { Icon(Icons.AutoMirrored.Outlined.Chat, null) },
-                modifier = Modifier.clickable(enabled = canStart, role = Role.Button, onClick = onStart))
-            ListItem(headlineContent = { Text("Incognito chat") },
-                supportingContent = { Text("Runs on this device without saving chat history") },
-                leadingContent = { Icon(Icons.Outlined.Lock, null) },
-                modifier = Modifier.clickable(enabled = canStartIncognito, role = Role.Button, onClick = onIncognito))
+        LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(bottom = 16.dp)) {
+            item {
+                Text("New chat", Modifier.padding(horizontal = 24.dp, vertical = 8.dp), style = MaterialTheme.typography.titleLarge)
+                ListItem(headlineContent = { Text("Regular chat") }, supportingContent = { Text(location) },
+                    leadingContent = { Icon(Icons.AutoMirrored.Outlined.Chat, null) },
+                    modifier = Modifier.clickable(enabled = canStart, role = Role.Button) { onStart("") })
+                ListItem(headlineContent = { Text("Incognito chat") },
+                    supportingContent = { Text("Runs on this device without saving chat history") },
+                    leadingContent = { Icon(Icons.Outlined.Lock, null) },
+                    modifier = Modifier.clickable(enabled = canStartIncognito, role = Role.Button, onClick = onIncognito))
+            }
+            if (!remote) {
+                if (state.agentProfiles.isNotEmpty()) item { HorizontalDivider(); SectionLabel("Agents") }
+                items(state.agentProfiles, key = { it.id }) { profile ->
+                    ListItem(headlineContent = { Text(profile.name) }, supportingContent = { Text(profile.summary(state)) },
+                        leadingContent = { Icon(Icons.Outlined.PersonOutline, null) },
+                        modifier = Modifier.clickable(enabled = canStart && profile.available(state), role = Role.Button) { onStart(profile.id) })
+                }
+                item {
+                    ListItem(headlineContent = { Text("Manage agents") }, leadingContent = { Icon(Icons.Outlined.Tune, null) },
+                        modifier = Modifier.clickable(role = Role.Button, onClick = onManageAgents))
+                }
+            }
         }
     }
 }
@@ -1374,12 +1407,15 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
 
 @Composable private fun SettingsScreen(
     state: AppState, model: MaiViewModel, theme: String, onTheme: (String) -> Unit, onProviders: () -> Unit,
-    onConversationFiles: () -> Unit, onBack: (() -> Unit)? = null,
+    onConversationFiles: () -> Unit, onBack: (() -> Unit)? = null, initialSection: String? = null,
 ) {
-    var section by rememberSaveable { mutableStateOf(if (state.isRemote) "Host" else "General") }
+    var section by rememberSaveable { mutableStateOf(initialSection ?: if (state.isRemote) "Host" else "General") }
+    LaunchedEffect(initialSection) {
+        if (initialSection != null) section = initialSection
+    }
     var editingPrompt by remember { mutableStateOf<Prompt?>(null) }
     var addingPrompt by remember { mutableStateOf(false) }
-    val sections = if (state.isRemote) listOf("Host", "Tools", "App") else listOf("General", "Tools", "MCP", "Skills", "Pebble")
+    val sections = if (state.isRemote) listOf("Host", "Tools", "App") else listOf("General", "Agents", "Tools", "MCP", "Skills", "Pebble")
     Scaffold(topBar = { Column {
         TopAppBar(title = { Text(if (state.isRemote) "Remote chat settings" else "Settings") }, navigationIcon = {
             if (onBack != null) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back to chat") }
@@ -1394,6 +1430,10 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
         }
         if (section == "Pebble") {
             PebbleSettings(state.pebble, model, Modifier.padding(padding))
+            return@Scaffold
+        }
+        if (section == "Agents") {
+            AgentProfilesSettings(state, model, Modifier.padding(padding))
             return@Scaffold
         }
         if (!state.isRemote && section != "General") {

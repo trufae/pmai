@@ -9,6 +9,10 @@ public typealias PortableChatTurnHandler = @Sendable (
   ProviderRequest, any ChatProvider, @escaping ProviderEventHandler
 ) async throws -> [AgentMessage]
 
+public typealias PortableAgentTurnHandler = @Sendable (
+  AgentDefinition, ProviderRequest, any ChatProvider, @escaping ProviderEventHandler
+) async throws -> [AgentMessage]
+
 /// The small mobile client's settings use the same provider, prompt and chat
 /// types as the other hosts. No Android or Apple UI frameworks belong here.
 public struct PortableChatConfiguration: Codable, Sendable {
@@ -17,6 +21,7 @@ public struct PortableChatConfiguration: Codable, Sendable {
   public var prompts: [SystemPrompt]
   public var selectedPromptID: String
   public var selectedChatID: UUID?
+  public var agentProfiles: [PortableAgentProfile]?
 
   public init() {
     let prompt = SystemPrompt(name: "Assistant", text: SystemPrompt.defaultInstructions)
@@ -30,7 +35,7 @@ public struct PortableChatConfiguration: Codable, Sendable {
 
 public enum PortableChatError: LocalizedError {
   case invalidURL, missingModel, emptyPromptName, busy, lastProvider, providerUnavailable, incognitoProvider
-  case chatUnavailable, emptyChatTitle
+  case chatUnavailable, emptyChatTitle, agentUnavailable, emptyAgentName, agentPromptUnavailable
 
   public var errorDescription: String? {
     switch self {
@@ -43,6 +48,9 @@ public enum PortableChatError: LocalizedError {
     case .incognitoProvider: "Choose a model provider that supports incognito chats."
     case .chatUnavailable: "This saved chat is no longer available."
     case .emptyChatTitle: "Enter a title for the chat."
+    case .agentUnavailable: "This agent profile is no longer available."
+    case .emptyAgentName: "Enter a name for the agent."
+    case .agentPromptUnavailable: "The agent’s system prompt was removed. Choose another prompt in Settings."
     }
   }
 }
@@ -72,6 +80,7 @@ public final class PortableChat {
   public var draft = ""
   public private(set) var prompts: [SystemPrompt]
   public private(set) var selectedPromptID: String
+  public private(set) var agentProfiles: [PortableAgentProfile]
   public private(set) var chat: AgentChat
   public private(set) var isIncognito = false
   public private(set) var chats: [AgentChat] = []
@@ -103,7 +112,7 @@ public final class PortableChat {
   @ObservationIgnored private var replyTask: Task<Void, Never>?
   @ObservationIgnored private var modelTask: Task<Void, Never>?
   @ObservationIgnored private var runID: UUID?
-  @ObservationIgnored private let runTurn: PortableChatTurnHandler?
+  @ObservationIgnored private let runTurn: PortableAgentTurnHandler?
   @ObservationIgnored private var unavailableProviderID: String?
   @ObservationIgnored private var beforeIncognito: (chat: AgentChat, draft: String)?
 
@@ -112,11 +121,14 @@ public final class PortableChat {
     makeProvider: @escaping @Sendable (ConfiguredProvider) throws -> any ChatProvider = {
       try OpenAIConfiguredProviderFactory().makeProvider(from: $0, environment: [:])
     },
-    runTurn: PortableChatTurnHandler? = nil
+    runTurn: PortableChatTurnHandler? = nil,
+    runAgentTurn: PortableAgentTurnHandler? = nil
   ) throws {
     self.directory = directory
     self.makeProvider = makeProvider
-    self.runTurn = runTurn
+    if let runAgentTurn { self.runTurn = runAgentTurn }
+    else if let runTurn { self.runTurn = { _, request, provider, emit in try await runTurn(request, provider, emit) } }
+    else { self.runTurn = nil }
     files = ChatFileStore(directoryURL: directory.appendingPathComponent("chats"))
     replyCheckpointURL = directory.appendingPathComponent("reply-checkpoint.json")
     let settingsURL = directory.appendingPathComponent("settings.json")
@@ -133,6 +145,7 @@ public final class PortableChat {
     model = loaded.provider.defaultModel ?? ""
     prompts = loaded.prompts
     selectedPromptID = loaded.selectedPromptID
+    agentProfiles = loaded.agentProfiles ?? []
     let prompt = loaded.prompts.first { $0.id.uuidString == loaded.selectedPromptID }
     chat = AgentChat(
       primaryAgent: AgentDefinition(
@@ -143,7 +156,9 @@ public final class PortableChat {
       .sorted(by: AgentChat.precedes)
     do { try recoverReplyCheckpoint() }
     catch { failures.append("Could not recover the last reply: \(error.localizedDescription)") }
-    if let selected = chats.first(where: { $0.id == configuration.selectedChatID }) {
+    let selected = chats.first { $0.id == configuration.selectedChatID }
+      ?? configuration.selectedChatID.flatMap { try? files.loadChat(id: $0) }
+    if let selected {
       chat = selected
       restoreSelection(from: selected)
     }
@@ -229,8 +244,18 @@ public final class PortableChat {
     return prompt
   }
 
-  public func newChat(incognito: Bool = false) throws {
+  public func newChat(incognito: Bool = false, agentID: UUID? = nil) throws {
     guard !isGenerating else { throw PortableChatError.busy }
+    let prepared: AgentChat?
+    if !incognito, let agentID {
+      guard let saved = agentProfiles.first(where: { $0.id == agentID }) else { throw PortableChatError.agentUnavailable }
+      let chat = AgentChat(primaryAgent: try definition(for: saved))
+      // Reopening an unsent Android draft must recover the same profile.
+      try files.save(chat, evenIfDisposable: true)
+      prepared = chat
+    } else {
+      prepared = nil
+    }
     if isIncognito { dismissReplyFailure() }
     if isIncognito || incognito {
       errorMessage = nil
@@ -240,7 +265,8 @@ public final class PortableChat {
     if !incognito { beforeIncognito = nil }
     isIncognito = incognito
     privateReplyCompletionID = nil
-    chat = AgentChat(primaryAgent: currentAgent())
+    chat = prepared ?? AgentChat(primaryAgent: currentAgent(preserveProfile: false))
+    if let prepared { restoreSelection(from: prepared) }
     draft = ""
     guard !incognito else { return }
     configuration.selectedChatID = chat.id
@@ -273,7 +299,7 @@ public final class PortableChat {
     } else if restoreDraft {
       isIncognito = false
       beforeIncognito = nil
-      if chat.id != id { chat = AgentChat(id: id, primaryAgent: currentAgent()) }
+      if chat.id != id { chat = AgentChat(id: id, primaryAgent: currentAgent(preserveProfile: false)) }
     } else {
       return
     }
@@ -291,6 +317,40 @@ public final class PortableChat {
     let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !title.isEmpty else { throw PortableChatError.emptyChatTitle }
     try updateSavedChat(id) { $0.title = title }
+  }
+
+  public func saveAgentProfile(_ profile: PortableAgentProfile, creating: Bool) throws {
+    _ = try definition(for: profile)
+    var profiles = agentProfiles
+    if let index = profiles.firstIndex(where: { $0.id == profile.id }) {
+      guard !creating else { throw PortableChatError.agentUnavailable }
+      profiles[index] = profile
+    } else {
+      guard creating else { throw PortableChatError.agentUnavailable }
+      profiles.append(profile)
+    }
+    try persistAgentProfiles(profiles)
+  }
+
+  public func removeAgentProfile(_ id: UUID) throws {
+    try persistAgentProfiles(agentProfiles.filter { $0.id != id })
+  }
+
+  private func definition(for profile: PortableAgentProfile) throws -> AgentDefinition {
+    guard !profile.name.isEmpty else { throw PortableChatError.emptyAgentName }
+    guard providers.contains(where: { $0.id == profile.providerID }) else { throw PortableChatError.providerUnavailable }
+    guard !profile.model.isEmpty else { throw PortableChatError.missingModel }
+    let prompt = prompts.first { $0.id == profile.promptID }
+    if profile.promptID != nil, prompt == nil { throw PortableChatError.agentPromptUnavailable }
+    return profile.definition(prompt: prompt)
+  }
+
+  private func persistAgentProfiles(_ profiles: [PortableAgentProfile]) throws {
+    var updated = configuration
+    updated.agentProfiles = profiles
+    try writeSettings(updated)
+    configuration = updated
+    agentProfiles = profiles
   }
 
   public func setChatPinned(_ id: UUID, pinned: Bool) throws {
@@ -354,8 +414,11 @@ public final class PortableChat {
     resetModelDiscovery()
     // A resumed chat keeps its prompt, even if the named template was edited.
     let matching = prompts.first { $0.text == saved.primaryAgent.instructions }
+    let namedAgent = PortableAgentProfile.owns(saved.primaryAgent)
     if let matching {
       selectedPromptID = matching.id.uuidString
+    } else if namedAgent && saved.primaryAgent.instructions.isEmpty {
+      selectedPromptID = ""
     } else {
       let prompt = SystemPrompt(
         name: "\(saved.displayTitle) prompt", text: saved.primaryAgent.instructions)
@@ -364,7 +427,7 @@ public final class PortableChat {
     }
     configuration.prompts = prompts
     configuration.selectedPromptID = selectedPromptID
-    configuration.provider.defaultModel = model
+    if !namedAgent { configuration.provider.defaultModel = model }
   }
 
   public func discoverModels() {
@@ -482,7 +545,7 @@ public final class PortableChat {
       let provider = try makeProvider(connection)
       let previousChat = chat
       if !incognito {
-        configuration.provider = connection
+        if !PortableAgentProfile.owns(chat.primaryAgent) { configuration.provider = connection }
         configuration.selectedChatID = chat.id
       }
       chat.primaryAgent = currentAgent()
@@ -525,7 +588,7 @@ public final class PortableChat {
         }
         transcript = request.messages + [response.message]
       } else if let runTurn {
-        transcript = try await runTurn(request, provider, receive)
+        transcript = try await runTurn(chat.primaryAgent, request, provider, receive)
       } else {
         let response = try await provider.complete(request, emit: receive)
         transcript = chat.messages + [response.message]
@@ -678,8 +741,16 @@ public final class PortableChat {
     catch let error as CocoaError where error.code == .fileNoSuchFile { }
   }
 
-  private func currentAgent() -> AgentDefinition {
+  private func currentAgent(preserveProfile: Bool = true) -> AgentDefinition {
     if isIncognito { return IncognitoChat.agent(provider: ProviderID(selectedProviderID), model: model) }
+    if preserveProfile, PortableAgentProfile.owns(chat.primaryAgent) {
+      var agent = chat.primaryAgent
+      agent.provider = ProviderID(selectedProviderID)
+      agent.model = model
+      agent.instructions = selectedPrompt?.text ?? ""
+      agent.systemPrompt = selectedPrompt?.name
+      return agent
+    }
     return AgentDefinition(
       id: "chat", instructions: selectedPrompt?.text ?? "", provider: ProviderID(selectedProviderID),
       model: model, toolChoice: .none)

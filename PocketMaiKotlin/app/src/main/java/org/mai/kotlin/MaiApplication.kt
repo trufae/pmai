@@ -122,6 +122,8 @@ data class AppState(
     val completedReply: ChatReplyCompletion? = null, val alertOpenReceipt: ChatAlertReceipt? = null,
     val worktreeOpenReceipt: WorktreeOpenReceipt? = null,
     val deletedChat: ChatDeletion? = null,
+    val agentProfiles: List<AgentProfile> = emptyList(),
+    val currentAgentName: String = "",
 ) {
     val isRemote get() = remote.hostID.isNotEmpty()
     val isIncognito get() = incognito && !isRemote
@@ -160,6 +162,8 @@ data class AppState(
                     ChatTarget.parse(deletion.getString("chatID"), deletion.getString("hostID"))
                         ?.let { ChatDeletion(deletion.getString("id"), it) }
                 },
+                agentProfiles = j.optJSONArray("agentProfiles").objects().map(AgentProfile::decode),
+                currentAgentName = j.optString("currentAgentName"),
                 baseURL = j.optString("baseURL"), apiKey = j.optString("apiKey"), model = j.optString("model"),
                 chatID = j.optString("chatID"), title = j.optString("title", "New chat"),
                 incognito = j.optBoolean("incognito"),

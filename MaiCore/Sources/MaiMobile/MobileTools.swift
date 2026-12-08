@@ -1,5 +1,6 @@
 import Foundation
 import MaiACP
+import MaiChat
 import MaiCore
 import MaiMCP
 import MaiStandardTools
@@ -96,11 +97,12 @@ struct MobileModelRetry {
     ])
   }
 
-  func run(_ request: ProviderRequest, provider: any ChatProvider,
+  func run(_ request: ProviderRequest, agent: AgentDefinition, provider: any ChatProvider,
     emit: @escaping ProviderEventHandler) async throws -> [AgentMessage] {
     activity = []
     defer { clearModelRetry() }
-    guard settings.enabled else {
+    let hasProfile = PortableAgentProfile.owns(agent)
+    guard settings.enabled, !hasProfile || !agent.toolNames.isEmpty || !agent.toolGroupNames.isEmpty else {
       let response = try await provider.complete(request, emit: emit)
       return request.messages + [response.message]
     }
@@ -115,15 +117,18 @@ struct MobileModelRetry {
     func allowed(_ name: String) -> Bool {
       policy.mode(for: name, in: groups, enabled: true, useToolProxy: false) != .disabled
     }
-    let enabled = standard.filter { allowed($0.definition.name) }
+    func selected(_ name: String) -> Bool { !hasProfile || agent.toolNames.contains(name) }
+    let enabled = standard.filter { allowed($0.definition.name) && selected($0.definition.name) }
     try await runtime.register(tools: enabled)
     let catalog = skills
     let skillTools = MaiSkillTools.makeTools(catalog: { catalog })
-      .filter { allowed($0.definition.name) }
+      .filter { allowed($0.definition.name) && selected($0.definition.name) }
     try await runtime.register(tools: skillTools)
     var clients: [MCPClient] = []
     do {
-      for server in settings.servers where server.enabled {
+      for server in settings.servers
+        where server.enabled && (!hasProfile || agent.toolGroupNames.contains("mcp/" + server.id))
+      {
         let client = MCPClient(configuration: .init(id: server.id, displayName: server.name, url: server.url,
           headers: server.token.isEmpty ? [:] : ["Authorization": "Bearer \(server.token)"], defaultApproval: .confirm))
         clients.append(client)
