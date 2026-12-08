@@ -99,3 +99,22 @@ static inline char *mai_chooser_path(gpointer dialog) {
   g_object_unref(file);
   return path;
 }
+
+static inline GtkNativeDialog *mai_webxdc_chooser(GtkWidget *window, const char *filename) {
+  GtkFileChooserNative *dialog = gtk_file_chooser_native_new(
+    filename ? "Export Webxdc App" : "Import Webxdc App", GTK_WINDOW(window),
+    filename ? GTK_FILE_CHOOSER_ACTION_SAVE : GTK_FILE_CHOOSER_ACTION_OPEN,
+    filename ? "Export" : "Import", "Cancel");
+  GtkFileChooser *chooser = GTK_FILE_CHOOSER(dialog);
+  if (filename) {
+    gtk_file_chooser_set_current_name(chooser, filename);
+  } else {
+    GtkFileFilter *filter = gtk_file_filter_new();
+    gtk_file_filter_set_name(filter, "Webxdc Archives");
+    gtk_file_filter_add_suffix(filter, "xdc");
+    gtk_file_chooser_add_filter(chooser, filter);
+    g_object_unref(filter);
+  }
+  gtk_native_dialog_set_modal(GTK_NATIVE_DIALOG(dialog), TRUE);
+  return GTK_NATIVE_DIALOG(dialog);
+}

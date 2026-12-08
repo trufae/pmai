@@ -11,8 +11,12 @@ let package = Package(
       .apt(["libgtk-4-dev", "libadwaita-1-dev"]),
       .yum(["gtk4-devel", "libadwaita-devel"]),
     ]),
+    .systemLibrary(name: "CWebKitGTK", pkgConfig: "webkitgtk-6.0", providers: [
+      .apt(["libwebkitgtk-6.0-dev"]), .yum(["webkitgtk6.0-devel"]),
+    ]),
     .executableTarget(name: "MaiGNOME", dependencies: [
       "CGNOME",
+      .target(name: "CWebKitGTK", condition: .when(platforms: [.linux])),
       .product(name: "MaiCore", package: "MaiCore"),
       .product(name: "MaiACP", package: "MaiCore"),
       .product(name: "MaiMarkdown", package: "MaiCore"),

@@ -217,6 +217,15 @@ func closeRequest(_ window: Widget, closeOnEscape: Bool = false, _ run: @escapin
 
 func chooseFile(window: Widget, folder: Bool, directory: String?, action: @escaping (URL) -> Void) {
   guard let dialog = mai_file_chooser(window, folder ? 1 : 0, directory) else { return }
+  choosePath(dialog, action: action)
+}
+
+func chooseWebXDCFile(window: Widget, exporting filename: String? = nil, action: @escaping (URL) -> Void) {
+  let dialog = filename?.withCString { mai_webxdc_chooser(window, $0) } ?? mai_webxdc_chooser(window, nil)
+  if let dialog { choosePath(dialog, action: action) }
+}
+
+private func choosePath(_ dialog: UnsafeMutablePointer<GtkNativeDialog>, action: @escaping (URL) -> Void) {
   let data = Unmanaged.passRetained(FileCallback(action)).toOpaque()
   let callback: @convention(c) (UnsafeMutableRawPointer?, Int32, UnsafeMutableRawPointer?) -> Void = {
     dialog, response, data in

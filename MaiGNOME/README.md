@@ -2,9 +2,10 @@
 
 PocketMai uses GTK 4 and libadwaita for the desktop and the same Swift runtime
 and chat files as the `pmai` CLI. Install the repository's Swift toolchain, GTK 4
-development headers, libadwaita 1.4 or newer development headers, and `pkg-config`.
-On Debian-based systems the development packages are `libgtk-4-dev` and
-`libadwaita-1-dev`. On Fedora they are `gtk4-devel` and `libadwaita-devel`.
+development headers, libadwaita 1.4 or newer development headers, WebKitGTK 6.0
+development headers, and `pkg-config`. On Debian-based systems the development
+packages are `libgtk-4-dev`, `libadwaita-1-dev`, and `libwebkitgtk-6.0-dev`.
+On Fedora they are `gtk4-devel`, `libadwaita-devel`, and `webkitgtk6.0-devel`.
 
 From the repository root, run `make gnome-run`. To build without launching, use
 `make gnome`. By default it uses a single build job and a debug configuration.
@@ -33,6 +34,10 @@ The build shares SwiftPM's scratch directory with the CLI.
 - **Open in Terminal** releases the GUI session and resumes the same chat in
   the terminal. Finish that terminal session before reconnecting in the GUI.
   Use **Refresh Conversations** to pick up changes made in another process.
+- Open **Apps** to import a `.xdc` archive and start it in a WebKitGTK window.
+  The runner works offline and retains each app's own web storage and local
+  status updates. `sendToChat` adds text to the draft of the chat that launched
+  the app. Running apps requires a Linux build with WebKitGTK.
 
 The app uses `PMAI_HOME` and the normal project-local `.pmai` directories. Use
 `pmai-gnome --cd DIR --state STATE_DIR` for a project whose CLI chat storage was

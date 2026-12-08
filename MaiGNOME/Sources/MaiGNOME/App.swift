@@ -7,6 +7,7 @@ import Darwin
 #endif
 import MaiACP
 import MaiCore
+import MaiDocuments
 
 @main
 enum Main {
@@ -46,6 +47,9 @@ final class GNOMEWindow: @unchecked Sendable {
   private let launch: LaunchOptions
   private let window: Widget
   private let remoteSetup: Task<Void, any Error>
+  private lazy var webXDCStore = WebXDCStore(rootURL: launch.home.rootURL.appendingPathComponent("WebXDCApps"))
+  private var appLibrary: GNOMEWebXDCApps?
+  private var runningApp: GNOMEWebXDCRunner?
   private var split: Widget!
   private var contextMenu: ContextMenu!
   private let sidebarButton = gtk_toggle_button_new()!
@@ -71,6 +75,7 @@ final class GNOMEWindow: @unchecked Sendable {
   private let stop = gtk_button_new_with_label("Stop")!
   private let connectButton = gtk_button_new_with_label("Reconnect")!
   private let attach = iconButton("mail-attachment-symbolic", "Attach File")
+  private let appsButton = gtk_button_new_with_label("Apps")!
   private let attachmentsBox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2)!
   private let configurationMenu = gtk_menu_button_new()!
   private let configuration = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4)!
@@ -251,8 +256,10 @@ final class GNOMEWindow: @unchecked Sendable {
     gtk_widget_set_tooltip_text(sidebarButton, "Show or Hide Sidebar")
     let settingsButton = iconButton("emblem-system-symbolic", "Settings")
     signal(settingsButton, "clicked") { [weak self] in self?.openSettings() }
+    signal(appsButton, "clicked") { [weak self] in self?.openApps() }
     adw_header_bar_pack_start(OpaquePointer(header), sidebarButton)
     adw_header_bar_pack_end(OpaquePointer(header), settingsButton)
+    adw_header_bar_pack_end(OpaquePointer(header), appsButton)
     gtk_widget_add_css_class(title, "title")
     gtk_label_set_ellipsize(OpaquePointer(title), PANGO_ELLIPSIZE_END)
     adw_header_bar_set_title_widget(OpaquePointer(header), title)
@@ -1393,6 +1400,8 @@ final class GNOMEWindow: @unchecked Sendable {
   private func close() {
     guard !closing else { return }
     closing = true
+    appLibrary?.close()
+    runningApp?.close()
     refreshTask?.cancel()
     sidebarTask?.cancel()
     completion.detach()
@@ -1424,8 +1433,34 @@ final class GNOMEWindow: @unchecked Sendable {
     gtk_widget_set_visible(status, message.isEmpty ? 0 : 1)
   }
 
+  private func openApps() {
+    guard selection?.incognito != true else { return }
+    if appLibrary == nil {
+      appLibrary = GNOMEWebXDCApps(store: webXDCStore, parent: window, launch: { [weak self] app in
+        self?.startApp(app)
+      }, onClose: { [weak self] in self?.appLibrary = nil })
+    }
+    appLibrary?.present()
+  }
+
+  private func startApp(_ app: WebXDCAppInfo) {
+    runningApp?.close()
+    appLibrary?.close()
+    let chat = generation
+    do {
+      runningApp = try GNOMEWebXDCRunner(store: webXDCStore, app: app, parent: window, sendToChat: { [weak self] text in
+        guard let self, self.generation == chat, self.selection != nil, self.selection?.incognito != true else { return }
+        let current = editorText(self.editor)
+        setEditorText(self.editor, [current, text].filter { !$0.isEmpty }.joined(separator: "\n\n"))
+        self.setStatus("\(app.name) added text to the draft.")
+      }, onClose: { [weak self] in self?.runningApp = nil })
+      runningApp?.present()
+    } catch { setStatus(error.localizedDescription) }
+  }
+
   private func updateControls() {
     gtk_widget_set_visible(composer, selection == nil ? 0 : 1)
+    gtk_widget_set_visible(appsButton, selection?.incognito == true ? 0 : 1)
     gtk_widget_set_visible(agentsMenu, agents.isEmpty ? 0 : 1)
     gtk_widget_set_visible(configurationMenu, options.isEmpty ? 0 : 1)
     gtk_widget_set_visible(toolsMenu, options.contains(where: isToolOption) ? 1 : 0)
