@@ -48,28 +48,41 @@ internal val RemoteState.workspaceLabel: String
     }
 }
 
-internal enum class WorkspaceTab(val label: String) { Files("Files"), Changes("Changes"), Git("Git"), Todos("To-dos") }
+internal enum class WorkspaceTab(val label: String) {
+    Files("Files"), Changes("Changes"), Git("Git"), Todos("To-dos"), Subagents("Subagents"),
+}
 
 @Composable internal fun RemoteWorkspaceScreen(remote: RemoteState, model: MaiViewModel,
     archivesOnly: Boolean = false, tab: WorkspaceTab = WorkspaceTab.Files,
-    onTab: (WorkspaceTab) -> Unit = {}, onTerminal: (() -> Unit)? = null, todoChatID: String = "",
+    onTab: (WorkspaceTab) -> Unit = {}, onTerminal: (() -> Unit)? = null, workspaceChatID: String = "",
     openingWorktreeChat: Boolean = false, worktreeChatError: String = "", canForkWorktreeChat: Boolean = false,
     worktreeCreationFailureID: String? = null,
     onCreateWorktreeChat: (name: String, base: String, fork: Boolean) -> Unit = { _, _, _ -> },
     onOpenWorktreeChat: (path: String, sessionID: String, fork: Boolean) -> Unit = { _, _, _ -> }, onClose: () -> Unit) {
-    val tabs = when {
-        archivesOnly -> listOf(WorkspaceTab.Files)
-        remote.backend == "openCode" -> listOf(WorkspaceTab.Files, WorkspaceTab.Changes)
-        else -> WorkspaceTab.entries
+    val tabs = buildList {
+        add(WorkspaceTab.Files)
+        if (!archivesOnly) {
+            add(WorkspaceTab.Changes)
+            if (remote.backend != "openCode") {
+                add(WorkspaceTab.Git)
+                add(WorkspaceTab.Todos)
+            }
+            if (workspaceChatID.isNotEmpty() &&
+                (remote.canInspectAgents || tab == WorkspaceTab.Subagents && !remote.connected)) {
+                add(WorkspaceTab.Subagents)
+            }
+        }
     }
     val activeTab = if (tab in tabs) tab else WorkspaceTab.Files
+    var subagentID by rememberSaveable(remote.hostID, workspaceChatID) { mutableStateOf<String?>(null) }
+    var agentRefresh by remember { mutableIntStateOf(0) }
     fun todoRequest(action: String, vararg fields: Pair<String, String>) = model.command("workspaceTodos",
-        "hostID" to remote.hostID, "cwd" to remote.folder, "chatID" to todoChatID, "todoAction" to action, *fields)
-    val reconnectTodos = activeTab == WorkspaceTab.Todos && todoChatID.isNotEmpty() && remote.connected
+        "hostID" to remote.hostID, "cwd" to remote.folder, "chatID" to workspaceChatID, "todoAction" to action, *fields)
+    val reconnectTodos = activeTab == WorkspaceTab.Todos && workspaceChatID.isNotEmpty() && remote.connected
     DisposableEffect(remote.hostID, remote.folder) {
         onDispose { model.command("workspaceDismiss") }
     }
-    LaunchedEffect(remote.hostID, remote.folder, activeTab, todoChatID.takeIf { activeTab == WorkspaceTab.Todos }, reconnectTodos) {
+    LaunchedEffect(remote.hostID, remote.folder, activeTab, workspaceChatID.takeIf { activeTab == WorkspaceTab.Todos }, reconnectTodos) {
         when (activeTab) {
             WorkspaceTab.Files -> {
                 model.command("workspaceOpen", "kind" to "files")
@@ -78,6 +91,7 @@ internal enum class WorkspaceTab(val label: String) { Files("Files"), Changes("C
             WorkspaceTab.Changes -> model.command("workspaceChanges")
             WorkspaceTab.Git -> model.command("workspaceGit")
             WorkspaceTab.Todos -> todoRequest("list")
+            WorkspaceTab.Subagents -> Unit
         }
     }
     val back = {
@@ -85,6 +99,7 @@ internal enum class WorkspaceTab(val label: String) { Files("Files"), Changes("C
             activeTab == WorkspaceTab.Changes && remote.changes.selection != null -> model.command("workspaceChangesSelect")
             activeTab == WorkspaceTab.Git && remote.git.changes.selection != null -> model.command("workspaceGitFile")
             activeTab == WorkspaceTab.Git && remote.git.commit != null -> model.command("workspaceGitCloseCommit")
+            activeTab == WorkspaceTab.Subagents && subagentID != null -> subagentID = null
             else -> onClose()
         }
     }
@@ -101,12 +116,14 @@ internal enum class WorkspaceTab(val label: String) { Files("Files"), Changes("C
                     onClick = { model.command("workspaceGit") }) { Icon(Icons.Outlined.Refresh, "Refresh Git") }
                 WorkspaceTab.Todos -> IconButton(enabled = remote.todos.loaded,
                     onClick = { todoRequest("list") }) { Icon(Icons.Outlined.Refresh, "Refresh to-dos") }
+                WorkspaceTab.Subagents -> IconButton(enabled = remote.connected,
+                    onClick = { agentRefresh++ }) { Icon(Icons.Outlined.Refresh, "Refresh subagents") }
                 WorkspaceTab.Files -> Unit
             }
             if (onTerminal != null) IconButton(onClick = onTerminal) { Icon(Icons.Outlined.Terminal, "Open terminal") }
         }) }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).imePadding()) {
-            if (!archivesOnly) SecondaryTabRow(selectedTabIndex = tabs.indexOf(activeTab)) {
+            if (!archivesOnly) SecondaryScrollableTabRow(selectedTabIndex = tabs.indexOf(activeTab), edgePadding = 12.dp) {
                 tabs.forEach { entry -> Tab(selected = activeTab == entry, onClick = { onTab(entry) }, text = { Text(entry.label) }) }
             }
             when (activeTab) {
@@ -128,6 +145,9 @@ internal enum class WorkspaceTab(val label: String) { Files("Files"), Changes("C
                         "done" to done.toString(), "revision" to revision) },
                     delete = { index, revision -> todoRequest("delete", "index" to index.toString(), "revision" to revision) },
                 )
+                WorkspaceTab.Subagents -> WorkspaceSubagentsPane(remote, workspaceChatID, subagentID, agentRefresh,
+                    onSelect = { subagentID = it }, onRetry = { agentRefresh++ },
+                    reconnect = { model.command("remoteOpen", "id" to workspaceChatID, "cwd" to remote.folder) })
             }
         }
     }

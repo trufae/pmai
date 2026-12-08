@@ -28,6 +28,7 @@ import Observation
   @ObservationIgnored private var snapshotTask: Task<Void, Never>?
   private var webTasks: [String: Task<Void, Never>] = [:]
   @ObservationIgnored private var audioTasks: [UUID: Task<String, Error>] = [:]
+  @ObservationIgnored private var workspaceAgentTasks: [UUID: Task<String, Error>] = [:]
   private let pebble: PebbleBridge
   private var pebblePrompts: [UserPrompt] = []
   private var pebbleChatID: UUID?
@@ -84,6 +85,24 @@ import Observation
   }
 
   public func configureRemote(identity: Data?) { remote.configure(identity: identity) }
+
+  public func workspaceAgentRequest(_ json: String) async -> String {
+    do {
+      let request = try JSONDecoder().decode([String: String].self, from: Data(json.utf8))
+      guard let token = request["token"].flatMap(UUID.init(uuidString:)), workspaceAgentTasks[token] == nil,
+        let hostID = request["hostID"], let chatID = request["chatID"] else {
+        throw CocoaError(.coderInvalidValue)
+      }
+      let task = Task {
+        try await remote.workspaceAgentRequest(hostID: hostID, chatID: chatID, agentID: request["agentID"])
+      }
+      workspaceAgentTasks[token] = task
+      defer { workspaceAgentTasks[token] = nil }
+      return try await task.value
+    } catch {
+      return JSONValue.object(["error": .string(error.localizedDescription)]).compactJSONString
+    }
+  }
 
   public func audioTranscriptionRequest(_ json: String) async -> String {
     let response: [String: String]
@@ -551,6 +570,8 @@ import Observation
       case "dismissError": chat.errorMessage = nil; remote.error = ""; tools.error = ""
       case "cancelAudioTranscription":
         if let token = UUID(uuidString: value("token")) { audioTasks[token]?.cancel() }
+      case "cancelWorkspaceAgentRequest":
+        if let token = UUID(uuidString: value("token")) { workspaceAgentTasks[token]?.cancel() }
       default: throw CocoaError(.coderInvalidValue)
       }
     } catch {

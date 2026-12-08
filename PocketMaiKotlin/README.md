@@ -127,6 +127,8 @@ native build automatically. Each variant has separate staged native libraries.
   sending the recordings to a provider.
 * **Hosts:** local and saved remote hosts, pinning, renaming, removal,
   reconnect/disconnect, host workspaces and saved/discovered remote sessions.
+  Open **Workspace → Subagents** from a chat on a supported pmai or OpenCode
+  host to see its agents' status and transcripts.
   Use `/remote serve --protocol forwiroh` in pmai, scan its QR or paste its connection link,
   and approve pairing/chat access on the host. Connection links can also open
   the app directly. Forwiroh's stable identity seed is encrypted with Android

@@ -68,6 +68,7 @@ private typealias RemoteMessage = ACPConversationMessage
   private var canPinMessages = false
   private var canAttachImages = false
   private var canReplayPrompt = false
+  private var canInspectAgents = false
   private var messages: [RemoteMessage] = []
   private var cachedHistory: [RemoteMessage]?
   private var permission: (id: UUID, request: JSONValue)?
@@ -272,6 +273,7 @@ private typealias RemoteMessage = ACPConversationMessage
       let canPinMessages = await client.messagePinningSupported()
       let canAttachImages = await client.promptImagesSupported()
       let canReplayPrompt = await client.promptReplaySupported()
+      let canInspectAgents = await client.workspaceAgentsSupported()
       let options = try await client.configurationOptions()
       let isConnected = await client.isConnected
       try Task.checkCancellation()
@@ -283,6 +285,7 @@ private typealias RemoteMessage = ACPConversationMessage
       self.canPinMessages = canPinMessages
       self.canAttachImages = canAttachImages
       self.canReplayPrompt = canReplayPrompt
+      self.canInspectAgents = canInspectAgents
       self.options = options
       self.status = self.responding ? "Replying…" : "Connected"
       try await self.persistConversation()
@@ -290,6 +293,43 @@ private typealias RemoteMessage = ACPConversationMessage
       self.reconnectDelay = 1
       self.refreshLegacyCapabilities(hostID: hostID, profile: profile, generation: attempt)
     }
+  }
+
+  func workspaceAgentRequest(hostID: String, chatID: String, agentID: String?) async throws -> String {
+    guard !chatID.isEmpty, chatID == conversationID, hostID == selectedHostID, connected,
+      canInspectAgents, let client else {
+      throw JSONRPCTransportError.closed
+    }
+    let attempt = generation
+    let agents = try await client.workspaceAgents()
+    try Task.checkCancellation()
+    guard attempt == generation, connected else { throw JSONRPCTransportError.closed }
+    let selected = agents.first { $0.id == agentID }
+    let transcript: [ACPConversationMessage]
+    if let selected {
+      transcript = try await client.workspaceAgentTranscript(selected)
+      try Task.checkCancellation()
+      guard attempt == generation, connected else { throw JSONRPCTransportError.closed }
+    } else {
+      transcript = []
+    }
+    let response = await Task.detached(priority: .userInitiated) {
+      JSONValue.object([
+        "agents": .array(agents.map { agent in .object([
+          "id": .string(agent.id), "name": .string(agent.name), "detail": .string(agent.detail ?? ""),
+          "state": .string(agent.state?.rawValue ?? ""), "nesting": .integer(agent.nesting),
+          "active": .bool(agent.state?.isTerminal == false),
+        ]) }),
+        "messages": .array(transcript.compactMap { message in
+          let text = message.text.isEmpty ? message.status ?? "" : message.text
+          guard !text.isEmpty else { return nil }
+          return .object(["label": .string(message.toolName ?? message.role.capitalized), "text": .string(text)])
+        }),
+      ]).compactJSONString
+    }.value
+    try Task.checkCancellation()
+    guard attempt == generation, connected else { throw JSONRPCTransportError.closed }
+    return response
   }
 
   private func scheduleReconnect() {
@@ -850,6 +890,7 @@ private typealias RemoteMessage = ACPConversationMessage
     canPinMessages = false
     canAttachImages = false
     canReplayPrompt = false
+    canInspectAgents = false
     status = "Disconnected"
     Task { await old?.disconnect() }
   }
@@ -1069,7 +1110,7 @@ private typealias RemoteMessage = ACPConversationMessage
       "conversationID": conversationID, "connected": connected, "busy": busy, "discovering": discovering,
       "activeReplyID": activeReplyID?.uuidString ?? "",
       "canRewind": canRewind, "canReplayPrompt": canReplayPrompt, "canAttachImages": canAttachImages,
-      "canPinMessages": canPinMessages,
+      "canPinMessages": canPinMessages, "canInspectAgents": canInspectAgents,
       "canForkWorktreeChat": connected && selected?.profile.backend != .openCode
         && selected?.sessions.contains(where: {
           $0.id == conversationID && $0.cwd == selectedFolder && $0.sessionID != nil && $0.hasSavedHistory
