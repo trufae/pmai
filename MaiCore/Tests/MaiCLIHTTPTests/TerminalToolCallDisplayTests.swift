@@ -86,6 +86,30 @@ func terminalToolCallUpdates() async {
   }
 }
 
+@Test("Compact tool previews explain running calls before the result arrives")
+func terminalToolPurposeWhileRunning() async {
+  let call = ToolCall(id: "shell", name: "run_shell",
+    arguments: .object(["script": .string("cat foo.txt")]),
+    purpose: "Read foo.txt to find the configured port")
+  let label = "Read foo.txt to find the configured port · run_shell \"cat foo.txt\""
+  let result = ToolResult(callID: call.id, text: "port=8080")
+
+  var buffer = TerminalOutputBuffer()
+  buffer.configureTools(.lines(0))
+  let block = buffer.appendTool(call: call, result: nil)
+  #expect(buffer.visibleRows(width: 100, height: 20).contains("→ " + label))
+  buffer.appendTool(call: nil, result: result, to: block)
+  #expect(buffer.visibleRows(width: 100, height: 20).contains("✔ " + label))
+
+  let writer = TerminalWriter(capturesOutput: true)
+  await writer.configureTools(.lines(0))
+  let context = AgentEventContext(runID: UUID(), parentRunID: nil, agentID: "main", depth: 0)
+  await writer.consume(.toolStarted(context, call))
+  #expect(await writer.drainCaptured().contains("→ " + label))
+  await writer.consume(.toolFinished(context, result))
+  #expect(await writer.drainCaptured().contains("✔ " + label))
+}
+
 @Test("Truncated tool calls use current columns and recover their source after resizing")
 func terminalToolCallDisplayResize() {
   let script = "echo " + String(repeating: "abcdefghij", count: 30)

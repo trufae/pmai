@@ -35,8 +35,7 @@ struct TerminalToolBlock {
         ToolIcon.emoji(for: call?.name ?? ""),
         color: result?.isError == true ? .errorForeground : .toolCallForeground)
     }
-    if display == .lines(0) {
-      guard let result else { return "" }
+    if display == .lines(0), let result {
       let label =
         call.map { String(ToolCallPreview.render($0, display: calls).dropFirst(2)) }
         ?? (result.isError ? "error" : "done")
@@ -45,7 +44,7 @@ struct TerminalToolBlock {
         color: result.isError ? .errorForeground : .toolCallForeground, truncate: calls == .truncate)
     }
     var output: [String] = []
-    if let call {
+    if let call, display != .lines(0) || call.purpose != nil {
       output.append(styled(ToolCallPreview.render(call, display: calls), color: .toolCallForeground,
         truncate: calls == .truncate))
     }

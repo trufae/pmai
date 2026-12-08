@@ -264,7 +264,10 @@ package enum ToolCallPreview {
     -> [(text: String, role: Role)]
   {
     let arguments = call.arguments.objectValue ?? ["input": call.arguments]
-    var parts: [(text: String, role: Role)] = [("→ \(call.name)", .name)]
+    let purpose = call.purpose.map { ToolResultPreview.safeLine($0, maximumLength: 160) }
+      .flatMap { AgentTooling.firstNonEmpty($0) }
+    let heading = purpose.map { "\($0) · \(call.name)" } ?? call.name
+    var parts: [(text: String, role: Role)] = [("→ \(heading)", .name)]
     let ordered = arguments.keys.sorted { a, b in
       let ia = leadingKeys.firstIndex(of: a) ?? leadingKeys.count
       let ib = leadingKeys.firstIndex(of: b) ?? leadingKeys.count

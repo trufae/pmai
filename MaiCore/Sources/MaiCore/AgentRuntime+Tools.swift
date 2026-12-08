@@ -150,8 +150,9 @@ extension AgentRuntime {
         await emit(.toolFinished(context, result))
         return result
       }
-      resolvedCall = ToolCall(
-        id: call.id, name: target.name, arguments: .object(target.argumentValues))
+      resolvedCall = call
+      resolvedCall.name = target.name
+      resolvedCall.arguments = .object(target.argumentValues)
     } else {
       resolvedCall = call
     }
@@ -248,8 +249,8 @@ extension AgentRuntime {
       await emit(.approvalDecided(context, decision))
       switch decision {
       case .approve(let arguments):
-        approvedCall = ToolCall(
-          id: resolvedCall.id, name: resolvedCall.name, arguments: arguments)
+        approvedCall = ToolCall(id: resolvedCall.id, name: resolvedCall.name, arguments: arguments,
+          purpose: arguments == resolvedCall.arguments ? resolvedCall.purpose : nil)
       case .deny(let reason):
         return await fail(call, "tool call denied. \(reason)", parent: context, emit: emit)
       case .cancelRun:

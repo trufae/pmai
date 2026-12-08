@@ -797,12 +797,14 @@ actor TerminalWriter {
       if updating { return }
       iconToolCalls[context.runID, default: []].insert(call.id)
       toolIcon(ToolIcon.emoji(for: call.name), context: context)
-    } else if tools == .lines(0) {
-      compactToolCalls[context.runID, default: [:]][call.id] = (String(preview.dropFirst(2)), ui.toolCalls, call)
-    } else {
-      toolStatus(preview, context: context, color: .toolCallForeground, background: .toolCallBackground,
-        truncate: ui.toolCalls == .truncate, call: call, calls: ui.toolCalls)
+      return
     }
+    if tools == .lines(0) {
+      compactToolCalls[context.runID, default: [:]][call.id] = (String(preview.dropFirst(2)), ui.toolCalls, call)
+      guard call.purpose != nil, !updating else { return }
+    }
+    toolStatus(preview, context: context, color: .toolCallForeground, background: .toolCallBackground,
+      truncate: ui.toolCalls == .truncate, call: call, calls: ui.toolCalls)
   }
 
   private func toolFinished(_ result: ToolResult, context: AgentEventContext) {

@@ -11,6 +11,7 @@ extension AgentRuntime {
     let textToolMode: ToolCallingMode?
     let toolBudgetExhausted: Bool
     let requestsInlineSummary: Bool
+    let toolPurposeNames: Set<String>
     let estimatedInputTokens: Int
     let inputTokenBudget: Int?
 
@@ -110,6 +111,14 @@ extension AgentRuntime {
       case .json: definitions.isEmpty ? nil : .json
       }
     let usesTextToolProtocol = textToolMode != nil && !toolBudgetExhausted
+    var toolPurposeNames = Set<String>()
+    let modelDefinitions = definitions.map { definition in
+      guard !managesToolLoop, !deciding, !toolBudgetExhausted,
+        inference.toolCallingStrategy != .off, let offered = ToolCallPurpose.offering(for: definition)
+      else { return definition }
+      toolPurposeNames.insert(definition.name)
+      return offered
+    }
     if selectingTools {
       // Size the request the specialist will actually see. A brief built from
       // this view is invalidated when the primary sees the original evidence.
@@ -193,10 +202,13 @@ extension AgentRuntime {
       let prompt =
         toolBudgetExhausted
         ? (state.repeatGuardTripped ? Self.repeatedCallPrompt : Self.toolBudgetExhaustedPrompt)
-        : textToolPrompt(definitions, mode: textToolMode ?? .text)
+        : textToolPrompt(modelDefinitions, mode: textToolMode ?? .text)
       insertSystem(prompt, into: &providerMessages)
     } else if !definitions.isEmpty && !deciding {
       insertSystem(AgentToolLoopPolicy.nativeToolInstructions, into: &providerMessages)
+    }
+    if !toolPurposeNames.isEmpty {
+      insertSystem(ToolCallPurpose.instruction, into: &providerMessages)
     }
     let strategy = state.request.context
     let inlineSummary = strategy == .inline && !hurrying && !selectingTools
@@ -206,7 +218,7 @@ extension AgentRuntime {
     var providerRequest = ProviderRequest(
       model: inference.model,
       messages: providerMessages,
-      tools: offersTools ? definitions : [],
+      tools: offersTools ? modelDefinitions : [],
       toolChoice: definitions.isEmpty || !offersTools ? .none : state.request.toolChoice,
       responseFormat: inference.responseFormat,
       options: inference.options,
@@ -380,6 +392,7 @@ extension AgentRuntime {
       definitions: definitions, selectingTools: selectingTools, deciding: deciding,
       textToolMode: textToolMode, toolBudgetExhausted: toolBudgetExhausted,
       requestsInlineSummary: inlineSummary,
+      toolPurposeNames: toolPurposeNames,
       estimatedInputTokens: finalEstimate.tokens,
       inputTokenBudget: inputBudget(providerRequest, calibrated: finalEstimate.calibrated))
   }

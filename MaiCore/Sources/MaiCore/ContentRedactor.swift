@@ -282,6 +282,7 @@ public final class ContentRedactor: @unchecked Sendable {
       return .resource(resource)
     case .toolCall(var call):
       call.arguments = map(call.arguments, using: transform, restoring: restoring)
+      call.purpose = call.purpose.map(transform)
       return .toolCall(call)
     case .toolResult(var result):
       result.content = result.content.map { map($0, using: transform, restoring: restoring) }

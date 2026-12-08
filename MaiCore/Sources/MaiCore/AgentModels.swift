@@ -362,11 +362,14 @@ public struct ToolCall: Codable, Equatable, Identifiable, Sendable {
   public var id: String
   public var name: String
   public var arguments: JSONValue
+  /// A short, model-supplied explanation for display.
+  public var purpose: String?
 
-  public init(id: String, name: String, arguments: JSONValue) {
+  public init(id: String, name: String, arguments: JSONValue, purpose: String? = nil) {
     self.id = id
     self.name = name
     self.arguments = arguments
+    self.purpose = purpose
   }
 }
 

@@ -5,6 +5,16 @@ extension AgentRuntime {
     _ call: ProviderCall, turn: ModelTurn, state: inout RunState
   ) async throws -> (response: ProviderResponse, inlineSummary: String?)? {
     var providerResponse = call.response
+    if !turn.toolPurposeNames.isEmpty {
+      providerResponse.message.content = providerResponse.message.content.map { part in
+        guard case .toolCall(var call) = part, turn.toolPurposeNames.contains(call.name),
+          var arguments = call.arguments.objectValue
+        else { return part }
+        call.purpose = ToolCallPurpose.take(from: &arguments) ?? call.purpose
+        call.arguments = .object(arguments)
+        return .toolCall(call)
+      }
+    }
     var inlineSummary: String?
     if turn.requestsInlineSummary {
       inlineSummary = AgentInlineSummary.extract(from: &providerResponse.message)
@@ -124,7 +134,8 @@ extension AgentRuntime {
         tools: turn.definitions,
         mode: turn.textToolMode ?? .native,
         hasToolResults: state.toolCalls > 0,
-        remainingToolCalls: state.request.limits.remainingToolCalls(used: state.toolCalls))
+        remainingToolCalls: state.request.limits.remainingToolCalls(used: state.toolCalls),
+        toolPurposeNames: turn.toolPurposeNames)
       switch decision {
       case .final(let text):
         if text != providerResponse.message.text {
@@ -191,7 +202,7 @@ extension AgentRuntime {
     return ToolCall(
       id: call.toolCallID ?? "text_\(UUID().uuidString)",
       name: call.name,
-      arguments: .object(call.argumentValues))
+      arguments: .object(call.argumentValues), purpose: call.purpose)
   }
 
   private func replacingText(in message: AgentMessage, with text: String) -> AgentMessage {

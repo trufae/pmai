@@ -42,18 +42,23 @@ extension AgentTooling {
   /// Resolves provider aliases and coerces arguments according to the matching schema.
   public static func normalized(
     call: ParsedToolCall,
-    tools: [ToolDefinition]
+    tools: [ToolDefinition],
+    toolPurposeNames: Set<String> = []
   ) -> ParsedToolCall {
     let resolver = AgentToolNameResolver(tools: tools)
     let canonicalName = resolver.canonicalName(for: call.name) ?? call.name
     let definition = definition(named: canonicalName, in: tools)
+    var arguments = call.argumentValues
+    let purpose = toolPurposeNames.contains(canonicalName)
+      ? ToolCallPurpose.take(from: &arguments) : call.purpose
     return ParsedToolCall(
       name: canonicalName,
       arguments: [:],
-      argumentValues: normalizeArguments(call.argumentValues, for: definition),
+      argumentValues: normalizeArguments(arguments, for: definition),
       rawBlock: call.rawBlock,
       toolCallID: call.toolCallID,
-      apiName: call.apiName)
+      apiName: call.apiName,
+      purpose: purpose)
   }
 
   /// Normalizes a provider-facing call and returns it only when the host exposes that tool.

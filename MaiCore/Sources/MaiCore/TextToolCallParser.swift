@@ -49,7 +49,10 @@ enum TextToolCallParser {
 
     let canonical = resolver.canonicalName(for: name) ?? name
     let tool = tools.first { $0.name == canonical }
-    let parameterNames = Set(tool?.parameters.map(\.name) ?? [])
+    var parameterNames = Set(tool?.parameters.map(\.name) ?? [])
+    let offersPurpose =
+      tool?.inputSchema.objectValue?["properties"]?.objectValue?[ToolCallPurpose.key] == ToolCallPurpose.property
+    if offersPurpose { parameterNames.remove(ToolCallPurpose.key) }
     var arguments: [String: String] = [:]
     var currentKey: String?
     var currentValue: [String] = []
@@ -67,6 +70,14 @@ enum TextToolCallParser {
         continue
       }
       let key = pair.key
+      if offersPurpose, key == ToolCallPurpose.key {
+        if currentKey == nil && index > toolNameLine.index {
+          arguments[key] = pair.value
+        } else if currentKey != nil {
+          currentValue.append(line)
+        }
+        continue
+      }
       let isKnownArgument =
         nameKeys.contains(key.lowercased())
         ? parameterNames.contains(key)

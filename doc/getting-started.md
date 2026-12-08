@@ -107,8 +107,10 @@ switches to buffer mode. `/set ui.toolgroups off` restores individual rows;
 `/set ui.tools` still controls their result previews. The status bar shows the
 current prompt's elapsed time at the right, including time spent awaiting approval.
 
-Use `/set ui.toolcalls first` to read the complete first line of tool arguments,
-wrapped to the terminal width, or `/set ui.toolcalls 5` to show the first five
+Tool previews lead with a short explanation when the model supplies one, followed
+by the tool name and arguments. Use `/set ui.toolcalls first` to read the complete
+first line of tool arguments, wrapped to the terminal width, or
+`/set ui.toolcalls 5` to show the first five
 source lines of each argument (including heredoc scripts). Hidden lines are
 counted after the preview. `/set ui.toolcalls truncate` restores the default
 single-row previews clipped to the available terminal columns. Result previews

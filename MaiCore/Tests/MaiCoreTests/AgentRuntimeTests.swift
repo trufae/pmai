@@ -1175,6 +1175,73 @@ func textToolAcceptsNativeCalls() async throws {
   #expect(!result.transcript.contains { $0.text.contains("missing_tool_call") })
 }
 
+@Test("Tool previews explain the purpose while execution receives the original arguments",
+  arguments: [ToolCallingStrategy.native, .text, .xml, .json])
+func toolPurposePreview(strategy: ToolCallingStrategy) async throws {
+  let purpose = "Read foo.txt to find the configured port"
+  let script = "cat foo.txt"
+  let arguments: JSONValue = .object(["script": .string(script)])
+  let first: ProviderResponse = switch strategy {
+  case .native:
+    ProviderResponse(message: AgentMessage(role: .assistant, content: [
+      .toolCall(ToolCall(id: "read", name: "run_shell", arguments: .object([
+        "script": .string(script), "_pmai_purpose": .string(purpose),
+      ]))),
+    ]), stopReason: .toolCall)
+  case .text:
+    ProviderResponse(message: .assistant("""
+      TOOL_CALL
+      tool: run_shell
+      _pmai_purpose: \(purpose)
+      script: \(script)
+      END_TOOL_CALL
+      """))
+  case .xml:
+    ProviderResponse(message: .assistant("""
+      <tool_call name="run_shell">
+      <arg name="_pmai_purpose">\(purpose)</arg>
+      <arg name="script">\(script)</arg>
+      </tool_call>
+      """))
+  default:
+    ProviderResponse(message: .assistant("""
+      {"name":"run_shell","arguments":{"script":"\(script)","_pmai_purpose":"\(purpose)"}}
+      """))
+  }
+  let provider = ScriptedProvider(responses: [
+    first, ProviderResponse(message: .assistant("The port is 8080."), stopReason: .stop),
+  ])
+  let runtime = AgentRuntime(approvalHandler: AllowAllApprovals())
+  try await runtime.register(provider)
+  try await runtime.register(tool: ClosureTool(definition: ToolDefinition(
+    name: "run_shell", description: "Run a script", parameters: [], inputSchemaJSON: """
+      {"type":"object","properties":{"script":{"type":"string"}},"required":["script"],"additionalProperties":false}
+      """
+  )) { received, _ in
+    #expect(received == arguments)
+    return ToolOutput(text: "port=8080")
+  })
+  let events = EventRecorder()
+  let result = try await runtime.run(AgentRequest(
+    provider: "scripted", model: "fixture", messages: [.user("Find the configured port")],
+    toolNames: ["run_shell"], toolCallingStrategy: strategy
+  )) { await events.append($0) }
+  #expect(result.transcript.flatMap(\.toolResults).map(\.text) == ["port=8080"])
+  let started = try #require(await events.events.compactMap { event -> ToolCall? in
+    if case .toolStarted(_, let call) = event { return call }
+    return nil
+  }.first)
+  #expect(ToolCallPreview.render(started) == "→ \(purpose) · run_shell \"\(script)\"")
+  let sent = try #require(await provider.requests.first)
+  if strategy == .native {
+    #expect(sent.tools.first { $0.name == "run_shell" }?.parameters.contains {
+      $0.name == "_pmai_purpose" && !$0.required
+    } == true)
+  } else {
+    #expect(sent.messages.contains { $0.text.contains("_pmai_purpose") })
+  }
+}
+
 @Test("An empty reply after a tool result becomes repair feedback instead of retries and failure")
 func emptyReplyAfterToolResultIsRepaired() async throws {
   let provider = ScriptedProvider(

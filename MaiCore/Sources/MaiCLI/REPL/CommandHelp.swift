@@ -838,6 +838,7 @@ extension MaiCLI {
     /set ui.toolcalls 5         Wrap the first five source lines of each argument.
     /set ui.toolcalls truncate  Clip arguments to a single screen row (default).
 
+    Calls start with a short purpose when the model supplies one.
     Use any positive line count. Each source line can wrap onto several rows.
     /set ui.tools controls result previews. Its icons mode shows calls as icons.
     """

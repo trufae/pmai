@@ -61,7 +61,8 @@ extension AgentRuntime {
       if state.request.usesToolProxy, call.name == ToolProxy.callName,
         let target = ToolProxy.resolveCall(arguments: call.arguments.objectValue ?? [:],
           definitions: [Self.goalReviewDefinition]).call {
-        return ToolCall(id: call.id, name: target.name, arguments: .object(target.argumentValues))
+        return ToolCall(id: call.id, name: target.name, arguments: .object(target.argumentValues),
+          purpose: call.purpose)
       }
       return call
     }

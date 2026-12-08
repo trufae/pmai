@@ -111,13 +111,17 @@ public enum AgentToolLoopPolicy {
     tools: [ToolDefinition],
     mode: ToolCallingMode,
     hasToolResults: Bool = false,
-    remainingToolCalls: Int
+    remainingToolCalls: Int,
+    toolPurposeNames: Set<String> = []
   ) -> AgentToolLoopDecision {
     guard !tools.isEmpty else { return .final(response) }
     let parseTools = definitions(includingResponseTool: tools)
+    let modelTools = parseTools.map { tool in
+      toolPurposeNames.contains(tool.name) ? ToolCallPurpose.offering(for: tool) ?? tool : tool
+    }
     let actionable =
       actionableResponse ?? MessageContentFilter.removingReasoningSections(from: response)
-    let calls = AgentTooling.parseCalls(in: actionable, tools: parseTools, mode: mode)
+    let calls = AgentTooling.parseCalls(in: actionable, tools: modelTools, mode: mode)
 
     guard !calls.isEmpty else {
       if AgentTooling.containsToolCallMarker(in: actionable, mode: mode) {
@@ -142,7 +146,9 @@ public enum AgentToolLoopPolicy {
       return .final(response)
     }
 
-    let normalizedCalls = calls.map { AgentTooling.normalized(call: $0, tools: parseTools) }
+    let normalizedCalls = calls.map {
+      AgentTooling.normalized(call: $0, tools: parseTools, toolPurposeNames: toolPurposeNames)
+    }
     if normalizedCalls.contains(where: { $0.name == responseToolName }) {
       return responseDecision(calls: normalizedCalls, mode: mode)
     }
