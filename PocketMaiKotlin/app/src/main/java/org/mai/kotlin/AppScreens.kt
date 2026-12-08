@@ -15,8 +15,8 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.input.TextFieldLineLimits
@@ -705,9 +705,9 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
     val appearance = remember(context) { context.getSharedPreferences("appearance", Context.MODE_PRIVATE) }
     var fontSize by remember { mutableFloatStateOf(appearance.getFloat("messageFontSize", 16f).coerceIn(6f, 43f)) }
     var pinching by remember { mutableStateOf(false) }
-    val list = rememberLazyListState()
     val scrollScope = rememberCoroutineScope()
     val draftKey = state.draftKey
+    val list = remember(draftKey) { LazyListState() }
     val savedChats = if (state.isRemote) state.remote.sessions else state.chats
     val chatID = if (state.isRemote) state.remote.conversationID else state.chatID
     val savedChat = remember(chatID, savedChats) { savedChats.firstOrNull { it.id == chatID } }
@@ -815,6 +815,7 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
     var showActions by remember { mutableStateOf(false) }
     var exportOptions by rememberSaveable(draftKey) { mutableStateOf(false) }
     var searchOpen by rememberSaveable { mutableStateOf(false) }
+    var followLatest by rememberFollowLatest(draftKey, model.readingPositions, list, runs, searchOpen, pinching)
     val savedQuery = rememberSaveable { mutableStateOf("") }
     val privateQuery = remember { mutableStateOf("") }
     var searchQuery by if (state.isIncognito) privateQuery else savedQuery
@@ -858,7 +859,6 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
     val showIssue = retry != null || replyError.isNotEmpty()
     val showWorking = state.busy && !hostDisconnected && retry == null
     val endIndex = runs.size + listOf(showActivity, showStream, showWorking, showIssue).count { it }
-    var followLatest by rememberSaveable { mutableStateOf(true) }
     val submitDraft = {
         if (draftKey != null && hasDraft && (canSendNow || canQueue)) {
             editor.saveEdits()
@@ -889,7 +889,7 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
         }
     }
     val contentKey = messages.lastOrNull()?.text?.length ?: 0
-    LaunchedEffect(followLatest, pinching, endIndex, state.streamed.length, state.reasoning.length,
+    LaunchedEffect(followLatest, searchOpen, pinching, endIndex, state.streamed.length, state.reasoning.length,
         contentKey, viewportHeight, retry, replyError) {
         if (followLatest && !searchOpen && !pinching && endIndex > 0) list.scrollToItem(endIndex)
     }

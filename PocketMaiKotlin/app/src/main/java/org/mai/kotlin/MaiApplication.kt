@@ -541,6 +541,7 @@ class MaiViewModel(application: Application, private val saved: SavedStateHandle
     val state = repository.state
     internal val terminals = repository.terminals
     internal val drafts = repository.drafts.state
+    internal val readingPositions = ChatReadingPositions(saved)
     internal val advancingFollowUpsKey get() = repository.advancingFollowUpsKey
     internal val inFlightFollowUpID get() = repository.inFlightFollowUpID
     internal val hasPendingSend get() = repository.hasPendingSend

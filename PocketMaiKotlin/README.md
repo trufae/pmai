@@ -92,6 +92,8 @@ native build automatically. Each variant has separate staged native libraries.
   from a paired pmai or OpenCode host that supports session deletion.
   Code blocks have a copy button, wide tables scroll horizontally, and chat search
   includes code and table cells.
+  When you scroll back in a chat, Android remembers your place as you switch
+  chats or open settings. Use **Jump to latest** to follow the reply again.
   Use **Add to message → Saved prompts** to create or reuse message templates in
   local and paired chat drafts. Templates can ask for details each time you use them.
   In a pmai chat, the picker also lists the paired host’s saved message templates.
