@@ -56,6 +56,7 @@ public protocol RemoteSessionClient: AnyObject, Sendable {
   /// Resume observing work already running on the host without resubmitting it.
   func resumeUpdates() async throws
   func workspace() async throws -> ACPWorkspaceSnapshot?
+  func newChatAgents() async throws -> [RemoteChatAgent]
   func manageSession(_ id: String, cwd: String, title: String?) async throws
   func manageSession(_ id: String, cwd: String, action: ACPSessionAction, title: String?) async throws -> ACPSessionInfo?
   func moveSession(_ id: String, cwd: String, destinationCwd: String) async throws -> ACPSessionInfo?
@@ -77,6 +78,8 @@ public protocol RemoteSessionClient: AnyObject, Sendable {
 }
 
 extension RemoteSessionClient {
+  public func newChatAgents() async throws -> [RemoteChatAgent] { [] }
+
   public func messagePinningSupported() async -> Bool { false }
 
   public func setMessagePinned(_ messageID: String, pinned: Bool) async throws {
@@ -138,6 +141,18 @@ extension RemoteSessionClient {
 
   public func rewind(to messageID: String?) async throws {
     throw JSONRPCError.invalidParams("This host does not support rewinding conversation history.")
+  }
+}
+
+public struct RemoteChatAgent: Codable, Equatable, Identifiable, Sendable {
+  public let id: String
+  public let name: String
+  public let detail: String
+
+  public init(id: String, name: String, detail: String) {
+    self.id = id
+    self.name = name
+    self.detail = detail
   }
 }
 

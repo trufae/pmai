@@ -106,6 +106,7 @@ public actor ACPClient {
   private var supportsYolo = false
   private var supportsInjection = false
   private var supportsAgentProfiles = false
+  private var supportsAgentCatalog = false
   private var supportsAgents = false
   private var supportsVoice = false
   private var supportsPromptImages = false
@@ -738,6 +739,17 @@ public actor ACPClient {
 
   public func agentProfilesSupported() -> Bool { supportsAgentProfiles }
 
+  public func newChatAgents() async throws -> [RemoteChatAgent] {
+    guard !busy else { throw JSONRPCError.invalidParams("An ACP operation is already running") }
+    busy = true
+    defer { busy = false }
+    let peer = try await connectedPeer()
+    guard supportsAgentCatalog else { return [] }
+    let cwd = configuration.remoteWorkingDirectory ?? configuration.workingDirectory?.path ?? AgentExecutionScope.directory.path
+    let response = try await peer.request(ACP.Method.agentCatalog, params: .object(["cwd": .string(cwd)]), timeout: 30)
+    return try JSONDecoder().decode([RemoteChatAgent].self, from: JSONEncoder().encode(response))
+  }
+
   public func agentProfiles(saving agent: AgentDefinition? = nil, creating: Bool = false,
     deleting id: String? = nil) async throws -> ACPAgentProfiles {
     guard supportsAgentProfiles, sessionLoaded, let sessionID, let peer else {
@@ -822,6 +834,7 @@ public actor ACPClient {
     supportsMessageEditing = false
     supportsMessagePinning = false
     supportsAgentProfiles = false
+    supportsAgentCatalog = false
     supportsAgents = false
     supportsVoice = false
     supportsPromptImages = false
@@ -1010,6 +1023,7 @@ public actor ACPClient {
       }
       supportsInjection = pmaiCapabilities?["injection"]?.intValue == 1
       supportsAgentProfiles = pmaiCapabilities?["agentProfiles"]?.intValue == 1
+      supportsAgentCatalog = pmaiCapabilities?["agentCatalog"]?.intValue == 1
       supportsAgents = pmaiCapabilities?["agents"]?.intValue == 1
       supportsVoice = pmaiCapabilities?["voice"]?.intValue == 1
       supportsPromptImages = initialized.objectValue?["agentCapabilities"]?.objectValue?["promptCapabilities"]?

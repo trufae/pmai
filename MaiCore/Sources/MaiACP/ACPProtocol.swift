@@ -16,6 +16,7 @@ public enum ACP {
     public static let sessionNew = "session/new"
     public static let sessionLoad = "session/load"
     public static let sessionList = "session/list"
+    public static let agentCatalog = "_pmai/session/agent_catalog"
     public static let sessionManage = "_pmai/session/manage"
     public static let sessionForkWorkspace = "_pmai/session/fork-workspace"
     public static let workspaceGit = "_pmai/workspace/git"

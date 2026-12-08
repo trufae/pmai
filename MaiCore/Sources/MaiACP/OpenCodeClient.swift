@@ -395,6 +395,31 @@ public actor OpenCodeClient: RemoteSessionClient {
     var savedModel: [String: JSONValue]?
   }
 
+  public func newChatAgents() async throws -> [RemoteChatAgent] {
+    try checkOpen()
+    guard !cwd.isEmpty else { return [] }
+    let agents = try await agentCatalog(directory: cwd)
+    try checkOpen()
+    return Self.primaryAgents(agents).compactMap { fields in
+      guard let id = fields["id"]?.stringValue else { return nil }
+      return RemoteChatAgent(id: id, name: fields["name"]?.stringValue ?? id,
+        detail: fields["description"]?.stringValue ?? fields["model"]?.objectValue?["id"]?.stringValue ?? "")
+    }
+  }
+
+  private func agentCatalog(directory: String) async throws -> [[String: JSONValue]] {
+    let response = try await http.request(["api", "agent"], query: [.init(name: "location[directory]", value: directory)])
+    guard let agents = response.objectValue?["data"]?.arrayValue else { throw invalidResponse() }
+    return agents.compactMap(\.objectValue)
+  }
+
+  private static func primaryAgents(_ agents: [[String: JSONValue]]) -> [[String: JSONValue]] {
+    agents.filter {
+      $0["hidden"]?.boolValue != true && $0["mode"]?.stringValue != "subagent"
+        && $0["id"]?.stringValue != nil
+    }
+  }
+
   private func loadConfiguration() async throws -> ConfigurationState {
     try checkOpen()
     guard isConnected, let sessionID else {
@@ -406,20 +431,14 @@ public actor OpenCodeClient: RemoteSessionClient {
     else { throw invalidResponse() }
     let query = [URLQueryItem(name: "location[directory]", value: directory)]
     async let catalogRequest = http.request(["api", "model"], query: query)
-    async let agentsRequest = http.request(["api", "agent"], query: query)
-    let (catalog, agentsResponse) = try await (catalogRequest, agentsRequest)
-    guard let entries = catalog.objectValue?["data"]?.arrayValue,
-      let agentEntries = agentsResponse.objectValue?["data"]?.arrayValue
-    else { throw invalidResponse() }
+    async let agentsRequest = agentCatalog(directory: directory)
+    let (catalog, agents) = try await (catalogRequest, agentsRequest)
+    guard let entries = catalog.objectValue?["data"]?.arrayValue else { throw invalidResponse() }
     let models = entries.compactMap(\.objectValue).filter {
       $0["enabled"]?.boolValue != false && $0["id"]?.stringValue != nil
         && $0["providerID"]?.stringValue != nil
     }
-    let agents = agentEntries.compactMap(\.objectValue)
-    let primaryAgents = agents.filter {
-      $0["hidden"]?.boolValue != true && $0["mode"]?.stringValue != "subagent"
-        && $0["id"]?.stringValue != nil
-    }
+    let primaryAgents = Self.primaryAgents(agents)
     // The agent list puts the server's default primary agent first.
     let agent = info["agent"]?.stringValue ?? primaryAgents.first?["id"]?.stringValue
     let savedModel = info["model"]?.objectValue

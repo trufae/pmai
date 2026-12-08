@@ -236,6 +236,13 @@ public actor ACPServer {
       return try await sendLocalREPLInput(params: params)
     case ACP.Method.sessionList:
       return try await listSessions(params: params)
+    case ACP.Method.agentCatalog:
+      _ = try directory(params: params)
+      let agents = await runtime.availableAgents(includingDisabled: false).map { agent in
+        RemoteChatAgent(id: agent.id, name: agent.displayName,
+          detail: agent.description.isEmpty ? agent.model : agent.description)
+      }
+      return try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(agents))
     case ACP.Method.sessionManage:
       return try await manageSession(params: params)
     case ACP.Method.sessionForkWorkspace:
@@ -326,6 +333,7 @@ public actor ACPServer {
           "messagePinning": .integer(1),
           "voice": .integer(incognito ? 0 : 1),
           "agentProfiles": .integer(incognito || profileDocument == nil ? 0 : 1),
+          "agentCatalog": .integer(incognito ? 0 : 1),
         ])]),
         "loadSession": .bool(sessionDirectory != nil || workspace != nil),
         "sessionCapabilities": .object(
