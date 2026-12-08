@@ -1,8 +1,14 @@
 package org.mai.kotlin
 
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import java.io.File
 import java.io.InputStream
+import java.io.OutputStream
+import java.nio.file.Files
+import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
 
 /** Extract only regular files into a fresh private directory, with bounded IO. */
 internal object XdcArchive {
@@ -45,6 +51,41 @@ internal object XdcArchive {
         } catch (error: Exception) {
             destination.deleteRecursively()
             throw error
+        }
+    }
+
+    suspend fun pack(source: File, output: OutputStream) {
+        require(source.isDirectory && !Files.isSymbolicLink(source.toPath())) { "This app revision is unavailable." }
+        val files = source.walkTopDown()
+            .onEnter { !Files.isSymbolicLink(it.toPath()) }
+            .filter { it.isFile && !Files.isSymbolicLink(it.toPath()) }
+            .take(maxFiles + 1)
+            .map { it.relativeTo(source).invariantSeparatorsPath to it }
+            .toList()
+        require(files.any { (path, _) -> path == "index.html" }) { "This app has no index.html to share." }
+        require(files.size <= maxFiles) { "WebXDC apps may contain at most $maxFiles entries." }
+        val coroutine = currentCoroutineContext()
+        val buffer = ByteArray(16 * 1024)
+        var total = 0
+        ZipOutputStream(output).use { zip ->
+            for ((path, file) in files.sortedBy { it.first }) {
+                coroutine.ensureActive()
+                require(':' !in path && '\\' !in path) { "Invalid app file path." }
+                zip.putNextEntry(ZipEntry(path))
+                file.inputStream().use { input ->
+                    var size = 0
+                    while (true) {
+                        coroutine.ensureActive()
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        size += read
+                        total += read
+                        require(size <= maxFileBytes && total <= maxTotalBytes) { "WebXDC app exceeds its size limit." }
+                        zip.write(buffer, 0, read)
+                    }
+                }
+                zip.closeEntry()
+            }
         }
     }
 }

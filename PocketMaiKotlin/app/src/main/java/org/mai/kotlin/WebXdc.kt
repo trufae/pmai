@@ -2,7 +2,9 @@
 package org.mai.kotlin
 
 import android.annotation.SuppressLint
+import android.content.ClipData
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.webkit.*
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -28,6 +30,8 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.webkit.WebViewAssetLoader
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import androidx.core.content.FileProvider
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -58,6 +62,24 @@ internal class XdcLibrary(private val context: Context) {
         require(UUID.fromString(app.id).toString().equals(app.id, ignoreCase = true)) { "Invalid app ID" }
         return context.filesDir.resolve("pocketmai/webxdc").resolve(app.id)
     }
+    fun contentDirectory(app: XdcApp): File = directory(app).resolve(app.revision?.let { "rev-$it" } ?: "content")
+
+    suspend fun export(app: XdcApp): File {
+        val folder = context.cacheDir.resolve("exports/webxdc-${UUID.randomUUID()}")
+        check(folder.mkdirs()) { "Could not prepare the app archive." }
+        val stem = app.name.replace(Regex("[^A-Za-z0-9._-]+"), "-").take(100).trim('.', '-').ifEmpty { "App" }
+        val suffix = app.revision?.let { "-r$it" }.orEmpty()
+        val archive = folder.resolve("$stem$suffix.xdc")
+        try {
+            archive.outputStream().use { XdcArchive.pack(contentDirectory(app), it) }
+            require(archive.length() <= XdcArchive.maxTotalBytes) { "This app is too large to share as a .xdc file." }
+            return archive
+        } catch (failure: Exception) {
+            folder.deleteRecursively()
+            throw failure
+        }
+    }
+
     fun app(id: String): XdcApp {
         val metadata = JSONObject(directory(id).resolve("metadata.json").readText())
         return XdcApp(id, metadata.getString("name"), metadata.optString("description"))
@@ -183,7 +205,7 @@ internal class XdcLibrary(private val context: Context) {
         RemoteWorkspaceScreen(state.remote, workspace, model, archivesOnly = true, onClose = { browsing = false })
     }
     val reviewing = allApps.firstOrNull { it.id == reviewingID }
-    if (reviewing != null && removing == null) WebXdcAppDetails(reviewing, state.webXdcRevisionReceipt, model,
+    if (reviewing != null && removing == null) WebXdcAppDetails(reviewing, library, state.webXdcRevisionReceipt, model,
         onDismiss = { reviewingID = null }, onRun = { reviewingID = null; onOpen(reviewing.id) },
         onRemove = { removing = reviewing })
     removing?.let { app -> AlertDialog(onDismissRequest = { removing = null }, title = { Text("Remove ${app.name}?") },
@@ -201,14 +223,16 @@ internal class XdcLibrary(private val context: Context) {
         } }) { Text("Remove") } }, dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancel") } }) }
 }
 
-@Composable private fun WebXdcAppDetails(app: XdcApp, receipt: SettingsUpdateReceipt?, model: MaiViewModel,
+@Composable private fun WebXdcAppDetails(app: XdcApp, library: XdcLibrary, receipt: SettingsUpdateReceipt?, model: MaiViewModel,
     onDismiss: () -> Unit, onRun: () -> Unit, onRemove: () -> Unit) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val prefs = remember(app.id) { context.getSharedPreferences("xdc-${app.id}", Context.MODE_PRIVATE) }
     var inference by remember(app.id) { mutableStateOf(prefs.getBoolean("inference", false)) }
     var internet by remember(app.id) { mutableStateOf(prefs.getBoolean("internet", false)) }
     var chatBridge by remember(app.id) { mutableStateOf(prefs.getBoolean("chat", false)) }
     var revisionRequest by remember(app.id) { mutableStateOf<String?>(null) }
+    var sharing by remember(app.id) { mutableStateOf(false) }
     var error by rememberSaveable(app.id) { mutableStateOf("") }
     val revisions = remember(app.revisions) { app.revisions.sortedByDescending(XdcRevision::number) }
     val formatter = remember { DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT) }
@@ -225,10 +249,38 @@ internal class XdcLibrary(private val context: Context) {
                     Text(app.name, style = MaterialTheme.typography.titleLarge)
                     if (app.description.isNotBlank()) Text(app.description, style = MaterialTheme.typography.bodyMedium)
                     app.revision?.let { Text("Revision $it", style = MaterialTheme.typography.labelLarge) }
-                    Button(onClick = onRun, enabled = revisionRequest == null) {
-                        Icon(Icons.Outlined.PlayArrow, null)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Run")
+                    if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = onRun, enabled = revisionRequest == null && !sharing) {
+                            Icon(Icons.Outlined.PlayArrow, null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Run")
+                        }
+                        OutlinedButton(enabled = revisionRequest == null && !sharing, onClick = {
+                            error = ""
+                            sharing = true
+                            scope.launch {
+                                try {
+                                    val file = withContext(Dispatchers.IO) { library.export(app) }
+                                    val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+                                    val send = Intent(Intent.ACTION_SEND).apply {
+                                        type = "application/webxdc+zip"
+                                        putExtra(Intent.EXTRA_STREAM, uri)
+                                        clipData = ClipData.newRawUri(file.name, uri)
+                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    }
+                                    context.startActivity(Intent.createChooser(send, "Share .xdc"))
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (failure: Exception) {
+                                    error = failure.localizedMessage ?: "PocketMai could not share this app."
+                                } finally { sharing = false }
+                            }
+                        }) {
+                            Icon(Icons.Outlined.Share, null)
+                            Spacer(Modifier.width(8.dp))
+                            Text(if (sharing) "Preparing .xdc…" else "Share .xdc")
+                        }
                     }
                 }
             }
@@ -236,7 +288,6 @@ internal class XdcLibrary(private val context: Context) {
                 item {
                     SectionLabel("Revisions")
                     if (revisionRequest != null) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 24.dp))
-                    if (error.isNotBlank()) Text(error, Modifier.padding(horizontal = 24.dp), color = MaterialTheme.colorScheme.error)
                 }
                 items(revisions, key = XdcRevision::number) { revision ->
                     val active = revision.number == app.revision
@@ -244,8 +295,8 @@ internal class XdcLibrary(private val context: Context) {
                         val date = formatter.format(Date((revision.date * 1000).toLong()))
                         Text(listOf(date, revision.note).filter(String::isNotBlank).joinToString(" · "))
                     }, leadingContent = { RadioButton(active, onClick = null) },
-                        modifier = Modifier.selectable(active, enabled = revisionRequest == null, role = Role.RadioButton) {
-                            if (!active && revisionRequest == null) {
+                        modifier = Modifier.selectable(active, enabled = revisionRequest == null && !sharing, role = Role.RadioButton) {
+                            if (!active && revisionRequest == null && !sharing) {
                                 val requestID = UUID.randomUUID().toString().uppercase(Locale.ROOT)
                                 revisionRequest = requestID
                                 error = ""
@@ -270,7 +321,8 @@ internal class XdcLibrary(private val context: Context) {
                     prefs.edit().putBoolean("chat", it).apply()
                 }
                 HorizontalDivider()
-                TextButton(onClick = onRemove, modifier = Modifier.padding(horizontal = 12.dp)) { Text("Remove app") }
+                TextButton(onClick = onRemove, enabled = revisionRequest == null && !sharing,
+                    modifier = Modifier.padding(horizontal = 12.dp)) { Text("Remove app") }
             }
         }
     }
@@ -292,7 +344,7 @@ internal class XdcLibrary(private val context: Context) {
         return
     }
     val directory = remember(app.id) { library.directory(app) }
-    val content = directory.resolve(app.revision?.let { "rev-$it" } ?: "content")
+    val content = remember(app.id, app.revision) { library.contentDirectory(app) }
     val prefs = remember(id) { context.getSharedPreferences("xdc-$id", Context.MODE_PRIVATE) }
     var inference by remember(id) { mutableStateOf(prefs.getBoolean("inference", false)) }
     var internet by remember(id) { mutableStateOf(prefs.getBoolean("internet", false)) }
