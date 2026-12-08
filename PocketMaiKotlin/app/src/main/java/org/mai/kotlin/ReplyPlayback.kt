@@ -16,6 +16,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import java.util.Locale
 
+internal enum class ReplyPlaybackPhase { Idle, Preparing, Reading, Paused }
+
 internal class ReplyPlayback(private val context: Context) {
     private val handler = Handler(Looper.getMainLooper())
     private val audioManager = context.getSystemService(AudioManager::class.java)
@@ -24,7 +26,14 @@ internal class ReplyPlayback(private val context: Context) {
     private var focus: AudioFocusRequest? = null
     private var engine: TextToSpeech? = null
     private var generation = 0
-    var active by mutableStateOf(false)
+    private var focusGeneration = 0
+    private var utteranceCount = 0
+    private var utteranceID: String? = null
+    private var utteranceStart = 0
+    private var chunks = emptyList<String>()
+    private var chunkIndex = 0
+    private var chunkOffset = 0
+    var phase by mutableStateOf(ReplyPlaybackPhase.Idle)
         private set
     var error by mutableStateOf("")
         private set
@@ -41,12 +50,15 @@ internal class ReplyPlayback(private val context: Context) {
         }
         val request = generation
         val locale = context.speechLocale()
-        active = true
+        // A voice without timing callbacks can resume from the current chunk.
+        chunks = replySpeechChunks(text.trim(), minOf(280, TextToSpeech.getMaxSpeechInputLength()))
+            .filter(String::isNotBlank)
+        phase = ReplyPlaybackPhase.Preparing
         engine = TextToSpeech(context) { status ->
             handler.post {
                 val speaker = engine
                 if (request != generation || speaker == null) return@post
-                if (status == TextToSpeech.SUCCESS) read(speaker, request, text, locale)
+                if (status == TextToSpeech.SUCCESS) prepare(speaker, locale)
                 else fail("Android text-to-speech is unavailable. Check your device’s speech settings.")
             }
         }
@@ -54,15 +66,35 @@ internal class ReplyPlayback(private val context: Context) {
 
     fun stop() {
         generation++
-        active = false
+        phase = ReplyPlaybackPhase.Idle
+        utteranceID = null
+        chunks = emptyList()
+        chunkIndex = 0
+        chunkOffset = 0
         engine?.stop()
         engine?.shutdown()
         engine = null
+        releaseFocus()
+    }
+
+    fun pause() {
+        if (phase != ReplyPlaybackPhase.Reading) return
+        phase = ReplyPlaybackPhase.Paused
+        utteranceID = null
+        engine?.stop()
+        releaseFocus()
+    }
+
+    fun resume() {
+        if (phase == ReplyPlaybackPhase.Paused) play()
+    }
+
+    private fun releaseFocus() {
         focus?.let { audioManager.abandonAudioFocusRequest(it) }
         focus = null
     }
 
-    private fun read(speaker: TextToSpeech, request: Int, text: String, locale: Locale) {
+    private fun prepare(speaker: TextToSpeech, locale: Locale) {
         val voice = speaker.voice?.takeIf { it.locale == locale && it.installedOffline }
             ?: speaker.voices.orEmpty().filter { it.locale.language == locale.language && it.installedOffline }
                 .maxWithOrNull(compareBy<Voice>({ it.locale == locale },
@@ -74,43 +106,75 @@ internal class ReplyPlayback(private val context: Context) {
             return
         }
         speaker.setAudioAttributes(audioAttributes)
-        val focusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
-            .setAudioAttributes(audioAttributes)
-            .setOnAudioFocusChangeListener({ change ->
-                if (change < 0 && generation == request) fail("Read aloud was interrupted.")
-            }, handler)
-            .build()
-        if (audioManager.requestAudioFocus(focusRequest) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
-            fail("Audio is unavailable. Try reading aloud again in a moment.")
-            return
-        }
-        focus = focusRequest
-        val chunks = replySpeechChunks(text.trim(), TextToSpeech.getMaxSpeechInputLength()).filter(String::isNotBlank)
-        var index = 0
-        fun enqueue() {
-            val result = speaker.speak(chunks[index], TextToSpeech.QUEUE_FLUSH, null, "$request:$index")
-            if (result != TextToSpeech.SUCCESS) fail("Android could not read this reply aloud.")
-        }
         val listener = object : UtteranceProgressListener() {
-            override fun onStart(utteranceId: String?) = Unit
+            override fun onStart(id: String?) = Unit
 
-            override fun onDone(utteranceId: String?) {
+            override fun onRangeStart(id: String?, start: Int, end: Int, frame: Int) {
                 handler.post {
-                    if (generation != request || utteranceId != "$request:$index") return@post
-                    index++
-                    if (index == chunks.size) stop() else enqueue()
+                    if (id == null || id != utteranceID) return@post
+                    val chunk = chunks[chunkIndex]
+                    if (start !in 0 until (chunk.length - utteranceStart)) return@post
+                    val offset = utteranceStart + start
+                    val boundary = if (offset > 0 && chunk[offset].isLowSurrogate() &&
+                        chunk[offset - 1].isHighSurrogate()) offset - 1 else offset
+                    chunkOffset = maxOf(chunkOffset, boundary)
+                }
+            }
+
+            override fun onDone(id: String?) {
+                handler.post {
+                    if (id == null || id != utteranceID) return@post
+                    chunkIndex++
+                    chunkOffset = 0
+                    if (chunkIndex == chunks.size) stop() else enqueue(speaker)
                 }
             }
 
             @Suppress("OVERRIDE_DEPRECATION")
-            override fun onError(utteranceId: String?) {
+            override fun onError(id: String?) {
                 handler.post {
-                    if (generation == request && utteranceId == "$request:$index") fail("Android could not read this reply aloud.")
+                    if (id != null && id == utteranceID) fail("Android could not read this reply aloud.")
+                }
+            }
+
+            override fun onStop(id: String?, interrupted: Boolean) {
+                handler.post {
+                    if (id != null && id == utteranceID) pause()
                 }
             }
         }
-        if (speaker.setOnUtteranceProgressListener(listener) == TextToSpeech.SUCCESS) enqueue()
+        if (speaker.setOnUtteranceProgressListener(listener) == TextToSpeech.SUCCESS) play()
         else fail("Android could not read this reply aloud.")
+    }
+
+    private fun play() {
+        val speaker = engine ?: return
+        error = ""
+        val request = ++focusGeneration
+        val focusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+            .setAudioAttributes(audioAttributes)
+            .setOnAudioFocusChangeListener({ change ->
+                if (change < 0 && focusGeneration == request) pause()
+            }, handler)
+            .build()
+        if (audioManager.requestAudioFocus(focusRequest) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+            val message = "Audio is unavailable. Try reading aloud again in a moment."
+            if (phase == ReplyPlaybackPhase.Paused) error = message else fail(message)
+            return
+        }
+        focus = focusRequest
+        phase = ReplyPlaybackPhase.Reading
+        enqueue(speaker)
+    }
+
+    private fun enqueue(speaker: TextToSpeech) {
+        val id = (++utteranceCount).toString()
+        utteranceID = id
+        utteranceStart = chunkOffset
+        val text = chunks[chunkIndex].substring(utteranceStart)
+        if (speaker.speak(text, TextToSpeech.QUEUE_FLUSH, null, id) != TextToSpeech.SUCCESS) {
+            fail("Android could not read this reply aloud.")
+        }
     }
 
     private fun fail(message: String) {

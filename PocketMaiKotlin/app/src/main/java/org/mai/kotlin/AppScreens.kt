@@ -53,8 +53,10 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -967,12 +969,25 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
             PinnedMessagesBar(pinnedMessages.size) { showPinnedMessages = true }
         }
     } }, bottomBar = { Column {
-        if (playback.active) Surface(tonalElevation = 3.dp) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.End) {
-                TextButton(onClick = playback::stop) {
-                    Icon(Icons.Outlined.Stop, null)
-                    Spacer(Modifier.width(6.dp))
-                    Text("Stop reading")
+        if (playback.phase != ReplyPlaybackPhase.Idle) Surface(tonalElevation = 3.dp) {
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(when (playback.phase) {
+                    ReplyPlaybackPhase.Preparing -> "Preparing audio…"
+                    ReplyPlaybackPhase.Paused -> "Reading paused"
+                    else -> "Reading aloud"
+                }, Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+                    style = MaterialTheme.typography.labelLarge)
+                when (playback.phase) {
+                    ReplyPlaybackPhase.Reading -> IconButton(onClick = playback::pause) {
+                        Icon(Icons.Outlined.Pause, "Pause reading")
+                    }
+                    ReplyPlaybackPhase.Paused -> IconButton(onClick = playback::resume) {
+                        Icon(Icons.Outlined.PlayArrow, "Resume reading")
+                    }
+                    else -> Unit
+                }
+                IconButton(onClick = playback::stop) {
+                    Icon(Icons.Outlined.Stop, "Stop reading")
                 }
             }
         }

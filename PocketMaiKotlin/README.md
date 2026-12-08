@@ -111,7 +111,8 @@ native build automatically. Each variant has separate staged native libraries.
   and sets the starting language for on-device audio transcription. On Android
   13 and later, PocketMai can request a missing offline dictation model. Long-press an
   assistant reply and choose **Read aloud** to play it
-  with an installed offline voice. With an empty composer, tap the waveform
+  with an installed offline voice. The playback bar lets you pause, resume, or stop.
+  With an empty composer, tap the waveform
   button to enter **Voice mode**. Speak, review the draft, and send when ready.
   PocketMai reads completed replies in that chat aloud. **Done** returns to the
   regular composer, and leaving the app ends voice mode.
