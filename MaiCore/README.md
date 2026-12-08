@@ -1146,11 +1146,13 @@ Up/Down move between input lines and through history. `Ctrl+P` also moves up.
 exits pmai when only one tab is open. `Ctrl+R` starts an
 incremental reverse search; type to narrow it, press `Ctrl+R` again for an older
 match, Return to submit it, or `Ctrl+G` to restore the original input. `Ctrl+A`
-and `Ctrl+E` move to the beginning and end; `Ctrl+B` and `Ctrl+F` scroll a page
-back and forward in the frame that has focus, like Page Up and Page Down, and
-`Ctrl+<` and `Ctrl+Shift+>` jump to its beginning and end on terminals supporting
-extended keyboard protocols. `Ctrl+W` deletes the previous word,
-and `Ctrl+C` cancels the active model or tool run without leaving the REPL.
+and `Ctrl+E` move to the beginning and end of the line. `Ctrl+B` and `Ctrl+F`
+move one character back and forward in the prompt. Page Up and Page Down scroll
+the focused frame. `Ctrl+B` and `Ctrl+F` also page when `/view` has focus.
+`Ctrl+<` and `Ctrl+Shift+>` jump to the beginning and end of the focused frame
+on terminals supporting extended keyboard protocols. `Ctrl+W` deletes the
+previous word, and `Ctrl+C` cancels the active model or tool run without leaving
+the REPL.
 `Ctrl+L` clears the screen and redraws the prompt, keeping the current input,
 cursor position and history search. It does not clear the conversation.
 `Ctrl+Z` suspends pmai with the terminal restored; run `fg` in the shell to

@@ -630,7 +630,8 @@ extension MaiCLI {
       File arguments complete paths; a directory's trailing / lets you keep browsing
       Up/Down move between lines, then history · Ctrl+P also moves up · Ctrl+R reverse search
       Ctrl+A/E or Home/End beginning/end of the line
-      Ctrl+B/F page up/down in the focused frame, like Page Up/Down
+      Ctrl+B/F or Left/Right move one character back/forward in the prompt
+      Page Up/Down scroll the focused frame · Ctrl+B/F also page when /view has focus
       Ctrl+< / Ctrl+Shift+> jump to the beginning/end of the focused frame (extended keyboards)
       Ctrl+L clear the screen, keeping the input
       Ctrl+W delete word · Ctrl+C or /stop interrupt the run · Ctrl+Z suspend

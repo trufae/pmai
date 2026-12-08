@@ -778,6 +778,12 @@ final class TerminalLineEditor {
         if updated.isModal || !bytes.isEmpty { surface?.focusPrompt() }
         prompt = updated.text
         redraw(prompt: prompt, bytes: bytes, cursor: cursor)
+      case .left, .byte(2):  // Ctrl+B
+        cursor = previousCharacterStart(in: bytes, before: cursor)
+        redraw(prompt: prompt, bytes: bytes, cursor: cursor)
+      case .right, .byte(6):  // Ctrl+F
+        cursor = nextCharacterEnd(in: bytes, after: cursor)
+        redraw(prompt: prompt, bytes: bytes, cursor: cursor)
       case .byte(let byte):
         switch byte {
         case 0:  // Ctrl+Space toggles voice capture without submitting the text draft.
@@ -785,8 +791,6 @@ final class TerminalLineEditor {
         case 1:  // Ctrl+A: start of the line
           cursor = lineStart(in: bytes, at: cursor)
           redraw(prompt: prompt, bytes: bytes, cursor: cursor)
-        case 2:  // Ctrl+B: a page back in the frame that has focus
-          surface?.scrollOutput(wheel: 0, pages: -1)
         case 3:  // Ctrl+C
           wasInterrupted = true
           submittedPromptID = activePrompt.id
@@ -800,8 +804,6 @@ final class TerminalLineEditor {
         case 5:  // Ctrl+E: end of the line
           cursor = lineEnd(in: bytes, at: cursor)
           redraw(prompt: prompt, bytes: bytes, cursor: cursor)
-        case 6:  // Ctrl+F: a page forward in the frame that has focus
-          surface?.scrollOutput(wheel: 0, pages: 1)
         case 7:  // Ctrl+G discards voice capture, preserving the typed draft.
           if tracksPromptUpdates, !activePrompt.isModal { onVoiceControl?(.discard) }
         case 9:  // Tab
@@ -901,12 +903,6 @@ final class TerminalLineEditor {
         surface?.scrollOutput(wheel: 0, pages: -1)
       case .pageDown:
         surface?.scrollOutput(wheel: 0, pages: 1)
-      case .left:
-        cursor = previousCharacterStart(in: bytes, before: cursor)
-        redraw(prompt: prompt, bytes: bytes, cursor: cursor)
-      case .right:
-        cursor = nextCharacterEnd(in: bytes, after: cursor)
-        redraw(prompt: prompt, bytes: bytes, cursor: cursor)
       case .home:
         cursor = lineStart(in: bytes, at: cursor)
         redraw(prompt: prompt, bytes: bytes, cursor: cursor)
