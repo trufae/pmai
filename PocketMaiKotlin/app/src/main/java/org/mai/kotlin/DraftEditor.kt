@@ -33,6 +33,21 @@ internal class DraftEditor(
         }
     }
 
+    fun insertDictation(text: String) {
+        if (draftKey == null || draftKey != model.state.value.draftKey || text.isBlank()) return
+        reconcile()
+        val current = field.text
+        field.edit {
+            val start = selection.min
+            val end = selection.max
+            val before = speechSeparator(current.getOrNull(start - 1), text.first())
+            val after = speechSeparator(text.last(), current.getOrNull(end))
+            replace(start, end, before + text + after)
+            selection = TextRange(start + before.length + text.length + after.length)
+        }
+        saveEdits()
+    }
+
     fun prependQuote(text: String) {
         reconcile()
         val prefix = MaiKotlinBridge.maiMarkdownQuote(text) + "\n\n"
@@ -78,6 +93,19 @@ internal class DraftEditor(
             }
         }
     }
+}
+
+private val scriptsWithoutWordSpaces = setOf(
+    Character.UnicodeScript.HAN, Character.UnicodeScript.HIRAGANA, Character.UnicodeScript.KATAKANA,
+    Character.UnicodeScript.THAI, Character.UnicodeScript.LAO, Character.UnicodeScript.KHMER, Character.UnicodeScript.MYANMAR,
+)
+
+private fun speechSeparator(left: Char?, right: Char?): String {
+    if (left == null || right == null || left.isWhitespace() || right.isWhitespace() ||
+        left in "([{«“‘¿¡（【「『" || right in ".,;:!?…)]}»”’、。！？：；）】」』") return ""
+    if (Character.UnicodeScript.of(left.code) in scriptsWithoutWordSpaces ||
+        Character.UnicodeScript.of(right.code) in scriptsWithoutWordSpaces) return ""
+    return " "
 }
 
 @Composable internal fun rememberDraftEditor(draftKey: String?, model: MaiViewModel): DraftEditor {

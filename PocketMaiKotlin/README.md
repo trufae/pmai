@@ -103,8 +103,8 @@ native build automatically. Each variant has separate staged native libraries.
   a vision model, or converted to text on-device for a text-only host.
   Activity recreation retains Swift state and active work;
   the composer draft is saved by the Android ViewModel.
-* **Voice:** tap the microphone to dictate into the draft. Edit or review the
-  text before sending. **Chat actions → Dictation options** lets you choose
+* **Voice:** tap the microphone to dictate at the cursor or replace selected
+  draft text. Edit or review the text before sending. In **Chat actions → Dictation options**, choose
   on-device recognition or the Android speech service, which may send audio
   online. **Speech language** follows the device by default and can be changed
   here or in **Settings → General**. It applies to dictation and reply playback

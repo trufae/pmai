@@ -754,9 +754,7 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
     var downloadingDictationModel by remember(draftKey) { mutableStateOf(false) }
     val dictationStarter = if (state.isIncognito) null else rememberDictationStarter(
         dictation, draftKey, dictationOptions, { dictationOptions = it },
-        onStart = { playback.stop(); if (voiceMode) keyboard?.hide() }, onText = { text ->
-            draftKey?.let { model.appendDictation(it, text) }
-        },
+        onStart = { playback.stop(); if (voiceMode) keyboard?.hide() }, onText = editor::insertDictation,
     )
     val beginDictation = dictationStarter.takeUnless { downloadingDictationModel }
     val speechMessages = remember(draftKey) { SnackbarHostState() }

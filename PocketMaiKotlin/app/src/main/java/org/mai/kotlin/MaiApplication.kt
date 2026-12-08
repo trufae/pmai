@@ -665,14 +665,6 @@ class MaiViewModel(application: Application, private val saved: SavedStateHandle
         }
     }
 
-    fun appendDictation(key: String, text: String) {
-        if (key != state.value.draftKey || text.isBlank()) return
-        repository.drafts.update(key) { draft ->
-            val separator = if (draft.text.lastOrNull()?.isWhitespace() == false) " " else ""
-            draft.copy(text = draft.text + separator + text, submittedID = null)
-        }
-    }
-
     fun command(action: String, vararg fields: Pair<String, String>) = repository.execute(action, *fields)
 
     internal fun importDraftAttachments(key: String, uris: List<Uri>, canAttachImages: Boolean) {
