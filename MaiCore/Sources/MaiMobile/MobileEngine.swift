@@ -22,6 +22,7 @@ import Observation
   private var catalogRequested = false
   private var sendReceipt: (id: UUID, accepted: Bool)?
   private var alertOpenReceipt: (id: UUID, opened: Bool)?
+  private var providerUpdateReceipt: (id: UUID, error: String)?
   private var deletedChat: (id: UUID, chatID: String, hostID: String)?
   private var worktreeOpenReceipt: (id: UUID, error: String, created: Bool)?
   @ObservationIgnored private var alertOpenRequest: UUID?
@@ -327,6 +328,7 @@ import Observation
 
   public func execute(_ json: String) {
     var requestID: UUID?
+    var providerUpdateID: UUID?
     var remoteSend = false
     do {
       let command = try JSONDecoder().decode([String: String].self, from: Data(json.utf8))
@@ -535,13 +537,21 @@ import Observation
         }
         remote.setOption(value("id"), value: value("value"))
       case "provider":
+        providerUpdateID = UUID(uuidString: value("providerUpdateID"))
         try chat.saveProvider(id: value("id"), name: value("name"), baseURL: value("baseURL"),
           apiKey: value("apiKey"), model: value("model"))
+        if let providerUpdateID { providerUpdateReceipt = (providerUpdateID, "") }
         if value("discover") == "true" { chat.discoverModels() }
       case "selectProvider": try chat.selectProvider(value("id"))
       case "removeProvider": try chat.removeProvider(value("id"))
       case "models": chat.discoverModels()
-      case "model": try chat.chooseModel(value("id"))
+      case "model":
+        providerUpdateID = UUID(uuidString: value("providerUpdateID"))
+        if let provider = command["providerID"], provider != chat.selectedProviderID {
+          throw JSONRPCError.invalidParams("The selected provider changed. Choose a model for the current provider.")
+        }
+        try chat.chooseModel(value("id"))
+        if let providerUpdateID { providerUpdateReceipt = (providerUpdateID, "") }
       case "prompt":
         try chat.savePrompt(id: UUID(uuidString: value("id")),
           name: value("name"), text: value("text"))
@@ -662,9 +672,13 @@ import Observation
       default: throw CocoaError(.coderInvalidValue)
       }
     } catch {
-      if let requestID { sendReceipt = (requestID, false) }
-      if remoteSend { remote.error = error.localizedDescription }
-      else { chat.errorMessage = error.localizedDescription }
+      if let providerUpdateID {
+        providerUpdateReceipt = (providerUpdateID, error.localizedDescription)
+      } else {
+        if let requestID { sendReceipt = (requestID, false) }
+        if remoteSend { remote.error = error.localizedDescription }
+        else { chat.errorMessage = error.localizedDescription }
+      }
     }
   }
 
@@ -754,6 +768,9 @@ import Observation
       } as Any? ?? NSNull(),
       "selectedPromptID": chat.selectedPromptID,
       "selectedProviderID": chat.selectedProviderID,
+      "providerUpdateReceipt": providerUpdateReceipt.map {
+        ["id": $0.id.uuidString, "error": $0.error]
+      } as Any? ?? NSNull(),
       "providers": chat.providers.map { ["id": $0.id, "name": $0.displayName ?? $0.id,
         "baseURL": $0.baseURL?.absoluteString ?? "", "apiKey": $0.apiKey ?? "", "model": $0.defaultModel ?? "",
         "kind": $0.kind.rawValue] },

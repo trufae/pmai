@@ -88,6 +88,8 @@ native build automatically. Each variant has separate staged native libraries.
   retry or restart from a user message, streaming replies,
   cancellation with saved partial replies, Markdown, model selection and
   multiple saved providers, named system prompts, photo attachments and document import.
+  Use **Enter model ID** in **Providers & models** to choose a model directly from
+  the current provider, even while model discovery is running.
   Long-press a chat or tap its actions button to delete it from this device or
   from a paired pmai or OpenCode host that supports session deletion.
   Code blocks have a copy button, wide tables scroll horizontally, and chat search

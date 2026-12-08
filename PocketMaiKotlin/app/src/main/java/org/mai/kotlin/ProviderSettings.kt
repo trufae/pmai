@@ -8,6 +8,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -17,10 +18,14 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import java.util.Locale
 import java.util.UUID
 
 private enum class ProviderPreset(val label: String, val baseURL: String) {
@@ -34,21 +39,43 @@ private enum class ProviderPreset(val label: String, val baseURL: String) {
     val selected = state.providers.firstOrNull { it.id == state.selectedProviderID }
     var adding by rememberSaveable { mutableStateOf(startSetup && selected == null) }
     var editingID by rememberSaveable { mutableStateOf(if (startSetup) selected?.id else null) }
-    var pendingSetupModel by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingUpdateID by remember { mutableStateOf<String?>(null) }
+    var updateError by rememberSaveable { mutableStateOf("") }
+    var enterModel by rememberSaveable(state.selectedProviderID) { mutableStateOf(false) }
     var modelQuery by rememberSaveable(state.selectedProviderID) { mutableStateOf("") }
     val editing = state.providers.firstOrNull { it.id == editingID }
     var removing by remember { mutableStateOf<ProviderInfo?>(null) }
-    val enabled = !state.generating && !state.loadingModels
+    val canChooseModel = !state.generating && pendingUpdateID == null
+    val enabled = canChooseModel && !state.loadingModels
     val models = remember(state.model, state.models) { (listOf(state.model) + state.models).filter(String::isNotBlank).distinct() }
     val filteredModels = remember(models, modelQuery) { models.filter { it.contains(modelQuery.trim(), ignoreCase = true) } }
-    LaunchedEffect(state.model, pendingSetupModel) {
-        if (pendingSetupModel != null && state.model == pendingSetupModel) onClose()
+    fun update(action: String, vararg fields: Pair<String, String>) {
+        if (pendingUpdateID != null) return
+        val id = UUID.randomUUID().toString().uppercase(Locale.ROOT)
+        updateError = ""
+        pendingUpdateID = id
+        model.command(action, "providerUpdateID" to id, *fields)
+    }
+    fun chooseModel(id: String) {
+        if (canChooseModel && selected != null) update("model", "id" to id, "providerID" to selected.id)
+    }
+    val receipt = state.providerUpdateReceipt
+    LaunchedEffect(receipt, pendingUpdateID) {
+        if (receipt == null || receipt.id != pendingUpdateID) return@LaunchedEffect
+        pendingUpdateID = null
+        updateError = receipt.error
+        if (receipt.error.isEmpty()) {
+            adding = false
+            editingID = null
+            enterModel = false
+            if (startSetup && state.model.isNotBlank()) onClose()
+        }
     }
     Scaffold(topBar = {
         TopAppBar(title = { Text("Providers & models") }, navigationIcon = {
             IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") }
         }, actions = {
-            if (state.model.isNotBlank()) TextButton(onClick = onClose) { Text("Done") }
+            if (state.model.isNotBlank()) TextButton(onClick = onClose, enabled = pendingUpdateID == null) { Text("Done") }
         })
     }) { padding ->
         Box(Modifier.fillMaxSize().padding(padding).imePadding(), contentAlignment = Alignment.TopCenter) {
@@ -59,16 +86,19 @@ private enum class ProviderPreset(val label: String, val baseURL: String) {
                     OutlinedCard(Modifier.fillMaxWidth()) {
                         ListItem(headlineContent = { Text(provider.name) }, supportingContent = { Text(provider.baseURL) },
                             leadingContent = { RadioButton(provider.id == state.selectedProviderID, onClick = null) },
-                            modifier = Modifier.clickable(enabled = enabled) { model.command("selectProvider", "id" to provider.id) },
+                            modifier = Modifier.clickable(enabled = enabled) {
+                                updateError = ""
+                                model.command("selectProvider", "id" to provider.id)
+                            },
                             trailingContent = {
-                                IconButton(onClick = { editingID = provider.id }, enabled = enabled) {
+                                IconButton(onClick = { updateError = ""; editingID = provider.id }, enabled = enabled) {
                                     Icon(Icons.Outlined.Edit, "Edit ${provider.name}")
                                 }
                             })
                     }
                 }
                 item {
-                    TextButton(onClick = { adding = true }, enabled = enabled) {
+                    TextButton(onClick = { updateError = ""; adding = true }, enabled = enabled) {
                         Icon(Icons.Outlined.Add, null)
                         Spacer(Modifier.width(8.dp))
                         Text("Add provider")
@@ -95,12 +125,20 @@ private enum class ProviderPreset(val label: String, val baseURL: String) {
                             Column(Modifier.fillMaxWidth().padding(16.dp)) {
                                 Text("Couldn’t load models", style = MaterialTheme.typography.titleSmall)
                                 Text(state.modelDiscoveryError, style = MaterialTheme.typography.bodyMedium)
-                                TextButton(onClick = { editingID = selected.id }, enabled = enabled) { Text("Edit provider") }
+                                TextButton(onClick = { updateError = ""; editingID = selected.id }, enabled = enabled) {
+                                    Text("Edit provider")
+                                }
                             }
                         } else if (state.models.isEmpty() && (state.hasDiscoveredModels || state.model.isBlank())) {
-                            Text(if (state.hasDiscoveredModels) "This provider returned no models. Enter a model ID in its settings."
-                                else "Find models or enter a model ID in the provider settings.",
+                            Text(if (state.hasDiscoveredModels) "This provider returned no models."
+                                else "Find models or enter a model ID for ${selected.name}.",
                                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        TextButton(onClick = { updateError = ""; enterModel = true }, enabled = canChooseModel) {
+                            Text("Enter model ID")
+                        }
+                        if (!adding && editing == null && !enterModel && updateError.isNotBlank()) {
+                            Text(updateError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
                         }
                         if (models.size > 6) OutlinedTextField(
                             modelQuery, { modelQuery = it }, Modifier.fillMaxWidth().padding(top = 8.dp),
@@ -115,17 +153,14 @@ private enum class ProviderPreset(val label: String, val baseURL: String) {
                     items(filteredModels, key = { it }) { id ->
                         ListItem(headlineContent = { Text(id) }, leadingContent = {
                             RadioButton(selected = state.model == id, onClick = null)
-                        }, modifier = Modifier.clickable(enabled = enabled) {
-                            if (startSetup) pendingSetupModel = id
-                            model.command("model", "id" to id)
-                        })
+                        }, modifier = Modifier.clickable(enabled = canChooseModel) { chooseModel(id) })
                     }
                 }
             }
         }
     }
     if (adding || editing != null) {
-        val id = remember(editing?.id) { editing?.id ?: UUID.randomUUID().toString() }
+        val id = rememberSaveable(editing?.id) { editing?.id ?: UUID.randomUUID().toString() }
         var name by rememberSaveable(editing?.id) { mutableStateOf(editing?.name ?: ProviderPreset.OpenAI.label) }
         var url by rememberSaveable(editing?.id) { mutableStateOf(editing?.baseURL ?: ProviderPreset.OpenAI.baseURL) }
         var key by remember(id) { mutableStateOf(editing?.apiKey.orEmpty()) }
@@ -137,7 +172,13 @@ private enum class ProviderPreset(val label: String, val baseURL: String) {
         val endpoint = Uri.parse(url.trim())
         val validURL = endpoint.scheme?.lowercase() in listOf("http", "https") && !endpoint.host.isNullOrBlank() &&
             endpoint.encodedUserInfo == null && endpoint.encodedQuery == null && endpoint.encodedFragment == null
-        val closeEditor = { adding = false; editingID = null }
+        val closeEditor = {
+            if (pendingUpdateID == null) {
+                adding = false
+                editingID = null
+                updateError = ""
+            }
+        }
         ModalBottomSheet(onDismissRequest = closeEditor,
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
             Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -181,20 +222,43 @@ private enum class ProviderPreset(val label: String, val baseURL: String) {
                     })
                 OutlinedTextField(selectedModel, { selectedModel = it }, label = { Text("Model ID (optional)") },
                     supportingText = { Text("Leave blank to find models from this provider.") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                if (updateError.isNotBlank()) Text(updateError, color = MaterialTheme.colorScheme.error)
                 Button(onClick = {
                     val modelID = selectedModel.trim()
-                    if (startSetup && modelID.isNotEmpty()) pendingSetupModel = modelID
-                    model.command("provider", "id" to id, "name" to name.trim().ifEmpty { endpoint.host.orEmpty() },
+                    update("provider", "id" to id, "name" to name.trim().ifEmpty { endpoint.host.orEmpty() },
                         "baseURL" to url.trim(), "apiKey" to key, "model" to modelID, "discover" to modelID.isEmpty().toString())
-                    closeEditor()
-                }, enabled = validURL, modifier = Modifier.fillMaxWidth()) {
+                }, enabled = validURL && enabled, modifier = Modifier.fillMaxWidth()) {
                     Text(if (selectedModel.isBlank()) "Save & find models" else "Save provider")
                 }
                 if (editing != null && state.providers.size > 1) {
-                    TextButton(onClick = { removing = editing; closeEditor() }) { Text("Remove provider") }
+                    TextButton(onClick = { removing = editing; closeEditor() }, enabled = enabled) { Text("Remove provider") }
                 }
             }
         }
+    }
+    if (enterModel && selected != null) {
+        var id by rememberSaveable(selected.id) { mutableStateOf(state.model) }
+        val canSave = canChooseModel && id.isNotBlank()
+        val close = {
+            if (pendingUpdateID == null) {
+                enterModel = false
+                updateError = ""
+            }
+        }
+        AlertDialog(onDismissRequest = close, title = { Text("Enter model ID") }, text = {
+            val focus = remember { FocusRequester() }
+            LaunchedEffect(selected.id) { focus.requestFocus() }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(selected.name)
+                OutlinedTextField(id, { id = it }, label = { Text("Model ID") }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done, autoCorrectEnabled = false),
+                    keyboardActions = KeyboardActions(onDone = { if (canSave) chooseModel(id.trim()) }),
+                    modifier = Modifier.fillMaxWidth().focusRequester(focus))
+                if (updateError.isNotBlank()) Text(updateError, color = MaterialTheme.colorScheme.error)
+            }
+        }, confirmButton = {
+            TextButton(onClick = { chooseModel(id.trim()) }, enabled = canSave) { Text("Use model") }
+        }, dismissButton = { TextButton(onClick = close, enabled = pendingUpdateID == null) { Text("Cancel") } })
     }
     removing?.let { provider -> AlertDialog(onDismissRequest = { removing = null }, title = { Text("Remove ${provider.name}?") },
         text = { Text("Saved conversations are kept. You’ll need to choose another provider before using its old chats.") },

@@ -215,6 +215,9 @@ public final class PortableChat {
     provider.defaultModel = id
     try persistProvider(provider)
     model = id
+    modelTask?.cancel()
+    if let modelDiscoveryError, errorMessage == modelDiscoveryError { errorMessage = nil }
+    modelDiscoveryError = nil
   }
 
   public func selectPrompt(_ id: String) throws {
@@ -450,7 +453,7 @@ public final class PortableChat {
   }
 
   public func refreshModels() async {
-    guard !isLoadingModels, !isGenerating else { return }
+    guard !Task.isCancelled, !isLoadingModels, !isGenerating else { return }
     isLoadingModels = true
     modelDiscoveryError = nil
     hasDiscoveredModels = false
@@ -464,8 +467,10 @@ public final class PortableChat {
       hasDiscoveredModels = true
       status = "\(models.count) models available"
     } catch {
-      modelDiscoveryError = error.localizedDescription
-      errorMessage = error.localizedDescription
+      if !Task.isCancelled {
+        modelDiscoveryError = error.localizedDescription
+        errorMessage = error.localizedDescription
+      }
     }
   }
 
