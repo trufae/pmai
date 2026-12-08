@@ -32,6 +32,7 @@ import Observation
   private var webTasks: [String: Task<Void, Never>] = [:]
   @ObservationIgnored private var audioTasks: [UUID: Task<String, Error>] = [:]
   @ObservationIgnored private var remoteReadTasks: [UUID: Task<String, Error>] = [:]
+  @ObservationIgnored private var providerModelTasks: [UUID: Task<[String], Error>] = [:]
   private let pebble: PebbleBridge
   private static let savedPromptsKey = "chat.savedPrompts"
   private var savedPrompts: [UserPrompt]
@@ -99,6 +100,36 @@ import Observation
 
   public func hostSavedPromptsRequest(_ json: String) async -> String {
     await remoteRead(json, kind: .savedPrompts)
+  }
+
+  public func providerModelsRequest(_ json: String) async -> String {
+    let response: [String: Any]
+    do {
+      let request = try JSONDecoder().decode([String: String].self, from: Data(json.utf8))
+      guard let token = request["token"].flatMap(UUID.init(uuidString:)), providerModelTasks[token] == nil else {
+        throw CocoaError(.coderInvalidValue)
+      }
+      guard let configuration = chat.providers.first(where: { $0.id == request["providerID"] }) else {
+        throw PortableChatError.providerUnavailable
+      }
+      let task = Task {
+        let provider = try makeProvider(configuration)
+        let models = try await provider.availableModels()
+        try Task.checkCancellation()
+        return models.map(\.id)
+      }
+      providerModelTasks[token] = task
+      defer { providerModelTasks[token] = nil }
+      let models = try await task.value
+      guard chat.providers.contains(configuration) else {
+        throw JSONRPCError.invalidParams("The provider changed. Find models again.")
+      }
+      response = ["models": models]
+    } catch {
+      response = ["error": error.localizedDescription]
+    }
+    let data = try? JSONSerialization.data(withJSONObject: response)
+    return data.map { String(decoding: $0, as: UTF8.self) } ?? "{}"
   }
 
   private enum RemoteRead { case agents, savedPrompts }
@@ -692,6 +723,8 @@ import Observation
         if let token = UUID(uuidString: value("token")) { audioTasks[token]?.cancel() }
       case "cancelRemoteRead":
         if let token = UUID(uuidString: value("token")) { remoteReadTasks[token]?.cancel() }
+      case "cancelProviderModels":
+        if let token = UUID(uuidString: value("token")) { providerModelTasks[token]?.cancel() }
       default: throw CocoaError(.coderInvalidValue)
       }
     } catch {

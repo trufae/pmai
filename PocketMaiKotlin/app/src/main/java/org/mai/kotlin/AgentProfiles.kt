@@ -5,6 +5,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
@@ -15,8 +17,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.suspendCancellableCoroutine
 import org.json.JSONArray
 import org.json.JSONObject
+import org.mai.kotlin.generated.MaiKotlinBridge
+import java.util.UUID
+import kotlin.coroutines.resume
 
 data class AgentProfile(val id: String, val name: String, val providerID: String, val model: String, val promptID: String,
     val tools: List<String>, val mcpServers: List<String>) {
@@ -83,6 +90,7 @@ data class AgentProfile(val id: String, val name: String, val providerID: String
     var providerID by rememberSaveable(id) { mutableStateOf(profile?.providerID ?: state.selectedProviderID) }
     var modelID by rememberSaveable(id) { mutableStateOf(profile?.model ?: state.model) }
     var promptID by rememberSaveable(id) { mutableStateOf(profile?.promptID ?: state.selectedPromptID) }
+    var choosingModel by rememberSaveable(id, providerID) { mutableStateOf(false) }
     var enabledTools by rememberSaveable(id) { mutableStateOf(ArrayList(profile?.tools.orEmpty())) }
     var enabledServers by rememberSaveable(id) { mutableStateOf(ArrayList(profile?.mcpServers.orEmpty())) }
     var showTools by rememberSaveable(id) { mutableStateOf(false) }
@@ -108,9 +116,7 @@ data class AgentProfile(val id: String, val name: String, val providerID: String
                 }
                 OutlinedTextField(modelID, { modelID = it }, label = { Text("Model ID") }, singleLine = true,
                     modifier = Modifier.fillMaxWidth())
-                if (providerID == state.selectedProviderID && state.models.isNotEmpty()) {
-                    AgentOption("Choose a model", "", state.models.map { it to it }) { modelID = it }
-                }
+                TextButton(enabled = provider != null, onClick = { choosingModel = true }) { Text("Find models") }
                 AgentOption("System prompt", prompt?.name ?: if (promptID.isEmpty()) "None" else "Choose a system prompt",
                     listOf("" to "None") + state.prompts.map { it.id to it.name }) { promptID = it }
             }
@@ -148,6 +154,71 @@ data class AgentProfile(val id: String, val name: String, val providerID: String
             }
         }
     }
+    if (choosingModel && provider != null) AgentModelPicker(provider, modelID,
+        cachedModels = state.models.takeIf { state.selectedProviderID == provider.id }.orEmpty(),
+        onClose = { choosingModel = false }, onSelect = { modelID = it; choosingModel = false })
+}
+
+@Composable private fun AgentModelPicker(
+    provider: ProviderInfo, current: String, cachedModels: List<String>, onClose: () -> Unit, onSelect: (String) -> Unit,
+) {
+    var query by rememberSaveable { mutableStateOf("") }
+    var models by remember(provider) { mutableStateOf<List<String>?>(null) }
+    var error by remember(provider) { mutableStateOf("") }
+    var retry by remember { mutableIntStateOf(0) }
+    LaunchedEffect(provider, retry) {
+        error = ""
+        try {
+            models = requestProviderModels(provider.id)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            error = failure.localizedMessage ?: "PocketMai couldn’t load the models."
+        }
+    }
+    val loading = models == null && error.isBlank()
+    val choices = remember(current, provider.model, cachedModels, models) {
+        (listOf(current, provider.model) + (models ?: cachedModels)).filter(String::isNotBlank).distinct()
+    }
+    val visible = remember(choices, query) { choices.filter { it.contains(query.trim(), ignoreCase = true) } }
+    AlertDialog(onDismissRequest = onClose, title = { Text("Choose a model") }, text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(provider.name)
+            if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (error.isNotBlank()) {
+                Text(error, color = MaterialTheme.colorScheme.error)
+                TextButton(onClick = { retry++ }) { Text("Retry") }
+            }
+            if (choices.isNotEmpty()) {
+                OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(),
+                    label = { Text("Search models") }, singleLine = true)
+                LazyColumn(Modifier.heightIn(max = 300.dp).selectableGroup()) {
+                    items(visible, key = { it }) { id ->
+                        ListItem(headlineContent = { Text(id) },
+                            leadingContent = { RadioButton(selected = id == current, onClick = null) },
+                            modifier = Modifier.selectable(id == current, role = Role.RadioButton) { onSelect(id) })
+                    }
+                }
+                if (visible.isEmpty()) Text("No matching models")
+            } else if (!loading && error.isBlank()) Text("This provider returned no models. Enter a model ID in the agent editor.")
+        }
+    }, confirmButton = { TextButton(onClick = onClose) { Text("Cancel") } })
+}
+
+private suspend fun requestProviderModels(providerID: String): List<String> {
+    val token = UUID.randomUUID().toString()
+    val request = JSONObject().put("providerID", providerID).put("token", token).toString()
+    val response = suspendCancellableCoroutine<String> { continuation ->
+        MaiKotlinBridge.maiProviderModels(request) { continuation.resume(it) }
+        continuation.invokeOnCancellation {
+            MaiKotlinBridge.maiExecute(JSONObject().put("action", "cancelProviderModels").put("token", token).toString())
+        }
+    }
+    val result = JSONObject(response)
+    val error = result.optString("error")
+    check(error.isEmpty()) { error }
+    val models = result.getJSONArray("models")
+    return List(models.length(), models::getString)
 }
 
 @Composable private fun AgentOption(label: String, current: String, options: List<Pair<String, String>>, select: (String) -> Unit) {

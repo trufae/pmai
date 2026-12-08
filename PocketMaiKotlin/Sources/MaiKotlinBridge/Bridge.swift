@@ -91,3 +91,13 @@ public func maiHostSavedPrompts(request: String, reply: @escaping (String) -> Vo
     reply(await engine.hostSavedPromptsRequest(request))
   }
 }
+
+public func maiProviderModels(request: String, reply: @escaping (String) -> Void) {
+  Task { @MainActor in
+    guard let engine else {
+      reply("{\"error\":\"PocketMai is still starting.\"}")
+      return
+    }
+    reply(await engine.providerModelsRequest(request))
+  }
+}

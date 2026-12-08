@@ -151,7 +151,8 @@ native build automatically. Each variant has separate staged native libraries.
   the pairing sheet for review before connecting.
 * **Agents:** save a provider, model, system prompt, tools, skills and MCP servers
   under **Settings → Agents**, then choose the agent under **New chat** on this
-  device. Existing conversations keep the agent settings they started with.
+  device. Use **Find models** to search the agent's provider or enter a model ID
+  directly. Existing conversations keep the agent settings they started with.
   When browsing a paired pmai or OpenCode host, **New chat** shows the agents
   advertised by that host and applies the selection before enabling Send.
 * **Tools:** enable the local agent runtime, expand tool groups and choose individual tools.
