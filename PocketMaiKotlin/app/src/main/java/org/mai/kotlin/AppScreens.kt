@@ -720,6 +720,7 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
     val hasDraft = editor.field.text.isNotBlank() || draft.attachments.isNotEmpty()
     val showVoiceAction = canSendNow && !hasDraft && !state.isIncognito
     val advancingFollowUps = draftKey != null && model.advancingFollowUpsKey == draftKey
+    var showSavedPrompts by rememberSaveable(draftKey) { mutableStateOf(false) }
     var showFollowUps by rememberSaveable(draftKey) { mutableStateOf(false) }
     LaunchedEffect(draft.followUps.isEmpty()) {
         if (draft.followUps.isEmpty()) showFollowUps = false
@@ -800,8 +801,8 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
     val selectedIndex = searchIndex.coerceAtMost((matches.size - 1).coerceAtLeast(0))
     val hit = matches.getOrNull(selectedIndex)
     val closeSearch = { searchOpen = false; searchQuery = ""; searchIndex = 0 }
-    LaunchedEffect(focusComposer, selectedMessage, searchOpen) {
-        if (focusComposer && selectedMessage == null && !searchOpen) {
+    LaunchedEffect(focusComposer, selectedMessage, searchOpen, showSavedPrompts) {
+        if (focusComposer && selectedMessage == null && !searchOpen && !showSavedPrompts) {
             withFrameNanos { }
             composerFocus.requestFocus()
             keyboard?.show()
@@ -992,7 +993,13 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (!state.isIncognito) AttachmentButton(state, model.importingAttachmentsFor != null, pickAttachments, onWorkspace)
+                    if (!state.isIncognito) {
+                        AttachmentButton(state, model.importingAttachmentsFor != null, pickAttachments, onWorkspace,
+                            onSavedPrompts = if (composerReady) ({
+                                keyboard?.hide()
+                                showSavedPrompts = true
+                            }) else null)
+                    }
                     OutlinedTextField(
                         state = editor.field, modifier = Modifier.weight(1f).focusRequester(composerFocus)
                             .handleHardwareEnter(submitDraft, editor::insertNewLine),
@@ -1087,6 +1094,16 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
             model.conversationFiles.exportDocument(ChatTarget(chatID, state.remote.hostID), format, saveToFiles)
         },
     )
+    if (showSavedPrompts && draftKey != null && !state.isIncognito) {
+        SavedPromptsSheet(state.savedPrompts, model, canInsert = composerReady && !advancingFollowUps,
+            onDismiss = { showSavedPrompts = false }, onInsert = { text ->
+                if (model.state.value.draftKey == draftKey && !model.hasPendingSend) {
+                    editor.appendPrompt(text)
+                    focusComposer = true
+                }
+                showSavedPrompts = false
+            })
+    }
     if (draftKey != null && unconfirmedPrompt != null && unconfirmedPrompt.id == reviewPromptID) {
         val canRestore = !importingAttachments && draft.attachmentsWithPendingPrompt.size <= maxDraftAttachments
         AlertDialog(onDismissRequest = { reviewPromptID = null }, title = { Text("Delivery unconfirmed") }, text = {

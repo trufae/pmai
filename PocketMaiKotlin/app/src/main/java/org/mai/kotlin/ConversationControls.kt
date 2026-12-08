@@ -84,6 +84,7 @@ internal fun Modifier.handleHardwareEnter(onSend: () -> Unit, onNewLine: () -> U
 
 @Composable internal fun AttachmentButton(
     state: AppState, importing: Boolean, pick: (String, DraftAttachmentSource) -> Unit, onWorkspace: () -> Unit,
+    onSavedPrompts: (() -> Unit)?,
 ) {
     var menu by remember { mutableStateOf(false) }
     val draftKey = state.draftKey
@@ -91,7 +92,7 @@ internal fun Modifier.handleHardwareEnter(onSend: () -> Unit, onNewLine: () -> U
         IconButton(onClick = { menu = true }, enabled = draftKey != null && !importing &&
             (!state.busy || state.activeReplyID.isNotEmpty()), modifier = Modifier.size(48.dp)) {
             if (importing) CircularProgressIndicator(Modifier.size(20.dp))
-            else Icon(Icons.Outlined.Add, if (state.isRemote) "Add to remote chat" else "Add photo or document")
+            else Icon(Icons.Outlined.Add, "Add to message")
         }
         DropdownMenu(menu, { menu = false }) {
             if (state.canAttachImagesTo(draftKey)) DropdownMenuItem(text = { Text("Photos") }, leadingIcon = { Icon(Icons.Outlined.Photo, null) },
@@ -104,6 +105,11 @@ internal fun Modifier.handleHardwareEnter(onSend: () -> Unit, onNewLine: () -> U
                 onClick = {
                     if (draftKey != null) pick(draftKey, DraftAttachmentSource.Documents)
                     menu = false
+                })
+            DropdownMenuItem(text = { Text("Saved prompts") }, leadingIcon = { Icon(Icons.Outlined.BookmarkBorder, null) },
+                enabled = onSavedPrompts != null, onClick = {
+                    menu = false
+                    onSavedPrompts?.invoke()
                 })
             if (state.isRemote && state.remote.backend != "openCode" && state.remote.folder.isNotBlank()) {
                 DropdownMenuItem(

@@ -92,6 +92,8 @@ native build automatically. Each variant has separate staged native libraries.
   from a paired pmai or OpenCode host that supports session deletion.
   Code blocks have a copy button, wide tables scroll horizontally, and chat search
   includes code and table cells.
+  Use **Add to message → Saved prompts** to create or reuse message templates in
+  local and paired chat drafts. Templates can ask for details each time you use them.
   PDF text is extracted on Android. Scanned PDFs can be sent as page images to
   a vision model, or converted to text on-device for a text-only host.
   Activity recreation retains Swift state and active work;

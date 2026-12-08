@@ -31,6 +31,8 @@ import Observation
   @ObservationIgnored private var audioTasks: [UUID: Task<String, Error>] = [:]
   @ObservationIgnored private var workspaceAgentTasks: [UUID: Task<String, Error>] = [:]
   private let pebble: PebbleBridge
+  private static let savedPromptsKey = "chat.savedPrompts"
+  private var savedPrompts: [UserPrompt]
   private var pebblePrompts: [UserPrompt] = []
   private var pebbleChatID: UUID?
 
@@ -43,6 +45,8 @@ import Observation
     self.directory = directory
     self.preferences = preferences
     self.makeProvider = makeProvider
+    savedPrompts = preferences.data(forKey: Self.savedPromptsKey)
+      .flatMap { try? JSONDecoder().decode([UserPrompt].self, from: $0) } ?? UserPrompt.builtins
     folders = try ConversationFolders(directory: directory)
     let tools = try MobileTools(directory: directory)
     self.tools = tools
@@ -315,6 +319,24 @@ import Observation
       let command = try JSONDecoder().decode([String: String].self, from: Data(json.utf8))
       func value(_ key: String) -> String { command[key] ?? "" }
       switch value("action") {
+      case "saveMessagePrompt":
+        let name = value("name").trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = value("text").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, !text.isEmpty else {
+          throw JSONRPCError.invalidParams("Enter a name and a message.")
+        }
+        var prompts = savedPrompts
+        if value("id").isEmpty {
+          prompts.append(UserPrompt(name: name, text: text))
+        } else {
+          guard let id = UUID(uuidString: value("id")), let index = prompts.firstIndex(where: { $0.id == id })
+          else { throw JSONRPCError.invalidParams("This saved prompt is no longer available.") }
+          prompts[index] = UserPrompt(id: id, name: name, text: text)
+        }
+        try updateSavedPrompts(prompts)
+      case "deleteMessagePrompt":
+        guard let id = UUID(uuidString: value("id")) else { throw CocoaError(.coderInvalidValue) }
+        try updateSavedPrompts(savedPrompts.filter { $0.id != id })
       case "pebbleEnable": pebble.setEnabled(value("enabled") == "true")
       case "pebblePair": pebble.beginPairing()
       case "pebbleApprove": pebble.approvePairing()
@@ -645,6 +667,15 @@ import Observation
     MarkdownQuote.quotePreservingLines(text)
   }
 
+  public nonisolated static func expandSavedPrompt(_ text: String, details: String) -> String {
+    UserPrompt.message(text: text, arguments: details)
+  }
+
+  private func updateSavedPrompts(_ prompts: [UserPrompt]) throws {
+    preferences.set(try JSONEncoder().encode(prompts), forKey: Self.savedPromptsKey)
+    savedPrompts = prompts
+  }
+
   private var retryPromptID: String? {
     guard !chat.isGenerating, !chat.isLoadingModels, !chat.model.isEmpty,
       let failure = chat.replyFailure, failure.conversationID == chat.chat.id,
@@ -670,6 +701,7 @@ import Observation
       "deletedChat": deletedChat.map {
         ["id": $0.id.uuidString, "chatID": $0.chatID, "hostID": $0.hostID]
       } as Any? ?? NSNull(),
+      "savedPrompts": savedPrompts.map { ["id": $0.id.uuidString, "name": $0.name, "text": $0.text] },
       "pebble": ["enabled": pebble.enabled, "listening": pebble.listening, "paired": pebble.paired,
         "pairing": pebble.pairing, "code": pebble.pairingCode ?? "", "error": pebble.error,
         "prompts": pebblePrompts.map { ["id": $0.id.uuidString, "name": $0.name, "text": $0.text] }],

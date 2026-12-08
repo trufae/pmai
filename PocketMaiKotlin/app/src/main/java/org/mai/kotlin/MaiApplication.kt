@@ -117,6 +117,7 @@ data class AppState(
     val retryPromptID: String = "",
     val selectedPromptID: String = "", val models: List<String> = emptyList(),
     val prompts: List<Prompt> = emptyList(), val messages: List<Message> = emptyList(),
+    val savedPrompts: List<Prompt> = emptyList(),
     val chats: List<ChatSummary> = emptyList(), val remote: RemoteState = RemoteState(),
     val agent: AgentState = AgentState(),
     val providers: List<ProviderInfo> = emptyList(), val selectedProviderID: String = "",
@@ -181,6 +182,9 @@ data class AppState(
                 status = j.optString("status"), selectedPromptID = j.optString("selectedPromptID"),
                 models = j.optJSONArray("models").objects().map { it.getString("id") },
                 prompts = j.optJSONArray("prompts").objects().map { Prompt(it.getString("id"), it.getString("name"), it.getString("text")) },
+                savedPrompts = j.optJSONArray("savedPrompts").objects().map {
+                    Prompt(it.getString("id"), it.getString("name"), it.getString("text"))
+                },
                 messages = messages(j.optJSONArray("messages")),
                 chats = j.optJSONArray("chats").objects().map {
                     ChatSummary(it.getString("id"), it.getString("title"), it.optString("model"),

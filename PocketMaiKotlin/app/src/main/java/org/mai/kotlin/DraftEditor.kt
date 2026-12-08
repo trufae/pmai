@@ -44,6 +44,22 @@ internal class DraftEditor(
         saveEdits()
     }
 
+    fun appendPrompt(text: String) {
+        reconcile()
+        val current = field.text
+        val separator = when {
+            current.isBlank() || current.endsWith("\n\n") -> ""
+            current.endsWith("\n") -> "\n"
+            else -> "\n\n"
+        }
+        val start = if (current.isBlank()) 0 else current.length
+        field.edit {
+            replace(start, length, separator + text)
+            selection = TextRange(length)
+        }
+        saveEdits()
+    }
+
     fun saveEdits() {
         val text = field.text.toString()
         if (text == synchronizedText) return

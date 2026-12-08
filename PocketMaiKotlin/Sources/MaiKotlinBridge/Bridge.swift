@@ -44,6 +44,10 @@ public func maiMarkdownQuote(text: String) -> String {
   MobileEngine.markdownQuote(text)
 }
 
+public func maiExpandSavedPrompt(text: String, details: String) -> String {
+  MobileEngine.expandSavedPrompt(text, details: details)
+}
+
 public func maiWebRequest(request: String, reply: @escaping (String) -> Void) {
   Task { @MainActor in engine?.webRequest(request, reply: reply) }
 }
