@@ -129,11 +129,21 @@ public actor OpenCodeClient: RemoteSessionClient {
   }
 
   private func publishObservationState(running: Bool, history: [JSONValue]) async {
-    let message = running ? nil : sessionFailure(in: latestTurnCompletion(in: history))?.errorDescription
-    await onUpdate?(.object([
+    let completion = running ? nil : latestTurnCompletion(in: history)
+    let message = sessionFailure(in: completion)?.errorDescription
+    var update: [String: JSONValue] = [
       "sessionUpdate": .string("_pmai/session_state"), "running": .bool(running),
       "replyError": message.map(JSONValue.string) ?? .null,
-    ]))
+    ]
+    if let outcome = completion?["outcome"]?.stringValue,
+      let prompt = history.lastIndex(where: { $0.objectValue?["type"]?.stringValue == "user" }),
+      let id = history[prompt].objectValue?["id"]?.stringValue {
+      update["completedTurn"] = .object([
+        "promptId": .string(id), "outcome": .string(outcome),
+        "precedingPromptId": latestPromptID(in: history[..<prompt]).map(JSONValue.string) ?? .null,
+      ])
+    }
+    await onUpdate?(.object(update))
   }
 
   private func pollResumedSession(_ id: String) async throws -> Bool {
@@ -511,6 +521,7 @@ public actor OpenCodeClient: RemoteSessionClient {
       throw JSONRPCError.invalidParams("Connect to an idle OpenCode session first.")
     }
     let text = try request.textIncludingAttachments()
+    let precedingPromptID = latestPromptID(in: history[...])
     prompting = true
     defer { prompting = false }
     let completedHistory: [JSONValue]
@@ -525,6 +536,12 @@ public actor OpenCodeClient: RemoteSessionClient {
       _ = try await http.request(
         ["api", "session", id, request.command == nil ? "prompt" : "command"], method: "POST",
         body: .object(body))
+      if let clientID = request.clientMessageID {
+        await onUpdate?(.object([
+          "sessionUpdate": .string("_pmai/prompt_admitted"), "clientPromptId": .string(clientID.uuidString),
+          "precedingPromptId": precedingPromptID.map(JSONValue.string) ?? .null,
+        ]))
+      }
       try await withThrowingTaskGroup(of: Void.self) { group in
         group.addTask { [http] in
           _ = try await http.request(
@@ -571,6 +588,10 @@ public actor OpenCodeClient: RemoteSessionClient {
       }
     }
     return nil
+  }
+
+  private func latestPromptID(in history: ArraySlice<JSONValue>) -> String? {
+    history.last(where: { $0.objectValue?["type"]?.stringValue == "user" })?.objectValue?["id"]?.stringValue
   }
 
   private func sessionFailure(in completion: [String: JSONValue]?) -> SessionFailure? {

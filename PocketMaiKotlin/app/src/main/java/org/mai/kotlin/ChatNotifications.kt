@@ -30,12 +30,12 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import org.json.JSONObject
 
-data class ChatReplyCompletion(val id: String, val target: ChatTarget) {
+data class ChatReplyCompletion(val id: String, val target: ChatTarget, val messageID: String? = null) {
     companion object {
         internal fun decode(json: JSONObject?): ChatReplyCompletion? {
             val target = json?.let { ChatTarget.parse(it.optString("chatID"), it.optString("hostID")) } ?: return null
             val id = json.optString("id").takeIf(String::isNotEmpty) ?: return null
-            return ChatReplyCompletion(id, target)
+            return ChatReplyCompletion(id, target, json.optString("messageID").takeIf(String::isNotEmpty))
         }
     }
 }

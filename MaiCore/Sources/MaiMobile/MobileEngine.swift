@@ -841,7 +841,9 @@ import Observation
       "replyRetry": tools.modelRetry?.snapshot as Any? ?? NSNull(),
       "retryPromptID": retryPromptID ?? "",
       "sendReceipt": sendReceipt.map { ["id": $0.id.uuidString, "accepted": $0.accepted] as [String: Any] } as Any? ?? NSNull(),
-      "completedReply": chat.completedReply.map { ["id": $0.id.uuidString, "chatID": $0.chatID.uuidString] } as Any? ?? NSNull(),
+      "completedReply": chat.completedReply.map {
+        ["id": $0.id.uuidString, "chatID": $0.chatID.uuidString, "messageID": $0.messageID]
+      } as Any? ?? NSNull(),
       "alertOpenReceipt": alertOpenReceipt.map { ["id": $0.id.uuidString, "opened": $0.opened] as [String: Any] } as Any? ?? NSNull(),
       "worktreeOpenReceipt": worktreeOpenReceipt.map {
         ["id": $0.id.uuidString, "error": $0.error, "created": $0.created] as [String: Any]

@@ -822,8 +822,11 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
     LaunchedEffect(voiceMode, replyCompletion, dictating, state.busy) {
         if (voiceMode && !dictating && !state.busy && replyCompletion != null &&
             replyCompletion.target.key == draftKey && replyCompletion.id != spokenReplyID) {
-            spokenReplyID = replyCompletion.id
-            messages.lastOrNull { it.role == "assistant" && !it.isPartialReply && it.text.isNotBlank() }?.let { reply ->
+            messages.lastOrNull {
+                (replyCompletion.messageID == null || it.id == replyCompletion.messageID) &&
+                    it.role == "assistant" && !it.isPartialReply && it.text.isNotBlank()
+            }?.let { reply ->
+                spokenReplyID = replyCompletion.id
                 playback.start(speechMarkdown.toMarkdown(reply.text).toString())
             }
         }

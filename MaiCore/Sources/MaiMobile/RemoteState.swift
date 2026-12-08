@@ -58,7 +58,8 @@ private typealias RemoteMessage = ACPConversationMessage
   var error = ""
   private var modelRetry: MobileModelRetry?
   private var replyFailure: (conversationID: String, message: String, retryRemoteID: String?)?
-  private var completedReply: (id: UUID, hostID: String, chatID: String)?
+  private var completedReply: (id: UUID, hostID: String, chatID: String, messageID: UUID)?
+  private var admittedOpenCodePrompt: (id: UUID, precedingPromptID: String?, text: String)?
   private var deliveredPrompt: (id: UUID, hostID: String, chatID: String)?
   private var activeReplyID: UUID?
   private var responding = false
@@ -907,6 +908,7 @@ private typealias RemoteMessage = ACPConversationMessage
     _ prompt: () async throws -> ProviderStopReason) async throws {
     let attempt = generation
     let replyID = messageID ?? UUID()
+    admittedOpenCodePrompt = nil
     activeReplyID = replyID
     // Replay can use a host prompt that has no visible text in the cache.
     let previousReplies = messageID == nil ? Set(messages.filter { $0.role == "assistant" }.map(\.id)) : []
@@ -923,6 +925,7 @@ private typealias RemoteMessage = ACPConversationMessage
     } catch let failure as OpenCodeClient.SessionFailure {
       try Task.checkCancellation()
       guard generation == attempt else { return }
+      if admittedOpenCodePrompt?.id == replyID { admittedOpenCodePrompt = nil }
       replyFailure = (conversationID, failure.errorDescription ?? "OpenCode session failed.", nil)
       status = "Connected"
       try await persistConversation()
@@ -930,6 +933,7 @@ private typealias RemoteMessage = ACPConversationMessage
     }
     try Task.checkCancellation()
     guard generation == attempt else { return }
+    if admittedOpenCodePrompt?.id == replyID { admittedOpenCodePrompt = nil }
     status = "Connected"
     try await persistConversation()
     guard generation == attempt, !Task.isCancelled, reason != .cancelled,
@@ -943,11 +947,11 @@ private typealias RemoteMessage = ACPConversationMessage
     } else {
       replies = messages[...]
     }
-    guard replies.contains(where: {
+    guard let reply = replies.last(where: {
       $0.role == "assistant" && !previousReplies.contains($0.id)
         && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }) else { return }
-    completedReply = (replyID, selectedHostID, conversationID)
+    completedReply = (replyID, selectedHostID, conversationID, reply.id)
   }
 
   func setOption(_ id: String, value: String) {
@@ -1050,6 +1054,7 @@ private typealias RemoteMessage = ACPConversationMessage
     connected = false
     modelRetry = nil
     activeReplyID = nil
+    admittedOpenCodePrompt = nil
     responding = false
     options = []
     canRewind = false
@@ -1142,6 +1147,11 @@ private typealias RemoteMessage = ACPConversationMessage
       let kind = fields["sessionUpdate"]?.stringValue else { return }
     if kind == "config_option_update" {
       options = RemoteSessionOption.parse(fields["configOptions"])
+    } else if kind == "_pmai/prompt_admitted", client is OpenCodeClient,
+      let id = fields["clientPromptId"]?.stringValue.flatMap(UUID.init(uuidString:)),
+      id == activeReplyID, let message = messages.last(where: { $0.id == id && $0.role == "user" }) {
+      admittedOpenCodePrompt = (id, fields["precedingPromptId"]?.stringValue, message.text)
+      deliveredPrompt = (id, selectedHostID, conversationID)
     } else if kind == "_pmai/session_state" {
       modelRetry = MobileModelRetry.decode(fields["retry"])
       if let error = fields["replyError"] {
@@ -1154,6 +1164,7 @@ private typealias RemoteMessage = ACPConversationMessage
       if let running = fields["running"]?.boolValue {
         let finished = responding && !running
         responding = running
+        if !running, let turn = fields["completedTurn"]?.objectValue { finishObservedOpenCodeReply(turn) }
         if connected, operation == nil {
           busy = running
           status = running ? "Replying…" : "Connected"
@@ -1179,6 +1190,23 @@ private typealias RemoteMessage = ACPConversationMessage
     } else {
       ACPConversationTranscript.apply(value, to: &messages)
     }
+  }
+
+  private func finishObservedOpenCodeReply(_ turn: [String: JSONValue]) {
+    guard client is OpenCodeClient, let pending = admittedOpenCodePrompt, let remoteID = turn["promptId"]?.stringValue,
+      let index = messages.lastIndex(where: { $0.role == "user" && $0.remoteID == remoteID }),
+      messages[..<index].last(where: { $0.role == "user" })?.remoteID == pending.precedingPromptID,
+      turn["precedingPromptId"]?.stringValue == pending.precedingPromptID,
+      messages[index].text.trimmingCharacters(in: .whitespacesAndNewlines)
+        == pending.text.trimmingCharacters(in: .whitespacesAndNewlines)
+    else { return }
+    admittedOpenCodePrompt = nil
+    guard turn["outcome"]?.stringValue == "succeeded",
+      let reply = messages[(index + 1)...].last(where: {
+        $0.role == "assistant" && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      })
+    else { return }
+    completedReply = (pending.id, selectedHostID, conversationID, reply.id)
   }
 
   private func finishHistoryReplay(discard: Bool = false) {
@@ -1293,7 +1321,9 @@ private typealias RemoteMessage = ACPConversationMessage
       "replyError": replyFailure?.conversationID == conversationID ? replyFailure?.message ?? "" : "",
       "replyRetry": modelRetry?.snapshot as Any? ?? NSNull(),
       "retryPromptID": retryPromptID ?? "",
-      "completedReply": completedReply.map { ["id": $0.id.uuidString, "hostID": $0.hostID, "chatID": $0.chatID] } as Any? ?? NSNull(),
+      "completedReply": completedReply.map {
+        ["id": $0.id.uuidString, "hostID": $0.hostID, "chatID": $0.chatID, "messageID": $0.messageID.uuidString]
+      } as Any? ?? NSNull(),
       "deliveredPrompt": deliveredPrompt.map { ["id": $0.id.uuidString, "hostID": $0.hostID, "chatID": $0.chatID] } as Any? ?? NSNull(),
     ]) { _, value in value })
     return {

@@ -245,6 +245,9 @@ terminal for the selected project.
 
 On pmai hosts that save reply failures, reconnecting to a chat restores the
 provider's error and any safe retry action advertised by the host.
+For an OpenCode prompt acknowledged before a disconnect, PocketMai can recognize
+the finished reply when the same chat reconnects. Voice mode and enabled reply
+notifications can use that result.
 
 In **Git → Worktrees**, tap a checkout to resume a saved chat or start a new
 one there. From a saved chat, **Fork current chat here** carries its history

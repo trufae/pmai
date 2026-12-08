@@ -90,7 +90,7 @@ public final class PortableChat {
   public private(set) var modelDiscoveryError: String?
   public private(set) var isGenerating = false
   public var activeReplyID: UUID? { isGenerating ? runID : nil }
-  public private(set) var completedReply: (id: UUID, chatID: UUID)?
+  public private(set) var completedReply: (id: UUID, chatID: UUID, messageID: String)?
   public private(set) var privateReplyCompletionID: UUID?
   public private(set) var isLoadingModels = false
   public private(set) var streamedText = ""
@@ -617,7 +617,7 @@ public final class PortableChat {
       try persistChat()
       if !incognito { try? removeReplyCheckpoint() }
       if let prompt = transcript.lastIndex(where: { $0.id == message.id }),
-        transcript.dropFirst(prompt + 1).contains(where: { reply in
+        let reply = transcript.dropFirst(prompt + 1).last(where: { reply in
           reply.role == .assistant && reply.content.contains { part in
             if case .text(let text) = part { return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
             return false
@@ -625,7 +625,7 @@ public final class PortableChat {
         })
       {
         if incognito { privateReplyCompletionID = id }
-        else { completedReply = (id, chat.id) }
+        else { completedReply = (id, chat.id, reply.id) }
       }
       status = ""
     } catch {
