@@ -338,7 +338,7 @@ def main(binary):
                     expected = full[:available - 1] + '…' if len(full) > available else full
                     assert compact[0].rstrip() == expected, (columns, compact, screen)
                 for mode in ('first', 'truncate'):
-                    send(f'/set ui.toolcalls {mode}\r')
+                    send(f'/set ui.toolcalls {mode[0]}\t\r')
                     wait_for(f'Set ui.toolcalls = {mode}.')
                     columns = 18
                     screen.clear()
@@ -746,6 +746,10 @@ def main(binary):
                 wait_for("Applied theme 'colit'.")
                 assert '38;2;51;51;51' in styled_screen[rows - 1], styled_screen[rows - 1]
                 assert '48;2;243;243;243' in styled_screen[rows - 1], styled_screen[rows - 1]
+                send('/help ui.toolc\t\r')
+                wait_for('Use any positive line count.')
+                send('/set ui.toolc\t\t\r')
+                wait_for('Set ui.toolcalls = 5.')
                 send('/exit\r')
                 deadline = time.monotonic() + 10
                 while process.poll() is None:

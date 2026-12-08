@@ -130,7 +130,7 @@ extension MaiCLI {
       "/set ui.broadcast on", "/set ui.broadcast off",
       "/set ui.toolgroups on", "/set ui.toolgroups off",
       "/set ui.tools all", "/set ui.tools relevant", "/set ui.tools icons", "/set ui.tools ",
-      "/set ui.toolcalls truncate", "/set ui.toolcalls first", "/set ui.toolcalls ",
+      "/set ui.toolcalls truncate", "/set ui.toolcalls first", "/set ui.toolcalls 5",
       "/set redact on", "/set redact off", "/set redact warn", "/edit redact",
       "/cwd", "/pwd", "/cd ", "/plugins",
       "/path", "/path list", "/path allow ", "/path deny ", "/path ask ",

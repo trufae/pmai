@@ -428,13 +428,15 @@ extension MaiCLI {
     return entries.sorted { $0.usage < $1.usage }
   }()
 
-  private static let commandHelpAliases = ["job": "jobs", "pwd": "cwd", "quit": "exit"]
+  private static let commandHelpAliases = [
+    "job": "jobs", "pwd": "cwd", "quit": "exit", "ui.toolcalls": "set ui.toolcalls",
+  ]
   private static let commandHelpByName = Dictionary(uniqueKeysWithValues: commandHelpEntries.map {
     (String($0.usage.dropFirst().prefix(while: { !$0.isWhitespace })), $0)
   })
 
   static let commandHelpTopics = (Array(commandHelpByName.keys) + commandHelpAliases.keys
-    + ["provider add", "provider add acp"]).sorted()
+    + ["provider add", "provider add acp", "set ui.toolcalls"]).sorted()
 
   private static let replHelp = commandHelpEntries.map { entry in
     entry.usage.padding(toLength: max(29, entry.usage.count + 2), withPad: " ", startingAt: 0)
@@ -470,7 +472,7 @@ extension MaiCLI {
 
     let canonical = commandHelpAliases[topic] ?? topic
     let reference = detailedCommandHelp(canonical)
-    if detailed, let reference {
+    if let reference, detailed || canonical == "set ui.toolcalls" {
       if canonical == "model" { await terminal.markdown(reference) }
       else { await terminal.line(reference) }
       return
@@ -488,8 +490,10 @@ extension MaiCLI {
       }
       summary = "\(entry.usage) — \(entry.summary)"
     }
-    let hint = reference == nil || detailed ? "" : "\nSee /longhelp \(topic) for details."
-    await terminal.line(summary + hint)
+    let toolCallHint = canonical == "set" || canonical == "tools"
+      ? "\nSee /help ui.toolcalls to wrap tool-call arguments." : ""
+    let detailsHint = reference == nil || detailed ? "" : "\nSee /longhelp \(topic) for details."
+    await terminal.line(summary + toolCallHint + detailsHint)
   }
 
   private static func detailedCommandHelp(_ topic: String) -> String? {
@@ -504,6 +508,7 @@ extension MaiCLI {
     case "history": return REPLHistoryCommand.help
     case "alias", "unalias": return CommandAliasStore.help
     case "set": return setHelp
+    case "set ui.toolcalls": return toolCallDisplayHelp
     case "reset": return resetHelp
     case "provider": return providerLongHelp
     case "provider add": return providerAddLongHelp
@@ -828,6 +833,15 @@ extension MaiCLI {
     \(providerAddLongHelp)
     """
 
+  private static let toolCallDisplayHelp = """
+    /set ui.toolcalls first     Wrap the full first source line of each argument.
+    /set ui.toolcalls 5         Wrap the first five source lines of each argument.
+    /set ui.toolcalls truncate  Clip arguments to a single screen row (default).
+
+    Use any positive line count. Each source line can wrap onto several rows.
+    /set ui.tools controls result previews. Its icons mode shows calls as icons.
+    """
+
   static let setHelp: String = """
     Settings commands:
       /set                         List current settings and their values
@@ -882,8 +896,8 @@ extension MaiCLI {
       /set ui.tableborders BOOL    Draw table frames and separators (on/off; default off)
       /set ui.toolgroups <on|off>     Collapse consecutive tools into clickable summaries (enables buffer mode)
       /set ui.tools <all|relevant|icons|N>  Full results, relevant previews, emoji rows, or first N lines (0 hides them)
-      /set ui.toolcalls <truncate|first|N>  Truncate arguments (default), wrap the full first line, or show N source lines per argument
-                                   Buffer mode also updates earlier tool calls and results
+      /set ui.toolcalls <truncate|first|N>  Clip arguments (default) or wrap their first N source lines
+                                   See /help ui.toolcalls for examples. Buffer mode also updates earlier calls.
       /set ui.thinking MODE        Thinking display: status, line, three, five, or full
                                    Buffer history: hide blocks, show their last 1/3/5 rows, or show all
       /set ui.subagents LEVEL      What child agents print: all, tools, stats, or none
@@ -1338,6 +1352,7 @@ extension MaiCLI {
     mcp/SERVER/TOOL, or PREFIX::TOOL. Use group: or tool: to disambiguate.
     /set tool.auto off disables learned exposure. Calls persist in the home
     tool-usage.json; up to four frequently used tools join the six common ones.
+    See /help ui.toolcalls to wrap tool-call arguments.
 
     Examples:
       /tools proxy github
