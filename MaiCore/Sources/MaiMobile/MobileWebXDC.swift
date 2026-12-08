@@ -40,8 +40,17 @@ import Observation
 
   var snapshot: [[String: Any]] {
     apps.map {
-      ["id": $0.id.uuidString, "name": $0.name, "description": $0.appDescription, "revision": $0.currentRevision]
+      ["id": $0.id.uuidString, "name": $0.name, "description": $0.appDescription, "revision": $0.currentRevision,
+        "revisions": $0.revisions.map { ["number": $0.number, "note": $0.note, "date": $0.date.timeIntervalSince1970] }]
     }
+  }
+
+  func selectRevision(_ revision: Int, appID: UUID) throws {
+    let updated = try store.withLibraryLock {
+      guard let app = store.app(id: appID) else { throw WebXDCError.message("This app is no longer installed.") }
+      return try store.selectRevision(app, revision: revision)
+    }
+    if let index = apps.firstIndex(where: { $0.id == appID }) { apps[index] = updated }
   }
 
   func remove(_ id: UUID) throws {

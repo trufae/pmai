@@ -172,7 +172,8 @@ native build automatically. Each variant has separate staged native libraries.
 * **Apps:** tap **Create** to open a local chat with WebXDC tools and a Hello
   World draft. Review and send it, then approve tool calls to save the app in
   **Apps**. You can also import `.xdc` files using Android Files, or browse the selected
-  remote workspace and download an archive through MaiACP. Apps run in WebView
+  remote workspace and download an archive through MaiACP. Tap an app to review
+  its permissions or choose a saved revision before running it. Apps run in WebView
   with distinct HTTPS origins and storage, persisted/replayed status updates,
   explicit chat-composer handoff and per-app inference/internet permissions.
   The public PocketMai JavaScript API is generated from MaiCore's shared implementation.

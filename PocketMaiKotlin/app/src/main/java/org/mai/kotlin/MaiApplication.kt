@@ -140,6 +140,7 @@ data class AppState(
     val agentProfiles: List<AgentProfile> = emptyList(),
     val currentAgentName: String = "",
     val webXdcApps: List<XdcApp> = emptyList(),
+    val webXdcRevisionReceipt: SettingsUpdateReceipt? = null,
     val webXdcHelloWorldPrompt: String = "",
 ) {
     val isRemote get() = remote.hostID.isNotEmpty()
@@ -185,8 +186,12 @@ data class AppState(
                 agentProfiles = j.optJSONArray("agentProfiles").objects().map(AgentProfile::decode),
                 currentAgentName = j.optString("currentAgentName"),
                 webXdcApps = j.optJSONArray("webXdcApps").objects().map {
-                    XdcApp(it.getString("id"), it.getString("name"), it.optString("description"), it.getInt("revision"))
+                    XdcApp(it.getString("id"), it.getString("name"), it.optString("description"), it.getInt("revision"),
+                        it.optJSONArray("revisions").objects().map { revision ->
+                            XdcRevision(revision.getInt("number"), revision.optString("note"), revision.getDouble("date"))
+                        })
                 },
+                webXdcRevisionReceipt = SettingsUpdateReceipt.decode(j.optJSONObject("webXdcRevisionReceipt")),
                 webXdcHelloWorldPrompt = j.optString("webXdcHelloWorldPrompt"),
                 baseURL = j.optString("baseURL"), apiKey = j.optString("apiKey"), model = j.optString("model"),
                 chatID = j.optString("chatID"), title = j.optString("title", "New chat"),

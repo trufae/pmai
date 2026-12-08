@@ -11,14 +11,18 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.webkit.WebViewAssetLoader
@@ -33,9 +37,15 @@ import org.mai.kotlin.generated.MaiKotlinBridge
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.security.MessageDigest
+import java.text.DateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.UUID
 
-data class XdcApp(val id: String, val name: String, val description: String, val revision: Int? = null)
+data class XdcRevision(val number: Int, val note: String, val date: Double)
+
+data class XdcApp(val id: String, val name: String, val description: String, val revision: Int? = null,
+    val revisions: List<XdcRevision> = emptyList())
 
 internal class XdcLibrary(private val context: Context) {
     private val root = context.filesDir.resolve("webxdc").apply { mkdirs() }
@@ -97,6 +107,7 @@ internal class XdcLibrary(private val context: Context) {
     val allApps = remember(apps, state.webXdcApps) { (apps + state.webXdcApps).sortedBy { it.name.lowercase() } }
     var error by remember { mutableStateOf("") }
     var importing by remember { mutableStateOf(false) }
+    var reviewingID by rememberSaveable { mutableStateOf<String?>(null) }
     var removing by remember { mutableStateOf<XdcApp?>(null) }
     var browsing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -111,7 +122,7 @@ internal class XdcLibrary(private val context: Context) {
                 val app = withContext(Dispatchers.IO) { library.import(Uri.fromFile(File(state.remote.downloadPath))) }
                 apps = withContext(Dispatchers.IO) { library.apps() }
                 browsing = false
-                onOpen(app.id)
+                reviewingID = app.id
             } catch (e: Exception) { error = e.localizedMessage.orEmpty() }
             finally { importing = false; model.command("consumeDownload") }
         }
@@ -122,7 +133,7 @@ internal class XdcLibrary(private val context: Context) {
             try {
                 val app = withContext(Dispatchers.IO) { library.import(uri) }
                 apps = withContext(Dispatchers.IO) { library.apps() }
-                onOpen(app.id)
+                reviewingID = app.id
             } catch (e: Exception) { error = e.localizedMessage.orEmpty() }
             finally { importing = false }
         }
@@ -157,9 +168,13 @@ internal class XdcLibrary(private val context: Context) {
                 Text("No apps yet.", Modifier.padding(20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             items(allApps, key = { it.id }) { app ->
-                ListItem(headlineContent = { Text(app.name) }, supportingContent = { Text(app.description) },
-                    leadingContent = { Icon(Icons.Outlined.Widgets, null) }, modifier = Modifier.clickable { onOpen(app.id) },
-                    trailingContent = { IconButton(onClick = { removing = app }) { Icon(Icons.Outlined.DeleteOutline, "Remove ${app.name}") } })
+                ListItem(headlineContent = { Text(app.name) }, supportingContent = if (app.description.isNotBlank()) ({
+                    Text(app.description, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }) else null, leadingContent = { Icon(Icons.Outlined.Widgets, null) },
+                    modifier = Modifier.clickable(role = Role.Button, onClickLabel = "App details") { reviewingID = app.id },
+                    trailingContent = {
+                        IconButton(onClick = { onOpen(app.id) }) { Icon(Icons.Outlined.PlayArrow, "Run ${app.name}") }
+                    })
             }
         }
     }
@@ -167,6 +182,10 @@ internal class XdcLibrary(private val context: Context) {
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
         RemoteWorkspaceScreen(state.remote, workspace, model, archivesOnly = true, onClose = { browsing = false })
     }
+    val reviewing = allApps.firstOrNull { it.id == reviewingID }
+    if (reviewing != null && removing == null) WebXdcAppDetails(reviewing, state.webXdcRevisionReceipt, model,
+        onDismiss = { reviewingID = null }, onRun = { reviewingID = null; onOpen(reviewing.id) },
+        onRemove = { removing = reviewing })
     removing?.let { app -> AlertDialog(onDismissRequest = { removing = null }, title = { Text("Remove ${app.name}?") },
         text = { Text("Its saved status updates and permissions will also be deleted.") },
         confirmButton = { TextButton(onClick = { scope.launch {
@@ -175,17 +194,103 @@ internal class XdcLibrary(private val context: Context) {
                     withContext(Dispatchers.IO) { library.remove(app.id) }
                     apps = withContext(Dispatchers.IO) { library.apps() }
                 } else model.command("removeWebXdcApp", "id" to app.id)
+                reviewingID = null
             }
             catch (e: Exception) { error = e.localizedMessage.orEmpty() }
             removing = null
         } }) { Text("Remove") } }, dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancel") } }) }
 }
 
+@Composable private fun WebXdcAppDetails(app: XdcApp, receipt: SettingsUpdateReceipt?, model: MaiViewModel,
+    onDismiss: () -> Unit, onRun: () -> Unit, onRemove: () -> Unit) {
+    val context = LocalContext.current
+    val prefs = remember(app.id) { context.getSharedPreferences("xdc-${app.id}", Context.MODE_PRIVATE) }
+    var inference by remember(app.id) { mutableStateOf(prefs.getBoolean("inference", false)) }
+    var internet by remember(app.id) { mutableStateOf(prefs.getBoolean("internet", false)) }
+    var chatBridge by remember(app.id) { mutableStateOf(prefs.getBoolean("chat", false)) }
+    var revisionRequest by remember(app.id) { mutableStateOf<String?>(null) }
+    var error by rememberSaveable(app.id) { mutableStateOf("") }
+    val revisions = remember(app.revisions) { app.revisions.sortedByDescending(XdcRevision::number) }
+    val formatter = remember { DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT) }
+    LaunchedEffect(receipt, revisionRequest) {
+        if (receipt != null && receipt.id == revisionRequest) {
+            revisionRequest = null
+            error = receipt.error
+        }
+    }
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(bottom = 16.dp)) {
+            item {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(app.name, style = MaterialTheme.typography.titleLarge)
+                    if (app.description.isNotBlank()) Text(app.description, style = MaterialTheme.typography.bodyMedium)
+                    app.revision?.let { Text("Revision $it", style = MaterialTheme.typography.labelLarge) }
+                    Button(onClick = onRun, enabled = revisionRequest == null) {
+                        Icon(Icons.Outlined.PlayArrow, null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Run")
+                    }
+                }
+            }
+            if (revisions.size > 1) {
+                item {
+                    SectionLabel("Revisions")
+                    if (revisionRequest != null) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 24.dp))
+                    if (error.isNotBlank()) Text(error, Modifier.padding(horizontal = 24.dp), color = MaterialTheme.colorScheme.error)
+                }
+                items(revisions, key = XdcRevision::number) { revision ->
+                    val active = revision.number == app.revision
+                    ListItem(headlineContent = { Text("Revision ${revision.number}") }, supportingContent = {
+                        val date = formatter.format(Date((revision.date * 1000).toLong()))
+                        Text(listOf(date, revision.note).filter(String::isNotBlank).joinToString(" · "))
+                    }, leadingContent = { RadioButton(active, onClick = null) },
+                        modifier = Modifier.selectable(active, enabled = revisionRequest == null, role = Role.RadioButton) {
+                            if (!active && revisionRequest == null) {
+                                val requestID = UUID.randomUUID().toString().uppercase(Locale.ROOT)
+                                revisionRequest = requestID
+                                error = ""
+                                model.command("selectWebXdcRevision", "id" to app.id,
+                                    "revision" to revision.number.toString(), "requestID" to requestID)
+                            }
+                        })
+                }
+            }
+            item {
+                SectionLabel("Permissions")
+                PermissionSwitch("Inference", "Use your configured provider and model", inference) {
+                    inference = it
+                    prefs.edit().putBoolean("inference", it).apply()
+                }
+                PermissionSwitch("Internet", "Allow HTTPS requests to other services", internet) {
+                    internet = it
+                    prefs.edit().putBoolean("internet", it).apply()
+                }
+                PermissionSwitch("Chat bridge", "Let the app propose text for your composer", chatBridge) {
+                    chatBridge = it
+                    prefs.edit().putBoolean("chat", it).apply()
+                }
+                HorizontalDivider()
+                TextButton(onClick = onRemove, modifier = Modifier.padding(horizontal = 12.dp)) { Text("Remove app") }
+            }
+        }
+    }
+}
+
 @SuppressLint("SetJavaScriptEnabled")
 @Composable fun WebXdcRunner(id: String, state: AppState, model: MaiViewModel, onClose: () -> Unit) {
     val context = LocalContext.current
     val library = remember { XdcLibrary(context) }
-    val app = state.webXdcApps.firstOrNull { it.id == id } ?: remember(id) { library.app(id) }
+    val app = state.webXdcApps.firstOrNull { it.id == id } ?: remember(id) { runCatching { library.app(id) }.getOrNull() }
+    if (app == null) {
+        Scaffold(topBar = { TopAppBar(title = { Text("App") }, navigationIcon = {
+            IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Close app") }
+        }) }) { padding ->
+            Box(Modifier.fillMaxSize().padding(padding)) {
+                EmptyState(Icons.Outlined.ErrorOutline, "App unavailable", "Open an app from your library.")
+            }
+        }
+        return
+    }
     val directory = remember(app.id) { library.directory(app) }
     val content = directory.resolve(app.revision?.let { "rev-$it" } ?: "content")
     val prefs = remember(id) { context.getSharedPreferences("xdc-$id", Context.MODE_PRIVATE) }
