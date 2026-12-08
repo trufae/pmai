@@ -102,7 +102,6 @@ internal fun Modifier.pinchToResizeFont(onZoom: (Float) -> Unit, onFinished: () 
 
 private enum class Destination(val label: String, val icon: ImageVector) {
     Chats("Chats", Icons.AutoMirrored.Outlined.Chat),
-    Hosts("Hosts", Icons.Outlined.Dns),
     Apps("Apps", Icons.Outlined.Widgets),
     Settings("Settings", Icons.Outlined.Settings),
 }
@@ -116,8 +115,13 @@ private enum class ProviderRoute { ChooseModel, SetUp }
 ) {
     val terminal = model.terminals.visible
     val pickAttachments = rememberDraftAttachmentPicker(state, model)
-    var destination by rememberSaveable { mutableStateOf(Destination.Chats) }
+    val navigation = key("mainNavigation") { rememberSaveable { mutableStateOf(Destination.Chats.name) } }
+    var destinationName by navigation
+    val destination = Destination.entries.firstOrNull { it.name == destinationName } ?: Destination.Chats
+    fun navigate(to: Destination) { destinationName = to.name }
     var detail by rememberSaveable { mutableStateOf(false) }
+    var showHosts by rememberSaveable { mutableStateOf(false) }
+    var incognitoReturnHost by rememberSaveable { mutableStateOf("") }
     var addingHost by rememberSaveable { mutableStateOf(false) }
     var hostInvitation by rememberSaveable { mutableStateOf("") }
     var showWorkspace by rememberSaveable { mutableStateOf(false) }
@@ -136,15 +140,19 @@ private enum class ProviderRoute { ChooseModel, SetUp }
     val screenState = rememberSaveableStateHolder()
     val windowInfo = currentWindowAdaptiveInfo()
     val paneDirective = calculatePaneScaffoldDirective(windowInfo)
-    val splitChats = paneDirective.maxHorizontalPartitions > 1 &&
+    val splitChats = !state.isIncognito && paneDirective.maxHorizontalPartitions > 1 &&
         windowInfo.windowSizeClass.isHeightAtLeastBreakpoint(WindowSizeClass.HEIGHT_DP_MEDIUM_LOWER_BOUND)
     LaunchedEffect(invitation) {
         if (invitation.isNotEmpty()) {
             model.finishLaunchNavigation()
+            model.terminals.dismiss()
             openingLocalChatID = null
             providerRoute = null
             remoteSettingsTarget = null
-            hostInvitation = invitation; addingHost = true; destination = Destination.Hosts
+            hostInvitation = invitation
+            addingHost = true
+            showHosts = true
+            navigate(Destination.Chats)
             consumeInvitation()
         }
     }
@@ -162,7 +170,7 @@ private enum class ProviderRoute { ChooseModel, SetUp }
             worktreeChatError = worktreeReceipt.error
             if (worktreeReceipt.error.isEmpty()) {
                 showWorkspace = false
-                destination = Destination.Chats
+                navigate(Destination.Chats)
                 detail = true
             } else if (worktreeReceipt.created && showWorkspace) {
                 model.command("workspaceGit")
@@ -171,7 +179,10 @@ private enum class ProviderRoute { ChooseModel, SetUp }
     }
     val backFromChat = {
         if (!state.isIncognito || !state.busy) {
-            if (state.isIncognito) model.command("closeIncognito")
+            if (state.isIncognito) {
+                model.command("closeIncognito", "hostID" to incognitoReturnHost)
+                incognitoReturnHost = ""
+            }
             detail = false
         }
     }
@@ -183,7 +194,7 @@ private enum class ProviderRoute { ChooseModel, SetUp }
             model.command("local")
             model.command("selectFolder", "id" to "all")
             detail = false
-            destination = Destination.Chats
+            navigate(Destination.Chats)
         })
     BackHandler(enabled = !terminal && (showRemoteSettings || providerRoute != null || runningApp.isNotEmpty() ||
         (detail && !splitChats) || destination != Destination.Chats)) {
@@ -191,7 +202,7 @@ private enum class ProviderRoute { ChooseModel, SetUp }
             showRemoteSettings -> remoteSettingsTarget = null
             providerRoute != null -> providerRoute = null
             runningApp.isNotEmpty() -> runningApp = ""
-            destination != Destination.Chats -> destination = Destination.Chats
+            destination != Destination.Chats -> navigate(Destination.Chats)
             else -> backFromChat()
         }
     }
@@ -237,8 +248,9 @@ private enum class ProviderRoute { ChooseModel, SetUp }
             showWorkspace = false
             runningApp = ""
             addingHost = false
+            showHosts = false
             conversationFiles = false
-            destination = Destination.Chats
+            navigate(Destination.Chats)
             detail = true
         } else snackbar.showSnackbar("This conversation could not be opened.")
     }
@@ -264,8 +276,9 @@ private enum class ProviderRoute { ChooseModel, SetUp }
             showWorkspace = false
             runningApp = ""
             addingHost = false
+            showHosts = false
             conversationFiles = false
-            destination = Destination.Chats
+            navigate(Destination.Chats)
             if (newID == null) detail = true
             else {
                 if (state.isRemote) model.command("local")
@@ -330,7 +343,7 @@ private enum class ProviderRoute { ChooseModel, SetUp }
     else NavigationSuiteScaffold(layoutType = if (hideNavigation) NavigationSuiteType.None
         else NavigationSuiteScaffoldDefaults.calculateFromAdaptiveInfo(windowInfo), navigationSuiteItems = {
         Destination.entries.forEach { item ->
-            item(selected = destination == item, onClick = { destination = item },
+            item(selected = destination == item, onClick = { navigate(item) },
                 icon = { Icon(item.icon, contentDescription = null) }, label = { Text(item.label) })
         }
     }) {
@@ -349,21 +362,23 @@ private enum class ProviderRoute { ChooseModel, SetUp }
                     when (destination) {
                         Destination.Chats -> ChatsScreen(state, drafts, model, detail, paneDirective, splitChats, pickAttachments,
                             onDetail = { if (it) detail = true else backFromChat() },
-                            onHosts = { destination = Destination.Hosts }, onSettings = {
+                            onHosts = { showHosts = true }, onSettings = {
                                 if (state.isRemote) remoteSettingsTarget = state.draftKey
-                                else destination = Destination.Settings
+                                else navigate(Destination.Settings)
                             },
                             onPairHost = {
-                                destination = Destination.Hosts
+                                showHosts = true
                                 addingHost = true
+                            },
+                            onIncognito = {
+                                incognitoReturnHost = state.remote.hostID
+                                model.command("newIncognito")
+                                detail = true
                             },
                             onProviders = {
                                 providerRoute = if (state.model.isBlank()) ProviderRoute.SetUp else ProviderRoute.ChooseModel
                             },
                             onWorkspace = { workspaceTab = WorkspaceTab.Files; showWorkspace = true })
-                        Destination.Hosts -> HostsScreen(state, model, onAdd = { addingHost = true }, onOpen = {
-                            destination = Destination.Chats; detail = false
-                        })
                         Destination.Apps -> WebXdcLibrary(state, model, onOpen = { runningApp = it })
                         Destination.Settings -> key(state.remote.hostID, state.remote.conversationID) {
                             SettingsScreen(state, model, theme, onTheme,
@@ -375,11 +390,20 @@ private enum class ProviderRoute { ChooseModel, SetUp }
             }
         }
     }
+    if (showHosts && !addingHost && destination == Destination.Chats && !terminal) {
+        HostsSheet(state, model, onDismiss = { showHosts = false }, onAdd = { addingHost = true }, onSelect = { id ->
+            showHosts = false
+            if (id != state.remote.hostID) {
+                if (id.isEmpty()) model.command("local") else model.command("host", "id" to id)
+                detail = false
+            }
+        })
+    }
     if (addingHost) AddHostSheet(hostInvitation, state.remote.busy, onDismiss = {
         addingHost = false; hostInvitation = ""
     }) { invitationText, name ->
         model.command("pair", "invitation" to invitationText.trim(), "name" to name)
-        addingHost = false; hostInvitation = ""
+        addingHost = false; hostInvitation = ""; showHosts = false; detail = false
     }
 }
 
@@ -388,7 +412,7 @@ private enum class ProviderRoute { ChooseModel, SetUp }
     state: AppState, drafts: Map<String, ChatDraft>, model: MaiViewModel, detail: Boolean,
     directive: PaneScaffoldDirective, splitChats: Boolean, pickAttachments: (String, DraftAttachmentSource) -> Unit,
     onDetail: (Boolean) -> Unit, onHosts: () -> Unit, onPairHost: () -> Unit, onSettings: () -> Unit, onProviders: () -> Unit,
-    onWorkspace: () -> Unit,
+    onWorkspace: () -> Unit, onIncognito: () -> Unit,
 ) {
     var managingChatID by rememberSaveable(state.remote.hostID) { mutableStateOf<String?>(null) }
     val manageChat: (String) -> Unit = { managingChatID = it }
@@ -412,7 +436,7 @@ private enum class ProviderRoute { ChooseModel, SetUp }
                         onDetail(true)
                         onProviders()
                     },
-                    onPairHost = onPairHost)
+                    onPairHost = onPairHost, onIncognito = onIncognito)
             }
         },
         detailPane = {
@@ -440,9 +464,10 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
 @Composable private fun ChatList(
     state: AppState, drafts: Map<String, ChatDraft>, model: MaiViewModel, modifier: Modifier, onOpen: () -> Unit, onHosts: () -> Unit,
     onWorkspace: () -> Unit, starting: Boolean, showSelection: Boolean, onSetUp: () -> Unit, onPairHost: () -> Unit,
-    onManageChat: (String) -> Unit,
+    onManageChat: (String) -> Unit, onIncognito: () -> Unit,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
+    var newChatOptions by rememberSaveable(state.remote.hostID) { mutableStateOf(false) }
     val host = state.remote.hosts.firstOrNull { it.id == state.remote.hostID }
     val remote = state.isRemote
     val folder = if (remote) state.remote.folder else state.folderID
@@ -489,37 +514,25 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
         }
     }
     Scaffold(modifier.fillMaxHeight(), topBar = {
-        TopAppBar(title = { AwakeTitle(state.awake, onToggle = {
-            model.command("awake", "enabled" to (!state.awake).toString())
-        }) { Column {
-            Text("Chats")
-            Text(host?.name ?: "On this device", style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-        } } }, actions = {
+        TopAppBar(title = {
+            Row(Modifier.clickable(role = Role.Button, onClickLabel = "Choose host", onClick = onHosts)
+                .heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (state.awake) AwakeIndicator()
+                Column(Modifier.weight(1f, fill = false)) {
+                    Text("Chats")
+                    Text(host?.name ?: "On this device", style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Icon(Icons.Outlined.ArrowDropDown, null, Modifier.size(20.dp))
+            }
+        }, actions = {
             if (remote) WorkspaceButton(state.remote, onWorkspace)
             else IconButton(onClick = model::openTerminal) { Icon(Icons.Outlined.Terminal, "Open terminal") }
-            IconButton(onClick = onHosts) { Icon(Icons.Outlined.Dns, "Choose host") }
-            Box {
-                var menu by remember { mutableStateOf(false) }
-                IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, "Chat list actions") }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(text = { Text("New Incognito Chat") }, enabled = !state.generating,
-                        leadingIcon = { Icon(Icons.Outlined.Lock, null) }, onClick = {
-                            menu = false
-                            model.command("newIncognito")
-                            onOpen()
-                        })
-                }
-            }
         })
     }, floatingActionButton = {
-        if (!starting) ExtendedFloatingActionButton(onClick = {
-            if (state.isRemote) {
-                showRemoteArchive = false
-                model.command("remoteOpen", "cwd" to state.remote.folder)
-            } else model.command("new")
-            onOpen()
-        }, expanded = true, icon = { Icon(Icons.Outlined.Add, null) }, text = { Text("New chat") })
+        if (!starting) ExtendedFloatingActionButton(onClick = { newChatOptions = true },
+            icon = { Icon(Icons.Outlined.Add, null) }, text = { Text("New chat") })
     }) { padding ->
         if (starting) {
             Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
@@ -599,6 +612,21 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
             }
         }
     }
+    if (newChatOptions) NewChatSheet(
+        location = if (remote) state.remote.workspaceLabel else "On this device",
+        canStart = if (remote) !state.remote.busy && !state.remote.discovering else !state.generating,
+        canStartIncognito = !state.generating && !state.remote.busy,
+        onDismiss = { newChatOptions = false },
+        onStart = {
+            newChatOptions = false
+            if (remote) {
+                showRemoteArchive = false
+                model.command("remoteOpen", "cwd" to state.remote.folder)
+            } else model.command("new")
+            onOpen()
+        },
+        onIncognito = { newChatOptions = false; onIncognito() },
+    )
 }
 
 @Composable private fun LazyRowFolders(remote: RemoteState, showArchive: Boolean, onToggleArchive: () -> Unit, onSelect: (String) -> Unit) {
@@ -1207,17 +1235,41 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
     }
 }
 
-@Composable private fun HostsScreen(state: AppState, model: MaiViewModel, onAdd: () -> Unit, onOpen: () -> Unit) {
+@Composable private fun NewChatSheet(location: String, canStart: Boolean, canStartIncognito: Boolean,
+    onDismiss: () -> Unit, onStart: () -> Unit, onIncognito: () -> Unit) {
+    ModalBottomSheet(onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+            Text("New chat", Modifier.padding(horizontal = 24.dp, vertical = 8.dp), style = MaterialTheme.typography.titleLarge)
+            ListItem(headlineContent = { Text("Regular chat") }, supportingContent = { Text(location) },
+                leadingContent = { Icon(Icons.AutoMirrored.Outlined.Chat, null) },
+                modifier = Modifier.clickable(enabled = canStart, role = Role.Button, onClick = onStart))
+            ListItem(headlineContent = { Text("Incognito chat") },
+                supportingContent = { Text("Runs on this device without saving chat history") },
+                leadingContent = { Icon(Icons.Outlined.Lock, null) },
+                modifier = Modifier.clickable(enabled = canStartIncognito, role = Role.Button, onClick = onIncognito))
+        }
+    }
+}
+
+@Composable private fun HostsSheet(state: AppState, model: MaiViewModel, onDismiss: () -> Unit, onAdd: () -> Unit,
+    onSelect: (String) -> Unit) {
     var renaming by remember { mutableStateOf<Host?>(null) }
     var removing by remember { mutableStateOf<Host?>(null) }
-    Scaffold(topBar = { TopAppBar(title = { Text("Hosts") }) }, floatingActionButton = {
-        ExtendedFloatingActionButton(onClick = onAdd, icon = { Icon(Icons.Outlined.Add, null) }, text = { Text("Add host") })
-    }) { padding ->
-        LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(bottom = 100.dp)) {
-            item { SectionLabel("On this device") }
-            item { ListItem(headlineContent = { Text("Local") }, supportingContent = { Text("Providers and chats on this Android device") },
+    ModalBottomSheet(onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(bottom = 16.dp)) {
+            item {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Choose host", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                    TextButton(onClick = onAdd) { Text("Add host") }
+                }
+            }
+            item { ListItem(headlineContent = { Text("On this device") },
+                supportingContent = { Text("Local providers and chats") },
                 leadingContent = { Icon(Icons.Outlined.PhoneAndroid, null) },
-                modifier = Modifier.clickable { model.command("local"); onOpen() }) }
+                trailingContent = if (!state.isRemote) ({ Icon(Icons.Outlined.Check, "Selected") }) else null,
+                modifier = Modifier.clickable(role = Role.Button) { onSelect("") }) }
             val groups = listOf("Pinned" to state.remote.hosts.filter { it.pinned },
                 "Connected" to state.remote.hosts.filter { !it.pinned && it.connected },
                 "Saved hosts" to state.remote.hosts.filter { !it.pinned && !it.connected })
@@ -1229,28 +1281,27 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                         Text(if (host.connected) "Connected" else host.address, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }, leadingContent = { Icon(if (host.pinned) Icons.Outlined.PushPin else Icons.Outlined.Dns, null,
                         tint = if (host.connected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant) },
-                        modifier = Modifier.clickable { model.command("host", "id" to host.id); onOpen() },
-                        trailingContent = { Box {
-                            IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, "Host options") }
-                            DropdownMenu(menu, { menu = false }) {
-                                DropdownMenuItem(text = { Text(if (host.pinned) "Unpin" else "Pin to top") }, onClick = { menu = false; model.command("pinHost", "id" to host.id) })
-                                DropdownMenuItem(text = { Text("Rename") }, onClick = { menu = false; renaming = host })
-                                DropdownMenuItem(text = { Text("Reconnect") }, onClick = { menu = false; model.command("host", "id" to host.id) })
-                                if (host.connected) DropdownMenuItem(text = { Text("Disconnect") }, onClick = { menu = false; model.command("disconnect") })
-                                DropdownMenuItem(text = { Text("Remove host") }, onClick = { menu = false; removing = host })
+                        modifier = Modifier.clickable(role = Role.Button) { onSelect(host.id) },
+                        trailingContent = { Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (host.id == state.remote.hostID) Icon(Icons.Outlined.Check, "Selected")
+                            Box {
+                                IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, "Options for ${host.name}") }
+                                DropdownMenu(menu, { menu = false }) {
+                                    DropdownMenuItem(text = { Text(if (host.pinned) "Unpin" else "Pin to top") }, onClick = { menu = false; model.command("pinHost", "id" to host.id) })
+                                    DropdownMenuItem(text = { Text("Rename") }, onClick = { menu = false; renaming = host })
+                                    DropdownMenuItem(text = { Text("Reconnect") }, onClick = { menu = false; model.command("host", "id" to host.id) })
+                                    if (host.connected) DropdownMenuItem(text = { Text("Disconnect") }, onClick = { menu = false; model.command("disconnect") })
+                                    DropdownMenuItem(text = { Text("Remove host") }, onClick = { menu = false; removing = host })
+                                }
                             }
                         } })
                 }
             } }
-            if (state.remote.hosts.isEmpty()) item {
-                EmptyState(Icons.Outlined.Devices, "Your agents, wherever they run",
-                    "Pair with pmai on your computer using its connection link. Forwiroh connects securely across networks.")
-            }
-            if (state.remote.busy || state.remote.discovering || state.remote.status.isNotEmpty()) item {
+            if (state.remote.busy || state.remote.discovering) item {
                 Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (state.remote.busy || state.remote.discovering) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                     Text(state.remote.status, Modifier.weight(1f).padding(horizontal = 12.dp))
-                    if (state.remote.busy || state.remote.discovering) TextButton(onClick = { model.command("disconnect") }) { Text("Cancel") }
+                    TextButton(onClick = { model.command("disconnect") }) { Text("Cancel") }
                 }
             }
         }
@@ -1264,7 +1315,11 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
     }
     removing?.let { host -> AlertDialog(onDismissRequest = { removing = null }, title = { Text("Remove ${host.name}?") },
         text = { Text("This removes its saved connection and cached chats from this device.") },
-        confirmButton = { TextButton(onClick = { model.command("removeHost", "id" to host.id); removing = null }) { Text("Remove") } },
+        confirmButton = { TextButton(onClick = {
+            model.command("removeHost", "id" to host.id)
+            removing = null
+            if (host.id == state.remote.hostID) onSelect("")
+        }) { Text("Remove") } },
         dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancel") } }) }
 }
 
@@ -1395,23 +1450,6 @@ private fun dateGroup(timestamp: Long): String {
 internal fun copyText(context: Context, text: String) {
     (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("PocketMai", text))
 }
-@Composable private fun AwakeTitle(awake: Boolean, onToggle: () -> Unit, content: @Composable () -> Unit) {
-    var expanded by remember { mutableStateOf(false) }
-    Box {
-        Row(Modifier.clickable(role = Role.Button) { expanded = true },
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (awake) AwakeIndicator()
-            Box(Modifier.weight(1f, fill = false)) { content() }
-            Icon(Icons.Outlined.ArrowDropDown, "Title menu", Modifier.size(18.dp))
-        }
-        DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
-            DropdownMenuItem(text = { Text("Keep awake") },
-                trailingIcon = { Checkbox(checked = awake, onCheckedChange = null) },
-                onClick = { onToggle(); expanded = false })
-        }
-    }
-}
-
 @Composable private fun AwakeIndicator() {
     val transition = rememberInfiniteTransition(label = "awake")
     val opacity by transition.animateFloat(initialValue = 0.35f, targetValue = 1f,

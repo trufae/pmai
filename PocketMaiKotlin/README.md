@@ -125,8 +125,9 @@ native build automatically. Each variant has separate staged native libraries.
   extracted text or add it to a local or paired chat draft with any other shared
   attachments. When a share includes other files, **Skip audio** keeps them without
   sending the recordings to a provider.
-* **Hosts:** local and saved remote hosts, pinning, renaming, removal,
-  reconnect/disconnect, host workspaces and saved/discovered remote sessions.
+* **Hosts:** tap the **Chats** title to switch between this device and paired hosts.
+  From the same picker you can pair, pin, rename or remove a host. **New chat**
+  offers a conversation on the selected host or an incognito chat on this device.
   Open **Workspace → Subagents** from a chat on a supported pmai or OpenCode
   host to see its agents' status and transcripts.
   Use `/remote serve --protocol forwiroh` in pmai, scan its QR or paste its connection link,

@@ -510,7 +510,10 @@ import Observation
         remote.disconnect()
         remote.selectedHostID = ""
         remote.conversationID = ""
-      case "closeIncognito": try chat.closeIncognitoChat()
+      case "closeIncognito":
+        guard chat.isIncognito else { return }
+        try chat.closeIncognitoChat()
+        if !value("hostID").isEmpty { remote.selectHost(value("hostID")) }
       case "open":
         guard let id = UUID(uuidString: value("id")) else { throw CocoaError(.coderInvalidValue) }
         try chat.openChat(id, restoreDraft: value("restoreDraft") == "true")
