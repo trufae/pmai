@@ -278,12 +278,26 @@ private val workspaceLocationSaver = listSaver<RemoteWorkspaceLocation?, String>
         state.activeTitle.takeUnless { state.isIncognito }.orEmpty(),
         currentChatAcceptsImages = state.canAttachImagesTo(state.draftKey),
         addToDraft = { key -> model.incomingShares.addToDraft(key, state.canAttachImagesTo(key)) },
-        importArchive = model.conversationFiles::import, dismiss = model.incomingShares::dismiss,
+        importArchive = model.conversationFiles::import, importWebXdc = model.incomingShares::importWebXdc,
+        dismiss = model.incomingShares::dismiss,
         extractDocumentText = model.incomingShares::extractDocumentText, useOriginalDocuments = model.incomingShares::useOriginalDocuments,
         transcriptionProviders = state.providers.filter { it.kind == "openai" && it.baseURL.isNotBlank() },
         selectedProviderID = state.selectedProviderID, transcribeAudio = model.incomingShares::transcribeAudio,
         transcribeOnDevice = model.incomingShares::transcribeOnDevice,
         skipAudio = model.incomingShares::skipAudio, cancelTextExtraction = model.incomingShares::cancelTextExtraction)
+    LaunchedEffect(share.installedWebXdcID) {
+        if (share.installedWebXdcID != null) {
+            model.terminals.dismiss()
+            providerRoute = null
+            remoteSettingsTarget = null
+            workspaceTarget = null
+            runningApp = ""
+            addingHost = false
+            showHosts = false
+            conversationFiles = false
+            navigate(Destination.Apps)
+        }
+    }
     LaunchedEffect(share.added) {
         val target = share.added ?: return@LaunchedEffect
         model.incomingShares.takeDraft()
@@ -426,7 +440,8 @@ private val workspaceLocationSaver = listSaver<RemoteWorkspaceLocation?, String>
                             onCreate = {
                                 if (openingWebXdcChatID == null) openingWebXdcChatID = model.startWebXdcChat()
                             },
-                            onOpen = { runningApp = it })
+                            onOpen = { runningApp = it }, installedAppID = share.installedWebXdcID,
+                            onReviewInstalledApp = model.incomingShares::takeInstalledWebXdc)
                         Destination.Settings -> key(state.remote.hostID, state.remote.conversationID) {
                             SettingsScreen(state, model, theme, onTheme,
                                 onProviders = { providerRoute = ProviderRoute.ChooseModel },

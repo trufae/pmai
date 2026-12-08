@@ -33,7 +33,7 @@ import java.util.Locale
 
 @Composable internal fun IncomingShareReview(
     share: IncomingShareState, currentKey: String?, currentTitle: String, currentChatAcceptsImages: Boolean,
-    addToDraft: (String?) -> Unit, importArchive: (Uri) -> Unit, dismiss: () -> Unit,
+    addToDraft: (String?) -> Unit, importArchive: (Uri) -> Unit, importWebXdc: () -> Unit, dismiss: () -> Unit,
     extractDocumentText: (List<Uri>) -> Unit, useOriginalDocuments: () -> Unit,
     transcriptionProviders: List<ProviderInfo>, selectedProviderID: String,
     transcribeAudio: (List<Uri>, ProviderInfo, String) -> Unit, transcribeOnDevice: (List<Uri>, Locale, Boolean) -> Unit,
@@ -54,6 +54,20 @@ import java.util.Locale
                 TextButton(onClick = { dismiss(); importArchive(content.uris.single()) }) { Text("Import") }
             },
             dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } })
+        return
+    }
+    if (content.webXdc) {
+        AlertDialog(onDismissRequest = dismiss, title = { Text("Import WebXDC app?") }, text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Review the app in Apps before running it.")
+                if (share.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                share.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            }
+        }, confirmButton = {
+            TextButton(onClick = importWebXdc, enabled = !share.busy) { Text("Import") }
+        }, dismissButton = {
+            TextButton(onClick = dismiss, enabled = !share.busy) { Text("Cancel") }
+        })
         return
     }
     val context = LocalContext.current

@@ -172,7 +172,8 @@ native build automatically. Each variant has separate staged native libraries.
 * **Apps:** tap **Create** to open a local chat with WebXDC tools and a Hello
   World draft. Review and send it, then approve tool calls to save the app in
   **Apps**. You can also import `.xdc` files using Android Files, or browse the selected
-  remote workspace and download an archive through MaiACP. Tap an app to review
+  remote workspace and download an archive through MaiACP. You can also send a
+  WebXDC file to PocketMai from Android's share sheet. Tap an app to review
   its permissions or choose a saved revision before running it. **Share .xdc**
   exports the active revision's files. Apps run in WebView
   with distinct HTTPS origins and storage, persisted/replayed status updates,

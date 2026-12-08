@@ -51,6 +51,10 @@ data class XdcRevision(val number: Int, val note: String, val date: Double)
 data class XdcApp(val id: String, val name: String, val description: String, val revision: Int? = null,
     val revisions: List<XdcRevision> = emptyList())
 
+internal const val webXdcMime = "application/webxdc+zip"
+internal fun isWebXdcMime(mime: String?): Boolean =
+    webXdcMime.equals(mime, ignoreCase = true) || "application/x-webxdc".equals(mime, ignoreCase = true)
+
 internal class XdcLibrary(private val context: Context) {
     private val root = context.filesDir.resolve("webxdc").apply { mkdirs() }
     fun directory(id: String): File {
@@ -122,7 +126,7 @@ internal class XdcLibrary(private val context: Context) {
 }
 
 @Composable fun WebXdcLibrary(state: AppState, model: MaiViewModel, canCreate: Boolean, onCreate: () -> Unit,
-    onOpen: (String) -> Unit) {
+    onOpen: (String) -> Unit, installedAppID: String? = null, onReviewInstalledApp: () -> Unit = {}) {
     val context = LocalContext.current
     val library = remember { XdcLibrary(context) }
     var apps by remember { mutableStateOf(emptyList<XdcApp>()) }
@@ -133,9 +137,20 @@ internal class XdcLibrary(private val context: Context) {
     var removing by remember { mutableStateOf<XdcApp?>(null) }
     var browsing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(Unit) {
-        try { apps = withContext(Dispatchers.IO) { library.apps() } }
-        catch (e: Exception) { error = e.localizedMessage.orEmpty() }
+    LaunchedEffect(installedAppID) {
+        if (installedAppID == null && apps.isNotEmpty()) return@LaunchedEffect
+        try {
+            apps = withContext(Dispatchers.IO) { library.apps() }
+            if (installedAppID != null) {
+                if (apps.any { it.id == installedAppID }) reviewingID = installedAppID
+                else error = "The imported app could not be opened."
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            error = failure.localizedMessage ?: "PocketMai could not load your apps."
+        }
+        if (installedAppID != null) onReviewInstalledApp()
     }
     LaunchedEffect(state.remote.downloadPath) {
         if (state.remote.downloadPath.isNotEmpty()) {
@@ -264,7 +279,7 @@ internal class XdcLibrary(private val context: Context) {
                                     val file = withContext(Dispatchers.IO) { library.export(app) }
                                     val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
                                     val send = Intent(Intent.ACTION_SEND).apply {
-                                        type = "application/webxdc+zip"
+                                        type = webXdcMime
                                         putExtra(Intent.EXTRA_STREAM, uri)
                                         clipData = ClipData.newRawUri(file.name, uri)
                                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)

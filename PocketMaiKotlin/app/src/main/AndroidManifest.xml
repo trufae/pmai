@@ -48,6 +48,19 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="application/vnd.pocketmai+json" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/webxdc+zip" />
+                <data android:mimeType="application/x-webxdc" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:mimeType="application/webxdc+zip" />
+                <data android:mimeType="application/x-webxdc" />
+            </intent-filter>
         </activity>
         <activity android:name=".MarkdownViewerActivity" android:exported="true" android:label="PocketMai Markdown">
             <intent-filter>

@@ -21,6 +21,8 @@ import java.util.Locale
 import java.util.UUID
 
 internal data class SharedContent(val text: String, val uris: List<Uri>, val archive: Boolean, val mime: String? = null) {
+    val webXdc get() = isWebXdcMime(mime)
+
     fun bundle() = Bundle().apply {
         putString("text", text)
         putParcelableArrayList("uris", ArrayList(uris))
@@ -42,6 +44,7 @@ private enum class TextExtraction { Document, OnDeviceAudio, ProviderAudio }
 
 internal data class IncomingShareState(
     val content: SharedContent? = null, val adding: Boolean = false, val error: String? = null, val added: SharedDraft? = null,
+    val installedWebXdcID: String? = null,
     val processingText: String? = null, val documentText: SharedFileText? = null, val audioText: SharedFileText? = null,
     val skippedAudio: List<Uri> = emptyList(),
 ) {
@@ -78,6 +81,32 @@ internal class IncomingShares(
     }
 
     fun takeDraft() { mutableState.value = state.value.copy(added = null) }
+
+    fun takeInstalledWebXdc() { mutableState.value = state.value.copy(installedWebXdcID = null) }
+
+    fun importWebXdc() {
+        val current = state.value
+        val content = current.content ?: return
+        if (current.busy || !content.webXdc) return
+        val uri = content.uris.singleOrNull() ?: return
+        mutableState.value = current.copy(adding = true, error = null)
+        scope.launch {
+            try {
+                val app = withContext(Dispatchers.IO) { XdcLibrary(context).import(uri) }
+                val latest = state.value
+                if (latest.content === content) {
+                    saved.remove<Bundle>(pendingKey)
+                    mutableState.value = IncomingShareState(installedWebXdcID = app.id)
+                } else mutableState.value = latest.copy(adding = false)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                val latest = state.value
+                mutableState.value = latest.copy(adding = false, error = if (latest.content === content)
+                    failure.localizedMessage ?: "PocketMai could not import this app." else latest.error)
+            }
+        }
+    }
 
     fun useOriginalDocuments() { mutableState.value = state.value.copy(documentText = null, error = null) }
 
@@ -122,7 +151,7 @@ internal class IncomingShares(
     private fun extractText(uris: List<Uri>, kind: TextExtraction, extract: suspend (Uri) -> String) {
         val current = state.value
         val content = current.content ?: return
-        if (current.busy || content.archive || uris.isEmpty() || !current.remainingFiles.containsAll(uris)) return
+        if (current.busy || content.archive || content.webXdc || uris.isEmpty() || !current.remainingFiles.containsAll(uris)) return
         val description = if (kind == TextExtraction.Document) "Extracting text…" else "Transcribing audio…"
         mutableState.value = current.copy(processingText = description, error = null)
         textOperation = scope.launch {
@@ -160,7 +189,7 @@ internal class IncomingShares(
     fun addToDraft(currentKey: String?, canAttachImages: Boolean) {
         val current = state.value
         val content = current.content ?: return
-        if (current.busy || content.archive || currentKey?.isIncognitoDraft() == true) return
+        if (current.busy || content.archive || content.webXdc || currentKey?.isIncognitoDraft() == true) return
         val target = if (currentKey != null) SharedDraft(currentKey) else {
             val id = UUID.randomUUID().toString().uppercase(Locale.ROOT)
             SharedDraft(localDraftKey(id), newChatID = id)
@@ -212,9 +241,11 @@ internal class IncomingShares(
         fun read(intent: Intent): SharedContent? {
             // Some Sharesheet sources provide ClipData in addition to EXTRA_STREAM.
             @Suppress("DEPRECATION")
-            val streams: List<Uri> = if (intent.action == Intent.ACTION_SEND_MULTIPLE)
-                intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM).orEmpty()
-                else listOfNotNull(intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))
+            val streams: List<Uri> = when (intent.action) {
+                Intent.ACTION_SEND_MULTIPLE -> intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM).orEmpty()
+                Intent.ACTION_VIEW -> listOfNotNull(intent.data)
+                else -> listOfNotNull(intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))
+            }
             val clip = intent.clipData
             val uris = if (streams.isNotEmpty()) streams.distinct() else
                 (0 until (clip?.itemCount ?: 0)).mapNotNull { clip?.getItemAt(it)?.uri }.distinct()
@@ -223,9 +254,11 @@ internal class IncomingShares(
             val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
                 ?: clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString().orEmpty()
             require(text.length <= maximumSharedText) { "This text is too long to share directly. Share it as a text file." }
-            val archive = intent.type == "application/vnd.pocketmai+json"
+            val mime = intent.type ?: webXdcMime.takeIf { intent.action == Intent.ACTION_VIEW }
+            val archive = mime == "application/vnd.pocketmai+json"
             require(!archive || uris.size == 1) { "Choose one PocketMai file to import." }
-            return if (text.isBlank() && uris.isEmpty()) null else SharedContent(text, uris, archive, intent.type)
+            require(!isWebXdcMime(mime) || uris.size == 1) { "Choose one WebXDC app to import." }
+            return if (text.isBlank() && uris.isEmpty()) null else SharedContent(text, uris, archive, mime)
         }
     }
 }

@@ -1,5 +1,6 @@
 package org.mai.kotlin
 
+import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
@@ -104,7 +105,12 @@ class MainActivity : ComponentActivity() {
         }
         when (intent.action) {
             Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE -> model.incomingShares.receive(intent)
-            Intent.ACTION_VIEW -> invitation = intent.dataString?.takeIf { it.startsWith("pmai-acp://connect/") }.orEmpty()
+            Intent.ACTION_VIEW -> {
+                if (intent.data?.scheme == ContentResolver.SCHEME_CONTENT &&
+                    (intent.type == null || isWebXdcMime(intent.type))) {
+                    model.incomingShares.receive(intent)
+                } else invitation = intent.dataString?.takeIf { it.startsWith("pmai-acp://connect/") }.orEmpty()
+            }
         }
     }
     override fun onStop() {
