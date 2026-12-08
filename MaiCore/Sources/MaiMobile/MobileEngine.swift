@@ -24,6 +24,7 @@ import Observation
   private var sendReceipt: (id: UUID, accepted: Bool)?
   private var alertOpenReceipt: (id: UUID, opened: Bool)?
   private var providerUpdateReceipt: (id: UUID, error: String)?
+  private var agentSaveReceipt: (id: UUID, error: String)?
   private var deletedChat: (id: UUID, chatID: String, hostID: String)?
   private var worktreeOpenReceipt: (id: UUID, error: String, created: Bool)?
   @ObservationIgnored private var alertOpenRequest: UUID?
@@ -361,6 +362,7 @@ import Observation
   public func execute(_ json: String) {
     var requestID: UUID?
     var providerUpdateID: UUID?
+    var agentSaveID: UUID?
     var remoteSend = false
     do {
       let command = try JSONDecoder().decode([String: String].self, from: Data(json.utf8))
@@ -630,14 +632,20 @@ import Observation
         guard let id = UUID(uuidString: value("id")) else { throw CocoaError(.coderInvalidValue) }
         try tools.webxdc.remove(id)
       case "saveAgentProfile":
+        agentSaveID = UUID(uuidString: value("agentSaveID"))
         let id = UUID(uuidString: value("id"))
         let promptID = UUID(uuidString: value("promptID"))
         guard value("id").isEmpty || id != nil else { throw PortableChatError.agentUnavailable }
         guard value("promptID").isEmpty || promptID != nil else { throw PortableChatError.agentPromptUnavailable }
         let tools = try JSONDecoder().decode(Set<String>.self, from: Data(value("tools").utf8))
         let servers = try JSONDecoder().decode(Set<String>.self, from: Data(value("mcpServers").utf8))
-        try chat.saveAgentProfile(.init(id: id ?? UUID(), name: value("name"), providerID: value("providerID"),
-          model: value("model"), promptID: promptID, toolNames: tools, mcpServerIDs: servers), creating: id == nil)
+        let profile = PortableAgentProfile(id: id ?? UUID(), name: value("name"), providerID: value("providerID"),
+          model: value("model"), promptID: promptID, toolNames: tools, mcpServerIDs: servers)
+        let creating = id == nil || value("creating") == "true"
+        if !creating || !chat.agentProfiles.contains(profile) {
+          try chat.saveAgentProfile(profile, creating: creating)
+        }
+        if let agentSaveID { agentSaveReceipt = (agentSaveID, "") }
       case "removeAgentProfile":
         guard let id = UUID(uuidString: value("id")) else { throw PortableChatError.agentUnavailable }
         try chat.removeAgentProfile(id)
@@ -730,6 +738,8 @@ import Observation
     } catch {
       if let providerUpdateID {
         providerUpdateReceipt = (providerUpdateID, error.localizedDescription)
+      } else if let agentSaveID {
+        agentSaveReceipt = (agentSaveID, error.localizedDescription)
       } else {
         if let requestID { sendReceipt = (requestID, false) }
         if remoteSend { remote.error = error.localizedDescription }
@@ -796,6 +806,7 @@ import Observation
           "promptID": $0.promptID?.uuidString ?? "", "tools": $0.toolNames.sorted(),
           "mcpServers": $0.mcpServerIDs.sorted()] as [String: Any]
       },
+      "agentSaveReceipt": agentSaveReceipt.map { ["id": $0.id.uuidString, "error": $0.error] } as Any? ?? NSNull(),
       "currentAgentName": PortableAgentProfile.owns(chat.chat.primaryAgent) ? chat.chat.primaryAgent.displayName : "",
       "deletedChat": deletedChat.map {
         ["id": $0.id.uuidString, "chatID": $0.chatID, "hostID": $0.hostID]

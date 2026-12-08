@@ -41,7 +41,11 @@ data class ChatSummary(
 )
 data class ProviderInfo(val id: String, val name: String, val baseURL: String, val apiKey: String, val model: String,
     val kind: String = "openai")
-data class ProviderUpdateReceipt(val id: String, val error: String)
+data class SettingsUpdateReceipt(val id: String, val error: String) {
+    companion object {
+        fun decode(json: JSONObject?) = json?.let { SettingsUpdateReceipt(it.getString("id"), it.getString("error")) }
+    }
+}
 data class ChatFolder(val id: String, val name: String)
 data class ToolGroupInfo(val id: String, val name: String, val description: String, val enabled: Boolean, val tools: List<String>)
 data class Prompt(val id: String, val name: String, val text: String)
@@ -125,7 +129,8 @@ data class AppState(
     val agent: AgentState = AgentState(),
     val providers: List<ProviderInfo> = emptyList(), val selectedProviderID: String = "",
     val hasUnavailableProvider: Boolean = false,
-    val providerUpdateReceipt: ProviderUpdateReceipt? = null,
+    val providerUpdateReceipt: SettingsUpdateReceipt? = null,
+    val agentSaveReceipt: SettingsUpdateReceipt? = null,
     val folders: List<ChatFolder> = emptyList(), val folderID: String = "all",
     val pebble: PebbleState = PebbleState(),
     val sendReceiptID: String = "", val sendAccepted: Boolean = false,
@@ -163,9 +168,8 @@ data class AppState(
             }
             return AppState(
                 ready = j.optBoolean("ready"), awake = j.optBoolean("awake"), error = j.optString("error"),
-                providerUpdateReceipt = j.optJSONObject("providerUpdateReceipt")?.let {
-                    ProviderUpdateReceipt(it.getString("id"), it.getString("error"))
-                },
+                providerUpdateReceipt = SettingsUpdateReceipt.decode(j.optJSONObject("providerUpdateReceipt")),
+                agentSaveReceipt = SettingsUpdateReceipt.decode(j.optJSONObject("agentSaveReceipt")),
                 hasUnavailableProvider = j.optBoolean("hasUnavailableProvider"),
                 pebble = PebbleState.decode(j.optJSONObject("pebble")),
                 sendReceiptID = receipt?.optString("id").orEmpty(), sendAccepted = receipt?.optBoolean("accepted") == true,

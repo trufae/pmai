@@ -14,7 +14,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
@@ -22,6 +25,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import org.json.JSONArray
 import org.json.JSONObject
 import org.mai.kotlin.generated.MaiKotlinBridge
+import java.util.Locale
 import java.util.UUID
 import kotlin.coroutines.resume
 
@@ -86,6 +90,7 @@ data class AgentProfile(val id: String, val name: String, val providerID: String
 
 @Composable private fun EditAgentProfile(state: AppState, profile: AgentProfile?, model: MaiViewModel, onClose: () -> Unit) {
     val id = profile?.id.orEmpty()
+    val profileID = rememberSaveable(id) { id.ifEmpty { UUID.randomUUID().toString().uppercase(Locale.ROOT) } }
     var name by rememberSaveable(id) { mutableStateOf(profile?.name.orEmpty()) }
     var providerID by rememberSaveable(id) { mutableStateOf(profile?.providerID ?: state.selectedProviderID) }
     var modelID by rememberSaveable(id) { mutableStateOf(profile?.model ?: state.model) }
@@ -96,29 +101,45 @@ data class AgentProfile(val id: String, val name: String, val providerID: String
     var showTools by rememberSaveable(id) { mutableStateOf(false) }
     var showSkills by rememberSaveable(id) { mutableStateOf(false) }
     var showServers by rememberSaveable(id) { mutableStateOf(false) }
+    var saveRequestID by rememberSaveable(id) { mutableStateOf<String?>(null) }
+    var saveError by rememberSaveable(id) { mutableStateOf("") }
+    var saving by remember { mutableStateOf(false) }
     val provider = state.providers.firstOrNull { it.id == providerID }
     val prompt = state.prompts.firstOrNull { it.id == promptID }
-    val canSave = name.isNotBlank() && provider != null && modelID.isNotBlank() && (promptID.isEmpty() || prompt != null)
-    ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    val canSave = !saving && name.isNotBlank() && provider != null && modelID.isNotBlank() && (promptID.isEmpty() || prompt != null)
+    val receipt = state.agentSaveReceipt
+    val created = profile == null && state.agentProfiles.any { it.id == profileID }
+    LaunchedEffect(receipt, saveRequestID, created) {
+        if (receipt != null && receipt.id == saveRequestID) {
+            saving = false
+            saveRequestID = null
+            saveError = receipt.error
+            if (receipt.error.isEmpty()) onClose()
+        } else if (created) onClose()
+    }
+    ModalBottomSheet(onDismissRequest = { if (!saving) onClose() }, sheetState = rememberModalBottomSheetState(
+        skipPartiallyExpanded = true, confirmValueChange = { !saving || it != SheetValue.Hidden },
+    )) {
         LazyColumn(Modifier.fillMaxWidth().imePadding(), contentPadding = PaddingValues(24.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item {
                 Text(if (id.isEmpty()) "New agent" else "Edit agent", style = MaterialTheme.typography.titleLarge)
                 OutlinedTextField(name, { name = it }, label = { Text("Agent name") }, singleLine = true,
-                    modifier = Modifier.fillMaxWidth())
+                    enabled = !saving, modifier = Modifier.fillMaxWidth())
             }
             item {
-                AgentOption("Provider", provider?.name ?: "Choose a provider", state.providers.map { it.id to it.name }) { choice ->
+                AgentOption("Provider", provider?.name ?: "Choose a provider", state.providers.map { it.id to it.name },
+                    enabled = !saving) { choice ->
                     if (choice != providerID) {
                         providerID = choice
                         modelID = state.providers.firstOrNull { it.id == choice }?.model.orEmpty()
                     }
                 }
                 OutlinedTextField(modelID, { modelID = it }, label = { Text("Model ID") }, singleLine = true,
-                    modifier = Modifier.fillMaxWidth())
-                TextButton(enabled = provider != null, onClick = { choosingModel = true }) { Text("Find models") }
+                    enabled = !saving, modifier = Modifier.fillMaxWidth())
+                TextButton(enabled = !saving && provider != null, onClick = { choosingModel = true }) { Text("Find models") }
                 AgentOption("System prompt", prompt?.name ?: if (promptID.isEmpty()) "None" else "Choose a system prompt",
-                    listOf("" to "None") + state.prompts.map { it.id to it.name }) { promptID = it }
+                    listOf("" to "None") + state.prompts.map { it.id to it.name }, enabled = !saving) { promptID = it }
             }
             item {
                 if (!state.agent.enabled) Text("Enable tools in Settings to use these selections during a chat.",
@@ -128,29 +149,35 @@ data class AgentProfile(val id: String, val name: String, val providerID: String
             if (showTools) items(state.agent.tools, key = { "tool:${it.name}" }) { tool ->
                 val available = tool.enabled && state.agent.groups.none { !it.enabled && tool.name in it.tools }
                 AgentCheck(tool.name, if (available) tool.description else "Disabled in device settings",
-                    tool.name in enabledTools) { enabledTools = enabledTools.toggle(tool.name) }
+                    tool.name in enabledTools, enabled = !saving) { enabledTools = enabledTools.toggle(tool.name) }
             }
             item {
                 AgentSection("Skills", state.agent.skills.count { it.toolName in enabledTools }, showSkills) { showSkills = !showSkills }
             }
             if (showSkills) items(state.agent.skills, key = { "skill:${it.name}" }) { skill ->
                 AgentCheck(skill.name, if (skill.enabled) skill.description else "Disabled in device settings",
-                    skill.toolName in enabledTools) { enabledTools = enabledTools.toggle(skill.toolName) }
+                    skill.toolName in enabledTools, enabled = !saving) { enabledTools = enabledTools.toggle(skill.toolName) }
             }
             if (state.agent.servers.isNotEmpty()) {
                 item { AgentSection("MCP servers", enabledServers.size, showServers) { showServers = !showServers } }
                 if (showServers) items(state.agent.servers, key = { "mcp:${it.id}" }) { server ->
                     AgentCheck(server.name, if (server.enabled) server.url else "Disabled in Settings",
-                        server.id in enabledServers) { enabledServers = enabledServers.toggle(server.id) }
+                        server.id in enabledServers, enabled = !saving) { enabledServers = enabledServers.toggle(server.id) }
                 }
             }
             item {
+                if (saveError.isNotBlank()) Text(saveError, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    color = MaterialTheme.colorScheme.error)
                 Button(enabled = canSave, modifier = Modifier.fillMaxWidth(), onClick = {
-                    model.command("saveAgentProfile", "id" to id, "name" to name, "providerID" to providerID,
+                    val requestID = UUID.randomUUID().toString().uppercase(Locale.ROOT)
+                    saveRequestID = requestID
+                    saveError = ""
+                    saving = true
+                    model.command("saveAgentProfile", "agentSaveID" to requestID,
+                        "id" to profileID, "creating" to (profile == null).toString(), "name" to name, "providerID" to providerID,
                         "model" to modelID, "promptID" to promptID, "tools" to JSONArray(enabledTools).toString(),
                         "mcpServers" to JSONArray(enabledServers).toString())
-                    onClose()
-                }) { Text("Save agent") }
+                }) { Text(if (saving) "Saving…" else "Save agent") }
             }
         }
     }
@@ -221,13 +248,15 @@ private suspend fun requestProviderModels(providerID: String): List<String> {
     return List(models.length(), models::getString)
 }
 
-@Composable private fun AgentOption(label: String, current: String, options: List<Pair<String, String>>, select: (String) -> Unit) {
+@Composable private fun AgentOption(
+    label: String, current: String, options: List<Pair<String, String>>, enabled: Boolean, select: (String) -> Unit,
+) {
     var expanded by remember { mutableStateOf(false) }
     Box {
         ListItem(headlineContent = { Text(label) }, supportingContent = {
             if (current.isNotBlank()) Text(current, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }, trailingContent = { Icon(Icons.Outlined.ArrowDropDown, null) },
-            modifier = Modifier.clickable(enabled = options.isNotEmpty(), role = Role.Button) { expanded = true })
+            modifier = Modifier.clickable(enabled = enabled && options.isNotEmpty(), role = Role.Button) { expanded = true })
         DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
             options.forEach { (id, name) ->
                 DropdownMenuItem(text = { Text(name) }, onClick = { expanded = false; select(id) })
@@ -242,10 +271,10 @@ private suspend fun requestProviderModels(providerID: String): List<String> {
         modifier = Modifier.clickable(role = Role.Button, onClick = toggle))
 }
 
-@Composable private fun AgentCheck(name: String, description: String, checked: Boolean, toggle: () -> Unit) {
+@Composable private fun AgentCheck(name: String, description: String, checked: Boolean, enabled: Boolean, toggle: () -> Unit) {
     ListItem(headlineContent = { Text(name) }, supportingContent = { Text(description, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-        leadingContent = { Checkbox(checked, onCheckedChange = null) },
-        modifier = Modifier.toggleable(value = checked, role = Role.Checkbox) { toggle() })
+        leadingContent = { Checkbox(checked, onCheckedChange = null, enabled = enabled) },
+        modifier = Modifier.toggleable(value = checked, enabled = enabled, role = Role.Checkbox) { toggle() })
 }
 
 private fun List<String>.toggle(value: String) = ArrayList(if (value in this) this - value else this + value)
