@@ -483,6 +483,22 @@ private typealias RemoteMessage = ACPConversationMessage
     scheduleReconnect()
   }
 
+  func resumeConnectionOnNetworkAvailability(hostID: String, chatID: String) async {
+    guard hostID == selectedHostID, chatID == conversationID, let index,
+      bookmarks[index].sessions.contains(where: { $0.id == chatID && $0.sessionID != nil }) else { return }
+    let attempt = generation
+    if bookmarks[index].profile.url.scheme == "forwiroh" {
+      await ForwirohRemote.shared.networkChanged()
+    }
+    guard generation == attempt, !connected else { return }
+    if shouldReconnect, operation == nil {
+      retryConversation(resetDelay: true)
+    } else if operation?.isCancelled == false {
+      // Give a connection already in flight a fresh retry budget if it fails.
+      reconnectDelay = 1
+    }
+  }
+
   func openWorktreeChat(hostID: String, source: String, path: String, sessionID: String) throws {
     guard selectedHostID == hostID, selectedFolder == source, let index,
       let chats = workspace.review.chatsInOpenWorktree(path) else {

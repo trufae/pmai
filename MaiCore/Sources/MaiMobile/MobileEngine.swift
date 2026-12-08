@@ -405,6 +405,10 @@ import Observation
       case "remoteNewChatAgents":
         remote.loadNewChatAgents(hostID: value("hostID"), cwd: value("cwd"))
       case "remoteForeground": remote.resumeConnectionOnForeground()
+      case "remoteNetworkAvailable":
+        let hostID = value("hostID")
+        let chatID = value("chatID")
+        Task { await remote.resumeConnectionOnNetworkAvailability(hostID: hostID, chatID: chatID) }
       case "remoteReconnect":
         remote.reconnectConversation(hostID: value("hostID"), chatID: value("chatID"))
       case "remoteCancelConnection":

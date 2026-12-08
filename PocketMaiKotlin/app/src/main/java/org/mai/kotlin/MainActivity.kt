@@ -2,7 +2,10 @@ package org.mai.kotlin
 
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.Bundle
+import android.os.Handler
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -17,12 +20,31 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 class MainActivity : ComponentActivity() {
     private val model: MaiViewModel by viewModels()
+    private val connectivity by lazy { getSystemService(ConnectivityManager::class.java) }
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var invitation by mutableStateOf("")
+
     override fun onStart() {
         super.onStart()
         val state = model.state.value
         model.chatNotifications.activityVisible(true, state)
-        if (state.isRemote && state.remote.conversationID.isNotEmpty()) model.command("remoteForeground")
+        val manager = connectivity
+        if (manager == null) {
+            if (state.isRemote && state.remote.conversationID.isNotEmpty()) model.command("remoteForeground")
+            return
+        }
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                if (networkCallback !== this) return
+                val remote = model.state.value.remote
+                if (remote.conversationID.isNotEmpty()) {
+                    model.command("remoteNetworkAvailable",
+                        "hostID" to remote.hostID, "chatID" to remote.conversationID)
+                }
+            }
+        }
+        networkCallback = callback
+        manager.registerDefaultNetworkCallback(callback, Handler(mainLooper))
     }
     override fun onResume() {
         super.onResume()
@@ -86,6 +108,9 @@ class MainActivity : ComponentActivity() {
         }
     }
     override fun onStop() {
+        val callback = networkCallback
+        networkCallback = null
+        if (callback != null) connectivity?.unregisterNetworkCallback(callback)
         if (!isChangingConfigurations) model.chatNotifications.activityVisible(false, model.state.value)
         (application as MaiApplication).repository.terminals.persist()
         super.onStop()
