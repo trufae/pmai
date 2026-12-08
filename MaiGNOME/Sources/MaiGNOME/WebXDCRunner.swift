@@ -17,10 +17,12 @@ final class GNOMEWebXDCRunner {
   }()
 
   private let window: Widget
+  let appID: UUID
 
   init(store: WebXDCStore, app: WebXDCAppInfo, parent: Widget,
     sendToChat: @escaping (String) -> Void, onClose: @escaping () -> Void) throws
   {
+    appID = app.id
     #if canImport(CWebKitGTK)
     let storage = store.appURL(app.id).appendingPathComponent("webkit", isDirectory: true)
     try FileManager.default.createDirectory(at: storage, withIntermediateDirectories: true)

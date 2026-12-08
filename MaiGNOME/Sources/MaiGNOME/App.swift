@@ -1436,7 +1436,9 @@ final class GNOMEWindow: @unchecked Sendable {
   private func openApps() {
     guard selection?.incognito != true else { return }
     if appLibrary == nil {
-      appLibrary = GNOMEWebXDCApps(store: webXDCStore, parent: window, launch: { [weak self] app in
+      appLibrary = GNOMEWebXDCApps(store: webXDCStore, parent: window, isRunning: { [weak self] id in
+        self?.runningApp?.appID == id
+      }, launch: { [weak self] app in
         self?.startApp(app)
       }, onClose: { [weak self] in self?.appLibrary = nil })
     }

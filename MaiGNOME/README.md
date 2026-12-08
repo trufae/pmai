@@ -38,6 +38,9 @@ The build shares SwiftPM's scratch directory with the CLI.
   The runner works offline and retains each app's own web storage and local
   status updates. `sendToChat` adds text to the draft of the chat that launched
   the app. Running apps requires a Linux build with WebKitGTK.
+- Choose **New App…** for a blank app, or **Manage** to edit files, switch or
+  restore revisions, and export the selected revision as a `.xdc` archive.
+  Saving source creates a new revision.
 
 The app uses `PMAI_HOME` and the normal project-local `.pmai` directories. Use
 `pmai-gnome --cd DIR --state STATE_DIR` for a project whose CLI chat storage was
