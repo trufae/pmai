@@ -122,6 +122,7 @@ data class AppState(
     val chats: List<ChatSummary> = emptyList(), val remote: RemoteState = RemoteState(),
     val agent: AgentState = AgentState(),
     val providers: List<ProviderInfo> = emptyList(), val selectedProviderID: String = "",
+    val hasUnavailableProvider: Boolean = false,
     val providerUpdateReceipt: ProviderUpdateReceipt? = null,
     val folders: List<ChatFolder> = emptyList(), val folderID: String = "all",
     val pebble: PebbleState = PebbleState(),
@@ -162,6 +163,7 @@ data class AppState(
                 providerUpdateReceipt = j.optJSONObject("providerUpdateReceipt")?.let {
                     ProviderUpdateReceipt(it.getString("id"), it.getString("error"))
                 },
+                hasUnavailableProvider = j.optBoolean("hasUnavailableProvider"),
                 pebble = PebbleState.decode(j.optJSONObject("pebble")),
                 sendReceiptID = receipt?.optString("id").orEmpty(), sendAccepted = receipt?.optBoolean("accepted") == true,
                 completedReply = ChatReplyCompletion.decode(j.optJSONObject("completedReply")),

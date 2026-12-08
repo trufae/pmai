@@ -912,7 +912,7 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                         val agent = state.remote.options.firstOrNull { it.id == "agent" }?.displayValue.orEmpty()
                         listOf(agent, state.remote.workspaceLabel).filter(String::isNotBlank).joinToString(" · ")
                     } else listOf(state.currentAgentName, state.model).filter(String::isNotBlank).joinToString(" · ")
-                        .ifBlank { "Choose a model" }
+                        .ifBlank { if (state.hasUnavailableProvider) "Choose a provider" else "Choose a model" }
                     val subtitle = if (savedChat?.isArchived == true) "Archived · $contextLabel" else contextLabel
                     Text(subtitle,
                         style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -980,7 +980,9 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
         else Surface(tonalElevation = 3.dp) {
             Column(Modifier.imePadding().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp)) {
                 if (!state.isRemote && state.model.isEmpty()) TextButton(onClick = onProviders) {
-                    Icon(Icons.Outlined.Settings, null); Spacer(Modifier.width(8.dp)); Text("Set up a provider")
+                    Icon(Icons.Outlined.Settings, null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (state.hasUnavailableProvider) "Choose another provider" else "Set up a provider")
                 }
                 if (hostDisconnected) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

@@ -542,7 +542,10 @@ import Observation
           apiKey: value("apiKey"), model: value("model"))
         if let providerUpdateID { providerUpdateReceipt = (providerUpdateID, "") }
         if value("discover") == "true" { chat.discoverModels() }
-      case "selectProvider": try chat.selectProvider(value("id"))
+      case "selectProvider":
+        providerUpdateID = UUID(uuidString: value("providerUpdateID"))
+        try chat.selectProvider(value("id"))
+        if let providerUpdateID { providerUpdateReceipt = (providerUpdateID, "") }
       case "removeProvider": try chat.removeProvider(value("id"))
       case "models": chat.discoverModels()
       case "model":
@@ -768,6 +771,7 @@ import Observation
       } as Any? ?? NSNull(),
       "selectedPromptID": chat.selectedPromptID,
       "selectedProviderID": chat.selectedProviderID,
+      "hasUnavailableProvider": chat.hasUnavailableProvider,
       "providerUpdateReceipt": providerUpdateReceipt.map {
         ["id": $0.id.uuidString, "error": $0.error]
       } as Any? ?? NSNull(),

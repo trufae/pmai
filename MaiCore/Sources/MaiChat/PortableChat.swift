@@ -86,6 +86,7 @@ public final class PortableChat {
   public private(set) var chats: [AgentChat] = []
   public private(set) var models: [ModelDescriptor] = []
   public private(set) var hasDiscoveredModels = false
+  public var hasUnavailableProvider: Bool { unavailableProviderID != nil }
   public private(set) var modelDiscoveryError: String?
   public private(set) var isGenerating = false
   public var activeReplyID: UUID? { isGenerating ? runID : nil }
@@ -113,7 +114,7 @@ public final class PortableChat {
   @ObservationIgnored private var modelTask: Task<Void, Never>?
   @ObservationIgnored private var runID: UUID?
   @ObservationIgnored private let runTurn: PortableAgentTurnHandler?
-  @ObservationIgnored private var unavailableProviderID: String?
+  private var unavailableProviderID: String?
   @ObservationIgnored private var beforeIncognito: (chat: AgentChat, draft: String)?
 
   public init(
@@ -179,26 +180,25 @@ public final class PortableChat {
     var provider = try providerConfiguration(baseURL: baseURL, apiKey: apiKey, model: model, existing: existing)
     if let name, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { provider.displayName = name }
     try persistProvider(provider)
-    self.baseURL = provider.baseURL?.absoluteString ?? ""
-    self.apiKey = provider.apiKey ?? ""
-    self.model = provider.defaultModel ?? ""
-    selectedProviderID = provider.id
-    unavailableProviderID = nil
-    resetModelDiscovery()
+    useProvider(provider, model: provider.defaultModel ?? "")
     status = "Provider saved"
   }
 
   public func selectProvider(_ id: String) throws {
     guard !isGenerating, !isLoadingModels else { throw PortableChatError.busy }
     guard let provider = providers.first(where: { $0.id == id }) else { throw CocoaError(.coderInvalidValue) }
+    try persistProvider(provider)
+    useProvider(provider, model: provider.defaultModel ?? "")
+  }
+
+  private func useProvider(_ provider: ConfiguredProvider, model: String) {
     configuration.provider = provider
-    selectedProviderID = id
+    selectedProviderID = provider.id
     unavailableProviderID = nil
     baseURL = provider.baseURL?.absoluteString ?? ""
     apiKey = provider.apiKey ?? ""
-    model = provider.defaultModel ?? ""
+    self.model = model
     resetModelDiscovery()
-    try saveSettings()
   }
 
   public func removeProvider(_ id: String) throws {
@@ -211,6 +211,7 @@ public final class PortableChat {
 
   public func chooseModel(_ id: String) throws {
     guard !isGenerating else { throw PortableChatError.busy }
+    guard !hasUnavailableProvider else { throw PortableChatError.providerUnavailable }
     var provider = configuration.provider
     provider.defaultModel = id
     try persistProvider(provider)
@@ -282,6 +283,9 @@ public final class PortableChat {
     if !incognito { beforeIncognito = nil }
     isIncognito = incognito
     privateReplyCompletionID = nil
+    if prepared == nil, !incognito, hasUnavailableProvider {
+      useProvider(configuration.provider, model: configuration.provider.defaultModel ?? "")
+    }
     chat = prepared ?? AgentChat(primaryAgent: currentAgent(preserveProfile: false))
     if let prepared { restoreSelection(from: prepared) }
     draft = ""
@@ -418,17 +422,12 @@ public final class PortableChat {
 
   private func restoreSelection(from saved: AgentChat) {
     if let provider = providers.first(where: { $0.id == saved.primaryAgent.provider.rawValue }) {
-      configuration.provider = provider
-      selectedProviderID = provider.id
-      baseURL = provider.baseURL?.absoluteString ?? ""
-      apiKey = provider.apiKey ?? ""
-      model = saved.primaryAgent.model
-      unavailableProviderID = nil
+      useProvider(provider, model: saved.primaryAgent.model)
     } else {
       unavailableProviderID = saved.primaryAgent.provider.rawValue
       model = ""
+      resetModelDiscovery()
     }
-    resetModelDiscovery()
     // A resumed chat keeps its prompt, even if the named template was edited.
     let matching = prompts.first { $0.text == saved.primaryAgent.instructions }
     let namedAgent = PortableAgentProfile.owns(saved.primaryAgent)
@@ -444,7 +443,7 @@ public final class PortableChat {
     }
     configuration.prompts = prompts
     configuration.selectedPromptID = selectedPromptID
-    if !namedAgent { configuration.provider.defaultModel = model }
+    if !namedAgent, !hasUnavailableProvider { configuration.provider.defaultModel = model }
   }
 
   public func discoverModels() {

@@ -36,8 +36,8 @@ private enum class ProviderPreset(val label: String, val baseURL: String) {
 }
 
 @Composable internal fun ProvidersScreen(state: AppState, model: MaiViewModel, startSetup: Boolean, onClose: () -> Unit) {
-    val selected = state.providers.firstOrNull { it.id == state.selectedProviderID }
-    var adding by rememberSaveable { mutableStateOf(startSetup && selected == null) }
+    val selected = state.providers.firstOrNull { !state.hasUnavailableProvider && it.id == state.selectedProviderID }
+    var adding by rememberSaveable { mutableStateOf(startSetup && selected == null && !state.hasUnavailableProvider) }
     var editingID by rememberSaveable { mutableStateOf(if (startSetup) selected?.id else null) }
     var pendingUpdateID by remember { mutableStateOf<String?>(null) }
     var updateError by rememberSaveable { mutableStateOf("") }
@@ -82,13 +82,19 @@ private enum class ProviderPreset(val label: String, val baseURL: String) {
             LazyColumn(Modifier.widthIn(max = 600.dp).fillMaxHeight(),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (state.hasUnavailableProvider) item {
+                    Text("This chat’s provider was removed. Select a provider below to continue.",
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (!adding && editing == null && !enterModel && updateError.isNotBlank()) item {
+                    Text(updateError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+                }
                 items(state.providers, key = { it.id }) { provider ->
                     OutlinedCard(Modifier.fillMaxWidth()) {
                         ListItem(headlineContent = { Text(provider.name) }, supportingContent = { Text(provider.baseURL) },
-                            leadingContent = { RadioButton(provider.id == state.selectedProviderID, onClick = null) },
+                            leadingContent = { RadioButton(provider.id == selected?.id, onClick = null) },
                             modifier = Modifier.clickable(enabled = enabled) {
-                                updateError = ""
-                                model.command("selectProvider", "id" to provider.id)
+                                update("selectProvider", "id" to provider.id)
                             },
                             trailingContent = {
                                 IconButton(onClick = { updateError = ""; editingID = provider.id }, enabled = enabled) {
@@ -136,9 +142,6 @@ private enum class ProviderPreset(val label: String, val baseURL: String) {
                         }
                         TextButton(onClick = { updateError = ""; enterModel = true }, enabled = canChooseModel) {
                             Text("Enter model ID")
-                        }
-                        if (!adding && editing == null && !enterModel && updateError.isNotBlank()) {
-                            Text(updateError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
                         }
                         if (models.size > 6) OutlinedTextField(
                             modelQuery, { modelQuery = it }, Modifier.fillMaxWidth().padding(top = 8.dp),
