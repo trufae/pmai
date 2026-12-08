@@ -19,12 +19,6 @@ val releaseName = checkNotNull(Regex("""MARKETING_VERSION = ([0-9.]+);""").find(
     .groupValues[1]
 val releaseBuild = checkNotNull(Regex("""CURRENT_PROJECT_VERSION = ([0-9]+);""").find(projectVersion))
     .groupValues[1].toInt()
-val iconDir = layout.buildDirectory.dir("generated/app-icon")
-val syncIcon by tasks.registering(Copy::class) {
-    from(rootProject.file("../PocketMai/Assets.xcassets/AppIcon.appiconset/icon-1024.png"))
-    into(iconDir.map { it.dir("drawable-nodpi") })
-    rename { "ic_launcher.png" }
-}
 val generateWebSdk by tasks.registering(Exec::class) {
     workingDir(rootDir)
     commandLine("python3", "scripts/stage-webxdc.py")
@@ -63,7 +57,7 @@ android {
         isCoreLibraryDesugaringEnabled = true
     }
     buildFeatures { compose = true }
-    sourceSets["main"].res.srcDir(iconDir)
+    sourceSets["main"].res.srcDir(rootProject.file("../appIcons/android/res"))
     sourceSets["main"].assets.srcDirs("src/main/assets", "build/generated/webxdc")
     val nativeNdk = System.getenv("ANDROID_NDK_HOME")?.let(::file)
         ?: rootProject.file(".deps/android-ndk-r30").takeIf { it.isDirectory }
@@ -74,7 +68,7 @@ android {
     packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
 }
 kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
-tasks.named("preBuild") { dependsOn(syncIcon, generateWebSdk) }
+tasks.named("preBuild") { dependsOn(generateWebSdk) }
 dependencies {
     implementation(project(":bridge"))
     implementation("org.connectbot:termlib:0.0.24")

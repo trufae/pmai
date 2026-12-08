@@ -13,17 +13,10 @@ if (hasReleaseSigning) {
     }
 }
 
-def bundledIcon = layout.buildDirectory.dir('generated/ios-icon')
-def syncIosIcon = tasks.register('syncIosIcon', Copy) {
-    from rootProject.file('../PocketMai/Assets.xcassets/AppIcon.appiconset/icon-1024.png')
-    into bundledIcon.map { it.dir('drawable-nodpi') }
-    rename { 'ic_launcher.png' }
-}
-
 android {
     namespace 'org.mai.pocketmai'
     compileSdk 35
-    sourceSets.main.res.srcDir bundledIcon
+    sourceSets.main.res.srcDir rootProject.file('../appIcons/android/res')
     // Use the same NDK as Swift so Gradle can strip packaged debug symbols.
     def ndkHome = System.getenv('ANDROID_NDK_HOME') ?: System.getenv('ANDROID_NDK_ROOT')
     if (ndkHome) {
@@ -68,8 +61,6 @@ android {
         resources { excludes += ['/META-INF/AL2.0', '/META-INF/LGPL2.1'] }
     }
 }
-
-tasks.named('preBuild') { dependsOn syncIosIcon }
 
 dependencies {
     implementation project(':composeui')

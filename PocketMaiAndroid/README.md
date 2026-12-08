@@ -17,8 +17,8 @@ stays pinned above the navigation bar and errors appear as alert dialogs.
 The window and Compose content follow the system light/dark setting. Settings
 also offers a saved System / Light / Dark app theme; switching preserves the
 chat draft and updates Material controls and system bar icon contrast.
-The APK bundles the same `icon-1024.png` from the iOS AppIcon asset catalog;
-Gradle copies it at build time, keeping one source of truth for both apps.
+The APK uses the same [adaptive launcher icon](../appIcons/android/res) as the
+Kotlin app.
 
 `MaiChat` in the MaiCore package owns portable application state. It reuses
 `OpenAIConfiguredProviderFactory`, `ChatProvider`, `SystemPrompt`,

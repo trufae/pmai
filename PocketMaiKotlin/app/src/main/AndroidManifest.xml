@@ -15,7 +15,7 @@
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <application android:name=".MaiApplication" android:label="PocketMai"
-        android:icon="@drawable/ic_launcher" android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher" android:allowBackup="false"
         android:supportsRtl="true" android:usesCleartextTraffic="true"
         android:theme="@style/Theme.PocketMai">
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop"
