@@ -155,14 +155,14 @@ def main():
                 assert 'error:' not in output, output
             return output
 
-        output = run(['/providers', '/longhelp provider'])
+        output = run(['/provider list', '/longhelp provider'])
         assert '--kind apple' in output and '--kind mlx' in output, output
         assert [p['id'] for p in json.loads(config.read_text())['providers']] == ['hello']
         assert not re.search(r'^\s*\*?\s*apple\s+Apple Intelligence\b', output, re.M), output
         assert not re.search(r'^\s*\*?\s*mlx\s+MLX Local\b', output, re.M), output
         if sys.platform == 'darwin':
             output = run(['/provider add apple --kind apple', '/provider add mlx --kind mlx',
-                          '/providers'])
+                          '/provider list'])
             assert re.search(r'^\s*\*?\s*apple\s+Apple Intelligence\b', output, re.M), output
             assert re.search(r'^\s*\*?\s*mlx\s+MLX Local\b', output, re.M), output
             output = run(['/provider use apple', '/model -chat'])

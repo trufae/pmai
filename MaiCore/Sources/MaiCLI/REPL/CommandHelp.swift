@@ -311,7 +311,7 @@ extension MaiCLI {
     /scan discovers OpenAI-compatible servers on your local network.
     Replace the example URL, YOUR_API_KEY, and MODEL with your settings.
     Use --api-key-file PATH to read a key from a file. Selections are saved.
-    /providers lists connections; /provider del ID removes one after switching away.
+    /provider list shows connections. Use /provider del ID after switching away.
     /help provider shows quick setup. /longhelp provider covers all options.
     /about shows this message again. https://github.com/trufae/pmai
     """#
@@ -392,8 +392,7 @@ extension MaiCLI {
       ("/projects", "List, manage, or switch projects"),
       ("/prompt", "Manage named system prompts"),
       ("/prompts", "List prompts and skills"),
-      ("/provider [ACTION]", "Show, switch, or configure providers"),
-      ("/providers", "List registered providers"),
+      ("/provider [ACTION]", "List, show, switch, or configure providers"),
       ("/ps [-a] [-p]", "Show shell processes and command history; -k PID kills one"),
       ("/queue", "Manage messages waiting for an agent"),
       ("/recover [N|clear]", "List, restore, or discard recovered input"),
@@ -436,7 +435,7 @@ extension MaiCLI {
   })
 
   static let commandHelpTopics = (Array(commandHelpByName.keys) + commandHelpAliases.keys
-    + ["provider add", "provider add acp", "set ui.toolcalls"]).sorted()
+    + ["provider add", "provider add acp", "provider list", "set ui.toolcalls"]).sorted()
 
   private static let replHelp = commandHelpEntries.map { entry in
     entry.usage.padding(toLength: max(29, entry.usage.count + 2), withPad: " ", startingAt: 0)
@@ -483,6 +482,8 @@ extension MaiCLI {
     case "provider": summary = providerHelp
     case "provider add": summary = providerAddHelp
     case "provider add acp": summary = acpProviderAddHelp
+    case "provider list":
+      summary = "/provider list shows connections, default models, and availability. The asterisk marks the active provider. Use /provider use ID to switch."
     default:
       guard let entry = commandHelpByName[canonical] else {
         await terminal.line("Unknown help topic '\(argument)'. Use /help to list commands.")
@@ -513,7 +514,6 @@ extension MaiCLI {
     case "provider": return providerLongHelp
     case "provider add": return providerAddLongHelp
     case "provider add acp": return acpProviderAddLongHelp
-    case "providers": return "/providers lists connections, default models, and availability. The asterisk marks the active provider. Use /provider use ID to switch."
     case "baseurl": return "/baseurl [ID] shows the effective URL for the active or named provider. Change the saved URL with /provider edit [ID]."
     case "theme": return themeHelp
     case "memory": return memoryHelp
@@ -727,7 +727,8 @@ extension MaiCLI {
     #"printf '/provider add acp opencode\n/model opencode::opencode/big-pickle\n/exit\n' | pmai"#
 
   private static let providerHelp = """
-    /providers               List saved connections
+    /provider                 Show the current connection
+    /provider list            List saved connections
     /provider use ID          Switch this chat to a connection
     /provider add             Show setup options
     /provider add acp agv     Add Antigravity (uses agy acp)
@@ -809,9 +810,10 @@ extension MaiCLI {
 
   private static let providerLongHelp = """
     Select a connection
-      /provider                    Show the current connection or open the picker
-      /providers                   List saved connections
+      /provider                    Show the current connection
+      /provider list               List saved connections
       /provider use ID             Select a provider and use its configured default model
+      /provider use                Open the connection picker in buffer mode
       /models ID                   List models on a provider
       /model ID::MODEL             Select a specific model
 

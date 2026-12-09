@@ -1,6 +1,5 @@
 import Foundation
 import MaiCore
-import MaiLocalProviders
 
 #if canImport(Android)
   import Android
@@ -168,7 +167,7 @@ extension MaiCLI {
     // plural catalog commands. Existing prompt/skill/chat editors keep their
     // own argument syntax.
     let editTargets = [
-      "/provider": "provider", "/providers": "provider",
+      "/provider": "provider",
       "/agent": "agent", "/agents": "agent",
       "/mcp": "mcp", "/mcps": "mcps",
     ]
@@ -267,28 +266,6 @@ extension MaiCLI {
       await handleThemeCommand(
         argument, configuration: &configuration, configurationPath: services.configurationPath,
         directory: services.themesDirectory, terminal: terminal)
-    case "/providers":
-      let providers = await runtime.availableProviders()
-      if providers.isEmpty {
-        await terminal.line("No providers configured. Type /about for setup commands.")
-        break
-      }
-      let rows = providers.map { provider in
-        let label = markdownTableCell(provider.id.rawValue)
-        let selected = provider.id == session.profile.provider ? "**\\* \(label)**" : label
-        let configured = configuration?.providers.first { $0.id == provider.id.rawValue }
-        let baseURL =
-          (services.providerBaseURLs.url(for: provider.id.rawValue)
-          ?? configured?.baseURL)?.absoluteString ?? ""
-        let availability = configured.flatMap {
-          MaiLocalProvidersPlugin.availabilityMessage(for: $0.kind)
-        }.map { "unavailable: \($0)" } ?? ""
-        return [selected] + [provider.displayName, baseURL, provider.defaultModel ?? "", availability]
-          .map(markdownTableCell)
-      }
-      await terminal.table(.init(
-        headers: ["Provider", "Name", "Base URL", "Default model", "Status"],
-        alignments: Array(repeating: .leading, count: 5), rows: rows))
     case "/plugins":
       for plugin in await plugins.installedPlugins() {
         let capabilities = plugin.manifest.capabilities.map(\.rawValue).sorted().joined(

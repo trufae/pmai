@@ -138,9 +138,9 @@ extension MaiCLI {
       "/path sensitive ask", "/path sensitive deny", "/path sensitive allow",
       "/path symlinks ask", "/path symlinks deny", "/path symlinks allow",
       "/path hidden ask", "/path hidden deny", "/path hidden allow",
-      "/providers", "/models ", "/provider ", "/provider add ", "/provider del ", "/provider rename ",
+      "/models ", "/provider ", "/provider list", "/provider use ", "/provider add ", "/provider del ", "/provider rename ",
       "/scan", "/scan --help", "/help scan", "/provider scan ",
-      "/provider edit", "/providers edit", "/edit provider",
+      "/provider edit", "/edit provider",
       "/provider add local-apple --kind apple",
       "/provider add local-mlx --kind mlx", "/provider add chatgpt --kind chatgpt",
       "/provider login ", "/provider logout ", "/provider status ",
@@ -254,14 +254,12 @@ extension MaiCLI {
       values.append("/edit \(name)")
     }
     for provider in configuration?.providers ?? [] {
-      values.append("/provider \(provider.id)")
       values.append("/models \(provider.id)")
       for prefix in REPLModelCatalog.commandPrefixes {
         values.append("\(prefix)\(provider.id)::")
       }
       values.append("/edit provider \(provider.id)")
       values.append("/provider edit \(provider.id)")
-      values.append("/providers edit \(provider.id)")
       values.append("/provider rename \(provider.id) ")
       values.append("/provider del \(provider.id)")
     }

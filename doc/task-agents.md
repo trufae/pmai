@@ -27,7 +27,7 @@ elsewhere. `curl` requires the curl executable; `winhttp` is Windows-only.
 `/reset http.transport` restores `auto`. This setting controls provider requests;
 the `pmai -U` release updater uses its own URLSession.
 
-On macOS, Apple and MLX are built-in native providers. `/providers` reports
+On macOS, Apple and MLX are built-in native providers. `/provider list` reports
 availability; select `/model apple::on-device` or
 `/model mlx::LiquidAI/LFM2.5-1.2B-Instruct-MLX-4bit`. Neither needs a URL or an
 OpenAI key. Apple uses the model enabled in System Settings; MLX downloads an
@@ -84,7 +84,7 @@ A selector first matches a saved agent ID. Otherwise it names a model: `PROVIDER
 
 Slash commands save to the active configuration: `--config PATH`, a local `pmai.json`, or the default pmai configuration. No environment variables are needed to keep these choices.
 
-`/model MODEL` selects the model for chat and every task, replacing any task assignments with model-specific task agents. `/model -chat MODEL` keeps the task assignments unchanged. Both accept `PROVIDER::MODEL` or a bare model on the current provider; without a model they show the current selections. Selecting a model or using `/provider [use] ID` also saves the current agent as the default for future chats and runs. Use the task flags to override or clear one assignment afterward.
+`/model MODEL` selects the model for chat and every task, replacing any task assignments with model-specific task agents. `/model -chat MODEL` keeps the task assignments unchanged. Both accept `PROVIDER::MODEL` or a bare model on the current provider; without a model they show the current selections. Selecting a model or using `/provider use ID` also saves the current agent as the default for future chats and runs. Use the task flags to override or clear one assignment afterward.
 
 For one invocation:
 

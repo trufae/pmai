@@ -237,7 +237,7 @@ path.write_text(json.dumps(provider))
                          env={'EDITOR': f'python3 {editor}', 'TEST_EDIT_URL': 'not-a-url'}, error=True)
             assert 'baseURL must be an http:// or https:// URL' in output, output
             assert config.read_bytes() == before
-            run(['/providers edit remote'],
+            run(['/provider edit remote'],
                 env={'EDITOR': f'python3 {editor}', 'TEST_EDIT_DEFAULT_MODEL': 'remote-default'})
             remote = next(p for p in json.loads(config.read_text())['providers']
                           if p['id'] == 'remote')
@@ -270,7 +270,7 @@ path.write_text(json.dumps(provider))
             # Renaming preserves connection data, updates primary/task agents, and survives resume.
             previous_agents = json.loads(config.read_text())['agents']
             output = run(['/chat rename renamed-chat', '/provider rename remote renamed',
-                          '/providers', '/model', 'Renamed connection.'])
+                          '/provider list', '/model', 'Renamed connection.'])
             check_request('/edited/v1', 'file-key')
             assert 'Chat: renamed::org/model:tag' in output, output
             assert 'summary — renamed::summary-model' in output, output
@@ -335,8 +335,12 @@ path.write_text(json.dumps(value))
             saved = json.loads(config.read_text())
             for name in ('main', 'summary'):
                 assert next(a for a in saved['agents'] if a['id'] == name)['description'] == 'Edited through the agent alias.'
-            output = run(['/provider final', '/models final'])
+            output = run(['/provider use final', '/models final'])
             assert "Unknown provider 'final'" in output, output
+            assert 'Unknown provider action.' in run(['/provider local'])
+            output = run([f'/provider add acp {base}/acp-name/v1', '/provider use acp', '/baseurl'])
+            assert "Provider 'acp' saved." in output and f'{base}/acp-name/v1' in output, output
+            run(['/provider use local', '/provider del acp'])
             before = config.read_bytes()
             output = run(['/provider del missing'], error=True)
             assert 'missing' in output, output
@@ -346,7 +350,7 @@ path.write_text(json.dumps(value))
             assert config.read_bytes() == before
             for alias in ('delete', 'remove', 'del'):
                 output = run([f'/provider add disposable {base}/disposable/v1',
-                              f'/provider {alias} disposable', '/provider disposable'])
+                              f'/provider {alias} disposable', '/provider use disposable'])
                 assert "Provider 'disposable' removed (saved)." in output, output
                 assert "Unknown provider 'disposable'" in output, output
             print('PASS providers: qualified models, URL/key precedence, explicit overrides, '

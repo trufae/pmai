@@ -129,11 +129,12 @@ func pmaiRunReadOnly() async throws {
   let policy = PmaiCommandPolicy(readOnly: true)
   for command in [
     "/set", "/mcp list", "/tools list", "/theme list", "/help", "/stats", "/jobs", "/job tree",
-    "/path", "/pwd",
+    "/path", "/pwd", "/provider list",
   ] {
     #expect(allows(policy, command))
   }
   #expect(refusedIs(policy, "/model gpt-5", .notReadOnly("model")))
+  #expect(refusedIs(policy, "/provider use other", .notReadOnly("provider")))
   // The blocklist still wins over the allowlist.
   #expect(refusedIs(policy, "/exit", .blocked("exit")))
   let text = try message(

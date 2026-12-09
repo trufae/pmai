@@ -51,7 +51,7 @@ See the [Antigravity demo](acp.md#antigravity-demo) and
 [ACP setup for other agents](acp.md#other-acp-agents).
 The [Claude guide](claude.md) covers installation, model selection, reasoning
 effort, and disabling commit attribution.
-Use `/providers` to list connections and `/provider del ID` to remove an unused
+Use `/provider list` to list connections and `/provider del ID` to remove an unused
 one. `/help provider` gives a quick reference and `/longhelp provider` shows
 setup options, credentials, and examples.
 

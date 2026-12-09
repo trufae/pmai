@@ -37,7 +37,7 @@ extension MaiCLI {
     let provider = configuration?.providers.first { $0.id == id }
     if target != nil, provider == nil {
       await terminal.line(
-        "Unknown provider '\(id)'. /providers lists them.", to: .standardError)
+        "Unknown provider '\(id)'. /provider list lists them.", to: .standardError)
       return
     }
     if id == session.profile.provider.rawValue {

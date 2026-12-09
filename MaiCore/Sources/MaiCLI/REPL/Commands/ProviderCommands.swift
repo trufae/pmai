@@ -67,7 +67,36 @@ extension MaiCLI {
       await terminal.line("error: \(error.localizedDescription)", to: .standardError)
       return
     }
-    if fields.first?.lowercased() == "scan" {
+    let action = fields.first?.lowercased()
+    if action == "list" {
+      guard fields.count == 1 else {
+        await terminal.line("Usage: /provider list")
+        return
+      }
+      let providers = await runtime.availableProviders()
+      guard !providers.isEmpty else {
+        await terminal.line("No providers configured. Type /about for setup commands.")
+        return
+      }
+      let rows = providers.map { provider in
+        let label = markdownTableCell(provider.id.rawValue)
+        let selected = provider.id == session.profile.provider ? "**\\* \(label)**" : label
+        let configured = configuration?.providers.first { $0.id == provider.id.rawValue }
+        let baseURL =
+          (services.providerBaseURLs.url(for: provider.id.rawValue)
+          ?? configured?.baseURL)?.absoluteString ?? ""
+        let availability = configured.flatMap {
+          MaiLocalProvidersPlugin.availabilityMessage(for: $0.kind)
+        }.map { "unavailable: \($0)" } ?? ""
+        return [selected] + [provider.displayName, baseURL, provider.defaultModel ?? "", availability]
+          .map(markdownTableCell)
+      }
+      await terminal.table(.init(
+        headers: ["Provider", "Name", "Base URL", "Default model", "Status"],
+        alignments: Array(repeating: .leading, count: 5), rows: rows))
+      return
+    }
+    if action == "scan" {
       await handleProviderScanCommand(
         Array(fields.dropFirst()), session: session, runtime: runtime, plugins: plugins,
         configuration: &configuration, services: services, terminal: terminal)
@@ -75,24 +104,24 @@ extension MaiCLI {
     }
     let configurationPath = services.configurationPath
     let providerBaseURLs = services.providerBaseURLs
-    if let command = fields.first, ["login", "logout", "status"].contains(command) {
+    if let action, ["login", "logout", "status"].contains(action) {
       let id = fields.count == 2 ? fields[1] : session.profile.provider.rawValue
       guard fields.count <= 2,
         let provider = configuration?.providers.first(where: { $0.id == id }),
         provider.kind == .chatGPT
       else {
         await terminal.line(
-          "Usage: /provider \(command) CHATGPT_PROVIDER_ID (add one with /provider add chatgpt --kind chatgpt)"
+          "Usage: /provider \(action) CHATGPT_PROVIDER_ID (add one with /provider add chatgpt --kind chatgpt)"
         )
         return
       }
       let credentialsDirectory = services.themesDirectory.deletingLastPathComponent()
         .appendingPathComponent("chatgpt")
       await chatGPTAccountCommand(
-        command, provider: provider, directory: credentialsDirectory, terminal: terminal)
+        action, provider: provider, directory: credentialsDirectory, terminal: terminal)
       return
     }
-    guard !fields.isEmpty else {
+    guard let action else {
       guard !session.profile.provider.rawValue.isEmpty else {
         await terminal.line("No provider selected. Use /provider add for setup.")
         return
@@ -117,7 +146,7 @@ extension MaiCLI {
       return
     }
 
-    if ["del", "delete", "remove"].contains(fields[0].lowercased()) {
+    if ["del", "delete", "remove"].contains(action) {
       guard fields.count == 2 else {
         await terminal.line("Usage: /provider del ID")
         return
@@ -159,7 +188,7 @@ extension MaiCLI {
       return
     }
 
-    if fields[0].lowercased() == "rename" {
+    if action == "rename" {
       guard (2...3).contains(fields.count), var draft = configuration, let configurationPath else {
         await terminal.line("Usage: /provider rename [OLD] NEW")
         return
@@ -198,12 +227,19 @@ extension MaiCLI {
       return
     }
 
-    if fields[0] == "add" {
+    if action == "add" {
       guard fields.count >= 2 else {
         await showCommandHelp("provider add", detailed: false, terminal: terminal)
         return
       }
-      if fields[1].lowercased() == "acp" {
+      let endpoint = fields.dropFirst(2).first
+      let url = endpoint.flatMap { value -> URL? in
+        guard let parsed = URL(string: value),
+          ["http", "https"].contains(parsed.scheme?.lowercased() ?? ""), parsed.host != nil
+        else { return nil }
+        return parsed
+      }
+      if fields[1].lowercased() == "acp", url == nil, endpoint?.hasPrefix("--") != true {
         guard fields.count >= 3 else {
           await showCommandHelp("provider add acp", detailed: false, terminal: terminal)
           return
@@ -230,19 +266,11 @@ extension MaiCLI {
         } catch { await terminal.line("error: \(error.localizedDescription)", to: .standardError) }
         return
       }
-      var offset = 2
-      var url: URL?
-      if fields.count > offset, !fields[offset].hasPrefix("--") {
-        guard let parsed = URL(string: fields[offset]),
-          ["http", "https"].contains(parsed.scheme?.lowercased() ?? ""), parsed.host != nil
-        else {
-          await terminal.line("Usage: /provider add ID [BASE_URL] [--kind apple|mlx|chatgpt|openai|systemone] [--model MODEL] [--api-key KEY | --api-key-file PATH]")
-          return
-        }
-        url = parsed
-        offset += 1
+      if let endpoint, !endpoint.hasPrefix("--"), url == nil {
+        await terminal.line("Usage: /provider add ID [BASE_URL] [--kind apple|mlx|chatgpt|openai|systemone] [--model MODEL] [--api-key KEY | --api-key-file PATH]")
+        return
       }
-      let flags = Array(fields.dropFirst(offset))
+      let flags = Array(fields.dropFirst(url == nil ? 2 : 3))
       var kind: ConfiguredProviderKind = url == nil && ["apple", "mlx"].contains(fields[1])
         ? ConfiguredProviderKind(fields[1]) : .openAICompatible
       var keyFile: String?
@@ -309,7 +337,7 @@ extension MaiCLI {
       return
     }
 
-    if ["baseurl", "url"].contains(fields[0].lowercased()) {
+    if ["baseurl", "url"].contains(action) {
       await handleBaseURLCommand(
         fields.dropFirst().joined(separator: " "),
         currentProvider: session.profile.provider,
@@ -319,14 +347,18 @@ extension MaiCLI {
       return
     }
 
-    guard fields.count == 1 || (fields[0].lowercased() == "use" && fields.count == 2) else {
-      await terminal.line("Unknown provider action. Use /help provider.")
+    guard action == "use" else {
+      await terminal.line("Unknown provider action. Use /provider use ID to switch or /help provider for commands.")
       return
     }
-    let selectedID = fields.count == 2 ? fields[1] : fields[0]
+    guard fields.count == 2 else {
+      await terminal.line("Usage: /provider use ID")
+      return
+    }
+    let selectedID = fields[1]
     let id = ProviderID(selectedID)
     guard await runtime.availableProviders().contains(where: { $0.id == id }) else {
-      await terminal.line("Unknown provider '\(selectedID)'. Use /providers.")
+      await terminal.line("Unknown provider '\(selectedID)'. Use /provider list.")
       return
     }
     session.profile.provider = id
@@ -393,7 +425,7 @@ extension MaiCLI {
       return
     }
     guard let index = draft.providers.firstIndex(where: { $0.id == id }) else {
-      await terminal.line("Unknown configured provider '\(id)'. /providers lists them.")
+      await terminal.line("Unknown configured provider '\(id)'. /provider list lists them.")
       return
     }
     do {

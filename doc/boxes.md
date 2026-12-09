@@ -34,7 +34,7 @@ This mounts `~/.pmai` (or `PMAI_HOME`) and the project's existing `.pmai` direct
 read/write. Configuration lives in `~/.pmai/config/config.json`; an existing
 legacy `~/.config/pmai` is mounted separately when the new config is absent.
 Both environments use the same saved files, including
-configuration saved by `/provider` and `/model`. Reopen pmai to load changes made
+configuration saved by `/provider use ID` and `/model`. Reopen pmai to load changes made
 by the other instance. Sharing grants
 the guest access to the credentials in these locations, including ChatGPT login
 state. The default remains a private home; `--config` copies a configuration into

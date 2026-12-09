@@ -49,7 +49,7 @@ extension MaiCLI {
     }
     let id = fields[0]
     guard var draft = configuration, let index = draft.providers.firstIndex(where: { $0.id == id }) else {
-      await terminal.line("Unknown configured provider '\(id)'. Use /providers.")
+      await terminal.line("Unknown configured provider '\(id)'. Use /provider list.")
       return
     }
     var provider = draft.providers[index]

@@ -85,7 +85,7 @@ public struct PmaiCommandPolicy: Equatable, Sendable {
   public static let defaultBlockedCommands = "exit quit clear image attach"
   /// Commands that answer with what they are rather than changing it.
   public static let defaultReadOnlyCommands =
-    "help longhelp set models providers tools mcp mcps agents agent jobs job ps theme prompts skills memory todo stats version cwd pwd path"
+    #"help longhelp set models /^\/provider\s+(?i:list)$/ tools mcp mcps agents agent jobs job ps theme prompts skills memory todo stats version cwd pwd path"#
 
   public var blockedCommands: String
   public var readOnly: Bool
@@ -238,7 +238,7 @@ public struct MaiPmaiRunTool: AgentTool {
         "Run one of pmai's own slash commands and return what it printed — the same command the "
         + "person types at the pmai prompt, including its leading slash. Use it to read and change "
         + "this installation: /set for settings (effort, limits, tool approval, colors), /models "
-        + "and /model for the model, /providers and /provider for chat providers and their base "
+        + "and /model for the model, /provider list for connections and /provider for their base "
         + "URLs, /tools for which tools an agent may call, /mcp to list, add, remove, enable or disable MCP servers, "
         + "/theme to list, apply, save or customize a color theme, /agents for saved definitions, /jobs for processes, /stats "
         + "for token use. Example: pmai_run with command \"/set tool.approval smart\". Changes are "

@@ -4788,8 +4788,11 @@ extension MaiCLI {
               let commandConfiguration = configuration
               let commandCatalogs = catalogs
               let commandChatProcess = chatProcessIDs[session.id]
+              let changesProviders = name == "/provider"
+                && ["add", "del", "delete", "remove", "rename", "use"].contains(
+                  (try? shellWords(argument).first?.lowercased()) ?? "")
               let changesInput =
-                name == "/vdb" || name == "/theme" || name == "/reset" || name == "/highlight" || name == "/set"
+                changesProviders || name == "/vdb" || name == "/theme" || name == "/reset" || name == "/highlight" || name == "/set"
                 && argument.split(whereSeparator: \.isWhitespace).first?.lowercased()
                   .hasPrefix("ui.") == true
               let command = await runForeground(name, resumeInput: resumeInput && !changesInput) {

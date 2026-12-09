@@ -71,7 +71,7 @@ uses `fgcolor`. Built-in themes include matching bubble colors, and
 | `/edit skill NAME` | A skill's `SKILL.md`; creates its folder when NAME is new. Add `--user` to use your home skills. Same as `/skills edit NAME`. | Immediately; supporting files stay in place and new skills are enabled for the current agent. |
 | `/edit NAME` | The same, for an existing system or user prompt name. | Immediately. |
 | `/edit agent [ID]` or `/agent edit [ID]` | One saved agent as JSON: provider, model, tools, limits, prompt name, delegation, retry, autocompact. Current agent when omitted; `/agents edit` also works. | Immediately; the current chat picks up its own agent's changes. |
-| `/edit provider [ID]` or `/provider edit [ID]` | One configured provider as JSON: base URL, default model, key source, headers, timeout, options. Current provider when omitted; `/providers edit` also works. | Immediately; the provider is rebuilt in the running session. |
+| `/edit provider [ID]` or `/provider edit [ID]` | One configured provider as JSON: base URL, default model, key source, headers, timeout, options. Current provider when omitted. | Immediately; the provider is rebuilt in the running session. |
 | `/edit compact` | The template `/chat compact` and autocompact render. | Immediately. |
 | `/edit smart` or `/edit prompt smart` | The per-turn working-context template for `ctx.strategy=smart`, using the compact model. | Immediately. |
 | `/edit prompt recap` | The embedded recap template: short goals, actions/results, and pending tasks with emoji labels. Must keep `{{transcript}}`; clearing it restores the default. | Immediately. |

@@ -56,7 +56,7 @@ extension MaiCLI {
         action: selecting ? "use" : action, items: items,
         current: selecting ? session.id.uuidString : nil)
 
-    case ("/provider", ""), ("/provider", "use"):
+    case ("/provider", "use"):
       let items = await runtime.availableProviders().map { provider in
         let id = provider.id.rawValue
         return (shellQuote(id), provider.displayName == id ? id : "\(id) · \(provider.displayName)")

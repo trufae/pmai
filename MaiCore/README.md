@@ -111,13 +111,13 @@ and this project's approval/debug settings, saves the defaults, and stops active
 voice. Providers, credentials, chats, custom prompts, other agents, and explicit
 tool selections are preserved. Use `/voice on` to start voice with the defaults.
 
-On macOS, add `apple` and `mlx` explicitly. `/providers` shows the availability
+On macOS, add `apple` and `mlx` explicitly. `/provider list` shows the availability
 of configured providers. These run natively and need no server URL or OpenAI key:
 
 ```text
 /provider add apple --kind apple
 /provider add mlx --kind mlx
-/providers
+/provider list
 /model apple::on-device
 /model mlx::LiquidAI/LFM2.5-1.2B-Instruct-MLX-4bit
 ```
@@ -689,7 +689,7 @@ Any other key closes it and restores the status line.
 saves a reusable agent in one line from a model, comma-separated tool groups,
 and a named system prompt; `/agent tools|model|prompt|provider ID VALUE` change
 one saved agent, `/agent del ID` drops one, and `/edit agent [ID]` opens one
-as JSON. `/provider`, `/model`, and `/set tool.proxy` save changes back to the
+as JSON. `/provider use ID`, `/model`, and `/set tool.proxy` save changes back to the
 current chat's agent in the shared configuration. Selecting a provider or model
 also makes that agent the default for new chats and runs.
 
@@ -708,8 +708,7 @@ task assignments, and other settings. If other saved agents still use it, reassi
 them with `/agent provider ID OTHER` or remove them with `/agent del ID` first.
 Other saved chats keep their connection snapshots; external logins are retained.
 `/provider edit [ID]` and `/agent edit [ID]` also accept the noun first, as do
-`/mcp edit` and `/mcps edit` for `/edit mcps`. The provider and agent aliases
-accept plural names too (`/providers edit`, `/agents edit`).
+`/mcp edit` and `/mcps edit` for `/edit mcps`. `/agents edit` also works.
 See `doc/edit.md` for everything `/edit` reaches.
 
 `/help` lists commands and the `$NAME [TEXT]` prompt/skill syntax. Use
@@ -994,7 +993,7 @@ dismiss the selection while keeping your scroll position and draft. Saved
 conversations remain available separately through `/msg log` and the project's
 `.pmai/chats` files.
 
-In buffer mode, `/provider`, `/model`, `/agent`, `/chat`, `/tab`, and `/subagents`
+In buffer mode, `/provider use`, `/model`, `/agent`, `/chat`, `/tab`, and `/subagents`
 open selection dialogs. Move one row at a time with the mouse wheel, arrow keys,
 or `j` and `k`. Press `/` and type words to filter the list. Every word must match,
 ignoring case and word order. While typing, move with the arrows or wheel and

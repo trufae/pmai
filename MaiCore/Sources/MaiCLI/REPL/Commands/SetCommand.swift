@@ -116,7 +116,7 @@ extension MaiCLI {
         }
         if key == "provider", let id = draft.voice.provider,
           !draft.providers.contains(where: { $0.id == id }) {
-          throw VoiceError.unavailable("Unknown voice.provider '\(id)'. Choose a configured provider ID from /providers, or null to clear it.")
+          throw VoiceError.unavailable("Unknown voice.provider '\(id)'. Choose a configured provider ID from /provider list, or null to clear it.")
         }
         if !restoringDefault, key == "voice", draft.voice.output == "system" {
           let factory = try await plugins.voiceFactory(kind: "system")
@@ -178,7 +178,7 @@ extension MaiCLI {
           $0.id == session.profile.provider.rawValue && $0.kind == .openAI
         })
       else {
-        await terminal.line("http.transport requires a selected OpenAI-compatible provider. Use /provider or /model to select one.")
+        await terminal.line("http.transport requires a selected OpenAI-compatible provider. Use /provider use ID or /model to select one.")
         return
       }
       guard parts.count > 1 else {
@@ -246,7 +246,7 @@ extension MaiCLI {
             && $0.kind == ACPConfiguredProviderFactory.providerKind
         })
       else {
-        await terminal.line("\(key) requires a selected ACP provider. Use /provider or /model to select one.")
+        await terminal.line("\(key) requires a selected ACP provider. Use /provider use ID or /model to select one.")
         return
       }
       guard parts.count > 1 else {

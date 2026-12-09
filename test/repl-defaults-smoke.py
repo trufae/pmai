@@ -30,13 +30,14 @@ def main():
                 split=split, allow_errors=allow_errors)
 
         # Empty installs remain empty across restarts.
-        output = run(['/providers', '/provider', '/model', '/set effort', '/set ctx.strategy', '/help'])
+        output = run(['/provider list', '/provider', '/model', '/set effort', '/set ctx.strategy', '/help'])
         assert 'Welcome to PocketMai!' in output, output
         assert '/provider add myai https://api.example.com/v1 --api-key YOUR_API_KEY' in output
         assert '/agent acp add claude' in output and '/agent acp add opencode' in output
         assert '/provider del ID' in output and 'npm install -g opencode-ai' in output
         assert '/provider add acp agv' in output, output
         assert 'No providers configured.' in output, output
+        assert 'Unknown command.' in run(['/providers'])
         assert 'No provider selected.' in output, output
         assert 'Chat: no model selected' in output, output
         assert 'effort = low' in output, output
@@ -143,7 +144,7 @@ def main():
             assert config.read_bytes() == original, 'invalid tool-call setting changed configuration'
         assert 'effort = high' in run(['/set effort'], args=('--effort', 'high'))
         original = config.read_bytes()
-        welcome, about = run(['/providers', '/about'], split=True)
+        welcome, about = run(['/provider list', '/about'], split=True)
         assert 'Welcome to PocketMai!' in welcome and 'Welcome to PocketMai!' in about
         assert config.read_bytes() == original, 'welcome created providers or agents'
         output = run(['hello before setup'])
@@ -294,7 +295,7 @@ def main():
         # Environment defaults can still bootstrap an installation once.
         bootstrap_home = root / 'bootstrap-user'
         bootstrap_home.mkdir()
-        assert 'No providers configured.' in run(['/providers'], home=bootstrap_home)
+        assert 'No providers configured.' in run(['/provider list'], home=bootstrap_home)
         run(['/model'], env={'PMAI_PROVIDER': 'bootstrap',
                             'PMAI_MODEL': 'bootstrap::initial',
                             'PMAI_BASE_URL': 'http://127.0.0.1:9000/v1'},
@@ -311,23 +312,23 @@ def main():
         legacy.parent.mkdir(parents=True)
         legacy.write_text(json.dumps({'providers': [{'id': 'legacy', 'kind': 'hello'}]}))
         preferred = legacy_home / '.pmai/config/config.json'
-        output = run(['/providers', '/set ui.fgbold #111111'], home=legacy_home)
+        output = run(['/provider list', '/set ui.fgbold #111111'], home=legacy_home)
         assert 'legacy' in output, output
         assert json.loads(legacy.read_text())['ui']['fgbold'] == '#111111'
         assert not preferred.exists(), 'opening a legacy config must not create a competing copy'
         preferred.parent.mkdir(parents=True)
         preferred.write_text(json.dumps({'providers': [{'id': 'preferred', 'kind': 'hello'}]}))
-        output = run(['/providers', '/set ui.fgbold #222222'], home=legacy_home)
+        output = run(['/provider list', '/set ui.fgbold #222222'], home=legacy_home)
         assert 'preferred' in output, output
         assert json.loads(preferred.read_text())['ui']['fgbold'] == '#222222'
         assert json.loads(legacy.read_text())['ui']['fgbold'] == '#111111'
         # Explicit paths and project config retain priority over the new default.
         for args, env in [(['--config', str(legacy)], {}), ([], {'PMAI_CONFIG': str(legacy)})]:
-            assert 'legacy' in run(['/providers'], args=args, env=env, home=legacy_home)
+            assert 'legacy' in run(['/provider list'], args=args, env=env, home=legacy_home)
         local_project = root / 'config-project'
         local_project.mkdir()
         (local_project / 'pmai.json').write_text(legacy.read_text())
-        assert 'legacy' in run(['/providers'], cwd=local_project, home=legacy_home)
+        assert 'legacy' in run(['/provider list'], cwd=local_project, home=legacy_home)
         # A broken preferred config must report an error, never silently use the fallback.
         preferred.write_text('{invalid')
         result = subprocess.run([binary], cwd=project, env=environment | {'HOME': str(legacy_home)},
@@ -337,7 +338,7 @@ def main():
         # --home and PMAI_HOME relocate configuration along with the other state.
         for args, env in [(['--home', str(legacy_home / '.pmai')], {}),
                           ([], {'PMAI_HOME': str(legacy_home / '.pmai')})]:
-            assert 'legacy' in run(['/providers'], args=args, env=env)
+            assert 'legacy' in run(['/provider list'], args=args, env=env)
         if sys.platform != 'win32':
             legacy.unlink()
             legacy.parent.rmdir()

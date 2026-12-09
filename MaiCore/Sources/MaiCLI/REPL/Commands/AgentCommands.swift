@@ -461,7 +461,7 @@ extension MaiCLI {
       ) { definition, draft in
         guard draft.providers.contains(where: { $0.id == providerID.rawValue }) else {
           return
-            "Unknown provider '\(providerID)'. /providers lists them; /agent add NAME MODEL GROUPS PROMPT PROVIDER BASE_URL registers a new endpoint."
+            "Unknown provider '\(providerID)'. /provider list lists them; /agent add NAME MODEL GROUPS PROMPT PROVIDER BASE_URL registers a new endpoint."
         }
         definition.provider = providerID
         if let defaultModel = draft.providers.first(where: { $0.id == providerID.rawValue })?
@@ -631,7 +631,7 @@ extension MaiCLI {
       }
     } else if !draft.providers.contains(where: { $0.id == providerID.rawValue }) {
       await terminal.line(
-        "Unknown provider '\(providerID)'. /providers lists the configured ones; add BASE_URL to register a new OpenAI-compatible endpoint."
+        "Unknown provider '\(providerID)'. /provider list lists the configured ones; add BASE_URL to register a new OpenAI-compatible endpoint."
       )
       return
     }
