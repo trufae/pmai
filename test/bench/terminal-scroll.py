@@ -30,6 +30,7 @@ def main():
     parser.add_argument('--columns', type=int, default=160)
     parser.add_argument('--scrollbar', type=int, default=0, help='Scrollbar width (default: hidden)')
     parser.add_argument('--mode', choices=['buffer', 'classic'], default='buffer')
+    parser.add_argument('--markdown', action='store_true', help='Enable Markdown rendering')
     parser.add_argument('--split', choices=['horizontal', 'vertical'], help='Open a /view current split')
     parser.add_argument('--pane', choices=['main', 'view'], default='main', help='Pane receiving wheel events')
     parser.add_argument('--drag', action='store_true', help='Drag the split divider instead of scrolling')
@@ -37,8 +38,11 @@ def main():
     args = parser.parse_args()
     if min(args.lines, args.events, args.rows, args.columns) < 1:
         parser.error('fixture sizes and event count must be positive')
-    if args.split and (args.mode != 'buffer' or args.rows < 10 or args.columns < 40):
-        parser.error('a split needs buffer mode and a terminal at least 10 rows by 40 columns')
+    if args.split:
+        # Leave room for the unwrapped command response used as a barrier.
+        pane_width = args.columns // 2 if args.split == 'vertical' else args.columns
+        if args.mode != 'buffer' or args.rows < 10 or pane_width - abs(args.scrollbar) < 40:
+            parser.error('a split needs buffer mode, 10 rows and 40 usable columns per pane')
     if args.pane == 'view' and not args.split:
         parser.error('--pane view requires --split')
     if args.drag and not args.split:
@@ -51,12 +55,13 @@ def main():
             'defaultAgent': 'hello', 'providers': [{'id': 'hello', 'kind': 'hello'}],
             'agents': [{'id': 'hello', 'provider': 'hello', 'model': 'hello'}],
             'memory': {'enabled': False}, 'use': {'plan': False},
-            'ui': {'mode': args.mode, 'scrollbar': args.scrollbar, 'markdown': False},
+            'ui': {'mode': args.mode, 'scrollbar': args.scrollbar, 'markdown': args.markdown},
         }))
         env = clean_environment() | {'TERM': 'xterm-256color'}
         env.pop('NO_COLOR', None)
-        command = [str(binary), '--config', str(config), '--home', str(root / 'home'),
-                   '--no-stream', '--no-markdown']
+        command = [str(binary), '--config', str(config), '--home', str(root / 'home'), '--no-stream']
+        if not args.markdown:
+            command.append('--no-markdown')
         run_repl(command, ['Seed'], cwd=root, env=env)
         saved = next((project_storage(root / 'home', root) / 'chats').glob('*.json'))
         chat = read_chat(saved)
@@ -110,9 +115,14 @@ def main():
             drain_until(f"Unknown help topic 'bench-{label}'".encode())
 
         def divider():
+            if args.split == 'vertical':
+                # The footer title can be truncated in a narrow pane.
+                matches = re.findall(rb'\x1b\[\d+;(\d+)H(?:\x1b\[[\d;]*m)+'
+                                     + '│'.encode(), tail)
+                return int(matches[-1]), 4
             footer = tail.rindex(b'view: current conversation')
-            row, column = (int(cell) for cell in re.findall(rb'\x1b\[(\d+);(\d+)H', tail[:footer])[-1])
-            return (column - 1, 4) if args.split == 'vertical' else (args.columns // 2, row)
+            row = int(re.findall(rb'\x1b\[(\d+);\d+H', tail[:footer])[-1])
+            return args.columns // 2, row
 
         def mouse(button, column, row, final='M'):
             return f'\x1b[<{button};{column};{row}{final}'.encode()
@@ -180,6 +190,7 @@ def main():
             print(json.dumps({
                 'binary': str(binary), 'lines': args.lines, 'events': args.events,
                 'mode': args.mode, 'split': args.split, 'pane': args.pane, 'drag': args.drag,
+                'markdown': args.markdown,
                 'text_bytes': len(text.encode()),
                 'resident_mib': round(rss_kib / 1024, 2),
                 'virtual_mib': round(virtual_kib / 1024, 2),
