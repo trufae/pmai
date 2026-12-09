@@ -56,6 +56,9 @@ Two smoke scripts require separately built fixtures:
 `python3 test/run-tests.py external --tailcat /path/to/tailcat --ghostty /path/to/ghostty-web`.
 Buffer scrolling has an opt-in, offline PTY benchmark:
 `python3 test/bench/terminal-scroll.py MaiCore/.build/debug/pmai --lines 200 --events 100`.
+Use `--split horizontal --pane view` to scroll the view, `--split vertical`
+to scroll the main pane in a side-by-side layout, or `--split vertical --drag`
+to drag the divider. `--drag` also works with a horizontal split.
 Use the release binary for the same comparison, or increase both sizes to check
 long transcripts and queued wheel bursts. It reports resident memory (RSS),
 virtual address space (VSZ), transcript bytes, elapsed scrolling time,

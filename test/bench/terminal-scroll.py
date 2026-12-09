@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Opt-in PTY scrolling benchmark. Drains output without terminal rendering costs."""
+"""Opt-in PTY scrolling and divider dragging benchmark. Drains output without terminal rendering costs."""
 import argparse
 import fcntl
 import json
 import os
 from pathlib import Path
 import pty
+import re
 import resource
 import select
 import signal
@@ -29,10 +30,19 @@ def main():
     parser.add_argument('--columns', type=int, default=160)
     parser.add_argument('--scrollbar', type=int, default=0, help='Scrollbar width (default: hidden)')
     parser.add_argument('--mode', choices=['buffer', 'classic'], default='buffer')
+    parser.add_argument('--split', choices=['horizontal', 'vertical'], help='Open a /view current split')
+    parser.add_argument('--pane', choices=['main', 'view'], default='main', help='Pane receiving wheel events')
+    parser.add_argument('--drag', action='store_true', help='Drag the split divider instead of scrolling')
     parser.add_argument('--sample', type=Path, help='Save a macOS sample during scrolling')
     args = parser.parse_args()
     if min(args.lines, args.events, args.rows, args.columns) < 1:
         parser.error('fixture sizes and event count must be positive')
+    if args.split and (args.mode != 'buffer' or args.rows < 10 or args.columns < 40):
+        parser.error('a split needs buffer mode and a terminal at least 10 rows by 40 columns')
+    if args.pane == 'view' and not args.split:
+        parser.error('--pane view requires --split')
+    if args.drag and not args.split:
+        parser.error('--drag requires --split')
     binary = args.binary.resolve()
     with tempfile.TemporaryDirectory(prefix='pmai-scroll-bench-') as directory:
         root = Path(directory)
@@ -99,10 +109,24 @@ def main():
             send(f'/help bench-{label}\r'.encode())
             drain_until(f"Unknown help topic 'bench-{label}'".encode())
 
+        def divider():
+            footer = tail.rindex(b'view: current conversation')
+            row, column = (int(cell) for cell in re.findall(rb'\x1b\[(\d+);(\d+)H', tail[:footer])[-1])
+            return (column - 1, 4) if args.split == 'vertical' else (args.columns // 2, row)
+
+        def mouse(button, column, row, final='M'):
+            return f'\x1b[<{button};{column};{row}{final}'.encode()
+
         sampler = None
         try:
             drain_until(b'> ')
             barrier('ready')
+            if args.split:
+                send(b'/view current\r')
+                drain_until(b'view: current conversation')
+                if args.split == 'vertical':
+                    send(b'\t \t')
+                barrier('split')
             # RSS is physical memory; VSZ also includes reserved address space.
             # Keep these measurements opt-in, outside correctness assertions.
             if sys.platform.startswith('linux'):
@@ -114,21 +138,33 @@ def main():
             else:
                 rss_kib, virtual_kib = map(int, subprocess.check_output(
                     ['ps', '-o', 'rss=,vsz=', '-p', str(process.pid)], text=True).split())
-            # Leave room to scroll in both directions.
-            send(b'\x1b[5~' * 8)
-            barrier('positioned')
+            # Start at the tail. Each burst reverses direction.
+            column = args.columns - 3 if args.split == 'vertical' and args.pane == 'view' else 3
+            row = args.rows - 4 if args.split == 'horizontal' and args.pane == 'main' else 4
+            if args.drag:
+                column, row = divider()
             if args.sample:
                 sampler = subprocess.Popen(['sample', str(process.pid), '3', '-file',
                                             str(args.sample.resolve())],
                                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             received = 0
             started = time.perf_counter()
-            # Short bursts model queued wheel reports, with direction changes.
-            for start in range(0, args.events, 100):
-                count = min(100, args.events - start)
-                packet = b'\x1b[<64;10;5M' if (start // 100) % 2 == 0 else b'\x1b[<65;10;5M'
-                send(packet * count)
-                barrier(f'burst-{start}')
+            if args.drag:
+                vertical = args.split == 'vertical'
+                send(mouse(0, column, row))
+                for event in range(args.events):
+                    # Traverse adjacent cells, reversing periodically within the terminal.
+                    offset = 1 + min(event % 6, 6 - event % 6)
+                    target = (column + offset, row) if vertical else (column, row + offset)
+                    send(mouse(32, *target))
+                send(mouse(0, *target, final='m'))
+                barrier('dragged')
+            else:
+                # Short bursts model queued wheel reports, with direction changes.
+                for start in range(0, args.events, 100):
+                    count = min(100, args.events - start)
+                    send(mouse(64 + (start // 100) % 2, column, row) * count)
+                    barrier(f'burst-{start}')
             elapsed = time.perf_counter() - started
             output_bytes = received
             send(b'/exit\r')
@@ -143,7 +179,8 @@ def main():
             after = resource.getrusage(resource.RUSAGE_CHILDREN)
             print(json.dumps({
                 'binary': str(binary), 'lines': args.lines, 'events': args.events,
-                'mode': args.mode, 'text_bytes': len(text.encode()),
+                'mode': args.mode, 'split': args.split, 'pane': args.pane, 'drag': args.drag,
+                'text_bytes': len(text.encode()),
                 'resident_mib': round(rss_kib / 1024, 2),
                 'virtual_mib': round(virtual_kib / 1024, 2),
                 'size': [args.rows, args.columns], 'scrollbar': args.scrollbar,
