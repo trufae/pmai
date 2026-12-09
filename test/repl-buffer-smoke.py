@@ -508,6 +508,38 @@ def main(binary):
                 assert clipboard and base64.b64decode(clipboard[1]).decode() == expected, captured
                 assert output() == previous and 'draft last' in screen[rows], screen
 
+                # Hold one drag past either edge without sending more motion reports.
+                # Copy must include the newly revealed rows and the offscreen anchor.
+                fixture_rows = [(index, int(text[3:5])) for index, text in enumerate(previous, 2)
+                                if text.startswith('ROW')]
+                first_row, first = fixture_rows[0]
+                last_row, last = fixture_rows[-1]
+                for upward, row, anchor, revealed, edge in (
+                    (True, last_row, last, first - 3, 1),
+                    (False, first_row, first, last + 3, rows - 2),
+                ):
+                    column = 5 if upward else 7
+                    send(f'\x1b[<0;{column};{row}M\x1b[<32;10;{edge}M')
+                    wait_for(f'ROW{revealed:02d} content for scrolling')
+                    send(f'\x1b[<0;10;{edge}m\x03')
+                    wait_for('\x1b]52;c;')
+                    clipboard = re.search(rb'\x1b\]52;c;([A-Za-z0-9+/=]+)\x07', captured)
+                    assert clipboard, captured
+                    copied = base64.b64decode(clipboard[1]).decode().splitlines()
+                    if upward:
+                        expected = [f'ROW{i:02d} content for scrolling' for i in range(revealed, anchor)]
+                        expected.append(f'ROW{anchor:02d}')
+                        assert copied[-len(expected):] == expected, copied
+                    else:
+                        expected = ['content for scrolling'] + [
+                            f'ROW{i:02d} content for scrolling' for i in range(anchor + 1, revealed + 1)]
+                        assert copied[:len(expected)] == expected, copied
+                    send('\x1b[62;6u')
+                    wait_for('ROW69')
+                    send('\x1b[5~')
+                    wait_for(previous[0].strip())
+                    assert output() == previous and 'draft last' in screen[rows], screen
+
                 # The reserved last column is a two-color, proportional scrollbar.
                 track = range(2, rows - 2)
                 handles = [row for row in track if scrollbar.get(row) == '44']

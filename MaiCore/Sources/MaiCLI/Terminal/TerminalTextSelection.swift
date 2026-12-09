@@ -16,6 +16,13 @@ struct TerminalTextSelection {
     let column: Int
     let width: Int
     let lines: [String]
+    var offset = 0
+
+    var rows: Range<Int> { offset..<(offset + lines.count) }
+
+    func lines(in rows: Range<Int>) -> ArraySlice<String> {
+      lines[(rows.lowerBound - offset)..<(rows.upperBound - offset)]
+    }
 
     func contains(_ event: TerminalMouseEvent) -> Bool {
       (row..<(row + lines.count)).contains(event.row)
@@ -23,9 +30,18 @@ struct TerminalTextSelection {
     }
 
     func point(at event: TerminalMouseEvent) -> Point {
-      if event.row < row { return Point(row: 0, column: 0) }
-      if event.row >= row + lines.count { return Point(row: lines.count - 1, column: width - 1) }
-      return Point(row: event.row - row, column: min(width - 1, max(0, event.column - column)))
+      if event.row < row { return Point(row: offset, column: 0) }
+      if event.row >= row + lines.count {
+        return Point(row: rows.upperBound - 1, column: width - 1)
+      }
+      return Point(row: offset + event.row - row, column: min(width - 1, max(0, event.column - column)))
+    }
+
+    func scrollDirection(at event: TerminalMouseEvent) -> Int {
+      // Mouse reports cannot go above row one when the pane touches the screen edge.
+      if event.row < row || event.row == 1 { return -1 }
+      if event.row >= row + lines.count { return 1 }
+      return 0
     }
   }
 
@@ -34,8 +50,9 @@ struct TerminalTextSelection {
   var end: Point
   var dragging = true
   var moved = false
+  var scrollEvent: TerminalMouseEvent?
 
-  var rows: ClosedRange<Int> { min(anchor, end).row...max(anchor, end).row }
+  var rows: Range<Int> { min(anchor, end).row..<(max(anchor, end).row + 1) }
 
   func cells(in row: Int, width: Int) -> Range<Int>? {
     guard anchor != end, rows.contains(row) else { return nil }
@@ -44,11 +61,11 @@ struct TerminalTextSelection {
     return (row == start.row ? start.column : 0)..<(row == finish.row ? finish.column + 1 : width)
   }
 
-  func text(in pane: Pane) -> String {
-    guard anchor != end else { return "" }
-    return rows.compactMap { row -> String? in
-      guard let cells = cells(in: row, width: pane.width) else { return nil }
-      let text = Self.transform(pane.lines[row], cells: cells, highlight: "").selected
+  func text(in lines: ArraySlice<String>, width: Int) -> String {
+    guard anchor != end, lines.count == rows.count else { return "" }
+    return zip(rows, lines).compactMap { row, line -> String? in
+      guard let cells = cells(in: row, width: width) else { return nil }
+      let text = Self.transform(line, cells: cells, highlight: "").selected
       // Terminal rows may be padded for a background fill.
       return String(text.dropLast(text.reversed().prefix(while: { $0 == " " }).count))
     }.joined(separator: "\n")

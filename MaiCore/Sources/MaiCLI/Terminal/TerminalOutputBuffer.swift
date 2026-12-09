@@ -1098,6 +1098,11 @@ struct TerminalOutputBuffer {
 
   private mutating func position(at offset: Int, width: Int) -> Position? {
     guard totalRowCount > 0 else { return nil }
+    let line = lineIndex(at: offset)
+    return wrappedLine(line, width: width)[offset - rowOffsets[line]].position
+  }
+
+  private func lineIndex(at offset: Int) -> Int {
     var lower = 0
     var upper = rowCounts.count
     while lower < upper {
@@ -1105,8 +1110,7 @@ struct TerminalOutputBuffer {
       if rowOffsets[middle + 1] <= offset { lower = middle + 1 }
       else { upper = middle }
     }
-    let rows = wrappedLine(lower, width: width)
-    return rows[offset - rowOffsets[lower]].position
+    return lower
   }
 
   /// Position within the scrollable rows, from the beginning (0) to latest (100).
@@ -1143,6 +1147,27 @@ struct TerminalOutputBuffer {
     let rows = visibleLayout(width: width, height: height)
     visiblePositions = rows.map(\.position)
     return rows.map(\.text)
+  }
+
+  /// Locate the painted viewport only when a selection needs absolute row numbers.
+  mutating func visibleRowOffset(width: Int) -> Int {
+    guard let first = visiblePositions.first else { return 0 }
+    updateRowCounts(width: width)
+    return rowOffsets[first.line] + localRow(wrappedLine(first.line, width: width), glyph: first.glyph)
+  }
+
+  mutating func textRows(in range: Range<Int>, width: Int) -> [String] {
+    updateRowCounts(width: width)
+    guard !range.isEmpty, range.lowerBound >= 0, range.upperBound <= totalRowCount else { return [] }
+    let first = lineIndex(at: range.lowerBound)
+    let last = lineIndex(at: range.upperBound - 1)
+    var result: [String] = []
+    for line in first...last {
+      let start = max(0, range.lowerBound - rowOffsets[line])
+      let end = min(rowCounts[line], range.upperBound - rowOffsets[line])
+      result += wrappedLine(line, width: width)[start..<end].map(\.text)
+    }
+    return result
   }
 
   func visibleLine(at row: Int) -> Int? {

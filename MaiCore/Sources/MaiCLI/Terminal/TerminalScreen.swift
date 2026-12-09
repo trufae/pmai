@@ -178,7 +178,12 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
   }
   private var viewSeparatorDrag: ViewSeparatorDrag?
   private var scrollbarDrag: (view: Bool, grab: Int, row: Int)?
-  private var textSelection: TerminalTextSelection?
+  private var textSelection: TerminalTextSelection? {
+    didSet {
+      if textSelection?.scrollEvent == nil { stopSelectionScroll() }
+    }
+  }
+  private var selectionScroll: (id: UUID, timer: DispatchSourceTimer)?
   private var outputTextPane: TerminalTextSelection.Pane?
   private var viewTextPane: TerminalTextSelection.Pane?
   private var paintedViewRows: [String] = []
@@ -879,7 +884,9 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
             setViewFocus(false)
           }
         }
-        if let pane = inView ? viewTextPane : outputTextPane, pane.contains(event) {
+        if var pane = inView ? viewTextPane : outputTextPane, pane.contains(event) {
+          pane.offset = textPaneOffset(inView: inView, width: pane.width)
+          if inView { viewTextPane = pane } else { outputTextPane = pane }
           let point = pane.point(at: event)
           textSelection = TerminalTextSelection(inView: inView, anchor: point, end: point)
           viewSeparatorDrag = nil
@@ -927,9 +934,11 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     selection.end = pane.point(at: event)
     selection.moved = selection.moved || selection.anchor != selection.end || !pane.contains(event)
     if case .release = event.action { selection.dragging = false }
+    selection.scrollEvent = selection.dragging && pane.scrollDirection(at: event) != 0 ? event : nil
     if selection.dragging || selection.moved {
       textSelection = selection
       drawTextSelection(inView: selection.inView)
+      if textSelection?.scrollEvent != nil { startSelectionScroll() }
       return nil
     }
 
@@ -945,6 +954,45 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       placeCaret()
     }
     return nil
+  }
+
+  private func startSelectionScroll() {
+    guard selectionScroll == nil else { return }
+    let id = UUID()
+    let timer = DispatchSource.makeTimerSource(queue: .global())
+    timer.schedule(deadline: .now(), repeating: .milliseconds(65))
+    timer.setEventHandler { [weak self] in
+      guard let self else { return }
+      self.lock.withLock {
+        guard self.selectionScroll?.id == id else { return }
+        self.scrollTextSelection()
+      }
+    }
+    selectionScroll = (id, timer)
+    timer.resume()
+  }
+
+  private func stopSelectionScroll() {
+    selectionScroll?.timer.cancel()
+    selectionScroll = nil
+  }
+
+  private func scrollTextSelection() {
+    refreshSize()
+    guard picker == nil, let selection = textSelection, let event = selection.scrollEvent,
+      let pane = selection.inView ? viewTextPane : outputTextPane else {
+      stopSelectionScroll()
+      return
+    }
+    let direction = pane.scrollDirection(at: event)
+    let moved = TerminalConversationScope.$id.withValue(nil) {
+      if selection.inView {
+        updateViewBuffer()
+        return view?.buffer.scroll(lines: direction, width: pane.width, height: pane.lines.count) ?? false
+      }
+      return transcript.scroll(lines: direction, width: pane.width, height: pane.lines.count)
+    }
+    if moved { drawScrollFrame() } else { stopSelectionScroll() }
   }
 
   private func sessionAtMouseRow(_ row: Int) -> REPLAgentSwitch? {
@@ -1609,7 +1657,18 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       if scrollDrawScheduled { drawScrollFrame() }
       guard let selection = textSelection,
         let pane = selection.inView ? viewTextPane : outputTextPane else { return nil }
-      let text = selection.text(in: pane)
+      let lines: ArraySlice<String>
+      if selection.rows.clamped(to: pane.rows) == selection.rows {
+        lines = pane.lines(in: selection.rows)
+      } else {
+        lines = TerminalConversationScope.$id.withValue(nil) {
+          let rows = selection.inView
+            ? view?.buffer.textRows(in: selection.rows, width: pane.width) ?? []
+            : transcript.textRows(in: selection.rows, width: pane.width)
+          return rows[...]
+        }
+      }
+      let text = selection.text(in: lines, width: pane.width)
       guard !text.isEmpty else { return nil }
       textSelection = nil
       drawTextSelection(inView: selection.inView)
@@ -2136,19 +2195,37 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     bufferColorsEnabled ? ui : nil
   }
 
+  private func textPaneOffset(inView: Bool, width: Int) -> Int {
+    TerminalConversationScope.$id.withValue(nil) {
+      inView ? view?.buffer.visibleRowOffset(width: width) ?? 0 : transcript.visibleRowOffset(width: width)
+    }
+  }
+
   private func selectedTextRows(_ lines: [String], inView: Bool, row: Int, column: Int, width: Int)
     -> [String]
   {
-    let pane = TerminalTextSelection.Pane(row: row, column: column, width: width, lines: lines)
+    var pane = TerminalTextSelection.Pane(row: row, column: column, width: width, lines: lines)
+    let selecting = textSelection?.inView == inView
+    if selecting { pane.offset = textPaneOffset(inView: inView, width: width) }
     let previous = inView ? viewTextPane : outputTextPane
     if inView { viewTextPane = pane } else { outputTextPane = pane }
-    guard let selection = textSelection, selection.inView == inView else { return lines }
-    // Drop a selection when reflow or scrolling replaces the cells it refers to.
+    guard var selection = textSelection, selecting else { return lines }
+    // Keep an edge drag across viewport shifts while discarding selections invalidated by reflow.
     guard let previous, previous.row == row, previous.column == column,
-      previous.width == width, selection.rows.upperBound < lines.count,
-      previous.lines[selection.rows].elementsEqual(lines[selection.rows]) else {
+      previous.width == width, previous.lines.count == lines.count,
+      previous.offset == pane.offset || selection.scrollEvent != nil else {
       textSelection = nil
       return lines
+    }
+    let shared = selection.rows.clamped(to: previous.rows).clamped(to: pane.rows)
+    guard shared.isEmpty || previous.lines(in: shared).elementsEqual(pane.lines(in: shared)) else {
+      textSelection = nil
+      return lines
+    }
+    if let event = selection.scrollEvent, previous.offset != pane.offset {
+      selection.end = pane.point(at: event)
+      selection.moved = true
+      textSelection = selection
     }
     let colors = bufferColorsEnabled ? [
       TerminalLineEditor.foregroundColorCode(ui.selectionForeground),
@@ -2156,9 +2233,10 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     ].compactMap { $0 } : []
     let highlight = "\u{1B}[\(colors.isEmpty ? "7" : colors.joined(separator: ";"))m"
     var styled = lines
-    for row in selection.rows {
+    for row in selection.rows.clamped(to: pane.rows) {
       if let cells = selection.cells(in: row, width: width) {
-        styled[row] = TerminalTextSelection.transform(lines[row], cells: cells, highlight: highlight).styled
+        let index = row - pane.offset
+        styled[index] = TerminalTextSelection.transform(lines[index], cells: cells, highlight: highlight).styled
       }
     }
     return styled
