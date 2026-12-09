@@ -490,22 +490,29 @@ def main(binary):
                 assert re.search(r'↑ \d+%', screen[rows - 2]), screen
                 assert 'draft last' in screen[rows], screen
 
-                # Escape and a transcript click repaint the selected cells
-                # while preserving the visible transcript and multiline draft.
+                row = next(row for row in range(2, rows - 3) if screen.get(row, '').startswith('ROW'))
+                drag = f'\x1b[<0;5;{row + 1}M\x1b[<32;7;{row}M\x1b[<0;7;{row}m'
+                selection_hint = 'Ctrl+C copy · Esc cancel'
+                # Escape and a transcript click clear the selection and its
+                # shortcuts while preserving the transcript and draft.
                 for dismiss in ('\x1b', '\x1b[27u', '\x1b[<0;10;5M\x1b[<0;10;5m'):
+                    send(drag)
+                    wait_for(selection_hint)
+                    assert selection_hint in screen[rows - 2], screen
                     send(dismiss)
                     wait_for('draft last')
+                    assert selection_hint not in screen[rows - 2], screen
                     assert output() == previous, screen
                     assert 'draft first' in screen[rows - 1] and 'draft last' in screen[rows], screen
 
                 # Drag backward across two transcript rows and copy the selection.
                 # The PTY acts as the clipboard receiver for a remote session.
-                row = next(row for row in range(2, rows - 3) if screen.get(row, '').startswith('ROW'))
                 expected = screen[row][6:].rstrip() + '\n' + screen[row + 1][:5]
-                send(f'\x1b[<0;5;{row + 1}M\x1b[<32;7;{row}M\x1b[<0;7;{row}m\x03')
+                send(drag + '\x03')
                 wait_for('\x1b]52;c;')
                 clipboard = re.search(rb'\x1b\]52;c;([A-Za-z0-9+/=]+)\x07', captured)
                 assert clipboard and base64.b64decode(clipboard[1]).decode() == expected, captured
+                assert selection_hint not in screen[rows - 2], screen
                 assert output() == previous and 'draft last' in screen[rows], screen
 
                 # Hold one drag past either edge without sending more motion reports.

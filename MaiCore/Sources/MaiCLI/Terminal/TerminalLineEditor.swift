@@ -963,7 +963,7 @@ final class TerminalLineEditor {
     let key = byte == 27 ? readEscapeSequence() : .byte(byte)
     guard tracksPromptUpdates, onTabSwitch != nil, continuationPrompt == nil else { return key }
     switch key {
-    case .byte(14), .byte(20):  // Ctrl+N, Ctrl+T
+    case .byte(20):  // Ctrl+T
       return .switchTab(.new)
     case .byte(4):  // Ctrl+D
       return activePrompt.hasMultipleTabs ? .switchTab(.close(nil)) : .exitREPL

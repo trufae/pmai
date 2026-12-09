@@ -300,7 +300,7 @@ def main(binary):
                 captured.clear()
                 screen.clear()
                 wait_until(lambda: '^1 New chat [x]' in screen.get(1, '') and prompt in screen.get(26, ''))
-                send('unsent first tab\x0e')  # Ctrl+N opens a fresh tab without submitting the draft.
+                send('unsent first tab\x14')  # Ctrl+T opens a fresh tab without submitting the draft.
                 wait_until(lambda: '^2 New chat' in screen.get(1, '') and 'unsent first tab' not in screen[26])
                 send('/chat rename Beta\r')
                 wait_until(lambda: '^2 Beta' in screen.get(1, ''))
@@ -312,7 +312,13 @@ def main(binary):
                 wait_until(lambda: '^1 Alpha' in screen.get(1, ''))
                 send('/tab title Parser review\r')
                 wait_until(lambda: '^1 Parser review' in screen.get(1, ''))
-                send('TAB_FIRST\r')
+                send('TAB_FIRST\x10\x10')
+                wait_until(lambda: screen[26].rstrip().endswith('/chat rename Alpha'))
+                send('\x0e')  # Ctrl+N advances through history in the current tab.
+                wait_until(lambda: screen[26].rstrip().endswith('/tab title Parser review'))
+                send('\x1b[110;5u')  # Ctrl+N using kitty's keyboard protocol.
+                wait_until(lambda: screen[26].rstrip().endswith('TAB_FIRST'))
+                send('\r')
                 wait_for('PARTIAL_TAB_FIRST')
                 send('/tab next\rTAB_SECOND\r')
                 wait_for('PARTIAL_TAB_SECOND')

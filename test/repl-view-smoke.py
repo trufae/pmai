@@ -221,12 +221,15 @@ def main(binary):
                 wait_for('── view: tools')
                 assert '[≡]' in screen[separator()], screen
                 stacked_footer = separator()
-                send('unfinished draft' + click(screen[stacked_footer].index('[/]') + 1, stacked_footer))
-                wait_until(lambda: '│[≡] [/]' in screen.get(rows - 1, ''))
+                assert screen[stacked_footer][columns - 3:columns] == '[/]', screen
+                send('unfinished draft' + click(columns, stacked_footer))
+                wait_until(lambda: '│[≡]' in screen.get(rows - 1, '')
+                           and screen[rows - 1][columns - 3:columns] == '[/]')
                 assert '── view: tools' in screen[rows - 1] and 'unfinished draft' in screen[rows], screen
-                send(click(screen[rows - 1].index('[/]') + 1, rows - 1))
+                send(click(columns, rows - 1))
                 wait_until(lambda: '[/]' not in screen.get(rows - 1, '')
-                           and '[≡] [/] ── view: tools' in screen.get(stacked_footer, ''))
+                           and '[≡] ── view: tools' in screen.get(stacked_footer, '')
+                           and screen[stacked_footer][columns - 3:columns] == '[/]')
                 assert 'unfinished draft' in screen[rows] and cursor_visible, screen
                 send(click(2, stacked_footer))
                 wait_for('Select a view')
@@ -536,11 +539,9 @@ def main(binary):
                 read_for()
                 assert separator() == 8, screen
                 send('v' * rows)
-                read_for()
-                assert separator() == rows - 3, screen
+                wait_until(lambda: '── view:' in screen.get(rows - 3, ''))
                 send('V' * rows)
-                read_for()
-                assert separator() == 3, screen
+                wait_until(lambda: '── view:' in screen.get(3, ''))
                 send('\t')
                 wait_for('Tab on empty prompt')
                 drag_separator(12)

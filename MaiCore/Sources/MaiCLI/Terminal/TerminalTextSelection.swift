@@ -52,17 +52,18 @@ struct TerminalTextSelection {
   var moved = false
   var scrollEvent: TerminalMouseEvent?
 
+  var isEmpty: Bool { anchor == end }
   var rows: Range<Int> { min(anchor, end).row..<(max(anchor, end).row + 1) }
 
   func cells(in row: Int, width: Int) -> Range<Int>? {
-    guard anchor != end, rows.contains(row) else { return nil }
+    guard !isEmpty, rows.contains(row) else { return nil }
     let start = min(anchor, end)
     let finish = max(anchor, end)
     return (row == start.row ? start.column : 0)..<(row == finish.row ? finish.column + 1 : width)
   }
 
   func text(in lines: ArraySlice<String>, width: Int) -> String {
-    guard anchor != end, lines.count == rows.count else { return "" }
+    guard !isEmpty, lines.count == rows.count else { return "" }
     return zip(rows, lines).compactMap { row, line -> String? in
       guard let cells = cells(in: row, width: width) else { return nil }
       let text = Self.transform(line, cells: cells, highlight: "").selected

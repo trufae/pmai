@@ -1141,8 +1141,8 @@ tables whose cells keep their bold, code, and link styling and wrap to the
 terminal width. `--no-markdown` or `ui.markdown off` prints replies verbatim,
 output that is not a terminal stays verbatim unless `--markdown` is given, and
 `NO_COLOR` keeps the structure without colors.
-Up/Down move between input lines and through history. `Ctrl+P` also moves up.
-`Ctrl+N` and `Ctrl+T` open a new chat tab. `Ctrl+D` closes the current tab or
+Up/Down and `Ctrl+P`/`Ctrl+N` move between input lines and through history.
+`Ctrl+T` opens a new chat tab. `Ctrl+D` closes the current tab or
 exits pmai when only one tab is open. `Ctrl+R` starts an
 incremental reverse search; type to narrow it, press `Ctrl+R` again for an older
 match, Return to submit it, or `Ctrl+G` to restore the original input. `Ctrl+A`

@@ -628,7 +628,7 @@ extension MaiCLI {
       Ctrl+X Ctrl+E edits the current draft in your editor, then asks before sending
       Tab selects the next completion · Shift+Tab selects the previous completion
       File arguments complete paths; a directory's trailing / lets you keep browsing
-      Up/Down move between lines, then history · Ctrl+P also moves up · Ctrl+R reverse search
+      Up/Down or Ctrl+P/Ctrl+N move between lines, then history · Ctrl+R reverse search
       Ctrl+A/E or Home/End beginning/end of the line
       Ctrl+B/F or Left/Right move one character back/forward in the prompt
       Page Up/Down scroll the focused frame · Ctrl+B/F also page when /view has focus
@@ -636,7 +636,7 @@ extension MaiCLI {
       Ctrl+L clear the screen, keeping the input
       Ctrl+W delete word · Ctrl+C or /stop interrupt the run · Ctrl+Z suspend
       Voice: Ctrl+Space records/sends · Ctrl+G discards
-      Ctrl+N or Ctrl+T opens a new chat tab · Ctrl+D closes the current tab or exits on the last tab
+      Ctrl+T opens a new chat tab · Ctrl+D closes the current tab or exits on the last tab
       In buffer mode, click either pane to focus it. The mouse wheel scrolls the pane under the pointer.
       Tab on an empty prompt focuses /view; j/k scroll, J/K page, g/G top/bottom, Space layout, Enter fullscreen, / search, v/V resize, q closes
       Alt+1…9 selects an agent slot · Ctrl+Left/Right cycles agent conversations
@@ -949,7 +949,7 @@ extension MaiCLI {
 
     Buffer mode shows tabs on row 1. Click a tab to switch, [x] to close it, or + to open one.
     Scroll over the strip or click ‹ and › to reveal more tabs.
-    Ctrl+N or Ctrl+T opens a new tab. Ctrl+D closes the current tab or exits on the last tab.
+    Ctrl+T opens a new tab. Ctrl+D closes the current tab or exits on the last tab.
     Ctrl+1 through Ctrl+9 switch tabs on terminals that report those keys.
     /tab fork keeps both chats open. Each chat can continue independently.
     A running reply finishes in its own chat, even after its tab closes.

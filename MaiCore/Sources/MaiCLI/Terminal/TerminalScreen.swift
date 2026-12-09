@@ -53,9 +53,9 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
   private var voiceParentConversation: String?
   private var statusText = ""
   private var statusNeedsAttention = false
-  /// The rotating tab-completion options that take over the status row, or
-  /// nil when the row shows `statusText`.
+  /// The rotating tab-completion options for the status row.
   private var completionMenu: CompletionMenu?
+  private var statusCompletionMenu: CompletionMenu? { hasTextSelection ? nil : completionMenu }
   private var questionText: String?
   /// The active question takes precedence over the live thinking preview.
   private var panelRows: [String] = []
@@ -181,8 +181,14 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
   private var textSelection: TerminalTextSelection? {
     didSet {
       if textSelection?.scrollEvent == nil { stopSelectionScroll() }
+      if active, ui.mode == .buffer, paintedStatusKey != nil,
+        (oldValue?.isEmpty == false) != hasTextSelection
+      {
+        drawStatusLine()
+      }
     }
   }
+  private var hasTextSelection: Bool { textSelection?.isEmpty == false }
   private var selectionScroll: (id: UUID, timer: DispatchSourceTimer)?
   private var outputTextPane: TerminalTextSelection.Pane?
   private var viewTextPane: TerminalTextSelection.Pane?
@@ -860,8 +866,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
           viewSelection = .pickView(tab, title: view.title)
           return
         }
-        let layoutStart = viewPickerButton.count + 1
-        if (layoutStart..<(layoutStart + viewLayoutButton.count)).contains(offset) {
+        if offset >= viewColumns - viewLayoutButton.count {
           toggleViewLayoutLocked()
           return
         }
@@ -1169,6 +1174,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     scrollDrawGeneration &+= 1
     viewSeparatorDrag = nil
     scrollbarDrag = nil
+    paintedStatusKey = nil
     textSelection = nil
     refreshSize()
     setCursorHidden(false)
@@ -1483,8 +1489,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       guard text != statusText || animationChanged || waitingChanged || activityRestarted || attentionChanged || questionChanged
       else { return }
       statusText = text
-      // A tab-completion menu owns the row until it closes; the status is
-      // still kept so the row can be restored when it does.
+      // Keep the status current while a completion menu is visible.
       guard active else { return }
       drawStatusRow()
       placeCaret()
@@ -2120,13 +2125,13 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     // Repaint the full buffer on resize, including the margins around the picker.
     let overlay = picker
     picker = nil
+    paintedStatusKey = nil
     textSelection = nil
     outputTextPane = nil
     viewTextPane = nil
     paintedOutputRows = []
     paintedViewRows = []
     paintedPanelRows = []
-    paintedStatusKey = nil
     write("\u{1B}[1;\(regionBottom)r")
     drawChatTabs()
     drawOutputRows()
@@ -2346,11 +2351,14 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       : " · \(view!.buffer.scrollPercentage(width: width, height: contentHeight))%"
     let details = isVerticalView ? " · \(focus)\(position)" : "\(position) · \(focus)"
     let label = "── view: \(view?.title ?? "")\(details)\(controls)\(resizeHint) ──"
-    let separatorWidth = isVerticalView ? viewColumns : columns
-    let buttons = viewPickerButton + (viewLayoutButton.isEmpty ? "" : " " + viewLayoutButton)
-    let prefix = !buttons.isEmpty && separatorWidth > buttons.count ? buttons + " " : buttons
-    let text = prefix + Self.truncated(label, width: separatorWidth - prefix.count)
-    let padded = text + String(repeating: " ", count: max(0, separatorWidth - Self.displayWidth(text)))
+    let separatorWidth = viewColumns
+    let layoutButton = viewLayoutButton
+    let suffix = layoutButton.isEmpty ? "" : " " + layoutButton
+    let labelWidth = separatorWidth - suffix.count
+    let pickerButton = viewPickerButton
+    let prefix = !pickerButton.isEmpty && labelWidth > pickerButton.count ? pickerButton + " " : pickerButton
+    let text = prefix + Self.truncated(label, width: labelWidth - prefix.count)
+    let padded = text + String(repeating: " ", count: max(0, labelWidth - Self.displayWidth(text))) + suffix
     let background = TerminalLineEditor.backgroundColorCode(focused ? ui.selectionBackground : ui.backgroundLine)
     let foreground = TerminalLineEditor.foregroundColorCode(focused ? ui.selectionForeground : ui.foreground)
     let emphasis = focused ? "1" : nil
@@ -2455,6 +2463,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
 
   private func drawStatusLine() {
     let width = statusColumns
+    let menu = statusCompletionMenu
     let marker = animatingStatus ? animator.frame() : String(statusText.prefix(1))
     let timer: String
     let activitySecond: UInt64?
@@ -2478,8 +2487,10 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     let clippedMarker = String(marker.prefix(max(0, leftWidth - 1)))
     let shownMarker = Self.displayWidth(clippedMarker) < leftWidth ? clippedMarker : ""
     let prefix = leftWidth > 0 ? " " + shownMarker : ""
-    let left = prefix + Self.truncated("\(scrollHint)\(statusText.dropFirst()) ",
+    let selectionHint = hasTextSelection ? " Ctrl+C copy · Esc cancel ·" : ""
+    let label = Self.truncated("\(selectionHint)\(scrollHint)\(statusText.dropFirst()) ",
       width: max(0, leftWidth - Self.displayWidth(prefix)))
+    let left = prefix + label
     let content = left + String(repeating: " ", count: max(0,
       width - Self.displayWidth(left) - Self.displayWidth(right))) + right
     let colors = colorsEnabled
@@ -2488,25 +2499,24 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     if !isVerticalView { prefixSequence += Self.clearLine }
     let body: String
     let keyBody: String
-    if let menu = completionMenu {
+    if let menu {
       body = completionMenuRow(menu, width: width, colors: colors)
       keyBody = body
     } else {
       body = statusContentStyle + content + Self.reset
       let maskedLeft = (leftWidth > 0 ? " " : "")
         + (animatingStatus ? String(repeating: " ", count: Self.displayWidth(shownMarker)) : shownMarker)
-        + Self.truncated("\(scrollHint)\(statusText.dropFirst()) ",
-          width: max(0, leftWidth - Self.displayWidth(prefix)))
+        + label
       let masked = maskedLeft + String(repeating: " ", count: max(0,
         width - Self.displayWidth(maskedLeft)))
       keyBody = statusContentStyle + masked + Self.reset
     }
-    let key = (completionMenu == nil ? "status\(animatingStatus)" : "menu") + prefixSequence + keyBody
+    let key = (menu == nil ? "status\(animatingStatus)" : "menu") + prefixSequence + keyBody
       + "|\(Self.displayWidth(right))|\(Self.displayWidth(shownMarker))"
     if ui.mode == .buffer, paintedStatusKey == key { return }
     paintedStatusKey = ui.mode == .buffer ? key : nil
-    paintedActivityMarker = completionMenu == nil ? shownMarker : ""
-    paintedActivityTimer = completionMenu == nil ? right : ""
+    paintedActivityMarker = menu == nil ? shownMarker : ""
+    paintedActivityTimer = menu == nil ? right : ""
     if let activitySecond { displayedActivitySecond = activitySecond }
     writeFixedRows(prefixSequence + body)
   }
@@ -2605,7 +2615,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     lock.withLock {
       refreshSize()
       // The completion menu owns the row; its first cell must not blink.
-      guard active, let activityStartedAt, completionMenu == nil,
+      guard active, let activityStartedAt, statusCompletionMenu == nil,
         statusColumns > 2
       else { return }
       let elapsed = (DispatchTime.now().uptimeNanoseconds - activityStartedAt) / 1_000_000_000
