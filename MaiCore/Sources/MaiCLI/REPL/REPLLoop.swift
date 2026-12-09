@@ -807,7 +807,9 @@ extension MaiCLI {
         await restoreSavedSubagents()
         await saveWorkspace(&workspace, store: store, terminal: terminal, keepingTabs: tabs)
       case .close(let id):
-        if let index = tabs.firstIndex(of: id ?? session.id) { await closeChatTab(at: index) }
+        guard let index = tabs.firstIndex(of: id ?? session.id) else { return }
+        if id != nil { await confirmCloseChatTab(at: index) }
+        else { await closeChatTab(at: index) }
         return
       case .slot(let number):
         guard number > 0, number <= tabs.count else {
@@ -826,6 +828,16 @@ extension MaiCLI {
         await terminal.line("Tab \((tabs.firstIndex(of: session.id) ?? 0) + 1): \(title)")
       }
       await refreshStatus()
+    }
+
+    func confirmCloseChatTab(at index: Int) async {
+      if screen?.isBufferMode == true {
+        await parkReader()
+        let title = tabBar().first { $0.id == tabs[index] }?.title ?? AgentChat.placeholderTitle
+        let choices = [(value: false, label: "Cancel"), (value: true, label: "Close tab")]
+        guard await pick("Close tab \(index + 1) “\(title)”?", items: choices) == true else { return }
+      }
+      await closeChatTab(at: index)
     }
 
     func closeChatTab(at index: Int) async {
@@ -899,7 +911,7 @@ extension MaiCLI {
           $0 > 0 && $0 <= tabs.count ? $0 - 1 : nil
         }
         guard let index else { await terminal.line("Usage: /tab close [NUMBER]"); return }
-        await closeChatTab(at: index)
+        await confirmCloseChatTab(at: index)
       default:
         await terminal.line(tabHelp)
       }
@@ -3305,9 +3317,16 @@ extension MaiCLI {
           }
         } catch { await terminal.line(error.localizedDescription, to: .standardError) }
       case .switchTab(let selection, let reply):
-        defer { reply() }
-        guard !loop.exiting else { return false }
-        await switchChatTab(selection)
+        guard !loop.exiting else { reply(); return false }
+        if case .close(.some) = selection, canChangeTab(), screen?.isBufferMode == true {
+          // The mouse handler is waiting for its reply on the input thread.
+          // Park that thread before borrowing it for the confirmation.
+          await parkReader(releasing: reply)
+          await switchChatTab(selection)
+        } else {
+          await switchChatTab(selection)
+          reply()
+        }
       case .viewCommand(let argument, let tab, let reply):
         defer { reply() }
         guard !loop.exiting, session.id == tab, remoteShell == nil else { return false }
@@ -5119,9 +5138,10 @@ extension MaiCLI {
 
     /// A buffered line may run an editor, switch terminal modes, or lend stdin
     /// to a shell. Park the current draft first, just like a fresh submission.
-    func parkReader() async {
-      guard screen != nil, !loop.readerParked, !loop.readerEnded else { return }
+    func parkReader(releasing reply: () -> Void = {}) async {
+      guard screen != nil, !loop.readerParked, !loop.readerEnded else { reply(); return }
       editor.requestPark(true)
+      reply()
       defer { editor.requestPark(false) }
       while let event = await eventIterator.next() {
         switch event {

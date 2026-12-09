@@ -1000,6 +1000,8 @@ def main(binary):
                 send('/tab use 1\r')
                 wait_for('── view: message log')
                 send('/tab close 2\r')
+                wait_for('Close tab 2 “Separate view”?')
+                send('\x1b[B\r')
                 wait_for('Closed tab 2.')
                 quit_repl()
                 output = run_repl([binary, '--config', str(config), '--home', str(root / 'pipe-home')],

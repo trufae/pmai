@@ -947,7 +947,8 @@ extension MaiCLI {
     /tab list             List open tabs and mark the active tab
     /tab title TEXT|none  Set or clear the current tab's temporary title
 
-    Buffer mode shows tabs on row 1. Click a tab to switch, [x] to close it, or + to open one.
+    Buffer mode shows tabs on row 1. Click a tab to switch or + to open one.
+    Clicking [x] or using /tab close asks for confirmation in buffer mode. Cancel is selected by default.
     Scroll over the strip or click ‹ and › to reveal more tabs.
     Ctrl+T opens a new tab. Ctrl+D closes the current tab or exits on the last tab.
     Ctrl+1 through Ctrl+9 switch tabs on terminals that report those keys.
