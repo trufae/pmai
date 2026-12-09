@@ -663,7 +663,7 @@ extension MaiCLI {
     }
     let booleanKeys = ["ui.markdown", "ui.tableborders", "ui.broadcast", "ui.toolgroups"]
     let countKeys = ["ui.tools", "ui.toolcalls", "ui.scroll", "ui.scrollbar", "ui.usagewarn"]
-    let levelKeys = ["ui.subagents", "ui.thinking", "ui.color", "ui.mode", "ui.line"]
+    let levelKeys = ["ui.subagents", "ui.thinking", "ui.color", "ui.mode", "ui.line", "ui.wrap"]
     if key == "ui.title" {
       await terminal.line("Use /chat title [TEXT|none] for a temporary prompt and terminal/tab title.")
       return
@@ -740,6 +740,12 @@ extension MaiCLI {
         return
       }
       ui.line = mode
+    } else if key == "ui.wrap" {
+      guard let mode = TerminalWrapMode(rawValue: parts[1].lowercased()) else {
+        await terminal.line("Usage: /set ui.wrap <char|word>")
+        return
+      }
+      ui.wrap = mode
     } else if key == "ui.color" {
       guard let mode = TerminalColorMode(rawValue: parts[1].lowercased()) else {
         await terminal.line("Usage: /set ui.color <dark|light>")

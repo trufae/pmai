@@ -318,6 +318,28 @@ func terminalBufferLiveMarkdown() {
   #expect(buffer.visibleRows(width: 4, height: 40).prefix(2) == ["**bo", "ld**"])
 }
 
+@Test("Word wrap reflows a streamed reply across styles and splits overlong words")
+func terminalBufferWordWrap() {
+  var buffer = TerminalOutputBuffer()
+  buffer.configureMarkdown(MarkdownTerminalRenderer())
+  let reply = buffer.appendReply("short 界**面**\n")
+  func rows(_ width: Int) -> [String] {
+    buffer.visibleRows(width: width, height: 10).map {
+      $0.replacingOccurrences(of: "\u{1B}\\[[0-?]*[ -/]*[@-~]", with: "", options: .regularExpression)
+    }
+  }
+
+  #expect(rows(8).prefix(2) == ["short 界", "面"])
+  buffer.configureWrap(.word)
+  #expect(rows(8).prefix(2) == ["short", "界面"])
+  buffer.appendReply("0123456789", to: reply)
+  buffer.finishReply(reply)
+  #expect(rows(8) == ["short", "界面", "01234567", "89", ""])
+  #expect(rows(20) == ["short 界面", "0123456789", ""])
+  buffer.configureWrap(.char)
+  #expect(rows(8).prefix(2) == ["short 界", "面"])
+}
+
 @Test("Buffer theme roles recolor independently even when their original colors match")
 func terminalBufferThemeRoles() {
   var buffer = TerminalOutputBuffer()

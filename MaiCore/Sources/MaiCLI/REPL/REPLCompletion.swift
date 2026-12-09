@@ -125,6 +125,7 @@ extension MaiCLI {
       "/set ui.color dark", "/set ui.color light",
       "/set ui.mode classic", "/set ui.mode buffer",
       "/set ui.line single", "/set ui.line multi",
+      "/set ui.wrap char", "/set ui.wrap word",
       "/set ui.scroll ",
       "/set ui.scrollbar ", "/set ui.highlight ", "/highlight", "/highlight ",
       "/set ui.broadcast on", "/set ui.broadcast off",

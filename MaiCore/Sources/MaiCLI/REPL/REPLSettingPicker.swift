@@ -56,6 +56,7 @@ struct REPLSettingPicker {
     case "ui.color": ["dark", "light"]
     case "ui.line": ["single", "multi"]
     case "ui.mode": ["classic", "buffer"]
+    case "ui.wrap": ["char", "word"]
     case "ui.subagents": SubagentOutputLevel.allCases.map(\.rawValue)
     case "ui.thinking": ThinkingDisplay.allCases.map(\.rawValue)
     case "use.agentsmd": ["off", "on", "ask"]

@@ -231,6 +231,7 @@ struct TerminalOutputBuffer {
   private var toolCalls = ConfiguredTerminalUI().toolCalls
   private var markdownRenderer: MarkdownTerminalRenderer?
   private var colors: ConfiguredTerminalUI?
+  private var wrap: TerminalWrapMode = .char
   private var fillsLineBackgrounds = false
   /// Tool preview rows were already clipped to the draw width, so wrapping
   /// them again would only split them a second time.
@@ -327,6 +328,12 @@ struct TerminalOutputBuffer {
     for index in lines.indices { invalidateLine(index) }
     for index in thinkingBlocks.keys { thinkingBlocks[index]?.configureColors(ui) }
     for index in replyBlocks.keys { replyBlocks[index]?.output.configureColors(ui) }
+  }
+
+  mutating func configureWrap(_ mode: TerminalWrapMode) {
+    guard wrap != mode else { return }
+    wrap = mode
+    for index in lines.indices { invalidateLine(index) }
   }
 
   mutating func configureThinking(_ display: ThinkingDisplay) {
@@ -776,6 +783,7 @@ struct TerminalOutputBuffer {
       if replyBlocks[index]!.width != width {
         replyBlocks[index]?.configure(markdownRenderer, width: width, colors: colors)
       }
+      replyBlocks[index]?.output.configureWrap(wrap)
       replyBlocks[index]?.output.configureHighlight(highlight)
       let result = Self.blockRows(&replyBlocks[index]!.output, index: index, width: width)
       lines[index].cachedWidth = width
@@ -787,6 +795,7 @@ struct TerminalOutputBuffer {
       if thinkingDisplay == .full
         || (thinkingDisplay != .status && !activeThinking.contains(index))
       {
+        thinkingBlocks[index]?.configureWrap(wrap)
         if let template = markdownRenderer {
           let source = thinkingBlocks[index]!.lines.map { $0.glyphs.text }
             .joined(separator: "\n")
@@ -803,6 +812,7 @@ struct TerminalOutputBuffer {
             var theme = colors
             theme?.foreground = colors?.thinkingForeground ?? ""
             output.configureColors(theme)
+            output.configureWrap(wrap)
             output.configureHighlight(highlight)
             result = Self.blockRows(&output, index: index, width: width)
           }
@@ -831,7 +841,8 @@ struct TerminalOutputBuffer {
       return Row(position: row.position,
         text: row.text + Self.reset + base + String(repeating: " ", count: max(0, width - used)))
     }
-    if highlight.isEmpty, let run = lines[index].glyphs.singleASCIIRun {
+    let wrapsWords = wrap == .word && width > 1 && !clipsToWidth
+    if !wrapsWords, highlight.isEmpty, let run = lines[index].glyphs.singleASCIIRun {
       // A single ASCII style run has one cell per byte. Slice entire rows
       // without constructing a String and resolving width for every glyph.
       let styled = run.style.isEmpty ? base : base + Self.reset + base
@@ -857,19 +868,34 @@ struct TerminalOutputBuffer {
     var used = 0
     var rowStyle = ""
     let matches = highlightedGlyphs(in: lines[index].glyphs)
-    for (offset, glyph) in lines[index].glyphs.enumerated() {
+    func startRow(at offset: Int) {
+      result.append(filled(row, used: used))
+      row = Row(position: Position(line: index, glyph: offset), text: base)
+      used = 0
+      rowStyle = ""
+    }
+
+    var glyphs = lines[index].glyphs.enumerated().makeIterator()
+    var previousWasSpace = true
+    while let (offset, glyph) = glyphs.next() {
       let cells = glyph.width
       // A wide character cannot be painted in a one-column viewport.
       guard cells <= width else { continue }
+      let isSpace = glyph.text == " "
+      if wrapsWords, isSpace, !previousWasSpace, used > 0,
+        let next = Self.wrapBeforeWord(afterSpaceIn: &glyphs, available: width - used)
+      {
+        startRow(at: next)
+        previousWasSpace = true
+        continue
+      }
+      previousWasSpace = isSpace
       // Already clipped to this width: overflow can only be a glyph the source
       // text itself carried past the clip, so never spend a second screen row.
       if !clipsToWidth, used > 0, used + cells > width {
         // Keep spaces at a soft boundary in the source for wider layouts.
-        if glyph.text == " " { continue }
-        result.append(filled(row, used: used))
-        row = Row(position: Position(line: index, glyph: offset), text: base)
-        used = 0
-        rowStyle = ""
+        if isSpace { continue }
+        startRow(at: offset)
       }
       let glyphStyle = glyph.style + (matches.contains(offset) ? Self.highlightStyle : "")
       if rowStyle != glyphStyle {
@@ -885,6 +911,31 @@ struct TerminalOutputBuffer {
     lines[index].cachedWidth = width
     lines[index].rows = result
     return result
+  }
+
+  /// Look ahead across style runs. Only skip the separator if the word moves
+  /// to a new row, so indentation and spaces inside a row stay intact.
+  private static func wrapBeforeWord(
+    afterSpaceIn glyphs: inout EnumeratedSequence<Glyphs>.Iterator, available: Int
+  ) -> Int? {
+    var lookahead = glyphs
+    var wordStart = lookahead
+    var cells = 1  // The first space has already been read.
+    while let (offset, glyph) = lookahead.next() {
+      if glyph.text == " " {
+        cells += 1
+        wordStart = lookahead
+        continue
+      }
+      cells += glyph.width
+      while cells <= available, let (_, next) = lookahead.next(), next.text != " " {
+        cells += next.width
+      }
+      guard cells > available else { return nil }
+      glyphs = wordStart
+      return offset
+    }
+    return nil
   }
 
   private mutating func userMessageRows(_ index: Int, width: Int) -> [Row] {
@@ -909,6 +960,7 @@ struct TerminalOutputBuffer {
     }
     var output = TerminalOutputBuffer()
     output.configureColors(theme)
+    output.configureWrap(wrap)
     output.configureHighlight(highlight)
     output.append(colors == nil ? message.prompt + renderedText
       : TerminalThemeStyle.promptForeground.marker + message.prompt + Self.reset

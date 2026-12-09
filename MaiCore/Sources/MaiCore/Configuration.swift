@@ -579,6 +579,11 @@ public enum TerminalInputLineMode: String, Codable, Sendable {
   case multi
 }
 
+public enum TerminalWrapMode: String, Codable, Sendable {
+  case char
+  case word
+}
+
 public struct ConfiguredTerminalUI: Codable, Equatable, Sendable {
   /// Light or dark themes offered by the terminal theme commands.
   public var color: TerminalColorMode
@@ -586,6 +591,8 @@ public struct ConfiguredTerminalUI: Codable, Equatable, Sendable {
   public var mode: TerminalOutputMode
   /// One horizontally scrolling input row, or wrapped multiline editing.
   public var line: TerminalInputLineMode
+  /// Where to break long lines in the buffered transcript.
+  public var wrap: TerminalWrapMode
   /// Transcript lines scrolled per mouse-wheel event in buffer mode.
   public var scroll: Int
   /// Scrollbar width: positive on the right, negative on the left, zero hidden. Only shown for overflow.
@@ -647,6 +654,7 @@ public struct ConfiguredTerminalUI: Codable, Equatable, Sendable {
     color: TerminalColorMode = .dark,
     mode: TerminalOutputMode = .buffer,
     line: TerminalInputLineMode = .multi,
+    wrap: TerminalWrapMode = .char,
     scroll: Int = 1,
     scrollbar: Int = 0,
     usageWarningPercent: Int = UsageWarnings.defaultThreshold,
@@ -691,6 +699,7 @@ public struct ConfiguredTerminalUI: Codable, Equatable, Sendable {
     self.color = color
     self.mode = mode
     self.line = line
+    self.wrap = wrap
     self.scroll = max(1, scroll)
     self.scrollbar = scrollbar
     self.usageWarningPercent = min(100, max(0, usageWarningPercent))
@@ -737,6 +746,7 @@ public struct ConfiguredTerminalUI: Codable, Equatable, Sendable {
     case color
     case mode
     case line
+    case wrap
     case scroll
     case scrollbar
     case usageWarningPercent = "usagewarn"
@@ -788,6 +798,7 @@ public struct ConfiguredTerminalUI: Codable, Equatable, Sendable {
       color: (try? container.decodeIfPresent(TerminalColorMode.self, forKey: .color)) ?? .dark,
       mode: (try? container.decodeIfPresent(TerminalOutputMode.self, forKey: .mode)) ?? .buffer,
       line: (try? container.decodeIfPresent(TerminalInputLineMode.self, forKey: .line)) ?? .multi,
+      wrap: (try? container.decodeIfPresent(TerminalWrapMode.self, forKey: .wrap)) ?? .char,
       scroll: (try? container.decodeIfPresent(Int.self, forKey: .scroll)) ?? 1,
       scrollbar: (try? container.decodeIfPresent(Int.self, forKey: .scrollbar)) ?? 0,
       usageWarningPercent: (try? container.decodeIfPresent(Int.self, forKey: .usageWarningPercent)) ?? UsageWarnings.defaultThreshold,

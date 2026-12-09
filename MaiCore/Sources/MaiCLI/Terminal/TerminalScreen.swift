@@ -96,6 +96,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     conversation.transcript.configureTools(ui.tools)
     conversation.transcript.configureToolCalls(ui.toolCalls)
     conversation.transcript.configureToolGroups(ui.toolGroups)
+    conversation.transcript.configureWrap(ui.wrap)
     conversation.transcript.configureMarkdown(markdownTemplate)
     conversation.transcript.configureColors(bufferColorsEnabled ? ui : nil)
     conversations[id] = conversation
@@ -263,6 +264,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
         conversation.transcript.configureTools(ui.tools)
         conversation.transcript.configureToolCalls(ui.toolCalls)
         conversation.transcript.configureToolGroups(ui.toolGroups)
+        conversation.transcript.configureWrap(ui.wrap)
         conversation.transcript.configureColors(bufferColorsEnabled ? ui : nil)
       }
       transcript.configureThinking(ui.thinking)

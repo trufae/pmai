@@ -893,6 +893,7 @@ extension MaiCLI {
       /set export.thinking BOOL    Include thinking blocks in documents (default off)
       /set ui.                     List terminal behavior settings
       /set ui.line MODE           single (one scrolling row) or multi (default: wrap input)
+      /set ui.wrap MODE           char (default) or word for the buffered transcript
       /set ui.color MODE          dark (default) or light: filter theme choices and previews
       /set ui.mode MODE           classic or buffer (default): scroll with Page Up/Down and mouse wheel
       /set ui.scroll N            Lines per mouse-wheel event in buffer mode (default 1)
