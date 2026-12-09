@@ -220,7 +220,15 @@ def main(binary):
                 send('/view toggle\r')
                 wait_for('── view: tools')
                 assert '[≡]' in screen[separator()], screen
-                send('unfinished draft' + click(2, separator()))
+                stacked_footer = separator()
+                send('unfinished draft' + click(screen[stacked_footer].index('[/]') + 1, stacked_footer))
+                wait_until(lambda: '│[≡] [/]' in screen.get(rows - 1, ''))
+                assert '── view: tools' in screen[rows - 1] and 'unfinished draft' in screen[rows], screen
+                send(click(screen[rows - 1].index('[/]') + 1, rows - 1))
+                wait_until(lambda: '[/]' not in screen.get(rows - 1, '')
+                           and '[≡] [/] ── view: tools' in screen.get(stacked_footer, ''))
+                assert 'unfinished draft' in screen[rows] and cursor_visible, screen
+                send(click(2, stacked_footer))
                 wait_for('Select a view')
                 click_picker_item('message log')
                 wait_for('── view: message log')
@@ -865,7 +873,7 @@ def main(binary):
                 wait_for('Select a view')
                 send('\x1b')
                 wait_for('── view: message log')
-                send(click(view_column + 5, rows - 1) + '/discardquery')
+                send(click(view_column + 8, rows - 1) + '/discardquery')
                 wait_for('/discardquery')
                 assert 'view focused' in screen[rows - 1], screen
                 send(click(2, rows - 1) + 'lor #123456\r')

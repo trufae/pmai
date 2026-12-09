@@ -749,13 +749,15 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
   }
 
   func toggleViewLayout() {
-    lock.withLock {
-      guard view != nil else { return }
-      view?.vertical.toggle()
-      viewSeparatorDrag = nil
-      scrollbarDrag = nil
-      redrawBuffer()
-    }
+    lock.withLock { toggleViewLayoutLocked() }
+  }
+
+  private func toggleViewLayoutLocked() {
+    guard view != nil else { return }
+    view?.vertical.toggle()
+    viewSeparatorDrag = nil
+    scrollbarDrag = nil
+    redrawBuffer()
   }
 
   func toggleViewFullscreen() {
@@ -850,12 +852,19 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
         }
       default: break
       }
-      if case .press = event.action, viewHeight > 0, isInViewFooter(event),
-        event.column - viewColumn < viewPickerButton.count, let view, let tab = chatTabs.selected {
-        viewSeparatorDrag = nil
-        scrollbarDrag = nil
-        viewSelection = .pickView(tab, title: view.title)
-        return
+      if case .press = event.action, viewHeight > 0, isInViewFooter(event) {
+        let offset = event.column - viewColumn
+        if offset < viewPickerButton.count, let view, let tab = chatTabs.selected {
+          viewSeparatorDrag = nil
+          scrollbarDrag = nil
+          viewSelection = .pickView(tab, title: view.title)
+          return
+        }
+        let layoutStart = viewPickerButton.count + 1
+        if (layoutStart..<(layoutStart + viewLayoutButton.count)).contains(offset) {
+          toggleViewLayoutLocked()
+          return
+        }
       }
       let targetsView = scrollbarDrag?.view ?? isInView(event)
       if handleScrollbarMouse(event) {
@@ -2022,6 +2031,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
   private var viewColumn: Int { isVerticalView ? outputColumns + 2 : 1 }
   private var viewFooterRow: Int { isVerticalView ? statusRow : contentOrigin + viewHeight }
   private var viewPickerButton: String { viewColumns >= 3 ? "[≡]" : "" }
+  private var viewLayoutButton: String { viewColumns >= 7 && view?.fullscreen != true ? "[/]" : "" }
   private var outputColumn: Int { 1 }
   private var outputColumns: Int { isVerticalView ? columns - viewColumns - 1 : columns }
   private var outputOrigin: Int { contentOrigin + (viewHeight > 0 && !isVerticalView ? viewHeight + 1 : 0) }
@@ -2326,16 +2336,19 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       }
     }
     let focused = view?.focused == true
-    let focus = focused
-      ? "view focused · Space layout · Enter fullscreen · / search · j/k scroll · J/K page · g/G top/bottom · v/V resize · q close · Tab prompt"
-      : (view?.source == .sessions ? "click to switch" : "click to focus · Tab on empty prompt")
+    let sessions = view?.source == .sessions
+    let focus = focused ? "view focused" : (sessions ? "click to switch" : "click to focus")
+    let controls = focused
+      ? " · Space layout · Enter fullscreen · / search · j/k scroll · J/K page · g/G top/bottom · v/V resize · q close · Tab prompt"
+      : (sessions ? "" : " · Tab on empty prompt")
     let resizeHint = isVerticalView ? "" : " · drag to resize"
     let position = view!.buffer.isFollowing ? ""
       : " · \(view!.buffer.scrollPercentage(width: width, height: contentHeight))%"
-    let label = "── view: \(view?.title ?? "")\(position) · \(focus)\(resizeHint) ──"
+    let details = isVerticalView ? " · \(focus)\(position)" : "\(position) · \(focus)"
+    let label = "── view: \(view?.title ?? "")\(details)\(controls)\(resizeHint) ──"
     let separatorWidth = isVerticalView ? viewColumns : columns
-    let button = viewPickerButton
-    let prefix = !button.isEmpty && separatorWidth > button.count ? button + " " : button
+    let buttons = viewPickerButton + (viewLayoutButton.isEmpty ? "" : " " + viewLayoutButton)
+    let prefix = !buttons.isEmpty && separatorWidth > buttons.count ? buttons + " " : buttons
     let text = prefix + Self.truncated(label, width: separatorWidth - prefix.count)
     let padded = text + String(repeating: " ", count: max(0, separatorWidth - Self.displayWidth(text)))
     let background = TerminalLineEditor.backgroundColorCode(focused ? ui.selectionBackground : ui.backgroundLine)

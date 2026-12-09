@@ -111,6 +111,7 @@ extension MaiCLI {
     /view toggle           Toggle this tab's view, defaulting to tools on first open
 
     Click = in the tab strip to toggle the view or [≡] in the split bar to choose a source or close it.
+    Click [/] in the split bar to switch between stacked and side-by-side panes.
     """
 }
 
