@@ -30,6 +30,8 @@ env:
   SWIFT_VERSION: "6.4.0"
   PMAI_NO_MLX: "1"
   PMAI_FORWIROH_PLATFORM: native
+  # Cold Gradle builds can be rate limited at Maven Central.
+  PMAI_MAVEN_CENTRAL_URL: https://maven-central.storage-download.googleapis.com/maven2/
 
 jobs:
   apk:
