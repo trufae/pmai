@@ -9,7 +9,7 @@ import Testing
 func terminalBufferReflow() {
   var buffer = TerminalOutputBuffer()
   buffer.append("\u{1B}[")
-  buffer.append("31mabcdef\n界e")
+  buffer.append("31mabcd  ef\n界e")
   buffer.append("\u{301}👩")
   buffer.append("\u{200D}💻\u{1B}[0m")
   let narrow = buffer.visibleRows(width: 4, height: 10)
@@ -20,7 +20,7 @@ func terminalBufferReflow() {
     ])
   #expect(
     buffer.visibleRows(width: 20, height: 10) == [
-      "\u{1B}[0m\u{1B}[31mabcdef", "\u{1B}[0m\u{1B}[31m界e\u{301}👩‍💻",
+      "\u{1B}[0m\u{1B}[31mabcd  ef", "\u{1B}[0m\u{1B}[31m界e\u{301}👩‍💻",
     ])
 }
 

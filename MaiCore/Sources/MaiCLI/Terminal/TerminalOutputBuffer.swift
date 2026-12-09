@@ -36,6 +36,10 @@ struct TerminalOutputBuffer {
     var isEmpty: Bool { count == 0 }
     var endsWithASCII: Bool { runs.last?.text.utf8.last.map { $0 < 128 } ?? false }
     var text: String { runs.map(\.text).joined() }
+    var singleASCIIRun: (text: String, style: String)? {
+      guard runs.count == 1, let run = runs.first, run.text.utf8.count == run.count else { return nil }
+      return (run.text, run.style)
+    }
 
     init(arrayLiteral elements: Glyph...) {
       self.init(elements)
@@ -763,7 +767,13 @@ struct TerminalOutputBuffer {
     }
     if replyBlocks[index] != nil {
       if replyBlocks[index]!.width != width {
-        replyBlocks[index]?.configure(markdownRenderer, width: width, colors: colors)
+        if markdownRenderer == nil, replyBlocks[index]!.width > 0 {
+          // Plain replies already have parsed glyphs. Only Markdown needs to
+          // regenerate its output when the pane width changes.
+          replyBlocks[index]?.width = width
+        } else {
+          replyBlocks[index]?.configure(markdownRenderer, width: width, colors: colors)
+        }
       }
       replyBlocks[index]?.output.configureHighlight(highlight)
       let result = Self.blockRows(&replyBlocks[index]!.output, index: index, width: width)
@@ -819,6 +829,28 @@ struct TerminalOutputBuffer {
       guard background != nil else { return row }
       return Row(position: row.position,
         text: row.text + Self.reset + base + String(repeating: " ", count: max(0, width - used)))
+    }
+    if highlight.isEmpty, let run = lines[index].glyphs.singleASCIIRun {
+      // A single ASCII style run has one cell per byte. Slice entire rows
+      // without constructing a String and resolving width for every glyph.
+      let styled = run.style.isEmpty ? base : base + Self.reset + base
+        + TerminalThemeStyle.resolve(run.style, ui: colors)
+          .replacingOccurrences(of: Self.reset, with: Self.reset + base)
+      let bytes = run.text.utf8
+      var start = bytes.startIndex
+      while start < bytes.endIndex {
+        let length = clipsToWidth ? bytes.distance(from: start, to: bytes.endIndex) : width
+        let end = bytes.index(start, offsetBy: length, limitedBy: bytes.endIndex) ?? bytes.endIndex
+        let row = Row(position: Position(line: index, glyph: bytes.distance(from: bytes.startIndex, to: start)),
+          text: styled + String(decoding: bytes[start..<end], as: UTF8.self))
+        result.append(filled(row, used: bytes.distance(from: start, to: end)))
+        start = end
+        // The general wrapper skips spaces once the preceding row is full.
+        while start < bytes.endIndex, bytes[start] == 32 { bytes.formIndex(after: &start) }
+      }
+      lines[index].cachedWidth = width
+      lines[index].rows = result
+      return result
     }
     var row = Row(position: Position(line: index, glyph: 0), text: base)
     var used = 0
