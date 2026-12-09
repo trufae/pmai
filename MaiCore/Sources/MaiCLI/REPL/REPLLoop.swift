@@ -765,20 +765,40 @@ extension MaiCLI {
       screen?.isBufferMode == true && !loop.drainingThen && REPLRedirection.current == nil
     }
 
-    func pick<Value: Equatable>(
-      _ title: String, items: [(value: Value, label: String)], current: Value? = nil
-    ) async -> Value? {
+    func presentDialog<Result: Sendable>(
+      _ read: @escaping @Sendable (TerminalLineEditor, TerminalScreen, @escaping () -> Bool) -> Result?
+    ) async -> Result? {
       guard let screen, loop.readerParked, !loop.readerEnded else { return nil }
+      let previous = interruptOperation
+      let result = await reader.present(interrupts: interruptHandler) { editor, cancelled in
+        read(editor, screen, cancelled)
+      }
+      if let previous { interruptHandler.restore(previous.id, cancellation: previous.cancel) }
+      return result
+    }
+
+    func pick<Value: Equatable & Sendable>(
+      _ title: String, items: [(value: Value, label: String)], current: Value? = nil,
+      selectionChanged: (@Sendable (Value?) -> Void)? = nil
+    ) async -> Value? {
       guard !items.isEmpty else {
         await terminal.note("No choices available.")
         return nil
       }
       let picker = TerminalListPicker(title: title, labels: items.map(\.label),
         selected: items.firstIndex { $0.value == current } ?? 0)
-      let previous = interruptOperation
-      let selected = await reader.pick(picker, screen: screen, interrupts: interruptHandler)
-      if let previous { interruptHandler.restore(previous.id, cancellation: previous.cancel) }
+      let selected = await presentDialog { editor, screen, cancelled in
+        editor.readPicker(picker, on: screen, selectionChanged: { index in
+          selectionChanged?(index.map { items[$0].value })
+        }, cancelled: cancelled)
+      }
       return selected.map { items[$0].value }
+    }
+
+    func editDialogValue(_ title: String, initial: String) async -> String? {
+      await presentDialog { editor, screen, cancelled in
+        editor.readDialogValue(title: title, initial: initial, on: screen, cancelled: cancelled)
+      }
     }
 
     func pickArgument(_ choices: REPLCommandPicker) async -> String? {

@@ -75,7 +75,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
   private var caretRow = 0
   private var caretColumn = 0
   private var cursorHidden = false
-  private var picker: TerminalListPicker?
+  private var dialog: TerminalDialog?
   private var outputEndedLine: Bool {
     get { outputConversation.outputEndedLine }
     set { outputConversation.outputEndedLine = newValue }
@@ -244,7 +244,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       if ui.scrollbar != previousUI.scrollbar { scrollbarDrag = nil }
       if ui.mode != .buffer {
         textSelection = nil
-        picker = nil
+        dialog = nil
         view = nil
         savedViews.removeAll()
         stopViewTask()
@@ -993,7 +993,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
 
   private func scrollTextSelection() {
     refreshSize()
-    guard picker == nil, let selection = textSelection, let event = selection.scrollEvent,
+    guard dialog == nil, let selection = textSelection, let event = selection.scrollEvent,
       let pane = selection.inView ? viewTextPane : outputTextPane else {
       stopSelectionScroll()
       return
@@ -1894,69 +1894,74 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     }
   }
 
-  func showPicker(_ picker: TerminalListPicker) -> Bool {
+  func showDialog(_ dialog: TerminalDialog) -> Bool {
     lock.withLock {
-      guard active, ui.mode == .buffer, !picker.labels.isEmpty else { return false }
+      guard active, ui.mode == .buffer else { return false }
       refreshSize()
-      self.picker = picker
+      self.dialog = dialog
       placeCaret()
-      drawPicker()
+      drawDialog()
       return true
+    }
+  }
+
+  var pickerSelection: Int? {
+    lock.withLock {
+      guard case .list(let picker) = dialog else { return nil }
+      return picker.selected
     }
   }
 
   func movePicker(by offset: Int) {
     lock.withLock {
+      guard case .list(var picker) = dialog else { return }
       refreshSize()
-      let previous = picker?.selected
-      picker?.move(by: offset)
-      if picker?.selected != previous { drawPicker() }
+      let previous = picker.selected
+      picker.move(by: offset)
+      guard picker.selected != previous else { return }
+      dialog = .list(picker)
+      drawDialog()
     }
   }
 
   func filterPicker(_ query: String) {
     lock.withLock {
-      guard picker != nil, picker?.filter != query else { return }
+      guard case .list(var picker) = dialog, picker.filter != query else { return }
       refreshSize()
-      picker?.setFilter(query)
-      drawPicker()
+      picker.setFilter(query)
+      dialog = .list(picker)
+      drawDialog()
     }
   }
 
-  func closePicker(confirming: Bool = false) -> Int? {
+  func closeDialog() {
     lock.withLock {
-      guard let picker, !confirming || picker.selected != nil else { return nil }
-      dismissPicker()
-      return confirming ? picker.selected : nil
+      guard dialog != nil else { return }
+      dialog = nil
+      if active, ui.mode == .buffer { redrawBuffer() }
     }
   }
 
-  func clickPicker(_ event: TerminalMouseEvent) -> Int? {
+  func pickerItem(at event: TerminalMouseEvent) -> Int? {
     lock.withLock {
       refreshSize()
-      guard var picker else { return nil }
-      let (vertical, horizontal) = pickerMargins
+      guard case .list(var picker) = dialog else { return nil }
+      let (vertical, horizontal) = dialogMargins
       guard ((horizontal + 1)...(columns - horizontal)).contains(event.column) else { return nil }
       let items = picker.visibleItems(height: rows - 2 * vertical - 2)
       let index = items.startIndex + event.row - vertical - 2
       guard items.indices.contains(index) else { return nil }
-      dismissPicker()
       return items[index]
     }
   }
 
-  private func dismissPicker() {
-    picker = nil
-    if active, ui.mode == .buffer { redrawBuffer() }
-  }
-
-  private var pickerMargins: (vertical: Int, horizontal: Int) {
+  private var dialogMargins: (vertical: Int, horizontal: Int) {
     (min(3, max(0, (rows - 5) / 2)), min(3, max(0, (columns - 16) / 2)))
   }
 
-  private func drawPicker() {
-    guard var picker else { return }
-    let (verticalMargin, horizontalMargin) = pickerMargins
+  private func drawDialog() {
+    guard let dialog else { return }
+    let (verticalMargin, horizontalMargin) = dialogMargins
     let height = rows - verticalMargin * 2
     let width = columns - horizontalMargin * 2
     let column = horizontalMargin + 1
@@ -1974,36 +1979,61 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     let style = base.isEmpty ? Self.reset : Self.reset + "\u{1B}[\(base.joined(separator: ";"))m"
     let highlight = selection.isEmpty ? "\u{1B}[7m" : "\u{1B}[\(selection.joined(separator: ";"))m"
 
-    func fill(_ text: String, with cell: String) -> String {
-      let clipped = Self.truncated(text, width: innerWidth)
-      return clipped + String(repeating: cell, count: innerWidth - Self.displayWidth(clipped))
+    func fill(_ text: String, to width: Int, with cell: String = " ") -> String {
+      let clipped = Self.truncated(text, width: width)
+      return clipped + String(repeating: cell, count: width - Self.displayWidth(clipped))
     }
     func edge(_ text: String, left: String, right: String) -> String {
-      let line = fill(" \(text) ", with: bordered ? "─" : " ")
+      let line = fill(" \(text) ", to: innerWidth, with: bordered ? "─" : " ")
       return bordered ? left + line + right : line
     }
 
-    let visible = picker.visibleItems(height: height - 2)
-    self.picker = picker
-    let heading = picker.filter.map { "Filter / \($0)" } ?? picker.title
+    let (heading, footer, lines): (String, String, [String])
+    switch dialog {
+    case .list(var picker):
+      let visible = picker.visibleItems(height: height - 2)
+      self.dialog = .list(picker)
+      heading = picker.filter.map { "Filter / \($0)" } ?? picker.title
+      let count = picker.matchCount
+      let position = visible.count < count ? " · \(picker.position)/\(count)" : ""
+      let controls = picker.filter == nil ? "/ filter · ↑/↓, j/k, wheel" : "↑/↓, wheel · Ctrl+U clear"
+      footer = "\(controls) · Click or Enter select · Esc cancel\(position)"
+      lines = visible.isEmpty ? [fill(" No matching items", to: innerWidth)] : visible.map { index in
+        let selected = index == picker.selected
+        let label = (selected ? " › " : "   ") + picker.labels[index]
+        return (selected ? highlight : "") + fill(label, to: innerWidth)
+      }
+    case .value(let title, let beforeCaret, let afterCaret):
+      heading = title
+      footer = "Enter save · Esc cancel · Ctrl+U clear"
+      let prefix = innerWidth > 1 ? " " : ""
+      let available = innerWidth - prefix.count
+      var before = ""
+      var cells = 0
+      let cursor = String(afterCaret.first ?? " ")
+      let caretWidth = max(1, Self.displayWidth(cursor))
+      for character in beforeCaret.reversed() {
+        let characterWidth = Self.displayWidth(String(character))
+        guard cells + characterWidth + caretWidth <= available else { break }
+        before.append(character)
+        cells += characterWidth
+      }
+      let caret = caretWidth <= available && Self.displayWidth(cursor) > 0 ? cursor : " "
+      let remaining = available - cells - Self.displayWidth(caret)
+      let after = fill(String(afterCaret.dropFirst()), to: remaining)
+      lines = [prefix + String(before.reversed()) + highlight + caret + style + after]
+    }
     var frame = move(row: verticalMargin + 1, column: column) + style
       + edge(heading, left: "╭", right: "╮")
     for row in 0..<(height - 2) {
-      let index = row < visible.count ? visible[visible.startIndex + row] : nil
-      let selected = index != nil && index == picker.selected
-      let label = index.map { (selected ? " › " : "   ") + picker.labels[$0] }
-        ?? (row == 0 && visible.isEmpty ? " No matching items" : "")
       frame += move(row: verticalMargin + row + 2, column: column)
       if bordered { frame += "│" }
-      frame += (selected ? highlight : "") + fill(label, with: " ") + style
+      frame += (row < lines.count ? lines[row] : String(repeating: " ", count: innerWidth)) + style
       if bordered { frame += "│" }
     }
-    let count = picker.matchCount
-    let position = visible.count < count ? " · \(picker.position)/\(count)" : ""
-    let controls = picker.filter == nil ? "/ filter · ↑/↓, j/k, wheel" : "↑/↓, wheel · Ctrl+U clear"
     frame += move(row: rows - verticalMargin, column: column)
-      + edge("\(controls) · Click or Enter select · Esc cancel\(position)", left: "╰", right: "╯") + Self.reset
-    writeFixedRows(frame, showingPicker: true)
+      + edge(footer, left: "╰", right: "╯") + Self.reset
+    writeFixedRows(frame, showingDialog: true)
   }
 
   // MARK: - Drawing
@@ -2122,9 +2152,9 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
   }
 
   private func redrawBuffer() {
-    // Repaint the full buffer on resize, including the margins around the picker.
-    let overlay = picker
-    picker = nil
+    // Repaint the full buffer, including the margins around the dialog.
+    let overlay = dialog
+    dialog = nil
     paintedStatusKey = nil
     textSelection = nil
     outputTextPane = nil
@@ -2137,9 +2167,9 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     drawOutputRows()
     drawStatusRow()
     drawInputRows()
-    picker = overlay
+    dialog = overlay
     placeCaret()
-    drawPicker()
+    drawDialog()
   }
 
   private func drawChatTabs() {
@@ -2686,7 +2716,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
   }
 
   private func placeCaret() {
-    let hidden = picker != nil || (view?.focused == true && !viewSearching && viewHeight > 0)
+    let hidden = dialog != nil || (view?.focused == true && !viewSearching && viewHeight > 0)
     setCursorHidden(hidden)
     guard !hidden else { return }
     write(
@@ -2704,9 +2734,9 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
   /// A resize can still happen between measuring and writing. Fixed rows must
   /// never wrap into the transcript or scroll the prompt, even in that window.
   /// Scrolling output keeps normal autowrap.
-  private func writeFixedRows(_ text: String, showingPicker: Bool = false) {
+  private func writeFixedRows(_ text: String, showingDialog: Bool = false) {
     // The full redraw on dismissal brings all buffered updates into view.
-    guard !text.isEmpty, picker == nil || showingPicker else { return }
+    guard !text.isEmpty, dialog == nil || showingDialog else { return }
     // Hide the cursor before moving into the footer and put it back before
     // showing it, all in one write. Never borrow the saved output cursor.
     let caret = move(row: min(rows, firstInputRow + caretRow),

@@ -294,7 +294,7 @@ final class TerminalLineEditor {
   /// The first of the input's lines shown when there are more than fit.
   private var viewTop = 0
   private var drawnSize = (columns: 0, rows: 0)
-  private var pickerCancelled: (() -> Bool)?
+  private var dialogCancelled: (() -> Bool)?
   /// Bytes read ahead of the editor, consumed before the terminal is read.
   private var typeahead: [UInt8] = []
   /// The rotation Tab is walking, and the full matches it came from, kept
@@ -344,18 +344,38 @@ final class TerminalLineEditor {
   }
 
   /// The input thread runs this over the buffer, including while editing a draft.
-  func readPicker(_ picker: TerminalListPicker, on screen: TerminalScreen, cancelled: @escaping () -> Bool) -> Int? {
-    guard !cancelled(), screen.showPicker(picker) else { return nil }
+  func readPicker(
+    _ picker: TerminalListPicker, on screen: TerminalScreen,
+    selectionChanged: ((Int?) -> Void)? = nil, cancelled: @escaping () -> Bool
+  ) -> Int? {
+    guard !picker.labels.isEmpty else { return nil }
+    return readDialog(.list(picker), on: screen, cancelled: cancelled) {
+      handlePicker(on: screen, selectionChanged: selectionChanged, cancelled: cancelled)
+    }
+  }
+
+  private func readDialog<Result>(
+    _ dialog: TerminalDialog, on screen: TerminalScreen, cancelled: @escaping () -> Bool,
+    read: () -> Result?
+  ) -> Result? {
+    guard !cancelled(), screen.showDialog(dialog) else { return nil }
     let previousSurface = surface
     surface = screen
-    pickerCancelled = cancelled
-    var filter: String?
+    dialogCancelled = cancelled
     defer {
-      pickerCancelled = nil
+      dialogCancelled = nil
       surface = previousSurface
-      _ = screen.closePicker()
+      screen.closeDialog()
     }
     drawnSize = (Self.terminalColumns(), Self.terminalRows())
+    return read()
+  }
+
+  private func handlePicker(
+    on screen: TerminalScreen, selectionChanged: ((Int?) -> Void)?, cancelled: () -> Bool
+  ) -> Int? {
+    var filter: String?
+    var previous = screen.pickerSelection
     while let key = readKey(), !cancelled() {
       switch key {
       case .byte(47) where filter == nil, .text([47]) where filter == nil:
@@ -372,12 +392,15 @@ final class TerminalLineEditor {
       case .mouse(let event):
         switch event.action {
         case .press:
-          if let selected = screen.clickPicker(event) { return selected }
+          if let selected = screen.pickerItem(at: event) {
+            if selected != previous { selectionChanged?(selected) }
+            return selected
+          }
         case .scroll(let direction, horizontal: false): screen.movePicker(by: direction)
         default: break
         }
       case .byte(13), .byte(10):
-        if let selected = screen.closePicker(confirming: true) { return selected }
+        if let selected = screen.pickerSelection { return selected }
       case .escape, .byte(3), .refreshPrompt, .exitREPL: return nil
       case .byte(26): screen.suspendProcess()
       case .resize:
@@ -398,8 +421,61 @@ final class TerminalLineEditor {
         filter = query
         screen.filterPicker(query)
       }
+      let selected = screen.pickerSelection
+      if previous != selected {
+        previous = selected
+        selectionChanged?(selected)
+      }
     }
     return nil
+  }
+
+  func readDialogValue(
+    title: String, initial: String, on screen: TerminalScreen, cancelled: @escaping () -> Bool
+  ) -> String? {
+    let heading = TerminalListPicker.singleLine(title)
+    func singleLineBytes(_ text: String) -> [UInt8] {
+      Array(text.components(separatedBy: .controlCharacters).joined(separator: " ").utf8)
+    }
+    var bytes = singleLineBytes(initial)
+    var cursor = bytes.count
+    func presentation() -> TerminalDialog {
+      .value(title: heading, beforeCaret: String(decoding: bytes[..<cursor], as: UTF8.self),
+        afterCaret: String(decoding: bytes[cursor...], as: UTF8.self))
+    }
+    func insert(_ newBytes: [UInt8]) {
+      bytes.insert(contentsOf: newBytes, at: cursor)
+      cursor += newBytes.count
+    }
+    return readDialog(presentation(), on: screen, cancelled: cancelled) {
+      while let key = readKey(), !cancelled() {
+        switch key {
+        case .byte(13), .byte(10): return String(decoding: bytes, as: UTF8.self)
+        case .escape, .byte(3), .refreshPrompt, .exitREPL: return nil
+        case .left, .byte(2): cursor = previousCharacterStart(in: bytes, before: cursor)
+        case .right, .byte(6): cursor = nextCharacterEnd(in: bytes, after: cursor)
+        case .home, .byte(1): cursor = 0
+        case .end, .byte(5): cursor = bytes.count
+        case .byte(8), .byte(127):
+          let start = previousCharacterStart(in: bytes, before: cursor)
+          bytes.removeSubrange(start..<cursor)
+          cursor = start
+        case .delete: bytes.removeSubrange(cursor..<nextCharacterEnd(in: bytes, after: cursor))
+        case .byte(21):
+          bytes.removeAll()
+          cursor = 0
+        case .byte(let byte) where byte >= 32: insert(readCharacter(startingWith: byte))
+        case .text(let text): insert(text)
+        case .paste(let text):
+          insert(singleLineBytes(String(decoding: normalizedPaste(text), as: UTF8.self)))
+        case .byte(26): screen.suspendProcess()
+        case .resize: drawnSize = (Self.terminalColumns(), Self.terminalRows())
+        default: continue
+        }
+        guard screen.showDialog(presentation()) else { return nil }
+      }
+      return nil
+    }
   }
 
   func readLine(
@@ -1770,7 +1846,7 @@ final class TerminalLineEditor {
 
   private func readByte(timeoutMilliseconds: Int32? = nil, interruptForPrompt: Bool = false) -> UInt8? {
     let deadline = timeoutMilliseconds.map { Date().addingTimeInterval(Double($0) / 1000) }
-    while pickerCancelled?() != true {
+    while dialogCancelled?() != true {
       if interruptForPrompt && (hasPromptUpdate || hasSizeChange) { return nil }
       let result: (byte: UInt8?, done: Bool) = inputGate.read {
         if interruptForPrompt && (hasPromptUpdate || hasSizeChange) { return (nil, true) }

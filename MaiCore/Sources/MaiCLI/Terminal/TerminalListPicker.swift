@@ -1,7 +1,7 @@
 import Foundation
 
 /// A scrolling, single-selection dialog. The caller retains the values that the labels represent.
-struct TerminalListPicker {
+struct TerminalListPicker: Sendable {
   let title: String
   let labels: [String]
   private(set) var filter: String?
@@ -43,8 +43,13 @@ struct TerminalListPicker {
     return matches[top..<min(matches.count, top + height)]
   }
 
-  private static func singleLine(_ text: String) -> String {
+  static func singleLine(_ text: String) -> String {
     text.components(separatedBy: .controlCharacters).joined(separator: " ")
       .split(whereSeparator: \.isWhitespace).joined(separator: " ")
   }
+}
+
+enum TerminalDialog {
+  case list(TerminalListPicker)
+  case value(title: String, beforeCaret: String, afterCaret: String)
 }

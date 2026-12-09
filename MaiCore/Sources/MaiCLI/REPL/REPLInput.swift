@@ -136,8 +136,8 @@ final class REPLInputReader: @unchecked Sendable {
   private let gate = DispatchSemaphore(value: 0)
   private let lock = NSLock()
   private var next = Prompt(presentation: TerminalPrompt(text: "> "), completions: [], separator: nil)
-  private var nextPicker: (TerminalListPicker, TerminalScreen, CheckedContinuation<Int?, Never>)?
-  private var pickerCancelled = false
+  private var nextDialog: (@Sendable (TerminalLineEditor, @escaping () -> Bool) -> Void)?
+  private var dialogCancelled = false
   private var stopped = false
 
   init(
@@ -175,34 +175,36 @@ final class REPLInputReader: @unchecked Sendable {
     gate.signal()
   }
 
-  /// A picker borrows one read from the parked input thread and leaves the line prompt parked.
-  func pick(_ picker: TerminalListPicker, screen: TerminalScreen, interrupts: TerminalInterruptHandler) async -> Int? {
-    lock.withLock { pickerCancelled = false }
+  /// A dialog borrows a read from the input thread and leaves the line prompt parked.
+  func present<Result: Sendable>(
+    interrupts: TerminalInterruptHandler,
+    read: @escaping @Sendable (TerminalLineEditor, @escaping () -> Bool) -> Result?
+  ) async -> Result? {
+    lock.withLock { dialogCancelled = false }
     let registration = interrupts.activate(reports: false) { [self] in
-      lock.withLock { pickerCancelled = true }
+      lock.withLock { dialogCancelled = true }
     }
-    let selection = await withCheckedContinuation { reply in
-      lock.withLock { nextPicker = (picker, screen, reply) }
+    let result: Result? = await withCheckedContinuation { reply in
+      lock.withLock {
+        nextDialog = { editor, cancelled in reply.resume(returning: read(editor, cancelled)) }
+      }
       gate.signal()
     }
-    return interrupts.deactivate(registration) ? nil : selection
+    return interrupts.deactivate(registration) ? nil : result
   }
 
   private func waitForPrompt() -> Prompt? {
     while true {
       gate.wait()
-      let (prompt, picker, done) = lock.withLock {
-        defer { nextPicker = nil }
-        return (next, nextPicker, stopped)
+      let (prompt, dialog, done) = lock.withLock {
+        defer { nextDialog = nil }
+        return (next, nextDialog, stopped)
       }
-      if let (picker, screen, reply) = picker {
-        let selection = editor.readPicker(picker, on: screen) { [self] in
-          lock.withLock { pickerCancelled || stopped }
-        }
-        reply.resume(returning: selection)
+      if let dialog {
+        dialog(editor) { [self] in lock.withLock { dialogCancelled || stopped } }
       }
       if done { return nil }
-      if picker == nil { return prompt }
+      if dialog == nil { return prompt }
     }
   }
 
