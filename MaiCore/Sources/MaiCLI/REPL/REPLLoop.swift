@@ -3635,11 +3635,9 @@ extension MaiCLI {
             return false
           }
         }
-        // `$NAME [TEXT]` is the short form of `/prompts NAME [TEXT]`.
-        var text =
-          !heredoc && loop.chatChop == nil && typed.hasPrefix("$")
-          ? ("/prompts " + typed.dropFirst()).trimmingCharacters(in: .whitespacesAndNewlines)
-          : typed
+        let promptShortcut = !heredoc && loop.chatChop == nil && typed.hasPrefix("$")
+        var text = typed
+        if promptShortcut { text = typed == "$" ? "/prompts catalog" : "/prompts " + typed.dropFirst() }
         if !heredoc, loop.chatChop == nil {
           if text == "👍" { text = "/good" }
           if text == "👎" { text = "/bad" }
@@ -3948,7 +3946,24 @@ extension MaiCLI {
             } else {
               argument = target
             }
-          } else if canShowPicker, let choices = await commandArgumentPicker(
+          } else if canShowPicker, name == "/prompt", argument.isEmpty {
+            let items = systemPromptActions(session: session, configuration: configuration)
+            guard let action = await pick("System prompt for \(session.profile.agentID)", items: items) else {
+              await releaseIfIdle(workspace: workspace)
+              return false
+            }
+            switch action {
+            case .showCurrent: argument = "show"
+            case .editCurrent: argument = "edit"
+            default:
+              let choices = systemPromptPicker(action, session: session, configuration: configuration)
+              guard let selected = await pickArgument(choices) else {
+                await releaseIfIdle(workspace: workspace)
+                return false
+              }
+              argument = selected
+            }
+          } else if canShowPicker, !promptShortcut, let choices = await commandArgumentPicker(
             name, argument: argument, session: session, workspace: workspace,
             configuration: configuration, runtime: runtime, services: services
           ) {
@@ -3959,6 +3974,11 @@ extension MaiCLI {
               return false
             }
             argument = choices.argument(for: selected)
+            if name == "/prompts", choices.action == "send" {
+              editor.recoverInput("/prompts " + argument + " ")
+              await releaseIfIdle(workspace: workspace)
+              return false
+            }
           }
           let commandText = argument == submittedArgument ? text : "\(name) \(argument)"
           if name == "/app" {
@@ -4461,7 +4481,8 @@ extension MaiCLI {
                 configuration: &configuration,
                 configurationPath: services.configurationPath,
                 skills: services.skills.catalog,
-                terminal: terminal)
+                terminal: terminal,
+                shortcut: promptShortcut && typed != "$")
             }
             switch outcome {
             case .handled:
@@ -4470,13 +4491,13 @@ extension MaiCLI {
               session.refreshTitle(from: title)
               await deliver(message, to: loop.focus)
             case .selectSystemPrompt(let promptName, let message):
-              await selectSystemPrompt(
+              guard await selectSystemPrompt(
                 promptName,
                 session: &session,
                 runtime: runtime,
                 configuration: &configuration,
                 configurationPath: services.configurationPath,
-                terminal: terminal)
+                terminal: terminal) else { break }
               session.touch()
               workspace.upsert(session.chat, selecting: true)
               await saveWorkspace(&workspace, store: store, terminal: terminal, keepingTabs: tabs)

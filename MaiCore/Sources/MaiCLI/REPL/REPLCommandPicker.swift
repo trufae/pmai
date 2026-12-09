@@ -15,6 +15,54 @@ struct REPLCommandPicker {
 }
 
 extension MaiCLI {
+  enum SystemPromptPickerAction: String {
+    case show, edit, use, del, showCurrent, editCurrent
+
+    static var menu: [Self] { [.showCurrent, .editCurrent, .use, .show, .edit] }
+  }
+
+  static func systemPromptActions(
+    session: REPLSession, configuration: MaiConfiguration?
+  ) -> [(value: SystemPromptPickerAction, label: String)] {
+    let name = session.profile.systemPrompt ?? "inline"
+    let usage = session.profile.systemPrompt.map {
+      " · " + systemPromptUsage($0, configuration: configuration ?? .init())
+    } ?? ""
+    return SystemPromptPickerAction.menu.map { action in
+      let label = switch action {
+      case .showCurrent: "View current instructions · \(name)"
+      case .editCurrent: "Edit current instructions · \(name)\(usage)"
+      case .use: "Assign a saved system prompt…"
+      case .show: "View a saved system prompt…"
+      case .edit: "Edit a saved system prompt…"
+      case .del: "Remove a saved system prompt…"
+      }
+      return (action, label)
+    }
+  }
+
+  static func systemPromptPicker(
+    _ action: SystemPromptPickerAction, session: REPLSession, configuration: MaiConfiguration?
+  ) -> REPLCommandPicker {
+    let config = configuration ?? .init()
+    let title = switch action {
+    case .use: "Assign a system prompt to \(session.profile.agentID)"
+    case .show, .showCurrent: "Select a saved system prompt to view"
+    case .edit, .editCurrent: "Select a saved system prompt to edit"
+    case .del: "Select a system prompt to remove"
+    }
+    let items = config.systemPrompts.compactMap { prompt -> REPLCommandPicker.Item? in
+      let current = prompt.name == session.profile.systemPrompt
+      if action == .del, current || config.prompts?.system[prompt.name] == nil
+        || !config.agentsUsingSystemPrompt(prompt.name).isEmpty { return nil }
+      let marker = current ? " · current" : ""
+      let usage = systemPromptUsage(prompt.name, configuration: config)
+      return (prompt.name, "\(prompt.name)\(marker) · \(usage) · \(PromptCatalog.summary(of: prompt.text))")
+    }
+    return REPLCommandPicker(title: title, action: action.rawValue, items: items,
+      current: action == .del ? nil : session.profile.systemPrompt)
+  }
+
   static func messagePicker(
     _ argument: String, messages: [AgentMessage], editingChat: Bool = false
   ) -> REPLCommandPicker? {
@@ -89,23 +137,18 @@ extension MaiCLI {
         current: selecting ? session.profile.agentID : nil)
 
     case ("/prompt", "use"), ("/prompt", "select"), ("/prompt", "del"):
-      let config = configuration ?? .init()
-      let names = config.systemPrompts.map(\.name).filter { name in
-        action != "del" || (config.prompts?.system[name] != nil && config.agentsUsingSystemPrompt(name).isEmpty)
-      }
-      let title = action == "del" ? "Select a system prompt to remove" : "Select a system prompt"
-      return REPLCommandPicker(title: title, action: action, items: names.map { ($0, $0) },
-        current: action == "del" ? nil : session.profile.systemPrompt)
+      return systemPromptPicker(action == "del" ? .del : .use, session: session, configuration: configuration)
 
-    case ("/prompts", "show"):
+    case ("/prompts", ""), ("/prompts", "show"), ("/prompts", "send"):
       let config = configuration ?? .init()
-      let catalog = config.promptCatalog(skills: services.skills.catalog.skills)
-      var seen: Set<String> = []
-      let items = catalog.entries.compactMap { entry -> REPLCommandPicker.Item? in
-        guard seen.insert(PromptSlashCommand.normalized(entry.commandName)).inserted else { return nil }
-        return (entry.commandName, "\(entry.name) · \(entry.kind.label)")
+      let items = messagePrompts(config).map { prompt in
+        let name = action == "show" ? prompt.name : shellQuote(prompt.name)
+        let source = config.prompts?.user[prompt.name] == nil ? "built-in" : "saved"
+        return (name, "\(prompt.name) · \(source) · \(PromptCatalog.summary(of: prompt.text))")
       }
-      return REPLCommandPicker(title: "Select a prompt to show", action: action, items: items)
+      return REPLCommandPicker(
+        title: action == "show" ? "Select a user prompt to show" : "Select a user prompt to prepare",
+        action: action == "show" ? "show" : "send", items: items)
 
     case ("/prompts", "edit"), ("/prompts", "del"), ("/edit", "user"), ("/edit", "userprompt"):
       let config = configuration ?? .init()

@@ -390,8 +390,8 @@ extension MaiCLI {
       ("/plugins", "List loaded plugins"),
       ("/project", "Show, rename, or tint this project"),
       ("/projects", "List, manage, or switch projects"),
-      ("/prompt", "Manage named system prompts"),
-      ("/prompts", "List prompts and skills"),
+      ("/prompt", "View, edit, or assign system prompts"),
+      ("/prompts", "Browse reusable user messages"),
       ("/provider [ACTION]", "List, show, switch, or configure providers"),
       ("/ps [-a] [-p]", "Show shell processes and command history; -k PID kills one"),
       ("/queue", "Manage messages waiting for an agent"),
@@ -581,7 +581,7 @@ extension MaiCLI {
       Cancel restores the original draft; failed edits keep the draft. Nothing sends automatically.
       . FILE              Send a UTF-8 file's entire contents as one literal prompt
       Quote paths containing spaces; ~ expands to your home directory.
-      $NAME [TEXT]        Send a named prompt or skill; /prompts lists names
+      $NAME [TEXT]        Run a named prompt or skill shortcut; $ lists names
       !COMMAND            Run a system shell command (interactive programs work)
       /shell [auto|live|cmd]  Shell on the active chat host (local for local chats)
       /shell local        Always open a local shell; exit returns to pmai
@@ -1264,24 +1264,32 @@ extension MaiCLI {
     and reviewed code, including failure cases and overlooked checks. Each
     bullet ends in 🟢 (yes) or 🔴 (no); red flags unresolved or unverified points.
 
-      /prompts                   List every prompt and skill by kind
-      $NAME [TEXT]               Send prompt or skill NAME with TEXT after it: TEXT goes
-                                 where $ARGUMENTS stands, or after the text. For a
-                                 system prompt, switch this agent to it, then send TEXT.
-                                 /prompts NAME [TEXT] is the long form.
-      /prompts show NAME         Print what NAME is or sends
+      /prompts                   Pick a user prompt and prepare it in the input
+      /prompts list              List saved and built-in user prompts
+      /prompts send NAME [TEXT]  Send a user prompt. Quote names containing spaces.
+                                 TEXT fills $ARGUMENTS or follows the prompt text.
+      /prompts show NAME         Print one user prompt
       /prompts add NAME TEXT     Create a user prompt from one line (set replaces it)
       /prompts edit NAME         Edit or create a user prompt in $EDITOR (/edit user NAME too)
       /prompts del NAME          Drop a user prompt (a builtin it replaced shows again)
 
-      /prompt                    Show the current agent's system prompt
-      /prompt show NAME          Print one system prompt
+      /prompt                    Open system prompt actions for the current agent
+      /prompt list               List saved system prompts and the agents using them
+      /prompt show [NAME]        Print current instructions or a named system prompt
       /prompt add NAME TEXT      Create a system prompt from one line (set replaces it)
-      /prompt edit [NAME]        Edit or create one in $EDITOR (current when omitted; /edit system NAME too)
+      /prompt edit [NAME]        Edit a saved prompt in $EDITOR. Omit NAME to edit the
+                                 current agent's instructions. Edits affect every agent using it.
       /prompt del NAME           Drop an unused system prompt
       /prompt use NAME           Point the current agent at a system prompt (/prompt NAME too)
       /agent prompt ID NAME      Point another saved agent at a system prompt
       /edit prompt NAME          Edit NAME, whichever kind of prompt it is
+
+    To customize one agent, create a separate prompt with /prompt edit NAME and
+    assign it with /prompt use NAME. With line-based input, /prompt shows the
+    current instructions and /prompts lists reusable messages.
+
+    $NAME [TEXT] runs a shortcut. A system prompt shortcut assigns the prompt
+    to the current agent before sending any TEXT. $ or /prompts catalog lists shortcuts.
 
     Register an agent around a prompt in two lines:
       /prompt add reviewer You review diffs and list only real defects.
@@ -1325,7 +1333,7 @@ extension MaiCLI {
       /model -btw [NAME]         Assign a side-question agent or model; omit to clear
       /agent add NAME MODEL GROUPS PROMPT [PROVIDER [BASE_URL]]
                                  GROUPS is a,b,c (see /tools) or -; PROMPT names a system
-                                 prompt (see /prompts); PROVIDER defaults to this chat's, and
+                                 prompt (see /prompt list); PROVIDER defaults to this chat's, and
                                  with BASE_URL registers a new OpenAI-compatible endpoint
       /agent tools ID GROUPS     Replace its tool groups (a,b,c), adjust them (+a,-b), or clear (-)
       /agent model ID MODEL      Change its model (- for the provider default)

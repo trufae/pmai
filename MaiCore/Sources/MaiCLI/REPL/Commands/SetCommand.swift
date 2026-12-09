@@ -89,7 +89,7 @@ extension MaiCLI {
         }
         let requested = String(voiceKey.dropFirst(6))
         if requested.lowercased() == "instructions" {
-          await terminal.line("Use /edit prompt voice to edit voice instructions; /prompts show voice displays them.")
+          await terminal.line("Use /edit prompt voice to edit voice instructions. View them with /prompt show voice.")
           return
         }
         guard let key = ConfiguredVoice.settingNames.first(where: { $0.lowercased() == requested.lowercased() }) else {

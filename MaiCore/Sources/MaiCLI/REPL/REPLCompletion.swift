@@ -148,9 +148,9 @@ extension MaiCLI {
       "/agent default ", "/agent effort ",
       "/prompts",
       "/prompt",
-      "/prompt list", "/prompt show ", "/prompt add ", "/prompt set ", "/prompt edit ",
+      "/prompt list", "/prompt show", "/prompt show ", "/prompt add ", "/prompt set ", "/prompt edit ",
       "/prompt del ", "/prompt use ", "/help prompts", "/prompts list", "/prompts show ",
-      "/prompts add ", "/prompts edit ", "/prompts del ", "/edit user ", "/edit system ",
+      "/prompts send ", "/prompts add ", "/prompts edit ", "/prompts del ", "/edit user ", "/edit system ",
       "/agent", "/agents", "/agents list", "/agents describe ", "/agents enable ",
       "/agents disable ",
       "/agent edit", "/agents edit",
@@ -249,7 +249,9 @@ extension MaiCLI {
       values.append("/chat new --agent \(agent.id) ")
     }
     for name in (configuration ?? .init()).systemPrompts.map(\.name) {
-      values.append("/prompt \(name)")
+      values.append("/prompt use \(name)")
+      values.append("/prompt show \(name)")
+      values.append("/prompt edit \(name)")
       values.append("/edit prompt \(name)")
       values.append("/edit \(name)")
     }
@@ -282,8 +284,10 @@ extension MaiCLI {
     for entry in catalog.entries {
       values.append("$\(entry.commandName) ")
       if entry.kind != .skill { values.append("/view prompt $\(entry.commandName)") }
-      values.append("/prompts \(entry.commandName) ")
-      values.append("/prompts show \(entry.commandName)")
+    }
+    for prompt in messagePrompts(configuration ?? .init()) {
+      values.append("/prompts send \(shellQuote(prompt.name)) ")
+      values.append("/prompts show \(prompt.name)")
     }
     for name in (configuration?.prompts?.user ?? [:]).keys.sorted() {
       values.append("/prompts edit \(name)")

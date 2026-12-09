@@ -72,10 +72,15 @@ are moved.
 
 ## Commands
 
+In the terminal buffer, `/prompt` opens a menu to view or edit the current
+instructions, view or edit a saved system prompt, or assign one to the current
+agent. The library shows which agents use each prompt. To give one agent
+different instructions, create a separate prompt and assign it to that agent.
+With line-based input, bare `/prompt` prints the current instructions.
+
 ```
-/prompts                     list every prompt by kind, and which agents use each system prompt
-/prompt                      show the current agent's prompt
-/prompt show NAME            print one prompt
+/prompt list                 list system prompts and their assignments
+/prompt show [NAME]          print current instructions or one named prompt
 /prompt add NAME TEXT        create a prompt from one line (/prompt set NAME TEXT replaces)
 /prompt edit [NAME]          edit or create one in $EDITOR (current agent's when omitted)
 /prompt del NAME             drop an unused prompt
@@ -108,8 +113,8 @@ A **user prompt** is a message sent by name: text you send often, kept under
 `prompts.user` in the configuration, next to the system prompts. Typing
 `$NAME TEXT` at the chat prompt sends it with `TEXT` where its `$ARGUMENTS`
 placeholder stands, or after the text, separated by a blank line, when it has
-none — the way a skill takes its arguments. `$NAME` is short for
-`/prompts NAME`, and `$` alone lists everything.
+none — the way a skill takes its arguments. `$` by itself lists available
+shortcuts.
 
 ```
 > /prompts add commit Write a commit message for the staged changes: $ARGUMENTS
@@ -147,19 +152,25 @@ or not the current agent may call them as tools — the same as
 `$reviewer` switches the current agent to that prompt (as `/prompt use`
 does) and any text after the name is sent as it is.
 
+In the terminal buffer, `/prompts` opens a searchable picker for saved and
+built-in user prompts. Enter prepares a send command in the input so you
+can add arguments before sending. With line-based input, `/prompts` prints
+the same library. Use `/prompts send NAME [TEXT]` when you want to send a
+user prompt directly. It also works when a system prompt has the same name.
+Quote names containing spaces in the send command.
+
 ```
-/prompts                     list every prompt and skill by kind
-$NAME [TEXT]                 send prompt or skill NAME with TEXT (/prompts NAME [TEXT])
-/prompts show NAME           print what NAME is or sends
+/prompts list                print saved and built-in user prompts
+/prompts send NAME [TEXT]    send a user prompt with optional arguments
+/prompts show NAME           print one user prompt
 /prompts add NAME TEXT       create a user prompt from one line (set replaces it)
 /prompts edit NAME           edit or create one in $EDITOR (/edit user NAME is the same)
 /prompts del NAME            drop a user prompt
+/prompts catalog             list shortcuts and templates ($ does the same)
 ```
 
-The words `list`, `show`, `add`, `set`, `edit`, `del`, and `help` are
-subcommands of `/prompts`, so a prompt with one of those names is sent with
-`/prompts show`-style commands only. A message that must start with `$` can
-be sent inside a `<<EOF` heredoc.
+`/prompts NAME [TEXT]` also accepts shortcuts for compatibility. A message
+that must start with `$` can be sent inside a `<<EOF` heredoc.
 
 The iOS app keeps the same prompts under Settings: its system prompts and
 user prompts are the same MaiCore types. Type `$` in the composer to autocomplete
@@ -187,7 +198,7 @@ Added agent 'reviewer': openai, tool groups files, run, system prompt 'reviewer'
 | `NAME` | the agent's id; an existing id is updated in place |
 | `MODEL` | a model name, or `-` for the provider's default |
 | `GROUPS` | tool groups as `a,b,c` (`/tools` lists them), or `-` for none |
-| `PROMPT` | a named system prompt that already exists (`/prompts`) |
+| `PROMPT` | a named system prompt that already exists (`/prompt list`) |
 | `PROVIDER` | optional; defaults to the current chat's provider |
 | `BASE_URL` | optional; with a new `PROVIDER`, registers an OpenAI-compatible endpoint |
 
@@ -236,7 +247,7 @@ finishes with the copy it was given.
 
 ## The other templates
 
-`/prompts` also lists six templates that are not system prompts. Each has a
+`/prompts catalog` lists six templates. Each has a
 built-in default; a custom text is saved under `prompts` in the
 configuration, and clearing it in the editor restores the default.
 

@@ -738,7 +738,7 @@ can start a new turn when selected.
 /continue                         run a paused, failed, or cancelled task on from where it stopped
 /edit delegation                  edit the brief template
 /edit worker                      edit the derived worker's instructions
-/prompts                          lists both alongside compact and system prompts
+/prompts catalog                  lists templates and prompt shortcuts
 ```
 
 Turning delegation on with no subagent budget would silently do nothing, so

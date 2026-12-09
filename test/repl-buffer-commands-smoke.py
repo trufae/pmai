@@ -28,8 +28,11 @@ def main(binary):
         config.write_text(json.dumps({
             'defaultAgent': 'hello', 'providers': [{'id': 'hello', 'kind': 'hello'}],
             'agents': [{'id': 'hello', 'provider': 'hello', 'model': 'hello',
-                        'options': {'reasoningEffort': 'low'}}],
-            'prompts': {'user': {'Review notes': 'Original notes'}},
+                        'systemPrompt': 'shared', 'options': {'reasoningEffort': 'low'}},
+                       {'id': 'other', 'provider': 'hello', 'model': 'hello',
+                        'systemPrompt': 'shared'}],
+            'prompts': {'user': {'Review notes': 'Original notes'},
+                        'system': {'shared': 'Shared instructions', 'Review notes': 'Review instructions'}},
             'memory': {'enabled': False}, 'use': {'plan': False},
             'ui': {'mode': 'buffer', 'scrollbar': 0, 'markdown': False},
         }))
@@ -201,6 +204,44 @@ def main(binary):
                     send('/Review notes\r')
                     wait("Saved user prompt 'Review notes'")
                     assert json.loads(config.read_text())['prompts']['user']['Review notes'] == 'Edited Original notes'
+
+                    # The current edit updates the shared prompt. Assignment
+                    # changes the active agent while preserving this chat.
+                    send('/prompt\r')
+                    wait('System prompt for hello')
+                    send('/Edit current instructions\r')
+                    wait("Saved system prompt 'shared'")
+                    agents = {agent['id']: agent for agent in json.loads(config.read_text())['agents']}
+                    assert agents['hello']['instructions'] == agents['other']['instructions'] == 'Edited Shared instructions'
+
+                    start = len(captured)
+                    send('/prompt\r')
+                    wait('System prompt for hello', start)
+                    send('/Assign a saved system prompt\r')
+                    wait('Assign a system prompt to hello')
+                    send('/Review notes\r')
+                    wait("Agent 'hello' now uses system prompt 'Review notes'.")
+                    barrier('prompt-assignment')
+                    agents = {agent['id']: agent for agent in json.loads(config.read_text())['agents']}
+                    assert agents['hello']['instructions'] == 'Review instructions', agents
+                    assert agents['other']['systemPrompt'] == 'shared', agents
+                    assert [message for message in read_chat(saved)['messages']
+                            if message['role'] != 'system'] == fixture[:4] + fixture[5:]
+
+                    # The same name in both libraries must still prepare and
+                    # send the user message, without sending on picker Enter.
+                    send('/prompts\r')
+                    wait('Select a user prompt to prepare')
+                    send('/Review notes\r')
+                    wait("/prompts send 'Review notes'")
+                    assert "/prompts send 'Review notes'" in screen.get(rows, ''), screen
+                    send('more detail\r')
+                    wait('Hello from MaiCore')
+                    barrier('prompt-message')
+                    messages = read_chat(saved)['messages']
+                    assert any(message['role'] == 'user'
+                               and message['content'] == [{'text': {'_0': 'Edited Original notes\n\nmore detail'}}]
+                               for message in messages), messages
                 send('/exit\r')
                 deadline = time.monotonic() + 15
                 while process.poll() is None:

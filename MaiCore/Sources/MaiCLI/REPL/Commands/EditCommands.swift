@@ -43,9 +43,7 @@ extension MaiCLI {
   }
 
   static func editableUserPromptNames(_ configuration: MaiConfiguration) -> [String] {
-    configuration.userPrompts.map(\.name) + UserPrompt.builtins.filter {
-      configuration.userPromptName(matching: $0.name) == nil
-    }.map(\.name)
+    messagePrompts(configuration).map(\.name)
   }
 
   /// Opens a text value from the active REPL session in the user's terminal
@@ -123,14 +121,15 @@ extension MaiCLI {
       }
 
     case "system":
-      await editSystemPrompt(
-        named: actionArgument.isEmpty
-          ? session.profile.systemPrompt ?? session.profile.agentID : actionArgument,
-        session: &session,
-        runtime: runtime,
-        configuration: &configuration,
-        configurationPath: configurationPath,
-        terminal: terminal)
+      if actionArgument.isEmpty {
+        await editCurrentSystemPrompt(
+          session: &session, runtime: runtime, configuration: &configuration,
+          configurationPath: configurationPath, terminal: terminal)
+      } else {
+        await editSystemPrompt(
+          named: actionArgument, session: &session, runtime: runtime, configuration: &configuration,
+          configurationPath: configurationPath, terminal: terminal)
+      }
 
     case "user", "userprompt":
       guard !actionArgument.isEmpty else {
@@ -149,8 +148,7 @@ extension MaiCLI {
       // user prompt are different things, so a new one is created with
       // /edit system NAME or /edit user NAME.
       guard !actionArgument.isEmpty else {
-        await editSystemPrompt(
-          named: session.profile.systemPrompt ?? session.profile.agentID,
+        await editCurrentSystemPrompt(
           session: &session,
           runtime: runtime,
           configuration: &configuration,
@@ -188,7 +186,7 @@ extension MaiCLI {
           terminal: terminal)
       } else {
         await terminal.line(
-          "No prompt named '\(actionArgument)'. /edit system NAME creates a system prompt, /edit user NAME a user prompt; /prompts lists both."
+          "No prompt named '\(actionArgument)'. See /prompt list for system prompts or /prompts list for user prompts."
         )
       }
 

@@ -491,7 +491,7 @@ extension MaiCLI {
           let text = draft.systemPrompt(named: name)?.text
         else {
           return
-            "Unknown system prompt '\(requested)'. /prompts lists them; /prompt add NAME TEXT creates one."
+            "Unknown system prompt '\(requested)'. See /prompt list or create one with /prompt add NAME TEXT."
         }
         definition.systemPrompt = name
         definition.instructions = text
@@ -574,7 +574,7 @@ extension MaiCLI {
       Usage: /agent add NAME MODEL GROUPS PROMPT [PROVIDER [BASE_URL]]
         MODEL     a model name, or - for the provider's default
         GROUPS    tool groups as a,b,c (see /tools), or - for none
-        PROMPT    a named system prompt (see /prompts; /prompt add NAME TEXT creates one)
+        PROMPT    a named system prompt (see /prompt list; /prompt add NAME TEXT creates one)
         PROVIDER  defaults to this chat's provider; with BASE_URL a new OpenAI-compatible one
       """
     guard (4...6).contains(words.count) else {

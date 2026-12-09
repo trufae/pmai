@@ -101,8 +101,8 @@ def main():
             env['EDITOR'] = shlex.join([sys.executable, str(editor)])
             listing = run_repl(
                 [binary, '--config', str(config), '--home', str(root / 'home'), '--no-markdown'],
-                ['/prompts', '/prompts show voice', '/prompts show voiceover', '/edit prompt voice',
-                 '/prompts show voice', '/set voice.instructions Do not save this', '/set voice.'],
+                ['/prompt list', '/prompt show voice', '/prompt show voiceover', '/edit prompt voice',
+                 '/prompt show voice', '/set voice.instructions Do not save this', '/set voice.'],
                 cwd=root, env=env)
             assert 'LEGACY_VOICE_INSTRUCTIONS' in listing and 'CUSTOM_VOICE_INSTRUCTIONS' in listing, listing
             assert (root / 'voice-editor-input.txt').read_text() == 'LEGACY_VOICE_INSTRUCTIONS'
@@ -241,7 +241,7 @@ def main():
                 saved = json.loads(config.read_text())
                 assert saved['voice']['language'] == 'en-US', saved
                 assert saved['voice']['speechCommand']['arguments'] == ['a=b'], saved
-                send('/prompt del voice\n/prompts show voice\n')
+                send('/prompt del voice\n/prompt show voice\n')
                 wait("Restored built-in system prompt 'voice'.")
                 wait('You are the voice agent in a conversation')
                 wait('speech-to-text transcriptions')

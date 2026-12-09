@@ -12,6 +12,24 @@ import MaiCore
 #endif
 
 extension MaiCLI {
+  static func messagePrompts(_ configuration: MaiConfiguration) -> [UserPrompt] {
+    let saved = configuration.userPrompts
+    let commands = Set(saved.map { PromptSlashCommand.normalized($0.commandName) })
+    return saved + UserPrompt.builtins.filter {
+      !commands.contains(PromptSlashCommand.normalized($0.commandName))
+    }
+  }
+
+  private static func messagePrompt(named name: String, in configuration: MaiConfiguration) -> UserPrompt? {
+    let prompts = messagePrompts(configuration)
+    if let resolved = PromptCatalog.resolvedName(name, among: prompts.map(\.name)) {
+      return prompts.first { $0.name == resolved }
+    }
+    let command = PromptSlashCommand.normalized(name)
+    let matches = prompts.filter { PromptSlashCommand.normalized($0.commandName) == command }
+    return matches.count == 1 ? matches.first : nil
+  }
+
   static func resolvedSystemPromptName(
     _ requested: String,
     configuration: MaiConfiguration?
@@ -19,9 +37,8 @@ extension MaiCLI {
     (configuration ?? .init()).systemPrompt(named: requested)?.name
   }
 
-  /// `/prompts`: prompts by source, with builtin and user prompts last
-  /// so the most commonly sent messages stay close to the input.
-  private static func showPrompts(
+  /// The catalog used by the legacy `$NAME` shortcut.
+  private static func showPromptShortcuts(
     session: REPLSession,
     configuration: MaiConfiguration?,
     skills: AgentSkillCatalog,
@@ -104,7 +121,7 @@ extension MaiCLI {
     if user.isEmpty { lines.append("  None yet.") }
     lines.append("")
     lines.append(
-      "$NAME [TEXT] sends a prompt with TEXT after it (/prompts NAME [TEXT] is the long form); /prompts show NAME prints one."
+      "$NAME [TEXT] runs a shortcut. Use /prompts send NAME [TEXT] for a user prompt, /prompt use NAME for a system prompt, or /skills prompt NAME [TEXT] for a skill."
     )
     await terminal.line(lines.joined(separator: "\n"))
   }
@@ -117,17 +134,14 @@ extension MaiCLI {
     case selectSystemPrompt(String, then: String?)
   }
 
-  /// `/prompts` — and `$`, its short form — in full: the catalog listed, one
-  /// prompt shown, user prompts kept from one line, and a name with words
-  /// after it sent as a message. A system prompt is not a message: the agent
-  /// is switched to it, and the words after the name are sent as they are.
   static func handlePromptsCommand(
     _ argument: String,
     session: REPLSession,
     configuration: inout MaiConfiguration?,
     configurationPath: String?,
     skills: AgentSkillCatalog,
-    terminal: TerminalWriter
+    terminal: TerminalWriter,
+    shortcut: Bool = false
   ) async -> PromptsCommandOutcome {
     let fields = argument.split(maxSplits: 1, whereSeparator: \Character.isWhitespace).map(
       String.init)
@@ -135,10 +149,23 @@ extension MaiCLI {
     let rest = fields.count > 1 ? fields[1].trimmingCharacters(in: .whitespacesAndNewlines) : ""
     let catalog =
       configuration?.promptCatalog(skills: skills.skills) ?? PromptCatalog(skills: skills.skills)
+    if shortcut, !action.isEmpty {
+      return await runPromptShortcut(action, arguments: rest, catalog: catalog, session: session, terminal: terminal)
+    }
 
     switch action.lowercased() {
     case "", "list":
-      await showPrompts(
+      let config = configuration ?? .init()
+      var lines = ["User prompts"]
+      for prompt in messagePrompts(config) {
+        let source = config.prompts?.user[prompt.name] == nil ? "built-in" : "saved"
+        lines.append("  \(prompt.name) · \(source) · \(PromptCatalog.summary(of: prompt.text))")
+      }
+      lines.append("Use /prompts send NAME [TEXT], /prompts show NAME, or /prompts edit NAME.")
+      await terminal.line(lines.joined(separator: "\n"))
+
+    case "catalog":
+      await showPromptShortcuts(
         session: session, configuration: configuration, skills: skills, terminal: terminal)
 
     case "help":
@@ -149,28 +176,31 @@ extension MaiCLI {
         await terminal.line("Usage: /prompts show NAME")
         return .handled
       }
-      guard let entry = catalog.entry(named: rest) else {
-        await terminal.line("Unknown prompt '\(rest)'. /prompts lists them.")
+      guard let prompt = messagePrompt(named: rest, in: configuration ?? .init()) else {
+        await terminal.line("Unknown or ambiguous user prompt '\(rest)'. See /prompts list.")
         return .handled
       }
-      let heading: String
-      let text: String
-      switch entry.kind {
-      case .system:
-        let users = configuration?.agentsUsingSystemPrompt(entry.name) ?? []
-        heading =
-          "System prompt '\(entry.name)' — \(users.isEmpty ? "unused" : "agents: \(users.joined(separator: ", "))"); $\(entry.commandName) [TEXT] switches this agent to it."
-        text = entry.text
-      case .skill:
-        heading = "Skill '\(entry.name)' — \(entry.summary); $\(entry.commandName) [TEXT] sends:"
-        text = entry.message(arguments: "") ?? entry.text
-      case .user, .builtin:
-        let label = entry.kind.label.prefix(1).uppercased() + entry.kind.label.dropFirst()
-        heading = "\(label) '\(entry.name)'; $\(entry.commandName) [TEXT] sends:"
-        text = entry.text
+      await terminal.line("User prompt '\(prompt.name)'")
+      await terminal.line(prompt.text.isEmpty ? "(empty)" : prompt.text)
+
+    case "send":
+      let fields: [String]
+      do {
+        fields = try shellWords(rest, remainderAfter: 1)
+      } catch {
+        await terminal.line("error: \(error.localizedDescription)", to: .standardError)
+        return .handled
       }
-      await terminal.line(heading)
-      await terminal.line(text.isEmpty ? "(empty)" : text)
+      guard let name = fields.first else {
+        await terminal.line("Usage: /prompts send NAME [TEXT]")
+        return .handled
+      }
+      guard let prompt = messagePrompt(named: name, in: configuration ?? .init()) else {
+        await terminal.line("Unknown or ambiguous user prompt '\(name)'. See /prompts list.")
+        return .handled
+      }
+      let arguments = fields.count == 2 ? fields[1] : ""
+      return .send(prompt.message(arguments: arguments), title: "\(prompt.name) \(arguments)")
 
     case "add", "set", "new", "create":
       let parts = rest.split(maxSplits: 1, whereSeparator: \Character.isWhitespace).map(String.init)
@@ -235,27 +265,32 @@ extension MaiCLI {
       }
 
     default:
-      guard let entry = catalog.entry(named: action) else {
-        await terminal.line(
-          "Unknown prompt '\(action)'. /prompts lists them; a message that starts with $ can be sent inside <<EOF."
-        )
-        return .handled
-      }
-      switch entry.kind {
-      case .system:
-        return .selectSystemPrompt(entry.name, then: rest.isEmpty ? nil : rest)
-      case .skill:
-        guard let skill = entry.skill, isSkillEnabled(skill, profile: session.profile) else {
-          await terminal.line(
-            "Skill '\(entry.name)' has no enabled tool for this agent. /skills lists availability.")
-          return .handled
-        }
-        return .send(skill.prompt(arguments: rest), title: "\(entry.name) \(rest)")
-      case .user, .builtin:
-        return .send(entry.message(arguments: rest) ?? rest, title: "\(entry.name) \(rest)")
-      }
+      return await runPromptShortcut(action, arguments: rest, catalog: catalog, session: session, terminal: terminal)
     }
     return .handled
+  }
+
+  private static func runPromptShortcut(
+    _ name: String, arguments: String, catalog: PromptCatalog, session: REPLSession, terminal: TerminalWriter
+  ) async -> PromptsCommandOutcome {
+    guard let entry = catalog.entry(named: name) else {
+      await terminal.line(
+        "Unknown shortcut '\(name)'. See /prompts catalog. To send a literal leading $, use <<EOF.")
+      return .handled
+    }
+    switch entry.kind {
+    case .system:
+      return .selectSystemPrompt(entry.name, then: arguments.isEmpty ? nil : arguments)
+    case .skill:
+      guard let skill = entry.skill, isSkillEnabled(skill, profile: session.profile) else {
+        await terminal.line(
+          "Skill '\(entry.name)' has no enabled tool for this agent. /skills lists availability.")
+        return .handled
+      }
+      return .send(skill.prompt(arguments: arguments), title: "\(entry.name) \(arguments)")
+    case .user, .builtin:
+      return .send(entry.message(arguments: arguments) ?? arguments, title: "\(entry.name) \(arguments)")
+    }
   }
 
   @discardableResult
@@ -337,7 +372,6 @@ extension MaiCLI {
     runtime: AgentRuntime,
     configuration: inout MaiConfiguration?,
     configurationPath: String?,
-    skills: AgentSkillCatalog,
     terminal: TerminalWriter
   ) async {
     let fields = argument.split(maxSplits: 1, whereSeparator: \Character.isWhitespace).map(
@@ -346,29 +380,30 @@ extension MaiCLI {
     let rest = fields.count > 1 ? fields[1].trimmingCharacters(in: .whitespacesAndNewlines) : ""
 
     switch action {
-    case "":
+    case "" where rest.isEmpty, "show" where rest.isEmpty:
       let name = session.profile.systemPrompt ?? "inline"
       await terminal.line("System prompt for agent '\(session.profile.agentID)': \(name)")
       await terminal.line(
         session.profile.instructions.isEmpty ? "(empty)" : session.profile.instructions)
 
     case "list":
-      await showPrompts(
-        session: session, configuration: configuration, skills: skills, terminal: terminal)
+      let config = configuration ?? .init()
+      var lines = ["System prompts for agent '\(session.profile.agentID)'"]
+      for prompt in config.systemPrompts {
+        let current = prompt.name == session.profile.systemPrompt ? " · current" : ""
+        lines.append("  \(prompt.name)\(current) · \(systemPromptUsage(prompt.name, configuration: config))")
+      }
+      await terminal.line(lines.joined(separator: "\n"))
 
     case "show":
-      let requested = rest.isEmpty ? session.profile.systemPrompt ?? "" : rest
-      guard let name = resolvedSystemPromptName(requested, configuration: configuration),
-        let text = (configuration ?? .init()).systemPrompt(named: name)?.text
+      let config = configuration ?? .init()
+      guard let prompt = config.systemPrompt(named: rest)
       else {
-        await terminal.line("Unknown system prompt '\(requested)'. /prompts lists them.")
+        await terminal.line("Unknown system prompt '\(rest)'. See /prompt list.")
         return
       }
-      let users = configuration?.agentsUsingSystemPrompt(name) ?? []
-      await terminal.line(
-        "System prompt '\(name)' — \(users.isEmpty ? "unused" : "agents: \(users.joined(separator: ", "))")"
-      )
-      await terminal.line(text.isEmpty ? "(empty)" : text)
+      await terminal.line("System prompt '\(prompt.name)' · \(systemPromptUsage(prompt.name, configuration: config))")
+      await terminal.line(prompt.text.isEmpty ? "(empty)" : prompt.text)
 
     case "add", "set", "new", "create":
       let parts = rest.split(maxSplits: 1, whereSeparator: \Character.isWhitespace).map(String.init)
@@ -386,13 +421,15 @@ extension MaiCLI {
         terminal: terminal)
 
     case "edit":
-      await editSystemPrompt(
-        named: rest.isEmpty ? session.profile.systemPrompt ?? session.profile.agentID : rest,
-        session: &session,
-        runtime: runtime,
-        configuration: &configuration,
-        configurationPath: configurationPath,
-        terminal: terminal)
+      if rest.isEmpty {
+        await editCurrentSystemPrompt(
+          session: &session, runtime: runtime, configuration: &configuration,
+          configurationPath: configurationPath, terminal: terminal)
+      } else {
+        await editSystemPrompt(
+          named: rest, session: &session, runtime: runtime, configuration: &configuration,
+          configurationPath: configurationPath, terminal: terminal)
+      }
 
     case "del":
       guard !rest.isEmpty else {
@@ -404,17 +441,23 @@ extension MaiCLI {
         return
       }
       guard let name = resolvedSystemPromptName(rest, configuration: draft) else {
-        await terminal.line("Unknown system prompt '\(rest)'. /prompts lists them.")
+        await terminal.line("Unknown system prompt '\(rest)'. See /prompt list.")
         return
       }
-      let users = draft.agentsUsingSystemPrompt(name)
+      var users = draft.agentsUsingSystemPrompt(name)
+      if session.profile.systemPrompt == name, !users.contains(session.profile.agentID) {
+        users.append(session.profile.agentID)
+      }
       guard users.isEmpty else {
         await terminal.line(
           "System prompt '\(name)' is used by \(users.joined(separator: ", ")). Point them elsewhere first: /agent prompt ID OTHER."
         )
         return
       }
-      draft.removeSystemPrompt(name)
+      guard draft.removeSystemPrompt(name) else {
+        await terminal.line("System prompt '\(name)' is already using its built-in text.")
+        return
+      }
       do {
         try draft.save(to: URL(fileURLWithPath: configurationPath))
         configuration = draft
@@ -454,6 +497,7 @@ extension MaiCLI {
   }
 
   /// Points the current agent at a named prompt and saves the association.
+  @discardableResult
   static func selectSystemPrompt(
     _ requested: String,
     session: inout REPLSession,
@@ -461,33 +505,57 @@ extension MaiCLI {
     configuration: inout MaiConfiguration?,
     configurationPath: String?,
     terminal: TerminalWriter
-  ) async {
+  ) async -> Bool {
     guard
       let name = resolvedSystemPromptName(requested, configuration: configuration),
       let instructions = (configuration ?? .init()).systemPrompt(named: name)?.text
     else {
       await terminal.line(
-        "Unknown system prompt '\(requested)'. /prompts lists them; /prompt add NAME TEXT creates one."
+        "Unknown system prompt '\(requested)'. See /prompt list or create one with /prompt add NAME TEXT."
       )
-      return
+      return false
     }
-    let previous = session.profile.instructions
+    return await saveSystemPromptAssignment(
+      name, instructions: instructions, session: &session, runtime: runtime,
+      configuration: &configuration, configurationPath: configurationPath, terminal: terminal)
+  }
+
+  private static func saveSystemPromptAssignment(
+    _ name: String,
+    instructions: String,
+    session: inout REPLSession,
+    runtime: AgentRuntime,
+    configuration: inout MaiConfiguration?,
+    configurationPath: String?,
+    terminal: TerminalWriter
+  ) async -> Bool {
+    var updated = session
     do {
-      try applySystemInstructions(instructions, replacing: previous, session: &session)
-      session.profile.systemPrompt = name
+      try applySystemInstructions(instructions, replacing: session.profile.instructions, session: &updated)
     } catch {
       await terminal.line("error: \(error.localizedDescription)", to: .standardError)
-      return
+      return false
     }
-    if await persistAgentProfile(
-      session: session,
+    updated.profile.systemPrompt = name
+    guard await persistAgentProfile(
+      session: updated,
       configuration: &configuration,
       configurationPath: configurationPath,
       runtime: runtime,
       terminal: terminal)
-    {
-      await terminal.line(
-        "Agent '\(session.profile.agentID)' now uses system prompt '\(name)'.")
+    else { return false }
+    session = updated
+    await terminal.line("Agent '\(session.profile.agentID)' now uses system prompt '\(name)'.")
+    return true
+  }
+
+  static func systemPromptUsage(_ name: String, configuration: MaiConfiguration) -> String {
+    let agents = configuration.agentsUsingSystemPrompt(name)
+    if !agents.isEmpty { return "used by \(agents.joined(separator: ", "))" }
+    switch PromptSlashCommand.normalized(name) {
+    case "voice": return "used by /voice"
+    case "voiceover": return "used for voiceover"
+    default: return "unassigned"
     }
   }
 
@@ -582,6 +650,10 @@ extension MaiCLI {
     }
     let name = resolvedSystemPromptName(trimmed, configuration: configuration) ?? trimmed
     let previous = (configuration ?? .init()).systemPrompt(named: name)?.text ?? ""
+    let agents = configuration?.agentsUsingSystemPrompt(name) ?? []
+    if agents.count > 1 {
+      await terminal.note("Saving '\(name)' updates its instructions for \(agents.joined(separator: ", ")).")
+    }
     guard
       let edited = await editTemporaryText(
         previous, suffix: "system-prompt.md", terminal: terminal)
@@ -594,5 +666,39 @@ extension MaiCLI {
       configuration: &configuration,
       configurationPath: configurationPath,
       terminal: terminal)
+  }
+
+  static func editCurrentSystemPrompt(
+    session: inout REPLSession,
+    runtime: AgentRuntime,
+    configuration: inout MaiConfiguration?,
+    configurationPath: String?,
+    terminal: TerminalWriter
+  ) async {
+    if let name = session.profile.systemPrompt {
+      await editSystemPrompt(
+        named: name, session: &session, runtime: runtime, configuration: &configuration,
+        configurationPath: configurationPath, terminal: terminal)
+      return
+    }
+    guard let config = configuration, configurationPath != nil else {
+      await terminal.line("error: No writable configuration is active.", to: .standardError)
+      return
+    }
+    let agent = session.profile.agentID
+    let existing = Set(config.systemPrompts.map { $0.name.lowercased() })
+    var name = agent
+    var suffix = 2
+    while existing.contains(name.lowercased()) {
+      name = "\(agent)-\(suffix)"
+      suffix += 1
+    }
+    guard let edited = await editTemporaryText(
+      session.profile.instructions, suffix: "system-prompt.md", terminal: terminal)
+    else { return }
+    _ = await saveSystemPromptAssignment(
+      name, instructions: edited.trimmingCharacters(in: .whitespacesAndNewlines),
+      session: &session, runtime: runtime, configuration: &configuration,
+      configurationPath: configurationPath, terminal: terminal)
   }
 }

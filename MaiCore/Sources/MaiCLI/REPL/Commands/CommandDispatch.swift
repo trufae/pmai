@@ -341,8 +341,7 @@ extension MaiCLI {
         configurationPath: services.configurationPath,
         terminal: terminal)
     case "/prompts":
-      // The REPL loop answers /prompts before it gets here, so a prompt can
-      // be sent; from anywhere else the catalog is listed and kept.
+      // Only the REPL loop can submit messages and apply shortcuts.
       switch await handlePromptsCommand(
         argument,
         session: session,
@@ -354,7 +353,7 @@ extension MaiCLI {
       case .handled:
         break
       case .send, .selectSystemPrompt:
-        await terminal.line("Use $NAME [TEXT] or /prompts NAME [TEXT] at the chat prompt.")
+        await terminal.line("Use /prompts send NAME [TEXT] or $NAME [TEXT] at the chat prompt.")
       }
     case "/prompt":
       await handlePromptCommand(
@@ -363,7 +362,6 @@ extension MaiCLI {
         runtime: runtime,
         configuration: &configuration,
         configurationPath: services.configurationPath,
-        skills: services.skills.catalog,
         terminal: terminal)
     case "/chat":
       await handleChatCommand(

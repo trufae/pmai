@@ -321,24 +321,27 @@ history and pending attachments unchanged. It also includes context from
 earlier compaction summaries. `/edit prompt recap` edits its embedded default
 template; keep `{{transcript}}`, or clear the file to restore the default.
 
-`/prompts` lists every prompt that can be sent by name — the named system
-prompts and which agents use them, the user prompts, the builtin prompts, and
-the skills — plus the compact, recap, delegation, worker, and memory templates.
-`$NAME [TEXT]` (short for `/prompts NAME [TEXT]`) sends prompt or skill `NAME`
-with `TEXT` where its `$ARGUMENTS` stands, or after it; for a system prompt it
-switches the agent to that prompt and then sends `TEXT`. User prompts are
-reusable messages kept under `prompts.user`: `/prompts add NAME TEXT`,
-`/prompts edit NAME` (or `/edit user NAME`), `/prompts show NAME`, and
-`/prompts del NAME` manage them, and one named like a builtin prompt — `goal`,
-`newapp`, `tldr`, `followup`, `qa`, `verdict`, shared with the iOS app — replaces it.
-`/prompt` shows the active agent's system prompt and `/prompt NAME` points that
-agent at another one.
-`/prompt add NAME TEXT` creates a prompt from one line, `/prompt edit [NAME]`
-edits or creates one in `$EDITOR`, `/prompt show NAME` prints one, and
-`/prompt del NAME` drops an unused one. Agents store the association in
-`systemPrompt`; several agents may share a prompt, and editing it updates all of
-them. Older inline `instructions` are migrated to a same-named prompt
-automatically. `doc/prompts.md` walks through registering prompts and agents.
+`/prompt` opens system prompt actions for the current agent. View or edit its
+current instructions, browse saved prompts, or assign one to the agent.
+`/prompt show` prints the current instructions and `/prompt list` shows the
+library and which agents use each prompt. `/prompt use NAME` changes the
+assignment. Editing a named prompt updates every agent that uses it. To
+customize one agent, create a separate prompt with `/prompt edit NAME`, then
+assign it with `/prompt use NAME`. With line-based input, bare `/prompt` prints
+the current instructions.
+
+`/prompts` opens the picker for reusable user messages. A selection prepares
+`/prompts send NAME [TEXT]` in the input so you can add arguments before
+sending. `/prompts list` prints saved and built-in user prompts. Use
+`/prompts show NAME` to read one, `/prompts edit NAME` to edit or create one
+in `$EDITOR`, or `/prompts add NAME TEXT` to save it from one line. A user prompt
+with the same name as a built-in takes precedence.
+
+`$NAME [TEXT]` runs a named shortcut. For a user prompt or skill, `TEXT`
+fills `$ARGUMENTS` or follows the prompt text. A system prompt shortcut
+assigns that prompt to the agent before sending any `TEXT`. Use `$` or
+`/prompts catalog` to list shortcuts. See `doc/prompts.md` for prompt and
+agent configuration.
 
 `$qa [FOCUS]` checks the conversation and reviewed code with ten short questions
 covering expected behavior, failure cases, and overlooked checks. Each bullet
@@ -2265,8 +2268,8 @@ settings apply to voice too.
 
 `/model -voice AGENT|PROVIDER::MODEL` selects conversational inference using
 `taskAgents.voice`; it inherits the current agent's tools and policy. The separate
-speech prompt is the named system prompt `voice`, listed by `/prompts` and edited
-with `/edit prompt voice`; `/prompts show voice` displays it. Existing custom
+speech prompt is the named system prompt `voice`, listed by `/prompt list` and edited
+with `/edit prompt voice`. Use `/prompt show voice` to display it. Existing custom
 `voice.instructions` values migrate to `prompts.system.voice`. The task agent may
 also have its own named system prompt. `voiceover` remains a separate prompt for
 summarizing finished replies, editable with `/edit prompt voiceover`. The voice
