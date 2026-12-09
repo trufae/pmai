@@ -664,7 +664,8 @@ extension MaiCLI {
     """
 
   static let themeHelp: String = """
-    /theme [list]        List built-in and saved themes for ui.color
+    /theme               Choose a theme in buffer mode, or list themes in classic mode
+    /theme list          List built-in and saved themes for ui.color
     /theme show [NAME]   Preview themes for ui.color, or just NAME, without applying them
     /theme use NAME      Apply and persist a theme's UI settings
     /theme save NAME     Save current colors and bold as a theme (overwrites NAME)
@@ -673,6 +674,7 @@ extension MaiCLI {
     /theme color KEY VALUE  Change and persist one setting (KEY=VALUE also works)
 
     /set ui.color dark|light selects the themes available to list, show, use, and Tab completion.
+    In the picker, ↑/↓ previews themes live. Enter saves the selected theme and Esc restores the starting colors.
     Light themes: summer, sand, colit. All other built-ins are dark. Default: dark.
     Changing ui.color keeps current colors until /theme use NAME applies a theme.
     Buffer mode also recolors earlier prompts and themed output when colors change.

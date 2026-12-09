@@ -801,6 +801,28 @@ extension MaiCLI {
       }
     }
 
+    func pickTheme(on screen: TerminalScreen) async -> String? {
+      let original = configuration?.ui ?? .init()
+      let directory = services.themesDirectory
+      let themes = TerminalTheme.names(directory: directory, color: original.color).compactMap { name in
+        (try? TerminalTheme.load(name, directory: directory, ui: original, requiredColor: original.color))
+          .map { (name: name, ui: $0) }
+      }
+      let palettes = Dictionary(uniqueKeysWithValues: themes.map { ($0.name, tintedUI($0.ui, project: project)) })
+      let baseline = tintedUI(original, project: project)
+      let current = themes.first { $0.ui == original }?.name
+      var items = themes.map { (value: $0.name, label: $0.name) }
+      if current == nil, !items.isEmpty { items.insert(("", "Current colors"), at: 0) }
+      let selected = await pick("Select a theme", items: items, current: current ?? "") { name in
+        screen.configure(ui: name.flatMap { palettes[$0] } ?? baseline)
+      }
+      guard let selected, !selected.isEmpty else {
+        screen.configure(ui: baseline)
+        return nil
+      }
+      return "use \(selected)"
+    }
+
     func pickArgument(_ choices: REPLCommandPicker) async -> String? {
       await pick(choices.title, items: choices.items, current: choices.current)
         .map { choices.argument(for: $0) }
@@ -3819,7 +3841,13 @@ extension MaiCLI {
             command.count > 1
             ? command[1].trimmingCharacters(in: .whitespacesAndNewlines) : ""
           var argument = submittedArgument
-          if canShowPicker, name == "/model", argument.isEmpty {
+          if canShowPicker, name == "/theme", ["", "use"].contains(argument.lowercased()), let screen {
+            guard let selected = await pickTheme(on: screen) else {
+              await releaseIfIdle(workspace: workspace)
+              return false
+            }
+            argument = selected
+          } else if canShowPicker, name == "/model", argument.isEmpty {
             let provider = session.profile.provider
             let config = configuration
             let discovery = await runForeground("/model") {

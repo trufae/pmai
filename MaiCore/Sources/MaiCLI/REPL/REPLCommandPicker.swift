@@ -137,10 +137,6 @@ extension MaiCLI {
       let items = servers.map { ($0.id, "\($0.id)\($0.enabled ? "" : " · disabled")") }
       return REPLCommandPicker(title: title, action: action, items: items)
 
-    case ("/theme", "use"):
-      let names = TerminalTheme.names(directory: services.themesDirectory, color: configuration?.ui.color ?? .dark)
-      return REPLCommandPicker(title: "Select a theme", action: action, items: names.map { ($0, $0) })
-
     case ("/jobs", "log"), ("/job", "log"), ("/agent", "log"), ("/agents", "log"):
       let items = await runtime.supervisor.processes().filter { !$0.isArchived }.map { job in
         (String(job.pid.rawValue), "#\(job.pid.rawValue) \(job.displayName) · \(job.state.shortLabel)")

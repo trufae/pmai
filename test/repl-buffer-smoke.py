@@ -792,6 +792,27 @@ def main(binary):
                 wait_for("Applied theme 'colit'.")
                 assert '38;2;51;51;51' in styled_screen[rows - 1], styled_screen[rows - 1]
                 assert '48;2;243;243;243' in styled_screen[rows - 1], styled_screen[rows - 1]
+                saved_colors = config.read_text()
+                colit_bg = '\x1b[0m\x1b[48;2;255;255;255m\x1b[2K'
+                sand_bg = '\x1b[0m\x1b[48;2;246;238;219m\x1b[2K'
+                send('/theme\r')
+                wait_for('Select a theme')
+                send('\x1b[B')
+                wait_for(sand_bg)
+                assert config.read_text() == saved_colors
+                send('\x1b[A')
+                wait_for(colit_bg)
+                send('\x1b[B')
+                wait_for(sand_bg)
+                send('\x1b')
+                wait_for(colit_bg)
+                assert config.read_text() == saved_colors
+                send('/theme\r')
+                wait_for('Select a theme')
+                send('\x1b[B\r')
+                wait_for("Applied theme 'sand'.")
+                send('/theme color bgcolor\r')
+                wait_for('bgcolor = #f6eedb')
                 send('/help ui.toolc\t\r')
                 wait_for('Use any positive line count.')
                 send('/set ui.toolc\t\t\r')
