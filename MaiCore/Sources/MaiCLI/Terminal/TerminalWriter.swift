@@ -711,12 +711,15 @@ actor TerminalWriter {
     if audible, terminalOutput { FileHandle.standardOutput.write(Data([7])) }
   }
 
+  @TaskLocal static var dialogFeedback: (@Sendable (String) -> Void)?
+
   func line(_ value: String = "", to handle: FileHandle = .standardOutput) {
     finishIconLine()
     if capturesOutput {
       captured.append(value + "\n")
       return
     }
+    if !value.isEmpty { Self.dialogFeedback?(value) }
     // CLI diagnostics consistently use these prefixes on stderr. Keep stdout
     // (including quoted tool/assistant text) untouched.
     var output = value

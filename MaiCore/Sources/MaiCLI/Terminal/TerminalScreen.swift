@@ -1905,12 +1905,14 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     }
   }
 
-  var pickerSelection: Int? {
+  var activePicker: TerminalListPicker? {
     lock.withLock {
       guard case .list(let picker) = dialog else { return nil }
-      return picker.selected
+      return picker
     }
   }
+
+  var pickerSelection: Int? { activePicker?.selected }
 
   func movePicker(by offset: Int) {
     lock.withLock {
@@ -1934,6 +1936,15 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     }
   }
 
+  func showPickerFeedback(_ text: String) {
+    lock.withLock {
+      guard case .list(var picker) = dialog else { return }
+      picker.feedback = TerminalListPicker.singleLine(text)
+      dialog = .list(picker)
+      drawDialog()
+    }
+  }
+
   func closeDialog() {
     lock.withLock {
       guard dialog != nil else { return }
@@ -1942,15 +1953,17 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     }
   }
 
-  func pickerItem(at event: TerminalMouseEvent) -> Int? {
+  func selectPickerItem(at event: TerminalMouseEvent) -> Int? {
     lock.withLock {
       refreshSize()
       guard case .list(var picker) = dialog else { return nil }
       let (vertical, horizontal) = dialogMargins
       guard ((horizontal + 1)...(columns - horizontal)).contains(event.column) else { return nil }
-      let items = picker.visibleItems(height: rows - 2 * vertical - 2)
+      let items = picker.visibleItems(height: rows - 2 * vertical - 2 - (picker.feedback == nil ? 0 : 1))
       let index = items.startIndex + event.row - vertical - 2
       guard items.indices.contains(index) else { return nil }
+      picker.select(at: index)
+      dialog = .list(picker)
       return items[index]
     }
   }
@@ -1991,21 +2004,32 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     let (heading, footer, lines): (String, String, [String])
     switch dialog {
     case .list(var picker):
-      let visible = picker.visibleItems(height: height - 2)
+      let feedbackRows = picker.feedback == nil ? 0 : 1
+      let visible = picker.visibleItems(height: height - 2 - feedbackRows)
       self.dialog = .list(picker)
       heading = picker.filter.map { "Filter / \($0)" } ?? picker.title
       let count = picker.matchCount
       let position = visible.count < count ? " · \(picker.position)/\(count)" : ""
-      let controls = picker.filter == nil ? "/ filter · ↑/↓, j/k, wheel" : "↑/↓, wheel · Ctrl+U clear"
-      footer = "\(controls) · Click or Enter select · Esc cancel\(position)"
-      lines = visible.isEmpty ? [fill(" No matching items", to: innerWidth)] : visible.map { index in
+      let escape = picker.returnsOnEscape ? "Esc back" : "Esc cancel"
+      if picker.spaceToggles {
+        footer = "Space toggle · Enter save · \(escape)"
+      } else {
+        let controls = picker.filter == nil ? "/ filter · ↑/↓, j/k, wheel" : "↑/↓, wheel · Ctrl+U clear"
+        footer = "\(controls) · Click or Enter select · \(escape)\(position)"
+      }
+      var listLines = visible.isEmpty ? [fill(" No matching items", to: innerWidth)] : visible.map { index in
         let selected = index == picker.selected
         let label = (selected ? " › " : "   ") + picker.labels[index]
         return (selected ? highlight : "") + fill(label, to: innerWidth)
       }
-    case .value(let title, let beforeCaret, let afterCaret):
+      if let feedback = picker.feedback, height >= 4 {
+        while listLines.count < height - 3 { listLines.append(fill("", to: innerWidth)) }
+        listLines.append(fill(" " + feedback, to: innerWidth))
+      }
+      lines = listLines
+    case .value(let title, let beforeCaret, let afterCaret, let detail, let adjusts):
       heading = title
-      footer = "Enter save · Esc cancel · Ctrl+U clear"
+      footer = (adjusts ? "+/- adjust · " : "") + "Enter save · Esc back · Ctrl+U clear"
       let prefix = innerWidth > 1 ? " " : ""
       let available = innerWidth - prefix.count
       var before = ""
@@ -2021,7 +2045,14 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       let caret = caretWidth <= available && Self.displayWidth(cursor) > 0 ? cursor : " "
       let remaining = available - cells - Self.displayWidth(caret)
       let after = fill(String(afterCaret.dropFirst()), to: remaining)
-      lines = [prefix + String(before.reversed()) + highlight + caret + style + after]
+      var valueLines = [prefix + String(before.reversed()) + highlight + caret + style + after]
+      if let detail, available > 0, height > 3 {
+        var buffer = TerminalOutputBuffer()
+        buffer.append(TerminalListPicker.singleLine(detail))
+        valueLines += buffer.visibleRows(width: available, height: Int.max).prefix(height - 3)
+          .map { prefix + fill($0, to: available) }
+      }
+      lines = valueLines
     }
     var frame = move(row: verticalMargin + 1, column: column) + style
       + edge(heading, left: "╭", right: "╮")

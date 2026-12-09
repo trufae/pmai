@@ -3,15 +3,22 @@ import Foundation
 /// A scrolling, single-selection dialog. The caller retains the values that the labels represent.
 struct TerminalListPicker: Sendable {
   let title: String
-  let labels: [String]
+  private(set) var labels: [String]
+  let returnsOnEscape: Bool
+  let spaceToggles: Bool
+  var feedback: String?
   private(set) var filter: String?
   private var matches: [Int]
   private var selection: Int
   private var top = 0
 
-  init(title: String, labels: [String], selected: Int) {
+  init(title: String, labels: [String], selected: Int,
+    returnsOnEscape: Bool = false, spaceToggles: Bool = false
+  ) {
     self.title = Self.singleLine(title)
     self.labels = labels.map(Self.singleLine)
+    self.returnsOnEscape = returnsOnEscape
+    self.spaceToggles = spaceToggles && labels.count == 2
     matches = Array(labels.indices)
     selection = labels.indices.contains(selected) ? selected : 0
   }
@@ -19,6 +26,16 @@ struct TerminalListPicker: Sendable {
   var selected: Int? { matches.indices.contains(selection) ? matches[selection] : nil }
   var matchCount: Int { matches.count }
   var position: Int { selection + 1 }
+
+  mutating func updateLabels(_ labels: [String]) {
+    self.labels = labels.map(Self.singleLine)
+    if let filter {
+      setFilter(filter)
+    } else {
+      matches = Array(labels.indices)
+      selection = min(selection, max(0, matches.count - 1))
+    }
+  }
 
   mutating func setFilter(_ query: String) {
     let previous = selected
@@ -36,6 +53,10 @@ struct TerminalListPicker: Sendable {
     selection = min(matches.count - 1, max(0, selection + offset))
   }
 
+  mutating func select(at position: Int) {
+    selection = position
+  }
+
   mutating func visibleItems(height: Int) -> ArraySlice<Int> {
     guard height > 0 else { return matches.prefix(0) }
     top = min(top, selection, max(0, matches.count - height))
@@ -49,7 +70,17 @@ struct TerminalListPicker: Sendable {
   }
 }
 
+enum TerminalDialogResult<Value> {
+  case submit(Value)
+  case back
+
+  var value: Value? {
+    if case .submit(let value) = self { return value }
+    return nil
+  }
+}
+
 enum TerminalDialog {
   case list(TerminalListPicker)
-  case value(title: String, beforeCaret: String, afterCaret: String)
+  case value(title: String, beforeCaret: String, afterCaret: String, detail: String?, adjusts: Bool)
 }

@@ -849,6 +849,8 @@ extension MaiCLI {
   static let setHelp: String = """
     Settings commands:
       /set                         Choose a setting to change in buffer mode, or list settings in classic mode
+                                   Enter saves and returns to the list. Esc goes back or closes the list.
+                                   Space toggles a switch. + and - adjust numeric values.
       /set list                    List current settings and their values
       /reset [SETTING]             Restore one default, or all after reset/cancel confirmation
       /set effort [LEVEL] [TEXT]   Show or set reasoning effort and optional guidance

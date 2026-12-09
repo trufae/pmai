@@ -348,24 +348,45 @@ final class TerminalLineEditor {
     _ picker: TerminalListPicker, on screen: TerminalScreen,
     selectionChanged: ((Int?) -> Void)? = nil, cancelled: @escaping () -> Bool
   ) -> Int? {
+    readListDialog(picker, on: screen, selectionChanged: selectionChanged, cancelled: cancelled) {
+      .submit($0)
+    }?.value
+  }
+
+  /// Escape in a child restores the parent's filter, selection, and scroll position.
+  func readListDialog<Value>(
+    _ picker: TerminalListPicker, on screen: TerminalScreen,
+    selectionChanged: ((Int?) -> Void)? = nil, keepsOpen: Bool = false,
+    cancelled: @escaping () -> Bool,
+    select: (Int) -> TerminalDialogResult<Value>?
+  ) -> TerminalDialogResult<Value>? {
     guard !picker.labels.isEmpty else { return nil }
-    return readDialog(.list(picker), on: screen, cancelled: cancelled) {
-      handlePicker(on: screen, selectionChanged: selectionChanged, cancelled: cancelled)
+    return readDialog(.list(picker), on: screen, keepsOpen: keepsOpen, cancelled: cancelled) {
+      while let event = handlePicker(on: screen, selectionChanged: selectionChanged, cancelled: cancelled) {
+        guard case .submit(let index) = event else { return .back }
+        guard let parent = screen.activePicker else { return nil }
+        let result = select(index)
+        guard case .back = result else { return result }
+        guard !cancelled(), screen.showDialog(.list(parent)) else { return nil }
+      }
+      return nil
     }
   }
 
   private func readDialog<Result>(
-    _ dialog: TerminalDialog, on screen: TerminalScreen, cancelled: @escaping () -> Bool,
+    _ dialog: TerminalDialog, on screen: TerminalScreen, keepsOpen: Bool = false,
+    cancelled: @escaping () -> Bool,
     read: () -> Result?
   ) -> Result? {
     guard !cancelled(), screen.showDialog(dialog) else { return nil }
     let previousSurface = surface
+    let previousCancellation = dialogCancelled
     surface = screen
     dialogCancelled = cancelled
     defer {
-      dialogCancelled = nil
+      dialogCancelled = previousCancellation
       surface = previousSurface
-      screen.closeDialog()
+      if previousCancellation == nil && !keepsOpen { screen.closeDialog() }
     }
     drawnSize = (Self.terminalColumns(), Self.terminalRows())
     return read()
@@ -373,14 +394,18 @@ final class TerminalLineEditor {
 
   private func handlePicker(
     on screen: TerminalScreen, selectionChanged: ((Int?) -> Void)?, cancelled: () -> Bool
-  ) -> Int? {
-    var filter: String?
+  ) -> TerminalDialogResult<Int>? {
+    guard let picker = screen.activePicker else { return nil }
+    var filter = picker.filter
     var previous = screen.pickerSelection
     while let key = readKey(), !cancelled() {
       switch key {
-      case .byte(47) where filter == nil, .text([47]) where filter == nil:
+      case .byte(47) where filter == nil && !picker.spaceToggles,
+           .text([47]) where filter == nil && !picker.spaceToggles:
         filter = ""
         screen.filterPicker("")
+      case .byte(32) where picker.spaceToggles, .text([32]) where picker.spaceToggles:
+        screen.movePicker(by: screen.pickerSelection == 0 ? 1 : -1)
       case .up,
            .byte(107) where filter == nil,
            .text([107]) where filter == nil:
@@ -392,16 +417,17 @@ final class TerminalLineEditor {
       case .mouse(let event):
         switch event.action {
         case .press:
-          if let selected = screen.pickerItem(at: event) {
+          if let selected = screen.selectPickerItem(at: event) {
             if selected != previous { selectionChanged?(selected) }
-            return selected
+            return .submit(selected)
           }
         case .scroll(let direction, horizontal: false): screen.movePicker(by: direction)
         default: break
         }
       case .byte(13), .byte(10):
-        if let selected = screen.pickerSelection { return selected }
-      case .escape, .byte(3), .refreshPrompt, .exitREPL: return nil
+        if let selected = screen.pickerSelection { return .submit(selected) }
+      case .escape: return .back
+      case .byte(3), .refreshPrompt, .exitREPL: return nil
       case .byte(26): screen.suspendProcess()
       case .resize:
         drawnSize = (Self.terminalColumns(), Self.terminalRows())
@@ -431,8 +457,10 @@ final class TerminalLineEditor {
   }
 
   func readDialogValue(
-    title: String, initial: String, on screen: TerminalScreen, cancelled: @escaping () -> Bool
-  ) -> String? {
+    title: String, initial: String, detail: String? = nil,
+    adjust: ((String, Int) -> String?)? = nil, on screen: TerminalScreen,
+    cancelled: @escaping () -> Bool
+  ) -> TerminalDialogResult<String>? {
     let heading = TerminalListPicker.singleLine(title)
     func singleLineBytes(_ text: String) -> [UInt8] {
       Array(text.components(separatedBy: .controlCharacters).joined(separator: " ").utf8)
@@ -441,18 +469,29 @@ final class TerminalLineEditor {
     var cursor = bytes.count
     func presentation() -> TerminalDialog {
       .value(title: heading, beforeCaret: String(decoding: bytes[..<cursor], as: UTF8.self),
-        afterCaret: String(decoding: bytes[cursor...], as: UTF8.self))
+        afterCaret: String(decoding: bytes[cursor...], as: UTF8.self), detail: detail, adjusts: adjust != nil)
     }
     func insert(_ input: [UInt8]) {
       let newBytes = singleLineBytes(String(decoding: input, as: UTF8.self))
       bytes.insert(contentsOf: newBytes, at: cursor)
       cursor += newBytes.count
     }
+    func adjustOrInsert(_ input: [UInt8]) {
+      if cursor == bytes.count, let key = input.first, input.count == 1, key == 43 || key == 45,
+        let value = adjust?(String(decoding: bytes, as: UTF8.self), key == 43 ? 1 : -1)
+      {
+        bytes = singleLineBytes(value)
+        cursor = bytes.count
+      } else {
+        insert(input)
+      }
+    }
     return readDialog(presentation(), on: screen, cancelled: cancelled) {
       while let key = readKey(), !cancelled() {
         switch key {
-        case .byte(13), .byte(10): return String(decoding: bytes, as: UTF8.self)
-        case .escape, .byte(3), .refreshPrompt, .exitREPL: return nil
+        case .byte(13), .byte(10): return .submit(String(decoding: bytes, as: UTF8.self))
+        case .escape: return .back
+        case .byte(3), .refreshPrompt, .exitREPL: return nil
         case .left, .byte(2): cursor = previousCharacterStart(in: bytes, before: cursor)
         case .right, .byte(6): cursor = nextCharacterEnd(in: bytes, after: cursor)
         case .home, .byte(1): cursor = 0
@@ -465,8 +504,8 @@ final class TerminalLineEditor {
         case .byte(21):
           bytes.removeAll()
           cursor = 0
-        case .byte(let byte) where byte >= 32: insert(readCharacter(startingWith: byte))
-        case .text(let text): insert(text)
+        case .byte(let byte) where byte >= 32: adjustOrInsert(readCharacter(startingWith: byte))
+        case .text(let text): adjustOrInsert(text)
         case .paste(let text): insert(normalizedPaste(text))
         case .byte(26): screen.suspendProcess()
         case .resize:

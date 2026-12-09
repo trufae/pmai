@@ -795,13 +795,7 @@ extension MaiCLI {
       return selected.map { items[$0].value }
     }
 
-    func editDialogValue(_ title: String, initial: String) async -> String? {
-      await presentDialog { editor, screen, cancelled in
-        editor.readDialogValue(title: title, initial: initial, on: screen, cancelled: cancelled)
-      }
-    }
-
-    func pickSetting() async -> String? {
+    func pickSetting(previous: TerminalListPicker?) async -> String? {
       let lines: [String]
       do {
         lines = try await currentSetSettings(profile: session.profile, configuration: configuration,
@@ -810,24 +804,44 @@ extension MaiCLI {
         await terminal.line("settings: \(error.localizedDescription)", to: .standardError)
         return nil
       }
-      let ui = configuration?.ui ?? .init()
+      let config = configuration ?? .init()
       let settings = lines.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
-        .compactMap { REPLSettingPicker(line: $0, ui: ui) }
-      let items = settings.enumerated().map { ($0.offset, $0.element.label) }
-      guard let index = await pick("Select a setting", items: items) else { return nil }
-      let setting = settings[index]
-      let title = "Set \(setting.key)"
-      let choices = setting.choices
-      let edited: String?
-      if choices.isEmpty {
-        edited = await editDialogValue(title, initial: setting.current)
-      } else {
-        edited = await pick(title, items: choices.map { ($0, $0) }, current: setting.current)
+        .compactMap { REPLSettingPicker(line: $0, ui: config.ui) }
+      let labels = settings.map(\.label)
+      var list = previous ?? TerminalListPicker(title: "Select a setting", labels: labels, selected: 0)
+      list.updateLabels(labels)
+      let picker = list
+      let voiceBackends = await plugins.voiceProviderKinds()
+      let providerIDs = config.providers.map(\.id)
+      return await presentDialog { editor, screen, cancelled in
+        let result: TerminalDialogResult<String>? = editor.readListDialog(
+          picker, on: screen, keepsOpen: true, cancelled: cancelled
+        ) { index in
+          guard let parent = screen.activePicker else { return nil }
+          let setting = settings[index]
+          let title = "Set \(setting.key)"
+          let choices = setting.choices(voiceBackends: voiceBackends, providerIDs: providerIDs)
+          let edited: TerminalDialogResult<String>?
+          if choices.isEmpty {
+            edited = editor.readDialogValue(title: title, initial: setting.current,
+              detail: setting.detail(voice: config.voice), adjust: setting.adjustment, on: screen,
+              cancelled: cancelled)
+          } else {
+            let values = TerminalListPicker(title: title, labels: choices.map(setting.choiceLabel),
+              selected: choices.firstIndex(of: setting.current) ?? 0, returnsOnEscape: true,
+              spaceToggles: setting.spaceToggles)
+            edited = editor.readListDialog(values, on: screen, cancelled: cancelled) {
+              .submit(choices[$0])
+            }
+          }
+          guard let edited else { return nil }
+          guard let value = edited.value?.trimmingCharacters(in: .whitespacesAndNewlines),
+            !value.isEmpty, value != setting.current else { return .back }
+          guard !cancelled(), screen.showDialog(.list(parent)) else { return nil }
+          return .submit("\(setting.key) = \(value)")
+        }
+        return result?.value
       }
-      guard let value = edited?.trimmingCharacters(in: .whitespacesAndNewlines),
-        !value.isEmpty, value != setting.current
-      else { return nil }
-      return "\(setting.key) = \(value)"
     }
 
     func pickTheme(on screen: TerminalScreen) async -> String? {
@@ -3876,12 +3890,6 @@ extension MaiCLI {
               return false
             }
             argument = selected
-          } else if canShowPicker, name == "/set", argument.isEmpty {
-            guard let selected = await pickSetting() else {
-              await releaseIfIdle(workspace: workspace)
-              return false
-            }
-            argument = selected
           } else if canShowPicker, name == "/model", argument.isEmpty {
             let provider = session.profile.provider
             let config = configuration
@@ -4745,84 +4753,108 @@ extension MaiCLI {
             await releaseIfIdle(workspace: workspace)
             return false
           }
-          await recordSubagents()
-          var exits = false
-          var commandWasInterrupted = false
-          let editsInTerminal =
-            ["/edit", "/attach"].contains(name)
-            || argument.split(whereSeparator: \Character.isWhitespace).first?.lowercased() == "edit"
-          if editsInTerminal {
-            await withTurnInterruptSetAside {
-              exits = await handleCommand(
-                commandText,
-                session: &session,
-                runtime: runtime,
-                plugins: plugins,
-                ocrProvider: ocrProvider,
-                configuration: &configuration,
-                catalogs: &catalogs,
-                services: services,
-                chatProcess: chatProcessIDs[session.id],
-                editor: editor,
-                terminal: terminal)
+          func executeCommand(
+            _ commandText: String, argument: String, resumeInput: Bool
+          ) async -> (exits: Bool, interrupted: Bool) {
+            let before = REPLCommandSnapshot(session: session)
+            await recordSubagents()
+            var exits = false
+            var commandWasInterrupted = false
+            let editsInTerminal =
+              ["/edit", "/attach"].contains(name)
+              || argument.split(whereSeparator: \Character.isWhitespace).first?.lowercased() == "edit"
+            if editsInTerminal {
+              await withTurnInterruptSetAside {
+                exits = await handleCommand(
+                  commandText,
+                  session: &session,
+                  runtime: runtime,
+                  plugins: plugins,
+                  ocrProvider: ocrProvider,
+                  configuration: &configuration,
+                  catalogs: &catalogs,
+                  services: services,
+                  chatProcess: chatProcessIDs[session.id],
+                  editor: editor,
+                  terminal: terminal)
+              }
+            } else {
+              let commandSession = session
+              let commandConfiguration = configuration
+              let commandCatalogs = catalogs
+              let commandChatProcess = chatProcessIDs[session.id]
+              let changesInput =
+                name == "/vdb" || name == "/theme" || name == "/reset" || name == "/highlight" || name == "/set"
+                && argument.split(whereSeparator: \.isWhitespace).first?.lowercased()
+                  .hasPrefix("ui.") == true
+              let command = await runForeground(name, resumeInput: resumeInput && !changesInput) {
+                await runCommand(
+                  commandText,
+                  session: commandSession,
+                  runtime: runtime,
+                  plugins: plugins,
+                  ocrProvider: ocrProvider,
+                  configuration: commandConfiguration,
+                  catalogs: commandCatalogs,
+                  services: services,
+                  chatProcess: commandChatProcess,
+                  pmaiBridge: pmaiBridge,
+                  terminal: terminal)
+              }
+              commandWasInterrupted = command.interrupted
+              session = command.value.session
+              configuration = command.value.configuration
+              catalogs = command.value.catalogs
+              exits = command.value.exits
+              if commandWasInterrupted { await terminal.note("cancelled \(name)") }
             }
-          } else {
-            let commandSession = session
-            let commandConfiguration = configuration
-            let commandCatalogs = catalogs
-            let commandChatProcess = chatProcessIDs[session.id]
-            let changesInput =
-              name == "/vdb" || name == "/theme" || name == "/reset" || name == "/highlight" || name == "/set"
-              && argument.split(whereSeparator: \.isWhitespace).first?.lowercased()
-                .hasPrefix("ui.") == true
-            let command = await runForeground(name, resumeInput: !changesInput) {
-              await runCommand(
-                commandText,
-                session: commandSession,
-                runtime: runtime,
-                plugins: plugins,
-                ocrProvider: ocrProvider,
-                configuration: commandConfiguration,
-                catalogs: commandCatalogs,
-                services: services,
-                chatProcess: commandChatProcess,
-                pmaiBridge: pmaiBridge,
-                terminal: terminal)
+            if await runtime.internetAccessPolicy().isOffline {
+              await remoteServer.stop()
+              await ForwirohRemote.shared.close()
             }
-            commandWasInterrupted = command.interrupted
-            session = command.value.session
-            configuration = command.value.configuration
-            catalogs = command.value.catalogs
-            exits = command.value.exits
-            if commandWasInterrupted { await terminal.note("cancelled \(name)") }
+            if exits {
+              loop.exiting = true
+              return (true, commandWasInterrupted)
+            }
+            await recordSubagents()
+            await releasePendingApprovalsIfUnattended()
+            session.touch()
+            workspace.upsert(session.chat, selecting: true)
+            await saveWorkspace(&workspace, store: store, terminal: terminal, keepingTabs: tabs)
+            await restoreSavedSubagents()
+            await noteTurnEffects(since: before)
+            await refreshStatus()
+            if name == "/highlight" || (name == "/set" || name == "/reset")
+              && argument.lowercased().hasPrefix("ui.highlight")
+            {
+              screen?.configure(ui: tintedUI(configuration?.ui ?? .init(), project: project))
+              screen?.scrollToHighlight()
+            }
+            return (false, commandWasInterrupted)
           }
-          if await runtime.internetAccessPolicy().isOffline {
-            await remoteServer.stop()
-            await ForwirohRemote.shared.close()
+
+          if canShowPicker, name == "/set", argument.isEmpty, let screen {
+            var picker: TerminalListPicker?
+            var interrupted = false
+            while canShowPicker, let edit = await pickSetting(previous: picker) {
+              let result = await TerminalWriter.$dialogFeedback.withValue(screen.showPickerFeedback) {
+                await executeCommand("/set " + edit, argument: edit, resumeInput: false)
+              }
+              interrupted = result.interrupted
+              if interrupted { break }
+              screen.configure(ui: tintedUI(configuration?.ui ?? .init(), project: project))
+              picker = screen.activePicker
+            }
+            screen.closeDialog()
+            if !interrupted { await releaseIfIdle(workspace: workspace) }
+            return false
           }
-          if exits {
-            loop.exiting = true
-            return true
-          }
-          await recordSubagents()
-          await releasePendingApprovalsIfUnattended()
-          session.touch()
-          workspace.upsert(session.chat, selecting: true)
-          await saveWorkspace(&workspace, store: store, terminal: terminal, keepingTabs: tabs)
-          await restoreSavedSubagents()
-          await noteTurnEffects(since: before)
-          await refreshStatus()
+
+          let result = await executeCommand(commandText, argument: argument, resumeInput: true)
           // A cancellation has an ordered interrupt event waiting behind this
-          // command; that event releases exactly one prompt. Signalling here as
-          // well would leave an extra semaphore permit and start two readers.
-          if name == "/highlight" || (name == "/set" || name == "/reset")
-            && argument.lowercased().hasPrefix("ui.highlight")
-          {
-            screen?.configure(ui: tintedUI(configuration?.ui ?? .init(), project: project))
-            screen?.scrollToHighlight()
-          }
-          if !commandWasInterrupted { await releaseIfIdle(workspace: workspace) }
-          return false
+          // command. It releases the prompt when the command unwinds.
+          if !result.exits, !result.interrupted { await releaseIfIdle(workspace: workspace) }
+          return result.exits
         }
         if !heredoc, text.hasPrefix("/") {
           if !isQueuePush(text) { echoInput() }

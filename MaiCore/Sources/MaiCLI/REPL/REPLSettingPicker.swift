@@ -27,13 +27,19 @@ struct REPLSettingPicker {
     }
   }
 
-  /// Values with a fixed set of choices use a list. Other settings accept a typed value.
-  var choices: [String] {
+  var spaceToggles: Bool {
     switch key {
     case "airplane", "awake", "export.thinking", "export.tools", "ui.broadcast", "ui.markdown",
-      "ui.tableborders", "ui.toolgroups", "use.plan":
-      ["off", "on"]
-    case "debug", "tool.auto", "tool.systemone": ["false", "true"]
+      "ui.tableborders", "ui.toolgroups", "use.plan", "debug", "tool.auto", "tool.systemone":
+      true
+    default: false
+    }
+  }
+
+  /// Values with a fixed set of choices use a list. Other settings accept a typed value.
+  func choices(voiceBackends: [String], providerIDs: [String]) -> [String] {
+    if spaceToggles { return current == "true" || current == "false" ? ["false", "true"] : ["off", "on"] }
+    return switch key {
     case "acp.context", "acp.prompt": ["agent", "replace"]
     case "ctx.strategy": AgentContextMode.allCases.map(\.rawValue)
     case "delegation": ["off", "subagent"]
@@ -53,7 +59,100 @@ struct REPLSettingPicker {
     case "ui.subagents": SubagentOutputLevel.allCases.map(\.rawValue)
     case "ui.thinking": ThinkingDisplay.allCases.map(\.rawValue)
     case "use.agentsmd": ["off", "on", "ask"]
+    case "voice.input", "voice.output": voiceBackends.map(Self.quoted)
+    case "voice.mode": VoiceCaptureMode.allCases.map { Self.quoted($0.rawValue) }
+    case "voice.provider": ["null"] + providerIDs.map(Self.quoted)
     default: []
+    }
+  }
+
+  private static func quoted(_ value: String) -> String {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = .withoutEscapingSlashes
+    return (try? encoder.encode(value)).map { String(decoding: $0, as: UTF8.self) } ?? value
+  }
+
+  func choiceLabel(_ value: String) -> String {
+    guard key.hasPrefix("voice."), key != "voice.provider" else { return value }
+    return (try? JSONDecoder().decode(String.self, from: Data(value.utf8))) ?? value
+  }
+
+  func detail(voice: ConfiguredVoice) -> String? {
+    switch key {
+    case "effort":
+      let levels = ["auto", "off"] + ReasoningEffort.names.dropFirst(2)
+      return "Levels: \(levels.joined(separator: " · ")). Optional guidance follows the level."
+    case "ui.toolcalls": return "truncate · first · positive line count"
+    case "ui.tools": return "all · relevant · icons · non-negative line count"
+    case "ui.editor": return "Editor command · none uses the default editor"
+    case "ui.highlight": return "Text to highlight · none clears the highlight"
+    case "ui.fgbold", "ui.fgitalic": return "Color name or RGB value · none clears the color"
+    case "debugfile": return "Path · default uses the project's debug log"
+    case "limits.maxTotalTokens": return "off · token count (e.g. 64k)"
+    case "ctx.compact": return "off · token count (e.g. 64k)"
+    case "ctx.recent", "ctx.window": return "auto · token count (e.g. 8k)"
+    case "limits.maxSeconds", "acp.timeout": return "off · duration (e.g. 90s or 10m)"
+    case "limits.runTimeoutSeconds": return "default · duration from 1 to 600 seconds"
+    case "limits.terminalTimeout": return "0 keeps sessions open · duration (e.g. 3m20s)"
+    case "ui.scrollbar": return "Positive moves the scrollbar right · negative moves it left · 0 hides it"
+    case "ui.usagewarn": return "0 disables warnings · 1–100 sets the warning percentage"
+    default:
+      return key.hasPrefix("voice.") ? MaiCLI.voiceSettingHelp(String(key.dropFirst(6)), settings: voice) : nil
+    }
+  }
+
+  var adjustment: ((String, Int) -> String?)? {
+    switch key {
+    case "ui.scroll": Self.integerStep(1...Int.max)
+    case "ui.scrollbar": Self.integerStep(Int.min...Int.max)
+    case "ui.usagewarn": Self.integerStep(0...100)
+    case "ui.toolcalls":
+      Self.integerStep(0...Int.max, parse: {
+        switch $0.lowercased() {
+        case "truncate": 0
+        case "first": 1
+        default: Int($0)
+        }
+      }, format: { $0 == 0 ? "truncate" : ToolCallDisplay.lines($0).description })
+    case "ui.tools", "retry.attempts", "limits.maxToolCalls", "limits.maxModelTurns",
+      "limits.maxSubagents", "limits.maxSubagentDepth", "ctx.recent":
+      Self.integerStep(0...Int.max)
+    case "ctx.window": Self.integerStep(1...Int.max)
+    case "ctx.compact", "limits.maxTotalTokens":
+      Self.integerStep(0...Int.max, parse: { $0 == "off" ? 0 : Int($0) },
+        format: { $0 == 0 ? "off" : String($0) })
+    case "limits.maxSeconds", "acp.timeout":
+      Self.integerStep(0...Int.max, parse: { $0 == "off" ? 0 : MaiCLI.parseDurationSeconds($0) },
+        format: { $0 == 0 ? "off" : String($0) })
+    case "limits.runTimeoutSeconds":
+      Self.integerStep(1...600, parse: MaiCLI.parseDurationSeconds)
+    case "limits.terminalTimeout":
+      Self.integerStep(0...31_536_000, parse: { $0 == "0" ? 0 : MaiCLI.parseDurationSeconds($0) })
+    case "retry.delay": Self.decimalStep(0...Decimal(Int.max - 1), by: 1)
+    case "voice.speed": Self.decimalStep(0.25...4, by: 0.1)
+    case "voice.silenceSeconds": Self.decimalStep(0.2...10, by: 0.1)
+    case "voice.speechThreshold": Self.decimalStep(0.0001...1, by: 0.001)
+    case "voice.maximumRecordingSeconds": Self.decimalStep(1...300, by: 1)
+    default: nil
+    }
+  }
+
+  private static func integerStep(
+    _ range: ClosedRange<Int>, parse: @escaping (String) -> Int? = { Int($0) },
+    format: @escaping (Int) -> String = { String($0) }
+  ) -> (String, Int) -> String? {
+    { text, direction in
+      guard let value = parse(text) else { return nil }
+      let (next, overflow) = value.addingReportingOverflow(direction)
+      return overflow || !range.contains(next) ? text : format(next)
+    }
+  }
+
+  private static func decimalStep(_ range: ClosedRange<Decimal>, by step: Decimal) -> (String, Int) -> String? {
+    { text, direction in
+      guard let number = Double(text), number.isFinite, let value = Decimal(string: text) else { return nil }
+      let next = min(range.upperBound, max(range.lowerBound, value + step * Decimal(direction)))
+      return next == value ? text : NSDecimalNumber(decimal: next).stringValue
     }
   }
 }
