@@ -39,7 +39,7 @@ struct ChatComposer: View {
   @FocusState private var composerFocused: Bool
   @State private var showingToolMenu = false
   @State private var showingToolPicker = false
-  @State private var showingTextFileImporter = false
+  @State private var showingFileImporter = false
   @State private var showingWorkingFolderMenu = false
   @State private var showingWorkingFolderImporter = false
   @State private var showingImagePicker = false
@@ -50,7 +50,7 @@ struct ChatComposer: View {
   @State private var draftText = ""
   @State private var pendingAttachments: [ChatAttachment] = []
   @State private var sharedImportQueue: [SharedInboxItem] = []
-  @State private var sharedImportImages: [PendingImageAttachmentImport.Item] = []
+  @State private var sharedImportImages: [ComposerAttachmentImporter.Image] = []
   @State private var sharedImportFailures: [String] = []
   @State private var isImportingSharedItems = false
   @State private var isResumingSharedImport = false
@@ -191,7 +191,7 @@ struct ChatComposer: View {
   }
 
   private var canTakePicture: Bool {
-    canAttachImage && UIImagePickerController.isSourceTypeAvailable(.camera)
+    UIImagePickerController.isSourceTypeAvailable(.camera)
   }
 
   var body: some View {
@@ -246,7 +246,7 @@ struct ChatComposer: View {
         isPresented: imageSizePromptBinding,
         presenting: pendingImageSizePrompt,
         message: { pending in pending.imageSizePromptMessage },
-        onSelect: { pending, size in attachSharedImages(pending, size: size) },
+        onSelect: { pending, size in attachSelectedImages(pending, size: size) },
         onOCR: { pending in extractTextFromImages(pending) },
         onCancel: { dismissImageSizePrompt() }
       )
@@ -373,10 +373,14 @@ struct ChatComposer: View {
         }
       }
     }
+    .fileImporter(isPresented: $showingFileImporter, allowedContentTypes: [.data]) {
+      importPickedFile($0)
+    }
     .photosPicker(
       isPresented: $showingImagePicker,
       selection: $selectedPhotoItems,
-      matching: .images
+      matching: .images,
+      preferredItemEncoding: .current
     )
     .onChange(of: selectedPhotoItems) { _, items in
       guard !items.isEmpty else { return }
@@ -384,7 +388,8 @@ struct ChatComposer: View {
     }
     .sheet(isPresented: $showingCameraPicker) {
       CameraImagePicker(isPresented: $showingCameraPicker) { image in
-        importCameraImageAttachment(image)
+        let filename = "photo-\(Int(Date().timeIntervalSince1970)).jpg"
+        Task { await finishImageImport(.init(items: [.init(filename: filename, image: image)])) }
       }
       .ignoresSafeArea()
     }
@@ -478,17 +483,23 @@ struct ChatComposer: View {
     }
   }
 
-  private func attachSharedImages(
+  private func attachSelectedImages(
     _ pending: PendingImageAttachmentImport,
     size: AttachmentImageSize
   ) {
-    appendImageAttachment(pending, size: size)
-    resumeSharedImportAfterAnswer()
+    pendingImageSizePrompt = nil
+    Task {
+      await appendImageAttachments(pending, size: size)
+      resumeSharedImportAfterAnswer()
+    }
   }
 
   private func extractTextFromImages(_ pending: PendingImageAttachmentImport) {
-    convertImagesToText(pending)
-    resumeSharedImportAfterAnswer()
+    pendingImageSizePrompt = nil
+    Task {
+      await convertImagesToText(pending)
+      resumeSharedImportAfterAnswer()
+    }
   }
 
   private func dismissImageSizePrompt() {
@@ -1201,15 +1212,16 @@ struct ChatComposer: View {
         }
       }
       Divider()
-      toolMenuButton(
-        "Attach Document", systemImage: "doc.text",
-        action: openTextFileImporter)
+      toolMenuButton("Attach File", systemImage: "doc") {
+        showingToolMenu = false
+        showingFileImporter = true
+      }
       toolMenuButton("Record voice", systemImage: "mic.badge.plus") {
         showingToolMenu = false
         liveVoiceSession.startVoiceNoteAttachment(
           store: store, ttsPlayer: ttsPlayer, remoteChat: remoteChat)
       }
-      toolMenuButton("Add images", systemImage: "photo", isEnabled: canAttachImage) {
+      toolMenuButton("Add images", systemImage: "photo") {
         showingToolMenu = false
         showingImagePicker = true
       }
@@ -1224,13 +1236,6 @@ struct ChatComposer: View {
       }
     }
     .padding(8).frame(minWidth: 240, idealWidth: 320, maxWidth: 360)
-    .fileImporter(
-      isPresented: $showingTextFileImporter,
-      allowedContentTypes: Self.documentAttachmentTypes
-    ) { result in
-      showingToolMenu = false
-      importTextAttachment(result)
-    }
     .task(id: remoteChat?.connected) { await remoteChat?.refreshConfiguration() }
   }
 
@@ -1351,10 +1356,6 @@ struct ChatComposer: View {
     }
   }
 
-  private func openTextFileImporter() {
-    showingTextFileImporter = true
-  }
-
   private func openWorkingFolderImporter() {
     showingWorkingFolderImporter = true
   }
@@ -1413,12 +1414,7 @@ struct ChatComposer: View {
 
   private static let textAttachmentByteLimit = 1_500_000
 
-  /// Let Files offer any data file. MaiDocuments inspects its MIME type and
-  /// bytes after selection, accepting arbitrary UTF-8 source/text files and
-  /// offering to save unsupported binary data to the working folder.
-  private static let documentAttachmentTypes: [UTType] = [.data]
-
-  private func importTextAttachment(_ result: Result<URL, Error>) {
+  private func importPickedFile(_ result: Result<URL, Error>) {
     documentImportTask?.cancel()
     attachmentConversionMessage = nil
     documentImportTask = Task {
@@ -1431,14 +1427,14 @@ struct ChatComposer: View {
           if AudioTranscriptionService.isAudioFile(url) {
             return PickedComposerAttachment.audio(try AudioTranscriptionService.stagedCopy(of: url))
           }
-          return .document(try Self.loadDocument(at: url, filename: url.lastPathComponent))
+          return .file(try ComposerAttachmentImporter.readFile(at: url, filename: url.lastPathComponent))
         }.value
         switch loaded {
         case .audio(let staged):
           await transcribePickedAudio(staged: staged, filename: url.lastPathComponent)
-        case .document(let loaded):
+        case .file(let file):
           guard !Task.isCancelled else { return }
-          if case .failed(let message) = await attachDocument(loaded) {
+          if case .failed(let message) = await attachFile(file) {
             if !Task.isCancelled { attachmentError = message }
           }
         }
@@ -1448,29 +1444,28 @@ struct ChatComposer: View {
     }
   }
 
-  nonisolated private static func loadDocument(at url: URL, filename: String) throws -> LoadedComposerDocument {
-    let data = try DocumentAttachmentImporter.data(at: url)
-    let mimeType = (try? url.resourceValues(forKeys: [.contentTypeKey]).contentType)?.preferredMIMEType
-    return .init(data: data, filename: filename, mimeType: mimeType,
-      kind: DocumentAttachmentImporter.kind(for: data, filename: filename, mimeType: mimeType))
-  }
-
-  /// Converts a document into a text attachment, the same way for a file picked
-  /// in the app and for one shared from another app: Word, EPUB and JSON become
-  /// Markdown or an outline, text files travel as they are. A PDF is worth
-  /// reading either way, so it asks first and the caller waits for the answer.
-  private func importDocument(at url: URL, filename: String) async -> DocumentImportOutcome {
-    do {
-      let loaded = try await Task.detached(priority: .userInitiated) {
-        try Self.loadDocument(at: url, filename: filename)
-      }.value
+  private func attachFile(
+    _ file: ComposerAttachmentImporter.File, fromShare: Bool = false
+  ) async -> DocumentImportOutcome {
+    switch file {
+    case .image(let source):
+      do {
+        let image = try await source.decode()
+        guard !Task.isCancelled else { return .attached }
+        if fromShare {
+          sharedImportImages.append(image)
+          return .attached
+        }
+        return await finishImageImport(.init(items: [image])) ? .awaitingAnswer : .attached
+      } catch {
+        return .failed(error.localizedDescription)
+      }
+    case .document(let loaded):
       return await attachDocument(loaded)
-    } catch {
-      return .failed(error.localizedDescription)
     }
   }
 
-  private func attachDocument(_ loaded: LoadedComposerDocument) async -> DocumentImportOutcome {
+  private func attachDocument(_ loaded: ComposerAttachmentImporter.Document) async -> DocumentImportOutcome {
     guard !Task.isCancelled else { return .attached }
     switch loaded.kind {
     case .pdf:
@@ -1531,7 +1526,7 @@ struct ChatComposer: View {
     }
   }
 
-  /// Transcribes a recording picked with "Attach Document" and attaches the
+  /// Transcribes a recording picked with "Attach File" and attaches the
   /// text under the recording's own name, the same way a shared voice message
   /// is handled. The file is copied first: recognition outlives the picker's
   /// access to it.
@@ -1613,215 +1608,156 @@ struct ChatComposer: View {
   private func appendPDFPageAttachments(
     _ pages: [Data], name: String, truncated: Bool
   ) async {
-    var items: [PendingImageAttachmentImport.Item] = []
+    var images: [ComposerAttachmentImporter.Image] = []
+    var failures: [String] = []
     for (index, page) in pages.enumerated() {
-      guard let image = await AttachmentImageLoader.decodeImageData(page) else { continue }
-      items.append(
-        PendingImageAttachmentImport.Item(
-          filename: "\(name)-page-\(index + 1).jpg", image: image))
+      let source = ComposerAttachmentImporter.ImageSource(
+        data: page, filename: "\(name)-page-\(index + 1).jpg")
+      do {
+        images.append(try await source.decode())
+      } catch {
+        failures.append(error.localizedDescription)
+      }
     }
-    guard !items.isEmpty else {
-      attachmentError = "The PDF pages could not be rendered."
-      return
-    }
-
-    let note: String? =
-      truncated
+    let notice = truncated
       ? "Only the first \(PDFImporter.maximumImagePages) pages were attached." : nil
-    let imageSize = store.settings.attachmentImageSize
-    guard imageSize != .prompt else {
-      pendingImageSizePrompt = PendingImageAttachmentImport(
-        items: items, failedCount: 0, note: note)
-      return
-    }
-    appendImageAttachments(items, size: imageSize)
-    if let note { attachmentError = note }
+    await finishImageImport(.init(items: images, failures: failures, notice: notice))
   }
 
   @MainActor
   private func importImageAttachments(_ items: [PhotosPickerItem]) async {
-    defer { selectedPhotoItems = [] }
+    selectedPhotoItems = []
     guard !items.isEmpty else { return }
-    guard canAttachImage else {
-      attachmentError = "The selected provider or model does not support image input."
-      return
-    }
-
-    var imports: [PendingImageAttachmentImport.Item] = []
-    var failedCount = 0
+    var images: [ComposerAttachmentImporter.Image] = []
+    var failures: [String] = []
     let timestamp = Int(Date().timeIntervalSince1970)
-
     for (index, item) in items.enumerated() {
+      let label = items.count == 1 ? "The selected image" : "Image \(index + 1)"
+      let photo: ComposerAttachmentImporter.Photo
       do {
-        guard let data = try await item.loadTransferable(type: Data.self),
-          let image = await AttachmentImageLoader.decodeImageData(data)
+        guard let loaded = try await item.loadTransferable(type: ComposerAttachmentImporter.Photo.self)
         else {
-          failedCount += 1
+          failures.append("\(label) could not be transferred from Photos.")
           continue
         }
-        imports.append(
-          PendingImageAttachmentImport.Item(
-            filename: imageAttachmentFilename(
-              prefix: "image",
-              timestamp: timestamp,
-              index: items.count == 1 ? nil : index + 1),
-            image: image))
+        photo = loaded
       } catch {
-        failedCount += 1
+        failures.append("\(label) could not be transferred from Photos. \(error.localizedDescription)")
+        continue
+      }
+      let suffix = items.count == 1 ? "" : "-\(index + 1)"
+      let source = ComposerAttachmentImporter.ImageSource(
+        data: photo.data, filename: "image-\(timestamp)\(suffix)",
+        contentType: item.supportedContentTypes.first)
+      do {
+        images.append(try await source.decode())
+      } catch {
+        failures.append("\(label) arrived, but could not be decoded as an image.")
       }
     }
-
-    guard !imports.isEmpty else {
-      attachmentError =
-        items.count == 1
-        ? "Could not read the selected image." : "Could not read the selected images."
-      return
-    }
-
-    let imageSize = store.settings.attachmentImageSize
-    guard imageSize != .prompt else {
-      pendingImageSizePrompt = PendingImageAttachmentImport(
-        items: imports,
-        failedCount: failedCount)
-      return
-    }
-    appendImageAttachments(imports, size: imageSize)
-    if failedCount > 0 {
-      attachmentError = imageImportFailureMessage(count: failedCount)
-    }
+    await finishImageImport(.init(items: images, failures: failures))
   }
 
-  @MainActor
-  private func importCameraImageAttachment(_ image: UIImage) {
+  /// Returns true while a size or OCR choice is on screen.
+  @discardableResult
+  private func finishImageImport(_ pending: PendingImageAttachmentImport) async -> Bool {
+    guard !Task.isCancelled else { return false }
+    guard !pending.items.isEmpty else {
+      showImageImportFeedback(pending)
+      return false
+    }
     guard canAttachImage else {
-      attachmentError = "The selected provider or model does not support image input."
-      return
+      await convertImagesToText(pending, textOnly: true)
+      return false
     }
-    let filename = imageAttachmentFilename(
-      prefix: "photo",
-      timestamp: Int(Date().timeIntervalSince1970))
-    let imageSize = store.settings.attachmentImageSize
-    guard imageSize != .prompt else {
-      pendingImageSizePrompt = PendingImageAttachmentImport(
-        items: [.init(filename: filename, image: image)],
-        failedCount: 0)
-      return
+    let size = store.settings.attachmentImageSize
+    if size == .prompt {
+      pendingImageSizePrompt = pending
+      return true
     }
-    appendImageAttachment(image, filename: filename, size: imageSize)
+    await appendImageAttachments(pending, size: size)
+    return false
   }
 
-  /// Extracts the text instead of attaching the pixels: each image is run
-  /// through Vision's on-device recogniser off the main thread and lands as a
-  /// Markdown text attachment.
-  private func convertImagesToText(_ pending: PendingImageAttachmentImport) {
-    pendingImageSizePrompt = nil
+  private func convertImagesToText(
+    _ pending: PendingImageAttachmentImport, textOnly: Bool = false
+  ) async {
     attachmentConversionMessage = "Recognizing text..."
-    let items = pending.items
-    Task {
-      var attachments: [ChatAttachment] = []
-      var unreadableCount = 0
-      let ocrProvider = try? await PocketMaiPluginHost.shared.makeOCRProvider()
-      for item in items {
-        let imageData = item.image.jpegData(compressionQuality: 0.95)
-        let markdown: String?
-        if let imageData, let ocrProvider {
+    defer { attachmentConversionMessage = nil }
+    let ocrProvider = try? await PocketMaiPluginHost.shared.makeOCRProvider()
+    var attachments: [ChatAttachment] = []
+    var failures: [String] = []
+    for item in pending.items {
+      guard !Task.isCancelled else { return }
+      let markdown: String?
+      if let ocrProvider {
+        let input = try? await Task.detached(priority: .userInitiated) {
+          try item.encode(maxDimension: 2400)
+        }.value
+        if let input {
           markdown = try? await ocrProvider.recognize(
-            MaiCore.OCRRequest(
-              imageData: imageData,
-              mimeType: "image/jpeg",
-              filename: item.filename)
+            MaiCore.OCRRequest(imageData: input.data, mimeType: input.mimeType, filename: input.filename)
           ).markdown
         } else {
           markdown = nil
         }
-        guard let markdown, markdown.utf8.count <= Self.textAttachmentByteLimit else {
-          unreadableCount += 1
-          continue
-        }
-        attachments.append(
-          .textFile(
-            filename: (item.filename as NSString).deletingPathExtension + ".md",
-            text: markdown,
-            mimeType: "text/markdown"))
+      } else {
+        markdown = nil
       }
-      attachmentConversionMessage = nil
-      pendingAttachments.append(contentsOf: attachments)
-      if !attachments.isEmpty {
-        composerFocused = true
+      guard let markdown, markdown.utf8.count <= Self.textAttachmentByteLimit else {
+        failures.append("No usable text could be extracted from “\(item.filename)”.")
+        continue
       }
-      if unreadableCount > 0 {
-        attachmentError =
-          items.count == 1
-          ? "No text could be recognized in the image."
-          : "No text could be recognized in \(unreadableCount) of \(items.count) images."
-      } else if pending.failedCount > 0 {
-        attachmentError = imageImportFailureMessage(count: pending.failedCount)
-      } else if let note = pending.note {
-        attachmentError = note
+      attachments.append(
+        .textFile(
+          filename: (item.filename as NSString).deletingPathExtension + ".md",
+          text: markdown, mimeType: "text/markdown"))
+    }
+    guard !Task.isCancelled else { return }
+    addImportedAttachments(attachments)
+    let modelMessage = "The selected chat only accepts text."
+    if textOnly {
+      if attachments.isEmpty {
+        failures.insert(modelMessage, at: 0)
+      } else {
+        showAttachmentNotice(modelMessage + " Extracted text was attached.")
       }
     }
-  }
-
-  private func appendImageAttachment(
-    _ pending: PendingImageAttachmentImport,
-    size: AttachmentImageSize
-  ) {
-    appendImageAttachments(pending.items, size: size)
-    pendingImageSizePrompt = nil
-    if pending.failedCount > 0 {
-      attachmentError = imageImportFailureMessage(count: pending.failedCount)
-    } else if let note = pending.note {
-      attachmentError = note
-    }
+    showImageImportFeedback(pending, failures: failures)
   }
 
   private func appendImageAttachments(
-    _ items: [PendingImageAttachmentImport.Item],
-    size: AttachmentImageSize
-  ) {
-    for item in items {
-      appendImageAttachment(item.image, filename: item.filename, size: size)
-    }
+    _ pending: PendingImageAttachmentImport, size: AttachmentImageSize
+  ) async {
+    let (attachments, failures) = await Task.detached(priority: .userInitiated) {
+      var attachments: [ChatAttachment] = []
+      var failures: [String] = []
+      for item in pending.items {
+        do {
+          attachments.append(try item.attachment(size: size))
+        } catch {
+          failures.append(error.localizedDescription)
+        }
+      }
+      return (attachments, failures)
+    }.value
+    guard !Task.isCancelled else { return }
+    addImportedAttachments(attachments)
+    showImageImportFeedback(pending, failures: failures)
   }
 
-  private func appendImageAttachment(_ image: UIImage, filename: String, size: AttachmentImageSize)
-  {
-    let resized = resizeImage(image, maxDimension: size.maxDimension)
-    guard let output = resized.image.jpegData(compressionQuality: 0.82) else {
-      attachmentError = "Could not encode the selected image."
-      return
-    }
-    pendingAttachments.append(
-      .image(
-        filename: filename,
-        data: output,
-        width: Int(resized.size.width.rounded()),
-        height: Int(resized.size.height.rounded())))
+  private func addImportedAttachments(_ attachments: [ChatAttachment]) {
+    guard !attachments.isEmpty else { return }
+    pendingAttachments.append(contentsOf: attachments)
     composerFocused = true
   }
 
-  private func resizeImage(_ image: UIImage, maxDimension: Int?) -> (image: UIImage, size: CGSize) {
-    let pixelSize = CGSize(
-      width: image.size.width * image.scale,
-      height: image.size.height * image.scale)
-    guard let maxDimension, max(pixelSize.width, pixelSize.height) > CGFloat(maxDimension) else {
-      return (image, pixelSize)
-    }
-    let scale = CGFloat(maxDimension) / max(pixelSize.width, pixelSize.height)
-    let target = CGSize(
-      width: max(1, floor(pixelSize.width * scale)),
-      height: max(1, floor(pixelSize.height * scale)))
-    let renderer = UIGraphicsImageRenderer(size: target)
-    let resized = renderer.image { _ in
-      image.draw(in: CGRect(origin: .zero, size: target))
-    }
-    return (resized, target)
-  }
-
-  private func imageAttachmentFilename(prefix: String, timestamp: Int, index: Int? = nil) -> String
-  {
-    guard let index else { return "\(prefix)-\(timestamp).jpg" }
-    return "\(prefix)-\(timestamp)-\(index).jpg"
+  private func showImageImportFeedback(
+    _ pending: PendingImageAttachmentImport, failures: [String] = []
+  ) {
+    if let notice = pending.notice { showAttachmentNotice(notice) }
+    let failures = pending.failures + failures
+    if !failures.isEmpty { attachmentError = failures.joined(separator: "\n") }
   }
 
   // MARK: - Shared content
@@ -1841,16 +1777,21 @@ struct ChatComposer: View {
 
   @MainActor
   private func processSharedImportQueue() async {
-    guard !isImportingSharedItems else { return }
+    guard !isImportingSharedItems, pendingImageSizePrompt == nil,
+      pendingPDFImport == nil, pendingHTMLImport == nil, pendingWorkspaceImport == nil
+    else { return }
     isImportingSharedItems = true
     defer { isImportingSharedItems = false }
-    while !sharedImportQueue.isEmpty {
-      let item = sharedImportQueue.removeFirst()
-      // An item that puts a question on screen stops the queue; the answer
-      // starts it again.
-      if await importSharedItem(item) { return }
+    while hasPendingSharedImports {
+      while !sharedImportQueue.isEmpty {
+        let item = sharedImportQueue.removeFirst()
+        if await importSharedItem(item) { return }
+      }
+      let pending = PendingImageAttachmentImport(items: sharedImportImages, failures: sharedImportFailures)
+      sharedImportImages = []
+      sharedImportFailures = []
+      if await finishImageImport(pending) { return }
     }
-    finishSharedImport()
   }
 
   private var hasPendingSharedImports: Bool {
@@ -1893,7 +1834,16 @@ struct ChatComposer: View {
         sharedImportFailures.append("\(item.filename) could not be read.")
         return false
       }
-      switch await importDocument(at: url, filename: item.filename) {
+      let file: ComposerAttachmentImporter.File
+      do {
+        file = try await Task.detached(priority: .userInitiated) {
+          try ComposerAttachmentImporter.readFile(at: url, filename: item.filename)
+        }.value
+      } catch {
+        sharedImportFailures.append(error.localizedDescription)
+        return false
+      }
+      switch await attachFile(file, fromShare: true) {
       case .attached:
         return false
       case .awaitingAnswer:
@@ -1910,18 +1860,15 @@ struct ChatComposer: View {
     guard let url = SharedInbox.fileURL(for: item),
       let data = try? await Task.detached(priority: .userInitiated, operation: {
         try Data(contentsOf: url)
-      }).value,
-      let image = await AttachmentImageLoader.decodeImageData(data)
+      }).value
     else {
-      sharedImportFailures.append("\(item.filename) could not be read.")
+      sharedImportFailures.append("Could not read the shared file “\(item.filename)”.")
       return
     }
-    // The attachment is re-encoded as JPEG, so the name follows.
-    let name = (item.filename as NSString).deletingPathExtension
-    sharedImportImages.append(
-      PendingImageAttachmentImport.Item(
-        filename: (name.isEmpty ? "shared-image" : name) + ".jpg",
-        image: image))
+    let source = ComposerAttachmentImporter.ImageSource(data: data, filename: item.filename)
+    if case .failed(let message) = await attachFile(.image(source), fromShare: true) {
+      sharedImportFailures.append(message)
+    }
   }
 
   @MainActor
@@ -1950,42 +1897,6 @@ struct ChatComposer: View {
     }
   }
 
-  /// Pictures are attached together at the end, the way a multiple-photo pick
-  /// asks for one size for the whole batch.
-  @MainActor
-  private func finishSharedImport() {
-    let images = sharedImportImages
-    let note = sharedImportFailures.isEmpty ? nil : sharedImportFailures.joined(separator: "\n")
-    sharedImportImages = []
-    sharedImportFailures = []
-
-    guard !images.isEmpty else {
-      if let note { attachmentError = note }
-      return
-    }
-    guard canAttachImage else {
-      // The chosen model cannot read pictures, so their text is read instead of
-      // dropping the share.
-      convertImagesToText(
-        PendingImageAttachmentImport(
-          items: images,
-          failedCount: 0,
-          note: note
-            ?? "The selected model does not accept images, so their text was attached instead."))
-      return
-    }
-    let imageSize = store.settings.attachmentImageSize
-    guard imageSize != .prompt else {
-      pendingImageSizePrompt = PendingImageAttachmentImport(
-        items: images,
-        failedCount: 0,
-        note: note)
-      return
-    }
-    appendImageAttachments(images, size: imageSize)
-    if let note { attachmentError = note }
-  }
-
   private func transcriptAttachmentFilename(for filename: String) -> String {
     let stem = (filename as NSString).deletingPathExtension
     let base = stem.isEmpty ? "voice-message" : stem
@@ -2008,25 +1919,14 @@ struct ChatComposer: View {
     }
     return filename
   }
-
-  private func imageImportFailureMessage(count: Int) -> String {
-    count == 1 ? "1 image could not be read." : "\(count) images could not be read."
-  }
 }
 
 private enum PickedComposerAttachment: Sendable {
   case audio(URL)
-  case document(LoadedComposerDocument)
+  case file(ComposerAttachmentImporter.File)
 }
 
-private struct LoadedComposerDocument: Sendable {
-  let data: Data
-  let filename: String
-  let mimeType: String?
-  let kind: DocumentAttachmentKind
-}
-
-/// What happened to a document handed to `importDocument`.
+/// What happened to a file handed to the composer.
 private enum DocumentImportOutcome {
   case attached
   /// A dialog is on screen asking how the document should be attached.
@@ -2074,16 +1974,10 @@ private enum PDFPageImportOutcome: Sendable {
   }
 }
 
-private struct PendingImageAttachmentImport {
-  struct Item {
-    let filename: String
-    let image: UIImage
-  }
-
-  let items: [Item]
-  let failedCount: Int
-  /// Shown once the attachments land, e.g. when a long PDF was truncated.
-  var note: String?
+private struct PendingImageAttachmentImport: Sendable {
+  let items: [ComposerAttachmentImporter.Image]
+  var failures: [String] = []
+  var notice: String?
 
   var imageSizePromptMessage: String {
     guard items.count != 1 else {

@@ -24,7 +24,7 @@ enum SharedItemLoader {
   ]
 
   private static let imageExtensions: Set<String> = [
-    "png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "bmp", "tiff", "tif",
+    "png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "bmp", "tiff", "tif", "avif", "svg",
   ]
 
   static func items(in extensionItems: [NSExtensionItem]) async -> [SharedInboxItem] {
@@ -40,7 +40,8 @@ enum SharedItemLoader {
   }
 
   private static func item(from provider: NSItemProvider) async -> SharedInboxItem? {
-    if let identifier = fileTypeIdentifier(for: provider),
+    let fileType = fileTypeIdentifier(for: provider)
+    if let identifier = fileType,
       let item = await fileItem(from: provider, typeIdentifier: identifier)
     {
       return item
@@ -48,7 +49,7 @@ enum SharedItemLoader {
     if let item = await fileURLItem(from: provider) {
       return item
     }
-    if let item = await imageItem(from: provider) {
+    if let item = await imageItem(from: provider, skipping: fileType) {
       return item
     }
     if let item = await linkItem(from: provider) {
@@ -129,8 +130,16 @@ enum SharedItemLoader {
 
   // MARK: - Pictures without a file
 
-  private static func imageItem(from provider: NSItemProvider) async -> SharedInboxItem? {
+  private static func imageItem(
+    from provider: NSItemProvider, skipping attemptedType: String?
+  ) async -> SharedInboxItem? {
     guard provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) else { return nil }
+    for identifier in provider.registeredTypeIdentifiers where identifier != attemptedType {
+      guard identifier != UTType.image.identifier, UTType(identifier)?.conforms(to: .image) == true
+      else { continue }
+      if let item = await fileItem(from: provider, typeIdentifier: identifier) { return item }
+    }
+    guard attemptedType != UTType.image.identifier else { return nil }
     guard let data = await loadData(from: provider, typeIdentifier: UTType.image.identifier),
       !data.isEmpty
     else {
@@ -138,7 +147,7 @@ enum SharedItemLoader {
     }
     let filename = Self.filename(
       suggested: provider.suggestedName,
-      type: UTType.jpeg,
+      type: nil,
       fallback: "shared-image")
     return SharedInbox.storeFile(data: data, filename: filename, kind: .image)
   }

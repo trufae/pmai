@@ -4,6 +4,7 @@ import Photos
 import ImageIO
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 private struct FullChatScreenshotRenderingKey: EnvironmentKey {
   static let defaultValue = false
@@ -1291,6 +1292,14 @@ struct ZoomableUIImageView: UIViewRepresentable {
 
 enum MessageAttachmentImage {
   static func saveToPhotoLibrary(_ attachment: ChatAttachment) async throws {
+    if attachment.mimeType == "image/svg+xml" {
+      guard let image = await AttachmentImageLoader.shared.image(
+        for: attachment, maxPixelDimension: nil),
+        let png = image.pngData()
+      else { throw MessageImageSaveError("This image could not be decoded.") }
+      try await saveImageDataToPhotoLibrary(png)
+      return
+    }
     guard let data = await AttachmentImageLoader.shared.data(for: attachment) else {
       throw MessageImageSaveError("This image could not be decoded.")
     }
@@ -1382,6 +1391,7 @@ actor AttachmentImageLoader {
 
   struct DecodedImage: @unchecked Sendable {
     let value: UIImage
+    let type: UTType?
   }
 
   private struct AttachmentKey: Hashable, Sendable {
@@ -1460,8 +1470,14 @@ actor AttachmentImageLoader {
     }
     guard let data = await data(for: attachment) else { return nil }
 
-    let task = Task.detached(priority: .userInitiated) {
-      AttachmentImageLoader.decode(data: data, maxPixelDimension: maxPixelDimension)
+    let task = Task.detached(priority: .userInitiated) { () -> DecodedImage? in
+      if let image = AttachmentImageLoader.decode(data: data, maxPixelDimension: maxPixelDimension) {
+        return image
+      }
+      guard attachment.mimeType == "image/svg+xml",
+        let svg = try? await SVGImageRenderer.render(data, maxDimension: maxPixelDimension)
+      else { return nil }
+      return DecodedImage(value: svg, type: .svg)
     }
     imageTasks[key] = task
     let result = await task.value
@@ -1476,8 +1492,15 @@ actor AttachmentImageLoader {
     _ data: Data,
     maxPixelDimension: Int? = nil
   ) async -> UIImage? {
+    await decodeImage(data, maxPixelDimension: maxPixelDimension)?.value
+  }
+
+  nonisolated static func decodeImage(
+    _ data: Data,
+    maxPixelDimension: Int? = nil
+  ) async -> DecodedImage? {
     await Task.detached(priority: .userInitiated) {
-      AttachmentImageLoader.decode(data: data, maxPixelDimension: maxPixelDimension)?.value
+      AttachmentImageLoader.decode(data: data, maxPixelDimension: maxPixelDimension)
     }.value
   }
 
@@ -1507,7 +1530,9 @@ actor AttachmentImageLoader {
     else {
       return nil
     }
-    return DecodedImage(value: UIImage(cgImage: cgImage, scale: 1, orientation: .up))
+    let type = CGImageSourceGetType(source).flatMap { UTType($0 as String) }
+    return DecodedImage(
+      value: UIImage(cgImage: cgImage, scale: 1, orientation: .up), type: type)
   }
 
   private func nextAccess() -> UInt64 {
