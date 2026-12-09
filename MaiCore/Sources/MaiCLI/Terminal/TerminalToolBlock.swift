@@ -44,7 +44,7 @@ struct TerminalToolBlock {
         color: result.isError ? .errorForeground : .toolCallForeground, truncate: calls == .truncate)
     }
     var output: [String] = []
-    if let call, display != .lines(0) || call.purpose != nil {
+    if let call, display != .lines(0) || call.progress != nil || call.purpose != nil {
       output.append(styled(ToolCallPreview.render(call, display: calls), color: .toolCallForeground,
         truncate: calls == .truncate))
     }

@@ -66,6 +66,7 @@ public struct ParsedToolCall: Identifiable, Sendable {
   public let toolCallID: String?
   public let apiName: String?
   public let purpose: String?
+  public var progress: ToolCallProgress?
 
   public init(
     name: String,
@@ -75,7 +76,8 @@ public struct ParsedToolCall: Identifiable, Sendable {
     argsJSON: String? = nil,
     toolCallID: String? = nil,
     apiName: String? = nil,
-    purpose: String? = nil
+    purpose: String? = nil,
+    progress: ToolCallProgress? = nil
   ) {
     self.name = name
     let values = argumentValues ?? arguments.mapValues { AgentToolArgumentValue.string($0) }
@@ -86,22 +88,23 @@ public struct ParsedToolCall: Identifiable, Sendable {
     self.toolCallID = toolCallID
     self.apiName = apiName
     self.purpose = purpose
+    self.progress = progress
   }
 }
 
 /// Model-facing metadata. Extract it before normalizing or validating arguments.
-enum ToolCallPurpose {
+public enum ToolCallPurpose {
   static let key = "_pmai_purpose"
   static let property: JSONValue = .object([
     "type": .string("string"),
     "description": .string("A short user-facing phrase explaining what this call will accomplish and why."),
   ])
-  static let instruction = """
+  public static let instruction = """
     When the tool lists \(key), fill it with a short user-facing phrase about the purpose of this call, for example "Read foo.txt to find the configured port". Describe the expected action, without claiming it has already succeeded.
     In a plain-text TOOL_CALL block, put \(key) immediately after the tool name.
     """
 
-  static func offering(for tool: ToolDefinition) -> ToolDefinition? {
+  public static func offering(for tool: ToolDefinition) -> ToolDefinition? {
     guard var schema = tool.inputSchema.objectValue, schema["type"]?.stringValue == "object",
       schema["properties"] == nil || schema["properties"]?.objectValue != nil
     else { return nil }

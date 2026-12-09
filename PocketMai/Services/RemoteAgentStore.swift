@@ -167,7 +167,8 @@ private extension ACPConversationMessage {
         toolName: toolName ?? (role == "plan" ? "Plan" : "Remote"),
         argumentsJSON: toolInput?.compactJSONString ?? "",
         result: failed ? "Error: \(text)"
-          : [status, text].compactMap { $0 }.joined(separator: "\n"), timing: toolTiming)
+          : [status, text].compactMap { $0 }.joined(separator: "\n"), timing: toolTiming,
+        activity: toolActivity)
     }
     return ChatMessage(
       id: id, role: ChatRole(rawValue: role) ?? .assistant, text: text,

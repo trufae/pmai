@@ -69,7 +69,9 @@ enum REPLModalPrompt {
         return "\(request.run.agentID): \(summary). What should happen next?\n" + Self.remoteRunLimitHelp
       }
       let who = request.run.pid.map { "Agent#\($0.rawValue): " } ?? ""
-      return "\(who)Approve \(request.tool.annotations.approval.rawValue) tool '\(request.tool.name)'?\nArguments: \(request.call.arguments.compactJSONString)\n"
+      let activity = ToolCallProgress.activityLabel(request.call.progress, purpose: request.call.purpose)
+        .map { $0 + "\n" } ?? ""
+      return "\(who)Approve \(request.tool.annotations.approval.rawValue) tool '\(request.tool.name)'?\n\(activity)Arguments: \(request.call.arguments.compactJSONString)\n"
         + (editing ? "Enter the replacement arguments as a JSON object." : Self.approvalHelp(request))
     case .compaction(let request, _):
       let pruning = request.pruning.map { "\nPruning preview: \($0.summary)." } ?? ""

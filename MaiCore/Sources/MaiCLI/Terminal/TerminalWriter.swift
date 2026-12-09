@@ -804,7 +804,7 @@ actor TerminalWriter {
     }
     if tools == .lines(0) {
       compactToolCalls[context.runID, default: [:]][call.id] = (String(preview.dropFirst(2)), ui.toolCalls, call)
-      guard call.purpose != nil, !updating else { return }
+      guard (call.progress != nil || call.purpose != nil), !updating else { return }
     }
     toolStatus(preview, context: context, color: .toolCallForeground, background: .toolCallBackground,
       truncate: ui.toolCalls == .truncate, call: call, calls: ui.toolCalls)

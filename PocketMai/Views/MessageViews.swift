@@ -367,6 +367,7 @@ private struct MessageBubbleContent: View, @MainActor Equatable {
     case .tool(let partID, let entry, let section):
       ToolCallRow(
         entry: entry,
+        activity: section.toolActivity,
         onEdit: toolEditAction(for: entry, partID: partID, in: prepared),
         onDelete: toolDeleteAction(for: entry, section: section, partID: partID, in: prepared))
     case .reasoning(_, let section):
@@ -2742,6 +2743,7 @@ struct MessageActivityGroup<Content: View>: View {
 
 private struct ToolCallRow: View {
   let entry: ToolEntry
+  let activity: String?
   /// Applies an edited tool block back onto the message. Nil while the response
   /// is still streaming, or when the message itself is not editable.
   var onEdit: ((String) -> Void)? = nil
@@ -2759,11 +2761,18 @@ private struct ToolCallRow: View {
             Image(systemName: "exclamationmark.circle")
               .foregroundStyle(Color.red)
           }
-          Text(entry.preview)
-            .font(.subheadline)
-            .foregroundStyle(entry.hasError ? Color.red : Color.secondary)
-            .lineLimit(1)
-            .layoutPriority(1)
+          VStack(alignment: .leading, spacing: 2) {
+            Text(entry.preview)
+              .font(.subheadline)
+              .foregroundStyle(entry.hasError ? Color.red : Color.secondary)
+              .lineLimit(1)
+            if let activity {
+              Text(activity)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+          }
+          .layoutPriority(1)
           Spacer(minLength: 0)
           Image(systemName: expanded ? "chevron.down" : "chevron.right")
             .imageScale(.small)

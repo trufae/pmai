@@ -422,17 +422,20 @@ extension AgentRuntime {
         let current = await self.currentRequest(request, for: pid)
         await budget.update(limits: current.limits)
         guard !(await budget.deadlinePassed),
-          await toolCount.claim(limits: current.limits)
+          let sequence = await toolCount.claim(limits: current.limits)
         else {
           return ToolResult(
             callID: call.id, text: "Error: the run's tool or time budget is exhausted.",
             isError: true)
         }
+        var numberedCall = call
+        numberedCall.progress = .init(toolCall: sequence, modelTurn: modelTurn)
+        let toolCall = numberedCall
         let definitions = try await self.visibleDefinitions(for: current, depth: context.depth)
         return try await AgentExecutionScope.$current.withValue(scope) {
           try await ContentRedactor.$current.withValue(redactor) {
             try await self.executeHurryAware(
-              call, definitions: definitions, request: current,
+              toolCall, definitions: definitions, request: current,
               execution: ToolExecutionContext(run: context, modelTurn: modelTurn), budget: budget,
               emit: { event in
                 await toolCount.record(event)
@@ -640,9 +643,9 @@ private actor ProviderToolCount {
   }
 
   init(used: Int) { self.used = used }
-  func claim(limits: AgentRunLimits) -> Bool {
-    guard limits.remainingToolCalls(used: used) > 0 else { return false }
+  func claim(limits: AgentRunLimits) -> Int? {
+    guard limits.remainingToolCalls(used: used) > 0 else { return nil }
     used += 1
-    return true
+    return used
   }
 }

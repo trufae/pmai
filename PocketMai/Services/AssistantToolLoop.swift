@@ -25,6 +25,7 @@ enum AssistantToolLoop {
     let settings: AppSettings
     let isToolAgent: Bool
     let definitions: [ToolDefinition]
+    let toolPurposeNames: Set<String>
     let nativeTools: [ToolDefinition]?
     let activeMode: ToolCallingMode
     let context: String
@@ -87,6 +88,7 @@ enum AssistantToolLoop {
     var hasSuccessfulToolRun = false
     var provisionalText = ""
     var debugRoundIndex = 0
+    var modelTurns = 0
     var toolCallCount = 0
     var repairTurnCount = 0
     var skillInstructions: [String: String] = [:]
@@ -259,6 +261,7 @@ enum AssistantToolLoop {
         assistantID: activeAssistantID,
         store: store)
       store.activityPhaseChanged(conversationID: conversationID, phase: .thinking)
+      state.modelTurns += 1
       let response: String
       do {
         response = try await requestModelResponse(
@@ -303,7 +306,7 @@ enum AssistantToolLoop {
         host: host,
         store: store,
         hasToolResults: state.toolCallCount > 0,
-        usedToolCalls: state.toolCallCount, budget: budget)
+        usedToolCalls: state.toolCallCount, modelTurn: state.modelTurns, budget: budget)
       try Task.checkCancellation()
 
       switch outcome {
@@ -538,6 +541,7 @@ enum AssistantToolLoop {
         }
       }
       modelTurns += 1
+      state.modelTurns += 1
       if let process {
         await store.agentSupervisor.note(
           process,
@@ -574,7 +578,7 @@ enum AssistantToolLoop {
         host: host,
         store: store,
         hasToolResults: state.toolCallCount > 0,
-        usedToolCalls: state.toolCallCount, budget: budget)
+        usedToolCalls: state.toolCallCount, modelTurn: state.modelTurns, budget: budget)
 
       switch outcome {
       case .final(let turnText):
@@ -776,6 +780,7 @@ enum AssistantToolLoop {
     store: AppStore,
     hasToolResults: Bool,
     usedToolCalls: Int,
+    modelTurn: Int,
     budget: RunBudget
   ) async throws -> Outcome {
     guard !requestState.definitions.isEmpty else { return .final(response) }
@@ -789,12 +794,18 @@ enum AssistantToolLoop {
       tools: hostDefinitions,
       mode: requestState.activeMode,
       hasToolResults: hasToolResults,
-      remainingToolCalls: budget.toolCalls - usedToolCalls)
+      remainingToolCalls: budget.toolCalls - usedToolCalls,
+      toolPurposeNames: requestState.toolPurposeNames)
     let calls: [ParsedToolCall]
     switch decision {
     case .final(let text): return .final(text)
     case .repair(let feedback): return .retry(feedback, provisionalText: nil)
-    case .execute(let parsedCalls): calls = parsedCalls
+    case .execute(let parsedCalls):
+      calls = parsedCalls.enumerated().map { index, call in
+        var call = call
+        call.progress = .init(toolCall: usedToolCalls + index + 1, modelTurn: modelTurn)
+        return call
+      }
     }
 
     let output = try await runToolCalls(
@@ -1166,7 +1177,8 @@ enum AssistantToolLoop {
     case .denied(let reason):
       return .answered(
         CallResult(call: normalizedCall, result: "Error: tool call denied. \(reason)"))
-    case .approved(let call):
+    case .approved(var call):
+      call.progress = normalizedCall.progress
       approvedCall = call
       shouldExecute = true
     case .cancelled:
@@ -1492,20 +1504,30 @@ enum AssistantToolLoop {
       settings.mlxMaxKVSize = taskAgent.settings.mlxMaxKVSize
     }
     let loopDefinitions = AgentToolLoopPolicy.definitions(includingResponseTool: visibleDefinitions)
+    var toolPurposeNames = Set<String>()
+    let offeredDefinitions = loopDefinitions.map { definition in
+      guard definition.name != AgentToolLoopPolicy.responseToolName,
+        let offered = ToolCallPurpose.offering(for: definition)
+      else { return definition }
+      toolPurposeNames.insert(definition.name)
+      return offered
+    }
     let nativeTools = nativeToolsIfNeeded(
       conversation: conversation,
       settings: settings,
-      definitions: loopDefinitions)
+      definitions: offeredDefinitions)
     let activeMode =
       nativeTools == nil
       ? settings.toolCallingMode.textProtocolFallback(for: conversation.provider)
       : .native
-    let toolPrompt =
+    let toolInstructions =
       visibleDefinitions.isEmpty
       ? ""
       : nativeTools == nil
-        ? AgentTooling.promptDescription(for: loopDefinitions, mode: activeMode)
+        ? AgentTooling.promptDescription(for: offeredDefinitions, mode: activeMode)
         : nativeToolLoopPrompt()
+    let toolPrompt = toolPurposeNames.isEmpty ? toolInstructions
+      : toolInstructions + "\n\n" + ToolCallPurpose.instruction
     let skillPrompt = SkillTools.definitions(for: conversation, settings: settings).isEmpty
       ? "" : MaiSkillTools.promptSection
     let taskPrompt = taskAgent == nil ? "" : AgentTask.tool.instructions
@@ -1524,6 +1546,7 @@ enum AssistantToolLoop {
       settings: settings,
       isToolAgent: taskAgent != nil,
       definitions: visibleDefinitions,
+      toolPurposeNames: toolPurposeNames,
       nativeTools: nativeTools,
       activeMode: activeMode,
       context: requestContext,

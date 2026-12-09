@@ -50,7 +50,7 @@ extension AgentTooling {
     let definition = definition(named: canonicalName, in: tools)
     var arguments = call.argumentValues
     let purpose = toolPurposeNames.contains(canonicalName)
-      ? ToolCallPurpose.take(from: &arguments) : call.purpose
+      ? ToolCallPurpose.take(from: &arguments) ?? call.purpose : call.purpose
     return ParsedToolCall(
       name: canonicalName,
       arguments: [:],
@@ -58,7 +58,8 @@ extension AgentTooling {
       rawBlock: call.rawBlock,
       toolCallID: call.toolCallID,
       apiName: call.apiName,
-      purpose: purpose)
+      purpose: purpose,
+      progress: call.progress)
   }
 
   /// Normalizes a provider-facing call and returns it only when the host exposes that tool.

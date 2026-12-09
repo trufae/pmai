@@ -364,12 +364,47 @@ public struct ToolCall: Codable, Equatable, Identifiable, Sendable {
   public var arguments: JSONValue
   /// A short, model-supplied explanation for display.
   public var purpose: String?
+  public var progress: ToolCallProgress?
 
-  public init(id: String, name: String, arguments: JSONValue, purpose: String? = nil) {
+  public init(
+    id: String, name: String, arguments: JSONValue, purpose: String? = nil,
+    progress: ToolCallProgress? = nil
+  ) {
     self.id = id
     self.name = name
     self.arguments = arguments
     self.purpose = purpose
+    self.progress = progress
+  }
+}
+
+public struct ToolCallProgress: Codable, Equatable, Sendable {
+  public var toolCall: Int
+  public var modelTurn: Int
+
+  public init(toolCall: Int, modelTurn: Int) {
+    self.toolCall = toolCall
+    self.modelTurn = modelTurn
+  }
+
+  public var label: String { "Tool \(toolCall) · Loop \(modelTurn)" }
+
+  public static func activityLabel(_ progress: Self?, purpose: String?) -> String? {
+    let purpose = purpose.map { ToolResultPreview.safeLine($0, maximumLength: 160) }
+      .flatMap { AgentTooling.firstNonEmpty($0) }
+    let parts = [progress?.label, purpose].compactMap { $0 }
+    return parts.isEmpty ? nil : parts.joined(separator: " · ")
+  }
+}
+
+extension AgentMessage {
+  mutating func recordToolProgress(_ progress: ToolCallProgress, for callID: String) {
+    guard let index = content.firstIndex(where: {
+      if case .toolCall(let call) = $0 { return call.id == callID }
+      return false
+    }), case .toolCall(var call) = content[index] else { return }
+    call.progress = progress
+    content[index] = .toolCall(call)
   }
 }
 

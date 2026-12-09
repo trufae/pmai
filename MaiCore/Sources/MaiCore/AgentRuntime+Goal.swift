@@ -67,13 +67,21 @@ extension AgentRuntime {
       return call
     }
     guard reviews.contains(where: { $0.name == Self.goalReviewName }) else { return false }
+    let responseIndex = state.transcript.indices.last
     var awaitingWorkers = false
     for var call in reviews {
       try Task.checkCancellation()
       if let redactor = ContentRedactor.current { call.arguments = redactor.unredact(call.arguments) }
-      await state.emit(.toolStarted(state.context, call))
       let hasBudget = await budgetAllowsGoalReview(state)
-      if hasBudget { state.toolCalls += 1 }
+      if hasBudget {
+        state.toolCalls += 1
+        let progress = ToolCallProgress(toolCall: state.toolCalls, modelTurn: state.modelTurns)
+        call.progress = progress
+        if let responseIndex {
+          state.transcript[responseIndex].recordToolProgress(progress, for: call.id)
+        }
+      }
+      await state.emit(.toolStarted(state.context, call))
       let result: ToolResult
       if reviews.count != 1 {
         result = Self.goalReviewError(call, "Call goal_review alone. This batch was not executed.")

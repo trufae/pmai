@@ -266,7 +266,12 @@ package enum ToolCallPreview {
     let arguments = call.arguments.objectValue ?? ["input": call.arguments]
     let purpose = call.purpose.map { ToolResultPreview.safeLine($0, maximumLength: 160) }
       .flatMap { AgentTooling.firstNonEmpty($0) }
-    let heading = purpose.map { "\($0) · \(call.name)" } ?? call.name
+    let heading: String
+    if let progress = call.progress {
+      heading = [progress.label, call.name, purpose].compactMap { $0 }.joined(separator: " · ")
+    } else {
+      heading = purpose.map { "\($0) · \(call.name)" } ?? call.name
+    }
     var parts: [(text: String, role: Role)] = [("→ \(heading)", .name)]
     let ordered = arguments.keys.sorted { a, b in
       let ia = leadingKeys.firstIndex(of: a) ?? leadingKeys.count

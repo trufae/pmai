@@ -3,17 +3,20 @@ import Foundation
 /// Encodes tool calls and results for textual and provider-native protocols.
 extension AgentTooling {
   public static func makeRunBlock(
-    toolName: String, argumentsJSON: String, result: String, timing: ToolRunTiming? = nil
+    toolName: String, argumentsJSON: String, result: String, timing: ToolRunTiming? = nil,
+    activity: String? = nil
   ) -> String
   {
     let body = result.trimmingCharacters(in: .whitespacesAndNewlines)
-    return "<tool_run\(timing?.attributes ?? "")>\n\(toolName) tool (\(argumentsJSON)):\n\(body)\n</tool_run>"
+    let activityAttribute = activity.map { " data-activity=\"\(Data($0.utf8).base64EncodedString())\"" } ?? ""
+    return "<tool_run\(timing?.attributes ?? "")\(activityAttribute)>\n\(toolName) tool (\(argumentsJSON)):\n\(body)\n</tool_run>"
   }
 
   public static func makeRunBlock(
     call: ParsedToolCall, result: String, timing: ToolRunTiming? = nil
   ) -> String {
-    makeRunBlock(toolName: call.name, argumentsJSON: call.argsJSON, result: result, timing: timing)
+    makeRunBlock(toolName: call.name, argumentsJSON: call.argsJSON, result: result, timing: timing,
+      activity: ToolCallProgress.activityLabel(call.progress, purpose: call.purpose))
   }
 
   public static func editableToolCallText(for call: ParsedToolCall, mode: ToolCallingMode) -> String

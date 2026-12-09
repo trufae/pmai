@@ -51,6 +51,7 @@ class Provider(BaseHTTPRequestHandler):
                     'id': f'limit-{len(texts)}-{calls}', 'type': 'function', 'function': {
                         'name': 'files_write',
                         'arguments': json.dumps({'path': f'limit-{calls}.txt', 'content': texts[-1],
+                                                 '_pmai_purpose': f'Save checkpoint {calls + 1}',
                                                  'mode': 'overwrite'}),
                     },
                 }]}
@@ -298,6 +299,7 @@ def main():
                         send(f'/set limits.{setting} 1\n')
                         wait_for(f'Set limits.{setting} = 1')
                         send('limit\n')
+                        wait_for('Tool 1 · Loop 1 · files_write · Save checkpoint 1')
                         wait_for(f'{summary} limit (1) reached')
                         wait_for('limit [continue/stop]> ')
                         assert (root / 'limit-0.txt').read_text() == 'limit'
@@ -318,6 +320,7 @@ def main():
                         send(f'/set limits.{setting}\n')
                         wait_for(f'limits.{setting} = {saved_limit}')
                         send('limit followup\n')
+                        wait_for('Tool 2 · Loop 2 · files_write · Save checkpoint 2')
                         wait_for('limit followup finished')
                         wait_for('✓ took')
                         for i in range(4):

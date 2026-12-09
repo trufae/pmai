@@ -11,6 +11,7 @@ public struct HiddenMessageSection: Identifiable, Sendable {
   public let tag: String
   public let content: String
   public let toolTiming: ToolRunTiming?
+  public let toolActivity: String?
 }
 
 public struct RenderedMessagePart: Identifiable, Sendable {
@@ -210,15 +211,16 @@ public enum MessageContentFilter {
         text[cursor..<block.range.lowerBound],
         visible: &visible,
         parts: &parts)
-      if let content = block.content,
-        let section = appendHiddenSection(
-          tag: block.tag,
-          content: String(text[content]),
-          toolTiming: block.tag == "tool_run"
-            ? ToolRunTiming(openingTag: text[block.range.lowerBound..<content.lowerBound]) : nil,
+      if let content = block.content {
+        let opening = text[block.range.lowerBound..<content.lowerBound]
+        if let section = appendHiddenSection(
+          tag: block.tag, content: String(text[content]),
+          toolTiming: block.tag == "tool_run" ? ToolRunTiming(openingTag: opening) : nil,
+          toolActivity: block.tag == "tool_run" ? toolActivity(opening) : nil,
           hiddenSections: &hiddenSections)
-      {
-        appendHiddenPart(section, parts: &parts)
+        {
+          appendHiddenPart(section, parts: &parts)
+        }
       }
       cursor = block.range.upperBound
     }
@@ -569,14 +571,24 @@ public enum MessageContentFilter {
     tag: String,
     content: String,
     toolTiming: ToolRunTiming?,
+    toolActivity: String?,
     hiddenSections: inout [HiddenMessageSection]
   ) -> HiddenMessageSection? {
     let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return nil }
     let section = HiddenMessageSection(
-      id: hiddenSections.count, tag: tag, content: trimmed, toolTiming: toolTiming)
+      id: hiddenSections.count, tag: tag, content: trimmed, toolTiming: toolTiming,
+      toolActivity: toolActivity)
     hiddenSections.append(section)
     return section
+  }
+
+  private static func toolActivity(_ openingTag: Substring) -> String? {
+    guard let start = openingTag.range(of: " data-activity=\"")?.upperBound,
+      let end = openingTag[start...].firstIndex(of: "\""),
+      let data = Data(base64Encoded: String(openingTag[start..<end]))
+    else { return nil }
+    return String(data: data, encoding: .utf8)
   }
 
   private static func appendVisibleSegment(

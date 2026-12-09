@@ -3,15 +3,18 @@ import Testing
 
 @testable import MaiCore
 
-@Test("Tool timing survives text storage without changing tool output or visible prose")
+@Test("Tool timing and activity survive text storage without changing tool output or visible prose")
 func toolRunTimingRoundTrip() throws {
   let timing = ToolRunTiming(
     startedAt: Date(timeIntervalSince1970: 100), finishedAt: Date(timeIntervalSince1970: 112))
-  let block = AgentTooling.makeRunBlock(
-    toolName: "read", argumentsJSON: "{}", result: "contents", timing: timing)
+  let call = ParsedToolCall(
+    name: "read", arguments: [:], rawBlock: "",
+    purpose: "Find the \"port\" value", progress: .init(toolCall: 3, modelTurn: 2))
+  let block = AgentTooling.makeRunBlock(call: call, result: "contents", timing: timing)
   let rendered = MessageContentFilter.render("Before\n\(block)\nAfter")
   let section = try #require(rendered.hiddenSections.first)
   #expect(section.toolTiming == timing)
+  #expect(section.toolActivity == "Tool 3 · Loop 2 · Find the \"port\" value")
   #expect(section.content == "read tool ({}):\ncontents")
   #expect(rendered.visibleText == "Before\n\nAfter")
   let removed = MessageContentFilter.removingHiddenSection(
@@ -19,6 +22,7 @@ func toolRunTimingRoundTrip() throws {
   #expect(removed?.trimmingCharacters(in: .whitespacesAndNewlines) == "")
   let legacy = AgentTooling.makeRunBlock(toolName: "read", argumentsJSON: "{}", result: "contents")
   #expect(MessageContentFilter.render(legacy).hiddenSections.first?.toolTiming == nil)
+  #expect(MessageContentFilter.render(legacy).hiddenSections.first?.toolActivity == nil)
 }
 
 @Test("Group elapsed time uses wall-clock bounds rather than summing parallel calls")
