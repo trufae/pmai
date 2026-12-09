@@ -214,11 +214,11 @@ final class LFMToolCallingTests: XCTestCase {
             conversation: chat, settings: store.settings, baseContext: "", store: store)
         }
         defer { task.cancel() }
-        let first = try await waitForRunLimit()
-        XCTAssertEqual(first.kind, .toolCalls)
-        XCTAssertEqual(first.limit, 1)
+        let request = try await waitForRunLimit()
+        XCTAssertEqual(request.kind, .toolCalls)
+        XCTAssertEqual(request.limit, 1)
         XCTAssertEqual(StubChatEndpoint.searchQueries, ["query1"])
-        store.resolveRunLimit(id: first.id, decision: decision)
+        store.resolveRunLimit(id: request.id, decision: decision)
         let result = try await task.value
         if case .stop = decision {
           XCTAssertEqual(StubChatEndpoint.searchQueries, ["query1"])
@@ -235,7 +235,7 @@ final class LFMToolCallingTests: XCTestCase {
     }
   }
 
-  func testCancelWhilePausedAtLiveLimitClearsPrompt() async throws {
+  func testCancellingAtLiveLimitClearsPromptAndPreservesResults() async throws {
     var chat = conversation()
     chat.id = try XCTUnwrap(store.currentConversation?.id)
     store.updateCurrentConversationSettings { $0 = chat }
