@@ -201,7 +201,7 @@ final class LFMToolCallingTests: XCTestCase {
 
   func testLimitChoicesPreservePendingBatchCalls() async throws {
     for mode in [ToolCallingMode.text, .native] {
-      for decision in [RunLimitDecision.extend, .yolo, .stop] {
+      for decision in [RunLimitDecision.continueWithoutLimit, .stop] {
         StubChatEndpoint.install()
         let chat = conversation(mode: mode)
         store.settings.maxToolCallsPerTurn = 1
@@ -219,14 +219,9 @@ final class LFMToolCallingTests: XCTestCase {
         XCTAssertEqual(first.limit, 1)
         XCTAssertEqual(StubChatEndpoint.searchQueries, ["query1"])
         store.resolveRunLimit(id: first.id, decision: decision)
-        if case .extend = decision {
-          let second = try await waitForRunLimit()
-          XCTAssertEqual(second.limit, 2)
-          XCTAssertEqual(StubChatEndpoint.searchQueries, ["query1", "query2"])
-          store.resolveRunLimit(id: second.id, decision: .extend)
-        }
         let result = try await task.value
         if case .stop = decision {
+          XCTAssertEqual(StubChatEndpoint.searchQueries, ["query1"])
           XCTAssertEqual(result.toolRuns.count, 1)
           XCTAssertEqual(StubChatEndpoint.requests.count, 1)
         } else {
@@ -240,7 +235,7 @@ final class LFMToolCallingTests: XCTestCase {
     }
   }
 
-  func testLiveLimitCanExtendThenCancelWithoutLeavingAPrompt() async throws {
+  func testCancelWhilePausedAtLiveLimitClearsPrompt() async throws {
     var chat = conversation()
     chat.id = try XCTUnwrap(store.currentConversation?.id)
     store.updateCurrentConversationSettings { $0 = chat }
@@ -255,17 +250,16 @@ final class LFMToolCallingTests: XCTestCase {
         conversationID: chat.id, assistantID: assistantID, baseContext: "", store: store)
     }
     defer { task.cancel() }
-    let first = try await waitForRunLimit()
-    store.resolveRunLimit(id: first.id, decision: .extend)
-    let second = try await waitForRunLimit()
-    XCTAssertEqual(second.limit, 2)
+    let request = try await waitForRunLimit()
+    XCTAssertEqual(request.kind, .toolCalls)
+    XCTAssertEqual(request.limit, 1)
     task.cancel()
     do {
       try await task.value
       XCTFail("Cancellation must stop the paused run")
     } catch is CancellationError {}
     XCTAssertTrue(store.runLimitRequests.isEmpty)
-    XCTAssertEqual(StubChatEndpoint.searchQueries, ["query1", "query2"])
+    XCTAssertEqual(StubChatEndpoint.searchQueries, ["query1"])
     let saved = try XCTUnwrap(store.conversation(withID: chat.id)?.messages.last)
     XCTAssertTrue(saved.text.contains("Rizin search fixture"))
   }
@@ -284,7 +278,7 @@ final class LFMToolCallingTests: XCTestCase {
     let request = try await waitForRunLimit()
     XCTAssertEqual(request.kind, .repairTurns)
     XCTAssertEqual(StubChatEndpoint.requests.count, 4)
-    store.resolveRunLimit(id: request.id, decision: .extend)
+    store.resolveRunLimit(id: request.id, decision: .continueWithoutLimit)
     let result = try await task.value
     XCTAssertTrue(result.text.contains("Recovered answer."))
     XCTAssertTrue(result.toolRuns.isEmpty)

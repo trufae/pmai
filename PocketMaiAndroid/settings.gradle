@@ -1,10 +1,21 @@
 pluginManagement {
-    repositories { google(); mavenCentral(); gradlePluginPortal() }
+    repositories {
+        google()
+        mavenCentral {
+            def mirror = providers.environmentVariable('PMAI_MAVEN_CENTRAL_URL').orNull
+            if (mirror) setUrl(mirror)
+        }
+        gradlePluginPortal()
+    }
 }
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
-        google(); mavenCentral()
+        google()
+        mavenCentral {
+            def mirror = providers.environmentVariable('PMAI_MAVEN_CENTRAL_URL').orNull
+            if (mirror) setUrl(mirror)
+        }
         maven { url 'https://raw.githubusercontent.com/rustls/rustls-platform-verifier/maven-archive/android-release-support/maven/' }
     }
     versionCatalogs {

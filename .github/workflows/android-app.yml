@@ -35,6 +35,9 @@ jobs:
   apk:
     name: GUI (Android) - ${{ matrix.app }}
     runs-on: ubuntu-24.04
+    env:
+      # Cold Gradle builds can be rate limited at Maven Central.
+      PMAI_MAVEN_CENTRAL_URL: https://maven-central.storage-download.googleapis.com/maven2/
     strategy:
       fail-fast: false
       matrix:
@@ -132,8 +135,6 @@ jobs:
         if: matrix.app == 'PocketMaiKotlin'
         env:
           ANDROID_ABIS: "arm64-v8a"
-          # Cold Kotlin builds can be rate limited at Maven Central.
-          PMAI_MAVEN_CENTRAL_URL: https://maven-central.storage-download.googleapis.com/maven2/
           PMAI_ANDROID_KEYSTORE_BASE64: ${{ (github.ref == 'refs/heads/main' || (inputs.release && startsWith(github.ref, 'refs/tags/'))) && secrets.PMAI_ANDROID_KEYSTORE_BASE64 || '' }}
           PMAI_ANDROID_KEY_ALIAS: ${{ (github.ref == 'refs/heads/main' || (inputs.release && startsWith(github.ref, 'refs/tags/'))) && secrets.PMAI_ANDROID_KEY_ALIAS || '' }}
           PMAI_ANDROID_STORE_PASSWORD: ${{ (github.ref == 'refs/heads/main' || (inputs.release && startsWith(github.ref, 'refs/tags/'))) && secrets.PMAI_ANDROID_STORE_PASSWORD || '' }}
