@@ -460,7 +460,8 @@ extension MaiCLI {
           /longhelp keys covers keyboard shortcuts. /longhelp shell covers input and shell syntax.
           In buffer mode, commands such as /edit, /msg del, /chat use, /skills edit,
           and /theme use open a chooser when you omit the target. Press / to filter,
-          Enter to select, or Escape to cancel.
+          Enter to select, or Escape to cancel. Press e to edit an editable item,
+          or Ctrl+E while typing a filter.
 
           """ + "\n" + replHelp)
       } else {
@@ -727,7 +728,7 @@ extension MaiCLI {
     #"printf '/provider add acp opencode\n/model opencode::opencode/big-pickle\n/exit\n' | pmai"#
 
   private static let providerHelp = """
-    /provider                 Show the current connection
+    /provider                 Choose a connection in buffer mode, or show the current one
     /provider list            List saved connections
     /provider use ID          Switch this chat to a connection
     /provider add             Show setup options
@@ -810,7 +811,7 @@ extension MaiCLI {
 
   private static let providerLongHelp = """
     Select a connection
-      /provider                    Show the current connection
+      /provider                    Choose a connection in buffer mode, or show the current one
       /provider list               List saved connections
       /provider use ID             Select a provider and use its configured default model
       /provider use                Open the connection picker in buffer mode

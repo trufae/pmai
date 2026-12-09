@@ -614,7 +614,11 @@ def main():
 
                         send('/queue del\n')
                         wait_for('Select a queued message to delete')
-                        send('/discarded note\n')
+                        send('/discarded note\x05')
+                        wait_visible(': edited discarded note')
+                        send('/queue del\n')
+                        wait_for('Select a queued message to delete')
+                        send('/edited discarded note\n')
                         pending = wait_visible('Dropped 1 queued message')
                         assert 'discarded note' not in pending, pending
                         assert ': edited keep first' in pending and 'queued: edited queued note' in pending, pending

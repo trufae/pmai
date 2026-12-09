@@ -2,7 +2,17 @@ import Foundation
 import MaiCore
 
 struct REPLCommandPicker {
-  typealias Item = (value: String, label: String)
+  struct Item {
+    let value: String
+    let label: String
+    let editArgument: String?
+
+    init(_ value: String, _ label: String, edit: String? = nil) {
+      self.value = value
+      self.label = label
+      editArgument = edit
+    }
+  }
 
   let title: String
   let action: String
@@ -42,7 +52,7 @@ extension MaiCLI {
   }
 
   static func systemPromptPicker(
-    _ action: SystemPromptPickerAction, session: REPLSession, configuration: MaiConfiguration?
+    _ action: SystemPromptPickerAction, session: REPLSession, configuration: MaiConfiguration?, writable: Bool
   ) -> REPLCommandPicker {
     let config = configuration ?? .init()
     let title = switch action {
@@ -57,7 +67,8 @@ extension MaiCLI {
         || !config.agentsUsingSystemPrompt(prompt.name).isEmpty { return nil }
       let marker = current ? " · current" : ""
       let usage = systemPromptUsage(prompt.name, configuration: config)
-      return (prompt.name, "\(prompt.name)\(marker) · \(usage) · \(PromptCatalog.summary(of: prompt.text))")
+      return .init(prompt.name, "\(prompt.name)\(marker) · \(usage) · \(PromptCatalog.summary(of: prompt.text))",
+        edit: writable ? "edit \(prompt.name)" : nil)
     }
     return REPLCommandPicker(title: title, action: action.rawValue, items: items,
       current: action == .del ? nil : session.profile.systemPrompt)
@@ -81,7 +92,8 @@ extension MaiCLI {
       let number = String(index + 1)
       let pin = message.isPinned ? "📌 " : ""
       let preview = messagePreview(message)
-      return (number, "[\(number)] \(pin)\(message.role.rawValue.capitalized) · \(preview)")
+      return .init(number, "[\(number)] \(pin)\(message.role.rawValue.capitalized) · \(preview)",
+        edit: "\(editingChat ? "chat" : "edit") \(number)")
     }
     return REPLCommandPicker(title: title, action: editingChat ? "chat" : action, items: items)
   }
@@ -92,29 +104,32 @@ extension MaiCLI {
   ) async -> REPLCommandPicker? {
     guard !argument.contains(where: \.isWhitespace) else { return nil }
     let action = argument.lowercased()
+    let writable = services.configurationPath != nil
     switch (name, action) {
     case ("/chat", ""), ("/chat", "use"), ("/chat", "del"), ("/chat", "delete"), ("/chat", "rm"):
       let selecting = action.isEmpty || action == "use"
-      let items = workspace.orderedChats.map { chat in
+      let items = workspace.orderedChats.map { chat -> REPLCommandPicker.Item in
         let marker = chat.isArchived ? " · archived" : (chat.isPinned ? " · pinned" : "")
         let title = chat.id == session.id ? session.chat.displayTitle : chat.displayTitle
-        return (chat.id.uuidString, "\(title) · \(chat.primaryAgent.id)\(marker)")
+        return .init(chat.id.uuidString, "\(title) · \(chat.primaryAgent.id)\(marker)")
       }
       return REPLCommandPicker(title: selecting ? "Select a chat" : "Permanently delete a chat",
         action: selecting ? "use" : action, items: items,
         current: selecting ? session.id.uuidString : nil)
 
-    case ("/provider", "use"):
-      let items = await runtime.availableProviders().map { provider in
+    case ("/provider", ""), ("/provider", "use"):
+      let configured = Set((configuration?.providers ?? []).map(\.id))
+      let items = await runtime.availableProviders().map { provider -> REPLCommandPicker.Item in
         let id = provider.id.rawValue
-        return (shellQuote(id), provider.displayName == id ? id : "\(id) · \(provider.displayName)")
+        return .init(shellQuote(id), provider.displayName == id ? id : "\(id) · \(provider.displayName)",
+          edit: writable && configured.contains(id) ? "edit \(id)" : nil)
       }
       return REPLCommandPicker(title: "Select a provider", action: "use", items: items,
         current: shellQuote(session.profile.provider.rawValue))
 
     case ("/provider", "del"), ("/provider", "delete"), ("/provider", "remove"):
       let items = (configuration?.providers ?? []).filter { $0.id != session.profile.provider.rawValue }
-        .map { (shellQuote($0.id), $0.id) }
+        .map { REPLCommandPicker.Item(shellQuote($0.id), $0.id, edit: writable ? "edit \($0.id)" : nil) }
       return REPLCommandPicker(title: "Select a provider to remove", action: action, items: items)
 
     case ("/agent", ""), ("/agent", "use"), ("/agents", "use"),
@@ -132,19 +147,24 @@ extension MaiCLI {
       }.sorted { $0.id.localizedStandardCompare($1.id) == .orderedAscending }
       let title = selecting ? "Select a primary agent · switching can clear this chat"
         : action == "del" ? "Select an agent to remove" : "Select an agent to \(action)"
-      let items = agents.map { ($0.id, "\($0.id) · \($0.provider)::\($0.model)") }
+      let items = agents.map {
+        REPLCommandPicker.Item($0.id, "\($0.id) · \($0.provider)::\($0.model)",
+          edit: writable ? "edit \($0.id)" : nil)
+      }
       return REPLCommandPicker(title: title, action: selecting ? "use" : action, items: items,
         current: selecting ? session.profile.agentID : nil)
 
     case ("/prompt", "use"), ("/prompt", "select"), ("/prompt", "del"):
-      return systemPromptPicker(action == "del" ? .del : .use, session: session, configuration: configuration)
+      return systemPromptPicker(action == "del" ? .del : .use, session: session,
+        configuration: configuration, writable: writable)
 
     case ("/prompts", ""), ("/prompts", "show"), ("/prompts", "send"):
       let config = configuration ?? .init()
-      let items = messagePrompts(config).map { prompt in
+      let items = messagePrompts(config).map { prompt -> REPLCommandPicker.Item in
         let name = action == "show" ? prompt.name : shellQuote(prompt.name)
         let source = config.prompts?.user[prompt.name] == nil ? "built-in" : "saved"
-        return (name, "\(prompt.name) · \(source) · \(PromptCatalog.summary(of: prompt.text))")
+        return .init(name, "\(prompt.name) · \(source) · \(PromptCatalog.summary(of: prompt.text))",
+          edit: writable ? "edit \(prompt.name)" : nil)
       }
       return REPLCommandPicker(
         title: action == "show" ? "Select a user prompt to show" : "Select a user prompt to prepare",
@@ -154,7 +174,11 @@ extension MaiCLI {
       let config = configuration ?? .init()
       let names = action == "del" ? config.userPrompts.map(\.name) : editableUserPromptNames(config)
       let title = action == "del" ? "Select a user prompt to remove" : "Select a user prompt to edit"
-      return REPLCommandPicker(title: title, action: action, items: names.map { ($0, $0) })
+      let items = names.map { name in
+        REPLCommandPicker.Item(name, name, edit: writable
+          ? "\(action == "del" ? "edit" : action) \(name)" : nil)
+      }
+      return REPLCommandPicker(title: title, action: action, items: items)
 
     case ("/skills", "show"), ("/skills", "cat"), ("/skills", "edit"), ("/skills", "del"),
       ("/skills", "enable"), ("/skills", "disable"), ("/skills", "prompt"),
@@ -170,19 +194,21 @@ extension MaiCLI {
         if ["enable", "disable"].contains(action), !skill.isModelInvocable { return nil }
         if action == "prompt", !isSkillEnabled(skill, profile: session.profile) { return nil }
         let mutation = name == "/edit" || ["edit", "del"].contains(action)
-        return (mutation ? shellQuote(skill.name) : skill.name, "\(skill.name) · \(skill.description)")
+        return .init(mutation ? shellQuote(skill.name) : skill.name, "\(skill.name) · \(skill.description)",
+          edit: "\(name == "/edit" ? action : "edit") \(shellQuote(skill.name))")
       }
       return REPLCommandPicker(title: title, action: action, items: items)
 
     case ("/mcp", "enable"), ("/mcp", "disable"), ("/mcp", "del"):
       let servers = (configuration?.mcpServers ?? []).filter { action != "disable" || $0.enabled }
       let title = "Select an MCP server to \(action == "del" ? "remove" : action)"
-      let items = servers.map { ($0.id, "\($0.id)\($0.enabled ? "" : " · disabled")") }
+      let items = servers.map { REPLCommandPicker.Item($0.id, "\($0.id)\($0.enabled ? "" : " · disabled")") }
       return REPLCommandPicker(title: title, action: action, items: items)
 
     case ("/jobs", "log"), ("/job", "log"), ("/agent", "log"), ("/agents", "log"):
       let items = await runtime.supervisor.processes().filter { !$0.isArchived }.map { job in
-        (String(job.pid.rawValue), "#\(job.pid.rawValue) \(job.displayName) · \(job.state.shortLabel)")
+        REPLCommandPicker.Item(String(job.pid.rawValue),
+          "#\(job.pid.rawValue) \(job.displayName) · \(job.state.shortLabel)")
       }
       return REPLCommandPicker(title: "Select a job transcript", action: action, items: items)
 

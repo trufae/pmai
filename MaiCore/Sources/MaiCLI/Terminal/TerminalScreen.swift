@@ -2049,7 +2049,8 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
         footer = "Space toggle · Enter save · \(escape)"
       } else {
         let controls = picker.filter == nil ? "/ filter · ↑/↓, j/k, wheel" : "↑/↓, wheel · Ctrl+U clear"
-        footer = "\(controls) · Click or Enter select · \(escape)\(position)"
+        let edit = picker.editingSelection == nil ? "" : (picker.filter == nil ? "e edit · " : "Ctrl+E edit · ")
+        footer = "\(edit)\(controls) · Click or Enter select · \(escape)\(position)"
       }
       var listLines = visible.isEmpty ? [fill(" No matching items", to: innerWidth)] : visible.map { index in
         let selected = index == picker.selected

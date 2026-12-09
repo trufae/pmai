@@ -2,10 +2,17 @@ import Foundation
 
 /// A scrolling, single-selection dialog. The caller retains the values that the labels represent.
 struct TerminalListPicker: Sendable {
+  enum Action: Sendable { case select, edit }
+  struct Choice: Sendable {
+    let index: Int
+    let action: Action
+  }
+
   let title: String
   private(set) var labels: [String]
   let returnsOnEscape: Bool
   let spaceToggles: Bool
+  var editable: Set<Int>
   var feedback: String?
   private(set) var filter: String?
   private var matches: [Int]
@@ -13,17 +20,19 @@ struct TerminalListPicker: Sendable {
   private var top = 0
 
   init(title: String, labels: [String], selected: Int,
-    returnsOnEscape: Bool = false, spaceToggles: Bool = false
+    returnsOnEscape: Bool = false, spaceToggles: Bool = false, editable: Set<Int> = []
   ) {
     self.title = Self.singleLine(title)
     self.labels = labels.map(Self.singleLine)
     self.returnsOnEscape = returnsOnEscape
     self.spaceToggles = spaceToggles && labels.count == 2
+    self.editable = editable
     matches = Array(labels.indices)
     selection = labels.indices.contains(selected) ? selected : 0
   }
 
   var selected: Int? { matches.indices.contains(selection) ? matches[selection] : nil }
+  var editingSelection: Int? { selected.flatMap { editable.contains($0) ? $0 : nil } }
   var matchCount: Int { matches.count }
   var position: Int { selection + 1 }
 

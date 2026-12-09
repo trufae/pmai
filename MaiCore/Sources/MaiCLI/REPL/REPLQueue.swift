@@ -20,7 +20,8 @@ struct REPLMessageError: LocalizedError {
 }
 
 extension MaiCLI {
-  typealias QueuePicker = (String, [(value: AgentQueuedMessage, label: String)]) async -> AgentQueuedMessage?
+  typealias QueuePicker = (String, [(value: AgentQueuedMessage, label: String)]) async
+    -> (entry: AgentQueuedMessage, action: TerminalListPicker.Action)?
 
   static func isQueuePush(_ input: String) -> Bool {
     let fields = input.split(maxSplits: 2, whereSeparator: \.isWhitespace)
@@ -137,6 +138,22 @@ extension MaiCLI {
     let fields = argument.split(maxSplits: 1, whereSeparator: \.isWhitespace).map(String.init)
     let action = fields.first?.lowercased() ?? ""
     let rest = fields.count > 1 ? fields[1].trimmingCharacters(in: .whitespacesAndNewlines) : ""
+
+    func edit(_ entry: AgentQueuedMessage) async {
+      let original = entry.editableText
+      guard let text = await editText(original), text != original else { return }
+      guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        await terminal.line("The edit is empty. Use /queue del to remove a message.")
+        return
+      }
+      guard let edited = await supervisor.editQueuedMessage(entry, text: text) else {
+        await terminal.line("The selected message has already been delivered or changed.")
+        return
+      }
+      await terminal.updateQueuedMessage(edited.message)
+      await terminal.line("Edited queued message for agent#\(edited.pid.rawValue).")
+    }
+
     switch action {
     case "", "list", "ls":
       let queued = await supervisor.queuedMessages()
@@ -204,7 +221,7 @@ extension MaiCLI {
       if rest.isEmpty, let pickMessage {
         let items = await queuePickerItems(queued, supervisor: supervisor).filter { $0.value.isUserInput }
         guard let selected = await pickMessage("Select a queued message to edit", items) else { return }
-        entry = selected
+        entry = selected.entry
       } else if rest.isEmpty || rest.lowercased() == "last" {
         entry = latest
       } else if let index = chatIndex(rest, count: queued.count), queued[index].isUserInput {
@@ -213,18 +230,7 @@ extension MaiCLI {
         await terminal.line("Choose a queued user message by its /queue index, or use /queue edit last.")
         return
       }
-      let original = entry.editableText
-      guard let text = await editText(original), text != original else { return }
-      guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-        await terminal.line("The edit is empty. Use /queue del to remove a message.")
-        return
-      }
-      guard let edited = await supervisor.editQueuedMessage(entry, text: text) else {
-        await terminal.line("The selected message has already been delivered or changed.")
-        return
-      }
-      await terminal.updateQueuedMessage(edited.message)
-      await terminal.line("Edited queued message for agent#\(edited.pid.rawValue).")
+      await edit(entry)
 
     case "del", "delete", "rm", "clear", "squash":
       let pid = rest.isEmpty ? (action == "squash" ? focusedPID : nil)
@@ -255,11 +261,15 @@ extension MaiCLI {
         }
         let items = await queuePickerItems(queued, supervisor: supervisor)
         guard let selected = await pickMessage("Select a queued message to delete", items) else { return }
-        guard await supervisor.discardQueuedMessage(id: selected.id) != nil else {
+        if selected.action == .edit {
+          await edit(selected.entry)
+          return
+        }
+        guard await supervisor.discardQueuedMessage(id: selected.entry.id) != nil else {
           await terminal.line("The selected message is no longer queued.")
           return
         }
-        await terminal.line("Dropped 1 queued message from agent#\(selected.pid.rawValue).")
+        await terminal.line("Dropped 1 queued message from agent#\(selected.entry.pid.rawValue).")
         return
       }
       let dropped = await supervisor.clearQueuedMessages(for: pid)

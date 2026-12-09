@@ -347,7 +347,7 @@ final class TerminalLineEditor {
   func readPicker(
     _ picker: TerminalListPicker, on screen: TerminalScreen,
     selectionChanged: ((Int?) -> Void)? = nil, cancelled: @escaping () -> Bool
-  ) -> Int? {
+  ) -> TerminalListPicker.Choice? {
     readListDialog(picker, on: screen, selectionChanged: selectionChanged, cancelled: cancelled) {
       .submit($0)
     }?.value
@@ -358,14 +358,14 @@ final class TerminalLineEditor {
     _ picker: TerminalListPicker, on screen: TerminalScreen,
     selectionChanged: ((Int?) -> Void)? = nil, keepsOpen: Bool = false,
     cancelled: @escaping () -> Bool,
-    select: (Int) -> TerminalDialogResult<Value>?
+    select: (TerminalListPicker.Choice) -> TerminalDialogResult<Value>?
   ) -> TerminalDialogResult<Value>? {
     guard !picker.labels.isEmpty else { return nil }
     return readDialog(.list(picker), on: screen, keepsOpen: keepsOpen, cancelled: cancelled) {
       while let event = handlePicker(on: screen, selectionChanged: selectionChanged, cancelled: cancelled) {
-        guard case .submit(let index) = event else { return .back }
+        guard case .submit(let choice) = event else { return .back }
         guard let parent = screen.activePicker else { return nil }
-        let result = select(index)
+        let result = select(choice)
         guard case .back = result else { return result }
         guard !cancelled(), screen.showDialog(.list(parent)) else { return nil }
       }
@@ -394,7 +394,7 @@ final class TerminalLineEditor {
 
   private func handlePicker(
     on screen: TerminalScreen, selectionChanged: ((Int?) -> Void)?, cancelled: () -> Bool
-  ) -> TerminalDialogResult<Int>? {
+  ) -> TerminalDialogResult<TerminalListPicker.Choice>? {
     guard let picker = screen.activePicker else { return nil }
     var filter = picker.filter
     var previous = screen.pickerSelection
@@ -406,6 +406,11 @@ final class TerminalLineEditor {
         screen.filterPicker("")
       case .byte(32) where picker.spaceToggles, .text([32]) where picker.spaceToggles:
         screen.movePicker(by: screen.pickerSelection == 0 ? 1 : -1)
+      case .byte(101) where filter == nil, .text([101]) where filter == nil,
+           .byte(5) where filter != nil:
+        if let index = screen.activePicker?.editingSelection {
+          return .submit(.init(index: index, action: .edit))
+        }
       case .up,
            .byte(107) where filter == nil,
            .text([107]) where filter == nil:
@@ -419,13 +424,13 @@ final class TerminalLineEditor {
         case .press:
           if let selected = screen.selectPickerItem(at: event) {
             if selected != previous { selectionChanged?(selected) }
-            return .submit(selected)
+            return .submit(.init(index: selected, action: .select))
           }
         case .scroll(let direction, horizontal: false): screen.movePicker(by: direction)
         default: break
         }
       case .byte(13), .byte(10):
-        if let selected = screen.pickerSelection { return .submit(selected) }
+        if let selected = screen.pickerSelection { return .submit(.init(index: selected, action: .select)) }
       case .escape: return .back
       case .byte(3), .refreshPrompt, .exitREPL: return nil
       case .byte(26): screen.suspendProcess()
@@ -1067,7 +1072,7 @@ final class TerminalLineEditor {
       let picker = TerminalListPicker(title: "Select a view", labels: choices.map(\.title),
         selected: choices.firstIndex { $0.title == title } ?? 0)
       if let selected = readPicker(picker, on: screen, cancelled: { false }) {
-        onViewCommand(choices[selected].command, tab)
+        onViewCommand(choices[selected.index].command, tab)
       }
     }
     return true

@@ -26,7 +26,8 @@ def main(binary):
         root = Path(directory)
         config = root / 'config.json'
         config.write_text(json.dumps({
-            'defaultAgent': 'hello', 'providers': [{'id': 'hello', 'kind': 'hello'}],
+            'defaultAgent': 'hello', 'providers': [{'id': 'hello', 'kind': 'hello'},
+                                                  {'id': 'reserve', 'kind': 'hello'}],
             'agents': [{'id': 'hello', 'provider': 'hello', 'model': 'hello',
                         'systemPrompt': 'shared', 'options': {'reasoningEffort': 'low'}},
                        {'id': 'other', 'provider': 'hello', 'model': 'hello',
@@ -37,8 +38,20 @@ def main(binary):
             'ui': {'mode': 'buffer', 'scrollbar': 0, 'markdown': False},
         }))
         editor = root / 'editor.py'
-        editor.write_text('from pathlib import Path\nimport sys\n'
-                          'path = Path(sys.argv[1])\npath.write_text("Edited " + path.read_text())\n')
+        editor.write_text('''from pathlib import Path
+import json
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text()
+if path.suffix == '.json':
+    value = json.loads(text)
+    key = 'displayName' if 'kind' in value else 'description'
+    value[key] = 'Edited ' + value['id']
+    path.write_text(json.dumps(value))
+else:
+    path.write_text('Edited ' + text)
+''')
         env = clean_environment() | {'TERM': 'xterm-256color', 'NO_COLOR': '1',
                                      'EDITOR': shlex.join([sys.executable, str(editor)])}
         command = [binary, '--config', str(config), '--home', str(root / 'home'),
@@ -199,9 +212,9 @@ def main(binary):
                     barrier('picker-delete')
                     assert read_chat(saved)['messages'] == fixture[:4] + fixture[5:]
 
-                    send('/prompts edit\r')
-                    wait('Select a user prompt to edit')
-                    send('/Review notes\r')
+                    send('/prompts\r')
+                    wait('Select a user prompt to prepare')
+                    send('/Review notes\x05')
                     wait("Saved user prompt 'Review notes'")
                     assert json.loads(config.read_text())['prompts']['user']['Review notes'] == 'Edited Original notes'
 
@@ -230,8 +243,9 @@ def main(binary):
 
                     # The same name in both libraries must still prepare and
                     # send the user message, without sending on picker Enter.
+                    start = len(captured)
                     send('/prompts\r')
-                    wait('Select a user prompt to prepare')
+                    wait('Select a user prompt to prepare', start)
                     send('/Review notes\r')
                     wait("/prompts send 'Review notes'")
                     assert "/prompts send 'Review notes'" in screen.get(rows, ''), screen
@@ -242,6 +256,24 @@ def main(binary):
                     assert any(message['role'] == 'user'
                                and message['content'] == [{'text': {'_0': 'Edited Original notes\n\nmore detail'}}]
                                for message in messages), messages
+
+                    send('/agent\r')
+                    wait('Select a primary agent')
+                    wait('e edit')
+                    send('e')
+                    wait("Agent 'hello' saved to")
+                    settings = json.loads(config.read_text())
+                    assert settings['agents'][0]['description'] == 'Edited hello', settings
+
+                    send('/provider\r')
+                    wait('Select a provider')
+                    send('/reserve')
+                    wait('› reserve')
+                    send('\x05')
+                    wait("Provider 'reserve' saved to")
+                    settings = json.loads(config.read_text())
+                    assert settings['providers'][1]['displayName'] == 'Edited reserve', settings
+                    assert settings['agents'][0]['provider'] == 'hello', settings
                 send('/exit\r')
                 deadline = time.monotonic() + 15
                 while process.poll() is None:

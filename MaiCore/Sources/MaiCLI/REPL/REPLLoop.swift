@@ -781,18 +781,22 @@ extension MaiCLI {
       _ title: String, items: [(value: Value, label: String)], current: Value? = nil,
       selectionChanged: (@Sendable (Value?) -> Void)? = nil
     ) async -> Value? {
-      guard !items.isEmpty else {
+      let picker = TerminalListPicker(title: title, labels: items.map(\.label),
+        selected: items.firstIndex { $0.value == current } ?? 0)
+      let selected = await pickRow(picker) { index in selectionChanged?(index.map { items[$0].value }) }
+      return selected.map { items[$0.index].value }
+    }
+
+    func pickRow(_ picker: TerminalListPicker, selectionChanged: (@Sendable (Int?) -> Void)? = nil)
+      async -> TerminalListPicker.Choice?
+    {
+      guard !picker.labels.isEmpty else {
         await terminal.note("No choices available.")
         return nil
       }
-      let picker = TerminalListPicker(title: title, labels: items.map(\.label),
-        selected: items.firstIndex { $0.value == current } ?? 0)
-      let selected = await presentDialog { editor, screen, cancelled in
-        editor.readPicker(picker, on: screen, selectionChanged: { index in
-          selectionChanged?(index.map { items[$0].value })
-        }, cancelled: cancelled)
+      return await presentDialog { editor, screen, cancelled in
+        editor.readPicker(picker, on: screen, selectionChanged: selectionChanged, cancelled: cancelled)
       }
-      return selected.map { items[$0].value }
     }
 
     func pickSetting(previous: TerminalListPicker?) async -> String? {
@@ -810,15 +814,16 @@ extension MaiCLI {
       let labels = settings.map(\.label)
       var list = previous ?? TerminalListPicker(title: "Select a setting", labels: labels, selected: 0)
       list.updateLabels(labels)
+      list.editable = Set(labels.indices)
       let picker = list
       let voiceBackends = await plugins.voiceProviderKinds()
       let providerIDs = config.providers.map(\.id)
       return await presentDialog { editor, screen, cancelled in
         let result: TerminalDialogResult<String>? = editor.readListDialog(
           picker, on: screen, keepsOpen: true, cancelled: cancelled
-        ) { index in
+        ) { choice in
           guard let parent = screen.activePicker else { return nil }
-          let setting = settings[index]
+          let setting = settings[choice.index]
           let title = "Set \(setting.key)"
           let choices = setting.choices(voiceBackends: voiceBackends, providerIDs: providerIDs)
           let edited: TerminalDialogResult<String>?
@@ -831,7 +836,7 @@ extension MaiCLI {
               selected: choices.firstIndex(of: setting.current) ?? 0, returnsOnEscape: true,
               spaceToggles: setting.spaceToggles)
             edited = editor.readListDialog(values, on: screen, cancelled: cancelled) {
-              .submit(choices[$0])
+              .submit(choices[$0.index])
             }
           }
           guard let edited else { return nil }
@@ -866,9 +871,16 @@ extension MaiCLI {
       return "use \(selected)"
     }
 
-    func pickArgument(_ choices: REPLCommandPicker) async -> String? {
-      await pick(choices.title, items: choices.items, current: choices.current)
-        .map { choices.argument(for: $0) }
+    func pickArgument(_ choices: REPLCommandPicker, ignoringCurrent: Bool = false) async -> String? {
+      let items = choices.items
+      let picker = TerminalListPicker(title: choices.title, labels: items.map(\.label),
+        selected: items.firstIndex { $0.value == choices.current } ?? 0,
+        editable: Set(items.indices.filter { items[$0].editArgument != nil }))
+      guard let choice = await pickRow(picker) else { return nil }
+      let item = items[choice.index]
+      if choice.action == .edit { return item.editArgument }
+      guard !ignoringCurrent || item.value != choices.current else { return nil }
+      return choices.argument(for: item.value)
     }
 
     func resolveMessageArgument(_ argument: String, messages: [AgentMessage]) async -> String? {
@@ -3956,7 +3968,8 @@ extension MaiCLI {
             case .showCurrent: argument = "show"
             case .editCurrent: argument = "edit"
             default:
-              let choices = systemPromptPicker(action, session: session, configuration: configuration)
+              let choices = systemPromptPicker(action, session: session, configuration: configuration,
+                writable: services.configurationPath != nil)
               guard let selected = await pickArgument(choices) else {
                 await releaseIfIdle(workspace: workspace)
                 return false
@@ -3967,14 +3980,13 @@ extension MaiCLI {
             name, argument: argument, session: session, workspace: workspace,
             configuration: configuration, runtime: runtime, services: services
           ) {
-            guard let selected = await pick(choices.title, items: choices.items, current: choices.current),
-              !(choices.action == "use" && ["/agent", "/agents"].contains(name) && selected == choices.current)
-            else {
+            let ignoreCurrent = choices.action == "use" && ["/agent", "/agents"].contains(name)
+            guard let selected = await pickArgument(choices, ignoringCurrent: ignoreCurrent) else {
               await releaseIfIdle(workspace: workspace)
               return false
             }
-            argument = choices.argument(for: selected)
-            if name == "/prompts", choices.action == "send" {
+            argument = selected
+            if name == "/prompts", argument.hasPrefix("send ") {
               editor.recoverInput("/prompts " + argument + " ")
               await releaseIfIdle(workspace: workspace)
               return false
@@ -4299,7 +4311,9 @@ extension MaiCLI {
             let queueArgument = editsQueue ? (["edit"] + editFields.dropFirst().map(String.init)).joined(separator: " ")
               : argument
             let queuePicker: QueuePicker? = canShowPicker ? { title, items in
-              await pick(title, items: items)
+              let picker = TerminalListPicker(title: title, labels: items.map(\.label), selected: 0,
+                editable: Set(items.indices.filter { items[$0].value.isUserInput }))
+              return await pickRow(picker).map { (items[$0.index].value, $0.action) }
             } : nil
             await handleQueueCommand(
               queueArgument,

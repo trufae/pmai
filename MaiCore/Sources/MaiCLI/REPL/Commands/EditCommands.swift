@@ -16,7 +16,7 @@ extension MaiCLI {
 
   static func editPicker(configuration: MaiConfiguration?, skills: AgentSkillCatalog) -> REPLCommandPicker {
     let config = configuration ?? .init()
-    var items: [REPLCommandPicker.Item] = [
+    var targets: [(String, String)] = [
       ("input", "Draft the next message · input"),
       ("queue", "Queued message…"),
       (editMessagePickerTarget, "Conversation message…"),
@@ -34,11 +34,12 @@ extension MaiCLI {
       ("delegation", "Delegation brief template · delegation"),
       ("worker", "Worker instructions · worker"),
     ]
-    items += config.systemPrompts.map { ("system \($0.name)", "System prompt · \($0.name)") }
-    items += editableUserPromptNames(config).map { ("user \($0)", "User prompt · \($0)") }
-    items += skills.skills.map { ("skill \(shellQuote($0.name))", "Skill · \($0.name)") }
-    items += config.agents.map { ("agent \($0.id)", "Agent · \($0.id)") }
-    items += config.providers.map { ("provider \($0.id)", "Provider · \($0.id)") }
+    targets += config.systemPrompts.map { ("system \($0.name)", "System prompt · \($0.name)") }
+    targets += editableUserPromptNames(config).map { ("user \($0)", "User prompt · \($0)") }
+    targets += skills.skills.map { ("skill \(shellQuote($0.name))", "Skill · \($0.name)") }
+    targets += config.agents.map { ("agent \($0.id)", "Agent · \($0.id)") }
+    targets += config.providers.map { ("provider \($0.id)", "Provider · \($0.id)") }
+    let items = targets.map { value, label in REPLCommandPicker.Item(value, label, edit: value) }
     return REPLCommandPicker(title: "Select something to edit", action: "", items: items)
   }
 
