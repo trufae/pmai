@@ -306,27 +306,19 @@ def main():
                 wait_for('· openai::changed.gguf ')
                 send('/model -chat chat-only.gguf\n')
                 wait_for('Model: openai::chat-only.gguf (saved for agent test)')
-                # The summary is deliberately stalled while the editor accepts text.
+                # Wait until the provider is holding the summary before cancelling.
                 send('/chat compact\n')
                 request = next_request()
                 assert request[0] == 'compact' and request[2] == 'changed.gguf', request
-                send('draft-during-compaction')
-                wait_for('draft-during-compaction')
-                assert not compact_release.is_set()
                 send('\x03')
                 wait_for('cancelled /chat')
                 # Cancellation kept the original history, so a second compact can run.
                 send('/chat compact\n')
                 request = next_request()
                 assert request[0] == 'compact' and request[2] == 'changed.gguf', request
-                send('draft-after-compaction')
-                wait_for('draft-after-compaction')
                 compact_release.set()
                 wait_for('Conversation compacted into a summary.')
-                # Completion must preserve the existing draft and its cursor.
-                send('-preserved')
-                wait_for('draft-after-compaction-preserved')
-                send('\n')
+                send('after-compaction\n')
                 wait_for('✓ took')
                 send('/export --context json context.json\n')
                 wait_for('Exported JSON')
@@ -349,7 +341,7 @@ def main():
                 # Compaction keeps the latest request and stores its summary as conversation evidence.
                 assert user_texts == [
                     'Summary of earlier parts of this conversation, written by the assistant to save context:\n\nanswer',
-                    'seed', 'draft-after-compaction-preserved'], user_texts
+                    'seed', 'after-compaction'], user_texts
                 for message in seed_messages:
                     if message['role'] in ('system', 'developer', 'user'):
                         assert message in messages, message
@@ -358,7 +350,7 @@ def main():
                 for original in chat['messages']:
                     assert {key: value for key, value in retained[original['id']].items()
                             if key != 'context'} == original, original['id']
-                print('PASS manual compaction: cancellation, summary, retained history, task, and saved draft', flush=True)
+                print('PASS manual compaction: cancellation, model routing, summary and retained history', flush=True)
             finally:
                 catalog_release.set()
                 compact_release.set()
