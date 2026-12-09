@@ -867,7 +867,7 @@ extension MaiCLI {
       /set delegation MODE         off: runs every tool itself; subagent: may also hand work to a child
       /set limits.                 List the tool, turn, and subagent limits
       /set limits.maxToolCalls N   Tool calls allowed per prompt (0 = unlimited, default)
-      /set limits.maxModelTurns N  Model turns allowed per run (0 = unlimited)
+      /set limits.maxModelTurns N  Model turns allowed per run (0 = unlimited, default)
       /set limits.maxSubagents N   Child agents allowed at once (0 disables delegation)
       /set limits.maxSubagentDepth N  Maximum depth of the agent tree
       /set limits.maxTotalTokens <off|N|Nk>  Tokens a run may spend before it pauses
@@ -1413,7 +1413,7 @@ extension MaiCLI {
         --no-tools          disable tool calling
         --pin-prompt        pin the one-shot user prompt in the saved chat
         --outcome-json PATH write the one-shot run outcome to a JSON file
-        --max-turns N       model turns allowed per agent run (0 = unlimited, default 110)
+        --max-turns N       model turns allowed per agent run (0 = unlimited, default)
         --mcp               serve pmai as an MCP server on stdio (one prompt tool)
         --model [ID::]MODEL  override model, optionally on provider ID
         --compact-agent NAME  compaction agent or [PROVIDER::]MODEL; - inherits

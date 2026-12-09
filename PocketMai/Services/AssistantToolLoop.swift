@@ -189,17 +189,13 @@ enum AssistantToolLoop {
       let decision = await store.requestRunLimitDecision(
         conversation: conversation, kind: kind, limit: limit)
       try Task.checkCancellation()
-      let next: Int
-      switch decision {
-      case .extend: next = limit > Int.max / 2 ? Int.max : limit * 2
-      case .yolo: next = Int.max
-      case .stop:
+      guard case .continueWithoutLimit = decision else {
         stopped = true
         return false
       }
       switch kind {
-      case .toolCalls: toolCalls = next
-      case .repairTurns: repairTurns = next
+      case .toolCalls: toolCalls = .max
+      case .repairTurns: repairTurns = .max
       }
       return true
     }

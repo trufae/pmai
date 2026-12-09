@@ -324,7 +324,7 @@ actor TerminalApprovalHandler: ApprovalHandler {
       }
       let answer = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
       if request.runLimitSummary != nil {
-        if let choice = ACP.RunLimitChoice(rawValue: answer) {
+        if let choice = ACP.RunLimitChoice(input: answer) {
           return .approve(arguments: .string(choice.rawValue))
         }
         write(REPLModalPrompt.remoteRunLimitHelp + "\n")

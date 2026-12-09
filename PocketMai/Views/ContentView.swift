@@ -416,17 +416,14 @@ struct ContentView: View {
       isPresented: runLimitBinding,
       presenting: store.activeRunLimitRequest
     ) { request in
-      Button("Extend to \(request.extendedLimit)") {
-        store.resolveRunLimit(id: request.id, decision: .extend)
-      }
-      Button("YOLO") {
-        store.resolveRunLimit(id: request.id, decision: .yolo)
+      Button("Continue without this limit") {
+        store.resolveRunLimit(id: request.id, decision: .continueWithoutLimit)
       }
       Button("Stop", role: .cancel) {
         store.resolveRunLimit(id: request.id, decision: .stop)
       }
     } message: { request in
-      Text("\(request.conversationTitle) is paused at \(request.limit). Extend to continue, or choose YOLO to remove this limit for this run. Stop keeps the work so far. Tool approvals stay as configured.")
+      Text("\(request.conversationTitle) is paused at \(request.limit). Continue turns off this limit for this chat until the app closes. Stop keeps the work so far.")
     }
     .alert(
       store.activeLongRunningOperationTimeoutRequest?.context.promptTitle

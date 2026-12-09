@@ -1925,7 +1925,7 @@ final class RemoteAgentChat {
         let summary = limit["summary"]?.stringValue {
         permissions.append(.init(id: id, title: summary, details: "", kind: "", rawInput: nil,
           supportsEditing: false, supportsYolo: false, isRunLimit: true,
-          options: ACP.RunLimitChoice.allCases.map { choice in
+          options: ACP.RunLimitChoice.offered.map { choice in
             .init(id: choice.rawValue, name: choice.permissionOption.objectValue?["name"]?.stringValue ?? choice.rawValue,
               kind: "")
           }, localPromptID: promptID))

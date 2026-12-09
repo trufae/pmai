@@ -1122,7 +1122,7 @@ func configurationLoading() async throws {
   #expect(configuration.defaultAgent == "main")
   #expect(configuration.approvals.mode == .ask)
   #expect(configuration.agents[0].limits == AgentRunLimits())
-  #expect(configuration.agents[0].limits.maxModelTurns == 110)
+  #expect(configuration.agents[0].limits.maxModelTurns == 0)
   #expect(configuration.agents[0].limits.maxToolCalls == 0)
   #expect(configuration.agents[0].limits.maxSubagents == 5)
   #expect(configuration.agents[0].limits.maxSubagentDepth == 5)

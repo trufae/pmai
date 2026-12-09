@@ -114,7 +114,7 @@ def main():
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         for choice in sys.argv[2:] or ('buffer', 'continue', 'submit', 'ignore', 'clear', 'stop',
-                       'limit-extend', 'limit-yolo-tools', 'limit-yolo-turns',
+                       'limit-extend', 'limit-continue-tools', 'limit-continue-turns',
                        'hey', 'hey-empty', 'hey-idle', 'hey-approval', 'hey-shell', 'hey-all', 'hey-target', 'hey-child', 'hey-background',
                        'hurry-shell', 'hurry-child', 'hurry-approval', 'hurry-model',
                        'approval-eof', 'edit-eof', 'approval-exit', 'edit-exit',
@@ -292,25 +292,25 @@ def main():
                     if choice.startswith('limit-'):
                         # Resuming must use and save the new allowance, so this
                         # run, later prompts and resumed chats don't hit the old cap.
-                        setting = 'maxModelTurns' if choice == 'limit-yolo-turns' else 'maxToolCalls'
-                        summary = 'model turn' if choice == 'limit-yolo-turns' else 'tool call'
+                        setting = 'maxModelTurns' if choice == 'limit-continue-turns' else 'maxToolCalls'
+                        summary = 'model turn' if choice == 'limit-continue-turns' else 'tool call'
                         saved_limit = 5 if choice == 'limit-extend' else 0
                         send(f'/set limits.{setting} 1\n')
                         wait_for(f'Set limits.{setting} = 1')
                         send('limit\n')
                         wait_for(f'{summary} limit (1) reached')
-                        wait_for('limit [extend/yolo/stop/answer]> ')
+                        wait_for('limit [continue/stop]> ')
                         assert (root / 'limit-0.txt').read_text() == 'limit'
                         if choice == 'limit-extend':
                             send('extend\n')
                             wait_for('Set limits.maxToolCalls = 2')
                             wait_for('tool call limit (2) reached')
-                            wait_for('limit [extend/yolo/stop/answer]> ')
+                            wait_for('limit [continue/stop]> ')
                             assert (root / 'limit-2.txt').read_text() == 'limit'
                             assert json.loads(config.read_text())['agents'][0]['limits']['maxToolCalls'] == 2
                             send('extend 5\n')
                         else:
-                            send('yolo\n')
+                            send('continue\n')
                         wait_for(f'Set limits.{setting} = {saved_limit}')
                         wait_for('limit finished')
                         wait_for('✓ took')

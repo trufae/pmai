@@ -1992,6 +1992,13 @@ public actor ACPServer {
         limit.extend(&request.limits)
       case .yolo:
         limit.disable(&request.limits)
+        if var saved = sessions[id]?.saved {
+          var definition = saved.definition ?? agent
+          limit.disable(&definition.limits)
+          saved.definition = definition
+          sessions[id]?.saved = saved
+          try await save(saved)
+        }
       case .answer:
         request.disableTools()
       case .stop:
@@ -2011,7 +2018,7 @@ public actor ACPServer {
         "toolCallId": .string(UUID().uuidString), "title": .string(summary),
         "status": .string("pending"), "kind": .string("other"),
       ]),
-      "options": .array(ACP.RunLimitChoice.allCases.map(\.permissionOption)),
+      "options": .array(ACP.RunLimitChoice.offered.map(\.permissionOption)),
       "_meta": .object(["pmai": .object(["runLimit": .string(summary)])]),
     ])
     let response = try? await peer.request(ACP.Method.requestPermission, params: params, timeout: 0)

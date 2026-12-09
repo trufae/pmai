@@ -83,10 +83,10 @@ enum ToolCallApprovalDecision: Sendable {
 }
 
 enum RunLimitDecision: Sendable {
-  case extend, yolo, stop
+  case continueWithoutLimit, stop
 }
 
-enum ToolLoopLimit: Equatable, Sendable {
+enum ToolLoopLimit: Hashable, Sendable {
   case toolCalls, repairTurns
 
   var title: String {
@@ -99,12 +99,12 @@ enum ToolLoopLimit: Equatable, Sendable {
 
 struct RunLimitRequest: Identifiable {
   let id: UUID
+  let conversationID: UUID
   let conversationTitle: String
   let kind: ToolLoopLimit
   let limit: Int
   let continuation: CheckedContinuation<RunLimitDecision, Never>
 
-  var extendedLimit: Int { limit > Int.max / 2 ? Int.max : limit * 2 }
 }
 
 struct AutocompactionApprovalRequest: Identifiable {
@@ -598,6 +598,7 @@ final class AppStore: ObservableObject {
   }
   @Published private(set) var autocompactionApprovalRequests: [AutocompactionApprovalRequest] = []
   @Published private(set) var runLimitRequests: [RunLimitRequest] = []
+  private var ignoredRunLimits: [UUID: [ToolLoopLimit: Int]] = [:]
   private var autoCompactingConversationIDs: Set<UUID> = []
   @Published var endpointStatuses: [UUID: EndpointConnectionState] = [:]
   @Published var endpointModels: [UUID: [String]] = [:]
@@ -3249,6 +3250,7 @@ final class AppStore: ObservableObject {
     conversation: Conversation, kind: ToolLoopLimit, limit: Int
   ) async -> RunLimitDecision {
     guard !CarPlayTurn.active else { return .stop }
+    if ignoredRunLimits[conversation.id]?[kind] == limit { return .continueWithoutLimit }
     let id = UUID()
     return await withTaskCancellationHandler {
       await withCheckedContinuation { continuation in
@@ -3257,7 +3259,8 @@ final class AppStore: ObservableObject {
           return
         }
         runLimitRequests.append(RunLimitRequest(
-          id: id, conversationTitle: conversation.displayTitle, kind: kind, limit: limit,
+          id: id, conversationID: conversation.id, conversationTitle: conversation.displayTitle,
+          kind: kind, limit: limit,
           continuation: continuation))
       }
     } onCancel: {
@@ -3269,7 +3272,11 @@ final class AppStore: ObservableObject {
 
   func resolveRunLimit(id: UUID, decision: RunLimitDecision) {
     guard let index = runLimitRequests.firstIndex(where: { $0.id == id }) else { return }
-    runLimitRequests.remove(at: index).continuation.resume(returning: decision)
+    let request = runLimitRequests.remove(at: index)
+    if case .continueWithoutLimit = decision {
+      ignoredRunLimits[request.conversationID, default: [:]][request.kind] = request.limit
+    }
+    request.continuation.resume(returning: decision)
   }
 
   func requestAutocompactionApproval(

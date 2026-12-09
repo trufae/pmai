@@ -24,7 +24,7 @@ enum REPLModalPrompt {
   case reset(id: UUID)
   case rewind(id: UUID, hasPins: Bool)
 
-  static let remoteRunLimitHelp = "extend doubles the limit for this prompt · yolo disables this limit for this prompt · answer continues without tools · stop keeps the work so far"
+  static let remoteRunLimitHelp = "continue turns off this limit for this chat · stop keeps the work so far"
 
   static func approvalHelp(_ request: ApprovalRequest) -> String {
     request.tool.name == "files_path_access"
@@ -36,7 +36,7 @@ enum REPLModalPrompt {
     switch self {
     case .approval(let request, let id, let editing):
       if request.runLimitSummary != nil {
-        let choices = ACP.RunLimitChoice.allCases.map(\.rawValue)
+        let choices = ["continue", "stop"]
         return TerminalPrompt(text: "limit [\(choices.joined(separator: "/"))]> ", id: "approval-\(id)", choices: choices)
       }
       if editing {
@@ -50,7 +50,7 @@ enum REPLModalPrompt {
     case .queue:
       return TerminalPrompt(text: "queue [submit/ignore/clear]> ", id: "queue", choices: ["submit", "ignore", "clear"])
     case .limit(_, let id):
-      return TerminalPrompt(text: "limit [extend/yolo/stop/answer]> ", id: "limit-\(id)", choices: ["extend", "yolo", "stop", "answer"])
+      return TerminalPrompt(text: "limit [continue/stop]> ", id: "limit-\(id)", choices: ["continue", "stop"])
     case .chop(let id):
       return TerminalPrompt(text: "chop [n/b/p/e/d/x/q]> ", id: "chop-\(id)", choices: ["n", "b", "p", "e", "d", "x", "q"])
     case .reset(let id):
@@ -79,7 +79,7 @@ enum REPLModalPrompt {
     case .queue:
       return "Submit queued messages before this message, ignore them for this turn, or clear them?\nsubmit · ignore · clear"
     case .limit(let reason, _):
-      return "\(reason.summary). What should happen next?\nextend doubles and saves \(reason.settingKey); extend N saves N, then resumes · yolo disables and saves this limit, then resumes · stop keeps the work so far · answer continues without tools"
+      return "\(reason.summary).\ncontinue turns off this limit and saves the setting · stop keeps the work so far"
     case .chop, .rewind:
       return nil
     case .reset:

@@ -276,9 +276,10 @@ public actor AgentRuntime {
         }
         // A goal remains bounded even when the profile disables turn limits
         // and the model never emits a valid review.
-        if state.goal?.isActive == true, state.modelTurns >= 64,
+        if state.goal?.isActive == true, state.modelTurns >= Self.unlimitedGoalTurnCheckpoint,
           state.request.limits.maxModelTurns == 0 {
-          return await finishRun(state, interruption: .modelTurns(limit: 64))
+          return await finishRun(
+            state, interruption: .modelTurns(limit: Self.unlimitedGoalTurnCheckpoint))
         }
         if let interruption = await budget.exhausted() {
           return await finishRun(state, interruption: interruption)
@@ -411,6 +412,7 @@ public actor AgentRuntime {
     "The last turns made no progress: tool calls repeated or could not be parsed, or no reply was produced. No tools are available anymore. Do not call tools; give the final answer using the information already gathered, and say what could not be done."
   /// Consecutive empty or malformed replies before tools are withdrawn.
   static let maximumRepairAttempts = 3
+  package static let unlimitedGoalTurnCheckpoint = 64
 
   /// How often one call may run with exactly the same arguments in one run
   /// before it is refused as a loop.

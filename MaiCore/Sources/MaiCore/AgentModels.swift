@@ -892,7 +892,7 @@ public struct ProviderResponse: Codable, Equatable, Sendable {
 /// transcript a host can continue from, so a long task is paused, not lost.
 public struct AgentRunLimits: Codable, Equatable, Sendable {
   public static let defaultMaxToolCalls = 0
-  public static let defaultMaxModelTurns = 110
+  public static let defaultMaxModelTurns = 0
 
   /// Model turns allowed per run. Zero leaves the turn count unlimited.
   public var maxModelTurns: Int

@@ -912,19 +912,18 @@ func mcpServerExposesAgent() async throws {
 }
 
 @Test("ACP asks how to continue after a run limit and keeps completed work",
-  arguments: ACP.RunLimitChoice.allCases, [true, false])
+  arguments: ACP.RunLimitChoice.offered, [true, false])
 func acpRunLimitChoice(choice: ACP.RunLimitChoice, toolLimit: Bool) async throws {
   let call = ToolCall(id: "first", name: "echo", arguments: .object([:]))
   let toolReply = ProviderResponse(
     message: .init(role: .assistant, content: [.toolCall(call)]), stopReason: .toolCall)
-  // Yolo must finish past even a doubled allowance without another decision.
+  // Continuing must finish past even a doubled allowance without another decision.
   let moreTools: [ProviderResponse] = choice == .yolo ? (2...3).map { index in
     let next = ToolCall(id: "call-\(index)", name: "echo", arguments: .object(["text": .string("\(index)")]))
     return .init(message: .init(role: .assistant, content: [.toolCall(next)]), stopReason: .toolCall)
   } : []
-  let provider = ACPScriptedProvider(responses: [toolReply] + moreTools + [
-    .init(message: .assistant("finished")),
-  ])
+  let final = ProviderResponse(message: .assistant("finished"))
+  let provider = ACPScriptedProvider(responses: [toolReply] + moreTools + [final, toolReply, final])
   let runtime = AgentRuntime()
   try await runtime.register(provider)
   try await runtime.register(tool: ClosureTool(definition: .init(
@@ -944,9 +943,9 @@ func acpRunLimitChoice(choice: ACP.RunLimitChoice, toolLimit: Bool) async throws
   let client = JSONRPCPeer(transport: clientTransport, onRequest: { method, params in
     #expect(method == ACP.Method.requestPermission)
     #expect(ACP.RunLimitChoice.summary(from: params) == expected)
-    #expect(params?.objectValue?["options"]?.arrayValue?.contains {
-      $0.objectValue?["optionId"]?.stringValue == choice.rawValue
-    } == true)
+    #expect(params?.objectValue?["options"]?.arrayValue?.compactMap {
+      $0.objectValue?["optionId"]?.stringValue
+    } == ["yolo", "stop"])
     await received.append(expected)
     #expect(await provider.requests.count == 1)
     return .object(["outcome": .object([
@@ -967,11 +966,17 @@ func acpRunLimitChoice(choice: ACP.RunLimitChoice, toolLimit: Bool) async throws
   if choice == .stop {
     #expect(requests.count == 1)
   } else {
-    try #require(requests.count == (choice == .yolo ? 4 : 2))
+    try #require(requests.count == 4)
     #expect(requests[1].messages.filter { $0.role == .user }.map(\.text) == ["start"])
     #expect(requests[1].messages.flatMap(\.toolResults).map(\.text) == ["tool evidence"])
-    #expect(requests[1].tools.contains { $0.name == "echo" } == (choice != .answer))
-    #expect(requests.last?.messages.flatMap(\.toolResults).count == (choice == .yolo ? 3 : 1))
+    #expect(requests[1].tools.contains { $0.name == "echo" })
+    #expect(requests.last?.messages.flatMap(\.toolResults).count == 3)
+    let followup = try await client.request(ACP.Method.sessionPrompt, params: .object([
+      "sessionId": .string(id), "prompt": .array([ACP.ContentBlock.text("followup").json]),
+    ]), timeout: 20)
+    #expect(followup.objectValue?["stopReason"]?.stringValue == ACP.StopReason.endTurn.rawValue)
+    #expect(await provider.requests.count == 6)
+    #expect(await received.joined == expected)
   }
 }
 

@@ -50,6 +50,12 @@ public enum ACP {
   public enum RunLimitChoice: String, CaseIterable, Sendable {
     case extend, yolo, answer, stop
 
+    public static let offered: [Self] = [.yolo, .stop]
+
+    public init?(input: String) {
+      self.init(rawValue: input.lowercased() == "continue" ? Self.yolo.rawValue : input.lowercased())
+    }
+
     public static func summary(from params: JSONValue?) -> String? {
       params?.objectValue?["_meta"]?.objectValue?["pmai"]?.objectValue?["runLimit"]?.stringValue
     }
@@ -58,7 +64,7 @@ public enum ACP {
       let name: String
       switch self {
       case .extend: name = "Double limit & continue"
-      case .yolo: name = "Yolo: disable this limit & continue"
+      case .yolo: name = "Continue without this limit"
       case .answer: name = "Answer without tools"
       case .stop: name = "Stop"
       }

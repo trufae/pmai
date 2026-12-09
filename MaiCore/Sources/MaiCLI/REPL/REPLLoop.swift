@@ -2412,7 +2412,7 @@ extension MaiCLI {
       let waiting = loop.approvals[index]
       if text.hasPrefix("/") { return false }
       if waiting.request.runLimitSummary != nil {
-        guard let choice = ACP.RunLimitChoice(rawValue: text.lowercased()) else {
+        guard let choice = ACP.RunLimitChoice(input: text) else {
           await terminal.note(REPLModalPrompt.remoteRunLimitHelp, tone: .warning)
           return true
         }
@@ -3320,10 +3320,10 @@ extension MaiCLI {
         if let promptID = input.promptID, case .limit? = question, text != "/stop" {
           let words = text.split(whereSeparator: \.isWhitespace)
           guard promptID == question?.input.id, let choice = words.first,
-            ACP.RunLimitChoice(rawValue: String(choice)) != nil,
+            ACP.RunLimitChoice(input: String(choice)) != nil,
             words.count == 1 || (choice == "extend" && words.count == 2 && (Int(words[1]) ?? 0) > 0)
           else {
-            input.answer.finish(throwing: JSONRPCError.invalidParams("Choose extend, extend N, yolo, answer, or stop"))
+            input.answer.finish(throwing: JSONRPCError.invalidParams("Choose continue or stop"))
             return false
           }
         }
@@ -3760,7 +3760,12 @@ extension MaiCLI {
           switch fields.first {
           case "extend", "e", "continue", "/continue", "yolo":
             let value: Int
-            if fields.first == "yolo" {
+            if fields.first == "continue" || fields.first == "yolo" {
+              guard fields.count == 1 else {
+                await terminal.line("Choose continue or stop.")
+                await releaseIfIdle(workspace: workspace)
+                return false
+              }
               value = 0
             } else if fields.count > 1 {
               guard fields.count == 2, let explicit = Int(fields[1]), explicit > 0 else {
@@ -3784,7 +3789,7 @@ extension MaiCLI {
             await terminal.note("Stopped here. The work is saved; /continue resumes it.")
           default:
             if text.hasPrefix("/") { break }
-            await terminal.line("Choose extend [N], yolo (disable this limit), stop, or answer (continue without tools). Slash commands remain available.")
+            await terminal.line("Choose continue or stop. Slash commands remain available.")
             await releaseIfIdle(workspace: workspace)
             return false
           }
@@ -5011,7 +5016,11 @@ extension MaiCLI {
           }
           succeeded = true
           modelStats = result.modelStats
-          paused = result.interruption
+          // A goal's fallback checkpoint has its own /goal resume action.
+          let goalCheckpoint = turn?.request.goal?.isActive == true
+            && turn?.request.limits.maxModelTurns == 0
+            && result.interruption == .modelTurns(limit: AgentRuntime.unlimitedGoalTurnCheckpoint)
+          paused = goalCheckpoint ? nil : result.interruption
         case .failure(let error):
           let cancelled = error is CancellationError || wasInterrupted || turn?.restartPrompt != nil
           if cancelled {
