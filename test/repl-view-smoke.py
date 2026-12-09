@@ -881,9 +881,9 @@ def main(binary):
                 wait_for('Set theme color bgcolor = #123456.')
                 assert '── view: message log' in screen[rows - 1][view_column - 1:], screen
                 assert 'view focused' not in screen[rows - 1] and cursor_visible, screen
-                painted = captured.decode(errors='replace')
                 background = '\x1b[0m\x1b[48;2;18;52;86m'
-                assert f'\x1b[2;1H{background}' in painted, painted
+                wait_for(f'\x1b[2;1H{background}')
+                painted = captured.decode(errors='replace')
                 assert f'\x1b[2;{view_column}H{background}' in painted, painted
                 assert f'\x1b[2;{view_column - 1}H{background}│' in painted, painted
                 send('/theme color bgcolor none\r')
@@ -892,9 +892,11 @@ def main(binary):
                 wait_for('view focused')
                 # Drag the vertical divider; keyboard resizing uses columns in this layout.
                 divider = view_column - 1
-                send(f'\x1b[<0;{divider};4M\x1b[<32;35;4M\x1b[<0;35;4m')
-                read_for()
-                assert '\x1b[2;36H' in captured.decode(errors='replace'), captured
+                send(f'\x1b[<0;{divider};4M\x1b[<32;38;4M')
+                wait_for('\x1b[2;39H')
+                # The release position wins even if reports for other columns are queued.
+                send('\x1b[<32;37;4M\x1b[<32;36;4M\x1b[<0;35;4m')
+                wait_for('\x1b[2;36H')
                 send('v')
                 read_for()
                 assert '\x1b[2;35H' in captured.decode(errors='replace'), captured

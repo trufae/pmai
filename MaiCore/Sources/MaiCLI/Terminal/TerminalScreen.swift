@@ -112,12 +112,12 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     guard isOutputVisible else {
       if ui.mode == .buffer, let source = view?.source {
         if source == .conversations {
-          requestScrollDraw()
+          requestScrollDraw(.view)
         } else if source == .voice, voiceConversation == TerminalConversationScope.id {
-          requestScrollDraw()
+          requestScrollDraw(.view)
         } else if case .conversation(let watched) = source,
           watched == TerminalConversationScope.id {
-          requestScrollDraw()
+          requestScrollDraw(.view)
         }
       }
       return false
@@ -160,8 +160,15 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
   /// Tool handles remain unique across conversations and /clear.
   private var nextToolBlock = 0
   private var paintedOutputRows: [String] = []
+  private var paintedOutputOrigin = 0
   private var lastOutputDraw: UInt64 = 0
-  private var scrollDrawScheduled = false
+  private struct Panes: OptionSet {
+    let rawValue: Int
+    static let main = Self(rawValue: 1)
+    static let view = Self(rawValue: 2)
+    static let both: Self = [.main, .view]
+  }
+  private var pendingScrollDraw: Panes = []
   private var scrollDrawGeneration: UInt64 = 0
   private var outputBatch: String?
   private var view: TerminalView?
@@ -174,7 +181,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
   private var viewSearching = false
   private enum ViewSeparatorDrag {
     case pressed(column: Int, row: Int)
-    case dragging
+    case dragging(position: Int, frame: UUID?)
   }
   private var viewSeparatorDrag: ViewSeparatorDrag?
   private var scrollbarDrag: (view: Bool, grab: Int, row: Int)?
@@ -733,17 +740,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     lock.withLock {
       guard active, ui.mode == .buffer, view != nil else { return }
       refreshSize()
-      guard viewHeight > 0 else { return }
-      guard view?.fullscreen != true else { return }
-      if isVerticalView {
-        let width = max(1, min(columns - 2, viewColumns + lines))
-        view?.preferredWidth = width
-      } else {
-        let height = TerminalView.height(
-          availableRows: contentHeight, preferredHeight: viewHeight + lines)
-        view?.preferredHeight = height
-      }
-      redrawBuffer()
+      moveViewSeparator(to: isVerticalView ? viewColumn - 1 - lines : viewFooterRow + lines)
     }
   }
 
@@ -829,16 +826,18 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       updateViewBuffer()
       let height = viewContentHeight
       let width = paneContentWidth(inView: true)
-      view?.buffer.scroll(lines: lines, width: width, height: height)
-      drawViewRows()
-      placeCaret()
+      if view?.buffer.scroll(lines: lines, width: width, height: height) == true {
+        requestScrollDraw(.view)
+      }
     }
   }
 
   func handleMouse(_ event: TerminalMouseEvent, allowViewFocus: Bool) -> TerminalMouseSelection? {
     if case .press = event.action { dismissSelection() }
-    let (handled, selection) = handleTabMouse(event)
-    if handled { return selection }
+    if event.row == 1 {
+      let (handled, selection) = handleTabMouse(event)
+      if handled { return selection }
+    }
     if case .scroll(let direction, let horizontal) = event.action {
       if !horizontal { scrollOutput(wheel: direction, pages: 0, toEnd: nil, mouse: event) }
       return nil
@@ -849,7 +848,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       guard active, ui.mode == .buffer else { return }
       refreshSize()
       // Mouse hit-testing must use the viewport after any queued wheel reports.
-      if scrollDrawScheduled { drawScrollFrame() }
+      if !pendingScrollDraw.isEmpty { drawScrollFrame() }
       switch event.action {
       case .drag, .release:
         if textSelection?.dragging == true {
@@ -917,7 +916,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
         return
       case .drag:
         guard viewSeparatorDrag != nil else { return }
-        viewSeparatorDrag = .dragging
+        queueViewSeparator(at: isVerticalView ? event.column : event.row)
       case .release:
         guard let drag = viewSeparatorDrag else { return }
         viewSeparatorDrag = nil
@@ -927,19 +926,55 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
           if allowViewFocus, !isVerticalView, isInViewFooter(event) { setViewFocus(true) }
           return
         }
+        moveViewSeparator(to: isVerticalView ? event.column : event.row)
       case .scroll:
         return
       }
-      if isVerticalView {
-        view?.preferredWidth = max(1, min(columns - 2, columns - event.column))
-      } else {
-        view?.preferredHeight = TerminalView.height(
-          availableRows: contentHeight, preferredHeight: event.row - contentOrigin)
-      }
-      redrawBuffer()
     }
     if let historyRequest { historyRequest.loader(historyRequest.earlier) }
     return viewSelection
+  }
+
+  private func queueViewSeparator(at position: Int) {
+    if case .dragging(_, let frame?) = viewSeparatorDrag {
+      viewSeparatorDrag = .dragging(position: position, frame: frame)
+      return
+    }
+    // Let queued motion reports settle on the latest cell before reflowing.
+    // Release always applies its final position immediately.
+    let frame = UUID()
+    viewSeparatorDrag = .dragging(position: position, frame: frame)
+    DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(16)) { [weak self] in
+      guard let self else { return }
+      self.lock.withLock {
+        guard case .dragging(let position, let pendingFrame) = self.viewSeparatorDrag,
+          pendingFrame == frame else { return }
+        self.viewSeparatorDrag = .dragging(position: position, frame: nil)
+        self.refreshSize()
+        self.moveViewSeparator(to: position)
+      }
+    }
+  }
+
+  private func moveViewSeparator(to position: Int) {
+    guard active, viewHeight > 0, view?.fullscreen != true else { return }
+    if isVerticalView {
+      let previousWidth = viewColumns
+      let width = max(1, min(columns - 2, columns - position))
+      view?.preferredWidth = width
+      guard width != previousWidth else { return }
+      paintedOutputRows = []
+      paintedViewRows = []
+    } else {
+      let previousHeight = viewHeight
+      let height = TerminalView.height(availableRows: contentHeight, preferredHeight: position - contentOrigin)
+      view?.preferredHeight = height
+      guard height != previousHeight else { return }
+    }
+    writeFrame {
+      drawOutputRows()
+      drawStatusLine()
+    }
   }
 
   private func handleTextDrag(_ event: TerminalMouseEvent, allowViewFocus: Bool) -> TerminalMouseSelection? {
@@ -1006,7 +1041,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       }
       return transcript.scroll(lines: direction, width: pane.width, height: pane.lines.count)
     }
-    if moved { drawScrollFrame() } else { stopSelectionScroll() }
+    if moved { drawScrollFrame(selection.inView ? .view : .main) } else { stopSelectionScroll() }
   }
 
   private func sessionAtMouseRow(_ row: Int) -> REPLAgentSwitch? {
@@ -1170,7 +1205,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
 
   private func deactivateLocked(leaveBuffer: Bool = true) {
     guard active else { return }
-    scrollDrawScheduled = false
+    pendingScrollDraw = []
     scrollDrawGeneration &+= 1
     viewSeparatorDrag = nil
     scrollbarDrag = nil
@@ -1668,7 +1703,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     let text = lock.withLock { () -> String? in
       guard active, textSelection != nil else { return nil }
       refreshSize()
-      if scrollDrawScheduled { drawScrollFrame() }
+      if !pendingScrollDraw.isEmpty { drawScrollFrame() }
       guard let selection = textSelection,
         let pane = selection.inView ? viewTextPane : outputTextPane else { return nil }
       let lines: ArraySlice<String>
@@ -1710,7 +1745,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
 
   private func drawTextSelection(inView: Bool) {
     writeFrame {
-      if inView { drawViewRows() } else { drawOutputRows() }
+      if inView { drawViewRows() } else { drawMainRows() }
       placeCaret()
     }
   }
@@ -1797,9 +1832,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
         transcript.scroll(to: bar.offset(at: row, grab: drag.grab), width: width, height: height)
       }
     }
-    drawOutputRows()
-    drawStatusRow()
-    placeCaret()
+    drawScrollFrame(drag.view ? .view : .main)
     return true
   }
 
@@ -1843,10 +1876,11 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
         if direction > 0, transcript.isFollowing, window.hasLater { historyRequest = (loader, false) }
       }
       if changed {
+        let panes: Panes = inView ? .view : .main
         if wheel != 0 && pages == 0 {
-          requestScrollDraw()
+          requestScrollDraw(panes)
         } else {
-          drawScrollFrame()
+          drawScrollFrame(panes)
         }
       }
     }
@@ -2226,10 +2260,14 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
   }
 
   private func drawOutputRows() {
-    scrollDrawScheduled = false
+    pendingScrollDraw = []
     scrollDrawGeneration &+= 1
     lastOutputDraw = DispatchTime.now().uptimeNanoseconds
     drawViewRows()
+    drawMainRows()
+  }
+
+  private func drawMainRows() {
     guard outputHeight > 0 else {
       paintedOutputRows = []
       outputTextPane = nil
@@ -2258,12 +2296,16 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       }
     }
     var out = ""
+    let origin = outputOrigin
     for (index, text) in visible.enumerated() {
-      if index < paintedOutputRows.count, paintedOutputRows[index] == text { continue }
-      out += clearPaneRow(row: outputOrigin + index, column: outputColumn, width: outputColumns)
+      let row = origin + index
+      let previousIndex = row - paintedOutputOrigin
+      if paintedOutputRows.indices.contains(previousIndex), paintedOutputRows[previousIndex] == text { continue }
+      out += clearPaneRow(row: row, column: outputColumn, width: outputColumns)
         + text + Self.reset
     }
     paintedOutputRows = visible
+    paintedOutputOrigin = origin
     writeFixedRows(out)
   }
 
@@ -2792,23 +2834,23 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
   /// Keep the first wheel response immediate and paint queued reports at up to
   /// 120 Hz. Each event still updates its anchor, including direction changes
   /// and clamping at the ends; only redundant terminal frames are coalesced.
-  private func requestScrollDraw() {
+  private func requestScrollDraw(_ panes: Panes = .both) {
     let now = DispatchTime.now().uptimeNanoseconds
     let interval: UInt64 = 8_333_333
     let elapsed = now - lastOutputDraw
     if elapsed >= interval {
-      drawScrollFrame()
+      drawScrollFrame(panes)
       return
     }
-    guard !scrollDrawScheduled else { return }
-    scrollDrawScheduled = true
+    let scheduled = !pendingScrollDraw.isEmpty
+    pendingScrollDraw.formUnion(panes)
+    guard !scheduled else { return }
     scrollDrawGeneration &+= 1
     let generation = scrollDrawGeneration
     DispatchQueue.global().asyncAfter(deadline: .now() + .nanoseconds(Int(interval - elapsed))) { [weak self] in
       guard let self else { return }
       self.lock.withLock {
-        guard self.scrollDrawScheduled, self.scrollDrawGeneration == generation else { return }
-        self.scrollDrawScheduled = false
+        guard self.scrollDrawGeneration == generation else { return }
         guard self.active, self.ui.mode == .buffer else { return }
         self.refreshSize()
         self.drawScrollFrame()
@@ -2816,13 +2858,21 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     }
   }
 
-  private func drawScrollFrame() {
+  private func drawScrollFrame(_ panes: Panes = []) {
+    let dirty = pendingScrollDraw.union(panes)
+    guard !dirty.isEmpty else { return }
+    pendingScrollDraw = []
+    scrollDrawGeneration &+= 1
+    lastOutputDraw = DispatchTime.now().uptimeNanoseconds
     // One write carries the viewport, footer and caret together, reducing
     // syscalls and preventing intermediate frames from reaching the terminal.
     writeFrame {
       TerminalConversationScope.$id.withValue(nil) {
-        drawOutputRows()
-        drawStatusRow()
+        if dirty.contains(.view) { drawViewRows() }
+        if dirty.contains(.main) {
+          drawMainRows()
+          drawStatusLine()
+        }
         placeCaret()
       }
     }
