@@ -127,6 +127,14 @@ def main():
         def mouse(button, column, row, final='M'):
             return f'\x1b[<{button};{column};{row}{final}'.encode()
 
+        def finish_input(label):
+            marker = f'bench{label}'.encode()
+            # Mouse hit-testing flushes the pending scroll frame. The draft
+            # acknowledges input without appending and reflowing a reply.
+            send(mouse(0, 1, args.rows, final='m')
+                 + b'\x17\x1b[200~' + marker + b'\x1b[201~')
+            drain_until(marker)
+
         sampler = None
         try:
             drain_until(b'> ')
@@ -168,16 +176,16 @@ def main():
                     target = (column + offset, row) if vertical else (column, row + offset)
                     send(mouse(32, *target))
                 send(mouse(0, *target, final='m'))
-                barrier('dragged')
+                finish_input('dragged')
             else:
                 # Short bursts model queued wheel reports, with direction changes.
                 for start in range(0, args.events, 100):
                     count = min(100, args.events - start)
                     send(mouse(64 + (start // 100) % 2, column, row) * count)
-                    barrier(f'burst-{start}')
+                    finish_input(f'burst{start}')
             elapsed = time.perf_counter() - started
             output_bytes = received
-            send(b'/exit\r')
+            send(b'\x17/exit\r')
             while process.poll() is None:
                 if select.select([master], [], [], .05)[0]:
                     try:
