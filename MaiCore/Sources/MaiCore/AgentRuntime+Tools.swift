@@ -397,7 +397,6 @@ extension AgentRuntime {
     // the rest. The results join the transcript in call order once the
     // last of them is in.
     let modelTurn = state.modelTurns
-    let responseIndex = state.transcript.indices.last
     let usedTokens = state.contextSize.estimatedTokens
     var results = [ToolResult?](repeating: nil, count: calls.count)
     var changesState = [Bool](repeating: false, count: calls.count)
@@ -472,11 +471,7 @@ extension AgentRuntime {
           continue
         }
         state.toolCalls += 1
-        let progress = ToolCallProgress(toolCall: state.toolCalls, modelTurn: modelTurn)
-        call.progress = progress
-        if let responseIndex {
-          state.transcript[responseIndex].recordToolProgress(progress, for: call.id)
-        }
+        call.progress = .init(toolCall: state.toolCalls, modelTurn: modelTurn)
         await supervisor.note(pid, toolCalls: state.toolCalls, activity: call.name)
         // Repeating a call is often right — the directory changed, a file
         // was written, a child is being polled — so only a call that keeps

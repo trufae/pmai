@@ -1231,7 +1231,7 @@ func toolPurposePreview(strategy: ToolCallingStrategy) async throws {
     if case .toolStarted(_, let call) = event { return call }
     return nil
   }.first)
-  #expect(ToolCallPreview.render(started) == "→ \(purpose) · run_shell \"\(script)\"")
+  #expect(ToolCallPreview.render(started) == "→ Tool 1 · Loop 1 · run_shell · \(purpose) \"\(script)\"")
   let sent = try #require(await provider.requests.first)
   if strategy == .native {
     #expect(sent.tools.first { $0.name == "run_shell" }?.parameters.contains {

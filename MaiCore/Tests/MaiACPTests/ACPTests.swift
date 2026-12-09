@@ -851,6 +851,7 @@ func acpInteractiveRun() async throws {
   #expect(tool["toolName"]?.stringValue == "echo")
   #expect(tool["text"]?.stringValue == "edited")
   #expect(tool["toolInput"] == .object(["text": .string("edited")]))
+  #expect(tool["_pmaiToolActivity"]?.stringValue == "Tool 1 · Loop 1")
   await client.close()
   await serving.value
 }

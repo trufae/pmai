@@ -17,6 +17,8 @@ func toolRunTimingRoundTrip() throws {
   #expect(section.toolActivity == "Tool 3 · Loop 2 · Find the \"port\" value")
   #expect(section.content == "read tool ({}):\ncontents")
   #expect(rendered.visibleText == "Before\n\nAfter")
+  #expect(MessageContentFilter.conversationContextText(from: block)
+    == AgentTooling.makeRunBlock(toolName: "read", argumentsJSON: "{}", result: "contents", timing: timing))
   let removed = MessageContentFilter.removingHiddenSection(
     tag: section.tag, content: section.content, occurrence: 0, from: block)
   #expect(removed?.trimmingCharacters(in: .whitespacesAndNewlines) == "")

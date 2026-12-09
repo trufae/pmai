@@ -10,6 +10,7 @@ actor RemoteREPLChat {
     var historyStore: AgentChatStore?
     var live: [ACPConversationMessage] = []
     var timings: [String: ToolRunTiming] = [:]
+    var activities: [String: String] = [:]
     var state: JSONValue = .null
     var updates: [JSONValue] = []
     var revision = 0
@@ -35,7 +36,7 @@ actor RemoteREPLChat {
           messages = transcript
         }
         updates = [
-          ACPConversationTranscript.snapshot(messages, timings: timings, live: live), state,
+          ACPConversationTranscript.snapshot(messages, timings: timings, activities: activities, live: live), state,
         ]
       }
       return .object(["cursor": .integer(revision), "updates": .array(updates)])
@@ -111,8 +112,10 @@ actor RemoteREPLChat {
     case .toolStarted(_, let call):
       let timing = chat.timings[call.id] ?? ToolRunTiming()
       chat.timings[call.id] = timing
+      chat.activities[call.id] = call.activityLabel
       update = ACPConversationTranscript.toolUpdate(call, kind: .toolCall, timing: timing)
     case .toolUpdated(_, let call):
+      chat.activities[call.id] = call.activityLabel
       update = ACPConversationTranscript.toolUpdate(
         call, kind: .toolCallUpdate, timing: chat.timings[call.id])
     case .toolFinished(_, let result):

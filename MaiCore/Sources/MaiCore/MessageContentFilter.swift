@@ -68,6 +68,11 @@ public enum MessageContentFilter {
     from text: String,
     includeReasoning: Bool = false
   ) -> String {
+    let text = text.contains(" data-activity=\"")
+      ? text.replacingOccurrences(
+        of: #"(<tool_run\b[^>\n]*?) data-activity="[A-Za-z0-9+/=]+""#,
+        with: "$1", options: .regularExpression)
+      : text
     let tags = includeReasoning ? promptStripTags.subtracting(["think"]) : promptStripTags
     guard text.contains("<"), !tags.isEmpty else {
       return normalizedVisibleText(text)

@@ -54,6 +54,7 @@ public actor ACPServer {
     /// Keeps the chat's tool selection intact while tools are temporarily off.
     var toolInputs: [String: JSONValue]?
     var toolTimings: [String: ToolRunTiming]?
+    var toolActivities: [String: String]?
     var reviewTools: Bool?
     var toolsEnabled: Bool?
     var providerSessionID: String?
@@ -2135,7 +2136,7 @@ public actor ACPServer {
       params: .object([
         "sessionId": .string(id),
         "update": ACPConversationTranscript.snapshot(saved.transcript, toolInputs: saved.toolInputs ?? [:],
-          timings: saved.toolTimings ?? [:]),
+          timings: saved.toolTimings ?? [:], activities: saved.toolActivities ?? [:]),
       ]))
   }
 
@@ -2143,6 +2144,8 @@ public actor ACPServer {
     if remember {
       if sessions[id]?.saved.toolInputs == nil { sessions[id]?.saved.toolInputs = [:] }
       sessions[id]?.saved.toolInputs?[call.id] = call.arguments
+      if sessions[id]?.saved.toolActivities == nil { sessions[id]?.saved.toolActivities = [:] }
+      sessions[id]?.saved.toolActivities?[call.id] = call.activityLabel
       if sessions[id]?.saved.toolTimings == nil { sessions[id]?.saved.toolTimings = [:] }
       if sessions[id]?.saved.toolTimings?[call.id] == nil {
         sessions[id]?.saved.toolTimings?[call.id] = ToolRunTiming()

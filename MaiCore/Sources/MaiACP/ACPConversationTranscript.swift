@@ -69,7 +69,8 @@ public enum ACPConversationTranscript {
 
   public static func snapshot(
     _ transcript: [AgentMessage], toolInputs: [String: JSONValue] = [:],
-    timings: [String: ToolRunTiming] = [:], live: [ACPConversationMessage] = []
+    timings: [String: ToolRunTiming] = [:], activities: [String: String] = [:],
+    live: [ACPConversationMessage] = []
   ) -> JSONValue {
     var messages: [JSONValue] = []
     var calls: [String: ToolCall] = [:]
@@ -84,7 +85,7 @@ public enum ACPConversationTranscript {
             "toolInput": toolInputs[result.callID] ?? call?.arguments ?? .null,
             "status": .string(result.isError ? "failed" : "completed"), "text": .string(result.text),
             "_pmaiTiming": timingJSON(timings[result.callID]),
-            "_pmaiToolActivity": activityJSON(call),
+            "_pmaiToolActivity": (activities[result.callID] ?? call?.activityLabel).map(JSONValue.string) ?? .null,
           ]))
         }
       } else if message.role == .user || message.role == .assistant {
@@ -225,12 +226,8 @@ public enum ACPConversationTranscript {
       "title": .string(call.name), "name": .string(call.name),
       "rawInput": call.arguments, "status": .string("in_progress"),
       "_pmaiTiming": timingJSON(timing),
-      "_pmaiToolActivity": activityJSON(call),
+      "_pmaiToolActivity": call.activityLabel.map(JSONValue.string) ?? .null,
     ])
-  }
-
-  private static func activityJSON(_ call: ToolCall?) -> JSONValue {
-    ToolCallProgress.activityLabel(call?.progress, purpose: call?.purpose).map(JSONValue.string) ?? .null
   }
 
   public static func toolFinished(_ result: ToolResult, timing: ToolRunTiming?) -> JSONValue {

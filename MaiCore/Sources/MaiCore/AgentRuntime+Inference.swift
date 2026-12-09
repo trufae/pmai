@@ -634,7 +634,11 @@ private actor ProviderToolCount {
 
   var transcript: [AgentMessage] {
     let finished = Set(results.map(\.callID))
-    let completed = calls.filter { finished.contains($0.id) }
+    let completed = calls.filter { finished.contains($0.id) }.map { call in
+      var call = call
+      call.progress = nil
+      return call
+    }
     guard !completed.isEmpty else { return [] }
     return [
       AgentMessage(role: .assistant, content: completed.map { .toolCall($0) }),

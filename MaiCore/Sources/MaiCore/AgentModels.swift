@@ -376,6 +376,8 @@ public struct ToolCall: Codable, Equatable, Identifiable, Sendable {
     self.purpose = purpose
     self.progress = progress
   }
+
+  public var activityLabel: String? { ToolCallProgress.activityLabel(progress, purpose: purpose) }
 }
 
 public struct ToolCallProgress: Codable, Equatable, Sendable {
@@ -394,17 +396,6 @@ public struct ToolCallProgress: Codable, Equatable, Sendable {
       .flatMap { AgentTooling.firstNonEmpty($0) }
     let parts = [progress?.label, purpose].compactMap { $0 }
     return parts.isEmpty ? nil : parts.joined(separator: " · ")
-  }
-}
-
-extension AgentMessage {
-  mutating func recordToolProgress(_ progress: ToolCallProgress, for callID: String) {
-    guard let index = content.firstIndex(where: {
-      if case .toolCall(let call) = $0 { return call.id == callID }
-      return false
-    }), case .toolCall(var call) = content[index] else { return }
-    call.progress = progress
-    content[index] = .toolCall(call)
   }
 }
 
