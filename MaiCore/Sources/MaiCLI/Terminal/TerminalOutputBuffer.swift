@@ -179,6 +179,13 @@ struct TerminalOutputBuffer {
     mutating func configure(
       _ template: MarkdownTerminalRenderer?, width: Int, colors: ConfiguredTerminalUI?
     ) {
+      if self.width > 0, renderer?.hasWidthDependentOutput != true {
+        // The output buffer can rewrap plain replies and rendered Markdown prose.
+        // Pending Markdown still needs the new width before it emits a table or fence.
+        self.width = width
+        renderer?.options.width = width
+        return
+      }
       renderer = template.map {
         var options = $0.options
         options.width = width
@@ -767,13 +774,7 @@ struct TerminalOutputBuffer {
     }
     if replyBlocks[index] != nil {
       if replyBlocks[index]!.width != width {
-        if markdownRenderer == nil, replyBlocks[index]!.width > 0 {
-          // Plain replies already have parsed glyphs. Only Markdown needs to
-          // regenerate its output when the pane width changes.
-          replyBlocks[index]?.width = width
-        } else {
-          replyBlocks[index]?.configure(markdownRenderer, width: width, colors: colors)
-        }
+        replyBlocks[index]?.configure(markdownRenderer, width: width, colors: colors)
       }
       replyBlocks[index]?.output.configureHighlight(highlight)
       let result = Self.blockRows(&replyBlocks[index]!.output, index: index, width: width)

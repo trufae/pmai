@@ -35,6 +35,7 @@ public struct MarkdownLayoutOptions: Equatable, Sendable {
 /// it in pieces, so one-shot rendering is just streaming everything.
 public struct MarkdownStreamLayout: Equatable, Sendable {
   public var options: MarkdownLayoutOptions
+  private(set) var hasWidthDependentOutput = false
 
   private var pending: [Character] = []
   private var carriageReturn = false
@@ -80,6 +81,12 @@ public struct MarkdownStreamLayout: Equatable, Sendable {
 
   /// Ends the document: renders whatever is still buffered and resets.
   public mutating func flush() -> [MarkdownLayoutEvent] {
+    defer { reset() }
+    return finishDocument()
+  }
+
+  /// Complete pending layout so the caller can inspect its width dependence before resetting.
+  mutating func finishDocument() -> [MarkdownLayoutEvent] {
     var events: [MarkdownLayoutEvent] = []
     if !pending.isEmpty || base != nil || held || contentStarted {
       let line = String(pending)
@@ -110,7 +117,6 @@ public struct MarkdownStreamLayout: Equatable, Sendable {
       events += flushTable()
     }
     if inFence { events.append(.spans([fenceSpan(opening: false)])) }
-    reset()
     return events
   }
 
@@ -226,6 +232,7 @@ public struct MarkdownStreamLayout: Equatable, Sendable {
     let lines = table
     table = []
     if let parsed = MarkdownTable.parse(lines) {
+      hasWidthDependentOutput = true
       let laidOut = MarkdownTableLayout.lines(
         for: parsed,
         width: options.width,
@@ -245,7 +252,8 @@ public struct MarkdownStreamLayout: Equatable, Sendable {
     line.drop(while: { $0 == " " || $0 == "\t" }).hasPrefix("```")
   }
 
-  private func fenceSpan(opening: Bool, language: String = "") -> MarkdownSpan {
+  private mutating func fenceSpan(opening: Bool, language: String = "") -> MarkdownSpan {
+    hasWidthDependentOutput = true
     let width = max(4, options.width)
     let horizontal = options.unicode ? "─" : "-"
     var text = (options.unicode ? (opening ? "┌" : "└") : "+") + horizontal
@@ -290,8 +298,9 @@ public struct MarkdownStreamLayout: Equatable, Sendable {
     return events
   }
 
-  private func ruleSpan() -> MarkdownSpan {
-    MarkdownSpan(
+  private mutating func ruleSpan() -> MarkdownSpan {
+    hasWidthDependentOutput = true
+    return MarkdownSpan(
       String(repeating: options.unicode ? "─" : "-", count: max(3, options.width)), role: .rule)
   }
 

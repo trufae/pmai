@@ -138,6 +138,8 @@ public struct MarkdownTerminalRenderer: Sendable {
   private var layout: MarkdownStreamLayout
   private var encoder: MarkdownANSIEncoder
   private let widthProvider: (@Sendable () -> Int)?
+  /// Whether the current or just-flushed document emitted layout specific to its width.
+  public private(set) var hasWidthDependentOutput = false
 
   public init(
     theme: MarkdownTerminalTheme = MarkdownTerminalTheme(),
@@ -162,20 +164,25 @@ public struct MarkdownTerminalRenderer: Sendable {
   /// Renders a chunk of a streaming reply; returns what to write now.
   public mutating func feed(_ chunk: String) -> String {
     refreshWidth()
-    return encoder.encode(layout.feed(chunk))
+    let output = encoder.encode(layout.feed(chunk))
+    hasWidthDependentOutput = layout.hasWidthDependentOutput
+    return output
   }
 
   /// Ends the reply: writes what was buffered and resets for the next one.
   public mutating func flush() -> String {
     refreshWidth()
-    let output = encoder.encode(layout.flush()) + encoder.finish()
+    let output = encoder.encode(layout.finishDocument()) + encoder.finish()
+    let widthDependent = layout.hasWidthDependentOutput
     reset()
+    hasWidthDependentOutput = widthDependent
     return output
   }
 
   public mutating func reset() {
     layout.reset()
     encoder = MarkdownANSIEncoder(theme: encoder.theme)
+    hasWidthDependentOutput = false
   }
 
   /// Renders a complete text with this renderer's settings.

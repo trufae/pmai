@@ -305,11 +305,16 @@ func terminalBufferLiveMarkdown() {
   buffer.configureMarkdown(MarkdownTerminalRenderer(theme: .plain))
   _ = buffer.visibleRows(width: 20, height: 40)
   buffer.appendReply("** and tail\n", to: reply)
+  _ = buffer.visibleRows(width: 8, height: 40)
+  buffer.appendReply("---", to: reply)
   buffer.finishReply(reply)
+  let narrowRule = String(repeating: "─", count: 8)
+  #expect(buffer.visibleRows(width: 8, height: 40).contains { $0.contains(narrowRule) })
   let styled = buffer.visibleRows(width: 20, height: 40)
   #expect(styled.contains { $0.contains("bold") && !$0.contains("**") })
+  #expect(styled.contains { $0.contains(String(repeating: "─", count: 20)) })
   buffer.configureMarkdown(nil)
-  #expect(buffer.visibleRows(width: 80, height: 40) == ["**bold** and tail", ""])
+  #expect(buffer.visibleRows(width: 80, height: 40) == ["**bold** and tail", "---", ""])
   #expect(buffer.visibleRows(width: 4, height: 40).prefix(2) == ["**bo", "ld**"])
 }
 
