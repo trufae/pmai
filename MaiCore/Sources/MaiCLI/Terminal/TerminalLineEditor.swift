@@ -443,7 +443,8 @@ final class TerminalLineEditor {
       .value(title: heading, beforeCaret: String(decoding: bytes[..<cursor], as: UTF8.self),
         afterCaret: String(decoding: bytes[cursor...], as: UTF8.self))
     }
-    func insert(_ newBytes: [UInt8]) {
+    func insert(_ input: [UInt8]) {
+      let newBytes = singleLineBytes(String(decoding: input, as: UTF8.self))
       bytes.insert(contentsOf: newBytes, at: cursor)
       cursor += newBytes.count
     }
@@ -466,10 +467,12 @@ final class TerminalLineEditor {
           cursor = 0
         case .byte(let byte) where byte >= 32: insert(readCharacter(startingWith: byte))
         case .text(let text): insert(text)
-        case .paste(let text):
-          insert(singleLineBytes(String(decoding: normalizedPaste(text), as: UTF8.self)))
+        case .paste(let text): insert(normalizedPaste(text))
         case .byte(26): screen.suspendProcess()
-        case .resize: drawnSize = (Self.terminalColumns(), Self.terminalRows())
+        case .resize:
+          drawnSize = (Self.terminalColumns(), Self.terminalRows())
+          screen.resizedIfNeeded()
+          continue
         default: continue
         }
         guard screen.showDialog(presentation()) else { return nil }

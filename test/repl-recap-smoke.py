@@ -79,7 +79,7 @@ def check_terminal(command, root, environment, assert_unchanged):
             start_summary('/chat compact' if draft == 'cancelled-draft' else '/chat recap')
             # A submitted command used to park the input reader behind the
             # summary, making keyboard Ctrl+C inaccessible as well.
-            send('/set\n')
+            send('/set list\n')
             wait_for('ctx.compact = off')
             send('/unthen\n')
             wait_for('Cleared /then queue.')

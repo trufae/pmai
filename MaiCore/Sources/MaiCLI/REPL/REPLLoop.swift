@@ -801,6 +801,35 @@ extension MaiCLI {
       }
     }
 
+    func pickSetting() async -> String? {
+      let lines: [String]
+      do {
+        lines = try await currentSetSettings(profile: session.profile, configuration: configuration,
+          runtime: runtime, approvalHandler: services.approvalHandler)
+      } catch {
+        await terminal.line("settings: \(error.localizedDescription)", to: .standardError)
+        return nil
+      }
+      let ui = configuration?.ui ?? .init()
+      let settings = lines.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        .compactMap { REPLSettingPicker(line: $0, ui: ui) }
+      let items = settings.enumerated().map { ($0.offset, $0.element.label) }
+      guard let index = await pick("Select a setting", items: items) else { return nil }
+      let setting = settings[index]
+      let title = "Set \(setting.key)"
+      let choices = setting.choices
+      let edited: String?
+      if choices.isEmpty {
+        edited = await editDialogValue(title, initial: setting.current)
+      } else {
+        edited = await pick(title, items: choices.map { ($0, $0) }, current: setting.current)
+      }
+      guard let value = edited?.trimmingCharacters(in: .whitespacesAndNewlines),
+        !value.isEmpty, value != setting.current
+      else { return nil }
+      return "\(setting.key) = \(value)"
+    }
+
     func pickTheme(on screen: TerminalScreen) async -> String? {
       let original = configuration?.ui ?? .init()
       let directory = services.themesDirectory
@@ -3843,6 +3872,12 @@ extension MaiCLI {
           var argument = submittedArgument
           if canShowPicker, name == "/theme", ["", "use"].contains(argument.lowercased()), let screen {
             guard let selected = await pickTheme(on: screen) else {
+              await releaseIfIdle(workspace: workspace)
+              return false
+            }
+            argument = selected
+          } else if canShowPicker, name == "/set", argument.isEmpty {
+            guard let selected = await pickSetting() else {
               await releaseIfIdle(workspace: workspace)
               return false
             }

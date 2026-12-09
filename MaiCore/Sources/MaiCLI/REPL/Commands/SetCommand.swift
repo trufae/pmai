@@ -151,7 +151,8 @@ extension MaiCLI {
       parts = argument.replacingOccurrences(of: "=", with: " ")
         .split(whereSeparator: \Character.isWhitespace).map(String.init)
     }
-    if parts.isEmpty || (parts.count == 1 && parts[0].hasSuffix(".")) {
+    let listAll = parts.isEmpty || (parts.count == 1 && parts[0].lowercased() == "list")
+    if listAll || (parts.count == 1 && parts[0].hasSuffix(".")) {
       let settings: [String]
       do {
         settings = try await currentSetSettings(
@@ -161,7 +162,7 @@ extension MaiCLI {
         await terminal.line("settings: \(error.localizedDescription)", to: .standardError)
         return
       }
-      let prefix = parts.first?.lowercased() ?? ""
+      let prefix = listAll ? "" : parts[0].lowercased()
       let matching = settings.filter { $0.lowercased().hasPrefix(prefix) }
       if !matching.isEmpty {
         await listSettings(matching, terminal: terminal)

@@ -81,7 +81,7 @@ extension MaiCLI {
       "/help reminders", "/reminders", "/reminders add ", "/reminders alarm ", "/reminders at ",
       "/reminders done ", "/reminders reopen ", "/reminders remove ", "/reminders alerts ",
       "/help vdb", "/vdb", "/vdb index ", "/vdb query ", "/vdb status", "/vdb del ", "/vdb clear",
-      "/set limits.", "/set limits.maxToolCalls ", "/set limits.maxModelTurns ",
+      "/set", "/set list", "/set limits.", "/set limits.maxToolCalls ", "/set limits.maxModelTurns ",
       "/set limits.maxSubagents ", "/set limits.maxSeconds ", "/set limits.maxTotalTokens ",
       "/set limits.runTimeoutSeconds ",
       "/set limits.terminalTimeout ",
@@ -217,7 +217,7 @@ extension MaiCLI {
     }
     let resetKeys = Set(values.compactMap { candidate -> String? in
       let words = candidate.split(whereSeparator: \.isWhitespace)
-      guard words.first == "/set", words.count > 1, !words[1].hasSuffix(".") else { return nil }
+      guard words.first == "/set", words.count > 1, words[1] != "list", !words[1].hasSuffix(".") else { return nil }
       return String(words[1])
     })
     values += resetKeys.sorted().map { "/reset \($0)" }

@@ -848,7 +848,8 @@ extension MaiCLI {
 
   static let setHelp: String = """
     Settings commands:
-      /set                         List current settings and their values
+      /set                         Choose a setting to change in buffer mode, or list settings in classic mode
+      /set list                    List current settings and their values
       /reset [SETTING]             Restore one default, or all after reset/cancel confirmation
       /set effort [LEVEL] [TEXT]   Show or set reasoning effort and optional guidance
       /set tool.approval MODE [session]  yolo, ask (default), or smart; saved for this project unless session is given
