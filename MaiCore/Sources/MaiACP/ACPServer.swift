@@ -644,10 +644,10 @@ public actor ACPServer {
         }) else {
           throw JSONRPCError.invalidParams("Choose an unlocked linked worktree outside the current checkout.")
         }
-        let activityError = "Stop running agents in this worktree before removing it."
-        guard !hasRunningSessions(under: target.path) else { throw JSONRPCError.invalidParams(activityError) }
-        lease = try worktree.isPrunable ? nil : LocalGitWorkspace(directory: target)
-          .checkoutChangeLease(activityError: activityError, removing: true)
+        guard !hasRunningSessions(under: target.path) else {
+          throw JSONRPCError.invalidParams(LocalGitWorkspace.worktreeRemovalActivityError)
+        }
+        lease = try git.worktreeRemovalLease(for: worktree)
         arguments = ["worktree", "remove", "--", worktree.path]
       case .deleteBranch:
         guard let branch = deletableBranches(in: current).first(where: { $0.name == name }) else {
@@ -676,7 +676,17 @@ public actor ACPServer {
     let removablePaths = repository.map { removableWorktrees(in: $0).map(\.path) } ?? []
     let deletableRefs = repository.map { deletableBranches(in: $0).map(\.ref) } ?? []
     if let current = repository {
-      let worktrees = current.worktrees.filter { canAccess(URL(fileURLWithPath: $0.path).resolvingSymlinksInPath()) }
+      let served = current.worktrees.filter { canAccess(URL(fileURLWithPath: $0.path).resolvingSymlinksInPath()) }
+      let sizes = if fields["includeWorktreeSizes"]?.boolValue == true {
+        await Task.detached(priority: .utility) {
+          LocalGitWorkspace.worktreeDiskUsage(for: served, in: current)
+        }.value
+      } else { [:] as [String: Int64] }
+      let worktrees = served.map { worktree in
+        var worktree = worktree
+        worktree.diskBytes = sizes[worktree.path]
+        return worktree
+      }
       repository = .init(root: current.root, head: current.head, branches: current.branches,
         worktrees: worktrees, currentWorktree: current.currentWorktree)
     }
@@ -723,21 +733,7 @@ public actor ACPServer {
   }
 
   private func removableWorktrees(in repository: WorkspaceGitRepository) -> [WorkspaceGitRepository.Worktree] {
-    guard let root = repository.root else { return [] }
-    var parents = Set<String>()
-    for worktree in repository.worktrees {
-      var path = worktree.path
-      while let parent = RemoteWorkspacePath.parent(of: path), parents.insert(parent).inserted {
-        path = parent
-      }
-    }
-    return repository.worktrees.dropFirst().filter { worktree in
-      guard worktree.path != repository.currentWorktree?.path, !worktree.isBare, !worktree.isLocked,
-        !parents.contains(worktree.path) else { return false }
-      let target = URL(fileURLWithPath: worktree.path, isDirectory: true).resolvingSymlinksInPath()
-      return target.path != root && canAccess(target)
-        && (!worktree.isPrunable || !FileManager.default.fileExists(atPath: target.path))
-    }
+    LocalGitWorkspace.removableWorktrees(in: repository) { canAccess($0) }
   }
 
   private func deletableBranches(in repository: WorkspaceGitRepository) -> [WorkspaceGitRepository.Branch] {

@@ -2952,7 +2952,10 @@ extension MaiCLI {
 
     func handleGit(_ argument: String) async throws {
       let fields = try shellWords(argument)
-      if fields == ["help"] { await terminal.line(gitHelp); return }
+      if fields == ["help"] {
+        await showCommandHelp("git", detailed: true, terminal: terminal)
+        return
+      }
       let git = LocalGitWorkspace(directory: AgentExecutionScope.directory)
       if fields.first == "locdiff" {
         guard fields.count <= 2 else { throw JSONRPCError.invalidParams("Usage: /git locdiff [GITHUB_URL]") }
@@ -2980,12 +2983,14 @@ extension MaiCLI {
         return
       }
       let remote = try currentRemoteGit()
+      let listWorktrees = fields == ["worktree"] || fields == ["worktree", "list"]
       let context: WorkspaceGitContext?
       let checkout: WorkspaceGitRepository?
       if let remote {
         guard !(await runtime.internetAccessPolicy().isOffline) else { throw InternetAccessError.offline }
         (checkout, context) = try await remote.use { connection in
-          let info = try await connection.gitContext(includeConversations: fields.first == "worktree")
+          let info = try await connection.gitContext(includeConversations: fields.first == "worktree",
+            includeWorktreeSizes: listWorktrees)
           if let info { return (info.repository, info) }
           return (try await WorkspaceGitRepository.load(on: connection), nil)
         }
@@ -3003,6 +3008,18 @@ extension MaiCLI {
         if let checkout = repository.currentWorktree {
           await terminal.line("\(checkout.branchLabel) · \(checkout.path)")
         } else { await terminal.line("No checkout is active.") }
+      case "commit" where args.isEmpty:
+        guard remote == nil, let root = repository.root else {
+          throw WorkspaceFileError("Run /git commit from a local Git checkout.")
+        }
+        try await requireIdleWorkspace()
+        let target = LocalGitWorkspace(directory: URL(fileURLWithPath: root, isDirectory: true))
+        let profile = session.profile
+        _ = await runForeground("/git commit") {
+          do { try await commitGitChanges(in: target, profile: profile, runtime: runtime, terminal: terminal) }
+          catch is CancellationError { await terminal.note("Commit cancelled.") }
+          catch { await terminal.line("error: \(error.localizedDescription)", to: .standardError) }
+        }
       case "branch" where args.count <= 1:
         let branches = repository.branches.filter(\.canSwitch)
         let available = branches.filter { branch in
@@ -3045,8 +3062,19 @@ extension MaiCLI {
         }
       case "worktree" where args.count <= 1:
         let choices = repository.worktrees.filter(\.canBrowse)
+        let sizes: [String: Int64]
+        if listWorktrees && remote == nil {
+          let scan = await runForeground("/git worktree", resumeInput: false) {
+            LocalGitWorkspace.worktreeDiskUsage(for: choices, in: repository)
+          }
+          guard !scan.interrupted else { return }
+          sizes = scan.value
+        } else { sizes = [:] }
         let items = choices.map { worktree in
-          (worktree.path, "\(worktree.branchLabel) · \(worktree.path)")
+          let size = (worktree.diskBytes ?? sizes[worktree.path]).map {
+            ByteCountFormatter.string(fromByteCount: $0, countStyle: .binary)
+          } ?? "size unavailable"
+          return (worktree.path, "\(worktree.branchLabel) · \(size) · \(worktree.path)")
         }
         if args == ["list"] || args.isEmpty && !canShowPicker {
           let chats: [String: [String]]
@@ -3079,11 +3107,43 @@ extension MaiCLI {
           }
           return
         }
-        let selector: String?
-        if let name = args.first { selector = name }
-        else { selector = await pick("Open Git worktree", items: items, current: repository.currentWorktree?.path) }
-        guard let selector else { return }
-        let checkout = try repository.checkout(matching: selector, relativeTo: remote?.cwd ?? git.directory.path)
+        let checkout: WorkspaceGitRepository.Worktree
+        if let selector = args.first {
+          checkout = try repository.checkout(matching: selector, relativeTo: remote?.cwd ?? git.directory.path)
+        } else {
+          guard !choices.isEmpty else { await terminal.note("No choices available."); return }
+          let removable: Set<String>
+          if remote != nil { removable = Set(context?.removableWorktreePaths ?? []) }
+          else {
+            removable = await Task.detached {
+              Set(LocalGitWorkspace.removableWorktrees(in: repository).map(\.path))
+            }.value
+          }
+          let picker = TerminalListPicker(title: "Open Git worktree", labels: items.map(\.1),
+            selected: choices.firstIndex { $0.path == repository.currentWorktree?.path } ?? 0,
+            deletable: Set(choices.indices.filter { removable.contains(choices[$0].path) }))
+          guard let choice = await presentDialog({ editor, screen, cancelled in
+            editor.readListDialog(picker, on: screen, cancelled: cancelled) { choice in
+              guard choice.action == .delete else { return .submit(choice) }
+              let worktree = choices[choice.index]
+              var confirmation = TerminalListPicker(title: "Delete worktree “\(worktree.branchLabel)”?",
+                labels: ["Cancel", "Delete worktree"], selected: 0, returnsOnEscape: true)
+              confirmation.feedback = TerminalListPicker.singleLine(worktree.path)
+              let confirmed = editor.readListDialog(confirmation, on: screen, cancelled: cancelled) {
+                .submit($0.index == 1)
+              }
+              guard let confirmed else { return nil }
+              return confirmed.value == true ? .submit(choice) : .back
+            }?.value
+          }) else { return }
+          checkout = choices[choice.index]
+          if choice.action == .delete {
+            if let remote { try await remote.use { try await $0.removeWorktree(at: checkout.path) } }
+            else { try await Task.detached { try git.removeWorktree(at: checkout.path) }.value }
+            await terminal.line("Deleted worktree at \(TerminalListPicker.singleLine(checkout.path)).")
+            return
+          }
+        }
         if let remote { try await openRemoteWorktree(checkout.path, remote: remote) }
         else { try await openWorkspaceDirectory(checkout.path) }
       default: throw JSONRPCError.invalidParams(gitHelp)

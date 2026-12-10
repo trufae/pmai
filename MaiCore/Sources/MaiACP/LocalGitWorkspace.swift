@@ -1,4 +1,5 @@
 #if !os(iOS)
+import Crypto
 import Foundation
 import MaiCore
 import MaiStandardTools
@@ -74,6 +75,149 @@ public struct LocalGitWorkspace: Sendable {
     return plan.checkout.resolvingSymlinksInPath().standardizedFileURL
   }
 
+  public static func worktreeDiskUsage(for worktrees: [WorkspaceGitRepository.Worktree],
+    in repository: WorkspaceGitRepository
+  ) -> [String: Int64] {
+    let nested = Set(repository.worktrees.map {
+      URL(fileURLWithPath: $0.path, isDirectory: true).resolvingSymlinksInPath().standardizedFileURL.path
+    })
+    var sizes: [String: Int64] = [:]
+    for worktree in worktrees where worktree.canBrowse {
+      guard !Task.isCancelled else { break }
+      let directory = URL(fileURLWithPath: worktree.path, isDirectory: true).resolvingSymlinksInPath().standardizedFileURL
+      sizes[worktree.path] = DiskUsage.allocatedBytes(at: directory, skipping: nested)
+    }
+    return sizes
+  }
+
+  public func removeWorktree(at path: String) throws {
+    guard let repository = try repository(),
+      let worktree = Self.removableWorktrees(in: repository).first(where: { $0.path == path })
+    else { throw WorkspaceFileError("Choose an unlocked linked worktree outside the current checkout.") }
+    let lease = try worktreeRemovalLease(for: worktree)
+    defer { withExtendedLifetime(lease) {} }
+    _ = try git(["worktree", "remove", "--", worktree.path]).checked()
+  }
+
+  public static func removableWorktrees(in repository: WorkspaceGitRepository,
+    canAccess: (URL) -> Bool = { _ in true }
+  ) -> [WorkspaceGitRepository.Worktree] {
+    guard let root = repository.root else { return [] }
+    var parents = Set<String>()
+    for worktree in repository.worktrees {
+      var path = worktree.path
+      while let parent = RemoteWorkspacePath.parent(of: path), parents.insert(parent).inserted {
+        path = parent
+      }
+    }
+    return repository.worktrees.dropFirst().filter { worktree in
+      guard worktree.path != repository.currentWorktree?.path, !worktree.isBare, !worktree.isLocked,
+        !parents.contains(worktree.path) else { return false }
+      let target = URL(fileURLWithPath: worktree.path, isDirectory: true).resolvingSymlinksInPath()
+      return target.path != root && canAccess(target)
+        && (!worktree.isPrunable || !FileManager.default.fileExists(atPath: target.path))
+    }
+  }
+
+  static let worktreeRemovalActivityError = "Stop running agents in this worktree before removing it."
+
+  func worktreeRemovalLease(for worktree: WorkspaceGitRepository.Worktree) throws -> MaiFileLock? {
+    guard !worktree.isPrunable else { return nil }
+    let directory = URL(fileURLWithPath: worktree.path, isDirectory: true).resolvingSymlinksInPath()
+    return try LocalGitWorkspace(directory: directory, environment: environment)
+      .checkoutChangeLease(activityError: Self.worktreeRemovalActivityError, removing: true)
+  }
+
+  public struct CommitChanges: Equatable, Sendable {
+    public struct File: Equatable, Sendable {
+      public let path: String
+      public let status: String
+      fileprivate let modified: Date?
+      fileprivate let size: Int64?
+
+      public var isUntracked: Bool { status == "??" }
+      public var isStaged: Bool { !isUntracked && status.first != " " }
+    }
+
+    public let files: [File]
+    public let stagedDiff: String
+    public let unstagedDiff: String
+    public let newFilePreviews: [Int: String]
+    fileprivate let head: String
+    fileprivate let branch: String
+    fileprivate let diffDigests: [SHA256.Digest?]
+  }
+
+  /// Collect changes at the checkout root so Git paths can be used literally.
+  public func commitChanges() throws -> CommitChanges {
+    let status = try git(["status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames"]).checked()
+    let files = try status.split(separator: 0).map { record in
+      guard record.count > 3, let path = String(bytes: record.dropFirst(3), encoding: .utf8) else {
+        throw WorkspaceFileError("Git returned a path that cannot be represented as UTF-8.")
+      }
+      let codes = String(decoding: record.prefix(2), as: UTF8.self)
+      guard !["DD", "AU", "UD", "UA", "DU", "AA", "UU"].contains(codes) else {
+        throw WorkspaceFileError("Resolve Git conflicts before running /git commit.")
+      }
+      let attributes = codes == "??"
+        ? try? FileManager.default.attributesOfItem(atPath: directory.appendingPathComponent(path).path) : nil
+      return CommitChanges.File(path: path, status: codes, modified: attributes?[.modificationDate] as? Date,
+        size: (attributes?[.size] as? NSNumber)?.int64Value)
+    }
+    let head = try git(["rev-parse", "--verify", "-q", "HEAD"])
+    let revision = head.status == 1 ? "" : String(decoding: try head.checked(), as: UTF8.self)
+    let ref = try git(["symbolic-ref", "--quiet", "HEAD"])
+    let branch = ref.status == 1 ? "" : String(decoding: try ref.checked(), as: UTF8.self)
+    let diff = ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--full-index"]
+    let stagedDiff = try git(diff + ["--cached"], outputLimit: 12_288)
+    let unstagedDiff = try git(diff, outputLimit: 12_288)
+    var previews: [Int: String] = [:]
+    let untracked = files.indices.lazy.filter { files[$0].isUntracked }
+    for index in untracked.prefix(8) where !files[index].path.hasSuffix("/") {
+      let file = files[index]
+      let url = directory.appendingPathComponent(file.path)
+      guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+        values.isRegularFile == true, values.isSymbolicLink != true,
+        let handle = try? FileHandle(forReadingFrom: url)
+      else { continue }
+      defer { try? handle.close() }
+      if let data = try? handle.read(upToCount: 1_024), !data.contains(0),
+        let preview = String(data: data, encoding: .utf8)
+      {
+        previews[index] = preview
+      }
+    }
+    return CommitChanges(files: files, stagedDiff: String(decoding: try stagedDiff.checked(), as: UTF8.self),
+      unstagedDiff: String(decoding: try unstagedDiff.checked(), as: UTF8.self), newFilePreviews: previews,
+      head: revision, branch: branch, diffDigests: [stagedDiff.digest, unstagedDiff.digest])
+  }
+
+  public func commit(_ changes: CommitChanges, staging selected: [Int], message: String) throws -> String {
+    let lease = try checkoutChangeLease(activityError: "Stop running agents in this checkout before committing.")
+    defer { withExtendedLifetime(lease) {} }
+    guard try commitChanges() == changes else {
+      throw WorkspaceFileError("This checkout was updated while preparing the commit. Run /git commit again.")
+    }
+    guard Set(selected).count == selected.count, selected.allSatisfy({
+      changes.files.indices.contains($0) && !changes.files[$0].isStaged
+    }), !selected.isEmpty || changes.files.contains(where: \.isStaged) else {
+      throw WorkspaceFileError("The model did not select files available to stage.")
+    }
+    let paths = selected.map { changes.files[$0].path }
+    try Task.checkCancellation()
+    if !paths.isEmpty {
+      _ = try git(["--literal-pathspecs", "add", "--all", "--"] + paths).checked()
+    }
+    do {
+      let result = try git(["commit", "-m", message])
+      _ = try result.checked()
+      return result.text
+    } catch {
+      guard !paths.isEmpty else { throw error }
+      throw WorkspaceFileError("\(error.localizedDescription)\nSelected changes are staged. You can retry the commit.")
+    }
+  }
+
   func defaultWorktreeParent(in repository: WorkspaceGitRepository) throws -> URL {
     guard let primary = repository.worktrees.first?.path else {
       throw WorkspaceFileError("Open a Git checkout to create a worktree.")
@@ -113,6 +257,7 @@ public struct LocalGitWorkspace: Sendable {
     let status: Int32
     let data: Data
     let diagnostic: String
+    let digest: SHA256.Digest?
 
     var text: String { String(decoding: data, as: UTF8.self).trimmingCharacters(in: .newlines) }
 
@@ -124,7 +269,7 @@ public struct LocalGitWorkspace: Sendable {
     }
   }
 
-  private func git(_ arguments: [String], diagnostics: Bool = true) throws -> Output {
+  private func git(_ arguments: [String], diagnostics: Bool = true, outputLimit: Int? = nil) throws -> Output {
     let process = Process()
     try LocalProcess.configure(process, command: "git", arguments: ["--no-pager"] + arguments,
       environment: LocalProcess.mergedEnvironment(environment, overrides: ["LC_ALL": "C"]), workingDirectory: directory)
@@ -140,11 +285,24 @@ public struct LocalGitWorkspace: Sendable {
     process.standardOutput = output
     process.standardError = errors
     try process.run()
-    let data = output.fileHandleForReading.readDataToEndOfFile()
+    let reader = output.fileHandleForReading
+    var data = Data()
+    let digest: SHA256.Digest?
+    if let outputLimit {
+      var hash = SHA256()
+      while let chunk = try reader.read(upToCount: 65_536), !chunk.isEmpty {
+        data.append(contentsOf: chunk.prefix(outputLimit - data.count))
+        hash.update(data: chunk)
+      }
+      digest = hash.finalize()
+    } else {
+      data = reader.readDataToEndOfFile()
+      digest = nil
+    }
     process.waitUntilExit()
     let diagnostic = diagnostics ? String(decoding: try Data(contentsOf: errorFile), as: UTF8.self) : ""
     return Output(status: process.terminationStatus, data: data,
-      diagnostic: diagnostic.trimmingCharacters(in: .newlines))
+      diagnostic: diagnostic.trimmingCharacters(in: .newlines), digest: digest)
   }
 }
 #endif

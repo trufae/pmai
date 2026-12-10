@@ -56,9 +56,12 @@ public enum WorkspaceConnection: Sendable {
     return try await client.workspaceTodos(cwd: cwd, request: request)
   }
 
-  public func gitContext(includeConversations: Bool = false) async throws -> WorkspaceGitContext? {
+  public func gitContext(includeConversations: Bool = false, includeWorktreeSizes: Bool = false)
+    async throws -> WorkspaceGitContext?
+  {
     guard case .remote(let client, let cwd) = self else { return nil }
-    return try await client.workspaceGit(cwd: cwd, includeConversations: includeConversations)
+    return try await client.workspaceGit(cwd: cwd, includeConversations: includeConversations,
+      includeWorktreeSizes: includeWorktreeSizes)
   }
 
   public func createWorktree(name: String = "", base: String = "HEAD") async throws -> String {

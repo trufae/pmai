@@ -34,13 +34,15 @@ the checkout path at startup.
 | --- | --- |
 | See the current branch and checkout path | `/git` |
 | Pick a checkout in the modal list | `/git worktree` |
-| List worktrees, saved chats, and running agents | `/git worktree list` |
+| List worktrees, disk usage, saved chats, and running agents | `/git worktree list` |
 | Open a checkout by path or its checked-out branch | `/git worktree PATH` or `/git worktree BRANCH` |
 | Create a worktree from a branch or commit | `/git worktree new comparison --from main` |
+| Delete a linked worktree | `/git worktree`, then `d` and confirm |
 | Pick a branch in the current checkout | `/git branch` |
 | Switch to a local branch by name | `/git branch BRANCH` |
 | Count unstaged lines added and removed | `/git locdiff` |
 | Count lines added and removed for a GitHub change | `/git locdiff GITHUB_URL` |
+| Commit changes in a local checkout | `/git commit` |
 
 The modal lists open in buffer mode. In a plain terminal, the same commands
 print choices you can select by name. Quote paths containing spaces. If a
@@ -48,6 +50,21 @@ branch is already checked out elsewhere, open that worktree. Git stops a
 branch switch if it would overwrite edits. PocketMai also stops a switch while
 a pmai agent is using the checkout. The CLI prompt shows the current branch
 or a short commit ID for a detached checkout.
+
+The worktree picker and list show how much disk space each checkout uses,
+including hidden and untracked files. Nested worktrees are measured separately.
+Linked worktrees share Git's object database, which counts toward the checkout
+where that database is stored.
+
+Press `Ctrl+D` to open the worktree deletion dialog while filtering the list.
+The dialog starts on Cancel. Git can refuse deletion when the worktree has
+local edits or untracked files.
+
+In a local checkout, `/git commit` asks the configured compaction model, or
+the current model, to select files and write a commit message from the Git
+status and diff excerpts. The command commits staged changes as staged along
+with the files it selects. Git uses the repository's usual hooks and settings.
+Both `/git help` and `/longhelp git` show the full command reference.
 
 With no URL, `/git locdiff` compares tracked files across the checkout against
 the Git index. Stage a new file with `git add -N` to include it in the diff.

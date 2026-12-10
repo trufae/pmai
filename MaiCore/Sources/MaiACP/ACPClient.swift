@@ -397,7 +397,8 @@ public actor ACPClient {
 
   /// Newer pmai workers expose Git metadata and checkout actions by workspace.
   public func workspaceGit(cwd: String, action: WorkspaceGitAction = .inspect,
-    name: String = "", base: String = "HEAD", path: String? = nil, includeConversations: Bool = false)
+    name: String = "", base: String = "HEAD", path: String? = nil, includeConversations: Bool = false,
+    includeWorktreeSizes: Bool = false)
     async throws -> WorkspaceGitContext?
   {
     let peer = try await connectedPeer()
@@ -407,6 +408,7 @@ public actor ACPClient {
         "name": .string(name), "base": .string(base), "includeConversations": .bool(includeConversations),
       ]
       if let path { fields["path"] = .string(path) }
+      if includeWorktreeSizes { fields["includeWorktreeSizes"] = .bool(true) }
       let result = try await peer.request(ACP.Method.workspaceGit, params: .object(fields),
         timeout: MaiRunConfiguration.maximumTimeout + 10)
       return try JSONDecoder().decode(WorkspaceGitContext.self, from: JSONEncoder().encode(result))

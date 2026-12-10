@@ -411,6 +411,11 @@ final class TerminalLineEditor {
         if let index = screen.activePicker?.editingSelection {
           return .submit(.init(index: index, action: .edit))
         }
+      case .byte(100) where filter == nil, .text([100]) where filter == nil,
+           .byte(4) where filter != nil:
+        if let index = screen.activePicker?.deletingSelection {
+          return .submit(.init(index: index, action: .delete))
+        }
       case .up,
            .byte(107) where filter == nil,
            .text([107]) where filter == nil:

@@ -18,6 +18,7 @@ public struct WorkspaceGitRepository: Codable, Sendable {
     public let isBare: Bool
     public let isLocked: Bool
     public let isPrunable: Bool
+    public var diskBytes: Int64? = nil
 
     public var id: String { path }
     public var canBrowse: Bool { !isBare && !isPrunable }

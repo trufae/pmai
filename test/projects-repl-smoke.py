@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """Check indexed project switching and isolated chat, memory, and skill state."""
 import json
+from http.server import ThreadingHTTPServer
 import os
 from pathlib import Path
 import re
 import subprocess
 import sys
 import tempfile
+import threading
 import uuid
-from smoke import project_storage, clean_environment, read_chat, run_repl
+from smoke import JSONProvider, project_storage, clean_environment, read_chat, run_repl
 
 
 def verify_worktrees(command, home, root):
@@ -34,7 +36,7 @@ def verify_worktrees(command, home, root):
     assert f"alternate · {repo}" in output, output
     assert "└─ › Follow-up on the fork" in output, output
     worktree = next((root / "git project.pmai-worktrees").iterdir())
-    assert f"pmai/comparison · {worktree}" in output, output
+    assert re.search(rf"pmai/comparison · [^·\n]+ · {re.escape(str(worktree))}", output), output
     assert not (worktree / "uncommitted.txt").exists()
     original = next(read_chat(path) for path in (project_storage(home, repo) / "chats").glob("*.json")
                     if read_chat(path)["title"] == "Source")
@@ -49,7 +51,83 @@ def verify_worktrees(command, home, root):
     assert "Follow-up on the fork" in listing.stdout and "Reuse the checkout" in listing.stdout, listing.stdout
     assert listing.stderr.startswith("Opened worktree at "), listing.stderr
     assert Path(listing.stderr.strip().removeprefix("Opened worktree at ")).samefile(worktree), listing.stderr
+    (worktree / ".disk-usage-fixture").write_bytes(b"x" * (2 * 1024 * 1024))
+    output = run_repl(command, ["/git worktree list"], cwd=repo, env=clean_environment())
+    assert re.search(rf"pmai/comparison · 2(?:[.,]0)? MB · {re.escape(str(worktree))}", output), output
     print("Worktree forks retain conversation history and run in the chosen checkout; branches switch independently.")
+
+
+def verify_git_commit(binary, root):
+    repo = root / "commit project"
+    source = repo / "source"
+    source.mkdir(parents=True)
+    env = {key: value for key, value in clean_environment().items() if not key.startswith("GIT_")}
+    env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+
+    def git(*args):
+        return subprocess.run(["git", *args], cwd=repo, env=env, check=True,
+                              text=True, capture_output=True, timeout=15).stdout
+
+    tracked = source / "tracked.txt"
+    tracked.write_text("base\n")
+    git("init", "-q", "-b", "main")
+    git("config", "user.name", "Smoke Test")
+    git("config", "user.email", "smoke@example.test")
+    git("add", "source/tracked.txt")
+    git("commit", "-qm", "base")
+    requested = []
+    selected = "literal [draft].txt"
+    message = "Document the draft format"
+
+    class Provider(JSONProvider):
+        def do_POST(self):
+            request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            requested.append(request)
+            evidence = request["messages"][-1]["content"]
+            match = re.search(r'^(\d+) selectable \[\?\?\] "literal \[draft\]\.txt"$', evidence, re.MULTILINE)
+            ids = [int(match[1])] if match and len(requested) == 2 else [999]
+            self.respond({"choices": [{"message": {"role": "assistant", "content": json.dumps(
+                {"files": ids, "message": message})}, "finish_reason": "stop"}]})
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Provider) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            config = root / "commit-config.json"
+            config.write_text(json.dumps({
+                "defaultAgent": "main", "providers": [{"id": "local", "kind": "openAICompatible",
+                    "baseURL": f"http://127.0.0.1:{server.server_port}/v1"}],
+                "agents": [{"id": "main", "provider": "local", "model": "fixture"}],
+                "use": {"plan": False},
+            }))
+            command = [binary, "--home", str(root / "commit-home"), "--config", str(config), "--no-markdown"]
+            help_output, long_help, clean = run_repl(command, ["/git help", "/longhelp git", "/git commit"],
+                                                    cwd=source, env=env, split=True)
+            start = "/git                          Show"
+            assert help_output[help_output.index(start):].strip() == long_help[long_help.index(start):].strip()
+            assert "Nothing to commit." in clean and not requested, (clean, requested)
+
+            tracked.write_text("staged documentation\n")
+            git("add", "source/tracked.txt")
+            tracked.write_text("additional unstaged edits\n")
+            (repo / selected).write_text("Draft format details\n")
+            (repo / "literal d.txt").write_text("Unrelated edits\n")
+            before = git("status", "--porcelain")
+            output = run_repl(command, ["/git commit"], cwd=source, env=env, allow_errors=True)
+            assert "did not select files available to stage" in output, output
+            assert git("log", "-1", "--format=%s").strip() == "base"
+            assert git("status", "--porcelain") == before
+
+            output = run_repl(command, ["/git commit"], cwd=source, env=env)
+            assert message in output and len(requested) == 2, (output, requested)
+            assert git("log", "-1", "--format=%s").strip() == message
+            assert git("show", f"HEAD:{selected}") == "Draft format details\n"
+            assert git("show", "HEAD:source/tracked.txt") == "staged documentation\n"
+            assert git("status", "--porcelain").splitlines() == [" M source/tracked.txt", "?? \"literal d.txt\""]
+        finally:
+            server.shutdown()
+            thread.join(timeout=5)
+    print("/git commit validates model selections and commits staged changes and selected files: passed")
 
 
 def run():
@@ -164,6 +242,7 @@ def run():
             print("Project disk usage matches du, includes fallback storage, and handles missing storage: passed")
         print("/projects lists, switches chats and cwd, renames, colors, opens new directories, and forgets without deleting data: passed")
         verify_worktrees(command, home, root)
+        verify_git_commit(binary, root)
 
 
 if __name__ == "__main__":

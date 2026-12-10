@@ -212,6 +212,51 @@ else:
                     barrier('picker-delete')
                     assert read_chat(saved)['messages'] == fixture[:4] + fixture[5:]
 
+                    def git(*args):
+                        return subprocess.run(['git', *args], cwd=root, env=env, check=True,
+                                              text=True, capture_output=True, timeout=15).stdout
+
+                    git('init', '-q', '-b', 'main')
+                    git('-c', 'user.name=Smoke Test', '-c', 'user.email=smoke@example.test',
+                        '-c', 'commit.gpgsign=false', 'commit', '--allow-empty', '-qm', 'base')
+                    checkout = root / 'linked checkout'
+                    git('worktree', 'add', '-q', '-b', 'delete-checkout', str(checkout))
+                    send('/git worktree\r')
+                    wait('Open Git worktree')
+                    assert re.search(r'delete-checkout · [0-9.,]+\s*[KM]?B · '.encode(), captured), captured[-10000:]
+                    send('d')  # The current checkout is protected.
+                    send('j')
+                    wait('d delete')
+                    send('d')
+                    confirmation = 'Delete worktree “delete-checkout”?'
+                    wait(confirmation)
+                    start = len(captured)
+                    send('\r')  # Cancel is selected by default.
+                    wait('Open Git worktree', start)
+                    assert checkout.is_dir()
+
+                    dirty = checkout / 'local edits.txt'
+                    dirty.write_text('Keep my edits.\n')
+                    start = len(captured)
+                    send('d')
+                    wait(confirmation, start)
+                    send('j\r')
+                    wait('contains modified or untracked files')
+                    assert dirty.read_text() == 'Keep my edits.\n'
+                    dirty.unlink()
+
+                    start = len(captured)
+                    send('/git worktree\r')
+                    wait('Open Git worktree', start)
+                    send('/delete-checkout')
+                    wait('Ctrl+D delete', start)
+                    send('\x04')
+                    wait(confirmation, start)
+                    send('j\r')
+                    wait('Deleted worktree at')
+                    assert not checkout.exists()
+                    assert git('branch', '--list', 'delete-checkout').strip() == 'delete-checkout'
+
                     send('/prompts\r')
                     wait('Select a user prompt to prepare')
                     send('/Review notes\x05')
