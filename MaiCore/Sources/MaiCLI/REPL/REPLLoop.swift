@@ -3008,6 +3008,27 @@ extension MaiCLI {
         if let checkout = repository.currentWorktree {
           await terminal.line("\(checkout.branchLabel) · \(checkout.path)")
         } else { await terminal.line("No checkout is active.") }
+      case "pull" where args.count <= 1:
+        guard remote == nil, let root = repository.root else {
+          throw WorkspaceFileError("Run /git pull from a local Git checkout.")
+        }
+        guard !(await runtime.internetAccessPolicy().isOffline) else { throw InternetAccessError.offline }
+        try await requireIdleWorkspace()
+        let arguments = try gitPullArguments(args.first)
+        let target = LocalGitWorkspace(directory: URL(fileURLWithPath: root, isDirectory: true))
+        let profile = session.profile
+        let redaction = configuration?.redact ?? .off
+        _ = await runForeground("/git pull") {
+          do {
+            try await pullGitChanges(in: target, arguments: arguments, profile: profile, runtime: runtime,
+              redaction: redaction, terminal: terminal)
+          } catch is CancellationError {
+            await terminal.note("Pull cancelled. Use git status to check the checkout.")
+          } catch {
+            await terminal.line("error: \(error.localizedDescription)", to: .standardError)
+          }
+        }
+        checkoutBranch = await Task.detached { try? target.branchLabel() }.value
       case "commit" where args.isEmpty:
         guard remote == nil, let root = repository.root else {
           throw WorkspaceFileError("Run /git commit from a local Git checkout.")

@@ -42,6 +42,7 @@ the checkout path at startup.
 | Switch to a local branch by name | `/git branch BRANCH` |
 | Count unstaged lines added and removed | `/git locdiff` |
 | Count lines added and removed for a GitHub change | `/git locdiff GITHUB_URL` |
+| Pull commits with rebase and resolve conflicts with the model | `/git pull [URL]` |
 | Commit changes in a local checkout | `/git commit` |
 
 The modal lists open in buffer mode. In a plain terminal, the same commands
@@ -72,6 +73,12 @@ Pass a GitHub `/pull/NUMBER` or `/commit/SHA` link for its line totals,
 a `/tree/BRANCH` link to compare against the default branch, or a
 `/compare/BASE...HEAD` link to choose both refs. For private repositories,
 configure the GitHub tool token, set `GITHUB_TOKEN`, or sign in with `gh auth login`.
+
+`/git pull` rebases the local branch onto its configured upstream. A
+GitHub PR or branch URL selects that ref, and a Git repository URL selects
+the remote's default branch. The current model resolves conflicted files
+through its tool loop. If the rebase stops before completing, inspect its
+state with `git status`.
 
 Opening a local worktree brings up that folder's saved chats. Opening a
 worktree from a paired CLI chat starts a fresh chat on the host in the selected

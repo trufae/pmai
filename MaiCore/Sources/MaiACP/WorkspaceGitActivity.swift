@@ -57,7 +57,7 @@ extension LocalGitWorkspace {
     }
   }
 
-  func checkoutChangeLease(activityError: String, removing: Bool = false) throws -> MaiFileLock {
+  package func checkoutChangeLease(activityError: String, removing: Bool = false) throws -> MaiFileLock {
     guard let metadata = try administrativeDirectory() else {
       throw JSONRPCError.invalidParams("Choose a Git checkout.")
     }
