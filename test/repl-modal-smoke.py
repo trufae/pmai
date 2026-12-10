@@ -162,6 +162,8 @@ def main():
                     shown = wait('APPROVAL REQUIRED')
                     if 'approve [y/a/s/t/n/e/c]> ' not in shown:
                         shown += wait('approve [y/a/s/t/n/e/c]> ')
+                    if action == 'deny' and '🔔' not in shown:
+                        shown += wait('🔔')
                     assert re.search(r'\x1b\[1;7(?:;[^m]*)?m', shown), repr(shown)
                     # No keystroke was needed to repaint the prompt; the draft is hidden.
                     read_pty(master, output, .05)

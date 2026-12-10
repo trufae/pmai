@@ -86,6 +86,8 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
   private var selectedConversation = "initial"
   private var chatTabs = TerminalChatTabs()
   private var drawnTabCells: [TerminalChatTabs.Cell] = []
+  private var animatedTabCells: [(column: Int, style: String)] = []
+  private var paintedTabFrame = ""
   private var processConversations: [AgentPID: String] = [:]
   private var markdownTemplate: MarkdownTerminalRenderer?
   private var outputConversation: TerminalConversation {
@@ -284,6 +286,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
           return
         }
         write(Self.disableMouse + Self.leaveBuffer + TerminalInputModes.enable)
+        updateActivityTimer()
         write("\u{1B}[1;\(regionBottom)r" + move(row: regionBottom, column: 1) + Self.saveCursor)
         outputEndedLine = true
         drawInputRows()
@@ -2242,9 +2245,15 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
   }
 
   private func drawChatTabs() {
-    guard contentOrigin == 2 else { drawnTabCells = []; return }
+    animatedTabCells.removeAll(keepingCapacity: true)
+    guard contentOrigin == 2 else {
+      drawnTabCells = []
+      updateActivityTimer()
+      return
+    }
     let width = max(0, columns - 1)
-    drawnTabCells = chatTabs.layout(width: width, viewOpen: view != nil)
+    paintedTabFrame = BrailleAnimator.tabFrame()
+    drawnTabCells = chatTabs.layout(width: width, viewOpen: view != nil, workingFrame: paintedTabFrame)
     let background = bufferColorsEnabled
       ? TerminalLineEditor.backgroundColorCode(ui.backgroundLine) : nil
     let foreground = bufferColorsEnabled
@@ -2257,10 +2266,16 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     let base = inactive.isEmpty ? "" : "\u{1B}[\(inactive.joined(separator: ";"))m"
     let highlight = selection.isEmpty ? "\u{1B}[1;7m"
       : "\u{1B}[1;\(selection.joined(separator: ";"))m"
-    let line = drawnTabCells.map { cell in
-      (cell.selected ? highlight : base) + cell.text + Self.reset
-    }.joined()
+    var line = ""
+    var column = 1
+    for cell in drawnTabCells {
+      let style = cell.selected ? highlight : base
+      if cell.animating { animatedTabCells.append((column, style)) }
+      line += style + cell.text + Self.reset
+      column += Self.displayWidth(cell.text)
+    }
     writeFixedRows(move(row: 1, column: 1) + Self.reset + base + Self.clearLine + line)
+    updateActivityTimer()
   }
 
   private func drawOutputRows() {
@@ -2700,13 +2715,14 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
   }
 
   private func updateActivityTimer() {
-    guard active, activityStartedAt != nil else {
+    let animatingTabs = ui.mode == .buffer && !animatedTabCells.isEmpty
+    guard active, activityStartedAt != nil || animatingTabs else {
       activitySource?.cancel()
       activitySource = nil
       return
     }
-    // Only the braille indicator needs frequent ticks; elapsed time updates once a second.
-    let interval: DispatchTimeInterval = animatingStatus ? .milliseconds(50) : .seconds(1)
+    let interval: DispatchTimeInterval =
+      animatingStatus ? .milliseconds(50) : animatingTabs ? .milliseconds(100) : .seconds(1)
     guard activitySource == nil || activityInterval != interval else { return }
     activitySource?.cancel()
     activityInterval = interval
@@ -2720,13 +2736,24 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
   // Sample the effect without rebuilding the status or traversing the transcript.
   private func drawActivity() {
     lock.withLock {
+      guard active else { return }
       refreshSize()
-      // The completion menu owns the row; its first cell must not blink.
-      guard active, let activityStartedAt, statusCompletionMenu == nil,
-        statusColumns > 2
-      else { return }
-      let elapsed = (DispatchTime.now().uptimeNanoseconds - activityStartedAt) / 1_000_000_000
       var out = ""
+      if ui.mode == .buffer, dialog == nil, !animatedTabCells.isEmpty {
+        let frame = BrailleAnimator.tabFrame()
+        if frame != paintedTabFrame {
+          for cell in animatedTabCells {
+            out += move(row: 1, column: cell.column) + cell.style + frame + Self.reset
+          }
+          paintedTabFrame = frame
+        }
+      }
+      // The completion menu owns the row; its first cell must not blink.
+      guard let activityStartedAt, statusCompletionMenu == nil, statusColumns > 2 else {
+        writeFixedRows(out)
+        return
+      }
+      let elapsed = (DispatchTime.now().uptimeNanoseconds - activityStartedAt) / 1_000_000_000
       if elapsed != displayedActivitySecond {
         if ui.mode == .buffer, ui.toolGroups, transcript.hasRunningTools {
           transcript.refreshToolGroupTimes()
@@ -2734,6 +2761,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
         }
         let timer = Self.truncated(" \(elapsed / 60)m\(elapsed % 60)s ", width: statusColumns)
         if Self.displayWidth(timer) != Self.displayWidth(paintedActivityTimer) {
+          writeFixedRows(out)
           paintedStatusKey = nil
           drawStatusLine()
           return

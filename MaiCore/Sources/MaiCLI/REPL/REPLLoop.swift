@@ -435,6 +435,7 @@ extension MaiCLI {
     var checkoutBranch: String?
     var remoteGitStatus: (provider: ProviderID, cwd: String, branch: String?, box: String?)?
     var tabs = [session.id]
+    var finishedTabs: Set<UUID> = []
     var usesChatTabs = false
     var promptChatScope: UUID? { usesChatTabs ? session.id : nil }
     var pendingThen: [UUID?: [String]] = [:]
@@ -539,18 +540,26 @@ extension MaiCLI {
     }
 
     func tabBar() -> [TerminalChatTabs.Tab] {
-      tabs.compactMap { id in
+      var workingTabs = Set(loop.turns.map(\.ownerChatID))
+      workingTabs.formUnion(loop.restarts.map(\.turn.ownerChatID))
+      if let summary = loop.summary { workingTabs.insert(summary.chatID) }
+      return tabs.compactMap { id in
         let title: String
         if id == session.id {
           title = AgentChat.isPlaceholderTitle(session.title) ? AgentChat.placeholderTitle : session.title
         } else if let chat = workspace.chats.first(where: { $0.id == id }) {
           title = chat.displayTitle
         } else { return nil }
-        let marker = if modalPrompt(for: id) != nil { "! " }
-          else if loop.turns.contains(where: { $0.ownerChatID == id }) || loop.summary?.chatID == id { "● " }
-          else { "" }
-        return TerminalChatTabs.Tab(id: id, title: tabTitleOverride(for: id) ?? title, marker: marker)
+        let status: TerminalChatTabs.Status = if modalPrompt(for: id) != nil { .waiting }
+          else if workingTabs.contains(id) { .working }
+          else if finishedTabs.contains(id) { .finished }
+          else { .idle }
+        return TerminalChatTabs.Tab(id: id, title: tabTitleOverride(for: id) ?? title, status: status)
       }
+    }
+
+    func markTabFinished(_ id: UUID) {
+      if id != session.id, tabs.contains(id) { finishedTabs.insert(id) }
     }
 
     func refreshConversation() async {
@@ -572,6 +581,10 @@ extension MaiCLI {
       }
       let availableChats = Set(workspace.chats.map(\.id))
       tabs.removeAll { $0 != session.id && !availableChats.contains($0) }
+      if !finishedTabs.isEmpty {
+        finishedTabs.remove(session.id)
+        finishedTabs.formIntersection(tabs)
+      }
       if case .agent(let pid) = loop.focus, await runtime.supervisor.info(pid) == nil {
         loop.focus = .main
       }
@@ -945,6 +958,7 @@ extension MaiCLI {
         await refreshChatIdentity()
       }
       tabs.remove(at: index)
+      finishedTabs.remove(closed)
       loop.tabTitles[closed] = nil
       pendingThen[closed] = nil
       pendingAliases[closed] = nil
@@ -960,7 +974,7 @@ extension MaiCLI {
       let fields = argument.split(maxSplits: 1, whereSeparator: \.isWhitespace)
       if fields.isEmpty, canShowPicker, canChangeTab() {
         let items = tabBar().enumerated().map { index, tab in
-          (tab.id, "\(index + 1). \(tab.marker)\(tab.title)")
+          (tab.id, "\(index + 1). \(tab.label)")
         }
         if let id = await pick("Select a tab", items: items, current: session.id) {
           await switchChatTab(.chat(id))
@@ -987,7 +1001,7 @@ extension MaiCLI {
         await terminal.line(clear ? "Tab title cleared." : "Tab title set to '\(title)'.")
       case "list" where rest.isEmpty:
         await terminal.line(tabBar().enumerated().map { index, tab in
-          "\(index + 1). \(tab.id == session.id ? "* " : "")\(tab.marker)\(tab.title)"
+          "\(index + 1). \(tab.id == session.id ? "* " : "")\(tab.label)"
         }.joined(separator: "\n"))
       case "use":
         if let number = Int(rest) { await switchChatTab(.slot(number)) }
@@ -5085,6 +5099,7 @@ extension MaiCLI {
       case .summaryFinished(let id, let messages):
         guard let summary = loop.summary, summary.id == id else { return false }
         loop.summary = nil
+        markTabFinished(summary.chatID)
         let interrupted = interruptHandler.deactivate(summary.interrupt)
         restoreInterruptTarget()
         if interrupted {
@@ -5296,6 +5311,7 @@ extension MaiCLI {
           await releaseIfIdle(workspace: workspace)
           return false
         }
+        if let turn { markTabFinished(turn.ownerChatID) }
         if let turn, turn.kind == .chat {
           let waiting = await runtime.supervisor.queuedMessages(for: turn.pid).count
           // Entries deliberately ignored, or arriving after the last model

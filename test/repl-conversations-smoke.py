@@ -19,6 +19,7 @@ from smoke import project_storage, clean_environment, JSONProvider, read_chat, r
 
 CSI = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]')
 MOVE = re.compile(r'\x1b\[(\d+);(\d+)H')
+WORKING = r'[\u2800-\u28ff]{2}'
 requests = []
 background_started = threading.Event()
 release_background = threading.Event()
@@ -324,6 +325,8 @@ def main(binary):
                 wait_for('PARTIAL_TAB_SECOND')
                 assert users(requests[-2]) == ['TAB_FIRST'], requests[-2]
                 assert users(requests[-1]) == ['TAB_SECOND'], requests[-1]
+                wait_until(lambda: re.search(
+                    rf'\^1 {WORKING} Parser review .*\^2 {WORKING} Beta', screen.get(1, '')))
 
                 def saved_reply(title, answer):
                     chats = project_storage(tab_home, root) / 'chats'
@@ -333,6 +336,7 @@ def main(binary):
                 # Both requests reached the provider before either was released.
                 held_tabs['TAB_FIRST'].set()
                 wait_until(lambda: saved_reply('Alpha', 'ANSWER_TAB_FIRST'))
+                wait_until(lambda: '^1 🏁 Parser review' in screen.get(1, ''))
                 assert 'ANSWER_TAB_FIRST' not in output(), screen
                 send('\x1b[49;5u')  # Ctrl+1 using kitty's keyboard protocol.
                 wait_until(lambda: 'ANSWER_TAB_FIRST' in output() and '^1 Parser review' in screen.get(1, ''))
@@ -344,7 +348,7 @@ def main(binary):
                 click_tab('Beta')
                 wait_until(lambda: prompt in screen.get(26, '') and 'unsent alpha' not in screen[26])
                 send('/tab list\r')
-                wait_for('2. * ● Beta')
+                wait_until(lambda: re.search(rf'2\. \* {WORKING} Beta', captured.decode(errors='replace')))
                 send('\x1b[27;5;49~')  # Ctrl+1 using xterm's modifyOtherKeys.
                 wait_until(lambda: 'unsent alpha' in screen.get(26, ''))
                 send('\x7f' * len('unsent alpha') + '/tab list\r')

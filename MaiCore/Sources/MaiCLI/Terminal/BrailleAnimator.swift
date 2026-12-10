@@ -51,6 +51,13 @@ final class BrailleAnimator: @unchecked Sendable {
 
   static var styleNames: [String] { Style.allCases.map { $0.rawValue } }
 
+  // Two opposing trails trace the perimeter of a 4×4 dot square.
+  private static let tabFrames = ["⣉⣉", "⣌⡙", "⣆⠹", "⡇⢸", "⠏⣰", "⢋⣡"]
+
+  static func tabFrame(at time: TimeInterval = ProcessInfo.processInfo.systemUptime) -> String {
+    tabFrames[Int(time * 10) % tabFrames.count]
+  }
+
   // MARK: - Braille encoding
 
   /// Unicode Braille patterns start at U+2800 with dots ordered 1,2,3,4,5,6,7,8.

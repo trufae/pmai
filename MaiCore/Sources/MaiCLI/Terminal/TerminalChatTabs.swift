@@ -10,16 +10,34 @@ enum REPLTabSelection: Sendable {
 
 /// One row on the alternate screen. Its hit targets use terminal cell widths.
 struct TerminalChatTabs {
+  enum Status {
+    case idle, working, waiting, finished
+
+    func marker(workingFrame: String) -> String {
+      switch self {
+      case .idle: ""
+      case .working: workingFrame
+      case .waiting: "🔔"
+      case .finished: "🏁"
+      }
+    }
+  }
+
   struct Tab: Equatable {
     let id: UUID
     let title: String
-    let marker: String
+    let status: Status
 
-    init(id: UUID, title: String, marker: String) {
+    init(id: UUID, title: String, status: Status) {
       self.id = id
       let clean = String(title.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) })
       self.title = clean.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-      self.marker = marker
+      self.status = status
+    }
+
+    var label: String {
+      let marker = status.marker(workingFrame: BrailleAnimator.tabFrame())
+      return marker.isEmpty ? title : "\(marker) \(title)"
     }
   }
 
@@ -33,6 +51,7 @@ struct TerminalChatTabs {
     let text: String
     let selected: Bool
     let action: Action?
+    var animating = false
   }
 
   var tabs: [Tab] = []
@@ -53,7 +72,7 @@ struct TerminalChatTabs {
     revealSelected = false
   }
 
-  mutating func layout(width: Int, viewOpen: Bool) -> [Cell] {
+  mutating func layout(width: Int, viewOpen: Bool, workingFrame: String) -> [Cell] {
     guard width >= 2, !tabs.isEmpty else { return [] }
     let toggle = Cell(text: " = ", selected: viewOpen, action: .toggleView)
     let add = Cell(text: " + ", selected: false, action: .select(.new))
@@ -67,9 +86,10 @@ struct TerminalChatTabs {
       let slot = index + 1
       return " \(slot <= 9 ? "^" : "")\(slot)"
     }
-    let titles = tabs.map { " \($0.marker)\($0.title)" }
+    let markers = tabs.map { $0.status.marker(workingFrame: workingFrame) }
+    let markerWidths = markers.map { $0.isEmpty ? 0 : 1 + TerminalScreen.displayWidth($0) }
     let widths = tabs.indices.map {
-      min(30, numbers[$0].count + TerminalScreen.displayWidth(titles[$0]) + closeWidth)
+      min(30, numbers[$0].count + markerWidths[$0] + 1 + TerminalScreen.displayWidth(tabs[$0].title) + closeWidth)
     }
     let overflow = widths.reduce(0, +) + tabs.count - 1 > available
     let controls = overflow && available >= 8
@@ -99,17 +119,27 @@ struct TerminalChatTabs {
       let width = min(widths[index], remaining)
       let tab = tabs[index]
       let number = numbers[index]
-      let showsClose = width >= number.count + closeWidth
+      let markerWidth = markerWidths[index]
+      let showsClose = width >= number.count + markerWidth + closeWidth
       let titleWidth = width - number.count - (showsClose ? closeWidth : 0)
-      let label = width >= number.count
-        ? number + Self.clip(titles[index], to: titleWidth)
-        : String(number.dropFirst().prefix(width))
+      let isSelected = tab.id == selected
+      let select: Action = .select(.chat(tab.id))
       if gap > 0 { cells.append(Cell(text: " ", selected: false, action: nil)) }
-      cells.append(Cell(text: showsClose ? label + " " : label, selected: tab.id == selected,
-        action: .select(.chat(tab.id))))
-      used += gap + TerminalScreen.displayWidth(label)
+      used += gap
+      var label = width >= number.count ? number : String(number.dropFirst().prefix(width))
+      if markerWidth > 0, markerWidth <= titleWidth {
+        cells.append(Cell(text: label + " ", selected: isSelected, action: select))
+        cells.append(Cell(text: markers[index], selected: isSelected, action: select,
+          animating: tab.status == .working))
+        used += number.count + markerWidth
+        label = Self.clip(" \(tab.title)", to: titleWidth - markerWidth)
+      } else {
+        label += Self.clip(" \(tab.title)", to: titleWidth)
+      }
+      cells.append(Cell(text: showsClose ? label + " " : label, selected: isSelected, action: select))
+      used += TerminalScreen.displayWidth(label)
       if showsClose {
-        cells.append(Cell(text: close, selected: tab.id == selected, action: .select(.close(tab.id))))
+        cells.append(Cell(text: close, selected: isSelected, action: .select(.close(tab.id))))
         used += closeWidth
       }
       index += 1
