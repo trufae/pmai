@@ -2954,6 +2954,31 @@ extension MaiCLI {
       let fields = try shellWords(argument)
       if fields == ["help"] { await terminal.line(gitHelp); return }
       let git = LocalGitWorkspace(directory: AgentExecutionScope.directory)
+      if fields.first == "locdiff" {
+        guard fields.count <= 2 else { throw JSONRPCError.invalidParams("Usage: /git locdiff [GITHUB_URL]") }
+        let changes: GitLineChanges
+        if fields.count == 2 {
+          guard !(await runtime.internetAccessPolicy().isOffline) else { throw InternetAccessError.offline }
+          let url = fields[1]
+          let config = configuration
+          let lookup = await runForeground("/git locdiff") { () -> Result<GitLineChanges, any Error> in
+            do { return .success(try await gitHubLineChanges(url, configuration: config)) }
+            catch { return .failure(error) }
+          }
+          if lookup.interrupted {
+            await terminal.note("Line count cancelled.")
+            return
+          }
+          changes = try lookup.value.get()
+        } else if let remote = try currentRemoteGit() {
+          guard !(await runtime.internetAccessPolicy().isOffline) else { throw InternetAccessError.offline }
+          changes = try await remote.use { try await GitLineChanges.unstaged(on: $0) }
+        } else {
+          changes = try await Task.detached { try git.unstagedLineChanges() }.value
+        }
+        await terminal.line("+\(changes.additions) lines added, -\(changes.deletions) lines removed")
+        return
+      }
       let remote = try currentRemoteGit()
       let context: WorkspaceGitContext?
       let checkout: WorkspaceGitRepository?

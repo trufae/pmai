@@ -5,6 +5,16 @@ import MaiCore
   import FoundationNetworking
 #endif
 
+public struct GitLineChanges: Decodable, Equatable, Sendable {
+  public let additions: Int
+  public let deletions: Int
+
+  public init(additions: Int, deletions: Int) {
+    self.additions = additions
+    self.deletions = deletions
+  }
+}
+
 /// GitHub REST tools. Reads allow anonymous access; writes require a token.
 public struct MaiGitHubTool: AgentTool {
   public static let listReposName = "github_list_repos"
@@ -294,6 +304,12 @@ public struct MaiGitHubTool: AgentTool {
     definitions.compactMap { MaiGitHubTool(name: $0.name, apiKey: apiKey) }
   }
 
+  public static func lineChanges(for url: String, apiKey: String = "", session: URLSession = .shared)
+    async throws -> GitLineChanges
+  {
+    try await GitHubService(apiKey: apiKey, session: session).lineChanges(for: url)
+  }
+
   public func call(arguments: JSONValue, context: ToolExecutionContext) async throws -> ToolOutput {
     let result = await Self.execute(
       name: definition.name,
@@ -496,6 +512,58 @@ private struct GitHubService {
   private struct RequestError: LocalizedError {
     let message: String
     var errorDescription: String? { message }
+  }
+
+  func lineChanges(for url: String) async throws -> GitLineChanges {
+    struct Repository: Decodable { let default_branch: String }
+    struct Commit: Decodable { let stats: GitLineChanges }
+    struct Comparison: Decodable { let files: [GitLineChanges] }
+
+    let invalid = RequestError(message: "Use a github.com pull request, branch, commit, or BASE...HEAD comparison URL.")
+    guard let components = URLComponents(string: url),
+      ["https", "http"].contains(components.scheme?.lowercased() ?? ""),
+      components.host?.lowercased() == "github.com", components.port == nil,
+      components.user == nil, components.password == nil else { throw invalid }
+    let path = components.percentEncodedPath.split(separator: "/").map { $0.removingPercentEncoding ?? "" }
+    guard path.count >= 4, path.allSatisfy({ !$0.isEmpty }), path.prefix(2).allSatisfy({
+      !$0.contains("/") && $0 != "." && $0 != ".."
+    }), let repo = MaiGitHubTool.repoPath(path.prefix(2).joined(separator: "/")) else { throw invalid }
+    let endpoint = "/repos/\(repo)"
+    let ref = path[3].replacingOccurrences(of: #"\.(diff|patch)$"#, with: "", options: .regularExpression)
+    let decoder = JSONDecoder()
+    let comparison: String
+    switch path[2] {
+    case "pull":
+      guard let id = Int(ref), id > 0 else { throw invalid }
+      return try await decoder.decode(GitLineChanges.self, from: get("\(endpoint)/pulls/\(id)"))
+    case "commit":
+      guard ref.range(of: #"\A[0-9a-fA-F]{4,64}\z"#, options: .regularExpression) != nil else { throw invalid }
+      return try await decoder.decode(Commit.self, from: get("\(endpoint)/commits/\(ref)")).stats
+    case "tree":
+      let head = path.dropFirst(3).joined(separator: "/")
+      guard !head.contains("..") else { throw invalid }
+      let repository = try await decoder.decode(Repository.self, from: get(endpoint))
+      comparison = "\(repository.default_branch)...\(head)"
+    case "compare":
+      comparison = path.dropFirst(3).joined(separator: "/")
+    default:
+      throw invalid
+    }
+    let refs = comparison.components(separatedBy: "...")
+    guard refs.count == 2, refs.allSatisfy({
+      !$0.isEmpty && !$0.hasPrefix(".") && !$0.hasSuffix(".") && !$0.contains("..")
+    }) else { throw invalid }
+    let response = try await decoder.decode(Comparison.self, from: get("\(endpoint)/compare",
+      pathComponent: comparison, query: [URLQueryItem(name: "per_page", value: "1")]))
+    // At GitHub's file limit there is no way to tell if this list is complete.
+    guard response.files.count < 300 else {
+      throw RequestError(message: "GitHub limits comparisons to 300 files, so the complete line totals are unavailable.")
+    }
+    let totals = response.files.reduce(into: (additions: 0, deletions: 0)) { totals, file in
+      totals.additions += file.additions
+      totals.deletions += file.deletions
+    }
+    return GitLineChanges(additions: totals.additions, deletions: totals.deletions)
   }
 
   // MARK: - Repositories
@@ -1145,20 +1213,29 @@ private struct GitHubService {
 
   private func get(
     _ path: String,
+    pathComponent: String? = nil,
     query: [URLQueryItem] = [],
     accept: String = "application/vnd.github+json"
   ) async throws -> Data {
-    try await request(path, query: query, accept: accept)
+    try await request(path, pathComponent: pathComponent, query: query, accept: accept)
   }
 
   private func request(
     _ path: String,
+    pathComponent: String? = nil,
     query: [URLQueryItem] = [],
     accept: String = "application/vnd.github+json",
     body: [String: JSONValue]? = nil
   ) async throws -> Data {
     var components = URLComponents(string: "https://api.github.com")
     components?.path = path
+    if let pathComponent {
+      let allowed = CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/;%"))
+      guard let segment = pathComponent.addingPercentEncoding(withAllowedCharacters: allowed) else {
+        throw RequestError(message: "invalid GitHub API path component.")
+      }
+      components?.percentEncodedPath += "/" + segment
+    }
     if !query.isEmpty {
       components?.queryItems = query
       // Preserve literal plus signs in qualifiers such as language:C++.

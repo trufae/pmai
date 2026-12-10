@@ -140,6 +140,37 @@ public struct WorkspaceGitRepository: Codable, Sendable {
   }
 }
 
+extension GitLineChanges {
+  static let unstagedArguments = [
+    "-c", "diff.autoRefreshIndex=false", "diff", "--no-relative", "--no-ext-diff", "--no-textconv",
+    "--no-color", "--ignore-submodules=all", "--shortstat", "--",
+  ]
+
+  init(shortstat: String) throws {
+    let summary = shortstat.trimmingCharacters(in: .whitespacesAndNewlines)
+    if summary.isEmpty {
+      self.init(additions: 0, deletions: 0)
+      return
+    }
+    guard let match = summary.wholeMatch(of: #/[0-9]+ files? changed(?:, ([0-9]+) insertions?\(\+\))?(?:, ([0-9]+) deletions?\(-\))?/#),
+      let additions = Int(match.1 ?? "0"), let deletions = Int(match.2 ?? "0") else {
+      throw WorkspaceFileError("Git returned an invalid line summary.")
+    }
+    self.init(additions: additions, deletions: deletions)
+  }
+
+  public static func unstaged(on connection: WorkspaceConnection) async throws -> Self {
+    let command = """
+      git rev-parse --show-toplevel >/dev/null || exit $?
+      summary=$(LC_ALL=C git --no-pager \(unstagedArguments.joined(separator: " "))) || exit $?
+      printf '%s\\n' "${summary:-0 files changed}"
+      """
+    let result = try await connection.run(command)
+    guard !result.isError else { throw WorkspaceFileError(result.text) }
+    return try Self(shortstat: String(result.text.prefix { !$0.isNewline }))
+  }
+}
+
 public enum WorkspaceGitAction: String, Sendable {
   case inspect, switchBranch, createWorktree, removeWorktree, deleteBranch
 }

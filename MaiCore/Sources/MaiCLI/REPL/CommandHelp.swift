@@ -365,7 +365,7 @@ extension MaiCLI {
       ("/exit", "Exit the REPL"),
       ("/export FORMAT [PATH]", "Export this chat or a portable archive"),
       ("/fork [MESSAGE]", "Copy this chat into a new tab and send MESSAGE there"),
-      ("/git", "Manage branches and worktrees"),
+      ("/git", "Manage branches and worktrees and count changed lines"),
       ("/goal TASK", "Work toward a goal through delegation and review"),
       ("/good [INDEX|MESSAGE_ID]", "Rate an assistant reply positively"),
       ("/help [COMMAND]", "List commands or show a quick reference"),

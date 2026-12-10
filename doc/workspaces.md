@@ -39,6 +39,8 @@ the checkout path at startup.
 | Create a worktree from a branch or commit | `/git worktree new comparison --from main` |
 | Pick a branch in the current checkout | `/git branch` |
 | Switch to a local branch by name | `/git branch BRANCH` |
+| Count unstaged lines added and removed | `/git locdiff` |
+| Count lines added and removed for a GitHub change | `/git locdiff GITHUB_URL` |
 
 The modal lists open in buffer mode. In a plain terminal, the same commands
 print choices you can select by name. Quote paths containing spaces. If a
@@ -46,6 +48,13 @@ branch is already checked out elsewhere, open that worktree. Git stops a
 branch switch if it would overwrite edits. PocketMai also stops a switch while
 a pmai agent is using the checkout. The CLI prompt shows the current branch
 or a short commit ID for a detached checkout.
+
+With no URL, `/git locdiff` compares tracked files across the checkout against
+the Git index. Stage a new file with `git add -N` to include it in the diff.
+Pass a GitHub `/pull/NUMBER` or `/commit/SHA` link for its line totals,
+a `/tree/BRANCH` link to compare against the default branch, or a
+`/compare/BASE...HEAD` link to choose both refs. For private repositories,
+configure the GitHub tool token, set `GITHUB_TOKEN`, or sign in with `gh auth login`.
 
 Opening a local worktree brings up that folder's saved chats. Opening a
 worktree from a paired CLI chat starts a fresh chat on the host in the selected

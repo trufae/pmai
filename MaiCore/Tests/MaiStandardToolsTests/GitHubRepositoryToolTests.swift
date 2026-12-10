@@ -109,6 +109,25 @@ func githubRepositoryInputValidation() async {
   }
 }
 
+@Test("GitHub line counts cover PRs, branch comparisons, and commits")
+func githubLineChanges() async throws {
+  let session = repositoryTestSession()
+  defer { session.invalidateAndCancel() }
+  let repo = "https://github.com/octocat/Hello-World"
+  for (target, additions, deletions) in [
+    ("pull/42/files#diff-example", 12, 3),
+    ("tree/feature/nested", 7, 3),
+    ("compare/main...feature%2Fnested", 7, 3),
+    ("commit/a012345", 2, 1),
+  ] {
+    let changes = try await MaiGitHubTool.lineChanges(for: "\(repo)/\(target)", session: session)
+    #expect(changes == GitLineChanges(additions: additions, deletions: deletions))
+  }
+  await #expect(throws: (any Error).self) {
+    try await MaiGitHubTool.lineChanges(for: "\(repo)/compare/main...large", session: session)
+  }
+}
+
 private final class GitHubRepositoryProtocol: URLProtocol, @unchecked Sendable {
   override class func canInit(with request: URLRequest) -> Bool { true }
   override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -136,7 +155,19 @@ private final class GitHubRepositoryProtocol: URLProtocol, @unchecked Sendable {
     var status = 200
     var headers: [String: String] = [:]
     let body: String
-    switch url.path {
+    let path = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath ?? ""
+    switch path {
+    case "/repos/octocat/Hello-World":
+      body = #"{"default_branch":"main"}"#
+    case "/repos/octocat/Hello-World/pulls/42":
+      body = #"{"additions":12,"deletions":3}"#
+    case "/repos/octocat/Hello-World/commits/a012345":
+      body = #"{"stats":{"additions":2,"deletions":1}}"#
+    case "/repos/octocat/Hello-World/compare/main...feature%2Fnested":
+      body = #"{"files":[{"additions":3,"deletions":0},{"additions":4,"deletions":3}]}"#
+    case "/repos/octocat/Hello-World/compare/main...large":
+      let files = Array(repeating: #"{"additions":1,"deletions":0}"#, count: 300).joined(separator: ",")
+      body = #"{"files":[\#(files)]}"#
     case "/users/octocat/repos", "/orgs/radareorg/repos", "/user/repos", "/users/empty/repos":
       #expect(query["sort"] == "updated")
       #expect(query["direction"] == "desc")

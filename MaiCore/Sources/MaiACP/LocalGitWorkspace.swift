@@ -39,6 +39,15 @@ public struct LocalGitWorkspace: Sendable {
     return head.status == 0 ? "detached @\(head.text)" : nil
   }
 
+  public func unstagedLineChanges() throws -> GitLineChanges {
+    guard try checkoutRoot() != nil else {
+      throw WorkspaceFileError("This directory is outside a Git checkout.")
+    }
+    let result = try git(GitLineChanges.unstagedArguments)
+    _ = try result.checked()
+    return try GitLineChanges(shortstat: result.text)
+  }
+
   public func switchBranch(_ branch: WorkspaceGitRepository.Branch) throws {
     guard branch.canSwitch else { throw WorkspaceFileError("Choose a local branch to switch to.") }
     let lease = try checkoutChangeLease(activityError: "Stop running agents in this checkout before switching branches.")

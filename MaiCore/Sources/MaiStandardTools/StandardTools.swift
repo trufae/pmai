@@ -60,6 +60,10 @@ public struct MaiStandardToolFactory: ConfiguredToolFactory {
       additionalAllowedURLs: additionalAllowedURLs)
   }
 
+  public static func githubAPIKey(context: PluginFactoryContext) -> String {
+    context.secret("githubAPIKey", environmentOption: "githubAPIKeyEnvironment", defaultEnvironment: "GITHUB_TOKEN")
+  }
+
   public func makeTools(context: PluginFactoryContext) async throws -> [any AgentTool] {
     var fileConfiguration = Self.fileWorkspaceConfiguration(context: context)
     if let configureFiles { fileConfiguration = await configureFiles(fileConfiguration) }
@@ -117,10 +121,7 @@ public struct MaiStandardToolFactory: ConfiguredToolFactory {
       ]
       + MaiFileWorkspaceTool.makeTools(configuration: fileConfiguration)
       + MaiRunTool.makeTools(configuration: runConfiguration)
-      + MaiGitHubTool.makeTools(
-        apiKey: context.secret(
-          "githubAPIKey", environmentOption: "githubAPIKeyEnvironment",
-          defaultEnvironment: "GITHUB_TOKEN"))
+      + MaiGitHubTool.makeTools(apiKey: Self.githubAPIKey(context: context))
     guard let names = context.options["tools"]?.arrayValue else { return tools }
     let enabled = Set(names.compactMap(\.stringValue))
     return tools.filter { enabled.contains($0.definition.name) }

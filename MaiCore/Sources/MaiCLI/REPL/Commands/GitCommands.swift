@@ -1,6 +1,7 @@
 import Foundation
 import MaiACP
 import MaiCore
+import MaiStandardTools
 
 enum GitWorktreeChoice: Equatable {
   case existing(String)
@@ -41,6 +42,7 @@ extension MaiCLI {
 
   static let gitHelp = """
     /git                          Show the current checkout and Git branch
+    /git locdiff [GITHUB_URL]      Count lines added and removed
     /git branch [NAME]            Pick or switch to a local branch
     /git worktree [PATH|BRANCH]    Pick or open an existing checkout
     /git worktree list            List available checkouts and their conversations
@@ -51,7 +53,29 @@ extension MaiCLI {
                                   Fork the conversation into a new worktree
     /fork --reuse PATH|BRANCH [-- MESSAGE]
                                   Fork the conversation into an existing worktree
+
+    /git locdiff counts unstaged changes to tracked files across the checkout.
+    GitHub URLs can point to /pull/NUMBER, /commit/SHA, /tree/BRANCH (compared
+    against the default branch), or /compare/BASE...HEAD.
     """
+
+  static func gitHubLineChanges(_ url: String, configuration: MaiConfiguration?) async throws -> GitLineChanges {
+    let environment = ProcessInfo.processInfo.environment
+    let source = configuration?.toolSources.first { $0.enabled && $0.kind == MaiStandardToolsPlugin.factoryKind }
+    let context = source?.context(environment: environment)
+      ?? PluginFactoryContext(id: "standard-tools", environment: environment)
+    var token = MaiStandardToolFactory.githubAPIKey(context: context)
+    #if os(macOS) || os(Linux) || os(Android) || os(Windows)
+    if token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+      let auth = try? await CapturedProcess.run("gh", arguments: ["auth", "token", "--hostname", "github.com"],
+        environment: environment, timeout: 5, outputLimit: 4_096)
+    {
+      token = String(decoding: auth.stdout, as: UTF8.self)
+    }
+    #endif
+    try Task.checkCancellation()
+    return try await MaiGitHubTool.lineChanges(for: url, apiKey: token)
+  }
 
   static func newGitWorktree(_ fields: [String]) throws -> GitWorktreeChoice {
     let hasName = fields.first.map { !$0.hasPrefix("-") } ?? false
