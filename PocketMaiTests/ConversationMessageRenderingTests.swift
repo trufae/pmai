@@ -1,5 +1,6 @@
 import SwiftUI
 import Testing
+import WebKit
 import XCTest
 
 @testable import PocketMai
@@ -30,6 +31,69 @@ func remoteHistoryCountsVisibleGroups() {
 }
 
 final class ConversationMessageRenderingTests: XCTestCase {
+  @MainActor
+  func testRenderedMessageSelectionCopiesAcrossTableAndCode() async throws {
+    let markdown = """
+      **Bold phrase** before the table.
+
+      | Left | Right |
+      | --- | --- |
+      | alpha | beta |
+
+      ```swift
+      let value = 1
+          print(value)
+      ```
+      """
+    let document = MessageSelectionDocument(
+      sections: [.init(id: 0, text: markdown, blocks: MarkdownParser.blocks(from: markdown))],
+      appearance: .defaults, fontFamily: .system, anchor: nil)
+    let configuration = WKWebViewConfiguration()
+    configuration.defaultWebpagePreferences.allowsContentJavaScript = false
+    configuration.userContentController.addUserScript(WKUserScript(
+      source: MessageSelectionDocument.selectionScript, injectionTime: .atDocumentEnd,
+      forMainFrameOnly: true, in: .defaultClient))
+    let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 844), configuration: configuration)
+    let loaded = expectation(description: "Rendered selection document loaded")
+    let navigation = SelectionDocumentNavigation(loaded: loaded)
+    webView.navigationDelegate = navigation
+    webView.loadHTMLString(document.html(colorScheme: .light), baseURL: nil)
+    await fulfillment(of: [loaded], timeout: 15)
+    withExtendedLifetime(navigation) {}
+
+    let result = try await webView.callAsyncJavaScript(
+      """
+      const start = document.querySelector('strong').firstChild;
+      const end = document.querySelector('pre code').lastChild;
+      getSelection().setBaseAndExtent(start, 5, end, end.length);
+      return [selectionForCopy(false), selectionForCopy(true)];
+      """, contentWorld: .defaultClient)
+    let copies = try XCTUnwrap(result as? [[String: String]])
+    let plain = try XCTUnwrap(copies.first)
+    let rich = try XCTUnwrap(copies.last)
+    let text = try XCTUnwrap(plain["text"])
+    XCTAssertTrue(text.hasPrefix("phrase before the table."))
+    XCTAssertTrue(text.contains("alpha\tbeta"))
+    XCTAssertTrue(text.hasSuffix("let value = 1\n    print(value)"))
+    XCTAssertNil(plain["html"])
+    XCTAssertEqual(rich["text"], text)
+    let html = try XCTUnwrap(rich["html"])
+    XCTAssertTrue(html.contains("<strong>phrase</strong>"))
+    XCTAssertTrue(html.contains("<table>"))
+    XCTAssertTrue(html.contains("<pre><code>"))
+  }
+
+  @MainActor
+  private final class SelectionDocumentNavigation: NSObject, WKNavigationDelegate {
+    let loaded: XCTestExpectation
+
+    init(loaded: XCTestExpectation) { self.loaded = loaded }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+      loaded.fulfill()
+    }
+  }
+
   func testChatSearchFindsVisibleTextWithoutMatchingHiddenToolOutput() async throws {
     let message = ChatMessage(role: .assistant,
       text: "**Café**\n\n<tool_run>Hidden tool ():\nCAFE\n</tool_run>")
