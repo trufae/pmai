@@ -27,21 +27,6 @@ extension View {
   }
 }
 
-struct MessageSelectionTap: UIGestureRecognizerRepresentable {
-  let select: (CGPoint) -> Void
-
-  func makeUIGestureRecognizer(context: Context) -> UITapGestureRecognizer {
-    let recognizer = UITapGestureRecognizer()
-    recognizer.numberOfTapsRequired = 2
-    recognizer.cancelsTouchesInView = false
-    return recognizer
-  }
-
-  func handleUIGestureRecognizerAction(_ recognizer: UITapGestureRecognizer, context: Context) {
-    select(recognizer.location(in: nil))
-  }
-}
-
 /// Selection spans the TextKit views that actually draw the message, including
 /// cells, list items and code. Positions are UTF-16 offsets in those views.
 @MainActor
@@ -64,6 +49,12 @@ final class InlineMessageSelection {
   fileprivate weak var overlay: MessageSelectionOverlay.Surface?
   private var scrollObservations: [NSKeyValueObservation] = []
   var hasSelection: Bool { selection != nil }
+  var hasVisibleText: Bool {
+    visibleFragments.contains { view, fragment in
+      !view.visibleBoundsInWindow.isEmpty
+        && !fragment.text.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+  }
 
   private final class Fragment {
     let location: MessageSelectionLocation
@@ -112,41 +103,46 @@ final class InlineMessageSelection {
   }
 
   @discardableResult
-  func begin(at windowPoint: CGPoint?, useFirstWord: Bool = false) -> Bool {
-    let fragments = visibleFragments
-    var hit: (Fragment, NSRange)?
-    if let windowPoint {
-      for (view, fragment) in fragments where view.visibleBoundsInWindow.contains(windowPoint) {
-        if let range = view.wordRange(at: view.convert(windowPoint, from: nil)) {
-          hit = (fragment, range)
-          break
-        }
+  func begin(in view: LinkHitTestingTextView, at point: CGPoint) -> Bool {
+    guard let fragment = fragments.object(forKey: view),
+      let range = view.wordRange(at: point) else { return false }
+    select(range, in: fragment)
+    showCopyMenu()
+    return true
+  }
+
+  @discardableResult
+  func beginFromMenu(at windowPoint: CGPoint?) -> Bool {
+    // Keep the search in the viewport. In a long bubble the first mounted
+    // paragraph can be far above the point where its menu was opened.
+    let candidates = visibleFragments.compactMap { view, fragment -> (LinkHitTestingTextView, Fragment, CGRect)? in
+      let bounds = view.visibleBoundsInWindow
+      return bounds.isEmpty ? nil : (view, fragment, bounds)
+    }
+    let ordered = windowPoint.map { point in
+      candidates.sorted { $0.2.distance(to: point) < $1.2.distance(to: point) }
+    } ?? candidates
+    for (view, fragment, bounds) in ordered {
+      let point = windowPoint ?? CGPoint(x: bounds.minX, y: bounds.minY)
+      if let range = view.nearestVisibleWord(
+        to: view.convert(point, from: nil), visible: view.convert(bounds, from: nil))
+      {
+        select(range, in: fragment)
+        return true
       }
     }
-    if hit == nil, useFirstWord {
-      for (_, fragment) in fragments {
-        let text = fragment.text.string
-        var first: NSRange?
-        text.enumerateSubstrings(in: text.startIndex..<text.endIndex, options: .byWords) {
-          _, range, _, stop in
-          first = NSRange(range, in: text)
-          stop = true
-        }
-        if let first {
-          hit = (fragment, first)
-          break
-        }
-      }
-    }
-    guard let (fragment, range) = hit else { return false }
+    return false
+  }
+
+  func showCopyMenu() { overlay?.showMenu() }
+
+  private func select(_ range: NSRange, in fragment: Fragment) {
     if Self.activeSelection !== self { Self.activeSelection?.clear() }
     Self.activeSelection = self
     let path = fragment.location.path
     selection = Position(path: path, offset: range.location)..<Position(path: path, offset: NSMaxRange(range))
     observeScrolling()
     overlay?.refresh()
-    overlay?.showMenu()
-    return true
   }
 
   func clear() {
@@ -435,7 +431,8 @@ struct MessageSelectionOverlay: UIViewRepresentable {
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
       [startHandle, endHandle].filter {
-        !$0.isHidden && $0.frame.contains(point)
+        !$0.isHidden && abs($0.knobCenter.x - point.x) <= 18
+          && abs($0.knobCenter.y - point.y) <= 11
       }.min {
         hypot($0.knobCenter.x - point.x, $0.knobCenter.y - point.y)
           < hypot($1.knobCenter.x - point.x, $1.knobCenter.y - point.y)
@@ -491,7 +488,15 @@ struct MessageSelectionOverlay: UIViewRepresentable {
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-      hitTest(touch.location(in: self), with: nil) == nil
+      guard let root = window?.rootViewController?.view,
+        touch.view?.isDescendant(of: root) == true else { return false }
+      return hitTest(touch.location(in: self), with: nil) == nil
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+      shouldRequireFailureOf otherGestureRecognizer: UIGestureRecognizer) -> Bool
+    {
+      otherGestureRecognizer is LinkHitTestingTextView.WordSelectionTap
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
@@ -593,5 +598,11 @@ struct MessageSelectionOverlay: UIViewRepresentable {
       let knobTop = isStart ? 3 : 12 + caretHeight
       UIBezierPath(ovalIn: CGRect(x: center - 4.5, y: knobTop, width: 9, height: 9)).fill()
     }
+  }
+}
+
+extension CGRect {
+  func distance(to point: CGPoint) -> CGFloat {
+    hypot(max(minX - point.x, point.x - maxX, 0), max(minY - point.y, point.y - maxY, 0))
   }
 }

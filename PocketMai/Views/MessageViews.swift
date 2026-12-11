@@ -331,13 +331,10 @@ private struct MessageBubbleContent: View, @MainActor Equatable {
         MessageSelectionOverlay(selection: textSelection)
       }
     }
-    .gesture(MessageSelectionTap { point in
-      if !isFullChatScreenshotRendering { textSelection.begin(at: point) }
-    })
     .messageActionsMenu(enabled: { !textSelection.hasSelection }) { context in
       messageContextMenu(visibleText: prepared.visibleText) {
-        context.afterDismissal {
-          textSelection.begin(at: context.windowLocation, useFirstWord: true)
+        if textSelection.beginFromMenu(at: context.windowLocation) {
+          context.afterDismissal { textSelection.showCopyMenu() }
         }
       }
     }
@@ -796,7 +793,7 @@ private struct MessageBubbleContent: View, @MainActor Equatable {
     var sections: [UIMenuElement] = [shortcutRow]
 
     var editing: [UIMenuElement] = []
-    if !visibleText.isEmpty {
+    if textSelection.hasVisibleText {
       editing.append(MessageActionMenus.action(
         "Select Text", systemImage: "text.cursor", perform: onSelectText))
     }
@@ -4131,7 +4128,7 @@ private struct JustifiedMarkdownTextView: UIViewRepresentable {
     textView.allowsLinkInteraction = allowsLinkInteraction
     textView.textDragInteraction?.isEnabled = textView.allowsTextInteraction
     textView.isSelectable = textView.allowsTextInteraction || allowsLinkInteraction
-    textView.isUserInteractionEnabled = textView.isSelectable
+    textView.isUserInteractionEnabled = textView.isSelectable || inlineMessageSelection != nil
     textView.streamingMask.update(textView.text ?? "",
       enabled: streaming && !reduceMotion && scenePhase == .active)
   }
@@ -4203,7 +4200,20 @@ private struct JustifiedMarkdownTextView: UIViewRepresentable {
 }
 
 final class LinkHitTestingTextView: UITextView {
-  weak var inlineSelection: InlineMessageSelection?
+  weak var inlineSelection: InlineMessageSelection? {
+    didSet {
+      if inlineSelection != nil {
+        if wordSelectionTap.view == nil { addGestureRecognizer(wordSelectionTap) }
+      } else if oldValue != nil {
+        removeGestureRecognizer(wordSelectionTap)
+      }
+    }
+  }
+  private lazy var wordSelectionTap: WordSelectionTap = {
+    let tap = WordSelectionTap(target: self, action: #selector(selectWord(_:)))
+    tap.numberOfTapsRequired = 2
+    return tap
+  }()
   let streamingMask = StreamingTextMask()
   var allowsTextInteraction = false
   var allowsLinkInteraction = false
@@ -4220,8 +4230,27 @@ final class LinkHitTestingTextView: UITextView {
 
   override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
     guard super.point(inside: point, with: event) else { return false }
-    if allowsTextInteraction { return true }
+    if allowsTextInteraction || inlineSelection != nil { return true }
     return allowsLinkInteraction && linkURL(at: point) != nil
+  }
+
+  @objc private func selectWord(_ tap: UITapGestureRecognizer) {
+    inlineSelection?.begin(in: self, at: tap.location(in: self))
+  }
+
+  final class WordSelectionTap: UITapGestureRecognizer {
+    override func shouldBeRequiredToFail(by otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+      // Link taps and UIKit's own text taps can otherwise consume the first
+      // touch in the sequence. Leave ancestor pans and long presses alone.
+      if let other = otherGestureRecognizer as? UITapGestureRecognizer,
+        other.numberOfTapsRequired <= numberOfTapsRequired,
+        let view, let otherView = other.view,
+        otherView === view || otherView.isDescendant(of: view)
+      {
+        return true
+      }
+      return super.shouldBeRequiredToFail(by: otherGestureRecognizer)
+    }
   }
 
   var visibleBoundsInWindow: CGRect {
@@ -4235,6 +4264,10 @@ final class LinkHitTestingTextView: UITextView {
   }
 
   func wordRange(at point: CGPoint) -> NSRange? {
+    let nearest = nearestRange(to: point, among: wordRanges(near: point)) {
+      $0.insetBy(dx: -8, dy: -4).contains(point)
+    }
+    if let nearest { return nearest }
     guard let character = hitCharacter(at: point) else { return nil }
     let index = offset(from: beginningOfDocument, to: character.start)
     let string = textStorage.string as NSString
@@ -4243,14 +4276,72 @@ final class LinkHitTestingTextView: UITextView {
     guard !string.substring(with: cluster).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
       return nil
     }
-    if let word = tokenizer.rangeEnclosingPosition(character.start, with: .word, inDirection: .storage(.forward)) {
-      let start = offset(from: beginningOfDocument, to: word.start)
-      let length = offset(from: word.start, to: word.end)
-      if NSLocationInRange(index, NSRange(location: start, length: length)) {
-        return NSRange(location: start, length: length)
+    return cluster
+  }
+
+  func nearestVisibleWord(to point: CGPoint, visible: CGRect) -> NSRange? {
+    let candidate = CGPoint(x: min(max(point.x, visible.minX), visible.maxX),
+      y: min(max(point.y, visible.minY), visible.maxY))
+    if let range = nearestRange(to: point, among: wordRanges(near: candidate), filter: visible.intersects) {
+      return range
+    }
+
+    // A clipped view can start between words or show only an emoji or code
+    // punctuation. Find something that can actually be highlighted in it.
+    let text = textStorage.string as NSString
+    let fullRange = NSRange(location: 0, length: text.length)
+    let enumerationOptions: [NSString.EnumerationOptions] = [.byWords, .byComposedCharacterSequences]
+    for options in enumerationOptions {
+      var firstVisible: NSRange?
+      text.enumerateSubstrings(in: fullRange, options: options) { value, range, _, stop in
+        guard let value, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+          self.nearestRange(to: candidate, among: [range], filter: visible.intersects) != nil
+        else { return }
+        firstVisible = range
+        stop.pointee = true
+      }
+      if let firstVisible { return firstVisible }
+    }
+    return nil
+  }
+
+  private func wordRanges(near point: CGPoint) -> [NSRange] {
+    guard let caret = closestPosition(to: point) else { return [] }
+    let directions = [UITextDirection.storage(.forward), .storage(.backward)]
+    var positions = [caret]
+    if let character = characterRange(at: point) { positions.append(character.start) }
+    for direction in directions {
+      if let boundary = tokenizer.position(from: caret, toBoundary: .word, inDirection: direction) {
+        positions.append(boundary)
       }
     }
-    return cluster
+    var ranges: [NSRange] = []
+    for position in positions {
+      for direction in directions {
+        guard let word = tokenizer.rangeEnclosingPosition(position, with: .word, inDirection: direction),
+          !word.isEmpty else { continue }
+        let range = NSRange(location: offset(from: beginningOfDocument, to: word.start),
+          length: offset(from: word.start, to: word.end))
+        if !ranges.contains(range) { ranges.append(range) }
+      }
+    }
+    return ranges
+  }
+
+  private func nearestRange(to point: CGPoint, among ranges: [NSRange], filter: (CGRect) -> Bool) -> NSRange? {
+    var nearest: (range: NSRange, distance: CGFloat)?
+    for range in ranges {
+      guard let start = position(from: beginningOfDocument, offset: range.location),
+        let end = position(from: start, offset: range.length),
+        let textRange = textRange(from: start, to: end) else { continue }
+      for selectionRect in selectionRects(for: textRange) where !selectionRect.rect.isEmpty {
+        let rect = selectionRect.rect
+        guard filter(rect) else { continue }
+        let distance = rect.distance(to: point)
+        if distance < (nearest?.distance ?? .infinity) { nearest = (range, distance) }
+      }
+    }
+    return nearest?.range
   }
 
   private func hitCharacter(at point: CGPoint, padding: CGSize = .zero) -> UITextRange? {

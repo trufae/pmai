@@ -58,7 +58,12 @@ final class ConversationMessageRenderingTests: XCTestCase {
     let previousKey = scene.keyWindow
     let window = UIWindow(windowScene: scene)
     window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
-    window.rootViewController = host
+    let viewport = UIViewController()
+    viewport.view.clipsToBounds = true
+    window.rootViewController = viewport
+    viewport.addChild(host)
+    viewport.view.addSubview(host.view)
+    host.didMove(toParent: viewport)
     window.makeKeyAndVisible()
     defer {
       selection.clear()
@@ -66,6 +71,7 @@ final class ConversationMessageRenderingTests: XCTestCase {
       previousKey?.makeKey()
     }
     window.layoutIfNeeded()
+    host.view.frame = viewport.view.bounds
     host.view.layoutIfNeeded()
 
     func textViews(in view: UIView) -> [LinkHitTestingTextView] {
@@ -80,9 +86,9 @@ final class ConversationMessageRenderingTests: XCTestCase {
     let end = try XCTUnwrap(prose.position(from: start, offset: phrase.length))
     let target = try XCTUnwrap(prose.textRange(from: start, to: end))
     let rect = try XCTUnwrap(prose.selectionRects(for: target).first { !$0.rect.isEmpty }).rect
-    let tap = prose.convert(CGPoint(x: rect.midX, y: rect.midY), to: nil)
+    let tap = CGPoint(x: rect.minX + 1, y: rect.midY)
 
-    XCTAssertTrue(selection.begin(at: tap))
+    XCTAssertTrue(selection.begin(in: prose, at: tap))
     XCTAssertTrue(selection.contents(formatted: true)?.html?.contains("<strong>phrase</strong>") == true)
     XCTAssertNil(host.presentedViewController)
     XCTAssertEqual(selection.contents(formatted: false)?.text, "phrase")
@@ -90,7 +96,7 @@ final class ConversationMessageRenderingTests: XCTestCase {
     let code = try XCTUnwrap(fragments.first { $0.text.hasPrefix("let value") })
     let caret = code.caretRect(for: code.endOfDocument)
     let dragEnd = code.convert(CGPoint(x: caret.midX, y: caret.midY), to: nil)
-    selection.moveHandle(start: false, to: tap, state: .began)
+    selection.moveHandle(start: false, to: prose.convert(tap, to: nil), state: .began)
     selection.moveHandle(start: false, to: dragEnd, state: .ended)
     let plain = try XCTUnwrap(selection.contents(formatted: false))
     let rich = try XCTUnwrap(selection.contents(formatted: true))
@@ -102,6 +108,21 @@ final class ConversationMessageRenderingTests: XCTestCase {
     XCTAssertTrue(rich.html?.contains("<strong>phrase</strong>") == true)
     XCTAssertTrue(rich.html?.contains("<table ") == true)
     XCTAssertTrue(rich.html?.contains("<pre><code>") == true)
+
+    // The menu can open from the gutter, where a strict glyph hit would fail.
+    let cell = try XCTUnwrap(fragments.first { $0.text == "beta" })
+    let gutter = cell.convert(CGPoint(x: cell.bounds.maxX + 3, y: cell.bounds.midY), to: nil)
+    selection.clear()
+    XCTAssertTrue(selection.beginFromMenu(at: gutter))
+    XCTAssertEqual(selection.contents(formatted: false)?.text, "beta")
+
+    // Accessibility opens the menu without a touch location. Its initial
+    // selection should still be visible when the start of the bubble is clipped.
+    selection.clear()
+    viewport.view.bounds.origin.y = prose.convert(prose.bounds, to: viewport.view).maxY
+    XCTAssertTrue(prose.visibleBoundsInWindow.isEmpty)
+    XCTAssertTrue(selection.beginFromMenu(at: nil))
+    XCTAssertEqual(selection.contents(formatted: false)?.text, "Left")
   }
 
   func testChatSearchFindsVisibleTextWithoutMatchingHiddenToolOutput() async throws {

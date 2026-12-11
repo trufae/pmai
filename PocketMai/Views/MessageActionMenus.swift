@@ -33,8 +33,8 @@ private struct MessageActionsMenu: ViewModifier {
       content
         .contentShape(.interaction, Rectangle())
         .background(MessageMenuAnchor(request: request, menu: menu))
-        .gesture(MessageMenuLongPress { point in
-          if enabled() { request = MessageMenuRequest(windowLocation: point) }
+        .gesture(MessageMenuLongPress(enabled: enabled) { point in
+          request = MessageMenuRequest(windowLocation: point)
         })
         .accessibilityAction(named: "Message actions") {
           if enabled() { request = MessageMenuRequest() }
@@ -44,18 +44,35 @@ private struct MessageActionsMenu: ViewModifier {
 }
 
 private struct MessageMenuLongPress: UIGestureRecognizerRepresentable {
+  let enabled: () -> Bool
   let onPress: (CGPoint) -> Void
+
+  func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator {
+    Coordinator(enabled: enabled)
+  }
 
   func makeUIGestureRecognizer(context: Context) -> UILongPressGestureRecognizer {
     let recognizer = UILongPressGestureRecognizer()
-    recognizer.minimumPressDuration *= 0.5
+    recognizer.delegate = context.coordinator
     return recognizer
+  }
+
+  func updateUIGestureRecognizer(_ recognizer: UILongPressGestureRecognizer, context: Context) {
+    context.coordinator.enabled = enabled
   }
 
   func handleUIGestureRecognizerAction(_ recognizer: UILongPressGestureRecognizer, context: Context) {
     if recognizer.state == .began {
       onPress(recognizer.location(in: nil))
     }
+  }
+
+  final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+    var enabled: () -> Bool
+
+    init(enabled: @escaping () -> Bool) { self.enabled = enabled }
+
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool { enabled() }
   }
 }
 
