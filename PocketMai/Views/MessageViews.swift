@@ -202,6 +202,7 @@ private struct MessageBubbleContent: View, @MainActor Equatable {
   var isWaitingForResponse: Bool = false
   var showsResponsePlaceholder: Bool = true
   @State private var textDraft: MessageTextDraft?
+  @State private var textSelection: MessageSelectionDocument?
   @State private var selectedTextAttachment: ChatAttachment?
   @State private var selectedImageAttachment: ChatAttachment?
   @State private var imageSaveNotice: ToastNotice?
@@ -265,6 +266,10 @@ private struct MessageBubbleContent: View, @MainActor Equatable {
       ? 0
       : min(renderedPartStartIndex ?? tailStart, tailStart)
 
+    let selectText: (MessageSelectionAnchor) -> Void = { anchor in
+      beginTextSelection(in: prepared, canRenderMarkdown: canRenderMarkdown, anchor: anchor)
+    }
+
     VStack(alignment: isUser ? .trailing : .leading, spacing: 6) {
       if message.isPinned {
         Text("📌 Pinned")
@@ -283,7 +288,8 @@ private struct MessageBubbleContent: View, @MainActor Equatable {
             partID: part.id,
             visiblePartIndex: prepared.visiblePartIndex(at: index),
             includeMessageExtras: index == prepared.firstVisiblePartIndex,
-            isStreamingTail: index == prepared.parts.count - 1
+            isStreamingTail: index == prepared.parts.count - 1,
+            onSelectText: selectText
           )
           .id(ResponseScrollTarget(messageID: message.id, partID: part.id))
         default:
@@ -307,7 +313,8 @@ private struct MessageBubbleContent: View, @MainActor Equatable {
           canRenderMarkdown: canRenderMarkdown,
           partID: 0,
           visiblePartIndex: 0,
-          includeMessageExtras: true
+          includeMessageExtras: true,
+          onSelectText: selectText
         )
       }
       if message.role == .assistant,
@@ -322,7 +329,12 @@ private struct MessageBubbleContent: View, @MainActor Equatable {
     }
     .frame(maxWidth: .infinity, alignment: isUser ? .trailing : .leading)
     .messageActionsMenu {
-      messageContextMenu(visibleText: prepared.visibleText)
+      messageContextMenu(visibleText: prepared.visibleText) {
+        beginTextSelection(in: prepared, canRenderMarkdown: canRenderMarkdown)
+      }
+    }
+    .sheet(item: $textSelection) { document in
+      RenderedMessageSelectionSheet(document: document)
     }
     .sheet(item: $textDraft) { draft in
       MessageTextSelectionSheet(
@@ -407,7 +419,8 @@ private struct MessageBubbleContent: View, @MainActor Equatable {
     partID: Int,
     visiblePartIndex: Int,
     includeMessageExtras: Bool = true,
-    isStreamingTail: Bool = true
+    isStreamingTail: Bool = true,
+    onSelectText: @escaping (MessageSelectionAnchor) -> Void
   )
     -> some View
   {
@@ -426,6 +439,9 @@ private struct MessageBubbleContent: View, @MainActor Equatable {
     let usesMarkdown = usesMarkdown(for: bubbleText, canRenderMarkdown: canRenderMarkdown)
     let markdownBlocks = markdownBlocks(
       for: bubbleText, usesMarkdown: usesMarkdown, partID: partID)
+    let selectText: ((Int, CGPoint) -> Void)? = isFullChatScreenshotRendering ? nil : { blockID, point in
+      onSelectText(MessageSelectionAnchor(partID: partID, blockID: blockID, point: point))
+    }
     let bubbleContent = VStack(alignment: .leading, spacing: 8) {
       if includeMessageExtras && showsSenderHeader {
         HStack(spacing: 6) {
@@ -469,6 +485,7 @@ private struct MessageBubbleContent: View, @MainActor Equatable {
         .foregroundStyleIfPresent(plainBodyForegroundStyle)
         .fixedSize(horizontal: false, vertical: true)
         .id(searchHighlight)
+        .messageTextSelectionGesture(selectText)
         .messageScrollBounce()
       } else if usesMarkdown {
         MarkdownContentView(
@@ -476,7 +493,8 @@ private struct MessageBubbleContent: View, @MainActor Equatable {
           appearance: appearance,
           fontFamily: messageFontFamily,
           allowsTextSelection: false,
-          renderImages: renderImages
+          renderImages: renderImages,
+          onSelectText: selectText
         )
         .environment(\.isStreamingResponse, isStreamingTail && isStreaming && message.role == .assistant
           && !isFullChatScreenshotRendering)
@@ -490,6 +508,7 @@ private struct MessageBubbleContent: View, @MainActor Equatable {
           .environment(\.isStreamingResponse, isStreamingTail && isStreaming && message.role == .assistant
             && !isFullChatScreenshotRendering)
           .fixedSize(horizontal: false, vertical: true)
+          .messageTextSelectionGesture(selectText)
           .messageScrollBounce()
       }
       if allowsProgressiveReveal && (userPreview != nil || previewSteps > 1) {
@@ -747,7 +766,29 @@ private struct MessageBubbleContent: View, @MainActor Equatable {
     return nil
   }
 
-  private func messageContextMenu(visibleText: String) -> UIMenu {
+  private func beginTextSelection(
+    in prepared: PreparedMessageContent,
+    canRenderMarkdown: Bool,
+    anchor: MessageSelectionAnchor? = nil
+  ) {
+    let visibleParts = prepared.parts.compactMap { part -> (Int, String)? in
+      guard case .visible(let id, let text) = part, !text.isEmpty else { return nil }
+      return (id, text)
+    }
+    let parts = prepared.parts.isEmpty && !prepared.hideBubble
+      ? [(0, prepared.visibleText)] : visibleParts
+    let sections = parts.map { partID, text in
+      let usesMarkdown = usesMarkdown(for: text, canRenderMarkdown: canRenderMarkdown)
+      return MessageSelectionDocument.Section(
+        id: partID, text: text,
+        blocks: usesMarkdown ? MarkdownParser.blocks(from: text) : nil)
+    }
+    textSelection = MessageSelectionDocument(
+      sections: sections, appearance: appearance,
+      fontFamily: appearance.fontFamily(for: message.role), anchor: anchor)
+  }
+
+  private func messageContextMenu(visibleText: String, onSelectText: @escaping () -> Void) -> UIMenu {
     var shortcuts: [UIMenuElement] = []
     if let onToggleBookmark = actions.onToggleBookmark {
       shortcuts.append(MessageActionMenus.action(
@@ -780,9 +821,13 @@ private struct MessageBubbleContent: View, @MainActor Equatable {
     var sections: [UIMenuElement] = [shortcutRow]
 
     var editing: [UIMenuElement] = []
+    if !visibleText.isEmpty {
+      editing.append(MessageActionMenus.action(
+        "Select Text", systemImage: "text.cursor", perform: onSelectText))
+    }
     if let onBeginSelection = actions.onBeginSelection {
       editing.append(MessageActionMenus.action(
-        "Select…", systemImage: "checkmark.circle", perform: onBeginSelection))
+        "Select Messages…", systemImage: "checkmark.circle", perform: onBeginSelection))
     }
     for (index, attachment) in imageAttachments.enumerated() {
       editing.append(MessageActionMenus.action(
@@ -3165,6 +3210,7 @@ struct MarkdownContentView: View {
   let uiForegroundColor: UIColor?
   let renderImages: Bool
   let italic: Bool
+  var onSelectText: ((Int, CGPoint) -> Void)? = nil
 
   init(
     text: String,
@@ -3194,7 +3240,8 @@ struct MarkdownContentView: View {
     foregroundStyle: Color? = nil,
     uiForegroundColor: UIColor? = nil,
     renderImages: Bool = true,
-    italic: Bool = false
+    italic: Bool = false,
+    onSelectText: ((Int, CGPoint) -> Void)? = nil
   ) {
     self.blocks = blocks
     self.appearance = appearance
@@ -3204,6 +3251,7 @@ struct MarkdownContentView: View {
     self.uiForegroundColor = uiForegroundColor
     self.renderImages = renderImages
     self.italic = italic
+    self.onSelectText = onSelectText
   }
 
   var body: some View {
@@ -3214,6 +3262,7 @@ struct MarkdownContentView: View {
         default: true
         }
         blockView(block)
+          .messageTextSelectionGesture(onSelectText, blockID: block.id)
           .streamingResponseTail(block.id == blocks.last?.id)
           .messageScrollBounce(enabled: bouncesAsBlock)
       }
@@ -4262,7 +4311,7 @@ private enum MarkdownInlineAttributedCache {
 }
 
 @MainActor
-private func attributedInlineMarkdown(_ value: String, strongFont: Font? = nil) -> AttributedString
+func attributedInlineMarkdown(_ value: String, strongFont: Font? = nil) -> AttributedString
 {
   var attributed = MarkdownInlineAttributedCache.baseAttributedString(for: value)
   guard let strongFont else { return attributed }
