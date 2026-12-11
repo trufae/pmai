@@ -44,6 +44,7 @@ extension MaiCLI {
     /// `/hey` replaces this prompt once cancellation has finished.
     var restartPrompt: AgentMessage?
     var notifyParent = false
+    var autoModel: AutoModelInvocation? = nil
   }
 
   private struct REPLRestart {
@@ -1573,7 +1574,7 @@ extension MaiCLI {
 
     func beginTurn(
       _ request: AgentRequest, process pid: AgentPID, kind: REPLTurnKind, chatID: UUID? = nil,
-      ownerChatID: UUID? = nil, notifyParent: Bool = false
+      ownerChatID: UUID? = nil, notifyParent: Bool = false, autoModel: AutoModelInvocation? = nil
     ) async {
       let chatID = kind == .chat ? (chatID ?? session.id) : nil
       let ownerChatID = chatID ?? ownerChatID ?? session.id
@@ -1621,7 +1622,7 @@ extension MaiCLI {
         return try await withTaskCancellationHandler {
           try await REPLChatScope.$id.withValue(ownerChatID) {
             try await FileAccessLog.$current.withValue(fileAccessLog) {
-              try await runtime.run(request, process: pid, deliverToParent: notifyParent) { event in
+              try await runtime.run(request, process: pid, deliverToParent: notifyParent, autoModel: autoModel) { event in
                 if let chatID, event.terminalContext.pid == pid {
                   await remoteChat.record(event, chatID: chatID)
                 }
@@ -1641,7 +1642,7 @@ extension MaiCLI {
       let turn = REPLTurn(
         task: task, interrupt: interrupt, started: ContinuousClock.now, pid: pid, kind: kind,
         chatID: chatID, ownerChatID: ownerChatID, sent: request.messages, request: request, redactor: redactor,
-        output: output, redirection: redirection, notifyParent: notifyParent
+        output: output, redirection: redirection, notifyParent: notifyParent, autoModel: autoModel
       )
       if kind == .btw {
         loop.btwTurns[pid] = turn
@@ -1763,7 +1764,7 @@ extension MaiCLI {
             terminal: terminal) else { return }
           await beginTurn(
             restart.request, process: turn.pid, kind: turn.kind, chatID: turn.chatID,
-            ownerChatID: turn.ownerChatID, notifyParent: turn.notifyParent)
+            ownerChatID: turn.ownerChatID, notifyParent: turn.notifyParent, autoModel: turn.autoModel)
         }
       }
     }
@@ -1771,7 +1772,9 @@ extension MaiCLI {
     /// Starts one turn with whatever is queued for the chat followed by the
     /// texts just typed. The turn runs in its own task; the loop hears about
     /// its end as an event.
-    func startTurn(_ texts: [String], ignoringQueue: Bool = false) async {
+    func startTurn(
+      _ texts: [String], ignoringQueue: Bool = false, autoModel: AutoModelInvocation? = nil
+    ) async {
       guard !session.profile.provider.rawValue.isEmpty else {
         await terminal.line("No provider selected. Type /about for setup commands.")
         return
@@ -1801,7 +1804,7 @@ extension MaiCLI {
       session.refreshTitle(from: messages[0].text)
       var request = chatRequest()
       request.ignoredQueuedMessageIDs = held
-      await beginTurn(request, process: pid, kind: .chat)
+      await beginTurn(request, process: pid, kind: .chat, autoModel: autoModel)
     }
 
     /// The chat's whole local history. The runtime redacts every provider
@@ -1833,6 +1836,8 @@ extension MaiCLI {
         context: profile.context,
         sessionID: session.sessionID)
       request.goal = session.goal?.isActive == true ? session.goal : nil
+      request.autoModelMode = profile.autoModelMode
+      request.autoModelSettings = configuration?.autoModel
       return request
     }
 
@@ -4015,6 +4020,15 @@ extension MaiCLI {
         func handleSlashCommand() async -> Bool {
           let command = text.split(maxSplits: 1, whereSeparator: \Character.isWhitespace)
           let name = String(command[0])
+          if let (invocation, prompt) = AutoModelInvocation.parse(text), !prompt.isEmpty {
+            if activeTurn != nil || modalPrompt(for: session.id) != nil {
+              await terminal.line("/AM needs an idle chat.")
+            } else {
+              await startTurn([prompt], autoModel: invocation)
+            }
+            await releaseIfIdle(workspace: workspace)
+            return false
+          }
           let submittedArgument =
             command.count > 1
             ? command[1].trimmingCharacters(in: .whitespacesAndNewlines) : ""

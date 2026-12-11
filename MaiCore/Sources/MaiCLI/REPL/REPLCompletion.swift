@@ -139,6 +139,8 @@ extension MaiCLI {
       "/path sensitive ask", "/path sensitive deny", "/path sensitive allow",
       "/path symlinks ask", "/path symlinks deny", "/path symlinks allow",
       "/path hidden ask", "/path hidden deny", "/path hidden allow",
+      "/am ", "/am fast ", "/am coding ", "/am hard ", "/am cheap ",
+      "/am --mode ", "/am --decision ", "/am --profile ",
       "/models ", "/provider ", "/provider list", "/provider use ", "/provider add ", "/provider del ", "/provider rename ",
       "/scan", "/scan --help", "/help scan", "/provider scan ",
       "/provider edit", "/edit provider",

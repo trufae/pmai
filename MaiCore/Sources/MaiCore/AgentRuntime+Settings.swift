@@ -79,6 +79,9 @@ extension AgentRuntime {
     guard let info = await supervisor.info(process), !info.state.isTerminal
     else { return false }
     if var current = liveRequests[process] {
+      if current.provider != request.provider || current.model != request.model {
+        autoModelTargets[process] = nil
+      }
       current.applyRuntimeSettings(from: request)
       liveRequests[process] = current
       await runBudgets[process]?.update(limits: current.limits)
@@ -214,6 +217,15 @@ extension AgentRuntime {
       }
     }
     liveRequests[pid] = current
+    if let target = autoModelTargets[pid],
+      providers[target.provider] != nil,
+      current.provider != target.provider || current.model != target.model
+    {
+      current.options.contextWindowTokens = nil
+      if current.provider != target.provider { current.options.additional = [:] }
+      current.provider = target.provider
+      current.model = target.model
+    }
     return current
   }
 
@@ -239,6 +251,7 @@ extension AgentRuntime {
       conversationRequests[pid] = request
     }
     liveRequests[pid] = nil
+    autoModelTargets[pid] = nil
     derivedRuns[pid] = nil
     runBudgets[pid] = nil
     pendingReconfigurations[pid] = nil
@@ -333,6 +346,8 @@ extension AgentRequest {
     autocompact = other.autocompact
     context = other.context
     systemContext = other.systemContext
+    autoModelMode = other.autoModelMode
+    autoModelSettings = other.autoModelSettings
   }
 
   mutating func applyRuntimeSettings(from definition: AgentDefinition) {
@@ -356,6 +371,7 @@ extension AgentRequest {
     autocompact = definition.autocompact
     context = definition.context
     systemContext = definition.systemContext
+    autoModelMode = definition.autoModelMode
   }
 }
 

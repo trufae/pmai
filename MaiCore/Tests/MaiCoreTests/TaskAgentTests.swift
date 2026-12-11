@@ -629,3 +629,127 @@ func systemOneOptIn() async throws {
       .init(provider: "primary", messages: [.user("echo")], toolNames: ["echo"]))
   }
 }
+
+@Test("AutoModel routes an explicit prompt without changing subsequent replies")
+func autoModelOneShot() async throws {
+  let runtime = AgentRuntime()
+  let chat = TaskFixtureProvider(id: "chat", responses: [.init(message: .assistant("default"))])
+  let local = TaskFixtureProvider(id: "local", responses: [.init(message: .assistant("1"))])
+  let target = TaskFixtureProvider(
+    id: "target", responses: [.init(message: .assistant("routed")), .init(message: .assistant("forced"))])
+  try await runtime.register(chat)
+  try await runtime.register(local)
+  try await runtime.register(target)
+
+  var request = AgentRequest(agentID: "main", provider: "chat", model: "base", messages: [.user("Original task")])
+  var settings = AutoModelSettings()
+  settings.decisionModel = "local::classify"
+  settings[.coding] = "target::code"
+  request.autoModelSettings = settings
+
+  let command = try #require(AutoModelInvocation.parse("/AM Original task"))
+  #expect(command.1 == "Original task")
+  let routed = try await runtime.run(request, autoModel: command.0)
+  #expect(routed.response.text == "routed")
+  let decision = try #require(await local.requests.first)
+  #expect(decision.model == "classify")
+  #expect(decision.tools.isEmpty)
+  #expect(decision.messages.last?.text.contains("Original task") == true)
+  #expect(decision.stream == false)
+  #expect(await target.requests.first?.model == "code")
+
+  request.messages = routed.transcript + [.user("Follow-up")]
+  let plain = try await runtime.run(request)
+  #expect(plain.response.text == "default")
+  #expect(await local.requests.count == 1)
+
+  let forced = try await runtime.run(request, autoModel: .profile(.coding))
+  #expect(forced.response.text == "forced")
+  #expect(await local.requests.count == 1)
+}
+
+@Test("First-prompt routing survives a saved chat and a one-off override")
+func autoModelFirstPrompt() async throws {
+  let runtime = AgentRuntime()
+  let chat = TaskFixtureProvider(id: "chat", responses: [.init(message: .assistant("unchanged"))])
+  let local = TaskFixtureProvider(id: "local", responses: [.init(message: .assistant("1"))])
+  let target = TaskFixtureProvider(
+    id: "target", responses: [.init(message: .assistant("first")), .init(message: .assistant("follow-up"))])
+  try await runtime.register(chat)
+  try await runtime.register(local)
+  try await runtime.register(target)
+  let settings = try JSONDecoder().decode(AutoModelSettings.self,
+    from: Data(#"{"decisionModel":"local::classify","profiles":{"fast":"target::small","hard":"chat::large"}}"#.utf8))
+  var request = AgentRequest(agentID: "main", provider: "chat", model: "base", messages: [.user("First")])
+  request.autoModelSettings = settings
+  request.autoModelMode = .first
+  let first = try await runtime.run(request)
+  #expect(first.response.text == "first")
+
+  request.messages = try JSONDecoder().decode([AgentMessage].self, from: JSONEncoder().encode(first.transcript))
+  request.messages.append(.user("One-off"))
+  let override = try await runtime.run(request, autoModel: .profile(.hard))
+  #expect(override.response.text == "unchanged")
+  #expect(await chat.requests.first?.model == "large")
+
+  request.messages = override.transcript + [.user("Follow up")]
+  let followUp = try await runtime.run(request)
+  #expect(followUp.response.text == "follow-up")
+  #expect(await local.requests.count == 1)
+  #expect(await target.requests.map(\.model) == ["small", "small"])
+}
+
+@Test("Turn routing keeps the current model when the decision is outside the candidate list")
+func autoModelEachTurn() async throws {
+  let runtime = AgentRuntime()
+  let chat = TaskFixtureProvider(id: "chat", responses: [.init(message: .assistant("default"))])
+  let local = TaskFixtureProvider(
+    id: "local", responses: [.init(message: .assistant("1")), .init(message: .assistant("99"))])
+  let target = TaskFixtureProvider(id: "target", responses: [.init(message: .assistant("routed"))])
+  try await runtime.register(chat)
+  try await runtime.register(local)
+  try await runtime.register(target)
+  var request = AgentRequest(agentID: "main", provider: "chat", model: "base", messages: [.user("First")])
+  var settings = AutoModelSettings()
+  settings.mode = .turn
+  settings.decisionModel = "local::classify"
+  settings[.fast] = "target::small"
+  request.autoModelSettings = settings
+  let first = try await runtime.run(request)
+  #expect(first.response.text == "routed")
+  request.messages = first.transcript + [.user("Second")]
+  let second = try await runtime.run(request)
+  #expect(second.response.text == "default")
+  #expect(await local.requests.count == 2)
+}
+
+@Test("Only opted-in named subagents get the decision model", arguments: [false, true])
+func autoModelSubagent(optedIn: Bool) async throws {
+  let runtime = AgentRuntime()
+  let child = TaskFixtureProvider(id: "child", responses: [.init(message: .assistant("standard"))])
+  let local = TaskFixtureProvider(id: "local", responses: [.init(message: .assistant("1"))])
+  let target = TaskFixtureProvider(id: "target", responses: [.init(message: .assistant("routed"))])
+  try await runtime.register(child)
+  try await runtime.register(local)
+  try await runtime.register(target)
+  try await runtime.register(agent: AgentDefinition(id: "worker", autoModelMode: optedIn ? .turn : nil,
+    provider: "child", model: "base"))
+
+  let parent = await runtime.allocateProcess(agentID: "parent")
+  let context = AgentEventContext(runID: UUID(), parentRunID: nil, agentID: "parent", depth: 0, pid: parent)
+  var request = AgentRequest(agentID: "parent", provider: "child",
+    messages: [.user("Delegate work")], subagentNames: ["worker"])
+  var settings = AutoModelSettings()
+  settings.mode = .turn
+  settings.decisionModel = "local::classify"
+  settings[.fast] = "target::small"
+  request.autoModelSettings = settings
+  let call = ToolCall(id: "delegate", name: AgentProcessTools.startToolName,
+    arguments: .object(["agent": .string("worker"), "task": .string("Summarize this task")]))
+  let result = await runtime.startAgent(call, legacyName: call.name, request: request,
+    parent: context, depth: 0, emit: { _ in })
+  #expect(!result.isError)
+  #expect(await local.requests.count == (optedIn ? 1 : 0))
+  #expect(await child.requests.count == (optedIn ? 0 : 1))
+  #expect(await target.requests.count == (optedIn ? 1 : 0))
+}

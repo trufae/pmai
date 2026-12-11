@@ -64,6 +64,9 @@ extension MaiCLI {
     services: REPLServices
   ) async throws -> String {
     let command = line.split(maxSplits: 1, whereSeparator: \Character.isWhitespace).map(String.init)
+    if let name = command.first?.lowercased(), ["/am", "/automodel"].contains(name) {
+      return "Only the person at the REPL can use /AM or change automatic model selection."
+    }
     if command.first == "/reminders" {
       return "Use the Reminders tool group to manage reminders from an agent."
     }
@@ -276,6 +279,10 @@ extension MaiCLI {
       }
     case "/scan":
       await handleScanCommand(argument, terminal: terminal)
+    case let name where ["/am", "/automodel"].contains(name.lowercased()):
+      await handleAutoModelCommand(
+        argument, session: &session, configuration: &configuration,
+        configurationPath: services.configurationPath, runtime: runtime, terminal: terminal)
     case "/models":
       if ["--help", "-h"].contains(argument) {
         await terminal.line(REPLModelListOptions.usage)
