@@ -23,6 +23,10 @@ extension AppearanceSettings {
     .system(size: Self.clampedFontSize(fontSize - 1), design: .monospaced)
   }
 
+  var codeUIFont: UIFont {
+    .monospacedSystemFont(ofSize: Self.clampedFontSize(fontSize - 1), weight: .regular)
+  }
+
   var tintColor: Color? {
     tint.color
   }

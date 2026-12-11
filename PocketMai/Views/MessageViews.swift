@@ -202,7 +202,7 @@ private struct MessageBubbleContent: View, @MainActor Equatable {
   var isWaitingForResponse: Bool = false
   var showsResponsePlaceholder: Bool = true
   @State private var textDraft: MessageTextDraft?
-  @State private var textSelection: MessageSelectionDocument?
+  @State private var textSelection = InlineMessageSelection()
   @State private var selectedTextAttachment: ChatAttachment?
   @State private var selectedImageAttachment: ChatAttachment?
   @State private var imageSaveNotice: ToastNotice?
@@ -266,10 +266,6 @@ private struct MessageBubbleContent: View, @MainActor Equatable {
       ? 0
       : min(renderedPartStartIndex ?? tailStart, tailStart)
 
-    let selectText: (MessageSelectionAnchor) -> Void = { anchor in
-      beginTextSelection(in: prepared, canRenderMarkdown: canRenderMarkdown, anchor: anchor)
-    }
-
     VStack(alignment: isUser ? .trailing : .leading, spacing: 6) {
       if message.isPinned {
         Text("📌 Pinned")
@@ -288,9 +284,9 @@ private struct MessageBubbleContent: View, @MainActor Equatable {
             partID: part.id,
             visiblePartIndex: prepared.visiblePartIndex(at: index),
             includeMessageExtras: index == prepared.firstVisiblePartIndex,
-            isStreamingTail: index == prepared.parts.count - 1,
-            onSelectText: selectText
+            isStreamingTail: index == prepared.parts.count - 1
           )
+          .messageSelectionOrder(index)
           .id(ResponseScrollTarget(messageID: message.id, partID: part.id))
         default:
           MessageActivityGroup(
@@ -304,6 +300,7 @@ private struct MessageBubbleContent: View, @MainActor Equatable {
               activityPart(part, in: prepared, canRenderMarkdown: canRenderMarkdown)
             }
           }
+          .environment(\.inlineMessageSelection, nil)
           .messageScrollBounce()
         }
       }
@@ -313,9 +310,9 @@ private struct MessageBubbleContent: View, @MainActor Equatable {
           canRenderMarkdown: canRenderMarkdown,
           partID: 0,
           visiblePartIndex: 0,
-          includeMessageExtras: true,
-          onSelectText: selectText
+          includeMessageExtras: true
         )
+        .messageSelectionOrder(0)
       }
       if message.role == .assistant,
         let summary = message.voiceoverText,
@@ -328,13 +325,21 @@ private struct MessageBubbleContent: View, @MainActor Equatable {
       }
     }
     .frame(maxWidth: .infinity, alignment: isUser ? .trailing : .leading)
-    .messageActionsMenu {
-      messageContextMenu(visibleText: prepared.visibleText) {
-        beginTextSelection(in: prepared, canRenderMarkdown: canRenderMarkdown)
+    .environment(\.inlineMessageSelection, isFullChatScreenshotRendering ? nil : textSelection)
+    .overlay {
+      if !isFullChatScreenshotRendering {
+        MessageSelectionOverlay(selection: textSelection)
       }
     }
-    .sheet(item: $textSelection) { document in
-      RenderedMessageSelectionSheet(document: document)
+    .gesture(MessageSelectionTap { point in
+      if !isFullChatScreenshotRendering { textSelection.begin(at: point) }
+    })
+    .messageActionsMenu(enabled: { !textSelection.hasSelection }) { context in
+      messageContextMenu(visibleText: prepared.visibleText) {
+        context.afterDismissal {
+          textSelection.begin(at: context.windowLocation, useFirstWord: true)
+        }
+      }
     }
     .sheet(item: $textDraft) { draft in
       MessageTextSelectionSheet(
@@ -419,8 +424,7 @@ private struct MessageBubbleContent: View, @MainActor Equatable {
     partID: Int,
     visiblePartIndex: Int,
     includeMessageExtras: Bool = true,
-    isStreamingTail: Bool = true,
-    onSelectText: @escaping (MessageSelectionAnchor) -> Void
+    isStreamingTail: Bool = true
   )
     -> some View
   {
@@ -439,9 +443,6 @@ private struct MessageBubbleContent: View, @MainActor Equatable {
     let usesMarkdown = usesMarkdown(for: bubbleText, canRenderMarkdown: canRenderMarkdown)
     let markdownBlocks = markdownBlocks(
       for: bubbleText, usesMarkdown: usesMarkdown, partID: partID)
-    let selectText: ((Int, CGPoint) -> Void)? = isFullChatScreenshotRendering ? nil : { blockID, point in
-      onSelectText(MessageSelectionAnchor(partID: partID, blockID: blockID, point: point))
-    }
     let bubbleContent = VStack(alignment: .leading, spacing: 8) {
       if includeMessageExtras && showsSenderHeader {
         HStack(spacing: 6) {
@@ -476,39 +477,35 @@ private struct MessageBubbleContent: View, @MainActor Equatable {
       } else if let searchHighlight,
         searchHighlight.visiblePartIndex == visiblePartIndex
       {
-        Text(
-          searchHighlight.attributedText(
-            in: MessageContentFilter.markdownPlainText(from: visibleText))
-        )
-        .font(messageFont)
-        .lineSpacing(CGFloat(appearance.lineSpacing))
-        .foregroundStyleIfPresent(plainBodyForegroundStyle)
-        .fixedSize(horizontal: false, vertical: true)
-        .id(searchHighlight)
-        .messageTextSelectionGesture(selectText)
-        .messageScrollBounce()
+        MessageBodyText(
+          value: searchHighlight.attributedText(
+            in: MessageContentFilter.markdownPlainText(from: visibleText)),
+          font: messageFont, uiFont: appearance.uiFont(for: message.role),
+          lineSpacing: appearance.lineSpacing, color: plainBodyForegroundStyle,
+          uiColor: message.role == .assistant ? markdownBodyUIColor : .label)
+          .fixedSize(horizontal: false, vertical: true)
+          .id(searchHighlight)
+          .messageScrollBounce()
       } else if usesMarkdown {
         MarkdownContentView(
           blocks: markdownBlocks,
           appearance: appearance,
           fontFamily: messageFontFamily,
           allowsTextSelection: false,
-          renderImages: renderImages,
-          onSelectText: selectText
+          renderImages: renderImages
         )
         .environment(\.isStreamingResponse, isStreamingTail && isStreaming && message.role == .assistant
           && !isFullChatScreenshotRendering)
         .fixedSize(horizontal: false, vertical: true)
       } else {
-        Text(bubbleText)
-          .font(messageFont)
-          .lineSpacing(CGFloat(appearance.lineSpacing))
-          .foregroundStyleIfPresent(plainBodyForegroundStyle)
-          .streamingTextReveal(bubbleText)
+        MessageBodyText(
+          value: AttributedString(bubbleText),
+          font: messageFont, uiFont: appearance.uiFont(for: message.role),
+          lineSpacing: appearance.lineSpacing, color: plainBodyForegroundStyle,
+          uiColor: message.role == .assistant ? markdownBodyUIColor : .label)
           .environment(\.isStreamingResponse, isStreamingTail && isStreaming && message.role == .assistant
             && !isFullChatScreenshotRendering)
           .fixedSize(horizontal: false, vertical: true)
-          .messageTextSelectionGesture(selectText)
           .messageScrollBounce()
       }
       if allowsProgressiveReveal && (userPreview != nil || previewSteps > 1) {
@@ -764,28 +761,6 @@ private struct MessageBubbleContent: View, @MainActor Equatable {
       searchStart = range.upperBound
     }
     return nil
-  }
-
-  private func beginTextSelection(
-    in prepared: PreparedMessageContent,
-    canRenderMarkdown: Bool,
-    anchor: MessageSelectionAnchor? = nil
-  ) {
-    let visibleParts = prepared.parts.compactMap { part -> (Int, String)? in
-      guard case .visible(let id, let text) = part, !text.isEmpty else { return nil }
-      return (id, text)
-    }
-    let parts = prepared.parts.isEmpty && !prepared.hideBubble
-      ? [(0, prepared.visibleText)] : visibleParts
-    let sections = parts.map { partID, text in
-      let usesMarkdown = usesMarkdown(for: text, canRenderMarkdown: canRenderMarkdown)
-      return MessageSelectionDocument.Section(
-        id: partID, text: text,
-        blocks: usesMarkdown ? MarkdownParser.blocks(from: text) : nil)
-    }
-    textSelection = MessageSelectionDocument(
-      sections: sections, appearance: appearance,
-      fontFamily: appearance.fontFamily(for: message.role), anchor: anchor)
   }
 
   private func messageContextMenu(visibleText: String, onSelectText: @escaping () -> Void) -> UIMenu {
@@ -3210,7 +3185,6 @@ struct MarkdownContentView: View {
   let uiForegroundColor: UIColor?
   let renderImages: Bool
   let italic: Bool
-  var onSelectText: ((Int, CGPoint) -> Void)? = nil
 
   init(
     text: String,
@@ -3240,8 +3214,7 @@ struct MarkdownContentView: View {
     foregroundStyle: Color? = nil,
     uiForegroundColor: UIColor? = nil,
     renderImages: Bool = true,
-    italic: Bool = false,
-    onSelectText: ((Int, CGPoint) -> Void)? = nil
+    italic: Bool = false
   ) {
     self.blocks = blocks
     self.appearance = appearance
@@ -3251,7 +3224,6 @@ struct MarkdownContentView: View {
     self.uiForegroundColor = uiForegroundColor
     self.renderImages = renderImages
     self.italic = italic
-    self.onSelectText = onSelectText
   }
 
   var body: some View {
@@ -3262,7 +3234,7 @@ struct MarkdownContentView: View {
         default: true
         }
         blockView(block)
-          .messageTextSelectionGesture(onSelectText, blockID: block.id)
+          .messageSelectionOrder(block.id)
           .streamingResponseTail(block.id == blocks.last?.id)
           .messageScrollBounce(enabled: bouncesAsBlock)
       }
@@ -3284,6 +3256,7 @@ struct MarkdownContentView: View {
         uiForegroundColor: uiForegroundColor,
         italic: italic
       )
+      .transformEnvironment(\.messageSelectionLocation) { $0.heading = level }
       .fixedSize(horizontal: false, vertical: true)
     case .text(let value):
       MarkdownInlineText(
@@ -3498,6 +3471,8 @@ private struct MarkdownInlineSegmentedText: View {
               italic: italic
             )
             .frame(maxWidth: .infinity, alignment: swiftUIAlignment)
+            .messageSelectionOrder(index)
+            .transformEnvironment(\.messageSelectionLocation) { if index != 0 { $0.prefix = "" } }
             .streamingResponseTail(index == segments.count - 1)
           }
         case .image(let image):
@@ -3527,6 +3502,7 @@ private struct MarkdownInlineSegmentedText: View {
 
 private struct MarkdownPlainInlineText: View {
   @Environment(\.isFullChatScreenshotRendering) private var isFullChatScreenshotRendering
+  @Environment(\.inlineMessageSelection) private var inlineMessageSelection
 
   let value: String
   let appearance: AppearanceSettings
@@ -3546,20 +3522,25 @@ private struct MarkdownPlainInlineText: View {
     let containsLink = MarkdownInlineLinkScanner.containsLink(value)
     // Links are rendered through the UITextView-backed view so taps and
     // link long-presses are handled before the bubble background menu.
-    if textAlignment.isLeading && allowsPlatformTextView && !isFullChatScreenshotRendering
-      && (justified || containsLink)
+    if inlineMessageSelection != nil || (textAlignment.isLeading && allowsPlatformTextView
+      && !isFullChatScreenshotRendering && (justified || containsLink))
     {
+      let alignment: NSTextAlignment = switch textAlignment {
+      case .leading where justified && allowsPlatformTextView: .justified
+      case .center: .center
+      case .trailing: .right
+      default: .natural
+      }
       JustifiedMarkdownTextView(
-        value: value,
+        content: .markdown(value),
         font: uiFont.italicizedIf(italic),
         lineSpacing: appearance.lineSpacing,
-        alignment: justified ? .justified : .natural,
+        alignment: alignment,
         allowsTextSelection: allowsTextSelection,
         allowsLinkInteraction: containsLink,
         foregroundColor: uiForegroundColor ?? .label,
         strikethrough: strikethrough
       )
-      .frame(maxWidth: .infinity, alignment: .leading)
       .alignmentGuide(.firstTextBaseline) { dimensions in
         dimensions[.top] + uiFont.ascender
       }
@@ -4029,11 +4010,45 @@ extension TextAlignment {
   }
 }
 
+private struct MessageBodyText: View {
+  @Environment(\.inlineMessageSelection) private var inlineMessageSelection
+  var value: AttributedString
+  let font: Font
+  let uiFont: UIFont
+  let lineSpacing: Double
+  var color: Color? = nil
+  var uiColor: UIColor = .label
+  var allowsTextSelection = false
+
+  var body: some View {
+    if inlineMessageSelection != nil {
+      JustifiedMarkdownTextView(
+        content: .attributed(value), font: uiFont, lineSpacing: lineSpacing,
+        alignment: .natural, allowsTextSelection: false,
+        allowsLinkInteraction: false, foregroundColor: uiColor, strikethrough: false)
+    } else {
+      Text(value)
+        .font(font)
+        .lineSpacing(CGFloat(lineSpacing))
+        .foregroundStyleIfPresent(color)
+        .textSelectionIfEnabled(allowsTextSelection)
+        .streamingTextReveal(String(value.characters))
+    }
+  }
+}
+
 private struct JustifiedMarkdownTextView: UIViewRepresentable {
+  enum Content: Equatable {
+    case markdown(String)
+    case attributed(AttributedString)
+  }
+
+  @Environment(\.inlineMessageSelection) private var inlineMessageSelection
+  @Environment(\.messageSelectionLocation) private var messageSelectionLocation
   @Environment(\.isStreamingResponse) private var streaming
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.scenePhase) private var scenePhase
-  let value: String
+  let content: Content
   let font: UIFont
   let lineSpacing: Double
   var alignment: NSTextAlignment = .justified
@@ -4089,32 +4104,44 @@ private struct JustifiedMarkdownTextView: UIViewRepresentable {
 
   private func configure(_ textView: LinkHitTestingTextView, coordinator: Coordinator) {
     if coordinator.needsAttributedTextUpdate(
-      value: value,
+      content: content,
       font: font,
       lineSpacing: lineSpacing,
       alignment: alignment,
       foregroundColor: foregroundColor,
       strikethrough: strikethrough)
     {
-      textView.attributedText = nsAttributedInlineMarkdown(
-        value,
-        font: font,
-        lineSpacing: lineSpacing,
-        alignment: alignment,
-        foregroundColor: foregroundColor,
-        strikethrough: strikethrough)
+      switch content {
+      case .markdown(let value):
+        textView.attributedText = nsAttributedInlineMarkdown(
+          value, font: font, lineSpacing: lineSpacing, alignment: alignment,
+          foregroundColor: foregroundColor, strikethrough: strikethrough)
+      case .attributed(let value):
+        textView.attributedText = nsMessageText(
+          value, font: font, lineSpacing: lineSpacing, alignment: alignment,
+          foregroundColor: foregroundColor, strikethrough: strikethrough)
+      }
     }
-    textView.allowsTextInteraction = allowsTextSelection
+    if textView.inlineSelection !== inlineMessageSelection {
+      textView.inlineSelection?.unregister(textView)
+      textView.inlineSelection = inlineMessageSelection
+    }
+    inlineMessageSelection?.register(textView, location: messageSelectionLocation)
+    textView.allowsTextInteraction = allowsTextSelection && inlineMessageSelection == nil
     textView.allowsLinkInteraction = allowsLinkInteraction
-    textView.textDragInteraction?.isEnabled = allowsTextSelection
-    textView.isSelectable = allowsTextSelection || allowsLinkInteraction
-    textView.isUserInteractionEnabled = allowsTextSelection || allowsLinkInteraction
+    textView.textDragInteraction?.isEnabled = textView.allowsTextInteraction
+    textView.isSelectable = textView.allowsTextInteraction || allowsLinkInteraction
+    textView.isUserInteractionEnabled = textView.isSelectable
     textView.streamingMask.update(textView.text ?? "",
       enabled: streaming && !reduceMotion && scenePhase == .active)
   }
 
+  static func dismantleUIView(_ textView: LinkHitTestingTextView, coordinator: Coordinator) {
+    textView.inlineSelection?.unregister(textView)
+  }
+
   final class Coordinator: NSObject, UITextViewDelegate {
-    private var value: String?
+    private var content: Content?
     private var font: UIFont?
     private var lineSpacing: Double?
     private var alignment: NSTextAlignment?
@@ -4122,21 +4149,21 @@ private struct JustifiedMarkdownTextView: UIViewRepresentable {
     private var strikethrough: Bool?
 
     func needsAttributedTextUpdate(
-      value: String,
+      content: Content,
       font: UIFont,
       lineSpacing: Double,
       alignment: NSTextAlignment,
       foregroundColor: UIColor,
       strikethrough: Bool
     ) -> Bool {
-      guard self.value == value,
+      guard self.content == content,
         self.font?.isEqual(font) == true,
         self.lineSpacing == lineSpacing,
         self.alignment == alignment,
         self.foregroundColor?.isEqual(foregroundColor) == true,
         self.strikethrough == strikethrough
       else {
-        self.value = value
+        self.content = content
         self.font = font
         self.lineSpacing = lineSpacing
         self.alignment = alignment
@@ -4175,7 +4202,8 @@ private struct JustifiedMarkdownTextView: UIViewRepresentable {
   }
 }
 
-private final class LinkHitTestingTextView: UITextView {
+final class LinkHitTestingTextView: UITextView {
+  weak var inlineSelection: InlineMessageSelection?
   let streamingMask = StreamingTextMask()
   var allowsTextInteraction = false
   var allowsLinkInteraction = false
@@ -4196,34 +4224,48 @@ private final class LinkHitTestingTextView: UITextView {
     return allowsLinkInteraction && linkURL(at: point) != nil
   }
 
-  private func linkURL(at point: CGPoint) -> URL? {
-    guard textStorage.length > 0 else { return nil }
-    layoutManager.ensureLayout(for: textContainer)
+  var visibleBoundsInWindow: CGRect {
+    var visible = convert(bounds, to: nil)
+    var ancestor = superview
+    while let view = ancestor {
+      if view.clipsToBounds { visible = visible.intersection(view.convert(view.bounds, to: nil)) }
+      ancestor = view.superview
+    }
+    return visible
+  }
 
-    let textContainerPoint = CGPoint(
-      x: point.x - textContainerInset.left,
-      y: point.y - textContainerInset.top
-    )
-    let glyphRange = layoutManager.glyphRange(for: textContainer)
-    guard glyphRange.length > 0 else { return nil }
-
-    let glyphIndex = layoutManager.glyphIndex(for: textContainerPoint, in: textContainer)
-    guard NSLocationInRange(glyphIndex, glyphRange) else { return nil }
-
-    let glyphRect = layoutManager.boundingRect(
-      forGlyphRange: NSRange(location: glyphIndex, length: 1),
-      in: textContainer)
-    guard glyphRect.insetBy(dx: -3, dy: -6).contains(textContainerPoint) else {
+  func wordRange(at point: CGPoint) -> NSRange? {
+    guard let character = hitCharacter(at: point) else { return nil }
+    let index = offset(from: beginningOfDocument, to: character.start)
+    let string = textStorage.string as NSString
+    guard index >= 0, index < string.length else { return nil }
+    let cluster = string.rangeOfComposedCharacterSequence(at: index)
+    guard !string.substring(with: cluster).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
       return nil
     }
+    if let word = tokenizer.rangeEnclosingPosition(character.start, with: .word, inDirection: .storage(.forward)) {
+      let start = offset(from: beginningOfDocument, to: word.start)
+      let length = offset(from: word.start, to: word.end)
+      if NSLocationInRange(index, NSRange(location: start, length: length)) {
+        return NSRange(location: start, length: length)
+      }
+    }
+    return cluster
+  }
 
-    let characterIndex = layoutManager.characterIndex(
-      for: textContainerPoint,
-      in: textContainer,
-      fractionOfDistanceBetweenInsertionPoints: nil)
-    guard characterIndex < textStorage.length else { return nil }
+  private func hitCharacter(at point: CGPoint, padding: CGSize = .zero) -> UITextRange? {
+    guard let range = characterRange(at: point), !range.isEmpty else { return nil }
+    let isHit = selectionRects(for: range).contains {
+      !$0.rect.isEmpty && $0.rect.insetBy(dx: -padding.width, dy: -padding.height).contains(point)
+    }
+    return isHit ? range : nil
+  }
 
-    let value = textStorage.attribute(.link, at: characterIndex, effectiveRange: nil)
+  private func linkURL(at point: CGPoint) -> URL? {
+    guard let character = hitCharacter(at: point, padding: CGSize(width: 3, height: 6)) else { return nil }
+    let index = offset(from: beginningOfDocument, to: character.start)
+    guard index >= 0, index < textStorage.length else { return nil }
+    let value = textStorage.attribute(.link, at: index, effectiveRange: nil)
     if let url = value as? URL {
       return url
     }
@@ -4311,7 +4353,7 @@ private enum MarkdownInlineAttributedCache {
 }
 
 @MainActor
-func attributedInlineMarkdown(_ value: String, strongFont: Font? = nil) -> AttributedString
+private func attributedInlineMarkdown(_ value: String, strongFont: Font? = nil) -> AttributedString
 {
   var attributed = MarkdownInlineAttributedCache.baseAttributedString(for: value)
   guard let strongFont else { return attributed }
@@ -4334,6 +4376,21 @@ private func nsAttributedInlineMarkdown(
   strikethrough: Bool
 ) -> NSAttributedString {
   let attributed = attributedInlineMarkdown(value)
+  let result = nsMessageText(attributed, font: font, lineSpacing: lineSpacing, alignment: alignment,
+    foregroundColor: foregroundColor, strikethrough: strikethrough)
+  MarkdownBareURLDetector.addLinks(to: result, string: result.string)
+  return result
+}
+
+@MainActor
+private func nsMessageText(
+  _ attributed: AttributedString,
+  font: UIFont,
+  lineSpacing: Double,
+  alignment: NSTextAlignment,
+  foregroundColor: UIColor,
+  strikethrough: Bool
+) -> NSMutableAttributedString {
   let string = String(attributed.characters)
   let result = NSMutableAttributedString(attributedString: NSAttributedString(attributed))
   let fullRange = NSRange(location: 0, length: result.length)
@@ -4387,11 +4444,13 @@ private func nsAttributedInlineMarkdown(
     }
 
     if let color = run.foregroundColor {
-      result.addAttribute(.foregroundColor, value: UIColor(color), range: nsRange)
+      result.addAttribute(.foregroundColor, value: color == .primary ? UIColor.label : UIColor(color),
+        range: nsRange)
+    }
+    if let color = run.backgroundColor {
+      result.addAttribute(.backgroundColor, value: UIColor(color), range: nsRange)
     }
   }
-
-  MarkdownBareURLDetector.addLinks(to: result, string: string)
 
   if strikethrough {
     result.addAttribute(
@@ -5723,7 +5782,7 @@ struct MarkdownTableView: View {
             cellView(
               columnIndex < row.count ? row[columnIndex] : "",
               columnIndex: columnIndex,
-              isHeader: rowIndex == 0,
+              rowIndex: rowIndex,
               unwrapped: false
             )
             .streamingResponseTail(rowIndex == rowCount - 1 && columnIndex == headers.count - 1)
@@ -5752,7 +5811,7 @@ struct MarkdownTableView: View {
             cellView(
               header,
               columnIndex: columnIndex,
-              isHeader: true,
+              rowIndex: 0,
               unwrapped: true)
               .streamingResponseTail(rows.isEmpty && columnIndex == headers.count - 1)
           }
@@ -5765,7 +5824,7 @@ struct MarkdownTableView: View {
               cellView(
                 columnIndex < row.count ? row[columnIndex] : "",
                 columnIndex: columnIndex,
-                isHeader: false,
+                rowIndex: rowIndex + 1,
                 unwrapped: true)
                 .streamingResponseTail(rowIndex == rows.count - 1 && columnIndex == headers.count - 1)
             }
@@ -5781,10 +5840,11 @@ struct MarkdownTableView: View {
   private func cellView(
     _ value: String,
     columnIndex: Int,
-    isHeader: Bool,
+    rowIndex: Int,
     unwrapped: Bool
   ) -> some View {
     let alignment = textAlignment(for: columnIndex)
+    let isHeader = rowIndex == 0
     return MarkdownInlineText(
       value: value,
       appearance: appearance,
@@ -5802,6 +5862,10 @@ struct MarkdownTableView: View {
       allowsPlatformTextView: false,
       italic: italic
     )
+    .transformEnvironment(\.messageSelectionLocation) {
+      $0.tableCell = .init(table: $0.path, row: rowIndex, column: columnIndex)
+      $0.path.append(contentsOf: [rowIndex, columnIndex])
+    }
     .fixedSize(horizontal: unwrapped, vertical: !unwrapped)
     .padding(.horizontal, appearance.markdownMetric(10))
     .padding(.vertical, appearance.markdownMetric(8))
@@ -5902,11 +5966,11 @@ struct CodeBlockView: View {
           .padding(appearance.markdownMetric(12))
       } else {
         ScrollView(.horizontal, showsIndicators: true) {
-          Text(SyntaxHighlighter.highlight(code, language: language))
-            .font(appearance.codeFont)
-            .lineSpacing(CGFloat(appearance.lineSpacing))
-            .textSelectionIfEnabled(allowsTextSelection)
-            .streamingTextReveal(code)
+          MessageBodyText(
+            value: SyntaxHighlighter.highlight(code, language: language),
+            font: appearance.codeFont, uiFont: appearance.codeUIFont,
+            lineSpacing: appearance.lineSpacing, allowsTextSelection: allowsTextSelection)
+            .transformEnvironment(\.messageSelectionLocation) { $0.isCode = true }
             .padding(appearance.markdownMetric(12))
             .fixedSize(horizontal: true, vertical: true)
         }
@@ -6043,10 +6107,11 @@ private struct MermaidBlockView: View {
           .font(.caption2)
           .foregroundStyle(.secondary)
         ScrollView(.horizontal, showsIndicators: true) {
-          Text(SyntaxHighlighter.highlight(source, language: "mermaid"))
-            .font(appearance.codeFont)
-            .lineSpacing(CGFloat(appearance.lineSpacing))
-            .textSelectionIfEnabled(allowsTextSelection)
+          MessageBodyText(
+            value: SyntaxHighlighter.highlight(source, language: "mermaid"),
+            font: appearance.codeFont, uiFont: appearance.codeUIFont,
+            lineSpacing: appearance.lineSpacing, allowsTextSelection: allowsTextSelection)
+            .transformEnvironment(\.messageSelectionLocation) { $0.isCode = true }
             .fixedSize(horizontal: true, vertical: true)
         }
       }
@@ -6157,6 +6222,8 @@ struct TaskListView: View {
           .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .transformEnvironment(\.messageSelectionLocation) { $0.prefix = (item.checked ? "☑" : "☐") + " " }
+        .messageSelectionOrder(index)
         .streamingResponseTail(index == items.count - 1)
         .messageScrollBounce()
       }
@@ -6215,6 +6282,8 @@ struct BulletListView: View {
           .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .transformEnvironment(\.messageSelectionLocation) { $0.prefix = "• " }
+        .messageSelectionOrder(index)
         .streamingResponseTail(index == items.count - 1)
         .messageScrollBounce()
       }
@@ -6275,6 +6344,8 @@ struct OrderedListView: View {
           .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .transformEnvironment(\.messageSelectionLocation) { $0.prefix = item.marker + " " }
+        .messageSelectionOrder(index)
         .streamingResponseTail(index == items.count - 1)
         .messageScrollBounce()
       }

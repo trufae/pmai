@@ -2,9 +2,16 @@ import SwiftUI
 import UIKit
 
 extension View {
-  func messageActionsMenu(_ menu: @escaping () -> UIMenu) -> some View {
-    modifier(MessageActionsMenu(menu: menu))
+  func messageActionsMenu(
+    enabled: @escaping () -> Bool, _ menu: @escaping (MessageMenuContext) -> UIMenu
+  ) -> some View {
+    modifier(MessageActionsMenu(enabled: enabled, menu: menu))
   }
+}
+
+struct MessageMenuContext {
+  let windowLocation: CGPoint?
+  let afterDismissal: (@escaping @MainActor () -> Void) -> Void
 }
 
 private struct MessageMenuRequest {
@@ -13,7 +20,8 @@ private struct MessageMenuRequest {
 }
 
 private struct MessageActionsMenu: ViewModifier {
-  let menu: () -> UIMenu
+  let enabled: () -> Bool
+  let menu: (MessageMenuContext) -> UIMenu
   @Environment(\.isFullChatScreenshotRendering) private var isFullChatScreenshotRendering
   @State private var request: MessageMenuRequest?
 
@@ -25,8 +33,12 @@ private struct MessageActionsMenu: ViewModifier {
       content
         .contentShape(.interaction, Rectangle())
         .background(MessageMenuAnchor(request: request, menu: menu))
-        .gesture(MessageMenuLongPress { request = MessageMenuRequest(windowLocation: $0) })
-        .accessibilityAction(named: "Message actions") { request = MessageMenuRequest() }
+        .gesture(MessageMenuLongPress { point in
+          if enabled() { request = MessageMenuRequest(windowLocation: point) }
+        })
+        .accessibilityAction(named: "Message actions") {
+          if enabled() { request = MessageMenuRequest() }
+        }
     }
   }
 }
@@ -49,7 +61,7 @@ private struct MessageMenuLongPress: UIGestureRecognizerRepresentable {
 
 private struct MessageMenuAnchor: UIViewRepresentable {
   let request: MessageMenuRequest?
-  let menu: () -> UIMenu
+  let menu: (MessageMenuContext) -> UIMenu
 
   func makeUIView(context: Context) -> AnchorView { AnchorView() }
 
@@ -59,7 +71,9 @@ private struct MessageMenuAnchor: UIViewRepresentable {
     let point = request.windowLocation.map { view.convert($0, from: nil) }
       ?? CGPoint(x: view.bounds.midX, y: view.bounds.midY)
     view.button.center = point
-    view.button.menu = menu()
+    view.button.menu = menu(MessageMenuContext(windowLocation: request.windowLocation) { [weak button = view.button] action in
+      button?.performAfterDismissal(action)
+    })
     view.button.performPrimaryAction()
   }
 
@@ -90,6 +104,12 @@ private struct MessageMenuAnchor: UIViewRepresentable {
 
   final class MenuButton: UIButton {
     var backdrop: MessageMenuBackdrop?
+    private var afterDismissal: (@MainActor () -> Void)?
+    private var isMenuPresented = false
+
+    func performAfterDismissal(_ action: @escaping @MainActor () -> Void) {
+      if isMenuPresented { afterDismissal = action } else { action() }
+    }
 
     override func menuAttachmentPoint(for configuration: UIContextMenuConfiguration) -> CGPoint {
       CGPoint(x: bounds.midX, y: bounds.midY)
@@ -101,6 +121,7 @@ private struct MessageMenuAnchor: UIViewRepresentable {
       animator: (any UIContextMenuInteractionAnimating)?
     ) {
       super.contextMenuInteraction(interaction, willDisplayMenuFor: configuration, animator: animator)
+      isMenuPresented = true
       guard let messageView = superview, let window else { return }
       backdrop?.removeFromSuperview()
       let backdrop = MessageMenuBackdrop(messageView: messageView, frame: window.bounds)
@@ -122,14 +143,25 @@ private struct MessageMenuAnchor: UIViewRepresentable {
       animator: (any UIContextMenuInteractionAnimating)?
     ) {
       super.contextMenuInteraction(interaction, willEndFor: configuration, animator: animator)
-      guard let backdrop else { return }
+      let backdrop = self.backdrop
       self.backdrop = nil
       if let animator {
-        animator.addAnimations { backdrop.alpha = 0 }
-        animator.addCompletion { backdrop.removeFromSuperview() }
+        animator.addAnimations { backdrop?.alpha = 0 }
+        animator.addCompletion { [weak self] in
+          backdrop?.removeFromSuperview()
+          self?.runAfterDismissal()
+        }
       } else {
-        backdrop.removeFromSuperview()
+        backdrop?.removeFromSuperview()
+        runAfterDismissal()
       }
+    }
+
+    private func runAfterDismissal() {
+      isMenuPresented = false
+      let action = afterDismissal
+      afterDismissal = nil
+      action?()
     }
 
     override func didMoveToWindow() {
@@ -137,6 +169,8 @@ private struct MessageMenuAnchor: UIViewRepresentable {
       if window == nil {
         backdrop?.removeFromSuperview()
         backdrop = nil
+        afterDismissal = nil
+        isMenuPresented = false
       }
     }
   }
