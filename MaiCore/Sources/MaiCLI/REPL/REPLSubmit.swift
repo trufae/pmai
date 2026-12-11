@@ -14,7 +14,7 @@ extension MaiCLI {
   }
 
   @MainActor static func submit(
-    _ text: String,
+    _ input: String,
     session: inout REPLSession,
     runtime: AgentRuntime,
     process: inout AgentPID?,
@@ -26,6 +26,12 @@ extension MaiCLI {
     pinPrompt: Bool = false,
     checkpoint: (AgentChat) throws -> Void = { _ in }
   ) async -> OneShotSubmission {
+    let routed = AutoModelInvocation.parse(input)
+    let text = routed?.1 ?? input
+    if routed != nil, text.isEmpty {
+      await terminal.line(autoModelHelp, to: .standardError)
+      return .notStarted
+    }
     guard await preparePromptFileAccess(
       for: text, runtime: runtime, configuration: configuration, environment: environment,
       promptFileAccess: promptFileAccess, approvalHandler: approvalHandler, terminal: terminal)
@@ -44,7 +50,7 @@ extension MaiCLI {
       session.touch()
       try checkpoint(session.chat)
       let profile = session.profile
-      let request = AgentRequest(
+      var request = AgentRequest(
         agentID: profile.agentID,
         provider: profile.provider,
         model: profile.model,
@@ -68,9 +74,12 @@ extension MaiCLI {
         autocompact: profile.autocompact,
         context: profile.context,
         sessionID: session.sessionID)
+      request.autoModelMode = profile.autoModelMode
+      request.autoModelSettings = configuration?.autoModel
+      let submitted = request
       let existingProcess = process
       let result = try await FileAccessLog.$current.withValue(session.fileAccessLog) {
-        try await runtime.run(request, process: existingProcess) { event in
+        try await runtime.run(submitted, process: existingProcess, autoModel: routed?.0) { event in
           await terminal.consume(event)
         }
       }

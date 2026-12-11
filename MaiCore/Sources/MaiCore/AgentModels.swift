@@ -497,6 +497,7 @@ public struct AgentMessage: Codable, Equatable, PinnableMessage, Sendable {
   /// Opaque protocol items that must accompany a replayed assistant turn.
   /// Providers own their keys; hosts persist them with the message.
   public var providerState: [String: JSONValue]? = nil
+  var autoModelSelection: AutoModelSelection? = nil
   public var context: AgentMessageContext? = nil
   public var rating: MessageRating? = nil
   public var storedCompletion: StoredChatCompletion? = nil
@@ -517,7 +518,7 @@ public struct AgentMessage: Codable, Equatable, PinnableMessage, Sendable {
 
   private enum CodingKeys: String, CodingKey {
     case id, role, content, providerState, isPinned, context, rating, storedCompletion
-    case isPartialReply
+    case isPartialReply, autoModelSelection
   }
 
   public init(from decoder: Decoder) throws {
@@ -529,6 +530,7 @@ public struct AgentMessage: Codable, Equatable, PinnableMessage, Sendable {
     context = try container.decodeIfPresent(AgentMessageContext.self, forKey: .context)
     rating = try container.decodeIfPresent(MessageRating.self, forKey: .rating)
     storedCompletion = try container.decodeIfPresent(StoredChatCompletion.self, forKey: .storedCompletion)
+    autoModelSelection = try container.decodeIfPresent(AutoModelSelection.self, forKey: .autoModelSelection)
     isPartialReply = try container.decodeIfPresent(Bool.self, forKey: .isPartialReply) ?? false
     isPinned = try container.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
   }
@@ -542,6 +544,7 @@ public struct AgentMessage: Codable, Equatable, PinnableMessage, Sendable {
     try container.encodeIfPresent(context, forKey: .context)
     try container.encodeIfPresent(rating, forKey: .rating)
     try container.encodeIfPresent(storedCompletion, forKey: .storedCompletion)
+    try container.encodeIfPresent(autoModelSelection, forKey: .autoModelSelection)
     if isPartialReply { try container.encode(true, forKey: .isPartialReply) }
     if isPinned { try container.encode(true, forKey: .isPinned) }
   }
@@ -1141,6 +1144,7 @@ public struct AgentDefinition: Codable, Equatable, Identifiable, Sendable {
   public var systemPrompt: String?
   /// Nil enables runtime context; false keeps the configured system prompt alone.
   public var systemContext: Bool?
+  public var autoModelMode: AutoModelMode?
   public var provider: ProviderID
   public var model: String
   public var toolNames: Set<String>
@@ -1176,6 +1180,7 @@ public struct AgentDefinition: Codable, Equatable, Identifiable, Sendable {
     instructions: String = SystemPrompt.defaultInstructions,
     systemPrompt: String? = nil,
     systemContext: Bool? = nil,
+    autoModelMode: AutoModelMode? = nil,
     provider: ProviderID,
     model: String,
     toolNames: Set<String> = [],
@@ -1203,6 +1208,7 @@ public struct AgentDefinition: Codable, Equatable, Identifiable, Sendable {
     self.instructions = instructions
     self.systemPrompt = systemPrompt
     self.systemContext = systemContext
+    self.autoModelMode = autoModelMode
     self.provider = provider
     self.model = model
     self.toolNames = toolNames
@@ -1232,7 +1238,7 @@ public struct AgentDefinition: Codable, Equatable, Identifiable, Sendable {
       toolDelegation
     case description
     case isEnabled = "enabled"
-    case retry, autocompact, context
+    case retry, autocompact, context, autoModelMode
   }
 
   public init(from decoder: Decoder) throws {
@@ -1247,6 +1253,7 @@ public struct AgentDefinition: Codable, Equatable, Identifiable, Sendable {
         ?? SystemPrompt.defaultInstructions,
       systemPrompt: try container.decodeIfPresent(String.self, forKey: .systemPrompt),
       systemContext: try container.decodeIfPresent(Bool.self, forKey: .systemContext),
+      autoModelMode: try container.decodeIfPresent(AutoModelMode.self, forKey: .autoModelMode),
       provider: try container.decode(ProviderID.self, forKey: .provider),
       model: try container.decodeIfPresent(String.self, forKey: .model) ?? "",
       toolNames: try container.decodeIfPresent(Set<String>.self, forKey: .toolNames) ?? [],
@@ -1287,6 +1294,8 @@ public struct AgentRequest: Codable, Equatable, Sendable {
   var restrictedToolNames: Set<String>? = nil
   /// Inbox entries held for a later run. New messages still steer this run.
   public var ignoredQueuedMessageIDs: Set<UUID> = []
+  public var autoModelMode: AutoModelMode? = nil
+  public var autoModelSettings: AutoModelSettings? = nil
   public var agentID: String
   public var provider: ProviderID
   public var model: String

@@ -2244,6 +2244,37 @@ failures leave the original model visible; unknown features do not match feature
 Ollama speech uses `/v1/audio/speech` with WAV audio and model-specific `/api/show` voices,
 including the model's `default` voice when no voice catalog is supplied.
 
+### Automatic model selection
+
+`/AM PROMPT` asks one decision model to choose a model for the reply, including
+any tool calls it needs. Use `/AM fast PROMPT`, `/AM coding PROMPT`,
+`/AM hard PROMPT`, or `/AM cheap PROMPT` to use a saved profile directly. Use
+`/AM -- PROMPT` when the prompt itself starts with a profile name.
+
+```text
+/am --decision local::qwen3:4b
+/am --profile fast local::qwen3:4b
+/am --profile coding myai::coding-model
+/am --profile hard myai::reasoning-model
+/am --profile cheap myai::small-model
+/am --mode first
+```
+
+Routing is off by default. In `first` mode the chat remembers its first
+automatic choice. `turn` chooses again for each new prompt, and `off` leaves
+routing to explicit `/AM` commands. `/am --mode default` uses the installation
+default from `autoModel.mode` in the configuration. Saved agent definitions can
+set `autoModelMode` to opt in individually, including named subagents.
+Decision and profile models are saved in `autoModel.decisionModel` and
+`autoModel.profiles`. When the decision model is unset, pmai tries the fast
+profile or the current model. If there are no profiles, pmai considers other
+enabled saved agents.
+
+The decision model receives the latest text prompt and the candidate list.
+pmai refreshes provider catalog metadata when needed and uses any advertised
+context sizes, capabilities, and prices. pmai uses the chat's configured model
+for histories with media, unavailable profile models, or unusable classifier replies.
+
 ### REPL voice conversations
 
 `/voice` toggles a separate voice agent while the text prompt stays available.

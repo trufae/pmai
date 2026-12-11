@@ -14,6 +14,7 @@ struct SessionProfile: Sendable {
   var instructions: String
   var systemPrompt: String?
   var systemContext: Bool?
+  var autoModelMode: AutoModelMode?
   var toolNames: Set<String>
   var toolGroupNames: Set<String>
   var subagentNames: Set<String>
@@ -42,6 +43,7 @@ struct SessionProfile: Sendable {
     instructions = definition.instructions
     systemPrompt = definition.systemPrompt
     systemContext = definition.systemContext
+    autoModelMode = definition.autoModelMode
     toolNames = definition.toolNames
     toolGroupNames = definition.toolGroupNames
     subagentNames = definition.subagentNames
@@ -112,6 +114,7 @@ struct SessionProfile: Sendable {
       instructions: instructions,
       systemPrompt: systemPrompt,
       systemContext: systemContext,
+      autoModelMode: autoModelMode,
       provider: provider,
       model: model,
       toolNames: toolNames,

@@ -383,6 +383,7 @@ extension MaiCLI {
       ("/mcps", "List MCP servers"),
       ("/memory", "Show, edit, learn, or scope project memory"),
       ("/model [FLAG] [MODEL]", "Select chat or task models"),
+      ("/am [PROFILE] PROMPT", "Choose a model for one prompt"),
       ("/models [PROVIDER] [FILTERS]", "Browse available models"),
       ("/msg", "List, pin, edit, or delete messages in this chat"),
       ("/nothink", "Disable reasoning"),
@@ -428,7 +429,7 @@ extension MaiCLI {
   }()
 
   private static let commandHelpAliases = [
-    "job": "jobs", "pwd": "cwd", "quit": "exit", "ui.toolcalls": "set ui.toolcalls",
+    "automodel": "am", "job": "jobs", "pwd": "cwd", "quit": "exit", "ui.toolcalls": "set ui.toolcalls",
   ]
   private static let commandHelpByName = Dictionary(uniqueKeysWithValues: commandHelpEntries.map {
     (String($0.usage.dropFirst().prefix(while: { !$0.isWhitespace })), $0)
@@ -501,6 +502,7 @@ extension MaiCLI {
   private static func detailedCommandHelp(_ topic: String) -> String? {
     switch topic {
     case "about": return aboutMessage
+    case "am": return autoModelHelp
     case "model": return modelHelp
     case "voice": return voiceHelp
     case "models": return REPLModelListOptions.usage

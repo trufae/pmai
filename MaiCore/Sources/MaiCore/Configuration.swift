@@ -1018,6 +1018,7 @@ public struct MaiConfiguration: Codable, Equatable, Sendable {
   public var version: Int
   public var defaultAgent: String?
   public var taskAgents: TaskAgentAssignments
+  public var autoModel: AutoModelSettings?
   public var voice: ConfiguredVoice
   public var plugins: [ConfiguredPlugin]
   public var providers: [ConfiguredProvider]
@@ -1042,6 +1043,7 @@ public struct MaiConfiguration: Codable, Equatable, Sendable {
     version: Int = 1,
     defaultAgent: String? = nil,
     taskAgents: TaskAgentAssignments = .init(),
+    autoModel: AutoModelSettings? = nil,
     voice: ConfiguredVoice = .init(),
     plugins: [ConfiguredPlugin] = [],
     providers: [ConfiguredProvider] = [],
@@ -1065,6 +1067,7 @@ public struct MaiConfiguration: Codable, Equatable, Sendable {
     self.version = version
     self.defaultAgent = defaultAgent
     self.taskAgents = taskAgents
+    self.autoModel = autoModel
     self.voice = voice
     self.plugins = plugins
     self.providers = providers
@@ -1087,7 +1090,7 @@ public struct MaiConfiguration: Codable, Equatable, Sendable {
   }
 
   private enum CodingKeys: String, CodingKey {
-    case version, defaultAgent, taskAgents, voice, plugins, providers, toolSources, ocrProviders,
+    case version, defaultAgent, taskAgents, autoModel, voice, plugins, providers, toolSources, ocrProviders,
       mcpServers, agents,
       prompts, memory, ui,
       approvals, fileAccess, use, documentExport, airplane, awake, redact, toolsEnabled, remoteTerminalTimeoutSeconds
@@ -1100,6 +1103,7 @@ public struct MaiConfiguration: Codable, Equatable, Sendable {
       defaultAgent: try container.decodeIfPresent(String.self, forKey: .defaultAgent),
       taskAgents: try container.decodeIfPresent(TaskAgentAssignments.self, forKey: .taskAgents)
         ?? .init(),
+      autoModel: try container.decodeIfPresent(AutoModelSettings.self, forKey: .autoModel),
       voice: try container.decodeIfPresent(ConfiguredVoice.self, forKey: .voice) ?? .init(),
       plugins: try container.decodeIfPresent([ConfiguredPlugin].self, forKey: .plugins) ?? [],
       providers: try container.decodeIfPresent([ConfiguredProvider].self, forKey: .providers) ?? [],
