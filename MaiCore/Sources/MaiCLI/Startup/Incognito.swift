@@ -89,17 +89,22 @@ extension MaiCLI {
       }
       transcript.append(AgentMessage(role: .user, content: [.text(line)] + attachments))
       attachments.removeAll()
-      let request = AgentRequest(
+      var request = AgentRequest(
         agentID: agent.id, provider: agent.provider, model: agent.model, messages: transcript,
         systemContext: false, toolChoice: .none, options: agent.options, limits: agent.limits,
         stream: agent.stream, toolCallingStrategy: .off, useToolProxy: false, context: .cache,
         sessionID: sessionID)
+      if options.automaticModel {
+        request.autoModelMode = .automatic
+        request.autoModelSettings = configuration?.autoModel
+      }
+      let submitted = request
       await terminal.resetResponse()
       let redactor = await runtime.contentRedactor(sessionID: sessionID)
       await terminal.configureRedactor(redactor)
       let turn = Task {
         try await IncognitoChat.$active.withValue(true) {
-          try await runtime.run(request) { event in await terminal.consume(event) }
+          try await runtime.run(submitted) { event in await terminal.consume(event) }
         }
       }
       let registration = interrupts.activate { turn.cancel() }

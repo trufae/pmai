@@ -23,6 +23,7 @@ extension MaiCLI {
       ("chat", "Whole conversation · chat"),
       ("system", "Current agent’s system prompt"),
       ("config", "Configuration file · config"),
+      ("auto", "Automatic model routing · auto"),
       ("mcps", "MCP server configuration · mcps"),
       ("memory", "Project memory"),
       ("soul", "Core personality · soul"),
@@ -199,6 +200,15 @@ extension MaiCLI {
         configuration: &configuration,
         configurationPath: configurationPath,
         terminal: terminal)
+
+    case "auto":
+      guard actionArgument.isEmpty else {
+        await terminal.line("Usage: /edit auto")
+        return
+      }
+      await editAutoModelSettings(
+        profile: session.profile, runtime: runtime, configuration: &configuration,
+        configurationPath: configurationPath, terminal: terminal)
 
     case "provider":
       await editConfiguredProvider(

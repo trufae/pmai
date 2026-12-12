@@ -610,6 +610,7 @@ extension MaiCLI {
 
     - `/model` — Pick a model for chat and all tasks in buffer mode
     - `/model MODEL` — Chat and all tasks
+    - `/model auto` — Route chat replies by task configured in `/edit auto`
     - `/model -chat [MODEL]` — Set the chat model or show current assignments
     - `/model -compact [NAME]` — Compaction
     - `/model -tool [NAME]` — Tool decisions
@@ -1126,6 +1127,7 @@ extension MaiCLI {
     /edit user NAME          Edit/create a user prompt; a builtin's name starts from its text
     /edit skill NAME         Edit/create a skill's SKILL.md (add --user for a user skill)
     /edit NAME               Edit an existing system or user prompt
+    /edit auto               Edit Auto policy, model profiles, and routing rules as JSON
     /edit agent [ID]         Edit a saved agent as JSON (alias: /agent edit [ID])
     /edit provider [ID]      Edit a configured provider as JSON (alias: /provider edit [ID])
     /edit compact            Edit the global chat-compaction prompt template

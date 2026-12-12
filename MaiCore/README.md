@@ -2244,6 +2244,52 @@ failures leave the original model visible; unknown features do not match feature
 Ollama speech uses `/v1/audio/speech` with WAV audio and model-specific `/api/show` voices,
 including the model's `default` voice when no voice catalog is supplied.
 
+### Automatic model selection
+
+Choose **Auto** in the model picker, use `/model auto` in the REPL, or launch
+with `pmai --model auto`. The chat keeps its configured provider and model as
+its fallback. Choose a specific model again to return to fixed selection.
+
+Use `/edit auto` to configure the policy, model profiles, and routing prompt
+as JSON before or after selecting Auto. With `"mode": "first"`, the chat reuses
+its initial choice. With `"mode": "turn"` (the default), pmai reevaluates each
+new prompt. Leave the decision model blank to use the fast profile or the chat
+model. Custom profile names use lowercase letters, digits, hyphens, or
+underscores.
+
+Saved agents can set `autoModelMode` to `automatic` to use the configured
+policy, or choose `first` or `turn` directly.
+
+```json
+{
+  "mode": "turn",
+  "decisionModel": "local::qwen3:4b",
+  "profiles": {
+    "fast": "local::qwen3:4b",
+    "review": "myai::review-model",
+    "hard": "myai::reasoning-model"
+  },
+  "prompt": "For code reviews choose profile:review."
+}
+```
+
+The decision model receives the latest text request, eligible profiles, and
+any custom routing rules. A reply such as `profile:review` selects the exact
+provider and model from the map. A task category uses the defaults below.
+pmai reports the model and reason.
+
+| Task | Profile order |
+| --- | --- |
+| Mechanical or routine | `cheap`, then `fast` |
+| Ordinary programming | `coding`, then `hard` |
+| Difficult reasoning or debugging | `hard` |
+| Continuation of earlier work | The preceding reply's model, if still available in the profiles |
+
+pmai uses the fallback model when the choice is uncertain, no suitable profile
+fits, or the history contains media. Automatic picks check known context
+limits. For routine work, refreshed catalog prices can prefer `fast` when its
+published rates are unambiguously cheaper.
+
 ### REPL voice conversations
 
 `/voice` toggles a separate voice agent while the text prompt stays available.

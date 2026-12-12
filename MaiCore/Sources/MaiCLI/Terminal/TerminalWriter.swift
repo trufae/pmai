@@ -447,6 +447,9 @@ actor TerminalWriter {
         finishReply(messageID: result.response.id)
       }
       closeRootLine(force: true)
+      if let notice = result.autoModelNotice {
+        status("Auto model · \(notice)", color: .infoForeground)
+      }
       if progress {
         status("[pmai] " + (result.interruption == nil ? "done" : "paused"), color: .infoForeground)
       }
@@ -555,6 +558,9 @@ actor TerminalWriter {
       flushChildText(pid)
       childrenEnded.insert(pid)
       guard subagentOutput != .none else { return }
+      if let notice = result.autoModelNotice {
+        childBlock(pid, "Auto model · \(notice)", color: .infoForeground)
+      }
       if let interruption = result.interruption {
         childBlock(pid, "↲ stopped: \(interruption.summary)", color: .errorForeground)
         return

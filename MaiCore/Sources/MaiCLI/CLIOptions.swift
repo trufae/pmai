@@ -51,6 +51,7 @@ struct CLIOptions {
   var agentOverride: String?
   var providerOverride: ProviderID?
   var modelOverride: String?
+  var automaticModel = false
   var compactAgent: String?
   var toolAgent: String?
   var effortOverride: String?
@@ -244,6 +245,10 @@ struct CLIOptions {
       }
       index += 1
     }
+    if modelOverride == AutoModelMode.modelID {
+      automaticModel = true
+      modelOverride = nil
+    }
     if let modelOverride {
       let selection = try ModelSelection(
         modelOverride, currentProvider: providerOverride ?? .openAI)
@@ -318,7 +323,12 @@ struct CLIOptions {
   /// Explicit flags take precedence over both saved chats and launch defaults.
   func applyOverrides(to profile: inout SessionProfile) {
     if let providerOverride { profile.provider = providerOverride }
-    if let modelOverride { profile.model = modelOverride }
+    if automaticModel {
+      profile.autoModelMode = .automatic
+    } else if let modelOverride {
+      profile.model = modelOverride
+      profile.autoModelMode = nil
+    }
     if let effortOverride { profile.options.reasoningEffort = effortOverride }
     if let systemOverride {
       profile.instructions = systemOverride
