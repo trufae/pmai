@@ -21,6 +21,8 @@ public actor AgentRuntime {
   /// Covers the tiny interval after a host starts a task but before the run
   /// has installed its request in this actor.
   var pendingReconfigurations: [AgentPID: AgentRequest] = [:]
+  var autoModelTargets: [AgentPID: ModelSelection] = [:]
+  var autoModelCatalogs: [ProviderID: (expiresAt: ContinuousClock.Instant, models: [ModelDescriptor])] = [:]
   /// Temporary controls for active work; never copied into saved profiles.
   var hurriedRuns: Set<AgentPID> = []
   var hurryInterrupts: [AgentPID: [UUID: @Sendable () -> Void]] = [:]
@@ -233,20 +235,31 @@ public actor AgentRuntime {
     defer {
       clearLiveRequest(for: pid)
     }
+    let context = AgentEventContext(
+      runID: runID,
+      parentRunID: parentRunID,
+      agentID: initialRequest.agentID,
+      depth: depth,
+      pid: pid)
+    let original = currentRequest(initialRequest, for: pid)
+    let route = try await autoModelRoute(
+      for: original, context: context, pid: pid, budget: budget, emit: emit)
+    let latest = currentRequest(initialRequest, for: pid)
+    let applied = route.flatMap {
+      latest.autoModelMode == original.autoModelMode && $0.selection.matches(latest) ? $0 : nil
+    }
+    if let selector = applied?.selection.target {
+      autoModelTargets[pid] = autoModelTarget(selector, for: latest)
+    }
     let request = currentRequest(initialRequest, for: pid)
     guard let initialProvider = providers[request.provider] else {
       throw AgentRuntimeError.providerNotRegistered(request.provider)
     }
-
-    let context = AgentEventContext(
-      runID: runID,
-      parentRunID: parentRunID,
-      agentID: request.agentID,
-      depth: depth,
-      pid: pid)
     var state = RunState(
       request, context: context, pid: pid, budget: budget,
       activeTaskID: await supervisor.beginActiveTask(in: AgentConversationContext.messages(from: request.messages), for: pid), emit: emit)
+    state.totalUsage = route?.usage
+    state.autoModelRoute = applied
     await emit(.started(context, initialProvider.descriptor))
     await supervisor.note(pid, state: .running, transcript: state.transcript)
     while true {
@@ -400,6 +413,20 @@ public actor AgentRuntime {
         result.response = .assistant(report)
         result.transcript.append(result.response)
         await state.emit(.provider(state.context, .textDelta(report)))
+      }
+    }
+    if let route = state.autoModelRoute,
+      let current = liveRequests[state.pid], (current.autoModelMode ?? .off) != .off,
+      route.selection.matches(current),
+      let provider = providers[state.request.provider]
+    {
+      let model = resolvedModel(state.request.model, for: provider)
+      result.autoModelNotice = "\(provider.descriptor.id)::\(model) · \(route.reason)"
+      if response != nil, interruption == nil,
+        let index = result.transcript.lastIndex(where: { $0.id == result.response.id })
+      {
+        result.response.autoModelSelection = route.selection
+        result.transcript[index] = result.response
       }
     }
     await state.emit(.finished(state.context, result))
