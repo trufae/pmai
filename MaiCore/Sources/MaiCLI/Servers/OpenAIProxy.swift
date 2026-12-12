@@ -92,7 +92,7 @@ enum OpenAIProxy {
       return .json(.object(["status": .string("ok")]))
     }
     if request.method == "GET", path == "/v1/models" {
-      var ids = ["agent:\(agent.id)"]
+      var ids = [AutoModelMode.modelID, "agent:\(agent.id)"]
       ids += await runtime.availableAgents(includingDisabled: false).map { "agent:\($0.id)" }
       for descriptor in await runtime.availableProviders() {
         for model in (try? await runtime.availableModels(provider: descriptor.id)) ?? [] {
@@ -207,6 +207,7 @@ enum OpenAIProxy {
     }
     let body = try JSONDecoder().decode(ChatInput.self, from: request.body)
     var selected = agent
+    let automatic = body.model == AutoModelMode.modelID
     if let model = body.model, model.hasPrefix("agent:") {
       guard
         let match = await runtime.availableAgents(includingDisabled: false).first(where: {
@@ -216,7 +217,7 @@ enum OpenAIProxy {
         throw AudioAPIError.invalidRequest("Unknown agent.")
       }
       selected = match
-    } else if let model = body.model, !model.isEmpty {
+    } else if let model = body.model, !model.isEmpty, !automatic {
       let selection = try ModelSelection(model, currentProvider: selected.provider)
       selected.provider = selection.provider
       selected.model = selection.model
@@ -241,7 +242,7 @@ enum OpenAIProxy {
       }
       messages.append(AgentMessage(role: role, content: text))
     }
-    let run = AgentRequest(
+    var chat = AgentRequest(
       agentID: selected.id, provider: selected.provider, model: selected.model,
       messages: messages, systemContext: selected.systemContext, toolNames: allowTools ? selected.toolNames : [],
       toolGroupNames: allowTools ? selected.toolGroupNames : [],
@@ -254,6 +255,12 @@ enum OpenAIProxy {
       proxyExposedTools: selected.proxyExposedTools,
       toolPolicy: selected.toolPolicy, toolDelegation: selected.toolDelegation,
       retry: selected.retry, autocompact: selected.autocompact, context: selected.context)
+    if automatic {
+      // Chat Completions carries text history and each request is independent.
+      chat.autoModelMode = .turn
+      chat.autoModelSettings = configuration?.autoModel
+    }
+    let run = chat
     let id = "chatcmpl-\(UUID().uuidString)"
     let model = body.model ?? "agent:\(selected.id)"
     if body.stream == true {

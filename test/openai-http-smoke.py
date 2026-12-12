@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import socket
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -32,6 +33,12 @@ class Provider(BaseHTTPRequestHandler):
         body = self.rfile.read(int(self.headers["Content-Length"]))
         if self.headers.get("Authorization") != "Bearer fixture-key":
             self.send(b'{"error":{"message":"wrong credentials"}}', status=401)
+        elif self.path == "/v1/chat/completions":
+            model = json.loads(body)["model"]
+            assert model in ("router", "strong"), model
+            text = "profile:ci" if model == "router" else "routed to strong"
+            self.send(json.dumps({"choices": [{"message": {"role": "assistant", "content": text},
+                                              "finish_reason": "stop"}]}).encode())
         elif self.path == "/v1/audio/speech":
             payload = json.loads(body)
             if payload["input"] == "fail":
@@ -61,12 +68,29 @@ def main():
             {"id": "local", "kind": "openai", "baseURL": f"http://127.0.0.1:{backend.server_port}/v1", "apiKey": "fixture-key"},
         ], "defaultAgent": "main", "agents": [{"id": "main", "provider": "hello", "model": "hello", "instructions": ""}]}
         (root / "config.json").write_text(json.dumps(config))
-        env = dict(os.environ, PMAI_HTTP_TOKEN="fixture-client-token")
+        editor = root / "editor.py"
+        editor.write_text(
+            "import json, sys\n"
+            "from pathlib import Path\n"
+            "path = Path(sys.argv[1])\n"
+            "settings = json.loads(path.read_text())\n"
+            "settings['mode'] = 'first'\n"
+            "settings['decisionModel'] = 'local::router'\n"
+            "settings['profiles']['ci'] = 'local::strong'\n"
+            "settings['prompt'] = 'Use profile:ci for CI failures.'\n"
+            "path.write_text(json.dumps(settings))\n"
+        )
+        env = dict(os.environ, PMAI_HTTP_TOKEN="fixture-client-token",
+                   EDITOR=shlex.join([sys.executable, str(editor)]))
         with (root / "server.log").open("w+") as log:
             process = subprocess.Popen([str(binary), "--config", str(root / "config.json"), "--home", str(root / "home"),
                 "--state", str(root / "state"), "--history", str(root / "history"), "--no-markdown"],
                 cwd=root, env=env, stdin=subprocess.PIPE, stdout=log, stderr=log)
-            process.stdin.write(f"/remote serve --protocol openai --port {port}\n".encode())
+            process.stdin.write((
+                "/edit auto\n"
+                "/model auto\n"
+                f"/remote serve --protocol openai --port {port}\n"
+            ).encode())
             process.stdin.flush()
             def request(path, body=None, kind="application/json", authorized=True):
                 connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
@@ -92,7 +116,19 @@ def main():
                     raise RuntimeError("HTTP server did not start")
                 assert request("/health", authorized=False)[0] == 401
                 status, data, _ = request("/v1/models")
-                assert status == 200 and "local::whisper-test" in [m["id"] for m in json.loads(data)["data"]]
+                catalog = {model["id"] for model in json.loads(data)["data"]}
+                assert status == 200 and {"auto", "local::whisper-test"} <= catalog
+                saved = json.loads((root / "config.json").read_text())
+                auto = saved["autoModel"]
+                assert auto["mode"] == "first" and auto["decisionModel"] == "local::router", auto
+                assert auto["profiles"]["ci"] == "local::strong", auto
+                main_agent = next(agent for agent in saved["agents"] if agent["id"] == "main")
+                assert main_agent["model"] == "hello" and main_agent["autoModelMode"] == "automatic", main_agent
+                routed = {"model": "auto", "messages": [{"role": "user", "content": "Fix the CI failure."}]}
+                status, data, _ = request("/v1/chat/completions", json.dumps(routed))
+                answer = json.loads(data)
+                assert status == 200 and answer["model"] == "auto", answer
+                assert answer["choices"][0]["message"]["content"] == "routed to strong", answer
                 chat = {"messages": [{"role": "user", "content": "hello"}]}
                 status, data, _ = request("/v1/chat/completions", json.dumps(chat))
                 assert status == 200 and json.loads(data)["choices"][0]["message"]["content"]
