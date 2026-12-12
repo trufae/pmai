@@ -2290,6 +2290,12 @@ fits, or the history contains media. Automatic picks check known context
 limits. For routine work, refreshed catalog prices can prefer `fast` when its
 published rates are unambiguously cheaper.
 
+The OpenAI proxy lists `auto` in `GET /v1/models`. Send `"model": "auto"` to
+`POST /v1/chat/completions` to use the profiles and decision model loaded when
+the server started. Proxy requests route independently, including streaming
+requests. Responses keep the `auto` model ID. Use a qualified ID
+such as `myai::auto` to select a provider's own model named `auto`.
+
 ### REPL voice conversations
 
 `/voice` toggles a separate voice agent while the text prompt stays available.
