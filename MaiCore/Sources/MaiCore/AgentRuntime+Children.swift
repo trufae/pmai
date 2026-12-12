@@ -75,6 +75,7 @@ extension AgentRuntime {
     if goalWorker {
       scopedChildRequest.isGoalWorker = true
     }
+    scopedChildRequest.autoModelSettings = request.autoModelSettings
     scopedChildRequest.restrictedToolNames = start.tools
     if start.agent == nil, let inherited = request.restrictedToolNames {
       scopedChildRequest.restrictedToolNames =

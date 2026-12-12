@@ -38,6 +38,7 @@ public enum AgentConversationContext {
         message.providerState = revision.providerState
       }
       message.context = nil
+      message.autoModelSelection = nil
       return message
     }
   }

@@ -64,6 +64,7 @@ extension AgentRuntime {
     providerRevisions[descriptor.id] = UUID()
     contextWindows[descriptor.id] = nil
     catalogContextWindows[descriptor.id] = nil
+    autoModelCatalogs[descriptor.id] = nil
     cachedToolModes = nil
   }
 
@@ -73,6 +74,7 @@ extension AgentRuntime {
     cachedToolModes = nil
     contextWindows[providerID] = nil
     catalogContextWindows[providerID] = nil
+    autoModelCatalogs[providerID] = nil
     providerRevisions[providerID] = nil
     return providers.removeValue(forKey: providerID) != nil
   }
@@ -87,6 +89,7 @@ extension AgentRuntime {
     providers.removeValue(forKey: id)
     contextWindows[id] = nil
     catalogContextWindows[id] = nil
+    autoModelCatalogs[id] = nil
     providerRevisions[id] = nil
     for key in Array(agents.keys) where agents[key]?.provider == id {
       agents[key]?.provider = newID
@@ -208,6 +211,9 @@ extension AgentRuntime {
     }
     // Discovery can finish after the connection was replaced during this await.
     if providerRevisions[id] == revision {
+      if autoModelCatalogs[id] != nil {
+        autoModelCatalogs[id] = (ContinuousClock.now + .seconds(900), models)
+      }
       catalogContextWindows[id] = Dictionary(
         models.compactMap { model in
           model.contextWindow.flatMap { $0 > 0 ? (model.id, $0) : nil }
