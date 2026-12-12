@@ -44,7 +44,7 @@ extension MaiCLI {
       session.touch()
       try checkpoint(session.chat)
       let profile = session.profile
-      let request = AgentRequest(
+      var request = AgentRequest(
         agentID: profile.agentID,
         provider: profile.provider,
         model: profile.model,
@@ -68,9 +68,12 @@ extension MaiCLI {
         autocompact: profile.autocompact,
         context: profile.context,
         sessionID: session.sessionID)
+      request.autoModelMode = profile.autoModelMode
+      request.autoModelSettings = configuration?.autoModel
+      let submitted = request
       let existingProcess = process
       let result = try await FileAccessLog.$current.withValue(session.fileAccessLog) {
-        try await runtime.run(request, process: existingProcess) { event in
+        try await runtime.run(submitted, process: existingProcess) { event in
           await terminal.consume(event)
         }
       }

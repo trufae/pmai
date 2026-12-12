@@ -1833,6 +1833,8 @@ extension MaiCLI {
         context: profile.context,
         sessionID: session.sessionID)
       request.goal = session.goal?.isActive == true ? session.goal : nil
+      request.autoModelMode = profile.autoModelMode
+      request.autoModelSettings = configuration?.autoModel
       return request
     }
 
@@ -4047,20 +4049,19 @@ extension MaiCLI {
               }
             }
             if discovery.interrupted { return false }
-            guard let models = discovery.value, !models.isEmpty else {
-              await releaseIfIdle(workspace: workspace)
-              return false
-            }
             await parkReader()
-            let items = models.map { model in
-              (model.id, model.displayName == model.id ? model.id : "\(model.id) · \(model.displayName)")
+            let auto = AutoModelMode.modelID
+            let items = [(auto, "Auto · route by task")] + (discovery.value ?? []).map { model in
+              let label = model.displayName == model.id ? model.id : "\(model.id) · \(model.displayName)"
+              return ("\(provider)::\(model.id)", label)
             }
-            guard let model = await pick("Select a model for chat and tasks · \(provider)",
-              items: items, current: session.profile.model) else {
+            let current = (session.profile.autoModelMode ?? .off) == .off
+              ? "\(provider)::\(session.profile.model)" : auto
+            guard let model = await pick("Select a model · \(provider)", items: items, current: current) else {
               await releaseIfIdle(workspace: workspace)
               return false
             }
-            argument = shellQuote("\(provider)::\(model)")
+            argument = shellQuote(model)
           } else if canShowPicker, name == "/edit", argument.isEmpty {
             let choices = editPicker(configuration: configuration, skills: services.skills.catalog)
             guard let target = await pickArgument(choices) else {

@@ -19,8 +19,10 @@ extension MaiCLI {
       }
     }
     guard let first = words.first else {
-      let selection = session.profile.provider.rawValue.isEmpty
+      let fixed = session.profile.provider.rawValue.isEmpty
         ? "no model selected" : "\(session.profile.provider)::\(session.profile.model)"
+      let automatic = (session.profile.autoModelMode ?? .off) != .off
+      let selection = automatic ? "auto (fallback: \(fixed))" : fixed
       var plain = ["Chat: \(selection)"]
       var rows = [["Chat", selection, session.profile.agentDefinition.id,
                    session.profile.options.reasoningEffort ?? "auto"]]
@@ -44,7 +46,7 @@ extension MaiCLI {
         }
         rows.append([
           title,
-          agent.map { "\($0.provider)::\($0.model)" } ?? selection,
+          agent.map { "\($0.provider)::\($0.model)" } ?? fixed,
           agent?.id ?? "current agent",
           effort,
         ])
@@ -83,22 +85,33 @@ extension MaiCLI {
           await terminal.markdown(modelHelp)
           return
         }
-        let selection = try draft.modelSelection(first, currentProvider: session.profile.provider)
         var definition = session.profile.agentDefinition
-        definition.provider = selection.provider
-        definition.model = selection.model
+        let automatic = first == AutoModelMode.modelID
+        if automatic {
+          definition.autoModelMode = .automatic
+        } else {
+          let selection = try draft.modelSelection(first, currentProvider: definition.provider)
+          definition.provider = selection.provider
+          definition.model = selection.model
+          definition.autoModelMode = nil
+        }
         draft.upsertAgent(definition)
         draft.defaultAgent = definition.id
-        MaiAgentPresets.install(in: &draft, using: definition)
-        if !chatOnly {
-          for task in AgentTask.allCases {
-            try draft.assignTask(
-              task, selector: "\(selection.provider)::\(selection.model)", current: definition)
+        let model = "\(definition.provider)::\(definition.model)"
+        if automatic {
+          message = "Model: auto (fallback: \(model)) · /edit auto"
+        } else {
+          MaiAgentPresets.install(in: &draft, using: definition)
+          if !chatOnly {
+            for task in AgentTask.allCases {
+              try draft.assignTask(
+                task, selector: model, current: definition)
+            }
           }
+          let scope = chatOnly ? "agent \(definition.id)" : "chat and all tasks"
+          message = "Model: \(model) (saved for \(scope)) · default for new chats"
         }
         chatDefinition = definition
-        let scope = chatOnly ? "agent \(definition.id)" : "chat and all tasks"
-        message = "Model: \(selection.provider)::\(selection.model) (saved for \(scope)) · default for new chats"
       }
       try draft.save(to: URL(fileURLWithPath: configurationPath))
       for agent in draft.agents
