@@ -45,6 +45,7 @@ the checkout path at startup.
 | Pull commits with rebase and resolve conflicts with the model | `/git pull [URL]` or `/git pull REMOTE BRANCH` |
 | Commit changes in a local checkout | `/git commit` |
 | Combine the current branch's unpushed commits into one | `/git squash` |
+| Split one unpublished commit into separate commits | `/git split [REF]` |
 
 The modal lists open in buffer mode. In a plain terminal, the same commands
 print choices you can select by name. Quote paths containing spaces. If a
@@ -90,6 +91,16 @@ and combines the original messages in history order. Staged, unstaged, and
 untracked changes stay in the checkout. The command requires at least two
 unpushed commits. If the branch has diverged from its upstream, run
 `/git pull` first.
+
+`/git split` asks the configured compaction model, or the current model, to
+group the files and hunks in the selected commit and propose messages. It
+defaults to `HEAD` and previews the plan. Confirm it in the buffer or use
+`--yes` to generate and apply the plan in plain mode. Add instructions after
+`--` to guide the grouping, for example
+`/git split HEAD~1 -- put the tests in a separate commit`. A split keeps the
+original author and committed contents, recreates newer commits in the same
+order, and preserves staged, unstaged, and untracked changes. Choose an
+unpublished commit in a linear stretch ending at the current branch tip.
 
 Opening a local worktree brings up that folder's saved chats. Opening a
 worktree from a paired CLI chat starts a fresh chat on the host in the selected

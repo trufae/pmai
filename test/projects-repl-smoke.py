@@ -334,6 +334,94 @@ def verify_git_squash(command, root):
     print("/git squash combines only unpublished commits and preserves staged and unstaged work: passed")
 
 
+def verify_git_split(binary, root):
+    repo = root / "split project"
+    repo.mkdir()
+    env = {key: value for key, value in clean_environment().items() if not key.startswith("GIT_")}
+    env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+
+    def git(*args):
+        return subprocess.run(["git", *args], cwd=repo, env=env, check=True,
+                              text=True, capture_output=True, timeout=15).stdout
+
+    git("init", "-qb", "master")
+    git("config", "user.name", "Smoke Test")
+    git("config", "user.email", "smoke@example.test")
+    code = repo / "code.txt"
+    original = "".join(f"line {index}\n" for index in range(1, 29))
+    code.write_text(original)
+    git("add", "code.txt")
+    git("commit", "-qm", "Published base")
+    base = git("rev-parse", "HEAD").strip()
+    git("update-ref", "refs/remotes/origin/master", base)
+
+    later_hunk = original.replace("line 24\n", "Fix later behavior\n")
+    fixed = later_hunk.replace("line 2\n", "Fix earlier behavior\nKeep this together\n")
+    code.write_text(fixed)
+    (repo / "image.bin").write_bytes(b"fixture\0image")
+    git("add", "code.txt", "image.bin")
+    git("commit", "-qm", "Combined changes", "--author", "Original Author <original@example.test>")
+    (repo / "readme.txt").write_text("Newer documentation\n")
+    git("add", "readme.txt")
+    git("commit", "-qm", "Document the changes")
+    old_tip = git("rev-parse", "HEAD")
+    old_tree = git("rev-parse", "HEAD^{tree}")
+    code.write_text(fixed + "Staged change\n")
+    git("add", "code.txt")
+    code.write_text(fixed + "Unstaged change\n")
+    (repo / "untracked.txt").write_text("Untracked change\n")
+    staged, unstaged = git("diff", "--cached"), git("diff")
+
+    requests = []
+    groups = [{"changes": [2], "message": "Fix later behavior"},
+              {"changes": [1], "message": "Fix earlier behavior"},
+              {"changes": [3], "message": "Add the image fixture"}]
+
+    class Provider(JSONProvider):
+        def do_POST(self):
+            request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            evidence = request["messages"][-1]["content"]
+            requests.append(evidence)
+            plan = groups if "invalid plan" not in evidence else [groups[0], groups[0], groups[2]]
+            self.respond({"choices": [{"message": {"role": "assistant", "content": json.dumps({"commits": plan})},
+                                        "finish_reason": "stop"}]})
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Provider) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            config = root / "split-config.json"
+            config.write_text(json.dumps({
+                "defaultAgent": "main", "providers": [{"id": "local", "kind": "openAICompatible",
+                    "baseURL": f"http://127.0.0.1:{server.server_port}/v1"}],
+                "agents": [{"id": "main", "provider": "local", "model": "fixture"}],
+                "use": {"plan": False},
+            }))
+            command = [binary, "--home", str(root / "split-home"), "--config", str(config), "--no-markdown"]
+            output = run_repl(command, ["/git split origin/master --yes"], cwd=repo, env=env, allow_errors=True)
+            assert "already on a remote-tracking branch" in output and not requests, output
+            output = run_repl(command, ["/git split HEAD~1 --yes -- invalid plan"], cwd=repo, env=env,
+                              allow_errors=True)
+            assert "assign each change exactly once" in output and git("rev-parse", "HEAD") == old_tip, output
+            output = run_repl(command, ["/git split HEAD~1"], cwd=repo, env=env)
+            assert "Fix later behavior" in output and git("rev-parse", "HEAD") == old_tip, output
+            output = run_repl(command, ["/git split HEAD~1 --yes -- keep the image separate"], cwd=repo, env=env)
+            assert "Split into 3 commits" in output and "keep the image separate" in requests[-1], output
+        finally:
+            server.shutdown()
+            thread.join(timeout=5)
+
+    assert git("log", "--reverse", "--format=%s", f"{base}..HEAD").splitlines() == [
+        "Fix later behavior", "Fix earlier behavior", "Add the image fixture", "Document the changes"]
+    assert git("show", "HEAD~3:code.txt") == later_hunk
+    assert git("show", "HEAD~2:code.txt") == fixed
+    assert git("log", "-3", "--format=%an", "HEAD~1").splitlines() == ["Original Author"] * 3
+    assert git("rev-parse", "HEAD^{tree}") == old_tree and git("rev-parse", "HEAD@{1}") == old_tip
+    assert git("diff", "--cached") == staged and git("diff") == unstaged
+    assert (repo / "untracked.txt").read_text() == "Untracked change\n"
+    print("/git split previews and splits hunks, preserves later commits and edits, and rejects unsafe plans: passed")
+
+
 def run():
     binary = str(Path(sys.argv[1]).resolve())
     with tempfile.TemporaryDirectory(prefix="pmai-projects-") as directory:
@@ -449,6 +537,7 @@ def run():
         verify_git_commit(binary, root)
         verify_git_pull(binary, root)
         verify_git_squash(command, root)
+        verify_git_split(binary, root)
 
 
 if __name__ == "__main__":

@@ -48,6 +48,8 @@ extension MaiCLI {
     /git pull REMOTE BRANCH       Pull a specific branch, for example /git pull origin master
     /git commit                   Choose files and write a commit message with the model, then commit
     /git squash                   Combine unpushed commits since the local upstream ref into one
+    /git split [REF] [--yes] [-- INSTRUCTIONS]
+                                  Propose separate commits from one unpublished commit (default HEAD)
     /git branch [NAME]            Pick or switch to a local branch
     /git worktree [PATH|BRANCH]    Pick or open an existing checkout
                                   Press d on a removable worktree to confirm deletion
@@ -64,6 +66,8 @@ extension MaiCLI {
     plus the selected working-tree files. Git hooks and commit settings apply.
     /git squash requires at least two unpushed commits and an upstream that is
     already in the current branch's history. It combines the original messages.
+    /git split groups files and hunks and proposes a commit message for each group.
+    Confirm in the buffer or use --yes to apply the model's plan without prompting.
     /git locdiff counts unstaged changes to tracked files across the checkout.
     GitHub URLs can point to /pull/NUMBER, /commit/SHA, /tree/BRANCH (compared
     against the default branch), or /compare/BASE...HEAD.
@@ -131,6 +135,20 @@ extension MaiCLI {
       Untracked file previews by ID:
       \(previews)
       """
+    await terminal.line("Preparing commit…")
+    let plan: GitCommitPlan = try await gitModelPlan(profile: profile, runtime: runtime,
+      command: "commit", instructions: instructions, evidence: evidence, outputTokens: 2_048)
+    let message = plan.message.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !message.isEmpty, !message.contains("\0") else {
+      throw WorkspaceFileError("The model did not return a valid Git commit message.")
+    }
+    let output = try git.commit(changes, staging: plan.files, message: message)
+    await terminal.line(output)
+  }
+
+  static func gitModelPlan<Plan: Decodable>(profile: SessionProfile, runtime: AgentRuntime,
+    command: String, instructions: String, evidence: String, outputTokens: Int) async throws -> Plan
+  {
     let base = AgentRequest(agentID: profile.agentID, provider: profile.provider, model: profile.model,
       messages: [.init(role: .system, content: [.text(instructions)]), .user(evidence)],
       systemContext: false, toolGroupNames: [], toolChoice: .none, options: profile.options,
@@ -139,10 +157,9 @@ extension MaiCLI {
     var request = try await runtime.taskRequest(.compact, from: base)
     guard let provider = await runtime.registeredProvider(request.provider),
       !provider.descriptor.capabilities.contains(.managedToolLoop)
-    else { throw WorkspaceFileError("Choose a model without a managed tool loop for /git commit.") }
-    request.options.maxOutputTokens = min(request.options.maxOutputTokens ?? 2_048, 2_048)
+    else { throw WorkspaceFileError("Choose a model without a managed tool loop for /git \(command).") }
+    request.options.maxOutputTokens = min(request.options.maxOutputTokens ?? outputTokens, outputTokens)
     request.retry = .init(attempts: 0)
-    await terminal.line("Preparing commit…")
     let result = try await runtime.run(request)
     try Task.checkCancellation()
     var response = MessageContentFilter.textWithoutReasoning(from: result.response.text)
@@ -151,14 +168,9 @@ extension MaiCLI {
       response = String(response[response.index(after: newline)...].dropLast(3))
     }
     guard result.isComplete, result.stopReason == .stop,
-      let plan = try? JSONDecoder().decode(GitCommitPlan.self, from: Data(response.utf8))
-    else { throw WorkspaceFileError("The model did not return a valid Git commit plan.") }
-    let message = plan.message.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !message.isEmpty, !message.contains("\0") else {
-      throw WorkspaceFileError("The model did not return a valid Git commit message.")
-    }
-    let output = try git.commit(changes, staging: plan.files, message: message)
-    await terminal.line(output)
+      let plan = try? JSONDecoder().decode(Plan.self, from: Data(response.utf8))
+    else { throw WorkspaceFileError("The model did not return a valid Git \(command) plan.") }
+    return plan
   }
 
   static func newGitWorktree(_ fields: [String]) throws -> GitWorktreeChoice {

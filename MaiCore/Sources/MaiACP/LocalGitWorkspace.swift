@@ -225,43 +225,30 @@ public struct LocalGitWorkspace: Sendable {
       throw WorkspaceFileError("Run /git squash from a local Git checkout.")
     }
 
-    func operationInProgress() -> Bool {
-      ["rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "sequencer", "BISECT_START"]
-        .contains { FileManager.default.fileExists(atPath: metadata.appendingPathComponent($0).path) }
-    }
-
-    func run(_ arguments: [String], input: Data? = nil, overrides: [String: String] = [:],
-      checkExit: Bool = true) async throws -> (stdout: Data, stderr: Data, exitCode: Int32)
-    {
-      try await CapturedProcess.run("git", arguments: ["--no-pager"] + arguments, input: input,
-        environment: LocalProcess.mergedEnvironment(environment, overrides: overrides),
-        directory: directory, timeout: nil, outputLimit: 8 * 1024 * 1024, checkExit: checkExit)
-    }
-
-    guard !operationInProgress(), try await run(["ls-files", "--unmerged", "-z"]).stdout.isEmpty else {
+    guard !gitOperationInProgress(in: metadata), try await gitProcess(["ls-files", "--unmerged", "-z"]).stdout.isEmpty else {
       throw WorkspaceFileError("Finish the Git operation in progress before squashing commits. Use git status to inspect it.")
     }
-    let currentBranch = try await run(["symbolic-ref", "--quiet", "HEAD"], checkExit: false)
+    let currentBranch = try await gitProcess(["symbolic-ref", "--quiet", "HEAD"], checkExit: false)
     let branch = String(decoding: currentBranch.stdout, as: UTF8.self).trimmingCharacters(in: .newlines)
     guard currentBranch.exitCode == 0, branch.hasPrefix("refs/heads/") else {
       throw WorkspaceFileError("Check out a local branch before squashing commits.")
     }
-    let currentHead = try await run(["rev-parse", "--verify", "--quiet", "HEAD"], checkExit: false)
+    let currentHead = try await gitProcess(["rev-parse", "--verify", "--quiet", "HEAD"], checkExit: false)
     guard currentHead.exitCode == 0 else {
       throw WorkspaceFileError("There are no commits to squash.")
     }
     let head = String(decoding: currentHead.stdout, as: UTF8.self).trimmingCharacters(in: .newlines)
     let upstreamArguments = ["for-each-ref", "--format=%(upstream)", "--", branch]
-    let tracked = try await run(upstreamArguments).stdout
+    let tracked = try await gitProcess(upstreamArguments).stdout
     let upstreamRef = String(decoding: tracked, as: UTF8.self).trimmingCharacters(in: .newlines)
     let missingUpstream = WorkspaceFileError("This branch needs a locally available upstream before you can squash its unpushed commits.")
     guard upstreamRef.hasPrefix("refs/") else { throw missingUpstream }
-    let upstreamCommit = try await run(["rev-parse", "--verify", "--quiet", "\(upstreamRef)^{commit}"], checkExit: false)
+    let upstreamCommit = try await gitProcess(["rev-parse", "--verify", "--quiet", "\(upstreamRef)^{commit}"], checkExit: false)
     guard upstreamCommit.exitCode == 0 else {
       throw missingUpstream
     }
     let upstream = String(decoding: upstreamCommit.stdout, as: UTF8.self).trimmingCharacters(in: .newlines)
-    let counts = try await run(["rev-list", "--left-right", "--count", "\(upstream)...\(head)", "--"]).stdout
+    let counts = try await gitProcess(["rev-list", "--left-right", "--count", "\(upstream)...\(head)", "--"]).stdout
     let sides = String(decoding: counts, as: UTF8.self).split(whereSeparator: \.isWhitespace)
     guard sides.count == 2, let behind = Int(sides[0]), let ahead = Int(sides[1]) else {
       throw WorkspaceFileError("Git did not return the upstream commit counts.")
@@ -273,7 +260,7 @@ public struct LocalGitWorkspace: Sendable {
       throw WorkspaceFileError("The branch has diverged from its upstream. Run /git pull before squashing commits.")
     }
 
-    let history = try await run(["log", "--reverse", "--topo-order", "--no-notes", "--no-show-signature",
+    let history = try await gitProcess(["log", "--reverse", "--topo-order", "--no-notes", "--no-show-signature",
       "--encoding=UTF-8", "--format=%an%x00%ae%x00%aI%x00%B", "-z", "\(upstream)..\(head)", "--"]).stdout
     let fields = history.dropLast().split(separator: 0, omittingEmptySubsequences: false)
     guard history.last == 0, fields.count == ahead * 4 else {
@@ -286,22 +273,52 @@ public struct LocalGitWorkspace: Sendable {
     let author = ["GIT_AUTHOR_NAME": String(decoding: fields[0], as: UTF8.self),
       "GIT_AUTHOR_EMAIL": String(decoding: fields[1], as: UTF8.self),
       "GIT_AUTHOR_DATE": String(decoding: fields[2], as: UTF8.self)]
-    let sign = try await run(["config", "--type=bool", "--default=false", "--get", "commit.gpgSign"]).stdout
-    var arguments = ["-c", "i18n.commitEncoding=UTF-8", "commit-tree", "\(head)^{tree}", "-p", upstream]
-    if sign == Data("true\n".utf8) { arguments.append("-S") }
     // Reuse HEAD's tree so the index and worktree keep their staged and unstaged changes.
-    let created = try await run(arguments, input: Data((message + "\n").utf8), overrides: author).stdout
-    let commit = String(decoding: created, as: UTF8.self).trimmingCharacters(in: .newlines)
-    guard WorkspaceGitCommit.isObjectID(commit), !operationInProgress(),
-      try await run(["symbolic-ref", "--quiet", "HEAD"], checkExit: false).stdout == currentBranch.stdout,
-      try await run(upstreamArguments).stdout == tracked
+    let sign = try await gitCommitSigningEnabled()
+    let commit = try await createGitCommit(tree: "\(head)^{tree}", parent: upstream,
+      message: Data((message + "\n").utf8), author: author, sign: sign)
+    guard !gitOperationInProgress(in: metadata),
+      try await gitProcess(["symbolic-ref", "--quiet", "HEAD"], checkExit: false).stdout == currentBranch.stdout,
+      try await gitProcess(upstreamArguments).stdout == tracked
     else {
       throw WorkspaceFileError("The checkout changed while preparing the squash. Run /git squash again.")
     }
     let transaction = "verify \(upstreamRef) \(upstream)\noption no-deref\nupdate \(branch) \(commit) \(head)\n"
-    _ = try await run(["update-ref", "-m", "squash: combine \(ahead) unpushed commits", "--stdin"],
+    _ = try await gitProcess(["update-ref", "-m", "squash: combine \(ahead) unpushed commits", "--stdin"],
       input: Data(transaction.utf8))
     return (ahead, commit)
+  }
+
+  func gitOperationInProgress(in metadata: URL) -> Bool {
+    ["rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "sequencer", "BISECT_START"]
+      .contains { FileManager.default.fileExists(atPath: metadata.appendingPathComponent($0).path) }
+  }
+
+  func gitProcess(_ arguments: [String], input: Data? = nil, overrides: [String: String] = [:],
+    checkExit: Bool = true) async throws -> (stdout: Data, stderr: Data, exitCode: Int32)
+  {
+    try await CapturedProcess.run("git", arguments: ["--no-pager"] + arguments, input: input,
+      environment: LocalProcess.mergedEnvironment(environment, overrides: overrides),
+      directory: directory, timeout: nil, outputLimit: 8 * 1024 * 1024, checkExit: checkExit)
+  }
+
+  func gitCommitSigningEnabled() async throws -> Bool {
+    let value = try await gitProcess(["config", "--type=bool", "--default=false", "--get", "commit.gpgSign"]).stdout
+    return String(decoding: value, as: UTF8.self).trimmingCharacters(in: .newlines) == "true"
+  }
+
+  func createGitCommit(tree: String, parent: String?, message: Data, author: [String: String], sign: Bool)
+    async throws -> String
+  {
+    var arguments = ["-c", "i18n.commitEncoding=UTF-8", "commit-tree", tree]
+    if let parent { arguments += ["-p", parent] }
+    if sign { arguments.append("-S") }
+    let output = try await gitProcess(arguments, input: message, overrides: author).stdout
+    let commit = String(decoding: output, as: UTF8.self).trimmingCharacters(in: .newlines)
+    guard WorkspaceGitCommit.isObjectID(commit) else {
+      throw WorkspaceFileError("Git did not return the new commit ID.")
+    }
+    return commit
   }
 
   func defaultWorktreeParent(in repository: WorkspaceGitRepository) throws -> URL {

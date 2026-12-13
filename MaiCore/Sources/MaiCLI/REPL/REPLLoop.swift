@@ -2967,7 +2967,8 @@ extension MaiCLI {
     }
 
     func handleGit(_ argument: String) async throws {
-      let fields = try shellWords(argument)
+      let action = argument.split(maxSplits: 1, whereSeparator: \.isWhitespace).first
+      let fields = try shellWords(argument, stopAtDoubleDash: action == "split")
       if fields == ["help"] {
         await showCommandHelp("git", detailed: true, terminal: terminal)
         return
@@ -3073,6 +3074,39 @@ extension MaiCLI {
             await terminal.line("error: \(error.localizedDescription)", to: .standardError)
           }
         }
+      case "split":
+        guard remote == nil, let root = repository.root else {
+          throw WorkspaceFileError("Run /git split from a local Git checkout.")
+        }
+        try await requireIdleWorkspace()
+        let target = LocalGitWorkspace(directory: URL(fileURLWithPath: root, isDirectory: true))
+        let options = try GitSplitOptions(args)
+        let profile = session.profile
+        let confirm = canShowPicker && !options.yes
+        let planned = await runForeground("/git split", resumeInput: !confirm) { () -> Result<PreparedGitSplit, any Error> in
+          do {
+            return .success(try await planGitSplit(in: target, options: options, profile: profile,
+              runtime: runtime, terminal: terminal))
+          } catch { return .failure(error) }
+        }
+        if planned.interrupted { return }
+        let proposal = try planned.value.get()
+        await terminal.line(proposal.preview)
+        if confirm {
+          guard await pick("Apply this commit split?", items: [(false, "Cancel"), (true, "Apply split")]) == true else {
+            return
+          }
+        } else if !options.yes {
+          await terminal.note("Use --yes to generate and apply a split in this mode.")
+          return
+        }
+        let applied = await runForeground("/git split") { () -> Result<String, any Error> in
+          do { return .success(try await target.applyGitSplit(proposal.split, groups: proposal.commits)) }
+          catch { return .failure(error) }
+        }
+        if applied.interrupted { return }
+        let tip = try applied.value.get()
+        await terminal.line("Split into \(proposal.commits.count) commits. New tip \(tip.prefix(12)).")
       case "branch" where args.count <= 1:
         let branches = repository.branches.filter(\.canSwitch)
         let available = branches.filter { branch in
