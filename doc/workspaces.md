@@ -44,6 +44,7 @@ the checkout path at startup.
 | Count lines added and removed for a GitHub change | `/git locdiff GITHUB_URL` |
 | Pull commits with rebase and resolve conflicts with the model | `/git pull [URL]` or `/git pull REMOTE BRANCH` |
 | Commit changes in a local checkout | `/git commit` |
+| Combine the current branch's unpushed commits into one | `/git squash` |
 
 The modal lists open in buffer mode. In a plain terminal, the same commands
 print choices you can select by name. Quote paths containing spaces. If a
@@ -82,6 +83,13 @@ default branch. The current model resolves conflicted files through its
 tool loop. If the rebase pauses, use `git status` to inspect it. Resolve the
 remaining conflicts and run `git rebase --continue`, or run
 `git rebase --abort` to return to the original branch state.
+
+`/git squash` combines all commits ahead of the current branch's locally
+recorded upstream, such as `origin/master`. It keeps the oldest commit's author
+and combines the original messages in history order. Staged, unstaged, and
+untracked changes stay in the checkout. The command requires at least two
+unpushed commits. If the branch has diverged from its upstream, run
+`/git pull` first.
 
 Opening a local worktree brings up that folder's saved chats. Opening a
 worktree from a paired CLI chat starts a fresh chat on the host in the selected

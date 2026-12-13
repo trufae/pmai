@@ -47,6 +47,7 @@ extension MaiCLI {
     /git pull [URL]                Pull with rebase and use the model to resolve conflicts
     /git pull REMOTE BRANCH       Pull a specific branch, for example /git pull origin master
     /git commit                   Choose files and write a commit message with the model, then commit
+    /git squash                   Combine unpushed commits since the local upstream ref into one
     /git branch [NAME]            Pick or switch to a local branch
     /git worktree [PATH|BRANCH]    Pick or open an existing checkout
                                   Press d on a removable worktree to confirm deletion
@@ -61,6 +62,8 @@ extension MaiCLI {
 
     /git commit runs in a local checkout. It includes staged changes as staged,
     plus the selected working-tree files. Git hooks and commit settings apply.
+    /git squash requires at least two unpushed commits and an upstream that is
+    already in the current branch's history. It combines the original messages.
     /git locdiff counts unstaged changes to tracked files across the checkout.
     GitHub URLs can point to /pull/NUMBER, /commit/SHA, /tree/BRANCH (compared
     against the default branch), or /compare/BASE...HEAD.

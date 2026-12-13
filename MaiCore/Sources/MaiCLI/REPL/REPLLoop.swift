@@ -3057,6 +3057,22 @@ extension MaiCLI {
           catch is CancellationError { await terminal.note("Commit cancelled.") }
           catch { await terminal.line("error: \(error.localizedDescription)", to: .standardError) }
         }
+      case "squash" where args.isEmpty:
+        guard remote == nil, let root = repository.root else {
+          throw WorkspaceFileError("Run /git squash from a local Git checkout.")
+        }
+        try await requireIdleWorkspace()
+        let target = LocalGitWorkspace(directory: URL(fileURLWithPath: root, isDirectory: true))
+        _ = await runForeground("/git squash") {
+          do {
+            let result = try await target.squashUnpushedCommits()
+            await terminal.line("Squashed \(result.count) unpushed commits into \(result.commit.prefix(12)).")
+          } catch is CancellationError {
+            await terminal.note("Squash cancelled. Use git status to check the branch.")
+          } catch {
+            await terminal.line("error: \(error.localizedDescription)", to: .standardError)
+          }
+        }
       case "branch" where args.count <= 1:
         let branches = repository.branches.filter(\.canSwitch)
         let available = branches.filter { branch in

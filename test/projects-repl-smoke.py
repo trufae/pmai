@@ -267,6 +267,73 @@ def verify_git_pull(binary, root):
     print("/git pull selects master, continues after conflicts, preserves edits, and reuses resolutions: passed")
 
 
+def verify_git_squash(command, root):
+    env = {key: value for key, value in clean_environment().items() if not key.startswith("GIT_")}
+    env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+    remote = root / "squash origin"
+    local = root / "squash checkout"
+    remote.mkdir()
+
+    def git(repo, *args):
+        return subprocess.run(["git", *args], cwd=repo, env=env, check=True,
+                              text=True, capture_output=True, timeout=15).stdout
+
+    def configure(repo):
+        git(repo, "config", "user.name", "Smoke Test")
+        git(repo, "config", "user.email", "smoke@example.test")
+
+    git(remote, "init", "-qb", "master")
+    configure(remote)
+    (remote / "tracked.txt").write_text("base\n")
+    git(remote, "add", "tracked.txt")
+    git(remote, "commit", "-qm", "Published base")
+    git(root, "clone", "-q", str(remote), str(local))
+    configure(local)
+    base = git(local, "rev-parse", "HEAD")
+
+    output = run_repl(command, ["/git squash"], cwd=local, env=env, allow_errors=True)
+    assert "no unpushed commits" in output and git(local, "rev-parse", "HEAD") == base, output
+    tracked = local / "tracked.txt"
+    tracked.write_text("committed\n")
+    git(local, "add", "tracked.txt")
+    git(local, "commit", "-qm", "First change", "-m", "Describe the first change.",
+        "--author", "Original Author <original@example.test>")
+    first = git(local, "rev-parse", "HEAD")
+    output = run_repl(command, ["/git squash"], cwd=local, env=env, allow_errors=True)
+    assert "only one unpushed commit" in output and git(local, "rev-parse", "HEAD") == first, output
+
+    tracked.write_text("another commit\n")
+    git(local, "commit", "-qam", "Second change")
+    git(local, "commit", "-qm", "Third change", "--allow-empty")
+    old_tip = git(local, "rev-parse", "HEAD")
+    old_tree = git(local, "rev-parse", "HEAD^{tree}")
+    tracked.write_text("staged change\n")
+    git(local, "add", "tracked.txt")
+    tracked.write_text("unstaged change\n")
+    (local / "untracked.txt").write_text("untracked change\n")
+    index = git(local, "diff", "--cached")
+    worktree = git(local, "diff")
+
+    output = run_repl(command, ["/git squash"], cwd=local, env=env)
+    assert "Squashed 3 unpushed commits" in output, output
+    assert git(local, "rev-parse", "HEAD^") == base
+    assert git(local, "rev-parse", "HEAD^{tree}") == old_tree
+    assert git(local, "rev-parse", "HEAD@{1}") == old_tip
+    assert git(local, "show", "-s", "--format=%an <%ae>") == "Original Author <original@example.test>\n"
+    assert git(local, "show", "-s", "--format=%B").strip() == (
+        "First change\n\nDescribe the first change.\n\nSecond change\n\nThird change")
+    assert git(local, "diff", "--cached") == index and git(local, "diff") == worktree
+    assert (local / "untracked.txt").read_text() == "untracked change\n"
+
+    git(local, "commit", "-qm", "More local work")
+    git(remote, "commit", "-qm", "Upstream advanced", "--allow-empty")
+    git(local, "fetch", "--quiet")
+    diverged = git(local, "rev-parse", "HEAD")
+    output = run_repl(command, ["/git squash"], cwd=local, env=env, allow_errors=True)
+    assert "diverged from its upstream" in output and git(local, "rev-parse", "HEAD") == diverged, output
+    print("/git squash combines only unpublished commits and preserves staged and unstaged work: passed")
+
+
 def run():
     binary = str(Path(sys.argv[1]).resolve())
     with tempfile.TemporaryDirectory(prefix="pmai-projects-") as directory:
@@ -381,6 +448,7 @@ def run():
         verify_worktrees(command, home, root)
         verify_git_commit(binary, root)
         verify_git_pull(binary, root)
+        verify_git_squash(command, root)
 
 
 if __name__ == "__main__":
