@@ -16,6 +16,7 @@ Hold Command to see the available shortcuts for the current screen.
 | Shortcut | Action |
 | --- | --- |
 | Command-N | New chat |
+| Command-Option-N | New incognito chat |
 | Command-L | Return to the message field |
 | Command-comma | App settings |
 | Command-Shift-comma | Chat settings |

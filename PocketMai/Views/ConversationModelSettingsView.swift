@@ -2,6 +2,7 @@ import MaiCore
 import SwiftUI
 
 struct ConversationModelSettingsView: View {
+  var onNewIncognitoChat: (() -> Void)? = nil
   @EnvironmentObject private var store: AppStore
   @Environment(\.dismiss) private var dismiss
   @AppStorage("usage.warningPercent") private var usageWarningPercent = 80
@@ -14,6 +15,11 @@ struct ConversationModelSettingsView: View {
   var body: some View {
     NavigationStack {
       Form {
+        if let onNewIncognitoChat {
+          Section {
+            Button("New Incognito Chat", systemImage: "lock", action: onNewIncognitoChat)
+          }
+        }
         if store.currentConversation == nil {
           ContentUnavailableView("No Chat Selected", systemImage: "bubble.left")
         } else {

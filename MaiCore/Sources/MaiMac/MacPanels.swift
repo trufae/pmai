@@ -5,6 +5,7 @@ import SwiftUI
 
 struct MacConversationDetails: View {
   @Bindable var conversation: MacConversation
+  let workspace: MacWorkspace
   @State private var toolSearch = ""
   @State private var edit: MacAgentEdit?
   @State private var deleting: AgentDefinition?
@@ -62,6 +63,12 @@ struct MacConversationDetails: View {
             } else { optionControl(option) }
           }
         }.disabled(unavailable)
+        if !conversation.incognito {
+          Section {
+            Button("New Incognito Chat", systemImage: "lock", action: workspace.newIncognitoChat)
+              .help("New Incognito Chat on This Mac (⌥⌘N)").disabled(workspace.busy)
+          }
+        }
         if let current = conversation.agentProfiles?.current {
           Section {
             DisclosureGroup("Prompt") {

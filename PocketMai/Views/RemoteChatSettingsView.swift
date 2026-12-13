@@ -6,10 +6,17 @@ struct RemoteChatSettingsView: View {
   @EnvironmentObject private var store: AppStore
   @Environment(\.dismiss) private var dismiss
   let chat: RemoteAgentChat
+  let onNewIncognitoChat: () -> Void
 
   var body: some View {
     NavigationStack {
       Form {
+        Section {
+          Button("New Incognito Chat", systemImage: "lock", action: onNewIncognitoChat)
+            .disabled(chat.settingsSaving)
+        } footer: {
+          Text("Uses this device’s provider settings.")
+        }
         if !chat.connected {
           Button("Connect") { chat.connect() }
             .disabled(chat.busy || store.settings.isOffline)

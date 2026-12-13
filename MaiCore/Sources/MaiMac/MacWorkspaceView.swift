@@ -76,13 +76,11 @@ struct MacWorkspaceView: View {
           Button("Chat Settings", systemImage: "slider.horizontal.3") {
             showIncognitoSettings = true
           }.popover(isPresented: $showIncognitoSettings) {
-            MacConversationDetails(conversation: conversation).frame(width: 350, height: 240)
+            MacConversationDetails(conversation: conversation, workspace: workspace)
+              .frame(width: 350, height: 240)
           }
         }
         Button("Close Incognito Chat", systemImage: "lock.open", action: workspace.closeIncognito)
-      } else {
-        Button("New Incognito Chat", systemImage: "lock", action: workspace.newIncognitoChat)
-          .help("New Incognito Chat (⌥⌘N)").disabled(workspace.busy)
       }
     }
     ToolbarItem {

@@ -73,11 +73,16 @@ a quick reference, and `/longhelp COMMAND` for syntax and examples.
 ## Incognito chats
 
 Run `pmai -i` to open an incognito chat, or use `pmai --incognito "your question"`
-for a single reply. In the macOS and GNOME apps, use the lock button or choose
-**New Incognito Chat**. On iOS, tap the lock beside the new-chat button. On
-Android, choose **New Incognito Chat** from the chat list menu.
-Enter prompts after starting `pmai -i` to keep the prompt text out of your
-shell's command history.
+for a single reply. Enter prompts after starting `pmai -i` to keep the prompt
+text out of your shell's command history.
+
+- **Mac** — Choose **Workspace Tools → Conversation Details → New Incognito Chat**
+  or press ⌥⌘N.
+- **iOS** — Tap the chat title and choose **Chat Settings → New Incognito Chat**.
+  If the title is hidden in landscape, touch and hold **New Chat** to find
+  **Chat Settings**.
+- **GNOME** — Click the lock in the sidebar.
+- **Android** — Choose **New Incognito Chat** from the chat list menu.
 
 An incognito chat uses a model provider directly and keeps its transcript and
 draft in memory until you close it. It has no project or folder, and starts

@@ -213,7 +213,7 @@ struct MacWorkspaceInspector: View {
       if let chat = workspace.selected {
         Group {
           switch page {
-          case .details: MacConversationDetails(conversation: chat)
+          case .details: MacConversationDetails(conversation: chat, workspace: workspace)
           case .agents: MacWorkspaceAgents(conversation: chat)
           default: MacWorkspaceAttachments(conversation: chat)
           }

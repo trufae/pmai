@@ -89,6 +89,7 @@ struct ChatView: View {
   @EnvironmentObject private var ttsPlayer: TTSPlayer
   @State private var showingRenameAlert = false
   @State private var showingProviderModelSheet = false
+  @State private var startIncognitoAfterSettings = false
   @State private var messagePendingDeletion: PendingMessageDeletion?
   @State private var remoteDeleteError: String?
   @State private var messageBatchPendingDeletion: PendingMessageBatchDeletion?
@@ -136,7 +137,7 @@ struct ChatView: View {
   var remoteHosts: HostNavigationStore? = nil
   let onShowHistory: () -> Void
   let onNewChat: () -> Void
-  var onNewIncognitoChat: () -> Void = {}
+  let onNewIncognitoChat: () -> Void
   var onRemoteChatReady: (RemoteAgentChat) -> Void = { _ in }
   var onShowRemoteFolders: () -> Void = {}
   var onShowWorkspace: (ChatWorkspacePage) -> Void = { _ in }
@@ -432,11 +433,17 @@ struct ChatView: View {
           renameCurrentConversation()
         }
       }
-      .sheet(isPresented: $showingProviderModelSheet) {
+      .sheet(isPresented: $showingProviderModelSheet, onDismiss: {
+        guard startIncognitoAfterSettings else { return }
+        startIncognitoAfterSettings = false
+        onNewIncognitoChat()
+      }) {
         if let remoteChat {
-          RemoteChatSettingsView(chat: remoteChat).environmentObject(store)
+          RemoteChatSettingsView(chat: remoteChat, onNewIncognitoChat: requestIncognitoChat)
+            .environmentObject(store)
         } else {
-          ConversationModelSettingsView().environmentObject(store)
+          ConversationModelSettingsView(onNewIncognitoChat: requestIncognitoChat)
+            .environmentObject(store)
         }
       }
       .modifier(ConversationExportPresentations(coordinator: exportCoordinator))
@@ -446,16 +453,12 @@ struct ChatView: View {
     chatLayout
       .overlay(alignment: .topTrailing) {
         if usesCompactLandscapeLayout {
-          HStack(spacing: 8) {
-            incognitoButton
-            FloatingActionIcon(
-              systemImage: "square.and.pencil", accessibilityLabel: "New Chat", compact: true,
-              action: onNewChat
-            )
-            .disabled(!canStartNewChat)
-          }
-          .padding(8)
-          .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+          newChatButton
+            .contextMenu {
+              Button("Chat Settings", systemImage: "slider.horizontal.3", action: showChatSettings)
+            }
+            .padding(8)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
         }
       }
       .overlay(alignment: .bottomTrailing) {
@@ -522,12 +525,7 @@ struct ChatView: View {
               systemImage: "safari", accessibilityLabel: "Reopen browser", compact: true
             ) { store.reopenBrowserSession() }
           }
-          incognitoButton
-          FloatingActionIcon(
-            systemImage: "square.and.pencil", accessibilityLabel: "New Chat", compact: true,
-            action: onNewChat
-          )
-          .disabled(!canStartNewChat)
+          newChatButton
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 6)
@@ -544,9 +542,12 @@ struct ChatView: View {
     .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: showsChatHeader)
   }
 
-  private var incognitoButton: some View {
-    FloatingActionIcon(systemImage: "lock", accessibilityLabel: "New Incognito Chat",
-      compact: true, action: onNewIncognitoChat)
+  private var newChatButton: some View {
+    FloatingActionIcon(
+      systemImage: "square.and.pencil", accessibilityLabel: "New Chat", compact: true,
+      action: onNewChat
+    )
+    .disabled(!canStartNewChat)
   }
 
   // Size classes follow rotation without mistaking a portrait keyboard for landscape.
@@ -969,6 +970,11 @@ struct ChatView: View {
 
   private func showChatSettings() {
     showingProviderModelSheet = true
+  }
+
+  private func requestIncognitoChat() {
+    startIncognitoAfterSettings = true
+    showingProviderModelSheet = false
   }
 
   private func beginRename() {
