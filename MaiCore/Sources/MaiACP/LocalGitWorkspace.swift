@@ -40,6 +40,10 @@ public struct LocalGitWorkspace: Sendable {
     return head.status == 0 ? "detached @\(head.text)" : nil
   }
 
+  package func status() async throws -> Data {
+    try await gitProcess(WorkspaceGitStatus.arguments, overrides: ["LC_ALL": "C"]).stdout
+  }
+
   public func unstagedLineChanges() throws -> GitLineChanges {
     guard try checkoutRoot() != nil else {
       throw WorkspaceFileError("This directory is outside a Git checkout.")

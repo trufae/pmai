@@ -2974,6 +2974,20 @@ extension MaiCLI {
         return
       }
       let git = LocalGitWorkspace(directory: AgentExecutionScope.directory)
+      if fields == ["status"] {
+        let remote = try currentRemoteGit()
+        if remote != nil, await runtime.internetAccessPolicy().isOffline { throw InternetAccessError.offline }
+        let lookup = await runForeground("/git status") { () -> Result<Data, any Error> in
+          do {
+            if let remote { return .success(try await remote.use { try await WorkspaceGitStatus.read(on: $0) }) }
+            return .success(try await git.status())
+          } catch { return .failure(error) }
+        }
+        if lookup.interrupted { return }
+        let status = String(decoding: try lookup.value.get(), as: UTF8.self)
+        await terminal.line(status.trimmingCharacters(in: .newlines))
+        return
+      }
       if fields.first == "locdiff" {
         guard fields.count <= 2 else { throw JSONRPCError.invalidParams("Usage: /git locdiff [GITHUB_URL]") }
         let changes: GitLineChanges

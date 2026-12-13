@@ -225,7 +225,9 @@ def verify_git_pull(binary, root):
             assert "changed while the model was resolving conflicts" in output, output
             assert (local / script).read_text() == "manual edit during resolution\n"
             assert git(local, "--literal-pathspecs", "ls-files", "-u", "--", script)
-            output = run_repl(command, ["/git pull origin master"], cwd=local, env=env, allow_errors=True)
+            output = run_repl(command, ["/git status", "/git pull origin master"], cwd=local, env=env,
+                              allow_errors=True)
+            assert "Unmerged paths:" in output and script in output, output
             assert "A rebase is already in progress" in output, output
             git(local, "rebase", "--abort")
 
@@ -314,7 +316,16 @@ def verify_git_squash(command, root):
     index = git(local, "diff", "--cached")
     worktree = git(local, "diff")
 
-    output = run_repl(command, ["/git squash"], cwd=local, env=env)
+    subdir = local / "subdir"
+    subdir.mkdir()
+    status, output = run_repl(command, ["/git status", "/git squash"], cwd=subdir, env=env, split=True)
+    assert "ahead of 'origin/master' by 3 commits" in status, status
+    for section, path in [("Changes to be committed:", "tracked.txt"),
+                          ("Changes not staged for commit:", "tracked.txt"),
+                          ("Untracked files:", "untracked.txt")]:
+        _, found, contents = status.partition(section)
+        assert found and path in contents.split("\n\n", 1)[0], status
+    assert "../tracked.txt" not in status and "../untracked.txt" not in status, status
     assert "Squashed 3 unpushed commits" in output, output
     assert git(local, "rev-parse", "HEAD^") == base
     assert git(local, "rev-parse", "HEAD^{tree}") == old_tree

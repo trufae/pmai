@@ -52,7 +52,7 @@ extension MaiCLI {
       "/set export.", "/set export.tools on", "/set export.tools off",
       "/set export.thinking on", "/set export.thinking off",
       "/fork", "/fork --worktree", "/fork --reuse ", "/sessions", "/sessions list", "/sessions pick", "/sessions off", "/sessions main",
-      "/git", "/git help", "/git locdiff", "/git pull", "/git commit", "/git squash", "/git split", "/git branch",
+      "/git", "/git help", "/git status", "/git locdiff", "/git pull", "/git commit", "/git squash", "/git split", "/git branch",
       "/git worktree", "/git worktree list", "/git worktree new ", "/help git",
       "/subagents", "/subagents fork", "/subagents fork --empty", "/subagents main", "/subagents parent",
       "/goal ", "/goal status", "/goal resume", "/goal clear", "/goal --iterations ", "/help goal",

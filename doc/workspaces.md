@@ -40,6 +40,7 @@ the checkout path at startup.
 | Delete a linked worktree | `/git worktree`, then `d` and confirm |
 | Pick a branch in the current checkout | `/git branch` |
 | Switch to a local branch by name | `/git branch BRANCH` |
+| Show the branch, upstream, and pending changes | `/git status` |
 | Count unstaged lines added and removed | `/git locdiff` |
 | Count lines added and removed for a GitHub change | `/git locdiff GITHUB_URL` |
 | Pull commits with rebase and resolve conflicts with the model | `/git pull [URL]` or `/git pull REMOTE BRANCH` |
@@ -68,6 +69,10 @@ the current model, to select files and write a commit message from the Git
 status and diff excerpts. The command commits staged changes as staged along
 with the files it selects. Git uses the repository's usual hooks and settings.
 Both `/git help` and `/longhelp git` show the full command reference.
+
+`/git status` shows how far the current branch is ahead of or behind its
+locally recorded upstream. It lists staged, unstaged, untracked, and conflicted
+paths from the checkout root and works in local and paired checkouts.
 
 With no URL, `/git locdiff` compares tracked files across the checkout against
 the Git index. Stage a new file with `git add -N` to include it in the diff.

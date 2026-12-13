@@ -141,6 +141,17 @@ public struct WorkspaceGitRepository: Codable, Sendable {
   }
 }
 
+package enum WorkspaceGitStatus {
+  static let arguments = [
+    "--no-optional-locks", "-c", "color.status=never", "-c", "status.relativePaths=false",
+    "status", "--long", "--ahead-behind", "--untracked-files=normal",
+  ]
+
+  package static func read(on connection: WorkspaceConnection) async throws -> Data {
+    try await WorkspaceCommandOutput.read("LC_ALL=C git --no-pager \(arguments.joined(separator: " "))", on: connection)
+  }
+}
+
 extension GitLineChanges {
   static let unstagedArguments = [
     "-c", "diff.autoRefreshIndex=false", "diff", "--no-relative", "--no-ext-diff", "--no-textconv",

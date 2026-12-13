@@ -43,6 +43,7 @@ extension MaiCLI {
   static let gitHelp = """
     /git                          Show the current checkout and Git branch
     /git help                     Show this reference
+    /git status                   Show upstream, ahead/behind counts, and pending changes
     /git locdiff [GITHUB_URL]      Count lines added and removed
     /git pull [URL]                Pull with rebase and use the model to resolve conflicts
     /git pull REMOTE BRANCH       Pull a specific branch, for example /git pull origin master
