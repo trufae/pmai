@@ -47,6 +47,7 @@ the checkout path at startup.
 | Commit changes in a local checkout | `/git commit` |
 | Combine the current branch's unpushed commits into one | `/git squash` |
 | Split one unpublished commit into separate commits | `/git split [REF]` |
+| Push a topic branch and open a GitHub pull request | `/git pr create` |
 
 The modal lists open in buffer mode. In a plain terminal, the same commands
 print choices you can select by name. Quote paths containing spaces. If a
@@ -106,6 +107,12 @@ defaults to `HEAD` and previews the plan. Confirm it in the buffer or use
 original author and committed contents, recreates newer commits in the same
 order, and preserves staged, unstaged, and untracked changes. Choose an
 unpublished commit in a linear stretch ending at the current branch tip.
+
+`/git pr create` pushes the current topic branch to its configured push remote
+on GitHub.com and opens a PR against the repository's default branch. For a
+fork, it targets the upstream repository's default branch. The latest commit
+supplies the title and description. The command uses `gh` authentication and
+rejects `main`, `master`, and branches with an existing PR before pushing.
 
 Opening a local worktree brings up that folder's saved chats. Opening a
 worktree from a paired CLI chat starts a fresh chat on the host in the selected

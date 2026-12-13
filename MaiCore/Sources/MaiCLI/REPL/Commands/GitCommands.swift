@@ -51,6 +51,7 @@ extension MaiCLI {
     /git squash                   Combine unpushed commits since the local upstream ref into one
     /git split [REF] [--yes] [-- INSTRUCTIONS]
                                   Propose separate commits from one unpublished commit (default HEAD)
+    /git pr create                Push the current topic branch and open a GitHub pull request
     /git branch [NAME]            Pick or switch to a local branch
     /git worktree [PATH|BRANCH]    Pick or open an existing checkout
                                   Press d on a removable worktree to confirm deletion
@@ -69,6 +70,9 @@ extension MaiCLI {
     already in the current branch's history. It combines the original messages.
     /git split groups files and hunks and proposes a commit message for each group.
     Confirm in the buffer or use --yes to apply the model's plan without prompting.
+    /git pr create uses gh and opens a PR against the repository's default branch
+    or the upstream default branch for a fork. It rejects main, master, and a
+    branch with an existing PR before pushing.
     /git locdiff counts unstaged changes to tracked files across the checkout.
     GitHub URLs can point to /pull/NUMBER, /commit/SHA, /tree/BRANCH (compared
     against the default branch), or /compare/BASE...HEAD.

@@ -2974,6 +2974,24 @@ extension MaiCLI {
         return
       }
       let git = LocalGitWorkspace(directory: AgentExecutionScope.directory)
+      if fields == ["pr", "create"] {
+        guard try currentRemoteGit() == nil else {
+          throw WorkspaceFileError("Run /git pr create from a local Git checkout.")
+        }
+        guard !(await runtime.internetAccessPolicy().isOffline) else { throw InternetAccessError.offline }
+        try await requireIdleWorkspace()
+        _ = await runForeground("/git pr create") {
+          do {
+            let url = try await git.createGitHubPullRequest()
+            await terminal.line("Opened pull request \(TerminalListPicker.singleLine(url))")
+          } catch is CancellationError {
+            await terminal.note("Pull request creation interrupted. Check GitHub before retrying.")
+          } catch {
+            await terminal.line("error: \(error.localizedDescription)", to: .standardError)
+          }
+        }
+        return
+      }
       if fields == ["status"] {
         let remote = try currentRemoteGit()
         if remote != nil, await runtime.internetAccessPolicy().isOffline { throw InternetAccessError.offline }

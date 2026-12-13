@@ -5,6 +5,7 @@ from http.server import ThreadingHTTPServer
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -433,6 +434,101 @@ def verify_git_split(binary, root):
     print("/git split previews and splits hunks, preserves later commits and edits, and rejects unsafe plans: passed")
 
 
+def verify_git_pr_create(command, root):
+    if os.name == "nt":
+        return
+    repo = root / "pr checkout"
+    remote = root / "pr remote"
+    bin_dir = root / "pr tools"
+    repo.mkdir()
+    bin_dir.mkdir()
+    git_path = shutil.which("git")
+    env = {key: value for key, value in clean_environment().items()
+           if not key.startswith(("GIT_", "GH_", "GITHUB_"))}
+    env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_SSH_COMMAND="false",
+               GH_CONFIG_DIR=str(root / "empty-gh-config"))
+
+    def git(*args):
+        return subprocess.check_output([git_path, *args], cwd=repo, env=env, text=True, timeout=15).strip()
+
+    git("init", "--bare", "-q", str(remote))
+    git("init", "-qb", "main")
+    git("config", "user.name", "Smoke Test")
+    git("config", "user.email", "smoke@example.test")
+    git("commit", "-qm", "Base", "--allow-empty")
+    git("remote", "add", "origin", "git@github.com:fixture-owner/project.git")
+    git("branch", "master")
+    env.update(PATH=str(bin_dir) + os.pathsep + env["PATH"], PR_TEST_GIT=git_path,
+               PR_TEST_REMOTE=str(remote), PR_TEST_PAYLOAD=str(root / "published-pr.json"))
+    tools = bin_dir / "git"
+    tools.write_text(f"#!{sys.executable}\n" + """\
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+args = sys.argv[1:]
+git = os.environ["PR_TEST_GIT"]
+remote = os.environ["PR_TEST_REMOTE"]
+payload = Path(os.environ["PR_TEST_PAYLOAD"])
+if Path(sys.argv[0]).name == "git":
+    if args[:2] == ["--no-pager", "push"]:
+        remote_index = args.index("--") + 1
+        assert args[remote_index] == "origin", args
+        args[remote_index] = remote
+    os.execv(git, [git, *args])
+
+assert args[:3] == ["api", "--hostname", "github.com"], args
+endpoint = args[3]
+url = "https://github.com/upstream-owner/project/pull/42"
+if endpoint == "repos/fixture-owner/project":
+    print(json.dumps({"full_name": "fixture-owner/project", "default_branch": "main", "fork": True,
+                      "parent": {"full_name": "upstream-owner/project", "default_branch": "master"}}))
+elif args[4:6] == ["--method", "GET"]:
+    assert endpoint in ("repos/upstream-owner/project/pulls", "repos/fixture-owner/project/pulls"), args
+    assert "state=all" in args, args
+    duplicate = "head=fixture-owner:existing" in args or (
+        "head=fixture-owner:topic/fix" in args and payload.exists())
+    print(json.dumps([{"html_url": url, "state": "closed"}] if duplicate else []))
+else:
+    assert endpoint == "repos/upstream-owner/project/pulls" and args[4:6] == ["--method", "POST"], args
+    request = json.load(sys.stdin)
+    assert request["head"] == "fixture-owner:topic/fix", request
+    subprocess.run([git, "--git-dir", remote, "show-ref", "--verify", "refs/heads/topic/fix"],
+                   capture_output=True, check=True, timeout=15)
+    payload.write_text(json.dumps(request))
+    print(json.dumps({"html_url": url}))
+""")
+    tools.chmod(0o755)
+    (bin_dir / "gh").symlink_to(tools)
+
+    for branch in ("main", "master", "existing"):
+        if branch == "existing":
+            git("switch", "-qc", branch)
+        else:
+            git("switch", "-q", branch)
+        output = run_repl(command, ["/git pr create"], cwd=repo, env=env, allow_errors=True)
+        error = "already has a pull request" if branch == "existing" else "Create a topic branch"
+        assert error in output, output
+        assert git("--git-dir", str(remote), "for-each-ref", "--format=%(refname)") == ""
+
+    git("switch", "-qc", "topic/fix")
+    git("commit", "-qm", "Fix the topic", "-m", "Describe the fix.", "--allow-empty")
+    tip = git("rev-parse", "HEAD")
+    output = run_repl(command, ["/git pr create"], cwd=repo, env=env)
+    assert "https://github.com/upstream-owner/project/pull/42" in output, output
+    assert json.loads(Path(env["PR_TEST_PAYLOAD"]).read_text()) == {
+        "head": "fixture-owner:topic/fix", "base": "master", "title": "Fix the topic", "body": "Describe the fix."}
+    assert git("--git-dir", str(remote), "rev-parse", "refs/heads/topic/fix") == tip
+
+    git("commit", "-qm", "More work", "--allow-empty")
+    output = run_repl(command, ["/git pr create"], cwd=repo, env=env, allow_errors=True)
+    assert "already has a pull request" in output, output
+    assert git("--git-dir", str(remote), "rev-parse", "refs/heads/topic/fix") == tip
+    print("/git pr create publishes a topic branch and rejects protected and duplicate branches before pushing: passed")
+
+
 def run():
     binary = str(Path(sys.argv[1]).resolve())
     with tempfile.TemporaryDirectory(prefix="pmai-projects-") as directory:
@@ -549,6 +645,7 @@ def run():
         verify_git_pull(binary, root)
         verify_git_squash(command, root)
         verify_git_split(binary, root)
+        verify_git_pr_create(command, root)
 
 
 if __name__ == "__main__":
