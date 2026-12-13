@@ -45,6 +45,7 @@ extension MaiCLI {
     /git help                     Show this reference
     /git locdiff [GITHUB_URL]      Count lines added and removed
     /git pull [URL]                Pull with rebase and use the model to resolve conflicts
+    /git pull REMOTE BRANCH       Pull a specific branch, for example /git pull origin master
     /git commit                   Choose files and write a commit message with the model, then commit
     /git branch [NAME]            Pick or switch to a local branch
     /git worktree [PATH|BRANCH]    Pick or open an existing checkout
@@ -63,8 +64,9 @@ extension MaiCLI {
     /git locdiff counts unstaged changes to tracked files across the checkout.
     GitHub URLs can point to /pull/NUMBER, /commit/SHA, /tree/BRANCH (compared
     against the default branch), or /compare/BASE...HEAD.
-    /git pull uses the current branch's upstream by default. Pass a GitHub PR
-    or branch URL, or pull the default branch of a Git repository URL.
+    /git pull uses the current branch's upstream by default. A GitHub PR or
+    branch URL selects that ref. A Git repository URL selects its default branch.
+    Use . as the remote to rebase onto a local branch.
     """
 
   static func gitHubLineChanges(_ url: String, configuration: MaiConfiguration?) async throws -> GitLineChanges {

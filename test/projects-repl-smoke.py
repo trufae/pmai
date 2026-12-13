@@ -130,6 +130,143 @@ def verify_git_commit(binary, root):
     print("/git commit validates model selections and commits staged changes and selected files: passed")
 
 
+def verify_git_pull(binary, root):
+    env = {key: value for key, value in clean_environment().items() if not key.startswith("GIT_")}
+    env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+    remote = root / "pull origin"
+    local = root / "pull checkout"
+    remote.mkdir()
+
+    def git(repo, *args):
+        return subprocess.run(["git", *args], cwd=repo, env=env, check=True,
+                              text=True, capture_output=True, timeout=15).stdout.strip()
+
+    def commit(repo, name, **files):
+        for path, contents in files.items():
+            (repo / path).write_text(contents + "\n")
+        git(repo, "add", "--all")
+        git(repo, "commit", "-qm", name)
+
+    def configure(repo):
+        git(repo, "config", "user.name", "Smoke Test")
+        git(repo, "config", "user.email", "smoke@example.test")
+
+    script = "literal [script].sh"
+    git(remote, "init", "-qb", "main")
+    configure(remote)
+    commit(remote, "Base", **{script: "base", "empty.txt": "base"})
+    git(remote, "branch", "master")
+    git(root, "clone", "-q", str(remote), str(local))
+    configure(local)
+    config = root / "pull-config.json"
+    resolutions = {script: {"action": "write", "content": "upstream and local\n"},
+                   "empty.txt": {"action": "upstream"}}
+    requested = []
+    manual_edits = []
+
+    class Provider(JSONProvider):
+        def do_POST(self):
+            request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            message = {"role": "assistant", "content": "Resolved"}
+            last = request["messages"][-1]
+            finish = "stop"
+            if last["role"] == "user":
+                path = next(path for path in resolutions if json.dumps(path) in last["content"])
+                requested.append(path)
+                if manual_edits:
+                    manual_edits.pop().write_text("manual edit during resolution\n")
+                message["tool_calls"] = [{"id": "read", "type": "function", "function": {
+                    "name": "git_conflict", "arguments": json.dumps({"path": path, "action": "read",
+                                                                     "version": "upstream"})}}]
+                finish = "tool_calls"
+            elif last.get("tool_call_id") == "read":
+                path = requested[-1]
+                assert last["content"] == ("upstream\n" if path == script else "upstream replacement\n"), request
+                message["tool_calls"] = [{"id": "resolve", "type": "function", "function": {
+                    "name": "git_conflict", "arguments": json.dumps({"path": path, **resolutions[path]})}}]
+                finish = "tool_calls"
+            self.respond({"choices": [{"message": message, "finish_reason": finish}]})
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Provider) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            config.write_text(json.dumps({
+                "defaultAgent": "main", "providers": [{"id": "local", "kind": "openAICompatible",
+                    "baseURL": f"http://127.0.0.1:{server.server_port}/v1"}],
+                "agents": [{"id": "main", "provider": "local", "model": "fixture",
+                            "retry": {"attempts": 0}}],
+                "use": {"plan": False},
+            }))
+            command = [binary, "--home", str(root / "pull-home"), "--config", str(config),
+                       "--no-stream", "--no-markdown"]
+            commit(remote, "Default branch", **{"main.txt": "main"})
+            git(remote, "switch", "-q", "master")
+            commit(remote, "Master branch", **{script: "upstream", "empty.txt": "upstream replacement"})
+            master = git(remote, "rev-parse", "HEAD")
+            git(remote, "switch", "-q", "main")
+            run_repl(command, ["/git pull"], cwd=local, env=env)
+            assert git(local, "rev-parse", "HEAD") == git(remote, "rev-parse", "main")
+            assert (local / script).read_text() == "base\n"
+
+            git(local, "config", "rebase.backend", "apply")
+            git(local, "config", "pull.ff", "only")
+            git(local, "config", "rerere.enabled", "true")
+            git(local, "config", "rerere.autoUpdate", "true")
+            if os.name != "nt":
+                (local / script).chmod(0o755)
+            commit(local, "Resolve script", **{script: "local"})
+            commit(local, "Drop redundant resolution", **{"empty.txt": "local"})
+            commit(local, "Keep remaining work", **{"local.txt": "local"})
+            old_tip = git(local, "rev-parse", "HEAD")
+
+            manual_edits.append(local / script)
+            output = run_repl(command, ["/git pull origin master"], cwd=local, env=env, allow_errors=True)
+            assert "changed while the model was resolving conflicts" in output, output
+            assert (local / script).read_text() == "manual edit during resolution\n"
+            assert git(local, "--literal-pathspecs", "ls-files", "-u", "--", script)
+            output = run_repl(command, ["/git pull origin master"], cwd=local, env=env, allow_errors=True)
+            assert "A rebase is already in progress" in output, output
+            git(local, "rebase", "--abort")
+
+            requested.clear()
+            output = run_repl(command, ["/git pull origin master"], cwd=local, env=env)
+            git(local, "merge-base", "--is-ancestor", master, "HEAD")
+            assert git(local, "branch", "--show-current") == "main"
+            assert git(local, "rev-parse", "--abbrev-ref", "@{upstream}") == "origin/main"
+            subjects = git(local, "log", "--format=%s", f"{master}..HEAD").splitlines()
+            assert subjects == ["Keep remaining work", "Resolve script", "Default branch"], (subjects, output)
+            assert (local / script).read_text() == "upstream and local\n"
+            assert (local / "empty.txt").read_text() == "upstream replacement\n"
+            assert git(local, "status", "--porcelain") == ""
+            if os.name != "nt":
+                assert git(local, "--literal-pathspecs", "ls-files", "-s", "--", script).startswith("100755 ")
+            assert set(requested) == {script, "empty.txt"}, requested
+
+            resolved_tree = git(local, "rev-parse", "HEAD^{tree}")
+            git(local, "switch", "-qc", "retry", old_tip)
+            git(local, "config", f"url.{remote.as_uri()}.insteadOf", "https://github.com/example/project.git")
+            requested.clear()
+            run_repl(command, ["/git pull https://github.com/example/project/tree/master"], cwd=local, env=env)
+            assert git(local, "rev-parse", "HEAD^{tree}") == resolved_tree
+            assert git(local, "status", "--porcelain") == ""
+            assert script not in requested, requested
+
+            git(local, "switch", "-qc", "stash-check", "origin/master")
+            git(remote, "switch", "-q", "master")
+            commit(remote, "Update upstream", **{"empty.txt": "new upstream"})
+            git(local, "config", "rebase.autoStash", "true")
+            (local / "empty.txt").write_text("uncommitted edit\n")
+            output = run_repl(command, ["/git pull origin master"], cwd=local, env=env, allow_errors=True)
+            assert "unmerged files remain" in output, output
+            assert git(local, "rev-parse", "HEAD") == git(remote, "rev-parse", "master")
+            assert git(local, "show", "stash@{0}:empty.txt") == "uncommitted edit"
+        finally:
+            server.shutdown()
+            thread.join(timeout=5)
+    print("/git pull selects master, continues after conflicts, preserves edits, and reuses resolutions: passed")
+
+
 def run():
     binary = str(Path(sys.argv[1]).resolve())
     with tempfile.TemporaryDirectory(prefix="pmai-projects-") as directory:
@@ -243,6 +380,7 @@ def run():
         print("/projects lists, switches chats and cwd, renames, colors, opens new directories, and forgets without deleting data: passed")
         verify_worktrees(command, home, root)
         verify_git_commit(binary, root)
+        verify_git_pull(binary, root)
 
 
 if __name__ == "__main__":

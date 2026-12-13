@@ -42,7 +42,7 @@ the checkout path at startup.
 | Switch to a local branch by name | `/git branch BRANCH` |
 | Count unstaged lines added and removed | `/git locdiff` |
 | Count lines added and removed for a GitHub change | `/git locdiff GITHUB_URL` |
-| Pull commits with rebase and resolve conflicts with the model | `/git pull [URL]` |
+| Pull commits with rebase and resolve conflicts with the model | `/git pull [URL]` or `/git pull REMOTE BRANCH` |
 | Commit changes in a local checkout | `/git commit` |
 
 The modal lists open in buffer mode. In a plain terminal, the same commands
@@ -74,11 +74,14 @@ a `/tree/BRANCH` link to compare against the default branch, or a
 `/compare/BASE...HEAD` link to choose both refs. For private repositories,
 configure the GitHub tool token, set `GITHUB_TOKEN`, or sign in with `gh auth login`.
 
-`/git pull` rebases the local branch onto its configured upstream. A
-GitHub PR or branch URL selects that ref, and a Git repository URL selects
-the remote's default branch. The current model resolves conflicted files
-through its tool loop. If the rebase stops before completing, inspect its
-state with `git status`.
+`/git pull` rebases the current branch onto its configured upstream. Use
+`/git pull origin master` to pull the remote's `master` branch, or
+`/git pull . master` to rebase onto your local `master`. A GitHub PR or
+branch URL selects that ref, and a Git repository URL selects the remote's
+default branch. The current model resolves conflicted files through its
+tool loop. If the rebase pauses, use `git status` to inspect it. Resolve the
+remaining conflicts and run `git rebase --continue`, or run
+`git rebase --abort` to return to the original branch state.
 
 Opening a local worktree brings up that folder's saved chats. Opening a
 worktree from a paired CLI chat starts a fresh chat on the host in the selected
