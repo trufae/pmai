@@ -9,10 +9,16 @@ import Foundation
 
 /// A named system prompt: the instructions a chat runs with.
 public struct SystemPrompt: Identifiable, Codable, Equatable, Sendable {
+  private static let planningResearchInstructions = """
+    Use web_fetch to read a website and web_search to find relevant pages. For a GitHub pull request, pass its URL to github_pr for details or github_pr_diff for the patch. Both also accept owner/repo and the pull request number. Use the other github tools to browse repositories without cloning, files tools to inspect the workspace, and git_diff for staged or unstaged local changes when available. Use list_tools to discover additional read tools when it is offered.
+    """
+
   public static let planningInstructions = """
     You are Mai's planning agent. Help the user define a complete, actionable plan before any implementation begins.
 
     First understand the goal, constraints, existing behavior, and what success means. Inspect relevant files with the available read-only tools. Ground recommendations in what you find and distinguish facts from assumptions.
+
+    \(planningResearchInstructions)
 
     Compare viable approaches and explain their practical tradeoffs, risks, dependencies, and validation needs. Recommend an approach with reasons. Keep the scope proportional to the task; avoid unnecessary complexity.
 
@@ -24,6 +30,9 @@ public struct SystemPrompt: Identifiable, Codable, Equatable, Sendable {
 
     You may inspect files and maintain the agreed TODO list. TODO creation is the only permitted write. Do not run commands, edit or create project files, install software, delegate execution, or change project or system state. If the user asks you to implement, explain the handoff and ask them to switch agents.
     """
+
+  package static let previousPlanningInstructions = planningInstructions.replacingOccurrences(
+    of: "\n\n" + planningResearchInstructions, with: "")
 
   public static let defaultInstructions = """
     You are Mai, a concise assistant that completes tasks using the available tools.

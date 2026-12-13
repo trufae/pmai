@@ -84,7 +84,7 @@ public struct MaiStandardToolFactory: ConfiguredToolFactory {
     // /tools enable pmai.
     let pmaiPolicy = PmaiCommandPolicy(
       options: context.options, environment: context.environment)
-    let tools: [any AgentTool] =
+    var tools: [any AgentTool] =
       MaiPmaiCommands.makeTools(policy: pmaiPolicy)
       + ReminderTools.makeTools(
         store: reminders ?? ReminderStore(directory: AgentHome.resolve(environment: context.environment).rootURL),
@@ -122,6 +122,12 @@ public struct MaiStandardToolFactory: ConfiguredToolFactory {
       + MaiFileWorkspaceTool.makeTools(configuration: fileConfiguration)
       + MaiRunTool.makeTools(configuration: runConfiguration)
       + MaiGitHubTool.makeTools(apiKey: Self.githubAPIKey(context: context))
+    if context.options["webSearchFetchingEnabled"]?.boolValue == false {
+      tools.removeAll { $0.definition.name == MaiWebFetchTool.name }
+    }
+    #if os(macOS) || os(Linux) || os(Android) || os(Windows)
+    tools.append(MaiGitDiffTool(configuration: fileConfiguration))
+    #endif
     guard let names = context.options["tools"]?.arrayValue else { return tools }
     let enabled = Set(names.compactMap(\.stringValue))
     return tools.filter { enabled.contains($0.definition.name) }
@@ -129,10 +135,6 @@ public struct MaiStandardToolFactory: ConfiguredToolFactory {
 
   public func toolGroups(context: PluginFactoryContext) async throws -> [ToolGroupDefinition] {
     let available = Set(try await makeTools(context: context).map(\.definition.name))
-    let webTools: Set<String> =
-      context.options["webSearchFetchingEnabled"]?.boolValue == false
-      ? [MaiWebSearchTool.name]
-      : [MaiWebSearchTool.name, MaiWebFetchTool.name]
     return [
       ReminderTools.group,
       ToolGroupDefinition(
@@ -230,7 +232,7 @@ public struct MaiStandardToolFactory: ConfiguredToolFactory {
           + "provider decides where) and, when fetching is allowed, web_fetch returns the readable text "
           + "of one URL. Search first, then fetch only the pages worth reading; use them for current or "
           + "external facts the model cannot know.",
-        toolNames: webTools,
+        toolNames: [MaiWebSearchTool.name, MaiWebFetchTool.name],
         options: [
           .init(
             id: "webSearchProvider",
@@ -304,6 +306,11 @@ public struct MaiStandardToolFactory: ConfiguredToolFactory {
             kind: .boolean,
             defaultValue: .bool(false)),
         ]),
+      ToolGroupDefinition(
+        id: "git",
+        displayName: "Local Git",
+        description: "Inspect staged and unstaged diffs for tracked files in the workspace.",
+        toolNames: [MaiGitDiffTool.name]),
       ToolGroupDefinition(
         id: "github",
         displayName: "GitHub",

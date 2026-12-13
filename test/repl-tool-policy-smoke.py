@@ -4,6 +4,7 @@ import json
 import re
 from smoke import JSONProvider, clean_environment, run_repl
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import threading
@@ -16,6 +17,9 @@ answers = []
 
 class Provider(JSONProvider):
     def do_GET(self):
+        if self.path == '/planning-source':
+            self.respond({'fact': 'The planning webpage is readable.'})
+            return
         self.respond({'data': [{'id': 'main'}]})
 
     def do_POST(self):
@@ -109,7 +113,7 @@ for line in sys.stdin:
                 agents = json.loads(config.read_text())['agents']
                 for agent in agents:
                     # Swift Sets do not have a stable JSON array order.
-                    for key in ('toolNames', 'toolGroupNames', 'subagentNames'):
+                    for key in ('toolNames', 'toolGroupNames', 'subagentNames', 'proxyExposedTools'):
                         agent[key] = sorted(agent.get(key, []))
                 return agents
 
@@ -349,17 +353,39 @@ for line in sys.stdin:
             assert any('Initial goal: keep the file format.' in message_text(m)
                        for m in calls[-1]['messages'] if m['role'] == 'assistant'), calls[-1]
             planning = next(a for a in json.loads(config.read_text())['agents'] if a['id'] == 'plan')
-            expected = {'files_list', 'files_find', 'files_grep', 'files_read',
-                        'files_read_index', 'files_get_function', 'files_read_range',
-                        'todo_list', 'todo_add'}
-            assert set(planning['toolNames']) == expected, planning
+            original = {'files_list', 'files_find', 'files_grep', 'files_read',
+                        'files_read_index', 'files_get_function', 'files_read_range', 'todo_list', 'todo_add'}
+            research = {'web_fetch', 'web_search', 'github_pr', 'github_pr_diff',
+                        'github_pr_comments', 'github_list_files', 'github_read_file', 'git_diff'}
+            assert original | research <= set(planning['toolNames']), planning
             assert planning['toolPolicy']['localOnly'] is True
             assert planning['toolPolicy']['groups']['mcp'] == 'disabled'
             assert planning['provider'] == 'local' and planning['model'] == 'main'
 
+            # Reopen an installed planner with its previous defaults.
+            saved = json.loads(config.read_text())
+            previous = next(a for a in saved['agents'] if a['id'] == 'plan')
+            previous['toolNames'] = sorted(original)
+            previous.pop('proxyExposedTools')
+            saved['prompts']['system']['plan'] = '\n\n'.join(
+                paragraph for paragraph in previous['instructions'].split('\n\n')
+                if not paragraph.startswith('Use web_fetch'))
+            config.write_text(json.dumps(saved))
+            _, calls = run(['/agent use plan', 'Read the planning webpage'], [
+                call('web_fetch', {'url': f'http://127.0.0.1:{server.server_port}/planning-source'}), final])
+            offered = {schema['function']['name'] for schema in calls[0]['tools']}
+            assert {'web_fetch', 'github_pr', 'github_pr_diff', 'git_diff'} <= offered, offered
+            assert any('The planning webpage is readable.' in message_text(m)
+                       for m in calls[-1]['messages'] if m['role'] == 'tool'), calls[-1]
+            assert any('Use web_fetch to read a website' in message_text(m)
+                       for m in calls[0]['messages'] if m['role'] == 'system'), calls[0]
+
             forbidden = [
                 ('files_write', {'path': str(fixture), 'content': 'changed'}),
                 ('run_shell', {'command': 'touch should-not-exist'}),
+                ('github_comment', {'repo': 'owner/project', 'number': 7, 'body': 'forbidden'}),
+                ('github_review', {'repo': 'owner/project', 'number': 7, 'body': 'forbidden'}),
+                ('github_create_pr', {'repo': 'owner/project', 'head': 'feature', 'base': 'main', 'title': 'forbidden'}),
                 ('subagent_start', {'agent': 'main', 'task': 'Modify the fixture'}),
                 ('external_search', {}), ('skills_alpha', {}),
                 ('todo_done', {'task': '1'}),
@@ -373,6 +399,29 @@ for line in sys.stdin:
                     assert results and any('Error:' in text for text in results), (name, results)
             assert fixture.read_text() == 'Keep this project content.\n'
             assert not (root / 'should-not-exist').exists()
+
+            def git(*args):
+                subprocess.run(['git', *args], cwd=root, env=env, check=True, capture_output=True)
+
+            git('init', '-q')
+            (root / '.gitattributes').write_text('planning.txt filter=planner\n')
+            (root / '.env').write_text('PROTECTED_FIXTURE=omit-this-value\n')
+            git('add', '-f', '--', 'planning.txt', '.env')
+            git('config', 'filter.planner.clean', 'tee planner-filter-output')
+            index = root / '.git/index'
+            previous_index = index.read_bytes()
+            fixture.write_text('Inspect this change without running filters.\n')
+            _, calls = run(['/agent use plan', 'Inspect the local changes'], [call('git_diff', {}), final])
+            assert any('-Keep this project content.' in message_text(m)
+                       and '+Inspect this change without running filters.' in message_text(m)
+                       for m in calls[-1]['messages'] if m['role'] == 'tool'), calls[-1]
+            assert not (root / 'planner-filter-output').exists()
+            assert index.read_bytes() == previous_index
+            _, calls = run(['/agent use plan', 'Inspect the staged changes'], [
+                call('git_diff', {'scope': 'staged'}), final])
+            staged = '\n'.join(message_text(m) for m in calls[-1]['messages'] if m['role'] == 'tool')
+            assert '+Keep this project content.' in staged, staged
+            assert 'omit-this-value' not in staged, staged
 
             output, calls = run(['/agent use plan', 'Save the agreed plan',
                                  '/agent use main', '/tools enable todo', 'Implement the agreed plan'], [

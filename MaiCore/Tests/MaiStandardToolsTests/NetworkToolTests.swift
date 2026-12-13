@@ -123,6 +123,19 @@ func githubAuthenticatedRequests(token: String) async throws {
   }
 }
 
+@Test("GitHub reads a pull request and its patch directly from the supplied URL")
+func githubPullRequestURL() async {
+  let configuration = URLSessionConfiguration.ephemeral
+  configuration.protocolClasses = [GitHubTestProtocol.self]
+  let session = URLSession(configuration: configuration)
+  defer { session.invalidateAndCancel() }
+  let arguments: [String: JSONValue] = ["repo": .string("https://github.com/owner/public/pull/7/files")]
+  let details = await MaiGitHubTool.execute(name: MaiGitHubTool.prName, arguments: arguments, session: session)
+  let diff = await MaiGitHubTool.execute(name: MaiGitHubTool.prDiffName, arguments: arguments, session: session)
+  #expect(details.contains("PR #7 of owner/public"))
+  #expect(diff == "Diff of PR #7 of owner/public:\nfixture text")
+}
+
 private final class GitHubTestProtocol: URLProtocol, @unchecked Sendable {
   override class func canInit(with request: URLRequest) -> Bool { true }
   override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }

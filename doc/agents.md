@@ -119,10 +119,16 @@ to the project's TODO list and asks you to switch to `main` or another agent.
 Switching into or away from `plan` preserves the conversation, including the decisions
 and final plan, for the implementation agent.
 
-Its default tool allowlist contains only file listing, searching, reading,
-indexing, function inspection, `todo_list`, and `todo_add`. TODO creation is the
-only permitted write; commands, file changes, task completion, skills,
-delegation, and MCP tools are disabled. The tool policy's `localOnly` flag warns
+The planner can list, search, read, and index workspace files, inspect functions,
+and view staged or unstaged patches with `git_diff` on CLI platforms. `web_fetch`
+reads accessible HTTP pages into memory and `web_search` uses the configured
+search provider. The GitHub tools browse repositories, files, commits, issues,
+releases, and CI. Pass a pull request URL to `github_pr` or `github_pr_diff`.
+Private repositories require a configured GitHub token with read access.
+Select `plan` and run `/tools full` to see which tools are enabled.
+
+`todo_list` and `todo_add` support the handoff. TODO creation is the only
+permitted write in the default toolset. The tool policy's `localOnly` flag warns
 when providers such as ACP run their own native tools outside pmai's permission
 checks. The run continues; pmai's allowlist still applies to tools forwarded
 through its MCP bridge. Native tool restrictions belong to the external agent.
@@ -130,8 +136,10 @@ through its MCP bridge. Native tool restrictions belong to the external agent.
 Customize it through the same controls as any other agent: `/edit agent plan`,
 `/agent model plan MODEL`, `/agent provider plan PROVIDER`, and the `plan` system
 prompt in `/prompts`. Tool settings can be changed after selecting it. These
-edits persist; startup does not overwrite an existing planner. You can disable
-it, or delete it while retaining its named prompt to prevent reinstallation.
+edits persist. Startup adds the research tools to saved planners that still use
+the original tool selection and updates the original built-in prompt. You can
+disable the planner, or delete it while retaining its named prompt to prevent
+reinstallation.
 
 The process analogy is not decoration. `subagent_start` is fork+exec, `subagent_stop`
 is kill, `/jobs tree` is pstree, and a pid is short enough to type. One

@@ -63,6 +63,10 @@ public struct MaiGitHubTool: AgentTool {
     required: false)
   private static let numberParameter = ToolParameterDef(
     name: "number", type: "integer", description: "Issue or pull request number.", required: true)
+  private static let pullRequestParameters: [ToolParameterDef] = [
+    .init(name: "repo", type: "string", description: "Repository as owner/name, or the full GitHub pull request URL.", required: true),
+    .init(name: "number", type: "integer", description: "Pull request number. Omit when repo is a pull request URL.", required: false),
+  ]
   private static let bodyParameter = ToolParameterDef(
     name: "body", type: "string", description: "Markdown comment text.", required: true)
 
@@ -112,21 +116,11 @@ public struct MaiGitHubTool: AgentTool {
       name: prName,
       description:
         "Show one pull request: title, author, state, branches, description, and changed files with additions/deletions. Use github_pr_diff for the code changes.",
-      parameters: [
-        repoParameter,
-        ToolParameterDef(
-          name: "number", type: "integer",
-          description: "Pull request number.", required: true),
-      ]),
+      parameters: pullRequestParameters),
     ToolDefinition(
       name: prDiffName,
       description: "Fetch the unified diff of a pull request, for code review or bug hunting.",
-      parameters: [
-        repoParameter,
-        ToolParameterDef(
-          name: "number", type: "integer",
-          description: "Pull request number.", required: true),
-      ]),
+      parameters: pullRequestParameters),
     ToolDefinition(
       name: listFilesName,
       description: "List files and folders at a path of a GitHub repository.",
@@ -293,6 +287,7 @@ public struct MaiGitHubTool: AgentTool {
 
   public let definition: ToolDefinition
   public let apiKey: String
+  private static let toolSession = URLSession(configuration: .ephemeral)
 
   public init?(name: String, apiKey: String = "") {
     guard let definition = Self.definitions.first(where: { $0.name == name }) else { return nil }
@@ -313,7 +308,7 @@ public struct MaiGitHubTool: AgentTool {
   public func call(arguments: JSONValue, context: ToolExecutionContext) async throws -> ToolOutput {
     let result = await Self.execute(
       name: definition.name,
-      arguments: arguments.objectValue ?? [:], apiKey: apiKey)
+      arguments: arguments.objectValue ?? [:], apiKey: apiKey, session: Self.toolSession)
     return ToolOutput(text: result, isError: result.hasPrefix("Error:"))
   }
 
@@ -404,12 +399,12 @@ public struct MaiGitHubTool: AgentTool {
       return await service.listPullRequests(
         repo: repo, state: stateArgument(arguments), limit: limitArgument(arguments))
     case prName:
-      guard let number = numberArgument(arguments, key: "number") else {
+      guard let number = pullRequestNumber(arguments) else {
         return "Error: number is required."
       }
       return await service.pullRequest(repo: repo, number: number)
     case prDiffName:
-      guard let number = numberArgument(arguments, key: "number") else {
+      guard let number = pullRequestNumber(arguments) else {
         return "Error: number is required."
       }
       return await service.pullRequestDiff(repo: repo, number: number)
@@ -495,6 +490,20 @@ public struct MaiGitHubTool: AgentTool {
     _ arguments: [String: AgentToolArgumentValue], key: String
   ) -> Int? {
     guard let number = arguments[key]?.intValue, number > 0 else { return nil }
+    return number
+  }
+
+  private static func pullRequestNumber(_ arguments: [String: AgentToolArgumentValue]) -> Int? {
+    if arguments["number"] != nil { return numberArgument(arguments, key: "number") }
+    guard let repo = arguments["repo"]?.stringValue,
+      let url = URLComponents(string: repo.trimmingCharacters(in: .whitespacesAndNewlines)),
+      ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+      url.host?.lowercased() == "github.com", url.user == nil, url.password == nil, url.port == nil
+    else { return nil }
+    let path = url.percentEncodedPath.split(separator: "/")
+    guard path.count >= 4, path[2] == "pull" else { return nil }
+    let value = path[3].replacingOccurrences(of: #"\.(diff|patch)$"#, with: "", options: .regularExpression)
+    guard let number = Int(value), number > 0 else { return nil }
     return number
   }
 }
