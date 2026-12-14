@@ -10,6 +10,11 @@ enum REPLTabSelection: Sendable {
 
 /// One row on the alternate screen. Its hit targets use terminal cell widths.
 struct TerminalChatTabs {
+  private static let spinnerFrames = ["/", "-", "\\", "|"]
+  static var spinnerFrame: String {
+    spinnerFrames[Int(ProcessInfo.processInfo.systemUptime * 10) % spinnerFrames.count]
+  }
+
   enum Status {
     case idle, working, waiting, finished
 
@@ -36,7 +41,7 @@ struct TerminalChatTabs {
     }
 
     var label: String {
-      let marker = status.marker(workingFrame: BrailleAnimator.tabFrame())
+      let marker = status.marker(workingFrame: TerminalChatTabs.spinnerFrame)
       return marker.isEmpty ? title : "\(marker) \(title)"
     }
   }

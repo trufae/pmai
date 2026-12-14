@@ -2252,7 +2252,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       return
     }
     let width = max(0, columns - 1)
-    paintedTabFrame = BrailleAnimator.tabFrame()
+    paintedTabFrame = TerminalChatTabs.spinnerFrame
     drawnTabCells = chatTabs.layout(width: width, viewOpen: view != nil, workingFrame: paintedTabFrame)
     let background = bufferColorsEnabled
       ? TerminalLineEditor.backgroundColorCode(ui.backgroundLine) : nil
@@ -2740,7 +2740,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       refreshSize()
       var out = ""
       if ui.mode == .buffer, dialog == nil, !animatedTabCells.isEmpty {
-        let frame = BrailleAnimator.tabFrame()
+        let frame = TerminalChatTabs.spinnerFrame
         if frame != paintedTabFrame {
           for cell in animatedTabCells {
             out += move(row: 1, column: cell.column) + cell.style + frame + Self.reset

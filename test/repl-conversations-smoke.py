@@ -19,7 +19,7 @@ from smoke import project_storage, clean_environment, JSONProvider, read_chat, r
 
 CSI = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]')
 MOVE = re.compile(r'\x1b\[(\d+);(\d+)H')
-WORKING = r'[\u2800-\u28ff]{2}'
+WORKING = r'[/\\|-]'
 requests = []
 background_started = threading.Event()
 release_background = threading.Event()
