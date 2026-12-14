@@ -44,7 +44,7 @@ func terminalToolCallDisplayClassic() async {
   let first = "echo " + String(repeating: "abcdefghij", count: 30)
   let call = ToolCall(id: "shell", name: "run_shell", arguments: .object([
     "script": .string(first + "\nsecond\nthird"),
-  ]))
+  ]), progress: .init(toolCall: 1, modelTurn: 1))
   for results in [ToolResultDisplay.lines(0), .all] {
     let writer = TerminalWriter(capturesOutput: true)
     await writer.configureColors(.init(tools: results, toolCalls: .lines(2)))
@@ -54,6 +54,8 @@ func terminalToolCallDisplayClassic() async {
     await writer.configureColors(.init(tools: results, toolCalls: .truncate))
     await writer.consume(.toolFinished(context, .init(callID: call.id, text: "output")))
     let text = await writer.drainCaptured()
+    #expect(text.contains("→ run_shell") == (results == .all))
+    #expect(text.contains("✔ run_shell") == (results == .lines(0)))
     #expect(text.contains(first))
     #expect(text.contains("\n  second\" (+1 lines)"))
     #expect(!text.contains("third"))
@@ -90,8 +92,8 @@ func terminalToolCallUpdates() async {
 func terminalToolPurposeWhileRunning() async {
   let call = ToolCall(id: "shell", name: "run_shell",
     arguments: .object(["script": .string("cat foo.txt")]),
-    purpose: "Read foo.txt to find the configured port")
-  let label = "Read foo.txt to find the configured port · run_shell \"cat foo.txt\""
+    purpose: "Read foo.txt to find the configured port", progress: .init(toolCall: 1, modelTurn: 1))
+  let label = "run_shell \"cat foo.txt\" · Read foo.txt to find the configured port"
   let result = ToolResult(callID: call.id, text: "port=8080")
 
   var buffer = TerminalOutputBuffer()

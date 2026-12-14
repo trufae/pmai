@@ -337,9 +337,9 @@ def main(binary):
                                 struct.pack('HHHH', rows, columns, 0, 0))
                     os.kill(process.pid, signal.SIGWINCH)
                     read_for()
-                    compact = [line for line in output() if line.startswith('✔ Tool 1')]
+                    compact = [line for line in output() if line.startswith('✔ files_read ')]
                     assert len(compact) == 1, screen
-                    full = '✔ Tool 1 · Loop 1 · files_read ' + tool_path
+                    full = '✔ files_read ' + tool_path
                     row = next(row for row, line in screen.items() if line == compact[0])
                     available = columns - scrollbar_spans.get(row, (0, 0))[1]
                     expected = full[:available - 1] + '…' if len(full) > available else full

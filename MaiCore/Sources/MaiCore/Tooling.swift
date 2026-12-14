@@ -264,15 +264,7 @@ package enum ToolCallPreview {
     -> [(text: String, role: Role)]
   {
     let arguments = call.arguments.objectValue ?? ["input": call.arguments]
-    let purpose = call.purpose.map { ToolResultPreview.safeLine($0, maximumLength: 160) }
-      .flatMap { AgentTooling.firstNonEmpty($0) }
-    let heading: String
-    if let progress = call.progress {
-      heading = [progress.label, call.name, purpose].compactMap { $0 }.joined(separator: " · ")
-    } else {
-      heading = purpose.map { "\($0) · \(call.name)" } ?? call.name
-    }
-    var parts: [(text: String, role: Role)] = [("→ \(heading)", .name)]
+    var parts: [(text: String, role: Role)] = [("→ \(call.name)", .name)]
     let ordered = arguments.keys.sorted { a, b in
       let ia = leadingKeys.firstIndex(of: a) ?? leadingKeys.count
       let ib = leadingKeys.firstIndex(of: b) ?? leadingKeys.count
@@ -285,6 +277,7 @@ package enum ToolCallPreview {
       if !bare { parts.append(("\(key)=", .parameter)) }
       parts.append((value, .value))
     }
+    if let purpose = call.displayPurpose { parts.append((" · \(purpose)", .name)) }
     return parts.map { part in
       let lines = display == .truncate ? [part.text] : part.text.components(separatedBy: "\n")
       let safe = lines.map { ToolResultPreview.safeLine($0, maximumLength: .max) }

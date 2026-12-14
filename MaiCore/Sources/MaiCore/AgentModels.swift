@@ -378,6 +378,7 @@ public struct ToolCall: Codable, Equatable, Identifiable, Sendable {
   }
 
   public var activityLabel: String? { ToolCallProgress.activityLabel(progress, purpose: purpose) }
+  package var displayPurpose: String? { ToolCallProgress.activityLabel(nil, purpose: purpose) }
 }
 
 public struct ToolCallProgress: Codable, Equatable, Sendable {
