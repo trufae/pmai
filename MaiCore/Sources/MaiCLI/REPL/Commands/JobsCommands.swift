@@ -232,10 +232,12 @@ extension MaiCLI {
     /subagents parent|next|prev    Navigate the conversation tree
     /subagents fork [--empty] [TITLE]  Fork the focused conversation as an idle child
 
-    Tabs hold chats. The sidebar shows the selected chat and its subagents in
-    their parent-child order. Click a session row to switch the transcript and
-    prompt while keeping each session's scroll position and draft. /agents lists
-    saved agent definitions and /jobs lists processes across chats.
+    In buffer mode, the Subagents row below the chat tabs lists every session
+    in the selected chat. Click Main or an agent to switch transcripts and drafts.
+    Each count shows direct children. #2→#4 means agent #2 started #4.
+    Scroll the row with the wheel or click ‹ and › to see more agents.
+    /sessions opens the clickable tree. /agents lists saved agent definitions
+    and /jobs lists processes across chats.
     Alt+1…9 selects a session slot; Ctrl+Left/Right cycles. Extended keyboard
     protocols also support Ctrl+Tab/Ctrl+Shift+Tab. Terminals may reserve keys.
     The status strip uses one cell per agent: the selected slot number, ● running,

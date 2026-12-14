@@ -126,9 +126,9 @@ def main(binary):
                     assert time.monotonic() < deadline, screen
                     read_for(.05)
 
-            def click_tab(label, offset=0):
-                column = screen[1].index(label) + offset + 1
-                send(f'\x1b[<0;{column};1M\x1b[<0;{column};1m')
+            def click_tab(label, offset=0, row=1):
+                column = screen[row].index(label) + offset + 1
+                send(f'\x1b[<0;{column};{row}M\x1b[<0;{column};{row}m')
 
             try:
                 wait_until(lambda: prompt in screen.get(26, '') and 'mock::fixture' in screen.get(25, ''))
@@ -214,10 +214,18 @@ def main(binary):
                 send(f'\x1b[<0;{child_column};{child_row}M\x1b[<0;{child_column};{child_row}m')
                 wait_until(lambda: '#2>' in screen.get(26, '') and 'ANSWER_BACKGROUND_REQUEST' in output())
                 send('/sessions off\r/subagents fork Nested child\r')
-                wait_for('and switched to it.')
+                wait_until(lambda: '#4>' in screen[26] and 'Subagents' in screen[2]
+                           and 'Main (2)' in screen[2] and '#2 First child (1)' in screen[2]
+                           and '#2→#4 Nested child (0)' in screen[2])
+                send('nested draft')
+                wait_until(lambda: 'nested draft' in screen[26])
+                click_tab('Main', row=2)
+                wait_until(lambda: prompt in screen[26] and 'nested draft' not in screen[26])
+                click_tab('Nested child', row=2)
+                wait_until(lambda: '#4> nested draft' in screen[26])
+                send('\x7f' * len('nested draft'))
                 send('/subagents parent\r')
-                read_for()
-                assert '#2>' in screen[26], screen
+                wait_until(lambda: '#2>' in screen[26] and 'ANSWER_BACKGROUND_REQUEST' in output())
                 send('/jobs focus main\r')
                 wait_for('Messages go to this chat again.')
                 send('/subagents list\r')
@@ -243,6 +251,15 @@ def main(binary):
                 captured.clear()
                 screen.clear()
                 wait_for(prompt)
+                wait_until(lambda: 'Nested child' in screen.get(2, ''))
+                send('\x14')  # The new chat has no subagents.
+                wait_until(lambda: '^2 New chat' in screen[1] and 'Subagents' not in screen[2])
+                click_tab('Tab parent')
+                wait_until(lambda: 'Nested child' in screen[2])
+                send('/tab close 2\r')
+                wait_for('Close tab 2')
+                send('\x1b[B\r')
+                wait_for('Closed tab 2.')
                 send('/subagents 2\r')
                 wait_for('Messages go to agent#2')
                 send('RESUMED_CHILD\r')

@@ -1,4 +1,5 @@
 import Foundation
+import MaiCore
 
 enum REPLTabSelection: Sendable {
   case slot(Int)
@@ -8,7 +9,7 @@ enum REPLTabSelection: Sendable {
   case close(UUID?)
 }
 
-/// One row on the alternate screen. Its hit targets use terminal cell widths.
+/// Chat and agent rows on the alternate screen. Hit targets use terminal cell widths.
 struct TerminalChatTabs {
   private static let spinnerFrames = ["/", "-", "\\", "|"]
   static var spinnerFrame: String {
@@ -16,7 +17,7 @@ struct TerminalChatTabs {
   }
 
   enum Status {
-    case idle, working, waiting, finished
+    case idle, working, waiting, finished, paused, queued
 
     func marker(workingFrame: String) -> String {
       switch self {
@@ -24,6 +25,8 @@ struct TerminalChatTabs {
       case .working: workingFrame
       case .waiting: "🔔"
       case .finished: "🏁"
+      case .paused: "‖"
+      case .queued: "q"
       }
     }
   }
@@ -46,8 +49,46 @@ struct TerminalChatTabs {
     }
   }
 
+  struct AgentTabs: Equatable {
+    struct Agent: Equatable {
+      let pid: AgentPID
+      let path: String
+      let name: String
+      let childCount: Int
+      let status: Status
+    }
+
+    let focused: AgentPID?
+    let mainCount: Int
+    let agents: [Agent]
+
+    init(_ processes: [AgentProcessInfo], focused: AgentPID?) {
+      self.focused = focused
+      let main = processes.first { $0.depth == 0 }?.pid
+      var counts: [AgentPID: Int] = [:]
+      for process in processes {
+        if let parent = process.parent { counts[parent, default: 0] += 1 }
+      }
+      mainCount = main.flatMap { counts[$0] } ?? 0
+      agents = processes.compactMap { process in
+        guard process.depth > 0 else { return nil }
+        let parent = process.depth > 1 ? process.parent.map { "\($0)→" } ?? "" : ""
+        let name = TerminalListPicker.singleLine(process.displayName)
+        let status: Status
+        if process.state.isTerminal { status = .idle }
+        else if process.pauseRequested || process.state == .paused { status = .paused }
+        else if process.state == .queued { status = .queued }
+        else if process.state.isWaiting || process.needsAttention { status = .waiting }
+        else { status = .working }
+        return Agent(pid: process.pid, path: "\(parent)\(process.pid)", name: name,
+          childCount: counts[process.pid, default: 0], status: status)
+      }
+    }
+  }
+
   enum Action {
     case select(REPLTabSelection)
+    case agent(REPLAgentSwitch)
     case toggleView
     case scroll(Int)
   }
@@ -61,20 +102,26 @@ struct TerminalChatTabs {
 
   var tabs: [Tab] = []
   var selected: UUID?
-  private var offset = 0
-  private var revealSelected = true
+  var subtabs = AgentTabs([], focused: nil)
+  private var chats = Viewport()
+  private var agents = Viewport()
 
-  mutating func update(_ tabs: [Tab], selected: UUID) {
+  mutating func update(_ tabs: [Tab], selected: UUID, subtabs: AgentTabs) {
     if self.selected != selected || self.tabs.map(\.id) != tabs.map(\.id) {
-      revealSelected = true
+      chats.revealSelected = true
+    }
+    if self.selected != selected || self.subtabs.focused != subtabs.focused
+      || self.subtabs.agents.map(\.pid) != subtabs.agents.map(\.pid) {
+      agents = Viewport()
     }
     self.tabs = tabs
     self.selected = selected
+    self.subtabs = subtabs
   }
 
-  mutating func scroll(_ direction: Int) {
-    offset = min(max(0, tabs.count - 1), max(0, offset + direction))
-    revealSelected = false
+  mutating func scroll(_ direction: Int, row: Int) {
+    if row == 1 { chats.scroll(direction, count: tabs.count) }
+    else { agents.scroll(direction, count: subtabs.agents.count) }
   }
 
   mutating func layout(width: Int, viewOpen: Bool, workingFrame: String) -> [Cell] {
@@ -96,68 +143,140 @@ struct TerminalChatTabs {
     let widths = tabs.indices.map {
       min(30, numbers[$0].count + markerWidths[$0] + 1 + TerminalScreen.displayWidth(tabs[$0].title) + closeWidth)
     }
-    let overflow = widths.reduce(0, +) + tabs.count - 1 > available
-    let controls = overflow && available >= 8
-    let space = available - (controls ? 4 : 0)
-    if !overflow { offset = 0 }
-    if revealSelected, let index = tabs.firstIndex(where: { $0.id == selected }) {
-      offset = min(offset, index)
-      var needed = widths[offset...index].reduce(0, +) + index - offset
-      while offset < index, needed > space {
-        needed -= widths[offset] + 1
-        offset += 1
-      }
-    }
-
-    var cells: [Cell] = []
-    if showsToggle { cells.append(toggle) }
-    if controls {
-      cells.append(Cell(text: offset > 0 ? "‹ " : "  ", selected: false,
-        action: offset > 0 ? .scroll(-1) : nil))
-    }
-    var used = 0
-    var index = offset
-    while index < tabs.count {
-      let gap = index == offset ? 0 : 1
-      let remaining = space - used - gap
-      if widths[index] > remaining, index != offset { break }
-      let width = min(widths[index], remaining)
+    let selectedIndex = tabs.firstIndex { $0.id == selected }
+    var cells = showsToggle ? [toggle] : []
+    cells += chats.layout(widths: widths, available: available, selected: selectedIndex) { index, width in
       let tab = tabs[index]
       let number = numbers[index]
       let markerWidth = markerWidths[index]
       let showsClose = width >= number.count + markerWidth + closeWidth
       let titleWidth = width - number.count - (showsClose ? closeWidth : 0)
-      let isSelected = tab.id == selected
+      let isSelected = index == selectedIndex
       let select: Action = .select(.chat(tab.id))
-      if gap > 0 { cells.append(Cell(text: " ", selected: false, action: nil)) }
-      used += gap
+      var cells: [Cell] = []
       var label = width >= number.count ? number : String(number.dropFirst().prefix(width))
       if markerWidth > 0, markerWidth <= titleWidth {
         cells.append(Cell(text: label + " ", selected: isSelected, action: select))
         cells.append(Cell(text: markers[index], selected: isSelected, action: select,
           animating: tab.status == .working))
-        used += number.count + markerWidth
         label = Self.clip(" \(tab.title)", to: titleWidth - markerWidth)
       } else {
         label += Self.clip(" \(tab.title)", to: titleWidth)
       }
       cells.append(Cell(text: showsClose ? label + " " : label, selected: isSelected, action: select))
-      used += TerminalScreen.displayWidth(label)
       if showsClose {
         cells.append(Cell(text: close, selected: isSelected, action: .select(.close(tab.id))))
-        used += closeWidth
       }
-      index += 1
-    }
-    if used < space, showsAdd {
-      cells.append(Cell(text: String(repeating: " ", count: space - used), selected: false, action: nil))
-    }
-    if controls {
-      cells.append(Cell(text: index < tabs.count ? " ›" : "  ", selected: false,
-        action: index < tabs.count ? .scroll(1) : nil))
+      return cells
     }
     if showsAdd { cells.append(add) }
     return cells
+  }
+
+  mutating func agentLayout(width: Int, workingFrame: String) -> [Cell] {
+    guard let selected, width >= 2, !subtabs.agents.isEmpty else { return [] }
+    func select(_ pid: AgentPID?) -> Action { .agent(.session(chatID: selected, pid: pid)) }
+    // Keep Main reachable even when the focused agent is several screens away.
+    let heading = width >= 40 ? " ↳ Subagents " : "↳"
+    let main = width >= 25 ? " Main (\(subtabs.mainCount)) "
+      : width >= 15 ? " M(\(subtabs.mainCount)) " : "M"
+    var cells = [
+      Cell(text: heading, selected: false, action: nil),
+      Cell(text: main, selected: subtabs.focused == nil, action: select(nil)),
+    ]
+    let available = width - heading.count - main.count
+    let items = subtabs.agents
+    let selectedIndex = items.firstIndex { $0.pid == subtabs.focused }
+    let markers = items.map { $0.status.marker(workingFrame: workingFrame) }
+    let counts = items.map { " (\($0.childCount))" }
+    let widths = items.indices.map { index in
+      let item = items[index]
+      let markerWidth = markers[index].isEmpty ? 0 : 1 + TerminalScreen.displayWidth(markers[index])
+      let titleWidth = item.path.count + 1 + TerminalScreen.displayWidth(item.name)
+      return min(30, 2 + markerWidth + titleWidth + counts[index].count)
+    }
+    cells += agents.layout(widths: widths, available: available, selected: selectedIndex) { index, width in
+      let item = items[index]
+      let focused = index == selectedIndex
+      let action = select(item.pid)
+      let marker = markers[index]
+      let count = counts[index]
+      let pid = item.pid.description
+      let suffix = width >= count.count + pid.count ? count : ""
+      let remaining = width - suffix.count
+      let markerWidth = TerminalScreen.displayWidth(marker)
+      let showMarker = !marker.isEmpty && remaining >= markerWidth + 3 + pid.count
+      let titleWidth = remaining - (showMarker ? markerWidth + 1 : 0)
+      let padding = titleWidth >= pid.count + 2 ? " " : ""
+      let room = titleWidth - 2 * padding.count
+      let path = room >= item.path.count ? item.path : String(pid.prefix(room))
+      let name = Self.clip(" " + item.name, to: room - path.count)
+      let label = Cell(text: padding + path + name + suffix + padding, selected: focused, action: action)
+      guard showMarker else { return [label] }
+      return [
+        Cell(text: " ", selected: focused, action: action),
+        Cell(text: marker, selected: focused, action: action, animating: item.status == .working),
+        label,
+      ]
+    }
+    return cells
+  }
+
+  /// Each row scrolls independently. Keyboard focus brings its tab back into view.
+  private struct Viewport {
+    var offset = 0
+    var revealSelected = true
+
+    mutating func scroll(_ direction: Int, count: Int) {
+      offset = min(max(0, count - 1), max(0, offset + direction))
+      revealSelected = false
+    }
+
+    mutating func layout(
+      widths: [Int], available: Int, selected: Int?, render: (Int, Int) -> [Cell]
+    ) -> [Cell] {
+      guard available > 0, !widths.isEmpty else { return [] }
+      let overflow = widths.reduce(0, +) + widths.count - 1 > available
+      let controls = overflow && available >= 8
+      let space = available - (controls ? 4 : 0)
+      if !overflow {
+        offset = 0
+      } else if revealSelected, let index = selected {
+        offset = index
+        var free = space - widths[index]
+        while offset > 0, widths[offset - 1] + 1 <= free {
+          offset -= 1
+          free -= widths[offset] + 1
+        }
+      }
+
+      var cells: [Cell] = []
+      if controls {
+        cells.append(Cell(text: offset > 0 ? "‹ " : "  ", selected: false,
+          action: offset > 0 ? .scroll(-1) : nil))
+      }
+      var remaining = space
+      var index = offset
+      while index < widths.count {
+        if index != offset {
+          guard widths[index] + 1 <= remaining else { break }
+          cells.append(Cell(text: " ", selected: false, action: nil))
+          remaining -= 1
+        }
+        let tab = render(index, min(widths[index], remaining))
+        cells += tab
+        for cell in tab { remaining -= TerminalScreen.displayWidth(cell.text) }
+        index += 1
+      }
+      if remaining > 0 {
+        cells.append(Cell(text: String(repeating: " ", count: remaining), selected: false, action: nil))
+      }
+      if controls {
+        cells.append(Cell(text: index < widths.count ? " ›" : "  ", selected: false,
+          action: index < widths.count ? .scroll(1) : nil))
+      }
+      return cells
+    }
   }
 
   private static func clip(_ label: String, to width: Int) -> String {

@@ -650,6 +650,13 @@ To create an idle child, use `/subagents fork [--empty] [TITLE]`. The `--empty`
 option starts it with just the settings and system instructions. Run this
 command from a child to create a nested session.
 
+In buffer mode, a **↳ Subagents** row appears below the chat tabs when the
+selected chat has subagents. Click **Main** or any agent to switch the transcript
+and prompt. Each conversation keeps its draft and scroll position. The number
+in parentheses counts direct children, so `#2→#4 Reviewer (1)` means agent #2
+started #4, and #4 has one child. Scroll the row with the mouse wheel or click
+`‹` or `›` to see more agents. **Main** stays on the left.
+
 `/sessions` opens the clickable sidebar for the current tab in buffer mode.
 The tree shows process states and marks the session receiving input. Use
 `/sessions off` to close it or `/sessions pick` to switch with the keyboard

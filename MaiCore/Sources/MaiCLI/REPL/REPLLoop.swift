@@ -435,6 +435,7 @@ extension MaiCLI {
     var checkoutBranch: String?
     var remoteGitStatus: (provider: ProviderID, cwd: String, branch: String?, box: String?)?
     var tabs = [session.id]
+    var agentStrip = ""
     var finishedTabs: Set<UUID> = []
     var usesChatTabs = false
     var promptChatScope: UUID? { usesChatTabs ? session.id : nil }
@@ -585,7 +586,8 @@ extension MaiCLI {
         finishedTabs.remove(session.id)
         finishedTabs.formIntersection(tabs)
       }
-      if case .agent(let pid) = loop.focus, await runtime.supervisor.info(pid) == nil {
+      let processes = await conversationTabs()
+      if case .agent(let pid) = loop.focus, !processes.contains(where: { $0.pid == pid }) {
         loop.focus = .main
       }
       if session.historyWindow == nil, session.history.count > 64,
@@ -612,9 +614,11 @@ extension MaiCLI {
         }
       }
       guard let screen else { return }
-      screen.setChatTabs(tabBar(), selected: session.id)
+      let focused: AgentPID? = if case .agent(let pid) = loop.focus { pid } else { nil }
+      agentStrip = AgentProcessNavigation.strip(processes, selected: focused ?? chatProcessIDs[session.id])
+      screen.setChatTabs(tabBar(), selected: session.id, subtabs: .init(processes, focused: focused))
       screen.watchViewDiffs(in: AgentExecutionScope.directory)
-      if screen.viewShowsSessions { screen.updateViewSessions(await sessionTree()) }
+      if screen.viewShowsSessions { screen.updateViewSessions(sessionTree(processes)) }
       if screen.viewShowsForks { screen.updateViewForks(await forkTree()) }
       if !screen.viewNeedsMessages || session.historyWindow == nil { messageViewHistory = nil }
       if let window = session.historyWindow, window.range.isEmpty {
@@ -705,11 +709,11 @@ extension MaiCLI {
       return await runtime.supervisor.tree().subtree(of: root).filter { !$0.isArchived }.sorted { $0.pid < $1.pid }
     }
 
-    func sessionTree() async -> TerminalSessionTree {
+    func sessionTree(_ processes: [AgentProcessInfo]) -> TerminalSessionTree {
       let focusedPID: AgentPID? = if case .agent(let pid) = loop.focus { pid } else { nil }
       let title = AgentChat.isPlaceholderTitle(session.title) ? AgentChat.placeholderTitle : session.title
       return TerminalSessionTree(chatID: session.id, title: title,
-        processes: await conversationTabs(), focusedPID: focusedPID)
+        processes: processes, focusedPID: focusedPID)
     }
 
     func forkTree() async -> String {
@@ -997,7 +1001,7 @@ extension MaiCLI {
         let clear = title.lowercased() == "none"
         loop.tabTitles[session.id] = clear ? nil : title
         await refreshTerminalTitle()
-        screen?.setChatTabs(tabBar(), selected: session.id)
+        await refreshConversation()
         await terminal.line(clear ? "Tab title cleared." : "Tab title set to '\(title)'.")
       case "list" where rest.isEmpty:
         await terminal.line(tabBar().enumerated().map { index, tab in
@@ -1221,9 +1225,6 @@ extension MaiCLI {
       } else if case .agent(let pid) = loop.focus {
         facts.append("→ agent#\(pid.rawValue)")
       }
-      let tabs = await conversationTabs()
-      let selected: AgentPID? = if case .agent(let pid) = loop.focus { pid } else { chatProcessIDs[session.id] }
-      let strip = AgentProcessNavigation.strip(tabs, selected: selected)
       let detail = facts.isEmpty ? "" : " · " + facts.joined(separator: " · ")
       let window = await runtime.contextWindow(
         provider: identitySession.profile.provider, model: identitySession.profile.model,
@@ -1245,7 +1246,7 @@ extension MaiCLI {
       let warnings = UsageWarnings.messages(context: usage, quota: quota, threshold: threshold)
       let warning = warnings.isEmpty ? "" : " · ⚠ " + warnings.joined(separator: " · ")
       return (
-        "\(activityMarker)\(strip) \(promptIdentity(identitySession, contextSize: liveContext, includeContext: loop.focus == .main || liveContext != nil, contextWindow: window))\(detail)\(warning)",
+        "\(activityMarker)\(agentStrip) \(promptIdentity(identitySession, contextSize: liveContext, includeContext: loop.focus == .main || liveContext != nil, contextWindow: window))\(detail)\(warning)",
         running
       )
     }
@@ -2724,7 +2725,7 @@ extension MaiCLI {
       case "parent": await switchAgent(.parent)
       case "main", "0": await handleFocus("main")
       case "", "list":
-        let tree = await sessionTree()
+        let tree = sessionTree(await conversationTabs())
         await terminal.line("Agent conversations:\n" + tree.text + "\n/sessions PID or /sessions main switches conversations.")
       default:
         await handleFocus(value)
@@ -2732,7 +2733,7 @@ extension MaiCLI {
     }
 
     func pickSession() async {
-      let tree = await sessionTree()
+      let tree = sessionTree(await conversationTabs())
       if let row = await pick("Select an agent conversation",
         items: tree.rows.map { ($0, $0.label) }, current: tree.rows.first(where: \.focused)) {
         await handleFocus(row.pid.map { String($0.rawValue) } ?? "main")

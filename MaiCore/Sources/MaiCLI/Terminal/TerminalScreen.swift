@@ -85,8 +85,8 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
   private var archivedConversations: Set<String> = []
   private var selectedConversation = "initial"
   private var chatTabs = TerminalChatTabs()
-  private var drawnTabCells: [TerminalChatTabs.Cell] = []
-  private var animatedTabCells: [(column: Int, style: String)] = []
+  private var drawnTabRows: [[TerminalChatTabs.Cell]] = []
+  private var animatedTabCells: [(row: Int, column: Int, style: String)] = []
   private var paintedTabFrame = ""
   private var processConversations: [AgentPID: String] = [:]
   private var markdownTemplate: MarkdownTerminalRenderer?
@@ -306,14 +306,14 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     lock.withLock { processConversations[pid] = id }
   }
 
-  func setChatTabs(_ tabs: [TerminalChatTabs.Tab], selected: UUID) {
+  func setChatTabs(_ tabs: [TerminalChatTabs.Tab], selected: UUID, subtabs: TerminalChatTabs.AgentTabs) {
     lock.withLock {
-      guard tabs != chatTabs.tabs || selected != chatTabs.selected else { return }
+      guard tabs != chatTabs.tabs || selected != chatTabs.selected || subtabs != chatTabs.subtabs else { return }
       let previousOrigin = contentOrigin
       let previousTab = chatTabs.selected
       let changedTab = previousTab != selected
       if changedTab, let previousTab { rememberView(in: previousTab, open: true) }
-      chatTabs.update(tabs, selected: selected)
+      chatTabs.update(tabs, selected: selected, subtabs: subtabs)
       if !savedViews.isEmpty {
         let openTabs = Set(tabs.map(\.id))
         savedViews = savedViews.filter { openTabs.contains($0.key) }
@@ -839,7 +839,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
 
   func handleMouse(_ event: TerminalMouseEvent, allowViewFocus: Bool) -> TerminalMouseSelection? {
     if case .press = event.action { dismissSelection() }
-    if event.row == 1 {
+    if event.row <= 2 {
       let (handled, selection) = handleTabMouse(event)
       if handled { return selection }
     }
@@ -1058,7 +1058,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
 
   private func handleTabMouse(_ event: TerminalMouseEvent) -> (Bool, TerminalMouseSelection?) {
     lock.withLock {
-      guard active, contentOrigin == 2, event.row == 1 else { return (false, nil) }
+      guard active, ui.mode == .buffer, drawnTabRows.indices.contains(event.row - 1) else { return (false, nil) }
       let action: TerminalChatTabs.Action?
       switch event.action {
       case .scroll(let direction, _):
@@ -1067,7 +1067,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
         viewSeparatorDrag = nil
         scrollbarDrag = nil
         var column = 1
-        action = drawnTabCells.first { cell in
+        action = drawnTabRows[event.row - 1].first { cell in
           let start = column
           column += Self.displayWidth(cell.text)
           return (start..<column).contains(event.column)
@@ -1076,9 +1076,10 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       }
       switch action {
       case .select(let target): return (true, .tab(target))
+      case .agent(let target): return (true, .agent(target))
       case .toggleView: return (true, chatTabs.selected.map(TerminalMouseSelection.toggleView))
       case .scroll(let direction):
-        chatTabs.scroll(direction)
+        chatTabs.scroll(direction, row: event.row)
         drawChatTabs()
         placeCaret()
       case nil: break
@@ -2115,7 +2116,10 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
 
   private var regionBottom: Int { max(1, rows - reservedRows) }
 
-  private var contentOrigin: Int { ui.mode == .buffer && rows >= 3 && !chatTabs.tabs.isEmpty ? 2 : 1 }
+  private var contentOrigin: Int {
+    guard ui.mode == .buffer, rows >= 3, !chatTabs.tabs.isEmpty else { return 1 }
+    return regionBottom >= 3 && !chatTabs.subtabs.agents.isEmpty ? 3 : 2
+  }
   private var contentHeight: Int { max(0, regionBottom - contentOrigin + 1) }
 
   private var isVerticalView: Bool {
@@ -2190,6 +2194,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       paintedOutputRows = []
       paintedViewRows = []
       write("\u{1B}[1;\(regionBottom)r")
+      if drawnTabRows.count != contentOrigin - 1 { drawChatTabs() }
       drawOutputRows()
       return
     }
@@ -2246,14 +2251,17 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
 
   private func drawChatTabs() {
     animatedTabCells.removeAll(keepingCapacity: true)
-    guard contentOrigin == 2 else {
-      drawnTabCells = []
+    guard contentOrigin > 1 else {
+      drawnTabRows = []
       updateActivityTimer()
       return
     }
     let width = max(0, columns - 1)
     paintedTabFrame = TerminalChatTabs.spinnerFrame
-    drawnTabCells = chatTabs.layout(width: width, viewOpen: view != nil, workingFrame: paintedTabFrame)
+    drawnTabRows = [chatTabs.layout(width: width, viewOpen: view != nil, workingFrame: paintedTabFrame)]
+    if contentOrigin == 3 {
+      drawnTabRows.append(chatTabs.agentLayout(width: width, workingFrame: paintedTabFrame))
+    }
     let background = bufferColorsEnabled
       ? TerminalLineEditor.backgroundColorCode(ui.backgroundLine) : nil
     let foreground = bufferColorsEnabled
@@ -2266,15 +2274,19 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     let base = inactive.isEmpty ? "" : "\u{1B}[\(inactive.joined(separator: ";"))m"
     let highlight = selection.isEmpty ? "\u{1B}[1;7m"
       : "\u{1B}[1;\(selection.joined(separator: ";"))m"
-    var line = ""
-    var column = 1
-    for cell in drawnTabCells {
-      let style = cell.selected ? highlight : base
-      if cell.animating { animatedTabCells.append((column, style)) }
-      line += style + cell.text + Self.reset
-      column += Self.displayWidth(cell.text)
+    var lines = ""
+    for (index, cells) in drawnTabRows.enumerated() {
+      let row = index + 1
+      lines += move(row: row, column: 1) + Self.reset + base + Self.clearLine
+      var column = 1
+      for cell in cells {
+        let style = cell.selected ? highlight : base
+        if cell.animating { animatedTabCells.append((row, column, style)) }
+        lines += style + cell.text + Self.reset
+        column += Self.displayWidth(cell.text)
+      }
     }
-    writeFixedRows(move(row: 1, column: 1) + Self.reset + base + Self.clearLine + line)
+    writeFixedRows(lines)
     updateActivityTimer()
   }
 
@@ -2745,7 +2757,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
         let frame = TerminalChatTabs.spinnerFrame
         if frame != paintedTabFrame {
           for cell in animatedTabCells {
-            out += move(row: 1, column: cell.column) + cell.style + frame + Self.reset
+            out += move(row: cell.row, column: cell.column) + cell.style + frame + Self.reset
           }
           paintedTabFrame = frame
         }
