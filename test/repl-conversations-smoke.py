@@ -23,7 +23,7 @@ WORKING = r'[/\\|-]'
 requests = []
 background_started = threading.Event()
 release_background = threading.Event()
-held_tabs = {name: threading.Event() for name in ('TAB_FIRST', 'TAB_SECOND')}
+held_tabs = {name: threading.Event() for name in ('TAB_FIRST', 'TAB_SECOND', 'MENU_INTERRUPT')}
 
 
 class Provider(JSONProvider):
@@ -32,6 +32,12 @@ class Provider(JSONProvider):
         requests.append(request)
         users = [m['content'] for m in request['messages'] if m['role'] == 'user']
         latest = users[-1]
+        if not request.get('stream', False):
+            self.respond({'choices': [{'index': 0, 'message': {'role': 'assistant', 'content': 'MENU_SUMMARY'},
+                                      'finish_reason': 'stop'}]})
+            return
+        if latest.endswith('MENU_INTERRUPT'):
+            latest = 'MENU_INTERRUPT'
         self.send_response(200)
         self.send_header('Content-Type', 'text/event-stream')
         self.end_headers()
@@ -126,9 +132,21 @@ def main(binary):
                     assert time.monotonic() < deadline, screen
                     read_for(.05)
 
-            def click_tab(label, offset=0, row=1):
+            def click_tab(label, offset=0, row=1, button=0):
                 column = screen[row].index(label) + offset + 1
-                send(f'\x1b[<0;{column};{row}M\x1b[<0;{column};{row}m')
+                send(f'\x1b[<{button};{column};{row}M\x1b[<{button};{column};{row}m')
+
+            def tab_menu(tab, action):
+                click_tab(tab, button=2)
+                wait_for(action)
+                rendered = captured.decode(errors='replace')
+                moves = list(MOVE.finditer(rendered))
+                row, column = next(
+                    tuple(map(int, move.groups())) for move, following in zip(moves, moves[1:])
+                    if action in rendered[move.end():following.start()]
+                )
+                assert 3 <= row <= 7, (row, rendered)
+                send(f'\x1b[<0;{column + 2};{row}M\x1b[<0;{column + 2};{row}m')
 
             try:
                 wait_until(lambda: prompt in screen.get(26, '') and 'mock::fixture' in screen.get(25, ''))
@@ -424,6 +442,27 @@ def main(binary):
                 send('\x1b[116;5u')  # Ctrl+T using kitty's keyboard protocol.
                 wait_until(lambda: '^2 New chat' in screen.get(1, ''))
                 send('\x04')
+                wait_for('Closed tab 2.')
+                send('/chat rename Source\rMENU_SOURCE\r')
+                wait_for('✓ took')
+                tab_menu('Source', 'Compact chat')
+                wait_for('Conversation compacted into a summary.')
+                tab_menu('Source', 'Fork into new tab')
+                wait_until(lambda: '^2 ' in screen[1])
+                send('/chat rename Copy\rMENU_INTERRUPT\r')
+                wait_for('PARTIAL_MENU_INTERRUPT')
+                click_tab('Source')
+                wait_until(lambda: 'PARTIAL_MENU_INTERRUPT' not in output())
+                tab_menu('Copy', 'Interrupt agents')
+                wait_until(lambda: re.search(r'\^2 🏁 Copy', screen.get(1, '')))
+                held_tabs['MENU_INTERRUPT'].set()
+                tab_menu('Source', 'Clear buffer')
+                wait_until(lambda: not any(screen.get(row, '').strip() for row in range(2, 25)))
+                send('/last\r')
+                wait_for('ANSWER_MENU_SOURCE')
+                send('/tab close 2\r')
+                wait_for('Close tab 2')
+                send('\x1b[B\r')
                 wait_for('Closed tab 2.')
                 send('\x04')  # Ctrl+D on the last tab exits the REPL.
                 deadline = time.monotonic() + 15

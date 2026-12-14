@@ -797,8 +797,17 @@ def main(binary):
                 sand_bg = '\x1b[0m\x1b[48;2;246;238;219m\x1b[2K'
                 send('/theme\r')
                 wait_for('Select a theme')
+                popup = captured.decode(errors='replace')
+                moves = list(MOVE.finditer(popup))
+                footer = next(
+                    int(move[1]) for move, following in zip(moves, moves[1:])
+                    if '╰' in popup[move.end():following.start()]
+                    and 'Enter · Esc' in popup[move.end():following.start()]
+                )
+                assert footer <= 7, popup
                 send('\x1b[B')
                 wait_for(sand_bg)
+                assert any(sand_bg in styled_screen.get(row, '') for row in range(footer + 1, rows - 1))
                 assert config.read_text() == saved_colors
                 send('\x1b[A')
                 wait_for(colit_bg)

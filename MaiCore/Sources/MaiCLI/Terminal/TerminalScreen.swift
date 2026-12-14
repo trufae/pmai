@@ -843,6 +843,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       let (handled, selection) = handleTabMouse(event)
       if handled { return selection }
     }
+    if case .rightPress = event.action { return nil }
     if case .scroll(let direction, let horizontal) = event.action {
       if !horizontal { scrollOutput(wheel: direction, pages: 0, toEnd: nil, mouse: event) }
       return nil
@@ -932,7 +933,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
           return
         }
         moveViewSeparator(to: isVerticalView ? event.column : event.row)
-      case .scroll:
+      case .scroll, .rightPress:
         return
       }
     }
@@ -1063,7 +1064,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       switch event.action {
       case .scroll(let direction, _):
         action = .scroll(direction)
-      case .press:
+      case .press, .rightPress:
         viewSeparatorDrag = nil
         scrollbarDrag = nil
         var column = 1
@@ -1073,6 +1074,13 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
           return (start..<column).contains(event.column)
         }?.action
       case .release, .drag: return (false, nil)
+      }
+      if case .rightPress = event.action {
+        switch action {
+        case .select(.chat(let id)), .select(.close(.some(let id))):
+          return (true, .tab(.menu(id, column: event.column)))
+        default: return (true, nil)
+        }
       }
       switch action {
       case .select(let target): return (true, .tab(target))
@@ -1818,7 +1826,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     case .drag, .release:
       if event.row == drag.row { return true }
     case .press: break
-    case .scroll: return false
+    case .scroll, .rightPress: return false
     }
     scrollbarDrag?.row = event.row
     let height = drag.view ? viewContentHeight : outputHeight
@@ -1997,10 +2005,10 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     lock.withLock {
       refreshSize()
       guard case .list(var picker) = dialog else { return nil }
-      let (vertical, horizontal) = dialogMargins
-      guard ((horizontal + 1)...(columns - horizontal)).contains(event.column) else { return nil }
-      let items = picker.visibleItems(height: rows - 2 * vertical - 2 - (picker.feedback == nil ? 0 : 1))
-      let index = items.startIndex + event.row - vertical - 2
+      let frame = dialogFrame
+      guard (frame.column..<(frame.column + frame.width)).contains(event.column) else { return nil }
+      let items = picker.visibleItems(height: frame.height - 2 - (picker.feedback == nil ? 0 : 1))
+      let index = items.startIndex + event.row - frame.row - 1
       guard items.indices.contains(index) else { return nil }
       picker.select(at: index)
       dialog = .list(picker)
@@ -2008,16 +2016,30 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     }
   }
 
-  private var dialogMargins: (vertical: Int, horizontal: Int) {
-    (min(3, max(0, (rows - 5) / 2)), min(3, max(0, (columns - 16) / 2)))
+  func dialogContains(_ event: TerminalMouseEvent) -> Bool {
+    lock.withLock {
+      let frame = dialogFrame
+      return (frame.row..<(frame.row + frame.height)).contains(event.row)
+        && (frame.column..<(frame.column + frame.width)).contains(event.column)
+    }
+  }
+
+  private var dialogFrame: (row: Int, column: Int, height: Int, width: Int) {
+    if case .list(let picker) = dialog,
+      case .top(let row, let column, let maxItems) = picker.placement {
+      let top = min(row, rows - 2)
+      let height = min(min(maxItems, picker.labels.count) + 2, rows - top + 1)
+      let width = min(40, columns)
+      return (top, min(column, columns - width + 1), height, width)
+    }
+    let vertical = min(3, max(0, (rows - 5) / 2))
+    let horizontal = min(3, max(0, (columns - 16) / 2))
+    return (vertical + 1, horizontal + 1, rows - 2 * vertical, columns - 2 * horizontal)
   }
 
   private func drawDialog() {
     guard let dialog else { return }
-    let (verticalMargin, horizontalMargin) = dialogMargins
-    let height = rows - verticalMargin * 2
-    let width = columns - horizontalMargin * 2
-    let column = horizontalMargin + 1
+    let (top, column, height, width) = dialogFrame
     let bordered = width >= 3
     let innerWidth = bordered ? width - 2 : width
     let background = ui.backgroundLine.isEmpty ? ui.inputBackground : ui.backgroundLine
@@ -2051,7 +2073,9 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       let count = picker.matchCount
       let position = visible.count < count ? " · \(picker.position)/\(count)" : ""
       let escape = picker.returnsOnEscape ? "Esc back" : "Esc cancel"
-      if picker.spaceToggles {
+      if case .top = picker.placement {
+        footer = "↑/↓ · Enter · Esc\(position)"
+      } else if picker.spaceToggles {
         footer = "Space toggle · Enter save · \(escape)"
       } else {
         let controls = picker.filter == nil ? "/ filter · ↑/↓, j/k, wheel" : "↑/↓, wheel · Ctrl+U clear"
@@ -2096,15 +2120,15 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       }
       lines = valueLines
     }
-    var frame = move(row: verticalMargin + 1, column: column) + style
+    var frame = move(row: top, column: column) + style
       + edge(heading, left: "╭", right: "╮")
     for row in 0..<(height - 2) {
-      frame += move(row: verticalMargin + row + 2, column: column)
+      frame += move(row: top + row + 1, column: column)
       if bordered { frame += "│" }
       frame += (row < lines.count ? lines[row] : String(repeating: " ", count: innerWidth)) + style
       if bordered { frame += "│" }
     }
-    frame += move(row: rows - verticalMargin, column: column)
+    frame += move(row: top + height - 1, column: column)
       + edge(footer, left: "╰", right: "╯") + Self.reset
     writeFixedRows(frame, showingDialog: true)
   }
@@ -2854,14 +2878,21 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
   /// never wrap into the transcript or scroll the prompt, even in that window.
   /// Scrolling output keeps normal autowrap.
   private func writeFixedRows(_ text: String, showingDialog: Bool = false) {
-    // The full redraw on dismissal brings all buffered updates into view.
-    guard !text.isEmpty, dialog == nil || showingDialog else { return }
+    guard !text.isEmpty else { return }
+    let redrawPopup: Bool
+    if !showingDialog, let dialog {
+      guard case .list(let picker) = dialog, case .top = picker.placement else { return }
+      redrawPopup = true
+    } else {
+      redrawPopup = false
+    }
     // Hide the cursor before moving into the footer and put it back before
     // showing it, all in one write. Never borrow the saved output cursor.
     let caret = move(row: min(rows, firstInputRow + caretRow),
       column: min(columns, max(1, 1 + caretColumn)))
     write("\u{1B}[?25l\u{1B}[?7l" + text + "\u{1B}[?7h" + caret
       + (cursorHidden ? "" : "\u{1B}[?25h"))
+    if redrawPopup { drawDialog() }
   }
 
   private func move(row: Int, column: Int) -> String {

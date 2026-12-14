@@ -38,7 +38,7 @@ enum TerminalOutputSelection: Equatable {
 }
 
 struct TerminalMouseEvent {
-  enum Action { case press, drag, release, scroll(Int, horizontal: Bool) }
+  enum Action { case press, rightPress, drag, release, scroll(Int, horizontal: Bool) }
   var action: Action
   var column: Int
   var row: Int

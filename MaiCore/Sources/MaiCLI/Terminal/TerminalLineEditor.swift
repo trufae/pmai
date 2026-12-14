@@ -431,6 +431,7 @@ final class TerminalLineEditor {
             if selected != previous { selectionChanged?(selected) }
             return .submit(.init(index: selected, action: .select))
           }
+          if case .top = picker.placement, !screen.dialogContains(event) { return .back }
         case .scroll(let direction, horizontal: false): screen.movePicker(by: direction)
         default: break
         }
@@ -1198,6 +1199,8 @@ final class TerminalLineEditor {
     case 0:
       let action: TerminalMouseEvent.Action = released ? .release : (button & 32 != 0 ? .drag : .press)
       return .mouse(TerminalMouseEvent(action: action, column: column, row: row))
+    case 2 where !released && button & 32 == 0:
+      return .mouse(TerminalMouseEvent(action: .rightPress, column: column, row: row))
     case 3:
       return .mouse(TerminalMouseEvent(action: .release, column: column, row: row))
     default: return .ignored

@@ -7,6 +7,7 @@ enum REPLTabSelection: Sendable {
   case new
   case fork
   case close(UUID?)
+  case menu(UUID, column: Int)
 }
 
 /// Chat and agent rows on the alternate screen. Hit targets use terminal cell widths.

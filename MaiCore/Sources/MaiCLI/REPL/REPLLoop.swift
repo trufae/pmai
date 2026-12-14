@@ -796,10 +796,11 @@ extension MaiCLI {
 
     func pick<Value: Equatable & Sendable>(
       _ title: String, items: [(value: Value, label: String)], current: Value? = nil,
+      placement: TerminalListPicker.Placement = .centered,
       selectionChanged: (@Sendable (Value?) -> Void)? = nil
     ) async -> Value? {
       let picker = TerminalListPicker(title: title, labels: items.map(\.label),
-        selected: items.firstIndex { $0.value == current } ?? 0)
+        selected: items.firstIndex { $0.value == current } ?? 0, placement: placement)
       let selected = await pickRow(picker) { index in selectionChanged?(index.map { items[$0].value }) }
       return selected.map { items[$0.index].value }
     }
@@ -878,7 +879,8 @@ extension MaiCLI {
       let current = themes.first { $0.ui == original }?.name
       var items = themes.map { (value: $0.name, label: $0.name) }
       if current == nil, !items.isEmpty { items.insert(("", "Current colors"), at: 0) }
-      let selected = await pick("Select a theme", items: items, current: current ?? "") { name in
+      let selected = await pick("Select a theme", items: items, current: current ?? "",
+        placement: .top(row: 2, column: 2, maxItems: 4)) { name in
         screen.configure(ui: name.flatMap { palettes[$0] } ?? baseline)
       }
       guard let selected, !selected.isEmpty else {
@@ -934,12 +936,114 @@ extension MaiCLI {
       case .chat(let id):
         guard tabs.contains(id) else { return }
         await selectChatTab(id)
+      case .menu(let id, let column):
+        await showChatTabMenu(id, column: column)
+        return
       }
       if session.id != previousID { await refreshChatIdentity() }
       screen?.focusPrompt()
       if screen?.isBufferMode != true {
         let title = loop.tabTitles[session.id] ?? session.chat.displayTitle
         await terminal.line("Tab \((tabs.firstIndex(of: session.id) ?? 0) + 1): \(title)")
+      }
+      await refreshStatus()
+    }
+
+    func startSummary(_ argument: String) async {
+      guard loop.summary == nil else {
+        await terminal.note("A summary is already running. Ctrl+C cancels it.")
+        return
+      }
+      let id = UUID()
+      let source = session
+      let compactPrompt = configuration?.prompts?.compact
+      let recapPrompt = configuration?.prompts?.recap
+      let redirection = REPLRedirection.current
+      let destination = usesChatTabs ? "chat:\(source.id)" : nil
+      let task = Task {
+        var result = source
+        await withTaskCancellationHandler {
+          await TerminalConversationScope.$id.withValue(destination) {
+            await handleChatCommand(
+              argument, session: &result, runtime: runtime,
+              compactPrompt: compactPrompt, recapPrompt: recapPrompt,
+              terminal: terminal, announceCompaction: false)
+          }
+        } onCancel: {
+          redirection?.cancel()
+        }
+        continuation.yield(.summaryFinished(
+          id, Task.isCancelled || result.history.messages == source.history.messages ? nil : result.history.messages))
+      }
+      let interrupt = interruptHandler.activate { task.cancel() }
+      registeredInterrupt = interrupt
+      loop.summary = REPLSummary(
+        id: id, task: task, interrupt: interrupt, chatID: source.id,
+        sent: source.history.messages, pendingContent: source.pendingContent,
+        redirection: redirection)
+      await refreshStatus()
+    }
+
+    func showChatTabMenu(_ id: UUID, column: Int) async {
+      guard let tab = tabBar().first(where: { $0.id == id }), canShowPicker else { return }
+      enum Command: String, CaseIterable {
+        case compact = "Compact chat"
+        case interrupt = "Interrupt agents"
+        case clear = "Clear buffer"
+        case fork = "Fork into new tab"
+        case close = "Close tab…"
+      }
+      let items = Command.allCases.map { (value: $0, label: $0.rawValue) }
+      guard let command = await pick(tab.title, items: items,
+        placement: .top(row: 2, column: column, maxItems: items.count)) else { return }
+
+      switch command {
+      case .interrupt:
+        await interruptChatTab(id)
+      case .close:
+        if let index = tabs.firstIndex(of: id) { await confirmCloseChatTab(at: index) }
+      case .compact, .clear, .fork:
+        await switchChatTab(.chat(id))
+        guard session.id == id else { return }
+        switch command {
+        case .compact:
+          if await loadSessionHistory() { await startSummary("compact") }
+        case .clear:
+          if case .agent = loop.focus { await switchAgent(.session(chatID: id, pid: nil)) }
+          await terminal.clearScreen()
+        case .fork:
+          await switchChatTab(.fork)
+        default: break
+        }
+      }
+    }
+
+    func interruptChatTab(_ id: UUID) async {
+      let turns = loop.turns.filter { $0.ownerChatID == id }
+      let root = chatProcessIDs[id]
+      let live = if let root {
+        await runtime.supervisor.tree().subtree(of: root).contains { !$0.state.isTerminal }
+      } else { false }
+      let restarting = loop.restarts.contains { $0.turn.ownerChatID == id }
+      let summary = loop.summary.flatMap { $0.chatID == id ? $0 : nil }
+      guard live || !turns.isEmpty || restarting || summary != nil else {
+        await terminal.note("No running agents in this tab.")
+        return
+      }
+      for var turn in turns {
+        turn.restartPrompt = nil
+        loop.update(turn)
+        turn.task.cancel()
+      }
+      loop.restarts.removeAll { $0.turn.ownerChatID == id }
+      summary?.task.cancel()
+      var stopped = Set(turns.map(\.pid))
+      if let root { stopped.formUnion(await runtime.supervisor.stop(root, reason: "Cancelled")) }
+      loop.cancelApprovals { $0.run.pid.map(stopped.contains) ?? false }
+      loop.compactions.removeAll { waiting in
+        guard waiting.request.run.pid.map(stopped.contains) == true else { return false }
+        waiting.reply.resume(with: .cancelRun)
+        return true
       }
       await refreshStatus()
     }
@@ -3620,6 +3724,13 @@ extension MaiCLI {
         } catch { await terminal.line(error.localizedDescription, to: .standardError) }
       case .switchTab(let selection, let reply):
         guard !loop.exiting else { reply(); return false }
+        if case .menu = selection {
+          guard canShowPicker, canChangeTab() else { reply(); return false }
+          await parkReader(releasing: reply)
+          await switchChatTab(selection)
+          await releaseIfIdle(workspace: workspace)
+          return false
+        }
         if case .close(.some) = selection, canChangeTab(), screen?.isBufferMode == true {
           // The mouse handler is waiting for its reply on the input thread.
           // Park that thread before borrowing it for the confirmation.
@@ -4860,39 +4971,7 @@ extension MaiCLI {
           if screen != nil, name == "/chat", ["compact", "recap"].contains(
             argument.split(whereSeparator: \.isWhitespace).first?.lowercased() ?? "")
           {
-            guard loop.summary == nil else {
-              await terminal.note("A summary is already running. Ctrl+C cancels it.")
-              await releaseIfIdle(workspace: workspace)
-              return false
-            }
-            let id = UUID()
-            let source = session
-            let compactPrompt = configuration?.prompts?.compact
-            let recapPrompt = configuration?.prompts?.recap
-            let redirection = REPLRedirection.current
-            let destination = usesChatTabs ? "chat:\(source.id)" : nil
-            let task = Task {
-              var result = source
-              await withTaskCancellationHandler {
-                await TerminalConversationScope.$id.withValue(destination) {
-                  await handleChatCommand(
-                    argument, session: &result, runtime: runtime,
-                    compactPrompt: compactPrompt, recapPrompt: recapPrompt,
-                    terminal: terminal, announceCompaction: false)
-                }
-              } onCancel: {
-                redirection?.cancel()
-              }
-              continuation.yield(.summaryFinished(
-                id, result.history.messages == source.history.messages ? nil : result.history.messages))
-            }
-            let interrupt = interruptHandler.activate { task.cancel() }
-            registeredInterrupt = interrupt
-            loop.summary = REPLSummary(
-              id: id, task: task, interrupt: interrupt, chatID: source.id,
-              sent: source.history.messages, pendingContent: source.pendingContent,
-              redirection: redirection)
-            await refreshStatus()
+            await startSummary(argument)
             await releaseIfIdle(workspace: workspace)
             return false
           }
