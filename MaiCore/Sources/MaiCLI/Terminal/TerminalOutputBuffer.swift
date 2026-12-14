@@ -144,14 +144,22 @@ struct TerminalOutputBuffer {
     }
   }
 
-  private struct Position: Equatable {
+  fileprivate struct Position: Equatable {
     var line: Int
     var glyph: Int
   }
 
-  private struct Row {
-    var position: Position
+  struct Row: Equatable {
+    fileprivate var position: Position
     var text: String
+    /// Spaces omitted before the next row. Zero joins a split word, nil ends a line.
+    var wrapSpaces: Int?
+    /// Exclude background fill and message borders from the copied text.
+    var contentCells = 0..<Int.max
+
+    static func placeholder(_ text: String = "") -> Row {
+      Row(position: Position(line: 0, glyph: 0), text: text)
+    }
   }
 
   private struct Line {
@@ -388,6 +396,8 @@ struct TerminalOutputBuffer {
 
   mutating func configureMarkdown(_ renderer: MarkdownTerminalRenderer?) {
     markdownRenderer = renderer
+    // Let this buffer wrap fenced code so Ctrl+C can distinguish wraps from newlines.
+    markdownRenderer?.options.wrapCode = false
     for index in thinkingBlocks.keys { invalidateLine(index) }
     for index in userBlocks.keys { invalidateLine(index) }
     for index in replyBlocks.keys {
@@ -838,8 +848,10 @@ struct TerminalOutputBuffer {
     let base = TerminalThemeStyle.base(colors) + (background.map { "\u{1B}[\($0)m" } ?? "")
     func filled(_ row: Row, used: Int) -> Row {
       guard background != nil else { return row }
-      return Row(position: row.position,
-        text: row.text + Self.reset + base + String(repeating: " ", count: max(0, width - used)))
+      var row = row
+      row.contentCells = 0..<used
+      row.text += Self.reset + base + String(repeating: " ", count: max(0, width - used))
+      return row
     }
     let wrapsWords = wrap == .word && width > 1 && !clipsToWidth
     if !wrapsWords, highlight.isEmpty, let run = lines[index].glyphs.singleASCIIRun {
@@ -853,12 +865,14 @@ struct TerminalOutputBuffer {
       while start < bytes.endIndex {
         let length = clipsToWidth ? bytes.distance(from: start, to: bytes.endIndex) : width
         let end = bytes.index(start, offsetBy: length, limitedBy: bytes.endIndex) ?? bytes.endIndex
-        let row = Row(position: Position(line: index, glyph: bytes.distance(from: bytes.startIndex, to: start)),
+        var row = Row(position: Position(line: index, glyph: bytes.distance(from: bytes.startIndex, to: start)),
           text: styled + String(decoding: bytes[start..<end], as: UTF8.self))
-        result.append(filled(row, used: bytes.distance(from: start, to: end)))
+        let used = bytes.distance(from: start, to: end)
         start = end
         // The general wrapper skips spaces once the preceding row is full.
         while start < bytes.endIndex, bytes[start] == 32 { bytes.formIndex(after: &start) }
+        if start < bytes.endIndex { row.wrapSpaces = bytes.distance(from: end, to: start) }
+        result.append(filled(row, used: used))
       }
       lines[index].cachedWidth = width
       lines[index].rows = result
@@ -868,7 +882,8 @@ struct TerminalOutputBuffer {
     var used = 0
     var rowStyle = ""
     let matches = highlightedGlyphs(in: lines[index].glyphs)
-    func startRow(at offset: Int) {
+    func startRow(at offset: Int, skipping spaces: Int) {
+      row.wrapSpaces = spaces
       result.append(filled(row, used: used))
       row = Row(position: Position(line: index, glyph: offset), text: base)
       used = 0
@@ -877,6 +892,7 @@ struct TerminalOutputBuffer {
 
     var glyphs = lines[index].glyphs.enumerated().makeIterator()
     var previousWasSpace = true
+    var skippedSpaces = 0
     while let (offset, glyph) = glyphs.next() {
       let cells = glyph.width
       // A wide character cannot be painted in a one-column viewport.
@@ -885,7 +901,7 @@ struct TerminalOutputBuffer {
       if wrapsWords, isSpace, !previousWasSpace, used > 0,
         let next = Self.wrapBeforeWord(afterSpaceIn: &glyphs, available: width - used)
       {
-        startRow(at: next)
+        startRow(at: next, skipping: next - offset)
         previousWasSpace = true
         continue
       }
@@ -894,8 +910,9 @@ struct TerminalOutputBuffer {
       // text itself carried past the clip, so never spend a second screen row.
       if !clipsToWidth, used > 0, used + cells > width {
         // Keep spaces at a soft boundary in the source for wider layouts.
-        if isSpace { continue }
-        startRow(at: offset)
+        if isSpace { skippedSpaces += 1; continue }
+        startRow(at: offset, skipping: skippedSpaces)
+        skippedSpaces = 0
       }
       let glyphStyle = glyph.style + (matches.contains(offset) ? Self.highlightStyle : "")
       if rowStyle != glyphStyle {
@@ -988,10 +1005,13 @@ struct TerminalOutputBuffer {
     for (offset, line) in body.enumerated() {
       let padding = String(repeating: " ",
         count: contentWidth - widths[offset])
-      result.append(row(edge + (offset == body.count - 1 ? "◢" : " ") + side
+      var decoratedLine = line
+      decoratedLine.position.glyph += 2
+      decoratedLine.contentCells = 2..<(2 + widths[offset])
+      decoratedLine.text = edge + (offset == body.count - 1 ? "◢" : " ") + side
         + inside + line.text + inside + padding + " " + edge
-        + (fill == nil ? "│" : "") + base,
-        line.position.glyph + 2))
+        + (fill == nil ? "│" : "") + base
+      result.append(decoratedLine)
     }
     let end = (body.last?.position.glyph ?? 0) + 3
     let bottom = fill == nil
@@ -1061,9 +1081,9 @@ struct TerminalOutputBuffer {
       offsets.append(offsets.last! + span + 1)
     }
     var result = rows.map { row in
-      Row(
-        position: Position(line: index, glyph: offsets[row.position.line] + row.position.glyph),
-        text: row.text)
+      var row = row
+      row.position = Position(line: index, glyph: offsets[row.position.line] + row.position.glyph)
+      return row
     }
     if !result.isEmpty && buffer.lines.last?.glyphs.isEmpty == true { result.removeLast() }
     return result
@@ -1229,9 +1249,13 @@ struct TerminalOutputBuffer {
   }
 
   mutating func visibleRows(width: Int, height: Int) -> [String] {
+    visibleTextRows(width: width, height: height).map(\.text)
+  }
+
+  mutating func visibleTextRows(width: Int, height: Int) -> [Row] {
     let rows = visibleLayout(width: width, height: height)
     visiblePositions = rows.map(\.position)
-    return rows.map(\.text)
+    return rows
   }
 
   /// Locate the painted viewport only when a selection needs absolute row numbers.
@@ -1241,16 +1265,16 @@ struct TerminalOutputBuffer {
     return rowOffsets[first.line] + localRow(wrappedLine(first.line, width: width), glyph: first.glyph)
   }
 
-  mutating func textRows(in range: Range<Int>, width: Int) -> [String] {
+  mutating func textRows(in range: Range<Int>, width: Int) -> [Row] {
     updateRowCounts(width: width)
     guard !range.isEmpty, range.lowerBound >= 0, range.upperBound <= totalRowCount else { return [] }
     let first = lineIndex(at: range.lowerBound)
     let last = lineIndex(at: range.upperBound - 1)
-    var result: [String] = []
+    var result: [Row] = []
     for line in first...last {
       let start = max(0, range.lowerBound - rowOffsets[line])
       let end = min(rowCounts[line], range.upperBound - rowOffsets[line])
-      result += wrappedLine(line, width: width)[start..<end].map(\.text)
+      result += wrappedLine(line, width: width)[start..<end]
     }
     return result
   }

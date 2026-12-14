@@ -1711,7 +1711,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       if !pendingScrollDraw.isEmpty { drawScrollFrame() }
       guard let selection = textSelection,
         let pane = selection.inView ? viewTextPane : outputTextPane else { return nil }
-      let lines: ArraySlice<String>
+      let lines: ArraySlice<TerminalOutputBuffer.Row>
       if selection.rows.clamped(to: pane.rows) == selection.rows {
         lines = pane.lines(in: selection.rows)
       } else {
@@ -2294,16 +2294,16 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       return
     }
     var width = outputColumns
-    var visible = TerminalConversationScope.$id.withValue(nil) {
+    var lines = TerminalConversationScope.$id.withValue(nil) {
       let selection = viewHeight > 0 ? view?.source.selection : nil
       transcript.configureExcluding(selection == .all ? nil : selection)
       transcript.configureHighlight(ui.highlight)
       width = paneContentWidth(inView: false)
-      return transcript.visibleRows(width: width, height: outputHeight)
+      return transcript.visibleTextRows(width: width, height: outputHeight)
     }
-    visible += Array(repeating: "", count: max(0, outputHeight - visible.count))
+    lines += Array(repeating: .placeholder(), count: max(0, outputHeight - lines.count))
     let column = outputColumn + (ui.scrollbar < 0 ? outputColumns - width : 0)
-    visible = selectedTextRows(visible, inView: false, row: outputOrigin, column: column, width: width)
+    var visible = selectedTextRows(lines, inView: false, row: outputOrigin, column: column, width: width)
       .map(Self.eraseTrailingSpaces)
     if width < outputColumns {
       let bar = TerminalConversationScope.$id.withValue(nil) {
@@ -2338,26 +2338,27 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     }
   }
 
-  private func selectedTextRows(_ lines: [String], inView: Bool, row: Int, column: Int, width: Int)
-    -> [String]
-  {
+  private func selectedTextRows(
+    _ lines: [TerminalOutputBuffer.Row], inView: Bool, row: Int, column: Int, width: Int
+  ) -> [String] {
+    var styled = lines.map(\.text)
     var pane = TerminalTextSelection.Pane(row: row, column: column, width: width, lines: lines)
     let selecting = textSelection?.inView == inView
     if selecting { pane.offset = textPaneOffset(inView: inView, width: width) }
     let previous = inView ? viewTextPane : outputTextPane
     if inView { viewTextPane = pane } else { outputTextPane = pane }
-    guard var selection = textSelection, selecting else { return lines }
+    guard var selection = textSelection, selecting else { return styled }
     // Keep an edge drag across viewport shifts while discarding selections invalidated by reflow.
     guard let previous, previous.row == row, previous.column == column,
       previous.width == width, previous.lines.count == lines.count,
       previous.offset == pane.offset || selection.scrollEvent != nil else {
       textSelection = nil
-      return lines
+      return styled
     }
     let shared = selection.rows.clamped(to: previous.rows).clamped(to: pane.rows)
     guard shared.isEmpty || previous.lines(in: shared).elementsEqual(pane.lines(in: shared)) else {
       textSelection = nil
-      return lines
+      return styled
     }
     if let event = selection.scrollEvent, previous.offset != pane.offset {
       selection.end = pane.point(at: event)
@@ -2369,11 +2370,10 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       TerminalLineEditor.backgroundColorCode(ui.selectionBackground),
     ].compactMap { $0 } : []
     let highlight = "\u{1B}[\(colors.isEmpty ? "7" : colors.joined(separator: ";"))m"
-    var styled = lines
     for row in selection.rows.clamped(to: pane.rows) {
       if let cells = selection.cells(in: row, width: width) {
         let index = row - pane.offset
-        styled[index] = TerminalTextSelection.transform(lines[index], cells: cells, highlight: highlight).styled
+        styled[index] = TerminalTextSelection.transform(lines[index].text, cells: cells, highlight: highlight).styled
       }
     }
     return styled
@@ -2445,13 +2445,15 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       ? Self.truncated(voiceStatus ?? "Voice is off. Use /voice on to start.", width: width) : nil
     let headerRows = voiceHeader == nil ? 0 : 1
     let contentHeight = max(1, height - headerRows)
-    var visible = height > headerRows
-      ? view?.buffer.visibleRows(width: width, height: contentHeight) ?? []
+    var lines = height > headerRows
+      ? view?.buffer.visibleTextRows(width: width, height: contentHeight) ?? []
       : []
-    if visible.isEmpty, voiceHeader == nil { visible = [Self.truncated("No matching output yet.", width: width)] }
-    visible += Array(repeating: "", count: max(0, height - headerRows - visible.count))
+    if lines.isEmpty, voiceHeader == nil {
+      lines = [.placeholder(Self.truncated("No matching output yet.", width: width))]
+    }
+    lines += Array(repeating: .placeholder(), count: max(0, height - headerRows - lines.count))
     let column = viewColumn + (ui.scrollbar < 0 ? viewColumns - width : 0)
-    visible = selectedTextRows(visible, inView: true, row: contentOrigin + headerRows, column: column,
+    var visible = selectedTextRows(lines, inView: true, row: contentOrigin + headerRows, column: column,
       width: width).map(Self.eraseTrailingSpaces)
     if let voiceHeader { visible.insert(voiceHeader, at: 0) }
     if width < viewColumns {

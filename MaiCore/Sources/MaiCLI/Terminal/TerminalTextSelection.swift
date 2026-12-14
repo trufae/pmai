@@ -15,12 +15,12 @@ struct TerminalTextSelection {
     let row: Int
     let column: Int
     let width: Int
-    let lines: [String]
+    let lines: [TerminalOutputBuffer.Row]
     var offset = 0
 
     var rows: Range<Int> { offset..<(offset + lines.count) }
 
-    func lines(in rows: Range<Int>) -> ArraySlice<String> {
+    func lines(in rows: Range<Int>) -> ArraySlice<TerminalOutputBuffer.Row> {
       lines[(rows.lowerBound - offset)..<(rows.upperBound - offset)]
     }
 
@@ -62,14 +62,21 @@ struct TerminalTextSelection {
     return (row == start.row ? start.column : 0)..<(row == finish.row ? finish.column + 1 : width)
   }
 
-  func text(in lines: ArraySlice<String>, width: Int) -> String {
+  func text(in lines: ArraySlice<TerminalOutputBuffer.Row>, width: Int) -> String {
     guard !isEmpty, lines.count == rows.count else { return "" }
-    return zip(rows, lines).compactMap { row, line -> String? in
-      guard let cells = cells(in: row, width: width) else { return nil }
-      let text = Self.transform(line, cells: cells, highlight: "").selected
-      // Terminal rows may be padded for a background fill.
-      return String(text.dropLast(text.reversed().prefix(while: { $0 == " " }).count))
-    }.joined(separator: "\n")
+    var result = ""
+    for (row, line) in zip(rows, lines) {
+      guard let cells = cells(in: row, width: width) else { continue }
+      let text = Self.transform(line.text, cells: cells.clamped(to: line.contentCells), highlight: "").selected
+      let hasNext = row < rows.upperBound - 1
+      if hasNext, let spaces = line.wrapSpaces {
+        result += text + String(repeating: " ", count: spaces)
+      } else {
+        result += text.dropLast(text.reversed().prefix(while: { $0 == " " }).count)
+        if hasNext { result += "\n" }
+      }
+    }
+    return result
   }
 
   private static let sgr = try! NSRegularExpression(pattern: #"\x1B\[[0-?]*[ -/]*m"#)

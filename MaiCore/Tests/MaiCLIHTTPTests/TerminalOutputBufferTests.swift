@@ -110,6 +110,11 @@ func terminalBufferUserMessageWrapSpaces() {
     .filter { $0.contains("│") }.map { String($0.dropFirst(2).dropLast(2)) }
   #expect(narrow == ["0123456789", "next token", "  indented"])
 
+  let selection = TerminalTextSelection(inView: false, anchor: .init(row: 2, column: 2),
+    end: .init(row: 4, column: 11))
+  let lines = buffer.visibleTextRows(width: 14, height: 10)
+  #expect(selection.text(in: lines[selection.rows], width: 14) == "0123456789   next token\n  indented")
+
   let wide = buffer.visibleRows(width: 40, height: 10)
   #expect(wide.contains { $0.contains("0123456789   next token") })
 }
@@ -338,6 +343,32 @@ func terminalBufferWordWrap() {
   #expect(rows(20) == ["short 界面", "0123456789", ""])
   buffer.configureWrap(.char)
   #expect(rows(8).prefix(2) == ["short 界", "面"])
+}
+
+@Test("Copy joins soft wraps while preserving spaces, blank lines and partial endpoints")
+func terminalBufferCopyWrappedText() {
+  var buffer = TerminalOutputBuffer()
+  let reply = buffer.appendReply("1234567   abcdefghijklmnop\n\n  next")
+  buffer.finishReply(reply)
+  let selection = TerminalTextSelection(inView: false, anchor: .init(row: 4, column: 3),
+    end: .init(row: 0, column: 2))
+  for mode: TerminalWrapMode in [.char, .word] {
+    buffer.configureWrap(mode)
+    let lines = buffer.textRows(in: selection.rows, width: 8)
+    #expect(selection.text(in: lines[...], width: 8) == "34567   abcdefghijklmnop\n\n  ne")
+  }
+}
+
+@Test("Copy keeps wrapped Markdown code on its original lines")
+func terminalBufferCopyWrappedCode() {
+  var buffer = TerminalOutputBuffer()
+  buffer.configureMarkdown(MarkdownTerminalRenderer())
+  let reply = buffer.appendReply("```sh\n  echo 界面\n  done\n```")
+  buffer.finishReply(reply)
+  let lines = buffer.visibleTextRows(width: 8, height: 10)
+  let selection = TerminalTextSelection(inView: false, anchor: .init(row: 1, column: 0),
+    end: .init(row: 3, column: 5))
+  #expect(selection.text(in: lines[selection.rows], width: 8) == "  echo 界面\n  done")
 }
 
 @Test("Buffer theme roles recolor independently even when their original colors match")

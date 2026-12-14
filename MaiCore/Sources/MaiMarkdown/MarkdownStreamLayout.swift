@@ -9,6 +9,8 @@ public struct MarkdownLayoutOptions: Equatable, Sendable {
   public var linkDestinations: Bool
   /// Draw table frames and separators; false uses two spaces between columns.
   public var tableBorders: Bool
+  /// Retained terminal buffers apply their own soft wrapping after Markdown layout.
+  package var wrapCode = true
 
   public init(
     width: Int = 80, unicode: Bool = true, linkDestinations: Bool = true,
@@ -285,7 +287,7 @@ public struct MarkdownStreamLayout: Equatable, Sendable {
         continue
       }
       let cells = MarkdownDisplayWidth.width(of: char)
-      if codeColumn > 0, codeColumn + cells > max(4, options.width) {
+      if options.wrapCode, codeColumn > 0, codeColumn + cells > max(4, options.width) {
         if !piece.isEmpty { events.append(.spans([MarkdownSpan(piece, role: .code)])) }
         events.append(.lineBreak)
         piece = ""
