@@ -224,12 +224,15 @@ def main():
         assert json.loads(config.read_text())['defaultAgent'] == 'secondary'
         assert 'Chat: hello::chat-model' in run(['/model -chat'])
 
-        # Provider selection on another agent has the same persistence rule.
+        # Provider selection on another agent restores that provider's last model.
         run(['/agent default main', '/agent use secondary', '/provider use local'])
         assert json.loads(config.read_text())['defaultAgent'] == 'secondary'
         output = run(['/model', '/provider'])
-        assert 'Chat: local::chat-model' in output, output
+        assert 'Chat: local::org/saved:latest' in output, output
         assert 'Current provider: local' in output, output
+        output = run(['/provider use hello', '/model'])
+        assert 'Chat: hello::chat-model' in output, output
+        run(['/provider use local'])
 
         # Singular and plural aliases share all definition commands.
         run(['/agents effort secondary medium',

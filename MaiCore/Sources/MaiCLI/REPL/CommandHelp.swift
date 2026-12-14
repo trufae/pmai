@@ -814,7 +814,7 @@ extension MaiCLI {
     Select a connection
       /provider                    Choose a connection in buffer mode, or show the current one
       /provider list               List saved connections
-      /provider use ID             Select a provider and use its configured default model
+      /provider use ID             Restore the provider's last model, or use its default
       /provider use                Open the connection picker in buffer mode
       /models ID                   List models on a provider
       /model ID::MODEL             Select a specific model

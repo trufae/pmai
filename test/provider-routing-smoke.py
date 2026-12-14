@@ -242,11 +242,11 @@ path.write_text(json.dumps(provider))
             remote = next(p for p in json.loads(config.read_text())['providers']
                           if p['id'] == 'remote')
             assert remote['defaultModel'] == 'remote-default' and 'baseUrL' not in remote
-            run(['/provider use remote', 'Provider default model.'])
-            check_request('/edited/v1', 'file-key', 'remote-default')
+            run(['/provider use local', '/provider use remote', 'Remembered provider model.'])
+            check_request('/edited/v1', 'file-key')
             run(['/provider edit'], env={'EDITOR': f'python3 {editor}'})
             run(args=['Saved connection without environment variables.'], ambient_defaults=False)
-            check_request('/edited/v1', 'file-key', 'remote-default')
+            check_request('/edited/v1', 'file-key')
             run(args=['--provider', 'remote', 'Provider flag default model.'])
             check_request('/edited/v1', 'file-key', 'remote-default')
             run(['/model -chat remote::org/model:tag'])
@@ -297,6 +297,8 @@ path.write_text(json.dumps(provider))
             assert '/provider use OTHER first' in output, output
             assert config.read_bytes() == before
             run(['/model -btw final::side-model', '/model -compact default', '/provider use local'])
+            run(['/provider use final', 'Remembered model after provider rename.', '/provider use local'])
+            check_request('/edited/v1', 'file-key')
             before = config.read_bytes()
             output = run(['/provider del final'], error=True)
             assert 'used by agents: summary' in output, output

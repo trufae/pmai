@@ -18,7 +18,7 @@ Add connections once, then refer to them by ID. OpenAI-compatible local servers 
 /models local
 ```
 
-Use `/edit provider ID` for the URL, default model, credentials, headers, and backend options. Other agents sharing that provider use the updated connection. A provider's `defaultModel` is selected by `/provider use ID` and fills an empty agent model; an explicit model takes precedence.
+Use `/edit provider ID` for the URL, default model, credentials, headers, and backend options. Other agents sharing that provider use the updated connection. `/provider use ID` restores the last chat model selected for that provider across sessions and falls back to its `defaultModel`. The default also fills an empty agent model.
 
 For OpenAI-compatible providers, `/set http.transport` shows the selected HTTP engine;
 `/set http.transport auto|curl|winhttp|urlsession` saves it for that provider and

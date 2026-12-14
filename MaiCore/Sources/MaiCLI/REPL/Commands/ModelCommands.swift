@@ -91,6 +91,10 @@ extension MaiCLI {
           definition.autoModelMode = .automatic
         } else {
           let selection = try draft.modelSelection(first, currentProvider: definition.provider)
+          if selection.provider != definition.provider {
+            draft.rememberModel(definition.model, for: definition.provider)
+          }
+          draft.rememberModel(selection.model, for: selection.provider)
           definition.provider = selection.provider
           definition.model = selection.model
           definition.autoModelMode = nil

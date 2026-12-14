@@ -357,24 +357,31 @@ extension MaiCLI {
     }
     let selectedID = fields[1]
     let id = ProviderID(selectedID)
-    guard await runtime.availableProviders().contains(where: { $0.id == id }) else {
+    guard let provider = await runtime.availableProviders().first(where: { $0.id == id }) else {
       await terminal.line("Unknown provider '\(selectedID)'. Use /provider list.")
       return
     }
-    session.profile.provider = id
-    if let defaultModel = configuration?.providers.first(where: { $0.id == selectedID })?
-      .defaultModel?.trimmingCharacters(in: .whitespacesAndNewlines), !defaultModel.isEmpty
-    {
-      session.profile.model = defaultModel
+    var draft = configuration
+    var selection = session
+    if id != session.profile.provider {
+      draft?.rememberModel(session.profile.model, for: session.profile.provider)
+      let configuredDefault = draft?.providers.first(where: { $0.id == selectedID })?.defaultModel
+      selection.profile.provider = id
+      selection.profile.model = draft?.lastModelsByProvider?[selectedID]
+        ?? (configuredDefault ?? provider.defaultModel)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        ?? ""
     }
+    draft?.rememberModel(selection.profile.model, for: id)
     let saved = await persistAgentProfile(
-      session: session,
-      configuration: &configuration,
+      session: selection,
+      configuration: &draft,
       configurationPath: configurationPath,
       makeDefault: true,
       runtime: runtime,
       terminal: terminal)
     if saved {
+      session.profile = selection.profile
+      configuration = draft
       await terminal.line(
         "Provider: \(id) (saved for agent \(session.profile.agentID)) · default for new chats")
     }

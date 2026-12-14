@@ -123,7 +123,8 @@ of configured providers. These run natively and need no server URL or OpenAI key
 ```
 
 Choose either `/model` command to save it as the default. `/provider use apple`
-or `/provider use mlx` selects that provider's default model. To create a named
+or `/provider use mlx` restores the last chat model for that provider across
+sessions, falling back to the provider's default. To create a named
 configuration with its own default model, use:
 
 ```text

@@ -1022,6 +1022,7 @@ public struct MaiConfiguration: Codable, Equatable, Sendable {
   public var voice: ConfiguredVoice
   public var plugins: [ConfiguredPlugin]
   public var providers: [ConfiguredProvider]
+  public var lastModelsByProvider: [String: String]?
   public var toolSources: [ConfiguredToolSource]
   public var ocrProviders: [ConfiguredOCRProvider]
   public var mcpServers: [ConfiguredMCPServer]
@@ -1090,7 +1091,8 @@ public struct MaiConfiguration: Codable, Equatable, Sendable {
   }
 
   private enum CodingKeys: String, CodingKey {
-    case version, defaultAgent, taskAgents, autoModel, voice, plugins, providers, toolSources, ocrProviders,
+    case version, defaultAgent, taskAgents, autoModel, voice, plugins, providers, lastModelsByProvider,
+      toolSources, ocrProviders,
       mcpServers, agents,
       prompts, memory, ui,
       approvals, fileAccess, use, documentExport, airplane, awake, redact, toolsEnabled, remoteTerminalTimeoutSeconds
@@ -1131,6 +1133,7 @@ public struct MaiConfiguration: Codable, Equatable, Sendable {
       // Older versions stored a rules filename here. Only the fixed redact.txt
       // file is supported now; obsolete values must not prevent startup.
       redact: (try? container.decodeIfPresent(RedactionMode.self, forKey: .redact)) ?? .off)
+    lastModelsByProvider = try container.decodeIfPresent([String: String].self, forKey: .lastModelsByProvider)
     // Refresh saved copies of the built-in voice prompt, preserving custom text.
     if let previous = systemPrompt(named: "voice"), previous.text == VoicePrompt.previousInstructions {
       setSystemPrompt(previous.name, text: VoicePrompt.instructions)
@@ -1295,6 +1298,14 @@ public struct MaiConfiguration: Codable, Equatable, Sendable {
 
   // MARK: - Catalog edits
 
+  public mutating func rememberModel(_ model: String, for provider: ProviderID) {
+    guard !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+      providers.contains(where: { $0.id == provider.rawValue })
+    else { return }
+    if lastModelsByProvider == nil { lastModelsByProvider = [:] }
+    lastModelsByProvider?[provider.rawValue] = model
+  }
+
   /// Removes an unused connection without discarding saved agent settings.
   public mutating func removeProvider(_ id: String) throws {
     guard let index = providers.firstIndex(where: { $0.id == id }) else {
@@ -1307,6 +1318,7 @@ public struct MaiConfiguration: Codable, Equatable, Sendable {
           + "Reassign each with /agent provider ID OTHER, or remove it with /agent del ID first.")
     }
     providers.remove(at: index)
+    lastModelsByProvider?[id] = nil
   }
 
   /// Renames the connection and every configured agent that uses it, including
@@ -1324,6 +1336,9 @@ public struct MaiConfiguration: Codable, Equatable, Sendable {
       throw MaiConfigurationError.duplicateIdentifier(kind: "provider", id: newID)
     }
     providers[index].id = newID
+    if let model = lastModelsByProvider?.removeValue(forKey: id) {
+      lastModelsByProvider?[newID] = model
+    }
     for index in agents.indices where agents[index].provider.rawValue == id {
       agents[index].provider = ProviderID(newID)
     }
