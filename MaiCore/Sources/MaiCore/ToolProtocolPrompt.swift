@@ -292,7 +292,7 @@ extension AgentTooling {
     let suggestedName: String?
     if fields["find"] != nil && fields["replace"] != nil || fields["edits"] != nil {
       suggestedName = "files_patch"
-    } else if ["bash", "shell", "exec", "exec_command"].contains(requested)
+    } else if ["bash", "shell", "shell_command", "exec", "exec_command"].contains(requested)
       || fields["script"] != nil || fields["command"] != nil {
       suggestedName = "run_shell"
     } else {

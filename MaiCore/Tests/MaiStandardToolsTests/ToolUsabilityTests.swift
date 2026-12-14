@@ -254,9 +254,9 @@ func nativeRunArgumentsPreserveHeredocs() async throws {
   #expect(approvals.first { $0.call.id == "repair-2" }?.call.arguments == .object(["script": .string(script)]))
 }
 
-@Test("Malformed names from the ImHex log receive enabled tool names and fields")
+@Test("Unknown tool names receive enabled tool names and fields")
 func malformedToolNamesHaveRepairHints() async throws {
-  let names = ["run_shell_command", "run_shell_think</think>Wait,", "files_read_section"]
+  let names = ["run_shell_command", "run_shell_think</think>Wait,", "shell_command", "files_read_section"]
   let runtime = AgentRuntime(approvalHandler: AllowAllApprovals())
   try await runtime.register(UsabilityScriptedProvider(responses: [
     ProviderResponse(message: AgentMessage(role: .assistant, content: names.enumerated().map {
@@ -282,7 +282,7 @@ func malformedToolNamesHaveRepairHints() async throws {
   let results = result.transcript.flatMap(\.toolResults)
   #expect(results.count == names.count)
   #expect(results.allSatisfy { $0.isError && $0.text.contains("Retry with an exact tool name") })
-  #expect(results.prefix(2).allSatisfy { $0.text.contains("run_shell:") && $0.text.contains("script (string)") })
+  #expect(results.dropLast().allSatisfy { $0.text.contains("run_shell:") && $0.text.contains("script (string)") })
   #expect(results.last?.text.contains("files_read:") == true)
   #expect(results.last?.text.contains("path (string)") == true)
   #expect(await recorder.events.allSatisfy {
