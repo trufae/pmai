@@ -117,10 +117,10 @@ public final class MaiFileAccessPolicy: @unchecked Sendable, Equatable {
     if matches.contains(where: { $0.access == .deny }) { return .deny }
     if matches.contains(where: { $0.access == .ask }) { return .ask }
     if matches.contains(where: { $0.access == .allow }) { return .allow }
-    if defaultAllowedURLs.contains(where: { Self.contains(resolved, in: $0) }) { return .allow }
     if throughWorkspaceSymlink, state.symlinks == .deny { return .deny }
     if state.hidden != .allow, Self.isHidden(url) || Self.isHidden(resolved) { return state.hidden }
     if state.sensitive != .allow, Self.isSensitive(url) || Self.isSensitive(resolved) { return state.sensitive }
+    if defaultAllowedURLs.contains(where: { Self.contains(resolved, in: $0) }) { return .allow }
     if insideWorkspace { return .allow }
     if throughWorkspaceSymlink { return state.symlinks }
     return state.outside

@@ -25,6 +25,7 @@ public enum ToolIcon {
     "chats_list": "💬", "chats_search": "🪞", "chats_read": "📚",
     "chats_read_document": "📄", "pmai_run": "🎛️", "pmai_help": "💡",
     "list-tools": "🧰", "call-tool": "⚙️", "mastodon": "📣",
+    "git_diff": "🔃",
     "github_list_repos": "🏠", "github_search_repos": "🧭", "github_list_prs": "🎫",
     "github_pr": "🔀", "github_pr_diff": "⚖️", "github_pr_comments": "🗨️",
     "github_comment": "📮", "github_review": "📝", "github_create_pr": "🌱",
