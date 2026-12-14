@@ -100,7 +100,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     conversation.transcript.configureToolGroups(ui.toolGroups)
     conversation.transcript.configureWrap(ui.wrap)
     conversation.transcript.configureMarkdown(markdownTemplate)
-    conversation.transcript.configureColors(bufferColorsEnabled ? ui : nil)
+    conversation.transcript.configureColors(transcriptColors)
     conversations[id] = conversation
     return conversation
   }
@@ -267,13 +267,13 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
         conversation.transcript.configureToolCalls(ui.toolCalls)
         conversation.transcript.configureToolGroups(ui.toolGroups)
         conversation.transcript.configureWrap(ui.wrap)
-        conversation.transcript.configureColors(bufferColorsEnabled ? ui : nil)
+        conversation.transcript.configureColors(transcriptColors)
       }
       transcript.configureThinking(ui.thinking)
       transcript.configureTools(ui.tools)
       transcript.configureToolCalls(ui.toolCalls)
       transcript.configureToolGroups(ui.toolGroups)
-      transcript.configureColors(bufferColorsEnabled ? ui : nil)
+      transcript.configureColors(transcriptColors)
       guard active else { return }
       if ui.mode != previousMode {
         transcript.follow()
@@ -2356,7 +2356,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       let row = origin + index
       let previousIndex = row - paintedOutputOrigin
       if paintedOutputRows.indices.contains(previousIndex), paintedOutputRows[previousIndex] == text { continue }
-      out += clearPaneRow(row: row, column: outputColumn, width: outputColumns)
+      out += clearPaneRow(row: row, column: outputColumn, width: outputColumns, fill: "")
         + text + Self.reset
     }
     paintedOutputRows = visible
@@ -2532,7 +2532,8 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       let paneWidth = separator ? separatorWidth : viewColumns
       let column = separator && !isVerticalView ? 1 : viewColumn
       let row = separator ? viewFooterRow : contentOrigin + index
-      out += clearPaneRow(row: row, column: column, width: paneWidth) + text + Self.reset
+      out += clearPaneRow(row: row, column: column, width: paneWidth, fill: backgroundStyle)
+        + text + Self.reset
     }
     if isVerticalView && paintedViewRows.isEmpty {
       for row in contentOrigin..<(contentOrigin + height) {
@@ -2551,10 +2552,19 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     return "\u{1B}[\(code)m"
   }
 
-  private func clearPaneRow(row: Int, column: Int, width: Int) -> String {
-    // Erase blank cells with the theme background too, including empty rows.
+  /// Themes tint only the /view split, so the conversation keeps the terminal's
+  /// own background and drops the theme background from every transcript row.
+  private var transcriptColors: ConfiguredTerminalUI? {
+    guard bufferColorsEnabled else { return nil }
+    var colors = ui
+    colors.background = ""
+    return colors
+  }
+
+  private func clearPaneRow(row: Int, column: Int, width: Int, fill: String) -> String {
+    // Erase blank cells with the pane background too, including empty rows.
     let erase = isVerticalView && width < columns ? "\u{1B}[\(width)X" : Self.clearLine
-    return move(row: row, column: column) + Self.reset + backgroundStyle + erase
+    return move(row: row, column: column) + Self.reset + fill + erase
   }
 
   // Match space runs at the end of a row, ignoring its SGR styling.

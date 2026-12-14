@@ -921,7 +921,8 @@ Old configuration files and saved themes using `/set ui.COLOR VALUE` remain vali
 | Settings | REPL output |
 | --- | --- |
 | `bgline` | Input/status-line background |
-| `fgcolor`, `bgcolor` | Text foreground and background (including empty space in buffer mode) |
+| `fgcolor` | Text foreground |
+| `bgcolor` | `/view` split background; the conversation keeps the terminal's own background |
 | `fgprompt`, `bgprompt` | Prompt marker foreground; entire input area background |
 | `fgtoolcall`, `fgtoolresult` | Tool names and successful results |
 | `bgtoolcall`, `bgtoolresult` | Tool-call and result backgrounds (full rows in buffer mode) |
@@ -942,7 +943,8 @@ choices along with the prompt and input colors. TAB selection falls back to
 reverse video when both selection colors are `none` or colors are disabled.
 Colored output respects `NO_COLOR`, `TERM=dumb`, and redirected output.
 Use `/theme color bgtoolcall none` or `/theme color bgtoolresult none` to remove
-the tool tint and inherit the theme's main background. Diff additions and removals
+the tool tint and inherit the surrounding background: the terminal's own in the
+conversation, `bgcolor` in the `/view` split. Diff additions and removals
 keep their own colors.
 
 All theme colors accept named ANSI colors, `rgb:RGB`, `#RRGGBB`, or `none`.

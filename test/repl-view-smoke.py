@@ -866,7 +866,7 @@ def main(binary):
                 # Both panes gain the row immediately above their shared footer.
                 positions = {tuple(map(int, move.groups())) for move in MOVE.finditer(painted)}
                 assert {(rows - 2, 1), (rows - 2, view_column)} <= positions, positions
-                # Both vertical panes and their divider use the full background,
+                # The view pane and its divider use the full theme background,
                 # even where a short row leaves blank cells beside its text.
                 send(click(2, 2) + '/theme color bgco')
                 wait_for('/theme color bgco')
@@ -882,10 +882,11 @@ def main(binary):
                 assert '── view: message log' in screen[rows - 1][view_column - 1:], screen
                 assert 'view focused' not in screen[rows - 1] and cursor_visible, screen
                 background = '\x1b[0m\x1b[48;2;18;52;86m'
-                wait_for(f'\x1b[2;1H{background}')
+                wait_for(f'\x1b[2;{view_column}H{background}')
                 painted = captured.decode(errors='replace')
-                assert f'\x1b[2;{view_column}H{background}' in painted, painted
                 assert f'\x1b[2;{view_column - 1}H{background}│' in painted, painted
+                # The conversation keeps the background the terminal started with.
+                assert f'\x1b[2;1H{background}' not in painted, painted
                 send('/theme color bgcolor none\r')
                 wait_for('Set theme color bgcolor = none.')
                 send('\t')

@@ -243,15 +243,21 @@ def main(binary):
                     wait_for('^C')
                 send('/set ui.line multi\r')
                 wait_for('Set ui.line = multi.')
-                # The theme background fills short lines and empty output rows,
-                # as well as the last input column reserved for the caret.
+                # A theme background tints the /view split, not the conversation,
+                # so short lines and empty output rows keep the terminal
+                # background the user's terminal was launched with.
                 send('/theme color bgcolor #123456\r')
                 wait_for('Set theme color bgcolor = #123456.')
                 background = '\x1b[48;2;18;52;86m'
-                cleared = '\x1b[0m' + background + '\x1b[2K'
+                cleared = '\x1b[0m\x1b[2K'
                 assert all(styled_screen[row].startswith(cleared)
                            for row in range(2, rows - 1)), styled_screen
-                assert styled_screen[rows].startswith(cleared), styled_screen[rows]
+                assert all(background not in styled_screen[row]
+                           for row in range(2, rows - 1)), styled_screen
+                # The prompt bar keeps its input background, which falls back to
+                # bgcolor when bgprompt is unset.
+                input_cleared = '\x1b[0m' + background + '\x1b[2K'
+                assert styled_screen[rows].startswith(input_cleared), repr(styled_screen[rows])
                 send("!printf 'THEME_SHORT\\n\\n'\r")
                 wait_for('THEME_SHORT')
                 assert any('THEME_SHORT' in screen.get(row, '') and
@@ -793,8 +799,10 @@ def main(binary):
                 assert '38;2;51;51;51' in styled_screen[rows - 1], styled_screen[rows - 1]
                 assert '48;2;243;243;243' in styled_screen[rows - 1], styled_screen[rows - 1]
                 saved_colors = config.read_text()
-                colit_bg = '\x1b[0m\x1b[48;2;255;255;255m\x1b[2K'
-                sand_bg = '\x1b[0m\x1b[48;2;246;238;219m\x1b[2K'
+                # A theme preview recolors the conversation text; its background
+                # only fills the /view split, so the transcript keeps the
+                # terminal background while a picker choice is previewed.
+                sand_foreground = '38;2;70;58;40'
                 send('/theme\r')
                 wait_for('Select a theme')
                 popup = captured.decode(errors='replace')
@@ -805,16 +813,24 @@ def main(binary):
                     and 'Enter · Esc' in popup[move.end():following.start()]
                 )
                 assert footer <= 7, popup
+                def previewed():
+                    return any(sand_foreground in styled_screen.get(row, '')
+                               for row in range(footer + 1, rows - 1))
+
                 send('\x1b[B')
-                wait_for(sand_bg)
-                assert any(sand_bg in styled_screen.get(row, '') for row in range(footer + 1, rows - 1))
+                wait_for(sand_foreground)
+                assert previewed(), styled_screen
                 assert config.read_text() == saved_colors
                 send('\x1b[A')
-                wait_for(colit_bg)
+                read_for()
+                assert not previewed(), styled_screen
                 send('\x1b[B')
-                wait_for(sand_bg)
+                read_for()
+                assert previewed(), styled_screen
                 send('\x1b')
-                wait_for(colit_bg)
+                read_for()
+                assert not previewed(), styled_screen
+                assert '48;2;243;243;243' in styled_screen[rows - 1], styled_screen[rows - 1]
                 assert config.read_text() == saved_colors
                 send('/theme\r')
                 wait_for('Select a theme')
