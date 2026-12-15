@@ -224,6 +224,24 @@ def main(binary):
                 assert '!' in screen[rows - 1] and '?' in screen[rows], screen
                 send('\x03')
                 wait_for('^C')
+                send('/set ui.wrap word\r')
+                wait_for('Set ui.wrap = word.')
+                prompt_width = screen[rows].index('> ') + 2
+                first_word = 'x' * (columns - prompt_width - 6)
+                word = '界WORD_BOUNDARY'
+                send(first_word + ' ' + word)
+                wait_for(word)
+                assert first_word in screen[rows - 1] and word in screen[rows], screen
+                send('\x1b[A!')
+                wait_for('!')
+                assert '!' in screen[rows - 1] and word in screen[rows], screen
+                send('\r')
+                chunks.put('x' * (columns - 5) + ' WHOLE_TRANSCRIPT_WORD\n')
+                chunks.put(None)
+                wait_for('✓ took')
+                assert any(row.lstrip().startswith('WHOLE_TRANSCRIPT_WORD') for row in output()), screen
+                send('/set ui.wrap char\r')
+                wait_for('Set ui.wrap = char.')
                 send('/set ui.line single\r')
                 wait_for('Set ui.line = single.')
                 # A terminal only reports Shift+Enter distinctly after the
@@ -278,34 +296,36 @@ def main(binary):
                 wait_for('ui.scroll = 1')
                 send('/set ui.scrollbar\r')
                 wait_for('ui.scrollbar = 0')
-                # Reasoning retained while hidden can later be revealed and
-                # collapsed repeatedly without changing the answer.
+                # The live indicator and preview share the status row. Thinking
+                # deltas never move conversation rows, even in full mode.
                 send('thinking-test\r')
-                chunks.put({'reasoning_content': ''.join(f'THINK_ROW{i}\n' for i in range(8))})
                 wait_for('Thinking…')
+                assert 'Thinking…' in screen[rows - 1], screen
+                chunks.put({'content': 'STATUS_ANSWER\n'})
+                chunks.put(None)
+                wait_for('✓ took')
+                assert 'Thinking…' not in screen[rows - 1], screen
+                send('/set ui.thinking full\r')
+                wait_for('Set ui.thinking = full.')
+                send('thinking-preview-test\r')
+                wait_for('Thinking…')
+                assert 'Thinking…' in screen[rows - 1], screen
+                before = tuple(screen.get(row, '') for row in range(2, rows - 1))
+                captured.clear()
+                chunks.put({'reasoning_content': ''.join(f'THINK_ROW{i}\n' for i in range(8))})
+                wait_for('THINK_ROW7')
+                assert 'THINK_ROW7' in screen[rows - 1], screen
+                assert tuple(screen.get(row, '') for row in range(2, rows - 1)) == before, screen
                 chunks.put({'content': 'THINK_ANSWER\n'})
                 chunks.put(None)
                 wait_for('✓ took')
-                assert 'THINK_ROW' not in '\n'.join(output()), screen
-                for mode, count in (('full', 8), ('line', 1), ('three', 3),
-                                    ('five', 5), ('status', 0), ('full', 8)):
-                    send(f'/set ui.thinking {mode}\r')
-                    wait_for(f'Set ui.thinking = {mode}.')
-                    found = set()
-                    answer_found = False
-                    for _ in range(5):
-                        visible = '\n'.join(output())
-                        found.update(re.findall(r'THINK_ROW\d', visible))
-                        answer_found |= 'THINK_ANSWER' in visible
-                        previous = output()
-                        send('\x1b[5~')
-                        read_for(.1)
-                        if output() == previous:
-                            break
-                    assert found == {f'THINK_ROW{i}' for i in range(8 - count, 8)}, (mode, found)
-                    assert answer_found, (mode, screen)
-                    send('\x0c')
-                    read_for(.1)
+                visible = '\n'.join(screen.get(row, '') for row in range(2, rows))
+                assert 'THINK_ROW' not in visible and 'THINK_ANSWER' in visible, screen
+                send('/view thinking\r')
+                wait_for('── view: thinking')
+                assert 'THINK_ROW7' in '\n'.join(output()), screen
+                send('/view off\r')
+                wait_for('THINK_ANSWER')
                 send('/set ui.thinking status\r')
                 wait_for('Set ui.thinking = status.')
                 send('markdown-test\r')

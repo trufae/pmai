@@ -1605,16 +1605,35 @@ final class TerminalLineEditor {
       append(line)
       guard ui.line == .multi else { continue }
       var cells = 0
+      var wordBoundary: Int?
+      var hasWord = false
       let boundaries = characterBoundaries(in: bytes[line])
-      for (from, to) in zip(boundaries, boundaries.dropFirst()) {
-        let size = displayWidth(bytes[from..<to])
+      var glyph = 0
+      while glyph < boundaries.count - 1 {
+        let from = boundaries[glyph]
+        let text = String(decoding: bytes[from..<boundaries[glyph + 1]], as: UTF8.self)
+        let size = displayWidth(text)
+        let isSpace = ui.wrap == .word && text.allSatisfy(\.isWhitespace)
         let index = rows.count - 1
         if cells + size > rows[index].width, from > rows[index].bytes.lowerBound {
-          rows[index].bytes = rows[index].bytes.lowerBound..<from
-          append(from..<line.upperBound)
+          // Lay the current word out again on the continuation row. Keep
+          // whitespace in the byte ranges so editing and submission agree.
+          glyph = (isSpace ? nil : wordBoundary) ?? glyph
+          let split = boundaries[glyph]
+          rows[index].bytes = rows[index].bytes.lowerBound..<split
+          append(split..<line.upperBound)
           cells = 0
+          wordBoundary = nil
+          hasWord = false
+          continue
         }
         cells += size
+        glyph += 1
+        if isSpace {
+          if hasWord { wordBoundary = glyph }
+        } else {
+          hasWord = true
+        }
       }
     }
     // A soft boundary belongs to the next row; a hard newline belongs to the

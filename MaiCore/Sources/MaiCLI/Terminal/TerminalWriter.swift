@@ -388,7 +388,7 @@ actor TerminalWriter {
       }
       if progress {
         status("[pmai] model turn \(turn)", color: .infoForeground)
-      } else if thinkingDisplay != .full { showThinking("") }
+      } else if showsThinkingPreview { showThinking("") }
     case .provider(let context, .reasoningDelta(let text)) where context.depth == 0:
       if !progress { showThinking(text) }
     case .provider(let context, .toolCallDelta) where context.depth == 0:
@@ -1023,6 +1023,10 @@ actor TerminalWriter {
     }
   }
 
+  private var showsThinkingPreview: Bool {
+    thinkingDisplay != .full || screen?.isBufferMode == true && REPLRedirection.current == nil
+  }
+
   private func showThinking(_ delta: String) {
     guard showsThinking, replyOwner == nil else { return }
     if !thinkingActive {
@@ -1049,10 +1053,8 @@ actor TerminalWriter {
         write(styled)
       }
     }
-    if thinkingDisplay == .full {
-      if !text.isEmpty { outputEndedLine = text.hasSuffix("\n") }
-    } else {
-      thinkingPreview.append(delta)
+    if showsThinkingPreview {
+      thinkingPreview.append(text)
       let now = Date()
       if now.timeIntervalSince(lastThinkingDraw) >= 0.05 {
         thinkingDrawTask?.cancel()
@@ -1064,6 +1066,8 @@ actor TerminalWriter {
           drawThinking()
         }
       }
+    } else if !text.isEmpty {
+      outputEndedLine = text.hasSuffix("\n")
     }
   }
 

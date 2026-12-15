@@ -895,7 +895,7 @@ extension MaiCLI {
       /set export.thinking BOOL    Include thinking blocks in documents (default off)
       /set ui.                     List terminal behavior settings
       /set ui.line MODE           single (one scrolling row) or multi (default: wrap input)
-      /set ui.wrap MODE           char (default) or word for the buffered transcript
+      /set ui.wrap MODE           char (default) or word for the buffered transcript and multiline prompt
       /set ui.color MODE          dark (default) or light: filter theme choices and previews
       /set ui.mode MODE           classic or buffer (default): scroll with Page Up/Down and mouse wheel
       /set ui.scroll N            Lines per mouse-wheel event in buffer mode (default 1)
@@ -912,7 +912,8 @@ extension MaiCLI {
       /set ui.toolcalls <truncate|first|N>  Clip arguments (default) or wrap their first N source lines
                                    See /help ui.toolcalls for examples. Buffer mode also updates earlier calls.
       /set ui.thinking MODE        Thinking display: status, line, three, five, or full
-                                   Buffer history: hide blocks, show their last 1/3/5 rows, or show all
+                                   Buffer mode: status bar label or one rolling line of text
+                                   Use /view thinking for the full reasoning
       /set ui.subagents LEVEL      What child agents print: all, tools, stats, or none
       /set ui.broadcast BOOL       Default unaddressed messages to @* / @@ / bare @ (on/off; default off)
       /set redact on|off|warn   Filter model requests using ~/.pmai/redact.txt (warn logs counts)

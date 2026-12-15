@@ -456,26 +456,10 @@ def main(binary):
                 assert not summary_request.get('tools'), summary_request
                 send('/view tools\r')
                 wait_for('── view: tools')
-                # Command bubbles can push the completed reasoning above the
-                # chat viewport. Page back until it is visible, even if a
-                # cached row does not need to be emitted again.
-                for _ in range(20):
-                    if 'FOLLOWED_THOUGHT' in bottom():
-                        break
-                    previous = bottom()
-                    send('\x1b[5~')
-                    deadline = time.monotonic() + 15
-                    while bottom() == previous:
-                        assert process.poll() is None, captured.decode(errors='replace')
-                        assert time.monotonic() < deadline, screen
-                        read_for(.05)
-                assert 'FOLLOWED_THOUGHT' in bottom(), screen
-                send('\x1b[62;6u')
-                wait_until(lambda: not re.search(r'↑ \d+%', screen.get(rows - 1, ''))
-                           and '/view tools' in bottom())
-                send('/view thinking\r')
-                wait_for('── view: thinking')
                 assert 'FOLLOWED_THOUGHT' not in bottom(), screen
+                send('/view thinking\r')
+                wait_for('FOLLOWED_THOUGHT')
+                assert 'FOLLOWED_THOUGHT' in top() and 'FOLLOWED_THOUGHT' not in bottom(), screen
                 send('/view prompt $tldr\r')
                 wait_for('VIEW_SUMMARY_3')
                 for count in (4, 5):
@@ -994,7 +978,8 @@ def main(binary):
                 assert 'files_patch' in '\n'.join(screen.values()), screen
                 send('/set ui.tools icons\r')
                 wait_for('Set ui.tools = icons.')
-                assert re.findall('[🩹📖]', bottom_output()) == ['🩹', '📖', '📖'], screen
+                conversation = '\n'.join(screen.get(row, '') for row in range(2, rows - 1))
+                assert re.findall('[🩹📖]', conversation) == ['🩹', '📖', '📖'], screen
                 send('/view ico\t')
                 wait_for('/view iconlog')
                 send('\r')

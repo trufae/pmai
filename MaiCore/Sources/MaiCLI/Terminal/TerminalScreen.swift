@@ -16,8 +16,9 @@ import MaiMarkdown
 ///
 /// The terminal is split into a scroll region — every row but the last few —
 /// where replies, tool lines, and child-agent blocks land, and rows below it
-/// that never scroll: a question or thinking panel, a status line and the input,
-/// one row per line being typed. Output is written at the region's saved cursor and the caret goes
+/// that never scroll: any question or voice panel, a status line and the input,
+/// one row per line being typed. Buffer mode shows live thinking in the status
+/// line. Output is written at the region's saved cursor and the caret goes
 /// back to the input, so a person keeps typing while a run streams and nothing
 /// lands in their text. The region starts at the top row, which is what
 /// terminals require to keep scrolled-out lines in the scrollback.
@@ -57,16 +58,8 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
   private var completionMenu: CompletionMenu?
   private var statusCompletionMenu: CompletionMenu? { hasTextSelection ? nil : completionMenu }
   private var questionText: String?
-  /// The active question takes precedence over the live thinking preview.
+  /// The active question takes precedence over the classic thinking panel.
   private var panelRows: [String] = []
-  private var thinkingText: String? {
-    get { outputConversation.thinkingText }
-    set { outputConversation.thinkingText = newValue }
-  }
-  private var thinkingDisplay: ThinkingDisplay? {
-    get { outputConversation.thinkingDisplay }
-    set { outputConversation.thinkingDisplay = newValue }
-  }
   private var paintedPanelRows: [String] = []
   private var paintedPanelOrigin = 0
   private var paintedPanelWidth = 0
@@ -90,11 +83,12 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
   private var paintedTabFrame = ""
   private var processConversations: [AgentPID: String] = [:]
   private var markdownTemplate: MarkdownTerminalRenderer?
+  private var transcriptThinking: ThinkingDisplay { ui.mode == .buffer ? .status : ui.thinking }
   private var outputConversation: TerminalConversation {
     let id = TerminalConversationScope.id ?? selectedConversation
     if let conversation = conversations[id] { return conversation }
     let conversation = TerminalConversation()
-    conversation.transcript.configureThinking(ui.thinking)
+    conversation.transcript.configureThinking(transcriptThinking)
     conversation.transcript.configureTools(ui.tools)
     conversation.transcript.configureToolCalls(ui.toolCalls)
     conversation.transcript.configureToolGroups(ui.toolGroups)
@@ -262,20 +256,16 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
         scrollbarDrag = nil
       }
       for conversation in conversations.values {
-        conversation.transcript.configureThinking(ui.thinking)
+        conversation.transcript.configureThinking(transcriptThinking)
         conversation.transcript.configureTools(ui.tools)
         conversation.transcript.configureToolCalls(ui.toolCalls)
         conversation.transcript.configureToolGroups(ui.toolGroups)
         conversation.transcript.configureWrap(ui.wrap)
         conversation.transcript.configureColors(transcriptColors)
       }
-      transcript.configureThinking(ui.thinking)
-      transcript.configureTools(ui.tools)
-      transcript.configureToolCalls(ui.toolCalls)
-      transcript.configureToolGroups(ui.toolGroups)
-      transcript.configureColors(transcriptColors)
       guard active else { return }
       if ui.mode != previousMode {
+        clampInputRows()
         transcript.follow()
         // Keyboard protocol stacks belong to each screen independently.
         // Restore the old screen's mode before enabling it on the new one.
@@ -1407,8 +1397,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     }
   }
 
-  /// Retains reasoning separately from replies, including when only the live
-  /// footer preview is visible. Full mode streams it into the output region.
+  /// Retains reasoning for /view thinking. Classic full mode also prints it.
   func writeThinking(_ text: String, full: Bool) {
     guard !text.isEmpty else { return }
     lock.withLock {
@@ -1588,14 +1577,21 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     lock.withLock { write(sequence) }
   }
 
-  /// A display with no text reserves blank rows between model turns.
+  /// Classic previews can leave blank rows between model turns.
   func setThinking(_ text: String?, display: ThinkingDisplay? = nil) {
     lock.withLock {
       refreshSize()
+      let conversation = outputConversation
+      guard conversation.thinkingText != text || conversation.thinkingDisplay != display else { return }
+      conversation.thinkingText = text
+      conversation.thinkingDisplay = display
+      guard isOutputVisible else { return }
+      if ui.mode == .buffer {
+        if active { drawStatusLine() }
+        return
+      }
+      guard questionText == nil else { return }
       let previousRows = panelRows
-      thinkingText = text
-      thinkingDisplay = display
-      guard isOutputVisible, questionText == nil else { return }
       layoutPanel()
       guard panelRows != previousRows else { return }
       guard active else { return }
@@ -2658,8 +2654,10 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     let shownMarker = Self.displayWidth(clippedMarker) < leftWidth ? clippedMarker : ""
     let prefix = leftWidth > 0 ? " " + shownMarker : ""
     let selectionHint = hasTextSelection ? " Ctrl+C copy · Esc cancel ·" : ""
-    let label = Self.truncated("\(selectionHint)\(scrollHint)\(statusText.dropFirst()) ",
-      width: max(0, leftWidth - Self.displayWidth(prefix)))
+    let hints = selectionHint + scrollHint
+    let labelWidth = max(0, leftWidth - Self.displayWidth(prefix))
+    let thinking = menu == nil ? thinkingStatus(width: labelWidth - Self.displayWidth(hints)) : nil
+    let label = Self.truncated(hints + (thinking ?? String(statusText.dropFirst())) + " ", width: labelWidth)
     let left = prefix + label
     let content = left + String(repeating: " ", count: max(0,
       width - Self.displayWidth(left) - Self.displayWidth(right))) + right
@@ -2689,6 +2687,18 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     paintedActivityTimer = menu == nil ? right : ""
     if let activitySecond { displayedActivitySecond = activitySecond }
     writeFixedRows(prefixSequence + body)
+  }
+
+  private func thinkingStatus(width: Int) -> String? {
+    guard ui.mode == .buffer, !statusNeedsAttention, questionText == nil, !hasTextSelection,
+      view?.source != .thinking || viewHeight == 0,
+      let conversation = conversations[selectedConversation], let text = conversation.thinkingText
+    else { return nil }
+    let label = " Thinking…"
+    guard ui.thinking != .status else { return label }
+    let available = width - Self.displayWidth(label) - 2
+    let preview = ThinkingPreview.carouselLines(text, count: 1, width: available, measure: Self.displayWidth).first
+    return preview.map { $0.isEmpty ? label : label + " " + $0 } ?? label
   }
 
   private var statusContentStyle: String {
@@ -3003,13 +3013,10 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
         questionText, width: max(1, columns - 1), height: max(0, min(rows / 2, rows - 3)))
       return
     }
-    if ui.mode == .buffer, view?.source == .thinking,
-      TerminalView.height(availableRows: rows - 1 - inputRows.count) > 0
-    {
-      panelRows = []
-      return
-    }
-    guard let thinkingDisplay else {
+    let conversationID = TerminalConversationScope.id ?? selectedConversation
+    guard ui.mode != .buffer, let conversation = conversations[conversationID],
+      let thinkingDisplay = conversation.thinkingDisplay, thinkingDisplay != .full
+    else {
       panelRows = []
       return
     }
@@ -3018,7 +3025,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       panelRows = []
       return
     }
-    if let thinkingText {
+    if let thinkingText = conversation.thinkingText {
       panelRows = thinkingDisplay == .status
         ? ["Thinking…"]
         : ThinkingPreview.carouselLines(

@@ -591,7 +591,7 @@ public struct ConfiguredTerminalUI: Codable, Equatable, Sendable {
   public var mode: TerminalOutputMode
   /// One horizontally scrolling input row, or wrapped multiline editing.
   public var line: TerminalInputLineMode
-  /// Where to break long lines in the buffered transcript.
+  /// Where to break long lines in the buffered transcript and multiline input.
   public var wrap: TerminalWrapMode
   /// Transcript lines scrolled per mouse-wheel event in buffer mode.
   public var scroll: Int
