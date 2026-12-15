@@ -679,7 +679,7 @@ extension MaiCLI {
 
     /set ui.color dark|light selects the themes available to list, show, use, and Tab completion.
     In the picker, ↑/↓ previews themes live. Enter saves the selected theme and Esc restores the starting colors.
-    Light themes: summer, sand, colit. All other built-ins are dark. Default: dark.
+    Light themes: summer, sand, colit, tango. All other built-ins are dark. Default: dark.
     Changing ui.color keeps current colors until /theme use NAME applies a theme.
     Buffer mode also recolors earlier prompts and themed output when colors change.
 
@@ -716,13 +716,14 @@ extension MaiCLI {
 
     Built-ins: default, ansi, mono, slime (green), summer (sunny cream), ember (warm),
     pink, blood (red and white), night (blue), plum, sand, codark (Tango accents),
-    colit (Visual Studio Code).
+    colit (VS Code Light+), vscode (VS Code Dark+), neovim (Tokyo Night),
+    gruvbox (warm dark), tango (GNOME).
     The old light name is an alias for summer.
     PMAI_THEME=NAME selects a theme at startup, overriding configured colors and bold.
     Custom themes live in ~/.pmai/themes/NAME ($PMAI_HOME or --home relocates it)
     and take precedence over built-ins. Saved files start with /set ui.color dark|light,
     followed by /theme color KEY VALUE lines. Untagged custom themes default to dark;
-    overrides of summer, sand, colit, and the light alias default to light.
+    overrides of built-in light themes and the light alias default to light.
     Blank lines and # comments are allowed. Older /set ui.COLOR VALUE files still load.
     Other settings stay as they are.
     """
@@ -1467,7 +1468,8 @@ extension MaiCLI {
         --home / PMAI_HOME relocates ~/.pmai; ~/.config/pmai/config.json is a legacy fallback.
 
       Terminal theme:
-        PMAI_THEME=default|slime|summer|ember|pink|night or a name in ~/.pmai/themes
+        PMAI_THEME=NAME selects a built-in theme or a name in ~/.pmai/themes.
+        Use /longhelp theme to see the built-ins.
 
       Ad-hoc provider defaults:
         PMAI_PROVIDER, PMAI_MODEL, PMAI_BASE_URL, and PMAI_API_KEY, or

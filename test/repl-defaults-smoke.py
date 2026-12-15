@@ -99,8 +99,9 @@ def main():
 
         # Theme choices and previews must never mix light and dark palettes,
         # including after a restart and when loading a saved custom theme.
-        light = {'summer', 'sand', 'colit'}
-        dark = {'default', 'ansi', 'mono', 'plum', 'slime', 'ember', 'pink', 'blood', 'night', 'codark'}
+        light = {'summer', 'sand', 'colit', 'tango'}
+        dark = {'default', 'ansi', 'mono', 'plum', 'slime', 'ember', 'pink', 'blood', 'night',
+                'codark', 'vscode', 'neovim', 'gruvbox'}
         for mode, included, excluded in [('dark', dark, light), ('light', light, dark)]:
             assert f'Set ui.color = {mode}.' in run([f'/set ui.color {mode}'])
             listing, preview = run(['/theme', '/theme show'], split=True)
@@ -291,7 +292,7 @@ def main():
             assert 'Keyboard shortcuts:' in keys, keys
             assert 'Shift+Enter adds a line' in keys, keys
             assert 'Shift+Tab selects the previous completion' in keys, keys
-            assert 'Ctrl+R reverse search' in keys and 'Ctrl+Z suspend' in keys, keys
+            assert 'Ctrl+R searches across chats' in keys and 'Ctrl+Z suspend' in keys, keys
             assert 'Unknown command.' not in keys and 'Unknown help topic' not in keys, keys
         assert '/skills prompt NAME [TEXT]' not in short and '/skills prompt NAME [TEXT]' in help_text
 

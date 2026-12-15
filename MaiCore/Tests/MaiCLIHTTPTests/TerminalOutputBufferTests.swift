@@ -479,7 +479,7 @@ func terminalThemeModes() throws {
   let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
   try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
   defer { try? FileManager.default.removeItem(at: directory) }
-  let light: Set<String> = ["summer", "sand", "colit"]
+  let light: Set<String> = ["summer", "sand", "colit", "tango"]
   let dark = Set(TerminalTheme.builtins.keys).subtracting(light)
   #expect(Set(TerminalTheme.names(directory: directory, color: .light)) == light)
   #expect(Set(TerminalTheme.names(directory: directory, color: .dark)) == dark)

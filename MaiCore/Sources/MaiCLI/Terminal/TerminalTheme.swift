@@ -3,7 +3,7 @@ import MaiCore
 
 /// Themes are batches of the appearance settings accepted by `/theme color`.
 enum TerminalTheme {
-  static let lightNames: Set<String> = ["summer", "sand", "colit"]
+  static let lightNames: Set<String> = ["summer", "sand", "colit", "tango"]
 
   static let builtins: [String: ConfiguredTerminalUI] = [
     "default": .init(
@@ -159,6 +159,62 @@ enum TerminalTheme {
       diffHeaderForeground: "#0451a5", selectionForeground: "#000000",
       selectionBackground: "#add6ff",
       boldForeground: "#005fb8", italicForeground: "#795e26"),
+    // VS Code Dark+ function, parameter, and string colors.
+    "vscode": .init(
+      backgroundLine: "#2d2d30", foreground: "#dcdcdc", background: "#1e1e1e",
+      promptForeground: "#4ec9b0", promptBackground: "#252526",
+      bubbleForeground: "#f0f6ff", bubbleBackground: "#233b50",
+      toolResultForeground: "#e5a487", toolCallForeground: "#dcdcaa",
+      toolResultBackground: "#2c2522", toolCallBackground: "#242e38", toolCallBold: true,
+      errorForeground: "#ff8080", warningForeground: "#ffc857", successForeground: "#89d185",
+      infoForeground: "#9cdcfe", thinkingForeground: "#91b87a",
+      diffAddedForeground: "#b5e8a8", diffAddedBackground: "#203828",
+      diffRemovedForeground: "#ffadad", diffRemovedBackground: "#48262c",
+      diffHeaderForeground: "#75beff", selectionForeground: "#ffffff",
+      selectionBackground: "#0072bd",
+      boldForeground: "#e09bd9", italicForeground: "#75dfce"),
+    // Neovim's Tokyo Night palette.
+    "neovim": .init(
+      backgroundLine: "#24283b", foreground: "#cdd6f4", background: "#1a1b26",
+      promptForeground: "#ff9e64", promptBackground: "#202438",
+      bubbleForeground: "#f0f3ff", bubbleBackground: "#2a3356",
+      toolResultForeground: "#73daca", toolCallForeground: "#82aaff",
+      toolResultBackground: "#162c34", toolCallBackground: "#292440", toolCallBold: true,
+      errorForeground: "#ff8099", warningForeground: "#e0af68", successForeground: "#9ece6a",
+      infoForeground: "#bb9af7", thinkingForeground: "#9aa5ce",
+      diffAddedForeground: "#b9f27c", diffAddedBackground: "#213b36",
+      diffRemovedForeground: "#ff9eb2", diffRemovedBackground: "#43243d",
+      diffHeaderForeground: "#7dcfff", selectionForeground: "#16161e",
+      selectionBackground: "#7dcfff",
+      boldForeground: "#ffd580", italicForeground: "#ff9ed8"),
+    // Gruvbox's warm dark background and bright syntax accents.
+    "gruvbox": .init(
+      backgroundLine: "#3c3836", foreground: "#ebdbb2", background: "#282828",
+      promptForeground: "#fe954b", promptBackground: "#32302f",
+      bubbleForeground: "#fbf1c7", bubbleBackground: "#44382f",
+      toolResultForeground: "#8ec9bd", toolCallForeground: "#fabd2f",
+      toolResultBackground: "#253330", toolCallBackground: "#3a3126", toolCallBold: true,
+      errorForeground: "#ff8171", warningForeground: "#ffb454", successForeground: "#b8d751",
+      infoForeground: "#e59bbe", thinkingForeground: "#bdae93",
+      diffAddedForeground: "#d2e97a", diffAddedBackground: "#333b23",
+      diffRemovedForeground: "#ffab92", diffRemovedBackground: "#492b26",
+      diffHeaderForeground: "#8ec7e8", selectionForeground: "#282828",
+      selectionBackground: "#fabd2f",
+      boldForeground: "#c3db52", italicForeground: "#a6dbed"),
+    // GNOME's Tango palette on a light editor canvas.
+    "tango": .init(
+      backgroundLine: "#e6e9e4", foreground: "#2e3436", background: "#fafbf9",
+      promptForeground: "#703b86", promptBackground: "#eef0ec",
+      bubbleForeground: "#172d43", bubbleBackground: "#dce9f7",
+      toolResultForeground: "#00665c", toolCallForeground: "#204a87",
+      toolResultBackground: "#e6f3ef", toolCallBackground: "#e9eff9", toolCallBold: true,
+      errorForeground: "#a40000", warningForeground: "#934500", successForeground: "#386900",
+      infoForeground: "#8f480c", thinkingForeground: "#56616a",
+      diffAddedForeground: "#315c02", diffAddedBackground: "#e4f2ce",
+      diffRemovedForeground: "#a40000", diffRemovedBackground: "#fce3e1",
+      diffHeaderForeground: "#604078", selectionForeground: "#ffffff",
+      selectionBackground: "#3465a4",
+      boldForeground: "#8b2455", italicForeground: "#205a94"),
   ]
 
   static var colors: [(String, WritableKeyPath<ConfiguredTerminalUI, String>)] {

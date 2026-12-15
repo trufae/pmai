@@ -863,29 +863,39 @@ receiving model output. For a credential-free upstream reproduction, see
 
 `/set ui.color dark` (the default) or `/set ui.color light` selects which themes
 are available in `/theme`, `/theme list`, `/theme show`, and Tab completion.
-The light themes are `summer`, `sand`, and `colit`; all other built-ins are dark.
+The light themes are `summer`, `sand`, `colit`, and `tango`. All other built-ins are dark.
 Changing `ui.color` keeps your current colors until you apply a theme with `/theme use NAME`.
 Named previews and theme selection require a theme from the selected color mode.
-`/theme` (or `/theme list`) lists matching terminal themes. Thirteen are built in:
+Use `/theme` to open the picker in buffer mode or `/theme list` to list matching themes.
+
+These four editor-inspired themes use distinct colors for tool names, parameter
+names, and results. Parameter values use the main text color. Try `/theme show vscode`
+to preview the first theme or `/theme use vscode` to apply it.
+
+| Theme | Inspiration | Tool names | Parameter names | Results |
+| --- | --- | --- | --- | --- |
+| `vscode` | VS Code Dark+ | Pale yellow | Sky blue | Peach |
+| `neovim` | Tokyo Night | Blue | Lavender | Mint |
+| `gruvbox` | Gruvbox Dark | Gold | Pink | Aqua |
+| `tango` | GNOME Tango (light) | Navy | Brown | Teal |
+
 `default` preserves the original styling, `slime` is green, `summer` uses a sunny
 cream background, `ember` uses warm colors, and `pink` and `night`
 provide pink and blue palettes. `codark` combines a dark grey background with
-Tango-inspired colors; `colit` uses VS Code Light+ colors. `ansi` uses only the
+Tango-inspired colors. `colit` uses VS Code Light+ colors. `ansi` uses only the
 eight basic ANSI colors with no explicit background colors, and `mono` uses
 black, white, and bold input. `blood` uses red and white on a dark red background.
-`plum` is dark violet, and `sand` uses parchment
-with dark text. Markdown and subagent labels also follow the selected palette.
-`summer`, `codark`, `plum`, `pink`, and `blood` use bold tool calls and subtle backgrounds
-for tool calls and results. `light` remains an alias for `summer`.
-Use `/theme show` to compare built-in and saved themes from the selected color mode in named frames,
-each with a five-line sample session. `/theme show slime` previews just one theme.
-Wide terminals show two themes per row; narrow terminals stack the previews.
-Previews keep your current theme and configuration unchanged. Colors appear on
-color terminals; redirected output, `NO_COLOR`, and `TERM=dumb` stay plain.
-`/theme use slime`
-applies and saves all the theme's colors and bold setting together.
+`plum` is dark violet, and `sand` uses parchment with dark text.
+Markdown and subagent labels also follow the selected palette.
+The four themes above and `summer`, `codark`, `plum`, `pink`, and `blood` use bold tool calls
+and subtle backgrounds for tool calls and results. `light` remains an alias for `summer`.
+
+Use `/theme show` to compare built-in and saved themes in the selected color mode.
+Wide terminals show two sample sessions per row and narrow terminals stack them.
+Previews leave your configuration unchanged. Redirected output, `NO_COLOR`, and
+`TERM=dumb` stay plain. `/theme use slime` applies and saves the colors and bold settings.
 Set `PMAI_THEME=summer` in your environment to apply a theme at startup over
-the configured styling; startup selection alone does not write the configuration.
+the configured styling without saving it.
 
 `/theme color` lists every theme setting, and `/theme color fgerror` shows one.
 Use `/theme color fgerror bright-red` or `/theme color fgerror=bright-red` to change
@@ -913,7 +923,7 @@ scripts with a mode declaration and one `/theme color` per line; for example:
 
 Use `/theme use mine` or `PMAI_THEME=mine` to load it. User files take
 precedence over built-ins of the same name. Custom themes without a mode declaration
-default to dark, except overrides of `summer`, `sand`, `colit`, and the `light` alias.
+default to dark, except overrides of built-in light themes and the `light` alias.
 Themes accept all the color settings
 listed below, `bold`, and `boldtoolcall`; omitted settings keep their current values. Blank
 lines and `#` comment lines are ignored, and invalid scripts leave the UI unchanged.
