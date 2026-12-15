@@ -113,6 +113,7 @@ struct AgentSmartContext {
     recentTokens: Int = AgentSmartContext.recentTokens,
     request: ProviderRequest? = nil, preserveUserMessages: Bool = true,
     minimumNewEvidenceTokens: Int = 0, requiredAtTokens: Int? = nil,
+    keepLatestToolExchange: Bool = false,
     estimate: (ProviderRequest) -> Int = AgentRuntime.contextTokens
   ) -> (messages: [AgentMessage], inputTokens: Int)? {
     let latestTask = context.conversation.last { $0.role == .user }
@@ -134,7 +135,8 @@ struct AgentSmartContext {
     decisionReason = "no-eligible-history"
     guard let selection = AgentAutocompaction.selection(
         in: context.conversation, preservingRecentTokens: recentTokens,
-        activeTaskID: activeTaskID)
+        activeTaskID: activeTaskID, requireSubstantialSavings: true,
+        keepLatestToolExchange: keepLatestToolExchange)
     else { return nil }
     let selected = Set(selection)
     // Keep short recent user directives intact in adaptive mode. Explicit

@@ -10,6 +10,7 @@ extension AgentRuntime {
     let deciding: Bool
     let textToolMode: ToolCallingMode?
     let toolBudgetExhausted: Bool
+    let contextMode: AgentContextMode
     let requestsInlineSummary: Bool
     let toolPurposeNames: Set<String>
     let estimatedInputTokens: Int
@@ -211,9 +212,13 @@ extension AgentRuntime {
       insertSystem(ToolCallPurpose.instruction, into: &providerMessages)
     }
     let strategy = state.request.context
-    let inlineSummary = strategy == .inline && !hurrying && !selectingTools
+    let loopSummary = strategy == .toolLoopSummary && state.hasActiveToolLoop
+    let inlineSummary = (strategy == .inline || loopSummary) && !hurrying && !selectingTools
       && !managesToolLoop && !deciding && inference.responseFormat == .text
-    if inlineSummary { insertSystem(AgentInlineSummary.instructions, into: &providerMessages) }
+    if inlineSummary {
+      insertSystem(loopSummary ? AgentInlineSummary.toolLoopInstructions : AgentInlineSummary.instructions,
+        into: &providerMessages)
+    }
     let offersTools = !usesTextToolProtocol && !toolBudgetExhausted
     var providerRequest = ProviderRequest(
       model: inference.model,
@@ -227,7 +232,8 @@ extension AgentRuntime {
     await refreshDeploymentWindow(for: provider, model: inference.model, options: inference.options)
     let calibration = state.contextCalibration
     let estimatorProvider = inference.provider
-    let adaptive = strategy == .adaptive || strategy == .rolling || strategy == .inline
+    let adaptive = strategy != .smart
+    let focused = strategy.focusesToolLoops && (!definitions.isEmpty || state.hasActiveToolLoop)
     func estimate(_ request: ProviderRequest) -> (tokens: Int, calibrated: Bool) {
       let raw = Self.contextTokens(request)
       if let tokens = calibration?.estimate(raw, for: request, provider: estimatorProvider) {
@@ -247,10 +253,14 @@ extension AgentRuntime {
         : (adaptive ? AgentSmartContext.adaptiveThresholdTokens : AgentSmartContext.thresholdTokens)
       let estimateBeforeReduction = estimate(providerRequest)
       let rolling = hurrying || state.contextTimeout != nil || strategy == .rolling || strategy == .inline
+        || strategy == .toolLoop || (strategy == .toolLoopSummary && !focused)
         || (strategy == .adaptive && taskAgents.compact == nil && smartContextTemplate == nil)
+      var fixedRequest = providerRequest
+      fixedRequest.messages = providerRequest.messages.filter(AgentPromptContext.isInstruction)
+      let focusThreshold = focused ? estimate(fixedRequest).tokens + 4_000 : Int.max
       if !hurrying, state.contextTimeout == nil,
         contextWindow(provider: inference.provider, model: inference.model, options: inference.options) == nil,
-        estimateBeforeReduction.tokens >= fallback
+        estimateBeforeReduction.tokens >= min(fallback, focusThreshold)
       {
         if rolling {
           discoverContextWindowsInBackground(provider: inference.provider)
@@ -261,19 +271,21 @@ extension AgentRuntime {
       let window = contextWindow(
         provider: inference.provider, model: inference.model, options: inference.options)
       let budget = inputBudget(providerRequest, calibrated: estimateBeforeReduction.calibrated)
-      let threshold = max(1, min(state.adaptiveThreshold ?? Int.max, budget.map {
+      let threshold = max(1, min(focusThreshold, state.adaptiveThreshold ?? Int.max, budget.map {
         if adaptive { return estimateBeforeReduction.calibrated ? $0 : $0 - $0 / 10 }
         return $0 * 3 / 4
       } ?? fallback))
+      let recentTokens = min(focused ? 1_024 : 8_000, threshold / 4)
       var context = promptContext
-      context.instructions = providerRequest.messages.filter(AgentPromptContext.isInstruction)
+      context.instructions = fixedRequest.messages
       let reductionID = UUID()
       let evidence = rolling ? nil : state.smartContext.pending(
         in: context, activeTaskID: state.activeTaskID,
-        thresholdTokens: threshold, recentTokens: min(8_000, threshold / 4),
+        thresholdTokens: threshold, recentTokens: recentTokens,
         request: providerRequest, preserveUserMessages: !adaptive,
         minimumNewEvidenceTokens: min(4_000, threshold / 8),
         requiredAtTokens: state.rejectedContextTokens == nil ? budget : threshold,
+        keepLatestToolExchange: focused,
         estimate: { estimate($0).tokens })
       var projected = providerRequest
       if !rolling { projected.messages = state.smartContext.messages(from: context) }
@@ -312,8 +324,6 @@ extension AgentRuntime {
         do {
           var reduced = providerRequest
           reduced.messages = state.smartContext.messages(from: context)
-          var fixed = providerRequest
-          fixed.messages = context.instructions
           let details = JSONValue.object([
               "strategy": .string(state.request.context.rawValue),
               "model": .string(inference.model),
@@ -322,7 +332,7 @@ extension AgentRuntime {
               "threshold": .integer(threshold),
               "beforeTokens": .integer(evidence.inputTokens),
               "afterTokens": .integer(estimate(reduced).tokens),
-              "fixedTokens": .integer(Self.contextTokens(fixed)),
+              "fixedTokens": .integer(Self.contextTokens(fixedRequest)),
               "selectedMessages": .integer(evidence.messages.count),
               "selectedMessageIDs": .array(evidence.messages.map { .string($0.id) }),
               "outcome": .string(outcome),
@@ -343,13 +353,23 @@ extension AgentRuntime {
         let canRecall = !toolBudgetExhausted && routedDecision == nil && concreteDefinitions.contains {
           $0.name == MaiContextTools.recallName
         }
-        var attempts = [(max(1, target - target / 4), min(8_000, target / 4), false), (target, 0, false)]
-        if needsFallback, canRecall { attempts.append((target, 0, true)) }
+        var attempts = focused
+          ? [(target, recentTokens, false), (target, 0, false)]
+          : [(max(1, target - target / 4), recentTokens, false), (target, 0, false)]
+        // A fresh large exchange can exceed the focus target and still fit
+        // the model. Try keeping it whole before clipping its result.
+        let hardTarget = state.rejectedContextTokens == nil
+          ? min((budget ?? Int.max) - 1, reducedTokens - 1) : target
+        if focused, hardTarget > target { attempts.append((hardTarget, 0, false)) }
+        if needsFallback, canRecall {
+          attempts.append((focused ? max(target, hardTarget) : target, 0, true))
+        }
         for (limit, recent, boundResults) in attempts {
           if let view = AgentRollingContext.project(
             projected, context: context, activeTaskID: state.activeTaskID, target: limit,
             recentTokens: recent, beforeTokens: reducedTokens, preserveUserMessages: !adaptive,
-            canRecall: canRecall, boundLargeResults: boundResults, estimate: { estimate($0).tokens })
+            canRecall: canRecall, boundLargeResults: boundResults, keepLatestToolExchange: focused,
+            estimate: { estimate($0).tokens })
           {
             projected.messages = view.messages
             noteDiagnostic("context.rolling", context: state.context, sessionID: state.request.sessionID,
@@ -391,7 +411,7 @@ extension AgentRuntime {
       provider: provider, request: providerRequest, retry: inference.retry,
       definitions: definitions, selectingTools: selectingTools, deciding: deciding,
       textToolMode: textToolMode, toolBudgetExhausted: toolBudgetExhausted,
-      requestsInlineSummary: inlineSummary,
+      contextMode: strategy, requestsInlineSummary: inlineSummary,
       toolPurposeNames: toolPurposeNames,
       estimatedInputTokens: finalEstimate.tokens,
       inputTokenBudget: inputBudget(providerRequest, calibrated: finalEstimate.calibrated))

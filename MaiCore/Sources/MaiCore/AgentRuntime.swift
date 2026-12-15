@@ -364,9 +364,18 @@ public actor AgentRuntime {
           state.goalNeedsReview = true
           continue
         }
-        if let inlineSummary, currentRequest(state.request, for: pid).context == .inline {
+        let contextMode = currentRequest(state.request, for: pid).context
+        if let inlineSummary, contextMode == .inline, turn.contextMode == .inline {
           state.transcript = AgentInlineSummary.checkpoint(
             inlineSummary, at: response.message.id, in: state.transcript)
+        } else if contextMode == turn.contextMode,
+          (contextMode == .toolLoop || (contextMode == .toolLoopSummary && inlineSummary != nil)),
+          !hurriedRuns.contains(pid), !turn.provider.descriptor.capabilities.contains(.managedToolLoop),
+          response.stopReason == .stop || response.stopReason == .unknown,
+          !response.message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        {
+          return await finishRun(state, response: response,
+            toolLoopHandoff: (contextMode == .toolLoopSummary ? inlineSummary : nil, response.message.id))
         }
         return await finishRun(state, response: response)
       } catch is HurryRequested {
@@ -379,7 +388,8 @@ public actor AgentRuntime {
 
   func finishRun(
     _ state: RunState, response: ProviderResponse? = nil,
-    interruption: AgentRunInterruption? = nil
+    interruption: AgentRunInterruption? = nil,
+    toolLoopHandoff: (summary: String?, answerID: String)? = nil
   ) async -> AgentResult {
     // A pause reports only this run's own assistant output, not an old answer.
     var result = AgentResult(
@@ -428,6 +438,11 @@ public actor AgentRuntime {
         result.response.autoModelSelection = route.selection
         result.transcript[index] = result.response
       }
+    }
+    if let toolLoopHandoff {
+      result.transcript = AgentToolLoopContext.checkpoint(
+        result.transcript, activeTaskID: state.activeTaskID, answerID: toolLoopHandoff.answerID,
+        summary: toolLoopHandoff.summary)
     }
     await state.emit(.finished(state.context, result))
     return result

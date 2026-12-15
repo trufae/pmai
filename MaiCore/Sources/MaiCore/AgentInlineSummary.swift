@@ -9,6 +9,10 @@ enum AgentInlineSummary {
     When ready to give a final answer, start your response with <SUMMARY> and end that block with </SUMMARY>. Then write the normal answer to the user. The block is private conversation context for your next turn. It replaces the past messages, so merge any previous summary with new facts, user constraints, decisions, and the outcome you are about to report. Keep only details needed to continue, with exact identifiers, values, and unresolved work where relevant. Aim for 150 words or fewer. Omit small talk and hidden reasoning. While you still need to call tools, follow the tool protocol as usual and leave the summary for the final answer. If you send the final answer using respond, put the block at the start of its content.
     """
 
+  static let toolLoopInstructions = """
+    When the tool work is finished, start your final reply with a private <SUMMARY>…</SUMMARY> block, followed by the normal answer to the user. The block carries this task's tool findings into later conversation. Keep relevant outcomes, exact paths, IDs and values, unresolved errors and uncertainty. Distinguish completed actions from attempts. Skip duplicate calls, superseded results, unrelated history and hidden reasoning. Aim for 150 words or fewer. While tools are still needed, follow the tool protocol without a summary. If you use respond for the final answer, put the block at the start of its content.
+    """
+
   /// A leading envelope is private even when the provider cuts it short.
   /// Leave occurrences in the ordinary answer alone.
   static func extract(from message: inout AgentMessage) -> String? {

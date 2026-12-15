@@ -220,6 +220,103 @@ private actor InlineReplyEvents {
   }
 }
 
+@Test("Tool-loop strategies reduce working input and retain exact archived evidence for follow-ups",
+  arguments: [AgentContextMode.toolLoop, .toolLoopSummary])
+func focusedToolLoopContext(mode: AgentContextMode) async throws {
+  let first = ToolCall(id: "first", name: "inspect", arguments: .object(["detail": .bool(false)]))
+  let second = ToolCall(id: "second", name: "inspect", arguments: .object(["detail": .bool(true)]))
+  let recall = ToolCall(id: "recall", name: MaiContextTools.recallName,
+    arguments: .object(["query": .string("archived serial 913")]))
+  let handoff = "The inspection found serial 913."
+  let answer = "Inspection complete."
+  let usesSummary = mode == .toolLoopSummary
+  let primary = SmartContextProvider(id: "primary", responses: [
+    .init(message: .init(role: .assistant, content: [.toolCall(first)]), stopReason: .toolCall),
+    .init(message: .init(role: .assistant, content: [.toolCall(second)]), stopReason: .toolCall),
+    .init(message: .assistant(usesSummary ? "<SUMMARY>\(handoff)</SUMMARY>\n\(answer)" : answer)),
+    .init(message: .init(role: .assistant, content: [.toolCall(recall)]), stopReason: .toolCall),
+    .init(message: .assistant("The serial was 913.")),
+  ])
+  let compact = SmartContextProvider(id: "compact", responses: [
+    .init(message: .assistant("Earlier requirement: retain the serial.")),
+    .init(message: .assistant("Earlier requirement: retain the serial. First inspection found serial 913.")),
+  ])
+  let runtime = try await smartRuntime(primary, compact)
+  let supervisor = runtime.supervisor
+  try await runtime.register(tools: MaiContextTools.makeTools(supervisor: supervisor))
+  let bulk = String(repeating: "inspection log\n", count: 950)
+  let firstResult = "archived serial 913\n" + bulk
+  let secondResult = "Exact final check: accepted."
+  let correction = AgentMessage.user("Keep the response brief.")
+  try await runtime.register(tool: ClosureTool(definition: .init(name: first.name,
+    description: "Inspect the record", annotations: .init(readOnly: true, approval: .automatic))) { arguments, context in
+      guard arguments.objectValue?["detail"] == .bool(true) else { return ToolOutput(text: firstResult) }
+      await supervisor.post(correction, to: try #require(context.run.pid))
+      return ToolOutput(text: secondResult)
+    })
+  let instructions = AgentMessage.system("Preserve serials exactly.")
+  let earlier = AgentMessage.assistant("Earlier inspection notes.\n" + bulk)
+  let task = AgentMessage.user("Inspect the record and keep the original serial.")
+  var request = AgentRequest(provider: "primary", messages: [
+    instructions, .user("Retain the serial."), earlier, task,
+  ], toolNames: [first.name, recall.name], options: .init(contextWindowTokens: 128_000),
+    toolCallingStrategy: .native, retry: .none, context: mode)
+
+  let result = try await runtime.run(request)
+  #expect(result.response.text == answer)
+  let requests = await primary.requests
+  try #require(requests.count == 3)
+  #expect(requests.allSatisfy {
+    $0.messages.contains(task) && $0.messages.contains { $0.text.contains(instructions.text) }
+  })
+  #expect(!requests[0].messages.contains(earlier))
+  #expect(requests[1].messages.flatMap(\.toolResults).contains { $0.text == firstResult })
+  #expect(requests[2].messages.flatMap(\.toolCalls) == [second])
+  #expect(requests[2].messages.flatMap(\.toolResults).map(\.text) == [secondResult])
+  #expect(requests[2].messages.contains { $0.id == correction.id && $0.text.contains(correction.text) })
+  let preparations = await compact.requests
+  #expect(preparations.isEmpty == !usesSummary)
+  if usesSummary {
+    #expect(preparations.contains { $0.messages.contains { $0.text.contains(task.text) } })
+  }
+
+  let stored = try JSONDecoder().decode([AgentMessage].self, from: JSONEncoder().encode(result.transcript))
+  #expect(stored.flatMap(\.toolResults).map(\.text) == [firstResult, secondResult])
+  #expect(AgentConversationContext.rebuilt(stored).flatMap(\.toolCalls) == [first, second])
+  request.messages = stored + [.user("Look up the exact old serial.")]
+  request.context = .adaptive
+  _ = try await runtime.run(request)
+  let followedUp = await primary.requests
+  try #require(followedUp.count == 5)
+  #expect(followedUp[3].messages.flatMap(\.toolCalls).isEmpty)
+  #expect(followedUp[3].messages.contains { $0.text.contains(answer) })
+  #expect(followedUp[3].messages.contains { $0.text.contains(handoff) } == usesSummary)
+  #expect(followedUp[4].messages.flatMap(\.toolResults).contains {
+    $0.callID == recall.id && $0.text.contains("archived serial 913")
+  })
+}
+
+@Test("A missing tool-loop summary leaves the completed tool exchange in working history")
+func missingToolLoopHandoff() async throws {
+  let call = ToolCall(id: "read", name: "read", arguments: .object([:]))
+  let primary = SmartContextProvider(id: "primary", responses: [
+    .init(message: .init(role: .assistant, content: [.toolCall(call)]), stopReason: .toolCall),
+    .init(message: .assistant("Answered without a private handoff.")),
+  ])
+  let runtime = AgentRuntime()
+  try await runtime.register(primary)
+  try await runtime.register(tool: ClosureTool(definition: .init(name: call.name,
+    description: "Read a record", annotations: .init(approval: .automatic))) { _, _ in
+      ToolOutput(text: "Keep this exact record.")
+    })
+  let result = try await runtime.run(.init(provider: "primary", messages: [.user("Read the record.")],
+    toolNames: [call.name], toolCallingStrategy: .native, retry: .none, context: .toolLoopSummary))
+  let working = AgentConversationContext.messages(from: result.transcript)
+  #expect(working.flatMap(\.toolCalls) == [call])
+  #expect(working.flatMap(\.toolResults).map(\.text) == ["Keep this exact record."])
+  #expect(result.response.text == "Answered without a private handoff.")
+}
+
 @Test("Adaptive calibrates the next fit decision and retains exact fields and paths when reducing",
   arguments: [false, true])
 func adaptiveCalibratesFitAndKeepsEvidence(requiresReduction: Bool) async throws {

@@ -1027,9 +1027,13 @@ public enum AgentContextMode: String, CaseIterable, Codable, Equatable, Sendable
   case adaptive
   case rolling
   case inline
+  case toolLoop = "tool-loop"
+  case toolLoopSummary = "tool-loop-summary"
+
+  var focusesToolLoops: Bool { self == .toolLoop || self == .toolLoopSummary }
 
   var usesWorkingContext: Bool {
-    self == .smart || self == .adaptive || self == .rolling || self == .inline
+    self == .smart || self == .adaptive || self == .rolling || self == .inline || focusesToolLoops
   }
 }
 

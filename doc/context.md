@@ -13,6 +13,8 @@ new agents, requests and REPL sessions, and for agent configurations that omit
 /set ctx.strategy adaptive
 /set ctx.strategy rolling
 /set ctx.strategy inline
+/set ctx.strategy tool-loop
+/set ctx.strategy tool-loop-summary
 /reset ctx.strategy
 ```
 
@@ -31,6 +33,8 @@ model's reasoning effort and of the durable compaction threshold.
 | `adaptive` (default) | Keeps small requests whole and uses bounded excerpts under pressure. Uses a model brief when a compact model or custom smart prompt is configured. | Older evidence can need recall. Model briefs can add latency. | General coding and long mixed tool conversations. |
 | `rolling` | Always uses bounded excerpts when reducing context. Rebuilds the view from saved history after restart without model calls. | Excerpts can omit details and relationships between older events. | Small or local models, and interactive work where a separate summary call would delay the next reply. |
 | `inline` | Asks the acting model for a running summary in the same response as the answer. | The summary uses reply tokens and may lose older details. The answer's text is buffered while the reply is checked. | Keeping the next request as small as possible with a model that reliably follows the summary format. |
+| `tool-loop` | Reduces tool-capable requests early using excerpts. Carries the final answer forward and archives completed tool exchanges. | Excerpts favor recent evidence. Follow-up questions may need an exact recall. | Testing smaller tool-loop requests without summary-model calls. |
+| `tool-loop-summary` | Uses a model brief to retain task-relevant evidence inside the loop. Carries the final answer and a private handoff forward. | Briefs spend additional tokens and can add latency. Final answer text is buffered once tools have run. | Testing whether semantic summaries reduce repeated tool work or preserve better follow-up context. |
 
 ## Smart: preserve evidence until there is pressure
 
@@ -118,6 +122,51 @@ the model can read in pages.
 If a long request times out before any model output, pmai tries a smaller
 working view once before ordinary transport retries. The request must shrink
 for this retry to run. The run deadline and provider timeouts still apply.
+
+## Focused tool loops
+
+`tool-loop` and `tool-loop-summary` apply an early target before the first
+tool-capable model call and again between tool batches. The target is the
+estimated cost of the instructions and offered schemas plus 4,000 tokens for
+conversation, capped by the model's normal reduction threshold. This is a soft
+target. A fresh large result can exceed it and still reach the model in full.
+The model's input budget and overflow recovery still apply. The active user
+request and corrections, pinned messages, and active skill and catalog
+instructions carry forward verbatim. Ordinary chat with tools disabled uses
+the normal window-based trigger.
+
+- `tool-loop` uses bounded excerpts of older history and tool exchanges. It
+  budgets up to about 1,024 estimated tokens for the recent tail, with room
+  for the newest exchange and protected messages even if they exceed that
+  allowance. It uses no summary-model calls.
+- `tool-loop-summary` uses the working-brief machinery from `smart` with the
+  early target. It uses `/model -compact` when assigned and the current model
+  otherwise. `/edit smart` can customize the brief prompt. Unchanged evidence
+  reuses its brief. If generation fails, the evidence stays available, and
+  the runtime can fall back to excerpts at the input limit.
+
+After a completed answer, eligible tool call/result pairs leave the active
+history. The original conversation, including its user messages, and the
+visible final answer remain. Pinned exchanges, active skill/catalog receipts
+and exchanges with attachments stay in the working conversation. In
+`tool-loop-summary`, the acting model supplies a private
+`<SUMMARY>…</SUMMARY>` block before its final text. The next turn sees that
+handoff alongside the answer. If the model omits the block or supplies an
+invalid one, the full exchanges remain active. Interrupted runs keep their
+working history for resumption. Provider-managed loops manage their own traffic.
+
+Use the `context` tool group for `context_recall`. It can search archived
+exchanges or read exact pages by message ID. `/chat context rebuild` restores
+the original working history and removes the private handoffs. A context
+reset also clears access to archived exchanges through recall.
+
+For a comparison, start fresh chats with `adaptive`, `tool-loop`, and
+`tool-loop-summary`, keeping the model, tools, and tasks fixed. Use
+`/export debug trace.json` to compare acting-model input tokens, summary-model
+usage, tool calls, and cache usage when reported. Check task completion and an
+exact follow-up against the original evidence. Smaller requests can trade
+away cache hits or lead to extra recall calls. The tool schemas still count
+toward every request where they are offered.
 
 ## Inline summaries
 

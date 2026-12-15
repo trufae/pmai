@@ -1210,7 +1210,8 @@ Only needed reductions add compact-model calls; their usage counts toward
 statistics and token/time limits. If no compact model is assigned, the current
 model is used. A failed or empty brief keeps the evidence available and lets the
 run continue; that same reduction is not retried at every tool step.
-`ctx.strategy` accepts `cache`, `size`, `smart`, `tools`, `adaptive`, `rolling`, and `inline`.
+`ctx.strategy` accepts `cache`, `size`, `smart`, `tools`, `adaptive`, `rolling`,
+`inline`, `tool-loop`, and `tool-loop-summary`.
 
 `adaptive` is the default. Under pressure it uses bounded excerpts from older
 history, or a model brief if a compact model or custom smart prompt is configured.
@@ -1226,6 +1227,14 @@ See [Context strategies](../doc/context.md).
 `<SUMMARY>…</SUMMARY>` block before its final answer. The next request receives
 that summary alongside new input, instructions, and pinned evidence. The
 visible reply and full chat history stay available.
+
+`/set ctx.strategy tool-loop` starts reducing tool-capable requests earlier
+and carries the final answer into later turns without replaying the completed
+task's raw tool traffic. `/set ctx.strategy tool-loop-summary` uses a model
+brief inside the loop and carries forward a private summary alongside the
+answer. The raw exchanges remain available through `context_recall` and chat
+history. See [Focused tool loops](../doc/context.md#focused-tool-loops) for the
+budget, fallback behavior, and how to compare the modes.
 
 While a run is active, the status line reports cumulative `spent` tokens and
 `think` tokens when the provider reports them. Thinking is a subset of output,

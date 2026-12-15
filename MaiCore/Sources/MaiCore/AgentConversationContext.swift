@@ -7,6 +7,7 @@ public struct AgentMessageContext: Codable, Equatable, Sendable {
   public var excluded: Bool = false
   public var replacement: Revision?
   public var sourceMessageIDs: [String]?
+  var toolLoopArchived: Bool?
 
   public struct Revision: Codable, Equatable, Sendable {
     public var role: AgentRole
@@ -29,8 +30,14 @@ public struct AgentMessageContext: Codable, Equatable, Sendable {
 public enum AgentConversationContext {
   /// The working transcript. Storage-only metadata never reaches a provider.
   public static func messages(from history: [AgentMessage]) -> [AgentMessage] {
+    messages(from: history, includingToolLoopEvidence: false)
+  }
+
+  static func messages(from history: [AgentMessage], includingToolLoopEvidence: Bool) -> [AgentMessage] {
     history.compactMap { original in
-      guard original.context?.excluded != true else { return nil }
+      guard original.context?.excluded != true
+        || (includingToolLoopEvidence && original.context?.toolLoopArchived == true)
+      else { return nil }
       var message = original
       if let revision = message.context?.replacement {
         message.role = revision.role
@@ -67,6 +74,7 @@ public enum AgentConversationContext {
       var context = original.context ?? AgentMessageContext()
       context.excluded = active[original.id] == nil
       if let selected = active[original.id] {
+        context.toolLoopArchived = nil
         let revision = AgentMessageContext.Revision(selected)
         context.replacement = revision == AgentMessageContext.Revision(original) ? nil : revision
       }
@@ -93,6 +101,10 @@ public enum AgentConversationContext {
 
   /// A fresh working context retains instructions, without deleting history.
   public static func reset(_ history: [AgentMessage]) -> [AgentMessage] {
-    replacing(history, with: messages(from: history).filter(AgentPromptContext.isInstruction))
+    replacing(history, with: messages(from: history).filter(AgentPromptContext.isInstruction)).map {
+      var message = $0
+      message.context?.toolLoopArchived = nil
+      return message
+    }
   }
 }

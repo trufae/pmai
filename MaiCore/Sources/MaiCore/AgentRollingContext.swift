@@ -13,11 +13,13 @@ enum AgentRollingContext {
   static func project(
     _ request: ProviderRequest, context: AgentPromptContext, activeTaskID: String?,
     target: Int, recentTokens: Int, beforeTokens: Int, preserveUserMessages: Bool,
-    canRecall: Bool, boundLargeResults: Bool = false, estimate: (ProviderRequest) -> Int
+    canRecall: Bool, boundLargeResults: Bool = false, keepLatestToolExchange: Bool = false,
+    estimate: (ProviderRequest) -> Int
   ) -> Projection? {
     let selection = AgentAutocompaction.selection(
       in: context.conversation, preservingRecentTokens: recentTokens,
-      activeTaskID: activeTaskID, requireSubstantialSavings: false) ?? []
+      activeTaskID: activeTaskID, requireSubstantialSavings: false,
+      keepLatestToolExchange: keepLatestToolExchange) ?? []
     guard !selection.isEmpty || (canRecall && boundLargeResults) else { return nil }
     let selected = Set(selection)
     let protected = Set(context.preservedConversation.map(\.id))

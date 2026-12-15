@@ -217,7 +217,7 @@ public enum AgentAutocompaction {
 
   static func selection(
     in messages: [AgentMessage], preservingRecentTokens: Int, activeTaskID: String?,
-    requireSubstantialSavings: Bool
+    requireSubstantialSavings: Bool, keepLatestToolExchange: Bool = false
   ) -> [String]? {
     guard var tailStart = messages.lastIndex(where: { $0.role == .user || $0.role == .assistant })
     else { return nil }
@@ -234,6 +234,14 @@ public enum AgentAutocompaction {
       {
         tailStart = index
       }
+    }
+    if keepLatestToolExchange,
+      let taskStart = messages.firstIndex(where: { $0.id == activeTaskID }),
+      let lastCall = messages.indices.last(where: { $0 > taskStart && !messages[$0].toolCalls.isEmpty })
+    {
+      // Steering can append a new user message after the most recent batch.
+      // The next request still needs to see that batch before summarizing it.
+      tailStart = min(tailStart, lastCall)
     }
     let protected = AgentPromptContext.protectedInstructionMessageIDs(
       in: messages, activeTaskID: activeTaskID)

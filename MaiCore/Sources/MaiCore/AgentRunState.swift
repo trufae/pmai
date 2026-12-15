@@ -34,6 +34,8 @@ extension AgentRuntime {
     var modelTurns = 0
     var warnedToolPolicyProviders: Set<ProviderID> = []
     var toolCalls = 0
+    let resumesToolLoop: Bool
+    var hasActiveToolLoop: Bool { toolCalls > 0 || resumesToolLoop }
     /// A specialist hands results to the primary for the remainder of a reply.
     var pendingDecision: ToolChoice?
     var usingPrimary = false
@@ -60,7 +62,11 @@ extension AgentRuntime {
       self.emit = emit
       goal = request.goal
       transcript = request.messages
-      toolContext = AgentToolResultContext(messages: request.context == .tools ? AgentConversationContext.messages(from: transcript) : [])
+      let working = AgentConversationContext.messages(from: request.messages)
+      resumesToolLoop = working.firstIndex(where: { $0.id == activeTaskID }).map {
+        working.dropFirst($0 + 1).contains { !$0.toolResults.isEmpty }
+      } ?? false
+      toolContext = AgentToolResultContext(messages: request.context == .tools ? working : [])
     }
 
     var workingMessages: [AgentMessage] { AgentConversationContext.messages(from: transcript) }
