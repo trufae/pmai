@@ -26,6 +26,22 @@ struct REPLRemoteGit: Sendable {
 }
 
 extension MaiCLI {
+  static func resolveWorktree(_ choice: GitWorktreeChoice) async throws -> URL {
+    let git = LocalGitWorkspace(directory: AgentExecutionScope.directory)
+    return try await Task.detached {
+      switch choice {
+      case .existing(let selector):
+        guard let repository = try git.repository() else {
+          throw JSONRPCError.invalidParams("This directory is outside a Git repository.")
+        }
+        let checkout = try repository.checkout(matching: selector, relativeTo: git.directory.path)
+        return URL(fileURLWithPath: checkout.path, isDirectory: true).resolvingSymlinksInPath().standardizedFileURL
+      case .new(let name, let base):
+        return try git.createWorktree(name: name, base: base)
+      }
+    }.value
+  }
+
   static func worktreeConversations(_ worktrees: [WorkspaceGitRepository.Worktree], home: AgentHome)
     throws -> [String: [String]]
   {

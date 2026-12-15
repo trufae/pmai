@@ -818,14 +818,10 @@ extension MaiCLI {
     }
 
     func pickSetting(previous: TerminalListPicker?) async -> String? {
-      let lines: [String]
-      do {
-        lines = try await currentSetSettings(profile: session.profile, configuration: configuration,
-          runtime: runtime, approvalHandler: services.approvalHandler)
-      } catch {
-        await terminal.line("settings: \(error.localizedDescription)", to: .standardError)
-        return nil
-      }
+      guard let lines = await settingsForDisplay(
+        profile: session.profile, configuration: configuration, runtime: runtime,
+        approvalHandler: services.approvalHandler, terminal: terminal
+      ) else { return nil }
       let config = configuration ?? .init()
       let settings = lines.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
         .compactMap { REPLSettingPicker(line: $0, ui: config.ui) }
@@ -1417,10 +1413,9 @@ extension MaiCLI {
     }
 
     func publishRemoteChats() async {
-      guard await remoteChat.enabled else { return }
       let retained = Set(tabs + [session.id])
         .union(loop.chatTurns.values.compactMap(\.chatID)).union(loop.limitDecisions.keys)
-      await remoteChat.retain(retained)
+      guard await remoteChat.retainIfEnabled(retained) else { return }
       for id in retained { await publishRemoteChat(id) }
     }
 
@@ -2936,9 +2931,11 @@ extension MaiCLI {
     }
 
     func requireIdleWorkspace() async throws {
-      guard !loop.hasTurns, canChangeTab(), await runtime.supervisor.liveProcesses().isEmpty else {
-        throw JSONRPCError.invalidParams("Stop running agents and finish open prompts before changing the workspace.")
+      if !loop.hasTurns, canChangeTab() {
+        let processes = await runtime.supervisor.liveProcesses()
+        if processes.isEmpty { return }
       }
+      throw JSONRPCError.invalidParams("Stop running agents and finish open prompts before changing the workspace.")
     }
 
     func currentRemoteGit() throws -> REPLRemoteGit? {
@@ -2986,22 +2983,6 @@ extension MaiCLI {
       session.profile.options.additional[ACPProvider.remoteCheckoutOption] = .string(path)
       await refreshChatIdentity()
       await terminal.line("Opened worktree on \(remote.host.name) · \(path).")
-    }
-
-    func resolveWorktree(_ choice: GitWorktreeChoice) async throws -> URL {
-      let git = LocalGitWorkspace(directory: AgentExecutionScope.directory)
-      return try await Task.detached {
-        switch choice {
-        case .existing(let selector):
-          guard let repository = try git.repository() else {
-            throw JSONRPCError.invalidParams("This directory is outside a Git repository.")
-          }
-          let checkout = try repository.checkout(matching: selector, relativeTo: git.directory.path)
-          return URL(fileURLWithPath: checkout.path, isDirectory: true).resolvingSymlinksInPath().standardizedFileURL
-        case .new(let name, let base):
-          return try git.createWorktree(name: name, base: base)
-        }
-      }.value
     }
 
     func openWorkspaceDirectory(_ path: String, fork: AgentChat? = nil) async throws {

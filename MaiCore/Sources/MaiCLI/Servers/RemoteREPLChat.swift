@@ -45,7 +45,7 @@ actor RemoteREPLChat {
 
   private var chats: [UUID: Chat] = [:]
   private var listeners: [UUID: [UUID: AsyncStream<Void>.Continuation]] = [:]
-  private(set) var enabled = false
+  private var enabled = false
   private var revision = 0
 
   func setEnabled(_ enabled: Bool) {
@@ -53,7 +53,13 @@ actor RemoteREPLChat {
     if !enabled { retain([]) }
   }
 
-  func retain(_ ids: Set<UUID>) {
+  func retainIfEnabled(_ ids: Set<UUID>) -> Bool {
+    guard enabled else { return false }
+    retain(ids)
+    return true
+  }
+
+  private func retain(_ ids: Set<UUID>) {
     for id in Array(chats.keys) where !ids.contains(id) {
       chats[id] = nil
       wake(id)

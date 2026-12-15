@@ -153,15 +153,10 @@ extension MaiCLI {
     }
     let listAll = parts.isEmpty || (parts.count == 1 && parts[0].lowercased() == "list")
     if listAll || (parts.count == 1 && parts[0].hasSuffix(".")) {
-      let settings: [String]
-      do {
-        settings = try await currentSetSettings(
-          profile: session.profile, configuration: configuration, runtime: runtime,
-          approvalHandler: approvalHandler)
-      } catch {
-        await terminal.line("settings: \(error.localizedDescription)", to: .standardError)
-        return
-      }
+      guard let settings = await settingsForDisplay(
+        profile: session.profile, configuration: configuration, runtime: runtime,
+        approvalHandler: approvalHandler, terminal: terminal
+      ) else { return }
       let prefix = listAll ? "" : parts[0].lowercased()
       let matching = settings.filter { $0.lowercased().hasPrefix(prefix) }
       if !matching.isEmpty {

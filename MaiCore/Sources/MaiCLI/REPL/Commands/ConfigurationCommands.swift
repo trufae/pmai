@@ -200,6 +200,20 @@ extension MaiCLI {
         + useSettings(configuration?.use ?? .init()) + voice
   }
 
+  static func settingsForDisplay(
+    profile: SessionProfile, configuration: MaiConfiguration?, runtime: AgentRuntime,
+    approvalHandler: TerminalApprovalHandler, terminal: TerminalWriter
+  ) async -> [String]? {
+    do {
+      return try await currentSetSettings(
+        profile: profile, configuration: configuration, runtime: runtime,
+        approvalHandler: approvalHandler)
+    } catch {
+      await terminal.line("settings: \(error.localizedDescription)", to: .standardError)
+      return nil
+    }
+  }
+
   static func diagnosticConfiguration(
     session: REPLSession, configuration: MaiConfiguration?, runtime: AgentRuntime,
     providerBaseURLs: ProviderBaseURLStore, approvalHandler: TerminalApprovalHandler
