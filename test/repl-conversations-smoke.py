@@ -238,7 +238,7 @@ def main(binary):
                 send(f'\x1b[<0;{child_column};{child_row}M\x1b[<0;{child_column};{child_row}m')
                 wait_until(lambda: '#2>' in screen.get(26, '') and 'ANSWER_BACKGROUND_REQUEST' in output())
                 send('/sessions off\r/subagents fork Nested child\r')
-                wait_until(lambda: '#4>' in screen[26] and 'Subagents' in screen[2]
+                wait_until(lambda: '#4>' in screen[26] and screen[2].startswith('↳')
                            and 'Main (2)' in screen[2] and '#2 First child (1)' in screen[2]
                            and '#2→#4 Nested child (0)' in screen[2])
                 send('nested draft')
@@ -277,7 +277,7 @@ def main(binary):
                 wait_for(prompt)
                 wait_until(lambda: 'Nested child' in screen.get(2, ''))
                 send('\x14')  # The new chat has no subagents.
-                wait_until(lambda: '^2 New chat' in screen[1] and 'Subagents' not in screen[2])
+                wait_until(lambda: '^2 New chat' in screen[1] and not screen.get(2, '').startswith('↳'))
                 click_tab('Tab parent')
                 wait_until(lambda: 'Nested child' in screen[2])
                 send('/tab close 2\r')
@@ -319,7 +319,7 @@ def main(binary):
                 assert users(requests[-1]) == ['ROOT_REQUEST', 'FORKED_TAB_REQUEST detail'], requests[-1]
                 assert any(m['role'] == 'assistant' and 'ANSWER_ROOT_REQUEST' in m['content']
                            for m in requests[-1]['messages']), requests[-1]
-                wait_until(lambda: 'Subagents' not in screen.get(2, ''))
+                wait_until(lambda: not screen.get(2, '').startswith('↳'))
                 send('/tab prev\r')
                 wait_until(lambda: prompt in screen.get(26, '') and 'First child' in screen.get(2, ''))
                 send('/subagents next\r')

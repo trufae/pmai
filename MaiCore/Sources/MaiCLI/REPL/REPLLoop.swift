@@ -435,7 +435,6 @@ extension MaiCLI {
     var checkoutBranch: String?
     var remoteGitStatus: (provider: ProviderID, cwd: String, branch: String?, box: String?)?
     var tabs = [session.id]
-    var agentStrip = ""
     var finishedTabs: Set<UUID> = []
     var usesChatTabs = false
     var promptChatScope: UUID? { usesChatTabs ? session.id : nil }
@@ -615,7 +614,6 @@ extension MaiCLI {
       }
       guard let screen else { return }
       let focused: AgentPID? = if case .agent(let pid) = loop.focus { pid } else { nil }
-      agentStrip = AgentProcessNavigation.strip(processes, selected: focused ?? chatProcessIDs[session.id])
       screen.setChatTabs(tabBar(), selected: session.id, subtabs: .init(processes, focused: focused))
       screen.watchViewDiffs(in: AgentExecutionScope.directory)
       if screen.viewShowsSessions { screen.updateViewSessions(sessionTree(processes)) }
@@ -1385,7 +1383,7 @@ extension MaiCLI {
       let warnings = UsageWarnings.messages(context: usage, quota: quota, threshold: threshold)
       let warning = warnings.isEmpty ? "" : " · ⚠ " + warnings.joined(separator: " · ")
       return (
-        "\(activityMarker)\(agentStrip) \(promptIdentity(identitySession, contextSize: liveContext, includeContext: loop.focus == .main || liveContext != nil, contextWindow: window))\(detail)\(warning)",
+        "\(activityMarker) \(promptIdentity(identitySession, contextSize: liveContext, includeContext: loop.focus == .main || liveContext != nil, contextWindow: window))\(detail)\(warning)",
         running
       )
     }

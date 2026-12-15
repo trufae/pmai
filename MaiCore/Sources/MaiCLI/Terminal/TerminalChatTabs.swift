@@ -183,7 +183,7 @@ struct TerminalChatTabs {
     // Keep Main reachable even when the focused agent is several screens away.
     let indicator = width >= 5 ? " ^0" : ""
     let tabWidth = width - indicator.count
-    let heading = width >= 40 ? " ↳ Subagents " : "↳"
+    let heading = "↳"
     let mainLabel = width >= 25 ? " Main (\(subtabs.mainCount)) "
       : width >= 15 ? " M(\(subtabs.mainCount)) " : "M"
     let main = agentShortcuts && tabWidth >= 8
