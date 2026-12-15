@@ -31,6 +31,7 @@ actor TerminalWriter {
   private var thinkingDrawTask: Task<Void, Never>?
   private var childReasoning: [AgentPID: String] = [:]
   private var wroteRootDelta = false
+  private var streamedReplyBlocks: Set<Int> = []
   private var rootLineOpen = false
   nonisolated let progress: Bool
   private var progressLineOpen = false
@@ -270,6 +271,7 @@ actor TerminalWriter {
     finishIconLine()
     finishThinking()
     wroteRootDelta = false
+    streamedReplyBlocks.removeAll()
     rootLineOpen = false
     markdown?.reset()
   }
@@ -378,7 +380,7 @@ actor TerminalWriter {
       status("warning: \(message)", color: .warningForeground)
     case .modelStarted(let context, let turn) where context.depth == 0:
       if turn > 1 {
-        finishReply()
+        finishActivityReply()
         closeRootLine()
       }
       if progress {
@@ -397,10 +399,10 @@ actor TerminalWriter {
         writeReply(text)
         rootLineOpen = true
       }
-      wroteRootDelta = true
+      if !text.isEmpty { wroteRootDelta = true }
     case .toolStarted(let context, let call) where context.depth == 0:
       finishThinking(keepPanel: true)
-      finishReply()
+      finishActivityReply()
       closeRootLine()
       toolStarted(call, context: context)
     case .toolFinished(let context, let result) where context.depth == 0:
@@ -408,7 +410,7 @@ actor TerminalWriter {
     case .toolUpdated(let context, let call) where context.depth == 0:
       toolStarted(call, context: context, updating: true)
     case .userMessage(let context, let message) where context.depth == 0:
-      finishReply()
+      finishActivityReply()
       closeRootLine()
       userMessage(message.text, prompt: "[from queue] ", queuedMessageID: message.id)
     case .transcriptEdited(let context, let report) where context.depth == 0:
@@ -425,7 +427,7 @@ actor TerminalWriter {
       status("✂ context: compaction failed: \(message)", color: .errorForeground)
     case .retrying(let context, let attempt, let limit, let delay, let error)
     where context.depth == 0:
-      finishReply()
+      finishActivityReply()
       closeRootLine()
       status(
         "↻ retry \(attempt)/\(limit) in \(ModelUsageFormat.duration(delay)): \(error)",
@@ -443,6 +445,7 @@ actor TerminalWriter {
         writeReply(responseText)
         finishReply(messageID: result.response.id)
       }
+      streamedReplyBlocks.removeAll()
       closeRootLine(force: true)
       if let notice = result.autoModelNotice {
         status("Auto model · \(notice)", color: .infoForeground)
@@ -988,6 +991,14 @@ actor TerminalWriter {
 
   // MARK: - Writing
 
+  private func finishActivityReply() {
+    finishReply()
+    guard let screen, screen.isBufferMode, !streamedReplyBlocks.isEmpty else { return }
+    screen.markReplyActivity(streamedReplyBlocks)
+    streamedReplyBlocks.removeAll()
+    wroteRootDelta = false
+  }
+
   /// Writes what the markdown renderer still holds for the current reply.
   private func finishReply(messageID: String? = nil) {
     finishThinking()
@@ -1004,14 +1015,16 @@ actor TerminalWriter {
   }
 
   private func writeReply(_ text: String) {
-    if !text.isEmpty { finishIconLine() }
+    guard !text.isEmpty else { return }
+    finishIconLine()
     var output = text
     if var renderer = markdownRenderer {
       output = renderer.feed(text)
       markdown = renderer
     }
     if let screen, REPLRedirection.current == nil {
-      screen.writeReply(text, rendered: output)
+      let block = screen.writeReply(text, rendered: output)
+      if screen.isBufferMode { streamedReplyBlocks.insert(block) }
       if !output.isEmpty { outputEndedLine = output.hasSuffix("\n") }
     } else {
       write(output)

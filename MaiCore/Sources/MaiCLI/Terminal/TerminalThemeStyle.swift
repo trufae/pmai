@@ -76,6 +76,25 @@ enum TerminalThemeStyle: Int, CaseIterable {
     return codes.isEmpty ? "" : "\u{1B}[\(codes.joined(separator: ";"))m"
   }
 
+  /// Bound a styled row by display cells while keeping its SGR sequences intact.
+  static func clippedRow(_ text: String, width: Int) -> (text: String, cells: Int) {
+    var used = 0
+    var index = text.startIndex
+    while index < text.endIndex {
+      let character = text[index]
+      if character == "\u{1B}" {
+        guard let end = text[index...].firstIndex(of: "m") else { break }
+        index = text.index(after: end)
+        continue
+      }
+      let cells = character.asciiValue == nil ? TerminalLineEditor.displayWidth(of: String(character)) : 1
+      guard used + cells <= width else { break }
+      used += cells
+      text.formIndex(after: &index)
+    }
+    return (String(text[..<index]), used)
+  }
+
   /// Tool previews add a two-character prefix; raw Git diffs use a zero-length prefix.
   static func lineRoles(_ value: String, color: Self?, background: Self? = nil,
     diff: Bool, diffPrefixLength: Int = 2)

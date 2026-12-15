@@ -938,6 +938,7 @@ def main(binary):
                 send('/view files_patch\r')
                 wait_for('── view: tool files_patch')
                 send('GROUP_REQUEST\r')
+                chunks.put('Checking the patch before answering.\n')
                 tool('files_patch', {'path': 'file.txt', 'find': 'NEW_LINE', 'replace': 'GROUP_LINE'})
                 chunks.put({'reasoning_content': 'CHECK_PATCH'})
                 tool('files_read', {'path': 'file.txt'})
@@ -947,6 +948,16 @@ def main(binary):
                 chunks.put(None)
                 wait_for('✓ took')
                 assert '+GROUP_LINE' in top() and 'files_patch' not in bottom_output(), screen
+                activity_row = next(row for row in range(separator() + 1, rows - 2)
+                                    if '▾ Activity' in screen.get(row, ''))
+                assert '│ Checking the patch before answering.' in bottom_output(), screen
+                send(click(3, activity_row))
+                wait_until(lambda: '▸ Activity' in bottom_output() and 'GROUP_ANSWER' in bottom_output())
+                assert 'Checking the patch before answering.' not in bottom_output(), screen
+                activity_row = next(row for row in range(separator() + 1, rows - 2)
+                                    if '▸ Activity' in screen.get(row, ''))
+                send(click(3, activity_row))
+                wait_until(lambda: '▾ Activity' in bottom_output() and 'Checking the patch' in bottom_output())
                 group_row = next(row for row in range(separator() + 1, rows - 2)
                                  if '▸ ' in screen.get(row, ''))
                 assert '▸ 📖 files_read · Verify the patch · 2 tool calls' in screen[group_row], screen

@@ -678,6 +678,56 @@ func terminalBufferToolGroups() {
   #expect(buffer.toggleToolGroup(row: 1) == false)
 }
 
+@Test("Activity can be hidden without hiding the answer or losing nested tool details")
+func terminalBufferActivityFrame() throws {
+  var buffer = TerminalOutputBuffer(framesActivity: true)
+  buffer.configureThinking(.status)
+  buffer.configureToolGroups(true)
+  buffer.configureTools(.lines(1))
+  buffer.configureToolCalls(.lines(2))
+  let thinking = buffer.appendThinking("checking the source")
+  #expect(!buffer.visibleRows(width: 40, height: 20).joined().contains("checking the source"))
+  buffer.finishThinking(thinking)
+  let update = buffer.appendReply("Checking before I answer")
+  buffer.finishReply(update)
+  buffer.markReplyActivity(update)
+  let call = ToolCall(id: "read", name: "files_read", arguments: .object([
+    "path": .string(String(repeating: "directory/", count: 6) + "last-file.txt")
+  ]))
+  buffer.appendTool(call: call, result: ToolResult(callID: call.id, text: "read result\nextra line"))
+  buffer.appendReply("Final answer")
+
+  func rows() -> [String] {
+    buffer.visibleRows(width: 40, height: 20).map {
+      $0.replacingOccurrences(of: #"\x1B\[[0-?]*[ -/]*m"#, with: "", options: .regularExpression)
+    }
+  }
+  let initial = rows()
+  #expect(initial.filter { $0.contains("Activity") }.count == 1)
+  #expect(initial.contains { $0.hasPrefix("│ ") && $0.contains("Checking before I answer") })
+  #expect(initial.contains("Final answer"))
+  let group = try #require(initial.firstIndex { $0.contains("▸ 📖 files_read") })
+  #expect(buffer.toggleToolGroup(row: group) == true)
+  let expanded = rows()
+  #expect(expanded.contains { $0.contains("last-file.txt") })
+  #expect(expanded.contains { $0.contains("read result") })
+  #expect(expanded.allSatisfy { TerminalLineEditor.displayWidth(of: $0) <= 40 })
+
+  let header = try #require(expanded.firstIndex { $0.contains("▾ Activity") })
+  #expect(buffer.toggleActivityFrame(row: header) == true)
+  let collapsed = rows()
+  #expect(collapsed.contains("Final answer"))
+  #expect(!collapsed.joined().contains("Checking before I answer"))
+  #expect(!collapsed.joined().contains("read result"))
+  let disclosure = try #require(collapsed.firstIndex { $0.contains("▸ Activity") })
+  #expect(buffer.toggleActivityFrame(row: disclosure) == true)
+  #expect(rows().contains { $0.contains("read result") })
+  buffer.configureToolGroups(false)
+  let ungrouped = rows()
+  #expect(ungrouped.contains { $0.contains("last-file.txt") })
+  #expect(ungrouped.allSatisfy { TerminalLineEditor.displayWidth(of: $0) <= 40 })
+}
+
 @Test("Prose, reasoning and agent prefixes break tool groups; tool views keep calls ungrouped")
 func terminalBufferToolGroupBoundaries() {
   var buffer = TerminalOutputBuffer()

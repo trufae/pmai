@@ -162,11 +162,19 @@ struct TerminalOutputBuffer {
     }
   }
 
+  private struct ActivityFrame {
+    var end: Int
+    var hasWork = false
+    var expanded: Bool?
+    var isExpanded: Bool { expanded ?? hasWork }
+  }
+
   private struct Line {
     var glyphs: Glyphs = []
     var cachedWidth = 0
     var rows: [Row] = []
     var discarded = false
+    var activityStart: Int?
   }
 
   private struct ReplyBlock {
@@ -209,6 +217,8 @@ struct TerminalOutputBuffer {
   }
 
   private var lines = [Line()]
+  private let framesActivity: Bool
+  private var activityFrames: [Int: ActivityFrame] = [:]
   // Keep exact wrapped-row counts without rewalking old text on each streamed delta.
   private var rowCounts: [Int] = []
   /// Prefix counts support navigation without flattening the retained transcript.
@@ -243,7 +253,7 @@ struct TerminalOutputBuffer {
   private var fillsLineBackgrounds = false
   /// Tool preview rows were already clipped to the draw width, so wrapping
   /// them again would only split them a second time.
-  private var clipsToWidth = false
+  private var clippedPreviewStart: Int?
   private var highlight = ""
   static let highlightStyle = "\u{1B}[0;30;47m"
   private var cursor = 0
@@ -253,6 +263,10 @@ struct TerminalOutputBuffer {
   private var selection: TerminalOutputSelection = .all
   private var excludedSelection: TerminalOutputSelection?
   private static let reset = "\u{1B}[0m"
+
+  init(framesActivity: Bool = false) {
+    self.framesActivity = framesActivity
+  }
 
   var isFollowing: Bool { top == nil }
   var isAtBeginning: Bool { top?.line == 0 && top?.glyph == 0 }
@@ -305,6 +319,7 @@ struct TerminalOutputBuffer {
     revision &+= 1
     projection = nil
     lines = [Line()]
+    activityFrames.removeAll()
     rowCounts = []
     rowOffsets = [0]
     totalRowCount = 0
@@ -334,8 +349,18 @@ struct TerminalOutputBuffer {
     guard colors != ui else { return }
     colors = ui
     for index in lines.indices { invalidateLine(index) }
-    for index in thinkingBlocks.keys { thinkingBlocks[index]?.configureColors(ui) }
-    for index in replyBlocks.keys { replyBlocks[index]?.output.configureColors(ui) }
+    let muted = thinkingColors
+    for index in thinkingBlocks.keys { thinkingBlocks[index]?.configureColors(muted) }
+    for index in replyBlocks.keys {
+      let theme = lines[index].activityStart == nil ? ui : muted
+      replyBlocks[index]?.output.configureColors(theme)
+    }
+  }
+
+  private var thinkingColors: ConfiguredTerminalUI? {
+    var theme = colors
+    theme?.foreground = colors?.thinkingForeground ?? ""
+    return theme
   }
 
   mutating func configureWrap(_ mode: TerminalWrapMode) {
@@ -360,6 +385,7 @@ struct TerminalOutputBuffer {
     toolGroupSummaries = [:]
     for index in thinkingBlocks.keys { invalidateLine(index) }
     for index in toolBlocks.keys { invalidateLine(index) }
+    for index in activityFrames.keys { invalidateLine(index) }
   }
 
   private func isExcluded(_ index: Int) -> Bool {
@@ -380,11 +406,13 @@ struct TerminalOutputBuffer {
     } else {
       if !lines[lines.count - 1].glyphs.isEmpty { append("\n") }
       index = lines.count - 1
-      thinkingBlocks[index] = TerminalOutputBuffer()
-      thinkingBlocks[index]?.configureColors(colors)
+      var buffer = TerminalOutputBuffer()
+      buffer.configureColors(thinkingColors)
+      thinkingBlocks[index] = buffer
       activeThinking.insert(index)
       lines.append(Line())
       cursor = 0
+      addActivity(at: index, thinking: true)
     }
     thinkingBlocks[index]?.append(text)
     invalidateLine(index)
@@ -394,6 +422,59 @@ struct TerminalOutputBuffer {
   mutating func finishThinking(_ block: Int) {
     activeThinking.remove(block)
     invalidateLine(block)
+    if let start = lines[block].activityStart, start != block { invalidateLine(start) }
+  }
+
+  /// Consecutive activity shares a disclosure. A streamed reply can become
+  /// activity once a tool call or another model turn follows it.
+  private mutating func addActivity(at index: Int, thinking: Bool = false) {
+    guard framesActivity, lines[index].activityStart == nil else { return }
+    let start = index > 0 ? lines[index - 1].activityStart ?? index : index
+    var frame = activityFrames[start] ?? ActivityFrame(end: index)
+    frame.end = index
+    frame.hasWork = frame.hasWork || !thinking
+    if lines.indices.contains(index + 1), let next = activityFrames.removeValue(forKey: index + 1) {
+      frame.end = next.end
+      frame.hasWork = frame.hasWork || next.hasWork
+      frame.expanded = frame.expanded ?? next.expanded
+    }
+    activityFrames[start] = frame
+    for member in index...frame.end {
+      lines[member].activityStart = start
+      invalidateLine(member)
+    }
+    if start != index { invalidateLine(start) }
+  }
+
+  mutating func markReplyActivity(_ block: Int) {
+    guard framesActivity, let reply = replyBlocks[block], !reply.source.isEmpty,
+      lines[block].activityStart == nil else { return }
+    replyBlocks[block]?.width = 0
+    addActivity(at: block)
+  }
+
+  /// The header uses the first glyph position, ahead of any content on the same line.
+  func activityHeader(at row: Int) -> Int? {
+    guard selection == .all, visiblePositions.indices.contains(row) else { return nil }
+    let position = visiblePositions[row]
+    return position.glyph == 0 && activityFrames[position.line] != nil ? position.line : nil
+  }
+
+  mutating func toggleActivityFrame(row: Int) -> Bool {
+    guard let start = activityHeader(at: row) else { return false }
+    pinViewport()
+    return toggleActivityFrame(start: start)
+  }
+
+  mutating func toggleActivityFrame(start: Int) -> Bool {
+    guard let frame = activityFrames[start] else { return false }
+    activityFrames[start]?.expanded = !frame.isExpanded
+    for index in start...frame.end { invalidateLine(index) }
+    return true
+  }
+
+  mutating func pinViewport() {
+    if top == nil { top = visiblePositions.first }
   }
 
   mutating func configureMarkdown(_ renderer: MarkdownTerminalRenderer?) {
@@ -495,10 +576,11 @@ struct TerminalOutputBuffer {
     guard groupTools, tools != .icons, visiblePositions.indices.contains(row) else { return false }
     let position = visiblePositions[row]
     let start = toolGroupStarts[position.line] ?? position.line
-    guard position.glyph == 0, let end = toolGroupEnds[start] else { return false }
+    let headerGlyph = selection == .all && activityFrames[position.line] != nil ? 1 : 0
+    guard position.glyph == headerGlyph, let end = toolGroupEnds[start] else { return false }
     let members = groupMembers(start: start, end: end)
     guard position.line == members.first else { return false }
-    if top == nil { top = visiblePositions.first }
+    pinViewport()
     if !expandedToolGroups.insert(start).inserted { expandedToolGroups.remove(start) }
     for index in members { invalidateLine(index) }
     return true
@@ -519,6 +601,7 @@ struct TerminalOutputBuffer {
       runningTools.insert(index)
       lines.append(Line())
       cursor = 0
+      addActivity(at: index)
     }
     if let call { toolBlocks[index]?.call = call }
     if let result {
@@ -742,6 +825,51 @@ struct TerminalOutputBuffer {
   }
 
   private mutating func wrappedLine(_ index: Int, width: Int) -> [Row] {
+    if lines[index].cachedWidth == width { return lines[index].rows }
+    let rows: [Row]
+    if selection == .all, let start = lines[index].activityStart, let frame = activityFrames[start] {
+      rows = activityRows(index, start: start, frame: frame, width: width)
+    } else {
+      rows = lineRows(index, width: width)
+    }
+    lines[index].cachedWidth = width
+    lines[index].rows = rows
+    return rows
+  }
+
+  private mutating func activityRows(_ index: Int, start: Int, frame: ActivityFrame, width: Int) -> [Row] {
+    let decorated = width >= 6
+    let base = Self.reset + TerminalThemeStyle.base(colors)
+    let edge = base + TerminalThemeStyle.resolve(TerminalThemeStyle.thinkingForeground.marker, ui: colors)
+    var rows: [Row] = []
+    if index == start, (start...frame.end).contains(where: { !isExcluded($0) && !activeThinking.contains($0) }) {
+      let label = (frame.isExpanded ? "▾ " : "▸ ") + "Activity"
+      let shown = String(label.prefix(decorated ? width - 3 : width))
+      let header = decorated
+        ? "╭ " + shown + (shown.count < width - 3 ? " " : "")
+          + String(repeating: "─", count: max(0, width - 4 - shown.count)) + "╮" : shown
+      rows.append(Row(position: Position(line: index, glyph: 0), text: edge + header + base,
+        contentCells: 0..<0))
+    }
+    if frame.isExpanded && !activeThinking.contains(index) {
+      let bodyWidth = decorated ? width - 4 : width
+      rows += lineRows(index, width: bodyWidth, showFramedThinking: true).map { row in
+        var row = row
+        if index == start { row.position.glyph += 1 }
+        guard decorated else { return row }
+        let body = TerminalThemeStyle.clippedRow(row.text, width: bodyWidth)
+        let lower = min(body.cells, row.contentCells.lowerBound)
+        let upper = min(body.cells, row.contentCells.upperBound)
+        row.contentCells = (lower + 2)..<(upper + 2)
+        row.text = edge + "│ " + base + body.text + edge
+          + String(repeating: " ", count: bodyWidth - body.cells + 1) + "│" + base
+        return row
+      }
+    }
+    return rows
+  }
+
+  private mutating func lineRows(_ index: Int, width: Int, showFramedThinking: Bool = false) -> [Row] {
     guard !lines[index].discarded, !isExcluded(index) else { return [] }
     switch selection {
     case .all: break
@@ -760,33 +888,27 @@ struct TerminalOutputBuffer {
     let groupStart = groupIndices.first ?? index
     if iconGroup && index != groupStart { return [] }
     if isGroup && index != groupStart && !expandedToolGroups.contains(originalStart) { return [] }
-    if lines[index].cachedWidth == width { return lines[index].rows }
     if userBlocks[index] != nil {
-      let result = userMessageRows(index, width: width)
-      lines[index].cachedWidth = width
-      lines[index].rows = result
-      return result
+      return userMessageRows(index, width: width)
     }
     if retainedBlocks[index] != nil {
       retainedBlocks[index]?.configureHighlight(highlight)
-      let result = Self.blockRows(&retainedBlocks[index]!, index: index, width: width)
-      lines[index].cachedWidth = width
-      lines[index].rows = result
-      return result
+      return Self.blockRows(&retainedBlocks[index]!, index: index, width: width)
     }
     if let tool = toolBlocks[index] {
       let isHeader = !iconGroup && isGroup && index == groupStart
       let expanded = expandedToolGroups.contains(originalStart)
       var text = ""
+      var previewStart: Int?
       if iconGroup {
         text = tool.prefix + groupIndices.compactMap { toolBlocks[$0] }.map { block in
           // Prefix once per row; each glyph keeps its own error styling.
           var block = block
           block.prefix = ""
-          return block.render(display: .icons, colors: colors != nil)
+          return block.render(display: .icons, colors: colors != nil).text
         }.joined()
       } else if !isHeader || expanded {
-        text = tool.render(display: tools, calls: toolCalls, colors: colors != nil, width: width,
+        (text, previewStart) = tool.render(display: tools, calls: toolCalls, colors: colors != nil, width: width,
           showPendingCall: isGroup, markdown: markdownRenderer)
       }
       if isHeader {
@@ -808,6 +930,7 @@ struct TerminalOutputBuffer {
           + TerminalThemeStyle.toolCallBold.marker : ""
         let header = tool.prefix + style + (expanded ? "▾ " : "▸ ") + summary.text
         text = expanded ? header + "\n" + text : header
+        previewStart = previewStart.map { $0 + 1 }
       }
       var output = TerminalOutputBuffer()
       output.configureColors(colors)
@@ -815,33 +938,27 @@ struct TerminalOutputBuffer {
       // A bounded preview is already clipped per line, so wrapping again would
       // only split one line into several rows. Icon rows and complete output
       // still wrap: whole emojis move to the next row, long lines stay readable.
-      output.clipsToWidth =
-        !isHeader && tool.result.map { ToolResultPreview.clipsToWidth($0, display: tools) } ?? false
+      output.clippedPreviewStart = previewStart
       output.append(text)
       if isHeader || tools == .lines(0) && toolCalls == .truncate {
         output.truncateLine(to: width)
       }
       output.configureHighlight(highlight)
-      let result = text.isEmpty ? [] : Self.blockRows(&output, index: index, width: width)
-      lines[index].cachedWidth = width
-      lines[index].rows = result
-      return result
+      return text.isEmpty ? [] : Self.blockRows(&output, index: index, width: width)
     }
     if replyBlocks[index] != nil {
       if replyBlocks[index]!.width != width {
-        replyBlocks[index]?.configure(markdownRenderer, width: width, colors: colors)
+        let theme = lines[index].activityStart == nil ? colors : thinkingColors
+        replyBlocks[index]?.configure(markdownRenderer, width: width, colors: theme)
       }
       replyBlocks[index]?.output.configureWrap(wrap)
       replyBlocks[index]?.output.configureHighlight(highlight)
-      let result = Self.blockRows(&replyBlocks[index]!.output, index: index, width: width)
-      lines[index].cachedWidth = width
-      lines[index].rows = result
-      return result
+      return Self.blockRows(&replyBlocks[index]!.output, index: index, width: width)
     }
     if thinkingBlocks[index] != nil {
       var result: [Row] = []
-      if thinkingDisplay == .full
-        || (thinkingDisplay != .status && !activeThinking.contains(index))
+      let display: ThinkingDisplay = showFramedThinking ? .full : thinkingDisplay
+      if display == .full || (display != .status && !activeThinking.contains(index))
       {
         thinkingBlocks[index]?.configureWrap(wrap)
         if let template = markdownRenderer {
@@ -857,9 +974,7 @@ struct TerminalOutputBuffer {
             thinkingBlocks[index]?.configureHighlight(highlight)
             result = Self.blockRows(&thinkingBlocks[index]!, index: index, width: width)
           } else {
-            var theme = colors
-            theme?.foreground = colors?.thinkingForeground ?? ""
-            output.configureColors(theme)
+            output.configureColors(thinkingColors)
             output.configureWrap(wrap)
             output.configureHighlight(highlight)
             result = Self.blockRows(&output, index: index, width: width)
@@ -868,10 +983,8 @@ struct TerminalOutputBuffer {
           thinkingBlocks[index]?.configureHighlight(highlight)
           result = Self.blockRows(&thinkingBlocks[index]!, index: index, width: width)
         }
-        if thinkingDisplay != .full { result = Array(result.suffix(thinkingDisplay.lineCount)) }
+        if display != .full { result = Array(result.suffix(display.lineCount)) }
       }
-      lines[index].cachedWidth = width
-      lines[index].rows = result
       return result
     }
     var result: [Row] = []
@@ -891,6 +1004,7 @@ struct TerminalOutputBuffer {
       row.text += Self.reset + base + String(repeating: " ", count: max(0, width - used))
       return row
     }
+    let clipsToWidth = clippedPreviewStart.map { index >= $0 } ?? false
     let wrapsWords = wrap == .word && width > 1 && !clipsToWidth
     if !wrapsWords, highlight.isEmpty, let run = lines[index].glyphs.singleASCIIRun {
       // A single ASCII style run has one cell per byte. Slice entire rows
@@ -901,19 +1015,20 @@ struct TerminalOutputBuffer {
       let bytes = run.text.utf8
       var start = bytes.startIndex
       while start < bytes.endIndex {
-        let length = clipsToWidth ? bytes.distance(from: start, to: bytes.endIndex) : width
-        let end = bytes.index(start, offsetBy: length, limitedBy: bytes.endIndex) ?? bytes.endIndex
+        let end = bytes.index(start, offsetBy: width, limitedBy: bytes.endIndex) ?? bytes.endIndex
         var row = Row(position: Position(line: index, glyph: bytes.distance(from: bytes.startIndex, to: start)),
           text: styled + String(decoding: bytes[start..<end], as: UTF8.self))
         let used = bytes.distance(from: start, to: end)
+        if clipsToWidth {
+          result.append(filled(row, used: used))
+          break
+        }
         start = end
         // The general wrapper skips spaces once the preceding row is full.
         while start < bytes.endIndex, bytes[start] == 32 { bytes.formIndex(after: &start) }
         if start < bytes.endIndex { row.wrapSpaces = bytes.distance(from: end, to: start) }
         result.append(filled(row, used: used))
       }
-      lines[index].cachedWidth = width
-      lines[index].rows = result
       return result
     }
     var row = Row(position: Position(line: index, glyph: 0), text: base)
@@ -946,7 +1061,8 @@ struct TerminalOutputBuffer {
       previousWasSpace = isSpace
       // Already clipped to this width: overflow can only be a glyph the source
       // text itself carried past the clip, so never spend a second screen row.
-      if !clipsToWidth, used > 0, used + cells > width {
+      if used + cells > width {
+        if clipsToWidth { break }
         // Keep spaces at a soft boundary in the source for wider layouts.
         if isSpace { skippedSpaces += 1; continue }
         startRow(at: offset, skipping: skippedSpaces)
@@ -963,8 +1079,6 @@ struct TerminalOutputBuffer {
       used += cells
     }
     result.append(filled(row, used: used))
-    lines[index].cachedWidth = width
-    lines[index].rows = result
     return result
   }
 

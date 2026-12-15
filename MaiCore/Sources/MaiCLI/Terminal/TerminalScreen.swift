@@ -428,6 +428,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
             if !message.text.isEmpty {
               let block = transcript.appendReply(message.text)
               transcript.finishReply(block)
+              if !message.toolCalls.isEmpty { transcript.markReplyActivity(block) }
               outputConversation.messageReplyBlocks[message.id] = block
               if let rating = message.rating { transcript.setReplyRating(rating, at: block) }
             }
@@ -1010,11 +1011,21 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     // Text rows may also be clickable. Activate them on release after a stationary press.
     textSelection = nil
     if selection.inView {
+      if let source = view?.source, let id = projectedConversationID(source),
+        let start = view?.buffer.activityHeader(at: event.row - pane.row),
+        conversations[id]?.transcript.toggleActivityFrame(start: start) == true
+      {
+        view?.buffer.pinViewport()
+        drawOutputRows()
+        placeCaret()
+        return nil
+      }
       guard allowViewFocus, let session = sessionAtMouseRow(event.row) else { return nil }
       setViewFocus(false)
       return .agent(session)
     }
-    if transcript.toggleToolGroup(row: event.row - outputOrigin) {
+    let row = event.row - outputOrigin
+    if transcript.toggleActivityFrame(row: row) || transcript.toggleToolGroup(row: row) {
       drawOutputRows()
       placeCaret()
     }
@@ -1300,11 +1311,12 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     }
   }
 
-  func writeReply(_ text: String, rendered: String) {
+  func writeReply(_ text: String, rendered: String) -> Int {
     lock.withLock {
       refreshSize()
-      replyBlock = transcript.appendReply(text, to: replyBlock)
-      guard prepareOutputDrawing() else { return }
+      let block = transcript.appendReply(text, to: replyBlock)
+      replyBlock = block
+      guard prepareOutputDrawing() else { return block }
       if ui.mode == .buffer {
         outputEndedLine = true
         requestScrollDraw()
@@ -1313,6 +1325,14 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
         outputEndedLine = rendered.hasSuffix("\n")
       }
       if ui.mode != .buffer { placeCaret() }
+      return block
+    }
+  }
+
+  func markReplyActivity(_ blocks: Set<Int>) {
+    lock.withLock {
+      for block in blocks.sorted() { transcript.markReplyActivity(block) }
+      if prepareOutputDrawing() { requestScrollDraw() }
     }
   }
 
@@ -2357,7 +2377,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     lines += Array(repeating: .placeholder(), count: max(0, outputHeight - lines.count))
     let column = outputColumn + (ui.scrollbar < 0 ? outputColumns - width : 0)
     var visible = selectedTextRows(lines, inView: false, row: outputOrigin, column: column, width: width)
-      .map(Self.eraseTrailingSpaces)
+      .map { paintPaneContent($0, width: width) }
     if width < outputColumns {
       let bar = TerminalConversationScope.$id.withValue(nil) {
         transcript.scrollbar(width: width, height: outputHeight)
@@ -2471,13 +2491,18 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
         view?.buffer.retain(buffer, at: section.0)
         aggregateSections[id] = (section.0, buffer.contentVersion)
       }
-    } else {
-      let id: String
-      if source == .voice { id = voiceConversation ?? "voice:off" }
-      else if case .conversation(let watched) = source { id = watched }
-      else { id = selectedConversation }
+    } else if let id = projectedConversationID(source) {
       view?.buffer.updateView(
         from: conversations[id]?.transcript ?? TerminalOutputBuffer(), selection: source.selection)
+    }
+  }
+
+  private func projectedConversationID(_ source: TerminalViewSource) -> String? {
+    switch source {
+    case .current, .iconlog, .thinking, .tools: return selectedConversation
+    case .voice: return voiceConversation ?? "voice:off"
+    case .conversation(let watched): return watched
+    default: return nil
     }
   }
 
@@ -2507,7 +2532,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     lines += Array(repeating: .placeholder(), count: max(0, height - headerRows - lines.count))
     let column = viewColumn + (ui.scrollbar < 0 ? viewColumns - width : 0)
     var visible = selectedTextRows(lines, inView: true, row: contentOrigin + headerRows, column: column,
-      width: width).map(Self.eraseTrailingSpaces)
+      width: width).map { paintPaneContent($0, width: width) }
     if let voiceHeader { visible.insert(voiceHeader, at: 0) }
     if width < viewColumns {
       let bar = view!.buffer.scrollbar(width: width, height: contentHeight)
@@ -2582,6 +2607,13 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     // Erase blank cells with the pane background too, including empty rows.
     let erase = isVerticalView && width < columns ? "\u{1B}[\(width)X" : Self.clearLine
     return move(row: row, column: column) + Self.reset + fill + erase
+  }
+
+  private func paintPaneContent(_ text: String, width: Int) -> String {
+    // Clip before adding the gutter or translating trailing spaces into
+    // erase controls, so each renderer only touches its own pane.
+    let bounded = isVerticalView ? TerminalThemeStyle.clippedRow(text, width: width).text : text
+    return Self.eraseTrailingSpaces(bounded)
   }
 
   // Match space runs at the end of a row, ignoring its SGR styling.
@@ -2894,7 +2926,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       // for the caret. The editor's padded text stops one cell short of it.
       out +=
         move(row: firstInputRow + index, column: 1) + Self.reset + base + Self.clearLine
-        + Self.clippedInputRow(row, width: width) + Self.reset
+        + TerminalThemeStyle.clippedRow(row, width: width).text + Self.reset
     }
     writeFixedRows(out)
   }
@@ -3107,29 +3139,6 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     drawStatusRow()
     drawInputRows()
     placeCaret()
-  }
-
-  /// Cached input may have been styled at a wider size. Keep complete SGR
-  /// sequences while clipping its characters until the editor lays it out again.
-  private static func clippedInputRow(_ text: String, width: Int) -> String {
-    var result = ""
-    var used = 0
-    var index = text.startIndex
-    while index < text.endIndex {
-      let character = text[index]
-      if character == "\u{1B}" {
-        guard let end = text[index...].firstIndex(of: "m") else { break }
-        result += text[index...end]
-        index = text.index(after: end)
-        continue
-      }
-      let characterWidth = displayWidth(String(character))
-      guard used + characterWidth <= width else { break }
-      result.append(character)
-      used += characterWidth
-      index = text.index(after: index)
-    }
-    return result
   }
 
   /// Returns the best-guess output row without querying the terminal.

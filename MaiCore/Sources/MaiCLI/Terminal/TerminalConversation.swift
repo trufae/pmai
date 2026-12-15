@@ -9,7 +9,7 @@ enum TerminalConversationScope {
 }
 
 final class TerminalConversation {
-  var transcript = TerminalOutputBuffer()
+  var transcript = TerminalOutputBuffer(framesActivity: true)
   var messageLines: [(String, Int)] = []
   var historyWindow: ChatHistoryWindow?
   var historyLoader: (@Sendable (Bool) -> Void)?

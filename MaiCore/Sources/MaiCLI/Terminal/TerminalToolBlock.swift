@@ -12,51 +12,60 @@ struct TerminalToolBlock {
   func render(
     display: ToolResultDisplay, calls: ToolCallDisplay = .truncate, colors: Bool, width: Int = .max,
     showPendingCall: Bool = false, markdown: MarkdownTerminalRenderer? = nil
-  ) -> String {
+  ) -> (text: String, previewStart: Int?) {
+    let prefixWidth = TerminalThemeStyle.clippedRow(prefix, width: .max).cells
     func styled(_ text: String, color: TerminalThemeStyle,
       background: TerminalThemeStyle = .toolCallBackground, diff: Bool = false,
       truncate: Bool = false) -> String {
       var text = text.components(separatedBy: "\n").map { line in
-        truncate ? Self.truncatedCall(line, width: width, prefix: prefix) : line
+        truncate ? Self.truncatedCall(line, width: width - prefixWidth) : line
       }.joined(separator: "\n")
       if colors, background == .toolCallBackground, display != .icons, let call {
         text = Self.highlightedCall(text, call: call, display: calls, color: color)
       }
+      let visiblePrefix = truncate && prefixWidth >= width
+        ? TerminalThemeStyle.clippedRow(prefix, width: width - 1).text + "…" : prefix
       return TerminalThemeStyle.lineRoles(text, color: color, background: background, diff: diff).map { line in
         let markers =
           colors ? [line.background,
             background == .toolCallBackground ? .toolCallBold : nil, line.foreground]
             .compactMap { $0?.marker }.joined() : ""
-        let visiblePrefix = truncate && TerminalLineEditor.displayWidth(of: prefix) >= width
-          ? Self.truncatedCall(prefix + " ", width: width) : prefix
         return visiblePrefix + markers + line.text + (colors ? "\u{1B}[0m" : "")
       }.joined(separator: "\n")
     }
     if display == .icons {
-      return styled(
+      return (styled(
         ToolIcon.emoji(for: call?.name ?? ""),
-        color: result?.isError == true ? .errorForeground : .toolCallForeground)
+        color: result?.isError == true ? .errorForeground : .toolCallForeground), nil)
     }
     if display == .lines(0), let result {
       let label =
         call.map { String(ToolCallPreview.render($0, display: calls).dropFirst(2)) }
         ?? (result.isError ? "error" : "done")
-      return styled(
+      return (styled(
         "\(result.isError ? "✘" : "✔") \(label)",
-        color: result.isError ? .errorForeground : .toolCallForeground, truncate: calls == .truncate)
+        color: result.isError ? .errorForeground : .toolCallForeground, truncate: calls == .truncate), nil)
     }
     var output: [String] = []
     if let call, showPendingCall || display != .lines(0) || call.progress != nil || call.purpose != nil {
       output.append(styled(ToolCallPreview.render(call, display: calls), color: .toolCallForeground,
         truncate: calls == .truncate))
     }
+    var previewStart: Int?
     if let result {
-      var preview = ToolResultPreview.render(result, display: display, maxLineLength: max(1, width))
+      let contentWidth = max(1, width - prefixWidth)
+      let bounded = ToolResultPreview.clipsToWidth(result, display: display)
+      if bounded {
+        previewStart = output.reduce(0) { count, block in
+          count + 1 + block.filter { $0 == "\n" || $0 == "\r\n" }.count
+        }
+      }
+      var preview = ToolResultPreview.render(result, display: display, maxLineLength: contentWidth)
       if call?.name == MaiTodoTools.listName, !result.isError,
-        !ToolResultPreview.clipsToWidth(result, display: display), let markdown
+        !bounded, let markdown
       {
         var options = markdown.options
-        options.width = max(1, width - TerminalLineEditor.displayWidth(of: prefix))
+        options.width = contentWidth
         preview = MarkdownTerminalRenderer(theme: markdown.theme, options: options).render(preview)
       }
       output.append(
@@ -64,7 +73,7 @@ struct TerminalToolBlock {
           preview, color: result.isError ? .errorForeground : .toolResultForeground,
           background: .toolResultBackground, diff: true))
     }
-    return output.joined(separator: "\n")
+    return (output.joined(separator: "\n"), previewStart)
   }
 
   /// Apply semantic colors after clipping, preserving the status glyph and ellipsis.
@@ -89,7 +98,7 @@ struct TerminalToolBlock {
 
   /// Clip before styling, reserving cells for the child prefix and ellipsis.
   static func truncatedCall(_ text: String, width: Int, prefix: String = "") -> String {
-    let available = max(0, width - TerminalLineEditor.displayWidth(of: prefix))
+    let available = width - TerminalThemeStyle.clippedRow(prefix, width: .max).cells
     guard available > 0 else { return "" }
     guard TerminalLineEditor.displayWidth(of: text) > available else { return text }
     var used = 0
