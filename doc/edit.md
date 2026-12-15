@@ -31,7 +31,8 @@ so syntax highlighting and JSON checking work without configuration.
 
 `/edit input` or `<<!` opens an empty draft in the configured editor.
 `<<!vim` chooses vim just this time; editor arguments also work, for example
-`<<!code -w`. To edit text already in the REPL prompt, press Ctrl+X then Ctrl+E.
+`<<!code -w`. To edit text already in the REPL prompt, press Ctrl+X followed
+by Ctrl+E within 400 ms. Ctrl+X on its own closes the focused tab.
 After closing the editor, pmai previews the text and asks for `send`, `edit`
 (open it again), `back` (continue editing at the REPL), or `cancel`. Enter and
 Ctrl+C cancel. Cancellation restores the original prompt; an editor failure

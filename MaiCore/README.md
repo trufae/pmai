@@ -1160,8 +1160,10 @@ terminal width. `--no-markdown` or `ui.markdown off` prints replies verbatim,
 output that is not a terminal stays verbatim unless `--markdown` is given, and
 `NO_COLOR` keeps the structure without colors.
 Up/Down and `Ctrl+P`/`Ctrl+N` move between input lines and through history.
-`Ctrl+T` opens a new chat tab. `Ctrl+D` closes the current tab or
-exits pmai when only one tab is open. `Ctrl+R` starts an
+`Ctrl+T` opens a new chat tab. `Ctrl+X` closes the focused chat or subagent
+tab, just like clicking `[^x]` in buffer mode. Closing the last chat this way
+opens a fresh conversation. `Ctrl+D` closes the current chat tab or exits
+pmai when only one tab is open. `Ctrl+R` starts an
 incremental reverse search; type to narrow it, press `Ctrl+R` again for an older
 match, Return to submit it, or `Ctrl+G` to restore the original input. `Ctrl+A`
 and `Ctrl+E` move to the beginning and end of the line. `Ctrl+B` and `Ctrl+F`

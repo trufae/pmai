@@ -416,7 +416,7 @@ path.write_text('Edited in editor: ' + path.read_text())
                     send('/chat new Completion empty\r')
                     wait('> ')
                     send('/msg unpin \t\r')
-                    wait('Usage: /msg unpin INDEX|MESSAGE_ID')
+                    wait('No choices available.' if mode == 'buffer' else 'Usage: /msg unpin INDEX|MESSAGE_ID')
                     wait('> ')
                     def fresh_screen(label):
                         # Buffer repaints include old prompts and completion

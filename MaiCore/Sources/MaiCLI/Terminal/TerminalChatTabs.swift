@@ -13,6 +13,7 @@ enum REPLTabSelection: Sendable {
 
 /// Chat and agent rows on the alternate screen. Hit targets use terminal cell widths.
 struct TerminalChatTabs {
+  private static let closeButton = "[^x]"
   private static let spinnerFrames = ["/", "-", "\\", "|"]
   static var spinnerFrame: String {
     spinnerFrames[Int(ProcessInfo.processInfo.systemUptime * 10) % spinnerFrames.count]
@@ -132,7 +133,7 @@ struct TerminalChatTabs {
     guard width >= 2, !tabs.isEmpty else { return [] }
     let toggle = Cell(text: " = ", selected: viewOpen, action: .toggleView)
     let add = Cell(text: " + ", selected: false, action: .select(.new))
-    let close = "[x] "
+    let close = Self.closeButton + " "
     let closeWidth = close.count + 1
     let showsToggle = width >= 5
     let tabWidth = width - (showsToggle ? toggle.text.count : 0)
@@ -195,7 +196,7 @@ struct TerminalChatTabs {
     let available = tabWidth - heading.count - main.count
     let items = subtabs.agents
     let selectedIndex = items.firstIndex { $0.pid == subtabs.focused }
-    let close = " [x]"
+    let close = " " + Self.closeButton
     let markers = items.map { $0.status.marker(workingFrame: workingFrame) }
     let counts = items.map { " (\($0.childCount))" }
     let shortcuts = items.indices.map { agentShortcuts && $0 < 8 ? "^\($0 + 2) " : "" }

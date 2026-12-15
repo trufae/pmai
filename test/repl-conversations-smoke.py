@@ -314,8 +314,8 @@ def main(binary):
                 # The message goes to the fork immediately alongside the copied chat history.
                 send('/fork FORKED_TAB_REQUEST detail\r')
                 wait_for('✓ took')
-                wait_until(lambda: '^1 Tab parent [x]' in screen.get(1, '')
-                           and re.search(r'\^2 FORKED_TAB_REQUEST.*\[x\]', screen[1]))
+                wait_until(lambda: '^1 Tab parent [^x]' in screen.get(1, '')
+                           and re.search(r'\^2 FORKED_TAB_REQUEST.*\[\^x\]', screen[1]))
                 assert users(requests[-1]) == ['ROOT_REQUEST', 'FORKED_TAB_REQUEST detail'], requests[-1]
                 assert any(m['role'] == 'assistant' and 'ANSWER_ROOT_REQUEST' in m['content']
                            for m in requests[-1]['messages']), requests[-1]
@@ -330,8 +330,8 @@ def main(binary):
 
                 def close_agent(name):
                     start = screen[2].index(name)
-                    close = screen[2].index('[x]', start)
-                    click_tab(name, offset=close - start + 1, row=2)
+                    close = screen[2].index('[^x]', start)
+                    click_tab(name, offset=close - start + 2, row=2)
 
                 close_agent('Second child')
                 wait_until(lambda: 'Second child' not in screen[2] and '#2> ' in screen[26])
@@ -345,7 +345,7 @@ def main(binary):
                 wait_for('Interrupt and close agent')
                 send('\r')  # Cancel is selected by default.
                 wait_for(agent_prompt)
-                close_agent('Close test')
+                send('\x1b[120;5u')  # Ctrl+X on the focused subagent, via the kitty protocol.
                 wait_for('Interrupt and close agent')
                 send('\x1b[B\r')
                 wait_until(lambda: prompt in screen[26] and 'Close test' not in screen[2])
@@ -368,11 +368,11 @@ def main(binary):
 
                 tab_home = root / 'tab-home'
                 master_old = master
-                master, process = launch(home=tab_home, columns=67)
+                master, process = launch(home=tab_home, columns=69)
                 os.close(master_old)
                 captured.clear()
                 screen.clear()
-                wait_until(lambda: '^1 New chat [x]' in screen.get(1, '') and prompt in screen.get(26, ''))
+                wait_until(lambda: '^1 New chat [^x]' in screen.get(1, '') and prompt in screen.get(26, ''))
                 send('unsent first tab\x14')  # Ctrl+T opens a fresh tab without submitting the draft.
                 wait_until(lambda: '^2 New chat' in screen.get(1, '') and 'unsent first tab' not in screen[26])
                 send('/chat rename Beta\r')
@@ -437,14 +437,18 @@ def main(binary):
                 wait_until(lambda: '^1 Alpha' in screen.get(1, ''))
                 send('draft before close')
                 wait_until(lambda: screen[26].rstrip().endswith('draft before close'))
-                click_tab('Beta [x]', offset=len('Beta '))
+                click_tab('Beta [^x]', offset=len('Beta '))
                 wait_for('Close tab 2 “Beta”?')
                 send('\r preserved')
                 wait_until(lambda: screen[26].rstrip().endswith('draft before close preserved'))
-                assert '^1 Alpha' in screen[1] and 'Beta [x]' in screen[1], screen
+                assert '^1 Alpha' in screen[1] and 'Beta [^x]' in screen[1], screen
+                send('\x18')  # Ctrl+X targets the focused chat, even with a draft.
+                wait_for('Close tab 1 “Alpha”?')
+                send('\r')
+                wait_for('draft before close preserved')
                 send('\x7f' * len('draft before close preserved'))
                 wait_until(lambda: screen[26].rstrip().endswith(prompt.rstrip()))
-                click_tab('Beta [x]', offset=len('Beta '))
+                click_tab('Beta [^x]', offset=len('Beta '))
                 wait_for('Close tab 2 “Beta”?')
                 send('\x1b[B\r')
                 wait_for('Closed tab 2.')
@@ -480,10 +484,8 @@ def main(binary):
                 wait_for('Close tab 2 “A longer third tab”?')
                 send('\x1b[B\r')
                 wait_for('Closed tab 2.')
-                click_tab('A longer second tab [x]', offset=len('A longer second tab '))
-                wait_for('Close tab 1 “A longer second tab”?')
-                send('\x1b[B\r')
-                wait_until(lambda: '^1 New chat [x]' in screen.get(1, ''))
+                send('\x18\x1b[B\r')  # Confirm immediately, even when the keys arrive together.
+                wait_until(lambda: '^1 New chat [^x]' in screen.get(1, ''))
                 send('\x1b[116;5u')  # Ctrl+T using kitty's keyboard protocol.
                 wait_until(lambda: '^2 New chat' in screen.get(1, ''))
                 send('\x04')

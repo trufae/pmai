@@ -296,6 +296,14 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     lock.withLock { processConversations[pid] = id }
   }
 
+  var focusedTabClose: REPLTabSelection? {
+    lock.withLock {
+      guard let chat = chatTabs.selected else { return nil }
+      if let pid = chatTabs.subtabs.focused { return .closeAgent(chatID: chat, pid: pid) }
+      return .close(chat)
+    }
+  }
+
   /// Resolve the key against the same ordering and active row shown on screen.
   func numberedTabShortcut(_ number: Int, allowsAgents: Bool) -> TerminalChatTabs.Action? {
     lock.withLock {

@@ -254,6 +254,7 @@ final class TerminalLineEditor {
     case backTab
     case switchAgent(REPLAgentSwitch)
     case switchTab(REPLTabSelection)
+    case editDraft
     case exitREPL
     case mouse(TerminalMouseEvent)
     /// Shift+Enter or Alt+Enter: a line break inside the input.
@@ -303,6 +304,7 @@ final class TerminalLineEditor {
   private var dialogCancelled: (() -> Bool)?
   /// Bytes read ahead of the editor, consumed before the terminal is read.
   private var typeahead: [UInt8] = []
+  private var pendingKey: Key?
   /// The rotation Tab is walking, and the full matches it came from, kept
   /// while the input still belongs to it.
   private var completionMenu: CompletionMenu?
@@ -728,7 +730,6 @@ final class TerminalLineEditor {
     }
 
     var viewSearch: [UInt8]?
-    var editorPrefix = false
     while let key = readKey() {
       if case .exitREPL = key {
         if viewSearch != nil { surface?.setViewSearching(false) }
@@ -743,21 +744,6 @@ final class TerminalLineEditor {
           redraw(prompt: prompt, bytes: bytes, cursor: cursor)
         }
         continue
-      }
-      if editorPrefix, case .byte(5) = key {
-        editorPrefix = false
-        guard tracksPromptUpdates, !activePrompt.isModal, continuationPrompt == nil else {
-          surface?.bell()
-          continue
-        }
-        wantsExternalEditor = true
-        dismissCompletion()
-        surface?.acceptInput(styled: "")
-        return String(decoding: bytes, as: UTF8.self)
-      }
-      switch key {
-      case .refreshPrompt: break
-      default: editorPrefix = false
       }
       if case .refreshPrompt = key,
         promptLock.withLock({
@@ -990,8 +976,6 @@ final class TerminalLineEditor {
           cursor = start
           historyIndex = nil
           redraw(prompt: prompt, bytes: bytes, cursor: cursor)
-        case 24:  // Ctrl+X Ctrl+E: edit the current draft externally.
-          editorPrefix = true
         case 26:  // Ctrl+Z
           surface?.suspendProcess()
           drawSeparator(separator)
@@ -1015,6 +999,10 @@ final class TerminalLineEditor {
           guard byte >= 32 else { continue }
           insert(readCharacter(startingWith: byte))
         }
+      case .editDraft:
+        wantsExternalEditor = true
+        surface?.acceptInput(styled: "")
+        return String(decoding: bytes, as: UTF8.self)
       case .switchTab(let selection):
         handleTabSelection(selection)
       case .switchAgent(let selection):
@@ -1105,12 +1093,31 @@ final class TerminalLineEditor {
   }
 
   private func readKey() -> Key? {
-    guard let byte = readByte(interruptForPrompt: true) else {
+    let key: Key
+    if let pendingKey {
+      // Let a close dialog park the prompt before consuming its first key.
+      if hasPromptUpdate { return .refreshPrompt }
+      self.pendingKey = nil
+      key = pendingKey
+    } else if let byte = readByte(interruptForPrompt: true) {
+      key = byte == 27 ? readEscapeSequence() : .byte(byte)
+    } else {
       if hasPromptUpdate { return .refreshPrompt }
       return hasSizeChange ? .resize : nil
     }
-    let key = byte == 27 ? readEscapeSequence() : .byte(byte)
-    guard tracksPromptUpdates, onTabSwitch != nil, continuationPrompt == nil else { return key }
+    guard tracksPromptUpdates, continuationPrompt == nil else { return key }
+    if case .byte(24) = key {  // Ctrl+X
+      let close = (surface as? TerminalScreen)?.focusedTabClose
+      // Keep Ctrl+X Ctrl+E for the draft editor. Any other key belongs to
+      // the close confirmation, including arrows reported as escape sequences.
+      if !activePrompt.isModal, let byte = readByte(timeoutMilliseconds: 400) {
+        let next: Key = byte == 27 ? readEscapeSequence() : .byte(byte)
+        if case .byte(5) = next { return .editDraft }
+        pendingKey = next
+      }
+      return close.map(Key.switchTab) ?? .ignored
+    }
+    guard onTabSwitch != nil else { return key }
     switch key {
     case .byte(20):  // Ctrl+T
       return .switchTab(.new)
@@ -1448,7 +1455,7 @@ final class TerminalLineEditor {
           historyIndex: state.matchIndex,
           cursor: previousCharacterStart(in: selection, before: selection.count))
       case .right, .up, .down, .globalHistory, .home, .end, .delete, .newline, .paste, .backTab,
-        .switchAgent, .escape, .ignored:
+        .switchAgent, .editDraft, .escape, .ignored:
         return .accepted(
           line: selection,
           historyIndex: state.matchIndex,

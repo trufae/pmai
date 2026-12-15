@@ -627,7 +627,7 @@ extension MaiCLI {
       Shift+Enter adds a line (Alt+Enter or Ctrl+J where the terminal sends Enter for it)
       A paste keeps its lines · Enter sends the whole text
       /set ui.line multi wraps input; single shows one scrolling row with a line counter
-      Ctrl+X Ctrl+E edits the current draft in your editor, then asks before sending
+      Press Ctrl+X then Ctrl+E in quick succession to open the draft in your editor
       Tab selects the next completion · Shift+Tab selects the previous completion
       File arguments complete paths; a directory's trailing / lets you keep browsing
       Up/Down or Ctrl+P/Ctrl+N move between lines, then recall input for this chat or agent
@@ -639,7 +639,8 @@ extension MaiCLI {
       Ctrl+L clear the screen, keeping the input
       Ctrl+W delete word · Ctrl+C or /stop interrupt the run · Ctrl+Z suspend
       Voice: Ctrl+Space records/sends · Ctrl+G discards
-      Ctrl+T opens a new chat tab · Ctrl+D closes the current tab or exits on the last tab
+      Ctrl+T opens a chat tab · Ctrl+X closes the focused chat or subagent tab
+      Ctrl+D closes the current chat tab or exits on the last tab
       In buffer mode, click either pane to focus it. The mouse wheel scrolls the pane under the pointer.
       Tab on an empty prompt focuses /view; j/k scroll, J/K page, g/G top/bottom, Space layout, Enter fullscreen, / search, v/V resize, q closes
       Alt+1…9 selects an agent slot · Ctrl+Left/Right cycles agent conversations
@@ -963,14 +964,15 @@ extension MaiCLI {
     /tab title TEXT|none  Set or clear the current tab's temporary title
 
     Buffer mode shows tabs on row 1. Click a tab to switch or + to open one.
-    Clicking [x] or using /tab close asks for confirmation in buffer mode. Cancel is selected by default.
+    Click [^x] to close a tab or press Ctrl+X to close the focused chat or subagent tab.
+    In buffer mode, closing a chat this way or with /tab close asks for confirmation.
+    Cancel is selected by default. Closing the last chat this way opens a fresh conversation.
     Scroll over the strip or click ‹ and › to reveal more tabs.
     Ctrl+T opens a new tab. Ctrl+D closes the current tab or exits on the last tab.
     Ctrl+1 through Ctrl+9 select a tab on the numbered row. With subagents open,
     Ctrl+0 moves the numbers between rows. On the subagent row, Ctrl+1 selects Main.
     /tab fork keeps both chats open. Each chat can continue independently.
     A running reply finishes in its own chat, even after its tab closes.
-    Clicking [x] or using /tab close on the last tab opens a fresh conversation.
     """
 
   static let chatHelp: String = """
