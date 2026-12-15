@@ -1204,12 +1204,12 @@ extension MaiCLI {
     """
 
   static let todoHelp: String = """
-    The project's todo list is stored as todo.md, a Markdown task list the
-    agent plans with and ticks off through the todo_list, todo_add, and
-    todo_done tools. It survives across chats, and editing the file by hand
-    is fine: every command and tool call reads it afresh.
+    Each project keeps its own Markdown todo.md across chats. A separate
+    global-todo.md in the pmai home is shared across projects. Commands and
+    tools read these files afresh, so you can also edit them by hand.
 
-      /todo                      Show the list, numbered
+      /todo                      Show the project's numbered list
+      /todo global               Show the shared list
       /todo add TEXT             Append one pending item
       /todo done NUMBER|TEXT     Mark an item done by number or title fragment
       /todo del NUMBER|TEXT      Drop an item by number or title fragment
@@ -1218,8 +1218,10 @@ extension MaiCLI {
       /todo clear                Remove every item
       /todo path                 Print where the file lives
 
+    Add global before any action, for example /todo global add Update the docs.
     Negative item numbers count from the end: /todo done -1 completes the last item.
-    Enable the tools for an agent with /tools enable todo.
+    The todo_list, todo_add, and todo_done tools accept scope local (default)
+    or global. Enable them for an agent with /tools enable todo.
     """
 
   static let skillsHelp: String = """

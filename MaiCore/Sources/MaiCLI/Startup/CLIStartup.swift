@@ -310,11 +310,11 @@ extension MaiCLI {
         if environment[WebXDCAuthoringTools.workerEnvironmentKey] == "1", environment["PMAI_BOX_ID"] == nil {
           try await runtime.register(tools: WebXDCAuthoringTools.makeTools(store: WebXDCAuthoringTools.store(in: home)))
         }
-        try await registerTodoTools(in: runtime) {
+        try await registerTodoTools(in: runtime, home: home) {
           try home.todoURL(atWorkingDirectory: AgentExecutionScope.directory, createProject: true)
         }
       } else {
-        try await registerTodoTools(in: runtime) { todoState.url }
+        try await registerTodoTools(in: runtime, home: home) { todoState.url(for: .local) }
       }
       try await runtime.register(tools: MaiContextTools.makeTools(supervisor: runtime.supervisor))
       try await registerSkillTools(in: runtime, state: skillState)

@@ -186,6 +186,7 @@ extension ChatFileStore where Chat == AgentChat {
 ///     ~/.pmai/projects.json              index of known projects
 ///     ~/.pmai/history.json               editable input history
 ///     ~/.pmai/stats.json                 tokens/s and time in use per provider:model
+///     ~/.pmai/global-todo.md             the todo list shared across projects
 ///     <workdir>/.pmai/project.json       the project's own id, name, and tint
 ///     <workdir>/.pmai/settings.json      project-local CLI settings
 ///     <workdir>/.pmai/chats/<id>.json    one file per chat
@@ -344,6 +345,10 @@ public struct AgentHome: Sendable {
   /// The project's todo list, beside its chats.
   public func todoURL(for project: AgentProject) -> URL {
     storageDirectory(for: project).appendingPathComponent(AgentTodoList.filename)
+  }
+
+  public var globalTodoURL: URL {
+    rootURL.appendingPathComponent("global-todo.md")
   }
 
   /// Resolve the same list for an ACP workspace even when the worker was

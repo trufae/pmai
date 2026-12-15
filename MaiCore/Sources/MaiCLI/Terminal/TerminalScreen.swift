@@ -494,8 +494,8 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     lock.withLock { view?.needsMessages == true }
   }
 
-  var viewNeedsTodo: Bool {
-    lock.withLock { view?.source == .todo }
+  var viewTodoScope: AgentTodoScope? {
+    lock.withLock { view?.source.todoScope }
   }
 
   func updateViewTodo(_ text: String) {
@@ -2426,7 +2426,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
 
   private func updateViewBuffer() {
     guard let source = view?.source else { return }
-    if view?.needsMessages == true || source == .todo || source == .jobs || source == .history || source == .diffs || source == .prompt || source == .sessions || source == .forks { return }
+    if view?.needsMessages == true || source.todoScope != nil || source == .jobs || source == .history || source == .diffs || source == .prompt || source == .sessions || source == .forks { return }
     if source == .conversations {
       let ids = Set(conversations.keys.filter { $0 != "initial" && $0 != selectedConversation })
       if aggregateOrder.contains(where: { !ids.contains($0) }) {

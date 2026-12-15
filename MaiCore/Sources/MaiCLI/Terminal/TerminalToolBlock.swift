@@ -1,5 +1,6 @@
 import Foundation
 import MaiCore
+import MaiMarkdown
 
 /// Complete tool data is retained independently of its current preview size.
 struct TerminalToolBlock {
@@ -10,7 +11,7 @@ struct TerminalToolBlock {
 
   func render(
     display: ToolResultDisplay, calls: ToolCallDisplay = .truncate, colors: Bool, width: Int = .max,
-    showPendingCall: Bool = false
+    showPendingCall: Bool = false, markdown: MarkdownTerminalRenderer? = nil
   ) -> String {
     func styled(_ text: String, color: TerminalThemeStyle,
       background: TerminalThemeStyle = .toolCallBackground, diff: Bool = false,
@@ -50,10 +51,17 @@ struct TerminalToolBlock {
         truncate: calls == .truncate))
     }
     if let result {
+      var preview = ToolResultPreview.render(result, display: display, maxLineLength: max(1, width))
+      if call?.name == MaiTodoTools.listName, !result.isError,
+        !ToolResultPreview.clipsToWidth(result, display: display), let markdown
+      {
+        var options = markdown.options
+        options.width = max(1, width - TerminalLineEditor.displayWidth(of: prefix))
+        preview = MarkdownTerminalRenderer(theme: markdown.theme, options: options).render(preview)
+      }
       output.append(
         styled(
-          ToolResultPreview.render(result, display: display, maxLineLength: max(1, width)),
-          color: result.isError ? .errorForeground : .toolResultForeground,
+          preview, color: result.isError ? .errorForeground : .toolResultForeground,
           background: .toolResultBackground, diff: true))
     }
     return output.joined(separator: "\n")

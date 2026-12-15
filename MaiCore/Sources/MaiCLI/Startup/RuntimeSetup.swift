@@ -216,14 +216,14 @@ extension MaiCLI {
     }
   }
 
-  /// Exposes the shared `todo_*` tools over the current project's list file.
+  /// Exposes the shared `todo_*` tools over the project and home lists.
   /// Like the memory tools they are registered before agents are filtered
   /// against the known tool names, so an agent may list them like any other.
   static func registerTodoTools(
-    in runtime: AgentRuntime,
+    in runtime: AgentRuntime, home: AgentHome,
     url: @escaping @Sendable () throws -> URL?
   ) async throws {
-    for tool in MaiTodoTools.makeTools(url: url) {
+    for tool in MaiTodoTools.makeTools(globalURL: home.globalTodoURL, url: url) {
       try await runtime.register(tool: tool)
     }
   }

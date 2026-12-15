@@ -7,7 +7,8 @@ extension MaiCLI {
     ("tools", "tools"), ("off", "Close view"), ("current", "current conversation"),
     ("main", "main"), ("agents", "agent conversations"), ("sessions", "sessions"),
     ("forks", "conversation forks"), ("pins", "pinned messages"), ("log", "message log"),
-    ("history", "input history"), ("todo", "project todo"), ("jobs", "jobs · live 2s"),
+    ("history", "input history"), ("todo", "project todo"), ("todo global", "global todo"),
+    ("jobs", "jobs · live 2s"),
     ("iconlog", "tool icons"), ("thinking", "thinking"), ("voice", "voice"), ("diffs", "git diff"),
   ]
 
@@ -28,7 +29,8 @@ extension MaiCLI {
     case "history" where rest.isEmpty: return (.history, "input history")
     case "log" where rest.isEmpty: return (.log, "message log")
     case "voice" where rest.isEmpty: return (.voice, "voice")
-    case "todo" where rest.isEmpty: return (.todo, "project todo")
+    case "todo" where rest.isEmpty || rest.lowercased() == "local": return (.todo, "project todo")
+    case "todo" where rest.lowercased() == "global": return (.globalTodo, "global todo")
     case "jobs" where rest.isEmpty: return (.jobs, "jobs · live 2s")
     case "sessions" where rest.isEmpty: return (.sessions, "sessions")
     case "forks" where rest.isEmpty: return (.forks, "conversation forks")
@@ -95,6 +97,7 @@ extension MaiCLI {
     /view log              Show the first line of every message as role: text
     /view history          Show saved inputs, as in /history
     /view todo             Show the project's todo list, as in /todo
+    /view todo global      Show the shared todo list
     /view jobs             Watch jobs, states, elapsed time and usage, refreshed every 2 seconds
     /view sessions         Show this tab's session tree in a clickable sidebar
     /view forks            Show the parent chat and related conversation forks

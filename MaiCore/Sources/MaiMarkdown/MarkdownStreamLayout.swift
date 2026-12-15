@@ -24,8 +24,7 @@ public struct MarkdownLayoutOptions: Equatable, Sendable {
 
   /// The checkbox used by Markdown tasks and numbered todo listings.
   public func taskMarker(checked: Bool) -> String {
-    // Pad the symbol glyph so it leaves a visible gap before the caller's separator.
-    if unicode { return checked ? "􁁛 " : "􀟈 " }
+    if unicode { return checked ? "✅" : "☐ " }
     return checked ? "[x]" : "[ ]"
   }
 }
@@ -174,8 +173,9 @@ public struct MarkdownStreamLayout: Equatable, Sendable {
       codeColumn = 0
       return [.spans([fenceSpan(opening: true, language: language)]), .lineBreak]
     case .decided(let lineBase, let contentStart):
-      return markerEvents(lineBase)
-        + contentEvents(String(chars[contentStart...]), base: lineBase, started: false) + end
+      let text = String(chars[contentStart...])
+      if lineBase.isTask { return taskEvents(text, base: lineBase) + end }
+      return markerEvents(lineBase) + contentEvents(text, base: lineBase, started: false) + end
     case .needMore, .hold:
       return contentEvents(line, base: .paragraph, started: false) + end
     }
@@ -193,6 +193,10 @@ public struct MarkdownStreamLayout: Equatable, Sendable {
         held = true
         return []
       case .decided(let lineBase, let contentStart):
+        if lineBase.isTask {
+          held = true
+          return []
+        }
         base = lineBase
         events += markerEvents(lineBase)
         pending.removeFirst(contentStart)
@@ -327,6 +331,13 @@ public struct MarkdownStreamLayout: Equatable, Sendable {
       return [
         .spans([MarkdownSpan(indentation(indent) + box + " ", role: .taskMarker(checked: checked))])
       ]
+    case .numberedTask(let indent, let label, let checked):
+      let number = String(label.dropLast())
+      let padding = String(repeating: " ", count: max(0, 2 - number.count))
+      return [.spans([
+        MarkdownSpan(indentation(indent) + padding + number + "  ", role: .listMarker),
+        MarkdownSpan(options.taskMarker(checked: checked) + " ", role: .taskMarker(checked: checked)),
+      ])]
     case .footnote(let key):
       return [.spans([MarkdownSpan("[^\(key)] ", role: .footnoteLabel)])]
     }
@@ -334,6 +345,24 @@ public struct MarkdownStreamLayout: Equatable, Sendable {
 
   private func indentation(_ level: Int) -> String {
     String(repeating: " ", count: 2 * level)
+  }
+
+  private mutating func taskEvents(_ text: String, base: MarkdownLineBase) -> [MarkdownLayoutEvent] {
+    hasWidthDependentOutput = true
+    let marker = markerEvents(base)
+    guard case .spans(let prefix)? = marker.first else { return marker }
+    let indent = MarkdownDisplayWidth.width(of: prefix)
+    let width = options.width - indent
+    guard width >= 2 else { return marker + contentEvents(text, base: base, started: false) }
+    let spans = MarkdownSpan.spans(
+      for: MarkdownInlineParser.runs(from: text), role: .body, linkDestinations: options.linkDestinations)
+    let continuation = MarkdownSpan(String(repeating: " ", count: indent))
+    var events: [MarkdownLayoutEvent] = []
+    for (index, row) in MarkdownTableLayout.wrap(spans, width: width).enumerated() {
+      if index > 0 { events.append(.lineBreak) }
+      events.append(.spans((index == 0 ? prefix : [continuation]) + row))
+    }
+    return events
   }
 
   private func contentEvents(

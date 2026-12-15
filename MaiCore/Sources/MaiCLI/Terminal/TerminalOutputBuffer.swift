@@ -402,6 +402,9 @@ struct TerminalOutputBuffer {
     markdownRenderer?.options.wrapCode = false
     for index in thinkingBlocks.keys { invalidateLine(index) }
     for index in userBlocks.keys { invalidateLine(index) }
+    for (index, tool) in toolBlocks where tool.call?.name == MaiTodoTools.listName {
+      invalidateLine(index)
+    }
     for index in replyBlocks.keys {
       replyBlocks[index]?.width = 0
       invalidateLine(index)
@@ -784,7 +787,7 @@ struct TerminalOutputBuffer {
         }.joined()
       } else if !isHeader || expanded {
         text = tool.render(display: tools, calls: toolCalls, colors: colors != nil, width: width,
-          showPendingCall: isGroup)
+          showPendingCall: isGroup, markdown: markdownRenderer)
       }
       if isHeader {
         let summary: (text: String, failed: Bool)

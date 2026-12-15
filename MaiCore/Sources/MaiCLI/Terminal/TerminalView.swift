@@ -14,12 +14,21 @@ enum TerminalViewSource: Equatable {
   case pins
   case log
   case todo
+  case globalTodo
   case jobs
   case iconlog
   case tools(String?)
   case diffs
   case history
   case prompt
+
+  var todoScope: AgentTodoScope? {
+    switch self {
+    case .todo: .local
+    case .globalTodo: .global
+    default: nil
+    }
+  }
 
   var selection: TerminalOutputSelection {
     switch self {
@@ -143,10 +152,16 @@ struct TerminalView {
   var needsMessages: Bool { source == .pins || source == .log }
 
   mutating func updateTodo(_ text: String) {
-    guard source == .todo, todoText != text else { return }
+    guard source.todoScope != nil, todoText != text else { return }
     todoText = text
     var output = TerminalOutputBuffer()
-    output.append(text)
+    if let markdown {
+      output.configureMarkdown(markdown)
+      let block = output.appendReply(text)
+      output.finishReply(block)
+    } else {
+      output.append(text)
+    }
     buffer.updateView(from: output, selection: .all)
   }
 
@@ -185,8 +200,13 @@ struct TerminalView {
   }
 
   mutating func configureMarkdown(_ renderer: MarkdownTerminalRenderer?) {
+    let enabledChanged = (markdown == nil) != (renderer == nil)
     markdown = renderer
     buffer.configureMarkdown(renderer)
+    if enabledChanged, let todoText {
+      self.todoText = nil
+      updateTodo(todoText)
+    }
   }
 
   /// Leave a separator and at least one row for the main conversation.

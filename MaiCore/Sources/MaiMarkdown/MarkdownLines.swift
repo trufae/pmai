@@ -23,12 +23,20 @@ public enum MarkdownLineBase: Equatable, Sendable {
   case bullet(indent: Int)
   case ordered(indent: Int, label: String)
   case task(indent: Int, checked: Bool)
+  case numberedTask(indent: Int, label: String, checked: Bool)
   case footnote(key: String)
 
   /// Whether the whitespace between the marker and the content is dropped.
   var trimsLeadingContent: Bool {
     if case .paragraph = self { return false }
     return true
+  }
+
+  var isTask: Bool {
+    switch self {
+    case .task, .numberedTask: true
+    default: false
+    }
   }
 }
 
@@ -71,6 +79,9 @@ public enum MarkdownLineClassifier {
         return .ordered(indent: indent, label: label, text: content)
       case .task(let indent, let checked):
         return .task(indent: indent, checked: checked, text: content)
+      case .numberedTask(let indent, let label, _):
+        let body = String(chars[(contentStart - 3)...])
+        return .ordered(indent: indent, label: label, text: body)
       case .footnote(let key): return .footnote(key: key, text: content)
       }
     }
@@ -131,24 +142,9 @@ public enum MarkdownLineClassifier {
       guard markers == 1, first != "_", isSpace(chars[markerEnd]) else {
         return .decided(.paragraph, contentStart: 0)
       }
-      if chars[afterSpaces] == "[" {
-        guard afterSpaces + 2 < chars.count else {
-          return complete ? .decided(.bullet(indent: level), contentStart: afterSpaces) : .needMore
-        }
-        let mark = chars[afterSpaces + 1]
-        if mark == " " || mark == "x" || mark == "X", chars[afterSpaces + 2] == "]" {
-          let boxEnd = afterSpaces + 3
-          if boxEnd == chars.count {
-            return complete
-              ? .decided(.task(indent: level, checked: mark != " "), contentStart: boxEnd)
-              : .needMore
-          }
-          if isSpace(chars[boxEnd]) {
-            return .decided(.task(indent: level, checked: mark != " "), contentStart: boxEnd)
-          }
-        }
-      }
-      return .decided(.bullet(indent: level), contentStart: afterSpaces)
+      return taskMarker(chars, at: afterSpaces, complete: complete) {
+        .task(indent: level, checked: $0)
+      } ?? .decided(.bullet(indent: level), contentStart: afterSpaces)
 
     case "0"..."9":
       var end = index
@@ -164,8 +160,16 @@ public enum MarkdownLineClassifier {
         return complete ? .decided(.paragraph, contentStart: 0) : .needMore
       }
       guard isSpace(chars[end + 1]) else { return .decided(.paragraph, contentStart: 0) }
-      return .decided(
-        .ordered(indent: level, label: String(chars[index...end])), contentStart: end + 1)
+      let label = String(chars[index...end])
+      let contentStart = chars[(end + 1)...].firstIndex { !isSpace($0) }
+      if let contentStart {
+        if let task = taskMarker(chars, at: contentStart, complete: complete, base: {
+          .numberedTask(indent: level, label: label, checked: $0)
+        }) { return task }
+      } else if !complete {
+        return .needMore
+      }
+      return .decided(.ordered(indent: level, label: label), contentStart: end + 1)
 
     case "|":
       return .hold
@@ -194,6 +198,19 @@ public enum MarkdownLineClassifier {
     default:
       return .decided(.paragraph, contentStart: 0)
     }
+  }
+
+  private static func taskMarker(
+    _ chars: [Character], at start: Int, complete: Bool, base: (Bool) -> MarkdownLineBase
+  ) -> MarkdownLineAnalysis? {
+    guard chars[start] == "[" else { return nil }
+    guard start + 2 < chars.count else { return complete ? nil : .needMore }
+    let mark = chars[start + 1]
+    guard (mark == " " || mark == "x" || mark == "X"), chars[start + 2] == "]" else { return nil }
+    let end = start + 3
+    if end == chars.count, !complete { return .needMore }
+    guard end == chars.count || isSpace(chars[end]) else { return nil }
+    return .decided(base(mark != " "), contentStart: end)
   }
 
   private static func run(of char: Character, from start: Int, in chars: [Character]) -> Int {

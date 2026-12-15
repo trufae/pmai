@@ -690,8 +690,8 @@ extension MaiCLI {
         }
         screen.updateViewMessages(messages)
       }
-      if screen.viewNeedsTodo {
-        screen.updateViewTodo(await terminal.renderTodoList(services.todo.current))
+      if let scope = screen.viewTodoScope {
+        screen.updateViewTodo(services.todo.current(in: scope).listing)
       }
       if screen.viewNeedsPrompt {
         if case .agent(let pid) = loop.focus {

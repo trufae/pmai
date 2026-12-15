@@ -18,9 +18,8 @@ public struct AgentTodoItem: Identifiable, Codable, Equatable, Sendable {
 /// The tasks an agent and the person it works with are tracking: what is
 /// still to do and what is already done, in the order it was planned.
 ///
-/// pmai keeps `todo.md` in each project's storage and PocketMai keeps one in
-/// its settings, but the list, the Markdown it is stored as, and the tools
-/// that drive it are all here, so both hosts behave the same.
+/// pmai keeps separate Markdown lists for projects and the home directory.
+/// PocketMai's native tools keep their device list in settings.
 public struct AgentTodoList: Codable, Equatable, Sendable {
   /// Markdown, not JSON: a GitHub task list people can read and edit by hand.
   public static let filename = "todo.md"
@@ -192,11 +191,14 @@ public struct AgentTodoList: Codable, Equatable, Sendable {
   }
 }
 
-/// Tools that let an agent keep a task list: plan the steps of a piece of
-/// work, see what is left, and tick items off as it goes.
+public enum AgentTodoScope: String, CaseIterable, Sendable {
+  case local, global
+}
+
+/// Tools that let an agent plan the steps of a piece of work, see what is
+/// left, and tick items off as it goes.
 ///
-/// The caller owns the list — pmai a file, PocketMai its settings — and
-/// passes it in by reference, so nothing here needs to know where it lives.
+/// The caller can supply a list directly or resolve it from a file by scope.
 public enum MaiTodoTools {
   public static let listName = "todo_list"
   public static let addName = "todo_add"
@@ -213,14 +215,14 @@ public enum MaiTodoTools {
     description:
       "Keep a task list for work of several steps, so nothing is lost across turns or chats: todo_add "
       + "plans the items (one title per line), todo_list shows what is done and what is left, todo_done "
-      + "ticks items off by number or title. The list belongs to the project and persists between "
-      + "chats; a short task does not need one.",
+      + "ticks items off by number or title. The default list belongs to the project and persists "
+      + "between chats. Use global scope for work shared across projects.",
     toolNames: Set(toolNames))
 
   public static let definitions: [ToolDefinition] = [
     ToolDefinition(
       name: listName,
-      description: "List this project's todo items, numbered, [x] marking the done ones.",
+      description: "List todo items, numbered, with [x] marking completed items.",
       parameters: [],
       annotations: ToolAnnotations(
         readOnly: true, idempotent: true, openWorld: false, approval: .automatic)),
@@ -249,6 +251,21 @@ public enum MaiTodoTools {
         readOnly: false, idempotent: true, openWorld: false, approval: .automatic)),
   ]
 
+  private static let scopedDefinitions = definitions.map { definition in
+    var definition = definition
+    var schema = definition.inputSchema.objectValue ?? [:]
+    var properties = schema["properties"]?.objectValue ?? [:]
+    properties["scope"] = .object([
+      "type": .string("string"),
+      "enum": .array(AgentTodoScope.allCases.map { .string($0.rawValue) }),
+      "default": .string(AgentTodoScope.local.rawValue),
+      "description": .string("Use local for this project or global for the list shared across projects. Defaults to local."),
+    ])
+    schema["properties"] = .object(properties)
+    definition.inputSchema = .object(schema)
+    return definition
+  }
+
   public static func execute(
     name: String,
     arguments: [String: JSONValue],
@@ -262,22 +279,34 @@ public enum MaiTodoTools {
     }
   }
 
-  /// The tools over a list kept in a file the person may edit between calls,
-  /// so every call reads the file afresh and writes it back when it changed.
-  /// `url` answers nil while no list is available, such as before a project
-  /// is open.
-  public static func makeTools(url: @escaping @Sendable () throws -> URL?) -> [any AgentTool] {
-    definitions.map { definition in
+  /// Read the chosen file afresh on each call. The local resolver can return
+  /// nil when no project is open. Supplying a global URL enables both scopes.
+  public static func makeTools(
+    globalURL: URL? = nil, url: @escaping @Sendable () throws -> URL?
+  ) -> [any AgentTool] {
+    (globalURL == nil ? definitions : scopedDefinitions).map { definition in
       ClosureTool(definition: definition) { arguments, _ in
-        guard let url = try url() else {
-          return ToolOutput(text: "Error: no project is open, so there is no todo list.", isError: true)
+        let fields = arguments.objectValue ?? [:]
+        let scope: AgentTodoScope
+        if let value = fields["scope"], value != .null {
+          guard let name = value.stringValue, let requested = AgentTodoScope(rawValue: name) else {
+            return ToolOutput(text: "Error: scope must be local or global.", isError: true)
+          }
+          scope = requested
+        } else {
+          scope = .local
+        }
+        let target = scope == .local ? try url() : globalURL
+        guard let target else {
+          let reason = scope == .local ? "no project is open, so there is no todo list." : "no global todo list is available."
+          return ToolOutput(text: "Error: \(reason)", isError: true)
         }
         let text: String
         if definition.name == listName {
-          text = try AgentTodoList.load(from: url).listing
+          text = try AgentTodoList.load(from: target).listing
         } else {
-          text = try await AgentTodoList.updateFile(at: url) { list in
-            execute(name: definition.name, arguments: arguments.objectValue ?? [:], list: &list)
+          text = try await AgentTodoList.updateFile(at: target) { list in
+            execute(name: definition.name, arguments: fields, list: &list)
           }
         }
         return ToolOutput(text: text, isError: text.hasPrefix("Error:"))

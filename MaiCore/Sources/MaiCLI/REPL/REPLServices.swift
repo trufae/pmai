@@ -73,12 +73,15 @@ final class TodoState: @unchecked Sendable {
     lock.withLock { self.project = project }
   }
 
-  var url: URL? {
-    lock.withLock { project.map { home.todoURL(for: $0) } }
+  func url(for scope: AgentTodoScope) -> URL? {
+    switch scope {
+    case .local: lock.withLock { project.map { home.todoURL(for: $0) } }
+    case .global: home.globalTodoURL
+    }
   }
 
-  var current: AgentTodoList {
-    url.flatMap { try? AgentTodoList.load(from: $0) } ?? AgentTodoList()
+  func current(in scope: AgentTodoScope) -> AgentTodoList {
+    url(for: scope).flatMap { try? AgentTodoList.load(from: $0) } ?? AgentTodoList()
   }
 }
 
