@@ -296,6 +296,26 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     lock.withLock { processConversations[pid] = id }
   }
 
+  /// Resolve the key against the same ordering and active row shown on screen.
+  func numberedTabShortcut(_ number: Int, allowsAgents: Bool) -> TerminalChatTabs.Action? {
+    lock.withLock {
+      refreshSize()
+      if number == 0 {
+        guard active, contentOrigin == 3, allowsAgents else { return nil }
+        chatTabs.agentShortcuts.toggle()
+        drawChatTabs()
+        placeCaret()
+        return nil
+      }
+      guard contentOrigin == 3, chatTabs.agentShortcuts else { return .select(.slot(number)) }
+      guard allowsAgents, let chat = chatTabs.selected else { return nil }
+      if number == 1 { return .agent(.session(chatID: chat, pid: nil)) }
+      let index = number - 2
+      guard chatTabs.subtabs.agents.indices.contains(index) else { return nil }
+      return .agent(.session(chatID: chat, pid: chatTabs.subtabs.agents[index].pid))
+    }
+  }
+
   func setChatTabs(_ tabs: [TerminalChatTabs.Tab], selected: UUID, subtabs: TerminalChatTabs.AgentTabs) {
     lock.withLock {
       guard tabs != chatTabs.tabs || selected != chatTabs.selected || subtabs != chatTabs.subtabs else { return }
@@ -2271,6 +2291,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
 
   private func drawChatTabs() {
     animatedTabCells.removeAll(keepingCapacity: true)
+    if contentOrigin != 3 { chatTabs.agentShortcuts = false }
     guard contentOrigin > 1 else {
       drawnTabRows = []
       updateActivityTimer()

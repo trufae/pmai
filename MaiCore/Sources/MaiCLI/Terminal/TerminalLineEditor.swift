@@ -1010,9 +1010,7 @@ final class TerminalLineEditor {
           insert(readCharacter(startingWith: byte))
         }
       case .switchTab(let selection):
-        guard tracksPromptUpdates, let onTabSwitch else { surface?.bell(); continue }
-        dismissCompletion()
-        onTabSwitch(selection)
+        handleTabSelection(selection)
       case .switchAgent(let selection):
         guard tracksPromptUpdates, !activePrompt.isModal, let onAgentSwitch else {
           surface?.bell()
@@ -1060,6 +1058,20 @@ final class TerminalLineEditor {
   /// Standalone prompts may scroll the screen while the REPL waits for their
   /// answer. Only the REPL reader can navigate chats and agent sessions.
   @discardableResult
+  private func handleTabSelection(_ selection: REPLTabSelection) {
+    guard tracksPromptUpdates, let onTabSwitch else { surface?.bell(); return }
+    dismissCompletion()
+    if case .slot(let number) = selection, let screen = surface as? TerminalScreen {
+      switch screen.numberedTabShortcut(number, allowsAgents: !activePrompt.isModal) {
+      case .select(let tab): onTabSwitch(tab)
+      case .agent(let agent): onAgentSwitch?(agent)
+      default: break
+      }
+    } else {
+      onTabSwitch(selection)
+    }
+  }
+
   private func handleMouse(_ event: TerminalMouseEvent) -> Bool {
     guard let selection = surface?.handleMouse(event, allowViewFocus: !activePrompt.isModal),
       tracksPromptUpdates else {
@@ -1240,6 +1252,7 @@ final class TerminalLineEditor {
       if held == 2 { return .switchAgent(.slot(code - 48)) }
     }
     if held == 4 {
+      if code == 48 { return event == 1 ? .switchTab(.slot(0)) : .ignored }
       if code == 32 { return .byte(0) }
       if code == 57350 { return .switchAgent(.previous) }
       if code == 57351 || code == 9 { return .switchAgent(.next) }
@@ -1444,7 +1457,7 @@ final class TerminalLineEditor {
       case .mouse(let event):
         if handleMouse(event) || surface?.viewHasFocus == true { return .cancelled }
       case .switchTab(let selection):
-        if tracksPromptUpdates { onTabSwitch?(selection) }
+        handleTabSelection(selection)
         return .cancelled
       case .exitREPL:
         return .endOfFile

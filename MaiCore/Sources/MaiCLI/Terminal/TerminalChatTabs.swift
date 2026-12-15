@@ -104,6 +104,7 @@ struct TerminalChatTabs {
   var tabs: [Tab] = []
   var selected: UUID?
   var subtabs = AgentTabs([], focused: nil)
+  var agentShortcuts = false
   private var chats = Viewport()
   private var agents = Viewport()
 
@@ -111,6 +112,7 @@ struct TerminalChatTabs {
     if self.selected != selected || self.tabs.map(\.id) != tabs.map(\.id) {
       chats.revealSelected = true
     }
+    if self.selected != selected || subtabs.agents.isEmpty { agentShortcuts = false }
     if self.selected != selected || self.subtabs.focused != subtabs.focused
       || self.subtabs.agents.map(\.pid) != subtabs.agents.map(\.pid) {
       agents = Viewport()
@@ -137,7 +139,7 @@ struct TerminalChatTabs {
     let available = tabWidth - (showsAdd ? add.text.count : 0)
     let numbers = tabs.indices.map { index in
       let slot = index + 1
-      return " \(slot <= 9 ? "^" : "")\(slot)"
+      return " \(!agentShortcuts && slot <= 9 ? "^" : "")\(slot)"
     }
     let markers = tabs.map { $0.status.marker(workingFrame: workingFrame) }
     let markerWidths = markers.map { $0.isEmpty ? 0 : 1 + TerminalScreen.displayWidth($0) }
@@ -178,9 +180,11 @@ struct TerminalChatTabs {
     guard let selected, width >= 2, !subtabs.agents.isEmpty else { return [] }
     func select(_ pid: AgentPID?) -> Action { .agent(.session(chatID: selected, pid: pid)) }
     // Keep Main reachable even when the focused agent is several screens away.
-    let heading = width >= 40 ? " ↳ Subagents " : "↳"
-    let main = width >= 25 ? " Main (\(subtabs.mainCount)) "
+    let heading = width >= 40 ? " ↳ Subagents ^0 " : "↳"
+    let mainLabel = width >= 25 ? " Main (\(subtabs.mainCount)) "
       : width >= 15 ? " M(\(subtabs.mainCount)) " : "M"
+    let main = agentShortcuts && width >= 8
+      ? " ^1" + (width >= 25 ? mainLabel : " M ") : mainLabel
     var cells = [
       Cell(text: heading, selected: false, action: nil),
       Cell(text: main, selected: subtabs.focused == nil, action: select(nil)),
@@ -190,10 +194,11 @@ struct TerminalChatTabs {
     let selectedIndex = items.firstIndex { $0.pid == subtabs.focused }
     let markers = items.map { $0.status.marker(workingFrame: workingFrame) }
     let counts = items.map { " (\($0.childCount))" }
+    let shortcuts = items.indices.map { agentShortcuts && $0 < 8 ? "^\($0 + 2) " : "" }
     let widths = items.indices.map { index in
       let item = items[index]
       let markerWidth = markers[index].isEmpty ? 0 : 1 + TerminalScreen.displayWidth(markers[index])
-      let titleWidth = item.path.count + 1 + TerminalScreen.displayWidth(item.name)
+      let titleWidth = shortcuts[index].count + item.path.count + 1 + TerminalScreen.displayWidth(item.name)
       return min(30, 2 + markerWidth + titleWidth + counts[index].count)
     }
     cells += agents.layout(widths: widths, available: available, selected: selectedIndex) { index, width in
@@ -202,7 +207,7 @@ struct TerminalChatTabs {
       let action = select(item.pid)
       let marker = markers[index]
       let count = counts[index]
-      let pid = item.pid.description
+      let pid = shortcuts[index] + item.pid.description
       let suffix = width >= count.count + pid.count ? count : ""
       let remaining = width - suffix.count
       let markerWidth = TerminalScreen.displayWidth(marker)
@@ -210,7 +215,8 @@ struct TerminalChatTabs {
       let titleWidth = remaining - (showMarker ? markerWidth + 1 : 0)
       let padding = titleWidth >= pid.count + 2 ? " " : ""
       let room = titleWidth - 2 * padding.count
-      let path = room >= item.path.count ? item.path : String(pid.prefix(room))
+      let fullPath = shortcuts[index] + item.path
+      let path = room >= fullPath.count ? fullPath : String(pid.prefix(room))
       let name = Self.clip(" " + item.name, to: room - path.count)
       let label = Cell(text: padding + path + name + suffix + padding, selected: focused, action: action)
       guard showMarker else { return [label] }

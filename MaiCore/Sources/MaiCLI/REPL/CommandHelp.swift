@@ -642,7 +642,8 @@ extension MaiCLI {
       In buffer mode, click either pane to focus it. The mouse wheel scrolls the pane under the pointer.
       Tab on an empty prompt focuses /view; j/k scroll, J/K page, g/G top/bottom, Space layout, Enter fullscreen, / search, v/V resize, q closes
       Alt+1…9 selects an agent slot · Ctrl+Left/Right cycles agent conversations
-      Extended keyboards also support Ctrl+1…9 and Ctrl+Tab/Ctrl+Shift+Tab
+      Ctrl+0 switches numbered shortcuts between chat tabs and the subagent row
+      Extended keyboards support Ctrl+0…9 and Ctrl+Tab/Ctrl+Shift+Tab
     """
 
   static let effortHelp: String = """
@@ -963,7 +964,8 @@ extension MaiCLI {
     Clicking [x] or using /tab close asks for confirmation in buffer mode. Cancel is selected by default.
     Scroll over the strip or click ‹ and › to reveal more tabs.
     Ctrl+T opens a new tab. Ctrl+D closes the current tab or exits on the last tab.
-    Ctrl+1 through Ctrl+9 switch tabs on terminals that report those keys.
+    Ctrl+1 through Ctrl+9 select a tab on the numbered row. With subagents open,
+    Ctrl+0 moves the numbers between rows. On the subagent row, Ctrl+1 selects Main.
     /tab fork keeps both chats open. Each chat can continue independently.
     A running reply finishes in its own chat, even after its tab closes.
     Clicking [x] or using /tab close on the last tab opens a fresh conversation.
