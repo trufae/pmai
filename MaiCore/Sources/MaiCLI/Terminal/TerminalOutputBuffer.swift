@@ -928,12 +928,13 @@ struct TerminalOutputBuffer {
         if let cached = toolGroupSummaries[originalStart] { summary = cached }
         else {
           let blocks = groupIndices.compactMap { toolBlocks[$0] }
-          let latest = blocks.reversed().lazy.compactMap(\.call).first
-          let name = latest?.name ?? "tool"
+          // Keep the label and status on the same call as the group grows.
+          let latest = blocks.last
+          let name = latest?.call?.name ?? "tool"
           let label = ToolIcon.emoji(for: name) + " " + TerminalListPicker.singleLine(name)
-          let failed = blocks.last?.result?.isError == true
+          let failed = latest?.result?.isError == true
           let timing = ToolRunTiming.summary(blocks.map(\.timing))
-          let activity = latest?.displayPurpose.map { " · " + $0 } ?? ""
+          let activity = latest?.call?.displayPurpose.map { " · " + $0 } ?? ""
           summary = (label + (failed ? " · error" : "") + activity + " · " + timing, failed)
           toolGroupSummaries[originalStart] = summary
         }

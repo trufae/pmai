@@ -927,7 +927,7 @@ def main(binary):
                 wait_for('── view: pinned messages')
                 send('/msg unpin 1\r')
                 wait_for('Unpinned message 1')
-                assert 'No pinned messages.' in top(), screen
+                wait_until(lambda: 'No pinned messages.' in top())
                 # Filtering the first call must leave later calls grouped and clickable.
                 send('/set ui.toolgroups on\r')
                 wait_for('Set ui.toolgroups = on.')

@@ -668,6 +668,13 @@ func terminalBufferToolGroups() {
   #expect(expanded.contains("contents") && expanded.contains("failure details"))
   #expect(buffer.toggleToolGroup(row: 1) == true)
   #expect(buffer.visibleRows(width: 80, height: 20) == collapsed)
+  let retry = buffer.appendTool(
+    call: ToolCall(id: "3", name: "files_read", arguments: .object([:])), result: nil)
+  let retrying = buffer.visibleRows(width: 80, height: 20)
+  #expect(retrying[1].contains("files_read") && retrying[1].contains("running"))
+  #expect(!retrying[1].contains("error"))
+  buffer.appendTool(call: nil, result: ToolResult(callID: "3", text: "recovered"), to: retry)
+  #expect(!buffer.visibleRows(width: 80, height: 20)[1].contains("error"))
   buffer.configureToolGroups(false)
   #expect(buffer.visibleRows(width: 80, height: 20).joined().contains("contents"))
   buffer.configureToolGroups(true)
