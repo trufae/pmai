@@ -1608,7 +1608,7 @@ final class TerminalLineEditor {
         let from = boundaries[glyph]
         let text = String(decoding: bytes[from..<boundaries[glyph + 1]], as: UTF8.self)
         let size = displayWidth(text)
-        let isSpace = ui.wrap == .word && text.allSatisfy(\.isWhitespace)
+        let isSpace = text.allSatisfy(\.isWhitespace)
         let index = rows.count - 1
         if cells + size > rows[index].width, from > rows[index].bytes.lowerBound {
           // Lay the current word out again on the continuation row. Keep

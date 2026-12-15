@@ -569,7 +569,7 @@ extension MaiCLI {
 
   static let shellHelp: String = """
     Input:
-      /set ui.line multi  Wrap long input across rows (default, in classic and buffer modes)
+      /set ui.line multi  Wrap long input at word boundaries (default in classic and buffer modes)
       /set ui.line single Show one scrolling row; [2/3]> identifies the logical line
       Enter sends; Shift+Enter adds a newline. Alt+Enter or Ctrl+J also add newlines.
       Terminals that report Shift+Enter as plain Enter need one of those alternatives.
@@ -897,7 +897,7 @@ extension MaiCLI {
       /set export.thinking BOOL    Include thinking blocks in documents (default off)
       /set ui.                     List terminal behavior settings
       /set ui.line MODE           single (one scrolling row) or multi (default: wrap input)
-      /set ui.wrap MODE           char (default) or word for the buffered transcript and multiline prompt
+      /set ui.wrap MODE           char (default) or word for the buffered transcript
       /set ui.color MODE          dark (default) or light: filter theme choices and previews
       /set ui.mode MODE           classic or buffer (default): scroll with Page Up/Down and mouse wheel
       /set ui.scroll N            Lines per mouse-wheel event in buffer mode (default 1)
