@@ -6,6 +6,7 @@ import MaiCore
 struct TerminalPrompt: Equatable, Sendable {
   var text: String
   var conversationID: String? = nil
+  var historyScope: String? = nil
   var id: String? = nil
   var choices: [String] = []
   var submitOnChoice = false

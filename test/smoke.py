@@ -20,6 +20,11 @@ def project_storage(home, directory):
     return home / 'projects' / project['id']
 
 
+def read_input_history(path):
+    entries = json.loads(path.read_text())
+    return [entry if isinstance(entry, str) else entry['text'] for entry in entries]
+
+
 def read_chat(path):
     """Read saved fixtures in legacy JSON or version 1 chunked storage."""
     saved = json.loads(path.read_text())

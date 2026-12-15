@@ -630,7 +630,8 @@ extension MaiCLI {
       Ctrl+X Ctrl+E edits the current draft in your editor, then asks before sending
       Tab selects the next completion · Shift+Tab selects the previous completion
       File arguments complete paths; a directory's trailing / lets you keep browsing
-      Up/Down or Ctrl+P/Ctrl+N move between lines, then history · Ctrl+R reverse search
+      Up/Down or Ctrl+P/Ctrl+N move between lines, then recall input for this chat or agent
+      Shift+Up/Down or Ctrl+Shift+P/N recall input across chats · Ctrl+R searches across chats
       Ctrl+A/E or Home/End beginning/end of the line
       Ctrl+B/F or Left/Right move one character back/forward in the prompt
       Page Up/Down scroll the focused frame · Ctrl+B/F also page when /view has focus

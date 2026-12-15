@@ -1390,7 +1390,7 @@ extension MaiCLI {
       )
     }
 
-    func inputPrompt() -> TerminalPrompt {
+    func inputPrompt() async -> TerminalPrompt {
       if let modal = modalPrompt(for: session.id) {
         var prompt = modal.input
         prompt.hasMultipleTabs = tabs.count > 1
@@ -1410,10 +1410,17 @@ extension MaiCLI {
       }
       let title = loop.chatTitles[session.id] ?? ""
       let conversationID: String
-      if case .agent(let pid) = loop.focus { conversationID = "agent:\(pid.rawValue)" }
-      else { conversationID = "chat:\(session.id)" }
+      let historyScope: String
+      if case .agent(let pid) = loop.focus {
+        conversationID = "agent:\(pid.rawValue)"
+        let id = await runtime.conversationID(for: pid)
+        historyScope = id.map { "agent:\($0)" } ?? "chat:\(session.id):\(conversationID)"
+      } else {
+        conversationID = "chat:\(session.id)"
+        historyScope = conversationID
+      }
       return TerminalPrompt(text: title.isEmpty ? prompt : "[\(title)] \(prompt)",
-        conversationID: conversationID, hasMultipleTabs: tabs.count > 1)
+        conversationID: conversationID, historyScope: historyScope, hasMultipleTabs: tabs.count > 1)
     }
 
     func refreshStatus() async {
@@ -1421,7 +1428,7 @@ extension MaiCLI {
       guard let screen else { return }
       services.modelCatalog.select(session.profile.provider)
       let status = await statusLine()
-      reader.update(inputPrompt())
+      reader.update(await inputPrompt())
       screen.setStatus(
         status.text, animating: status.animating, attention: modalPrompt(for: session.id) != nil,
         question: modalPrompt(for: session.id)?.question,
@@ -1503,7 +1510,7 @@ extension MaiCLI {
       }
       reader.resume(
         with: REPLInputReader.Prompt(
-          presentation: inputPrompt(),
+          presentation: await inputPrompt(),
           // Skill and theme discovery belongs to Tab, not the first prompt
           // or every subsequent input handoff.
           completions: [],

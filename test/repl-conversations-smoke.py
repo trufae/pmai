@@ -165,6 +165,12 @@ def main(binary):
                 wait_for('✓ took')
                 assert users(requests[-1]) == ['ROOT_REQUEST', 'CHILD_ONE_REQUEST'], requests[-1]
                 assert 'ANSWER_CHILD_ONE_REQUEST' in output(), screen
+                send('\x1b[A\x1b[A')
+                wait_until(lambda: screen[26].rstrip().endswith('CHILD_ONE_REQUEST'))
+                send('\x1b[1;2A')
+                wait_until(lambda: screen[26].rstrip().endswith('/subagents fork First child'))
+                send('\x1b[1;2B\x1b[1;2B')
+                wait_until(lambda: screen[26].strip() == '#2>')
                 # Return using a single Alt+number chord, keeping the parent's anchor.
                 send('\x1b1')
                 read_for()
@@ -280,6 +286,10 @@ def main(binary):
                 wait_for('Closed tab 2.')
                 send('/subagents 2\r')
                 wait_for('Messages go to agent#2')
+                send('\x1b[A')
+                wait_until(lambda: screen[26].rstrip().endswith('/exit'))
+                send('\x1b[B')
+                wait_until(lambda: screen[26].strip() == '#2>')
                 send('RESUMED_CHILD\r')
                 wait_for('✓ took')
                 assert users(requests[-1])[-1] == 'RESUMED_CHILD', requests[-1]
@@ -375,7 +385,15 @@ def main(binary):
                 wait_until(lambda: '^1 Alpha' in screen.get(1, ''))
                 send('/tab title Parser review\r')
                 wait_until(lambda: '^1 Parser review' in screen.get(1, ''))
-                send('TAB_FIRST\x10\x10')
+                send('TAB_FIRST\x10\x10\x10')
+                wait_until(lambda: screen[26].rstrip().endswith('/chat rename Alpha'))
+                send('\x1b[112;6u')  # Ctrl+Shift+P through kitty's keyboard protocol.
+                wait_until(lambda: screen[26].rstrip().endswith('/tab'))
+                send('\x1b[1;2A')  # Shift+Up can reach an input from Beta.
+                wait_until(lambda: screen[26].rstrip().endswith('/chat rename Beta'))
+                send('\x1b[110;6u')
+                wait_until(lambda: screen[26].rstrip().endswith('/tab'))
+                send('\x1b[1;2B')
                 wait_until(lambda: screen[26].rstrip().endswith('/chat rename Alpha'))
                 send('\x0e')  # Ctrl+N advances through history in the current tab.
                 wait_until(lambda: screen[26].rstrip().endswith('/tab title Parser review'))

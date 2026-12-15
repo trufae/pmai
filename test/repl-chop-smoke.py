@@ -13,7 +13,7 @@ import tempfile
 import termios
 import time
 
-from smoke import project_storage, clean_environment, expect_pty, read_pty, run_repl
+from smoke import project_storage, clean_environment, expect_pty, read_input_history, read_pty, run_repl
 
 
 def main():
@@ -208,7 +208,7 @@ path.write_text(path.read_text() + ' edited')
                 read_pty(master, output, .05)
             assert process.wait(timeout=5) == 0
             assert termios.tcgetattr(master) == cooked
-            saved_history = json.loads(history.read_text())
+            saved_history = read_input_history(history)
             for answer in ('n', 'b', 'p', 'e', 'edit', 'd', 'x', 'q', 'not a choice', '$invalid', '@main invalid', '!invalid'):
                 assert answer not in saved_history, saved_history
             assert ids() == [m['id'] for m in fixture if m['id'] != 'second'], messages()

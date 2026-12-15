@@ -218,6 +218,12 @@ private final class ClassicEditorSurface: LineEditorSurface {
 /// newlines, and Enter submits the whole text.
 final class TerminalLineEditor {
   let inputGate = TerminalInputGate()
+  private struct HistoryEntry: Codable {
+    let text: String
+    var scope: String? = nil
+    var pasted: IndexSet? = nil
+  }
+
   private struct ReverseSearchState {
     var query: [UInt8] = []
     var matchIndex: Int?
@@ -228,7 +234,7 @@ final class TerminalLineEditor {
     case accepted(line: [UInt8], historyIndex: Int?, cursor: Int)
     case cancelled
     case interrupted
-    case submitted([UInt8])
+    case submitted([UInt8], historyIndex: Int?)
     case endOfFile
   }
 
@@ -242,6 +248,7 @@ final class TerminalLineEditor {
     /// A whole character the terminal reported through an escape sequence.
     case text([UInt8])
     case up, down, left, right, home, end, delete
+    case globalHistory(older: Bool)
     case pageUp, pageDown
     case outputBoundary(toEnd: Bool)
     case backTab
@@ -259,7 +266,7 @@ final class TerminalLineEditor {
   }
 
   private let historyURL: URL?
-  private var history: [String]
+  private var history: [HistoryEntry]
   private let maximumHistory = 500
   private var ui = ConfiguredTerminalUI()
   private(set) var wasInterrupted = false
@@ -268,7 +275,6 @@ final class TerminalLineEditor {
   private(set) var submittedPromptID: String?
   private(set) var deferredMessageEcho = false
   private(set) var submittedPasteBytes = IndexSet()
-  private var historyPasteBytes: [String: IndexSet] = [:]
   private let promptLock = NSLock()
   private var publishedPrompt: TerminalPrompt?
   private var pendingPrompt: TerminalPrompt?
@@ -636,8 +642,7 @@ final class TerminalLineEditor {
       }
     }
     var historyIndex: Int?
-    var draft: [UInt8] = []
-    var draftPasted = IndexSet()
+    var draft: (bytes: [UInt8], cursor: Int, pasted: IndexSet)?
     viewTop = 0
     completionMenu = nil
     completionMatches = []
@@ -664,40 +669,43 @@ final class TerminalLineEditor {
     func rememberSubmission(_ line: String, pasted: IndexSet) {
       submittedPasteBytes = pasted
       if rememberInput && !activePrompt.isModal {
-        remember(line)
-        historyPasteBytes[line] = pasted.isEmpty ? nil : pasted
+        remember(line, pasted: pasted)
       }
     }
 
-    /// Up and Down walk the input's lines first and the history at its edges.
-    func moveToPreviousLine() {
-      if moveVertically(in: bytes, cursor: &cursor, prompt: prompt, direction: -1) {
-        redraw(prompt: prompt, bytes: bytes, cursor: cursor)
-        return
-      }
+    func recallHistory(older: Bool, global: Bool = false) {
       guard !activePrompt.isModal else { return }
-      if historyIndex == nil { draftPasted = pasted }
-      guard
-        recallPreviousHistoryEntry(
-          bytes: &bytes, cursor: &cursor, historyIndex: &historyIndex, draft: &draft)
-      else { return }
-      pasted = historyPasteBytes[String(decoding: bytes, as: UTF8.self)] ?? []
+      let scope = activePrompt.historyScope
+      let matches: (HistoryEntry) -> Bool = { global || scope == nil || $0.scope == scope }
+      let next: Int?
+      if older {
+        guard let previous = history[..<(historyIndex ?? history.count)].lastIndex(where: matches)
+        else { return }
+        if historyIndex == nil { draft = (bytes, cursor, pasted) }
+        next = previous
+      } else {
+        guard let index = historyIndex else { return }
+        next = history[(index + 1)...].firstIndex(where: matches)
+      }
+      historyIndex = next
+      if let next {
+        bytes = Array(history[next].text.utf8)
+        cursor = bytes.count
+        pasted = history[next].pasted ?? []
+      } else if let saved = draft {
+        (bytes, cursor, pasted) = saved
+        draft = nil
+      }
       redraw(prompt: prompt, bytes: bytes, cursor: cursor)
     }
 
-    func moveToNextLine() {
-      if moveVertically(in: bytes, cursor: &cursor, prompt: prompt, direction: 1) {
+    /// Up and Down walk visible input lines first, then the active conversation's history.
+    func moveLine(older: Bool) {
+      if moveVertically(in: bytes, cursor: &cursor, prompt: prompt, direction: older ? -1 : 1) {
         redraw(prompt: prompt, bytes: bytes, cursor: cursor)
-        return
+      } else {
+        recallHistory(older: older)
       }
-      guard !activePrompt.isModal else { return }
-      guard
-        recallNextHistoryEntry(
-          bytes: &bytes, cursor: &cursor, historyIndex: &historyIndex, draft: &draft)
-      else { return }
-      pasted = historyIndex == nil ? draftPasted
-        : historyPasteBytes[String(decoding: bytes, as: UTF8.self)] ?? []
-      redraw(prompt: prompt, bytes: bytes, cursor: cursor)
     }
 
     func completeInput(backwards: Bool = false) {
@@ -885,8 +893,7 @@ final class TerminalLineEditor {
           cursor = saved?.cursor ?? 0
           pasted = saved?.pasted ?? []
           historyIndex = nil
-          draft = []
-          draftPasted = []
+          draft = nil
           viewTop = 0
         }
         if updated.id != activePrompt.id {
@@ -902,8 +909,7 @@ final class TerminalLineEditor {
             pasted = saved.pasted
           }
           historyIndex = nil
-          draft = []
-          draftPasted = []
+          draft = nil
           viewTop = 0
         }
         activePrompt = updated
@@ -947,15 +953,15 @@ final class TerminalLineEditor {
           drawSeparator(separator)
           redraw(prompt: prompt, bytes: bytes, cursor: cursor)
         case 14:  // Ctrl+N
-          moveToNextLine()
+          moveLine(older: false)
         case 16:  // Ctrl+P
-          moveToPreviousLine()
+          moveLine(older: true)
         case 18:  // Ctrl+R
           guard !activePrompt.isModal else { surface?.bell(); continue }
           switch reverseSearch(original: bytes, startingAt: historyIndex) {
           case .accepted(let line, let index, let acceptedCursor):
-            if historyIndex == nil, index != nil { draft = bytes; draftPasted = pasted }
-            if line != bytes { pasted = historyPasteBytes[String(decoding: line, as: UTF8.self)] ?? [] }
+            if historyIndex == nil, index != nil { draft = (bytes, cursor, pasted) }
+            if let index { pasted = history[index].pasted ?? [] }
             bytes = line
             cursor = acceptedCursor
             historyIndex = index
@@ -967,11 +973,11 @@ final class TerminalLineEditor {
             submittedPromptID = activePrompt.id
             surface?.cancelInput()
             return ""
-          case .submitted(let line):
+          case .submitted(let line, let index):
             renderSubmittedLine(prompt: prompt, bytes: line)
             let submitted = String(decoding: line, as: UTF8.self)
             submittedPromptID = activePrompt.id
-            rememberSubmission(submitted, pasted: line == bytes ? pasted : historyPasteBytes[submitted] ?? [])
+            rememberSubmission(submitted, pasted: index.map { history[$0].pasted ?? [] } ?? pasted)
             return submitted
           case .endOfFile:
             surface?.acceptInput(styled: "")
@@ -1026,9 +1032,11 @@ final class TerminalLineEditor {
       case .paste(let pasted):
         insert(normalizedPaste(pasted), fromPaste: true)
       case .up:
-        moveToPreviousLine()
+        moveLine(older: true)
       case .down:
-        moveToNextLine()
+        moveLine(older: false)
+      case .globalHistory(let older):
+        recallHistory(older: older, global: true)
       case .pageUp:
         surface?.scrollOutput(wheel: 0, pages: -1)
       case .pageDown:
@@ -1163,11 +1171,17 @@ final class TerminalLineEditor {
     }
     let fields = parameters.split(separator: ";", omittingEmptySubsequences: false)
       .map(String.init)
+    let modifierFields =
+      fields.count > 1 ? fields[1].split(separator: ":", omittingEmptySubsequences: false) : []
+    let modifiers = modifierFields.first.flatMap { Int($0) } ?? 1
+    let event = modifierFields.count > 1 ? Int(modifierFields[1]) ?? 1 : 1
     if fields.count == 2, fields[1] == "5" {
       if final == UInt8(ascii: "D") { return .switchAgent(.previous) }
       if final == UInt8(ascii: "C") { return .switchAgent(.next) }
     }
-    if let key = cursorKey(final: final) { return key }
+    if let key = cursorKey(final: final, shifted: modifiers == 2) {
+      return event == 3 ? .ignored : key
+    }
     switch final {
     case UInt8(ascii: "Z"):
       return .backTab
@@ -1191,10 +1205,6 @@ final class TerminalLineEditor {
       let keyFields = fields[0].split(separator: ":", omittingEmptySubsequences: false)
       guard let code = keyFields.first.flatMap({ Int($0) }) else { return .ignored }
       let shifted = keyFields.count > 1 ? Int(keyFields[1]) : nil
-      let modifierFields =
-        fields.count > 1 ? fields[1].split(separator: ":", omittingEmptySubsequences: false) : []
-      let modifiers = modifierFields.first.flatMap { Int($0) } ?? 1
-      let event = modifierFields.count > 1 ? Int(modifierFields[1]) ?? 1 : 1
       return decodeKeyCode(code, shifted: shifted, modifiers: modifiers, event: event)
     default:
       return .ignored
@@ -1219,10 +1229,10 @@ final class TerminalLineEditor {
     }
   }
 
-  private func cursorKey(final: UInt8) -> Key? {
+  private func cursorKey(final: UInt8, shifted: Bool = false) -> Key? {
     switch final {
-    case UInt8(ascii: "A"): .up
-    case UInt8(ascii: "B"): .down
+    case UInt8(ascii: "A"): shifted ? .globalHistory(older: true) : .up
+    case UInt8(ascii: "B"): shifted ? .globalHistory(older: false) : .down
     case UInt8(ascii: "C"): .right
     case UInt8(ascii: "D"): .left
     case UInt8(ascii: "H"): .home
@@ -1257,7 +1267,14 @@ final class TerminalLineEditor {
       if code == 57350 { return .switchAgent(.previous) }
       if code == 57351 || code == 9 { return .switchAgent(.next) }
     }
-    if held == 5, code == 9 { return .switchAgent(.previous) }
+    if held == 5 {
+      switch code {
+      case 9: return .switchAgent(.previous)
+      case 78, 110: return .globalHistory(older: false)  // Ctrl+Shift+N
+      case 80, 112: return .globalHistory(older: true)  // Ctrl+Shift+P
+      default: break
+      }
+    }
     switch code {
     case 13, 57414:  // Enter, keypad Enter
       return held == 0 ? .byte(13) : .newline
@@ -1269,8 +1286,8 @@ final class TerminalLineEditor {
     case 57349: return .delete
     case 57350: return .left
     case 57351: return .right
-    case 57352: return .up
-    case 57353: return .down
+    case 57352: return held == 1 ? .globalHistory(older: true) : .up
+    case 57353: return held == 1 ? .globalHistory(older: false) : .down
     case 57354: return .pageUp
     case 57355: return .pageDown
     case 57356: return .home
@@ -1324,42 +1341,6 @@ final class TerminalLineEditor {
       }
     }
     return result
-  }
-
-  private func recallPreviousHistoryEntry(
-    bytes: inout [UInt8],
-    cursor: inout Int,
-    historyIndex: inout Int?,
-    draft: inout [UInt8]
-  ) -> Bool {
-    guard !history.isEmpty else { return false }
-    if historyIndex == nil {
-      draft = bytes
-      historyIndex = history.count - 1
-    } else if historyIndex! > 0 {
-      historyIndex! -= 1
-    }
-    bytes = Array(history[historyIndex!].utf8)
-    cursor = bytes.count
-    return true
-  }
-
-  private func recallNextHistoryEntry(
-    bytes: inout [UInt8],
-    cursor: inout Int,
-    historyIndex: inout Int?,
-    draft: inout [UInt8]
-  ) -> Bool {
-    guard let index = historyIndex else { return false }
-    if index + 1 < history.count {
-      historyIndex = index + 1
-      bytes = Array(history[index + 1].utf8)
-    } else {
-      historyIndex = nil
-      bytes = draft
-    }
-    cursor = bytes.count
-    return true
   }
 
   private func reverseSearch(original: [UInt8], startingAt historyIndex: Int?)
@@ -1422,7 +1403,7 @@ final class TerminalLineEditor {
         case 12:  // Ctrl+L keeps the current search.
           surface?.clearScreen()
         case 13:
-          return .submitted(selection)
+          return .submitted(selection, historyIndex: state.matchIndex)
         case 18:  // Ctrl+R repeats the search before the current match.
           if let index = state.matchIndex,
             let match = matchingHistoryIndex(for: state.query, atOrBefore: index - 1)
@@ -1466,7 +1447,8 @@ final class TerminalLineEditor {
           line: selection,
           historyIndex: state.matchIndex,
           cursor: previousCharacterStart(in: selection, before: selection.count))
-      case .right, .up, .down, .home, .end, .delete, .newline, .paste, .backTab, .switchAgent, .escape, .ignored:
+      case .right, .up, .down, .globalHistory, .home, .end, .delete, .newline, .paste, .backTab,
+        .switchAgent, .escape, .ignored:
         return .accepted(
           line: selection,
           historyIndex: state.matchIndex,
@@ -1482,14 +1464,14 @@ final class TerminalLineEditor {
     let needle = String(decoding: query, as: UTF8.self)
     if needle.isEmpty { return min(upperBound, history.count - 1) }
     for index in stride(from: min(upperBound, history.count - 1), through: 0, by: -1) {
-      if history[index].contains(needle) { return index }
+      if history[index].text.contains(needle) { return index }
     }
     return nil
   }
 
   private func reverseSearchSelection(_ state: ReverseSearchState, original: [UInt8]) -> [UInt8] {
     guard let index = state.matchIndex else { return original }
-    return Array(history[index].utf8)
+    return Array(history[index].text.utf8)
   }
 
   private func redrawReverseSearch(_ state: ReverseSearchState, original: [UInt8]) {
@@ -2053,36 +2035,39 @@ final class TerminalLineEditor {
   // MARK: - History
 
   /// Read or change history only while the REPL input reader is parked.
-  var inputHistory: [String] { history }
+  var inputHistory: [String] { history.map(\.text) }
   var inputHistoryURL: URL? { historyURL }
 
   func clearInputHistory() throws {
     try saveHistory([])
     history.removeAll()
-    historyPasteBytes.removeAll()
   }
 
   func removeInputHistory(at index: Int) throws {
     var updated = history
-    let removed = updated.remove(at: index)
+    updated.remove(at: index)
     try saveHistory(updated)
     history = updated
-    if !history.contains(removed) { historyPasteBytes[removed] = nil }
   }
 
-  private func saveHistory(_ entries: [String]) throws {
+  private func saveHistory(_ entries: [HistoryEntry]) throws {
     guard let historyURL else { return }
     try FileManager.default.createDirectory(
       at: historyURL.deletingLastPathComponent(), withIntermediateDirectories: true)
     try JSONEncoder().encode(entries).write(to: historyURL, options: .atomic)
   }
 
-  private func remember(_ line: String) {
+  private func remember(_ line: String, pasted: IndexSet = []) {
     guard !line.isEmpty else { return }
     let command = line.split(whereSeparator: \.isWhitespace).prefix(2).map(String.init)
     if command.first == "/history" { return }
     if command.count == 2, command[0] == "/remote", command[1].lowercased() == "pair" { return }
-    if history.last != line { history.append(line) }
+    let entry = HistoryEntry(text: line, scope: activePrompt.historyScope, pasted: pasted.isEmpty ? nil : pasted)
+    if history.last?.text == line, history.last?.scope == entry.scope {
+      history[history.count - 1] = entry
+    } else {
+      history.append(entry)
+    }
     if history.count > maximumHistory {
       history.removeFirst(history.count - maximumHistory)
     }
@@ -2093,9 +2078,12 @@ final class TerminalLineEditor {
     }
   }
 
-  private static func loadHistory(from url: URL?) -> [String] {
+  private static func loadHistory(from url: URL?) -> [HistoryEntry] {
     guard let url, let data = try? Data(contentsOf: url) else { return [] }
-    return (try? JSONDecoder().decode([String].self, from: data)) ?? []
+    let decoder = JSONDecoder()
+    if let entries = try? decoder.decode([HistoryEntry].self, from: data) { return entries }
+    // Older files have no conversation attribution. Keep their inputs in global recall.
+    return (try? decoder.decode([String].self, from: data))?.map { HistoryEntry(text: $0) } ?? []
   }
 }
 

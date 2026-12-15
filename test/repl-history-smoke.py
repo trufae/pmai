@@ -8,7 +8,7 @@ import sys
 import tempfile
 import time
 
-from smoke import clean_environment, expect_pty, read_pty, run_repl
+from smoke import clean_environment, expect_pty, read_input_history, read_pty, run_repl
 
 
 def main():
@@ -31,7 +31,7 @@ def main():
         output = run(['/history', '/history path', '/history help', '/longhelp history'])
         assert 'No input history.' in output and str(history) in output, output
         assert output.count('/history del N') == 2, output
-        assert json.loads(history.read_text()) == ['/longhelp history', '/exit']
+        assert read_input_history(history) == ['/longhelp history', '/exit']
 
         # Preserve numbering across filtering and recent limits, including multiline input.
         seed = ['Alpha first', 'two lines\nsecond line', '/version', 'alpha last']
@@ -50,36 +50,36 @@ def main():
             assert all(text in output for text in expected), (query, output)
             if query in ('/history 2', '/history list 1', '/history search ALPHA'):
                 assert '2. two lines' not in output, output
-            assert json.loads(history.read_text()) == seed + ['/exit']
+                assert read_input_history(history) == seed + ['/exit']
 
         history.write_text(json.dumps(seed))
         output = run(['/history del 2', '/history'])
         assert 'Deleted input history entry 2.' in output, output
         assert '2. /version' in output and '3. alpha last' in output, output
-        assert json.loads(history.read_text()) == [seed[0], *seed[2:], '/exit']
+        assert read_input_history(history) == [seed[0], *seed[2:], '/exit']
         for number, index in [('-1', 3), ('-2', 2), ('-4', 0)]:
             history.write_text(json.dumps(seed))
             output = run(['/history del ' + number])
             assert f'Deleted input history entry {index + 1}.' in output, output
-            assert json.loads(history.read_text()) == seed[:index] + seed[index + 1:] + ['/exit']
+            assert read_input_history(history) == seed[:index] + seed[index + 1:] + ['/exit']
         for invalid in ('del 0', 'del -5', 'del -9223372036854775808', 'del 999', 'del', 'del 1 extra',
                         '0', '-1', 'list 0', 'list extra', 'search', 'clear extra',
                         'path extra', 'unknown'):
             history.write_text(json.dumps(seed))
             output = run(['/history ' + invalid])
             assert 'Usage: /history' in output, (invalid, output)
-            assert json.loads(history.read_text()) == seed + ['/exit'], invalid
+            assert read_input_history(history) == seed + ['/exit'], invalid
 
         # Clearing persists immediately; later commands cannot resurrect old entries.
         output = run(['/history clear', '/history', '/version', '/version', '/history'])
         assert 'Input history cleared.' in output and 'No input history.' in output, output
         assert '1. /version' in output and 'Alpha first' not in output, output
-        assert json.loads(history.read_text()) == ['/version', '/exit']
+        assert read_input_history(history) == ['/version', '/exit']
         assert '1. /version' in run(['/history']), 'history was not loaded on restart'
 
         output = run(['/history clear', 'entered user prompt', 'entered user prompt', '/history'])
         assert '1. entered user prompt' in output, output
-        assert json.loads(history.read_text()) == ['entered user prompt', '/exit']
+        assert read_input_history(history) == ['entered user prompt', '/exit']
         exported = root / 'history.txt'
         run([f'/history > {exported}'])
         assert exported.read_text() == '1. entered user prompt\n2. /exit\n'
@@ -93,7 +93,7 @@ def main():
                          args=['--history', str(custom)] if flag else (),
                          environment=env if flag else env | {'PMAI_HISTORY': str(custom)})
             assert str(custom) in output and 'No input history.' in output, output
-            assert json.loads(custom.read_text()) == ['/exit']
+            assert read_input_history(custom) == ['/exit']
             assert history.read_bytes() == saved
 
         # A failed write reports an error and preserves the live history.
@@ -127,10 +127,10 @@ def main():
             try:
                 wait('> ')
                 line('/history del 2', 'Deleted input history entry 2.')
-                # Up must recall /about after deleting /version from the live editor.
-                line('\x1b[A', 'Welcome to PocketMai!')
+                # Legacy entries have no chat attribution and remain accessible globally.
+                line('\x1b[1;2A', 'Welcome to PocketMai!')
                 line('/history clear', 'Input history cleared.')
-                assert json.loads(history.read_text()) == []
+                assert read_input_history(history) == []
                 # Up and Ctrl+R must not recall cleared entries.
                 os.write(master, b'\x1b[A')
                 read_pty(master, output, .1)
@@ -140,6 +140,7 @@ def main():
                 read_pty(master, output, .15)
                 line('/history', 'No input history.')
                 line('/longhelp history', '/history del N')
+                line('\x1b[A', '/history del N')
                 line('/history', '1. /longhelp history')
                 os.write(master, b'/exit\r')
                 deadline = time.monotonic() + 15
@@ -147,7 +148,7 @@ def main():
                     assert time.monotonic() < deadline, output.decode(errors='replace')
                     read_pty(master, output, .1)
                 assert process.wait(timeout=5) == 0
-                assert json.loads(history.read_text()) == ['/longhelp history', '/exit']
+                assert read_input_history(history) == ['/longhelp history', '/exit']
             finally:
                 if process.poll() is None:
                     process.kill()

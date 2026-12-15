@@ -1,6 +1,14 @@
 import Foundation
 
 extension AgentRuntime {
+  package func conversationID(for pid: AgentPID) async -> UUID? {
+    if let id = conversationIDs[pid] { return id }
+    guard let runID = await supervisor.info(pid)?.runID else { return nil }
+    let id = conversationIDs[pid] ?? runID
+    conversationIDs[pid] = id
+    return id
+  }
+
   public func conversationRecords(under pid: AgentPID) async -> [AgentProcessRecord] {
     var records = await supervisor.records(under: pid)
     await pruneConversationState()

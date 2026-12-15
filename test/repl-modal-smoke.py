@@ -17,7 +17,7 @@ import threading
 import time
 from http.server import ThreadingHTTPServer
 
-from smoke import project_storage, JSONProvider, clean_environment, expect_pty, read_pty
+from smoke import project_storage, JSONProvider, clean_environment, expect_pty, read_input_history, read_pty
 
 
 requests = queue.Queue()
@@ -244,7 +244,7 @@ def main():
                         read_pty(master, output, .1)
                     assert process.wait(timeout=5) == 0
                     assert termios.tcgetattr(master) == cooked
-                    saved = json.loads(history.read_text())
+                    saved = read_input_history(history)
                     assert 'ask' in saved, saved
                     if action != 'heredoc':
                         assert 'draftYZ' in saved, saved
