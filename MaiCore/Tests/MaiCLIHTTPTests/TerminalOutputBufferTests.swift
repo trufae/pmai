@@ -697,7 +697,18 @@ func terminalBufferToolGroupBoundaries() {
     call: call("6"), result: ToolResult(callID: "6", text: "six"), prefix: "agent#2 ")
   let rows = buffer.visibleRows(width: 80, height: 40)
   #expect(rows.filter { $0.contains("2 tool calls") }.count == 2)
-  #expect(rows.contains("prose") && rows.joined().contains("five") && rows.joined().contains("six"))
+  #expect(rows.contains("prose") && rows.contains("reasoning"))
+  let singleCalls = rows.indices.filter { rows[$0].contains("1 tool call") }
+  #expect(singleCalls.count == 2)
+  #expect(singleCalls.last.map { rows[$0].hasPrefix("agent#2 ") } == true)
+  #expect(!rows.joined().contains("five") && !rows.joined().contains("six"))
+  var expanded = rows
+  for row in singleCalls.reversed() {
+    let toggled = buffer.toggleToolGroup(row: row)
+    #expect(toggled)
+    expanded = buffer.visibleRows(width: 80, height: 40)
+  }
+  #expect(expanded.joined().contains("five") && expanded.joined().contains("six"))
   var view = TerminalOutputBuffer()
   view.updateView(from: buffer, selection: .tools(nil))
   let details = view.visibleRows(width: 80, height: 40).joined()
