@@ -147,6 +147,7 @@ struct TerminalOutputBuffer {
   fileprivate struct Position: Equatable {
     var line: Int
     var glyph: Int
+    var isActivityFooter = false
   }
 
   struct Row: Equatable {
@@ -429,7 +430,10 @@ struct TerminalOutputBuffer {
   mutating func finishThinking(_ block: Int) {
     activeThinking.remove(block)
     invalidateLine(block)
-    if let start = lines[block].activityStart, start != block { invalidateLine(start) }
+    if let start = lines[block].activityStart, let frame = activityFrames[start] {
+      if start != block { invalidateLine(start) }
+      if frame.end != block { invalidateLine(frame.end) }
+    }
   }
 
   /// Consecutive activity shares a disclosure. A streamed reply can become
@@ -438,6 +442,8 @@ struct TerminalOutputBuffer {
     guard framesActivity, lines[index].activityStart == nil else { return }
     let start = index > 0 ? lines[index - 1].activityStart ?? index : index
     var frame = activityFrames[start] ?? ActivityFrame(end: index)
+    // The previous last line loses its bottom border as the frame grows.
+    if frame.end != start { invalidateLine(frame.end) }
     frame.end = index
     frame.hasWork = frame.hasWork || !thinking
     if lines.indices.contains(index + 1), let next = activityFrames.removeValue(forKey: index + 1) {
@@ -584,7 +590,8 @@ struct TerminalOutputBuffer {
     let position = visiblePositions[row]
     let start = toolGroupStarts[position.line] ?? position.line
     let headerGlyph = selection == .all && activityFrames[position.line] != nil ? 1 : 0
-    guard position.glyph == headerGlyph, let end = toolGroupEnds[start] else { return false }
+    guard !position.isActivityFooter, position.glyph == headerGlyph,
+      let end = toolGroupEnds[start] else { return false }
     let members = groupMembers(start: start, end: end)
     guard position.line == members.first else { return false }
     pinViewport()
@@ -851,10 +858,14 @@ struct TerminalOutputBuffer {
 
   private mutating func activityRows(_ index: Int, start: Int, frame: ActivityFrame, width: Int) -> [Row] {
     let decorated = width >= 6
+    if index == start || index == frame.end {
+      guard (start...frame.end).contains(where: { !isExcluded($0) && !activeThinking.contains($0) })
+      else { return [] }
+    }
     let base = Self.reset + TerminalThemeStyle.base(colors)
     let edge = base + TerminalThemeStyle.resolve(TerminalThemeStyle.thinkingForeground.marker, ui: colors)
     var rows: [Row] = []
-    if index == start, (start...frame.end).contains(where: { !isExcluded($0) && !activeThinking.contains($0) }) {
+    if index == start {
       let label = (frame.isExpanded ? "▾ " : "▸ ") + "Activity"
       let shown = String(label.prefix(decorated ? width - 3 : width))
       let header = decorated
@@ -877,6 +888,12 @@ struct TerminalOutputBuffer {
           + String(repeating: " ", count: bodyWidth - body.cells + 1) + "│" + base
         return row
       }
+    }
+    if decorated && index == frame.end {
+      let footer = "╰" + String(repeating: "─", count: width - 2) + "╯"
+      let position = Position(line: index, glyph: (rows.last?.position.glyph ?? 0) + 1,
+        isActivityFooter: true)
+      rows.append(Row(position: position, text: edge + footer + base, wrapSpaces: 0, contentCells: 0..<0))
     }
     return rows
   }
@@ -1444,7 +1461,7 @@ struct TerminalOutputBuffer {
     var rows = visibleLayout(width: width, height: height)
     visibleToolGroup = nil
     toolGroupHeaderPinned = false
-    if pinToolGroups, height >= 3, let first = rows.first,
+    if pinToolGroups, height >= 3, let first = rows.first, !first.position.isActivityFooter,
       let start = expandedToolGroups.first(where: { start in
         start <= first.position.line && first.position.line < (toolGroupEnds[start] ?? start)
       }),
@@ -1476,7 +1493,9 @@ struct TerminalOutputBuffer {
     updateRowCounts(width: width)
     let rows = wrappedLine(first, width: width)
     guard let index = rows.firstIndex(where: { $0.toolGroupHeader == start }) else { return nil }
-    return (rows[index], (rowOffsets[first] + index + 1)..<rowOffsets[last + 1], members)
+    let hasFooter = wrappedLine(last, width: width).last?.position.isActivityFooter == true
+    let bodyEnd = rowOffsets[last + 1] - (hasFooter ? 1 : 0)
+    return (rows[index], (rowOffsets[first] + index + 1)..<bodyEnd, members)
   }
 
   private mutating func toolGroupViewport(width: Int, height: Int)
