@@ -6,9 +6,11 @@ struct TerminalScrollbar: Equatable {
   let height: Int
   let maximum: Int
   let thumb: Range<Int>
+  let leadingRows: Int
 
-  init(rows: Int, top: Int, height: Int) {
+  init(rows: Int, top: Int, height: Int, leadingRows: Int = 0) {
     self.height = max(1, height)
+    self.leadingRows = leadingRows
     maximum = max(0, rows - self.height)
     let size =
       maximum == 0
@@ -19,18 +21,18 @@ struct TerminalScrollbar: Equatable {
       maximum == 0
       ? 0
       : Int((Double(min(maximum, max(0, top))) * Double(travel) / Double(maximum)).rounded())
-    thumb = start..<(start + size)
+    thumb = (leadingRows + start)..<(leadingRows + start + size)
   }
 
   func offset(at row: Int, grab: Int) -> Int {
     let travel = height - thumb.count
     guard travel > 0 else { return 0 }
-    let start = min(travel, max(0, row - min(max(0, grab), thumb.count - 1)))
+    let start = min(travel, max(0, row - leadingRows - min(max(0, grab), thumb.count - 1)))
     return Int((Double(start) * Double(maximum) / Double(travel)).rounded())
   }
 
   func cell(at row: Int, width: Int = 1, ui: ConfiguredTerminalUI? = nil) -> String {
-    guard maximum > 0, width > 0 else { return "" }
+    guard maximum > 0, width > 0, (leadingRows..<(leadingRows + height)).contains(row) else { return "" }
     let handle = thumb.contains(row)
     if let color = ui.flatMap({
       TerminalLineEditor.backgroundColorCode(handle ? $0.selectionBackground : $0.backgroundLine)

@@ -156,6 +156,7 @@ struct TerminalOutputBuffer {
     var wrapSpaces: Int?
     /// Exclude background fill and message borders from the copied text.
     var contentCells = 0..<Int.max
+    fileprivate var toolGroupHeader: Int?
 
     static func placeholder(_ text: String = "") -> Row {
       Row(position: Position(line: 0, glyph: 0), text: text)
@@ -242,6 +243,9 @@ struct TerminalOutputBuffer {
   private var toolGroupMembers: [Int: [Int]] = [:]
   private var toolGroupSummaries: [Int: (text: String, failed: Bool)] = [:]
   private var expandedToolGroups: Set<Int> = []
+  private var revealToolGroupEnd: Int?
+  private var visibleToolGroup: Int?
+  private var toolGroupHeaderPinned = false
   private var runningTools: Set<Int> = []
   private var groupTools = false
   private var visiblePositions: [Position] = []
@@ -337,6 +341,9 @@ struct TerminalOutputBuffer {
     toolGroupMembers.removeAll()
     toolGroupSummaries.removeAll()
     expandedToolGroups.removeAll()
+    revealToolGroupEnd = nil
+    visibleToolGroup = nil
+    toolGroupHeaderPinned = false
     runningTools.removeAll()
     visiblePositions.removeAll()
     cursor = 0
@@ -572,7 +579,7 @@ struct TerminalOutputBuffer {
   }
 
   /// Hit-test the rows just painted, without laying out the entire transcript.
-  mutating func toggleToolGroup(row: Int) -> Bool {
+  mutating func toggleToolGroup(row: Int, showLatest: Bool = false) -> Bool {
     guard groupTools, tools != .icons, visiblePositions.indices.contains(row) else { return false }
     let position = visiblePositions[row]
     let start = toolGroupStarts[position.line] ?? position.line
@@ -581,7 +588,12 @@ struct TerminalOutputBuffer {
     let members = groupMembers(start: start, end: end)
     guard position.line == members.first else { return false }
     pinViewport()
-    if !expandedToolGroups.insert(start).inserted { expandedToolGroups.remove(start) }
+    if expandedToolGroups.insert(start).inserted {
+      if showLatest { revealToolGroupEnd = start }
+    } else {
+      expandedToolGroups.remove(start)
+      if row == 0, toolGroupHeaderPinned { top = position }
+    }
     for index in members { invalidateLine(index) }
     return true
   }
@@ -919,7 +931,7 @@ struct TerminalOutputBuffer {
           let latest = blocks.reversed().lazy.compactMap(\.call).first
           let name = latest?.name ?? "tool"
           let label = ToolIcon.emoji(for: name) + " " + TerminalListPicker.singleLine(name)
-          let failed = blocks.contains { $0.result?.isError == true }
+          let failed = blocks.last?.result?.isError == true
           let timing = ToolRunTiming.summary(blocks.map(\.timing))
           let activity = latest?.displayPurpose.map { " · " + $0 } ?? ""
           summary = (label + (failed ? " · error" : "") + activity + " · " + timing, failed)
@@ -944,7 +956,9 @@ struct TerminalOutputBuffer {
         output.truncateLine(to: width)
       }
       output.configureHighlight(highlight)
-      return text.isEmpty ? [] : Self.blockRows(&output, index: index, width: width)
+      var rows = text.isEmpty ? [] : Self.blockRows(&output, index: index, width: width)
+      if isHeader, !rows.isEmpty { rows[0].toolGroupHeader = originalStart }
+      return rows
     }
     if replyBlocks[index] != nil {
       if replyBlocks[index]!.width != width {
@@ -1285,9 +1299,11 @@ struct TerminalOutputBuffer {
   /// Measure overflow before reserving a gutter, so the scrollbar cannot create
   /// its own need for scrolling. Stop after a screenful of rows, preserving the
   /// scrollbar's cached counts at the actual drawing width for long transcripts.
-  mutating func contentWidth(columns: Int, height: Int, scrollbar: Int) -> Int {
+  mutating func contentWidth(columns: Int, height: Int, scrollbar: Int, toolGroupScrollbar: Bool = false) -> Int {
     let columns = max(1, columns)
-    let gutter = Int(min(scrollbar.magnitude, UInt(columns - 1)))
+    let groupGutter: UInt = toolGroupScrollbar && height >= 3 && groupTools
+      && !expandedToolGroups.isEmpty && tools != .icons ? 1 : 0
+    let gutter = Int(min(max(scrollbar.magnitude, groupGutter), UInt(columns - 1)))
     guard gutter > 0, height > 0 else { return columns }
     if let measured = overflowMeasurement, measured.columns == columns, measured.height == height {
       return measured.overflows ? columns - gutter : columns
@@ -1385,6 +1401,11 @@ struct TerminalOutputBuffer {
   mutating func scrollbar(width: Int, height: Int) -> TerminalScrollbar {
     let width = max(1, width)
     let height = max(1, height)
+    if let viewport = toolGroupViewport(width: width, height: height) {
+      return TerminalScrollbar(
+        rows: viewport.body.count, top: viewport.offset - viewport.body.lowerBound,
+        height: height - 1, leadingRows: 1)
+    }
     updateRowCounts(width: width)
     let bottom = max(0, totalRowCount - height)
     let offset = scrollOffset(width: width, bottom: bottom)
@@ -1394,6 +1415,12 @@ struct TerminalOutputBuffer {
   /// Set an absolute wrapped-row position, retaining the logical anchor on reflow.
   mutating func scroll(to offset: Int, width: Int, height: Int) {
     let width = max(1, width)
+    if let viewport = toolGroupViewport(width: width, height: height) {
+      let maximum = viewport.body.count - height + 1
+      let destination = viewport.body.lowerBound + min(max(0, offset), maximum)
+      top = position(at: destination, width: width)
+      return
+    }
     updateRowCounts(width: width)
     let bottom = max(0, totalRowCount - max(1, height))
     let index = min(bottom, max(0, offset))
@@ -1404,17 +1431,92 @@ struct TerminalOutputBuffer {
     visibleTextRows(width: width, height: height).map(\.text)
   }
 
-  mutating func visibleTextRows(width: Int, height: Int) -> [Row] {
-    let rows = visibleLayout(width: width, height: height)
+  mutating func visibleTextRows(width: Int, height: Int, pinToolGroups: Bool = false) -> [Row] {
+    if let start = revealToolGroupEnd {
+      revealToolGroupEnd = nil
+      if pinToolGroups, height >= 3, let layout = expandedToolGroup(start, width: width),
+        layout.body.count >= height
+      {
+        top = position(at: layout.body.upperBound - height + 1, width: width)
+      }
+    }
+    var rows = visibleLayout(width: width, height: height)
+    visibleToolGroup = nil
+    toolGroupHeaderPinned = false
+    if pinToolGroups, height >= 3, let first = rows.first,
+      let start = expandedToolGroups.first(where: { start in
+        start <= first.position.line && first.position.line < (toolGroupEnds[start] ?? start)
+      }),
+      let layout = expandedToolGroup(start, width: width), layout.body.count >= height
+    {
+      let headerPosition = layout.header.position
+      if (first.position.line, first.position.glyph) >= (headerPosition.line, headerPosition.glyph) {
+        visibleToolGroup = start
+        if first.position != headerPosition {
+          var header = layout.header
+          header.contentCells = 0..<0
+          if rows.count == height { rows.removeLast() }
+          rows.insert(header, at: 0)
+          toolGroupHeaderPinned = true
+        }
+      }
+    }
     visiblePositions = rows.map(\.position)
     return rows
   }
 
+  private mutating func expandedToolGroup(_ start: Int, width: Int)
+    -> (header: Row, body: Range<Int>, members: [Int])?
+  {
+    guard groupTools, tools != .icons, selection == .all,
+      expandedToolGroups.contains(start), let end = toolGroupEnds[start] else { return nil }
+    let members = groupMembers(start: start, end: end)
+    guard let first = members.first, let last = members.last else { return nil }
+    updateRowCounts(width: width)
+    let rows = wrappedLine(first, width: width)
+    guard let index = rows.firstIndex(where: { $0.toolGroupHeader == start }) else { return nil }
+    return (rows[index], (rowOffsets[first] + index + 1)..<rowOffsets[last + 1], members)
+  }
+
+  private mutating func toolGroupViewport(width: Int, height: Int)
+    -> (body: Range<Int>, offset: Int, members: [Int])?
+  {
+    let firstBodyRow = 1
+    guard height >= 3, let start = visibleToolGroup, visiblePositions.indices.contains(firstBodyRow),
+      let layout = expandedToolGroup(start, width: width), layout.body.count >= height else { return nil }
+    let position = top ?? visiblePositions[firstBodyRow]
+    let rows = wrappedLine(position.line, width: width)
+    let offset = rowOffsets[position.line] + localRow(rows, glyph: position.glyph)
+    guard offset >= layout.body.lowerBound - 1, offset < layout.body.upperBound else { return nil }
+    return (layout.body, max(layout.body.lowerBound, offset), layout.members)
+  }
+
+  /// Browse by call where possible, paging within a single long result.
+  mutating func scrollToolGroup(direction: Int, width: Int, height: Int) -> Bool {
+    guard let viewport = toolGroupViewport(width: width, height: height) else { return false }
+    let current = viewport.offset
+    let step = max(1, height - 2)
+    let bounds = viewport.body.lowerBound...(viewport.body.upperBound - height + 1)
+    guard direction < 0 ? current > bounds.lowerBound : current < bounds.upperBound else { return false }
+    let calls = viewport.members.map { rowOffsets[$0] }
+    let next = if direction < 0 {
+      max(current - step, calls.last(where: { $0 < current }) ?? bounds.lowerBound)
+    } else {
+      min(current + step, calls.first(where: { $0 > current }) ?? bounds.upperBound)
+    }
+    let destination = min(bounds.upperBound, max(bounds.lowerBound, next))
+    guard destination != current else { return false }
+    top = position(at: destination, width: width)
+    return true
+  }
+
   /// Locate the painted viewport only when a selection needs absolute row numbers.
   mutating func visibleRowOffset(width: Int) -> Int {
-    guard let first = visiblePositions.first else { return 0 }
+    let pinnedRows = toolGroupHeaderPinned ? 1 : 0
+    guard visiblePositions.indices.contains(pinnedRows) else { return 0 }
+    let first = visiblePositions[pinnedRows]
     updateRowCounts(width: width)
-    return rowOffsets[first.line] + localRow(wrappedLine(first.line, width: width), glyph: first.glyph)
+    return rowOffsets[first.line] + localRow(wrappedLine(first.line, width: width), glyph: first.glyph) - pinnedRows
   }
 
   mutating func textRows(in range: Range<Int>, width: Int) -> [Row] {

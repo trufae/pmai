@@ -1055,9 +1055,6 @@ final class TerminalLineEditor {
 
   // MARK: - Keys
 
-  /// Standalone prompts may scroll the screen while the REPL waits for their
-  /// answer. Only the REPL reader can navigate chats and agent sessions.
-  @discardableResult
   private func handleTabSelection(_ selection: REPLTabSelection) {
     guard tracksPromptUpdates, let onTabSwitch else { surface?.bell(); return }
     dismissCompletion()
@@ -1072,6 +1069,9 @@ final class TerminalLineEditor {
     }
   }
 
+  /// Standalone prompts may scroll the screen while the REPL waits for their
+  /// answer. Only the REPL reader can navigate chats and agent sessions.
+  @discardableResult
   private func handleMouse(_ event: TerminalMouseEvent) -> Bool {
     guard let selection = surface?.handleMouse(event, allowViewFocus: !activePrompt.isModal),
       tracksPromptUpdates else {

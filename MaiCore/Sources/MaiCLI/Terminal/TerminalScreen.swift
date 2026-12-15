@@ -1025,7 +1025,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       return .agent(session)
     }
     let row = event.row - outputOrigin
-    if transcript.toggleActivityFrame(row: row) || transcript.toggleToolGroup(row: row) {
+    if transcript.toggleActivityFrame(row: row) || transcript.toggleToolGroup(row: row, showLatest: true) {
       drawOutputRows()
       placeCaret()
     }
@@ -1851,6 +1851,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
           ? view!.buffer.scrollbar(width: width, height: height)
           : transcript.scrollbar(width: width, height: height)
       }
+      guard row >= bar.leadingRows else { return false }
       let grab = bar.thumb.contains(row) ? row - bar.thumb.lowerBound : bar.thumb.count / 2
       scrollbarDrag = (inView, grab, event.row)
       // Preserve the grabbed cell rather than jumping when pressing the handle.
@@ -1913,6 +1914,12 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       } else {
         changed = TerminalConversationScope.$id.withValue(nil) {
           let width = paneContentWidth(inView: false)
+          let direction = wheel + pages
+          if toEnd == nil, direction != 0,
+            transcript.scrollToolGroup(direction: direction, width: width, height: outputHeight)
+          {
+            return true
+          }
           return transcript.scroll(
             lines: toEnd.map { $0 ? Int.max : Int.min }
               ?? (wheel * max(1, ui.scroll) + pages * max(1, outputHeight - 1)),
@@ -2234,7 +2241,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
           columns: columns, height: height, scrollbar: ui.scrollbar) ?? columns
       }
       return transcript.contentWidth(
-        columns: outputColumns, height: outputHeight, scrollbar: ui.scrollbar)
+        columns: outputColumns, height: outputHeight, scrollbar: ui.scrollbar, toolGroupScrollbar: true)
     }
   }
 
@@ -2372,7 +2379,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       transcript.configureExcluding(selection == .all ? nil : selection)
       transcript.configureHighlight(ui.highlight)
       width = paneContentWidth(inView: false)
-      return transcript.visibleTextRows(width: width, height: outputHeight)
+      return transcript.visibleTextRows(width: width, height: outputHeight, pinToolGroups: true)
     }
     lines += Array(repeating: .placeholder(), count: max(0, outputHeight - lines.count))
     let column = outputColumn + (ui.scrollbar < 0 ? outputColumns - width : 0)
