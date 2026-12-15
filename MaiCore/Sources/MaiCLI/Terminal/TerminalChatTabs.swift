@@ -181,16 +181,18 @@ struct TerminalChatTabs {
     guard let selected, width >= 2, !subtabs.agents.isEmpty else { return [] }
     func select(_ pid: AgentPID?) -> Action { .agent(.session(chatID: selected, pid: pid)) }
     // Keep Main reachable even when the focused agent is several screens away.
-    let heading = width >= 40 ? " ↳ Subagents ^0 " : "↳"
+    let indicator = width >= 5 ? " ^0" : ""
+    let tabWidth = width - indicator.count
+    let heading = width >= 40 ? " ↳ Subagents " : "↳"
     let mainLabel = width >= 25 ? " Main (\(subtabs.mainCount)) "
       : width >= 15 ? " M(\(subtabs.mainCount)) " : "M"
-    let main = agentShortcuts && width >= 8
+    let main = agentShortcuts && tabWidth >= 8
       ? " ^1" + (width >= 25 ? mainLabel : " M ") : mainLabel
     var cells = [
       Cell(text: heading, selected: false, action: nil),
       Cell(text: main, selected: subtabs.focused == nil, action: select(nil)),
     ]
-    let available = width - heading.count - main.count
+    let available = tabWidth - heading.count - main.count
     let items = subtabs.agents
     let selectedIndex = items.firstIndex { $0.pid == subtabs.focused }
     let close = " [x]"
@@ -232,6 +234,9 @@ struct TerminalChatTabs {
         cells.append(Cell(text: close, selected: focused, action: .select(.closeAgent(chatID: selected, pid: item.pid))))
       }
       return cells
+    }
+    if !indicator.isEmpty {
+      cells.append(Cell(text: indicator, selected: false, action: nil))
     }
     return cells
   }
