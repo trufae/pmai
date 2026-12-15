@@ -9,7 +9,8 @@ struct TerminalToolBlock {
   var timing = ToolRunTiming()
 
   func render(
-    display: ToolResultDisplay, calls: ToolCallDisplay = .truncate, colors: Bool, width: Int = .max
+    display: ToolResultDisplay, calls: ToolCallDisplay = .truncate, colors: Bool, width: Int = .max,
+    showPendingCall: Bool = false
   ) -> String {
     func styled(_ text: String, color: TerminalThemeStyle,
       background: TerminalThemeStyle = .toolCallBackground, diff: Bool = false,
@@ -44,7 +45,7 @@ struct TerminalToolBlock {
         color: result.isError ? .errorForeground : .toolCallForeground, truncate: calls == .truncate)
     }
     var output: [String] = []
-    if let call, display != .lines(0) || call.progress != nil || call.purpose != nil {
+    if let call, showPendingCall || display != .lines(0) || call.progress != nil || call.purpose != nil {
       output.append(styled(ToolCallPreview.render(call, display: calls), color: .toolCallForeground,
         truncate: calls == .truncate))
     }

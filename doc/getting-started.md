@@ -107,10 +107,14 @@ Consecutive tool calls in iOS start collapsed into one tappable row with the cal
 count and elapsed wall time. Expand the row to access the usual individual calls.
 Old chats without recorded timings show “time unavailable”.
 
-In the CLI, `/set ui.toolgroups on` enables the same clickable summaries and
-switches to buffer mode. `/set ui.toolgroups off` restores individual rows;
-`/set ui.tools` still controls their result previews. The status bar shows the
-current prompt's elapsed time at the right, including time spent awaiting approval.
+In the CLI, `/set ui.toolgroups on` switches to buffer mode and shows consecutive
+tool calls in one clickable row with the latest tool's icon, name, and purpose
+when supplied. Click the row to expand or collapse the calls. With
+`/set ui.thinking status`, tool calls stay together across hidden reasoning.
+`/set ui.toolgroups off` restores individual rows. Use `/set ui.tools 3` for up
+to three result lines per expanded call, or `/set ui.tools 0` for call details
+only. The status bar shows the current prompt's elapsed time at the right,
+including time spent awaiting approval.
 
 Tool previews lead with a short explanation when the model supplies one, followed
 by the tool name and arguments. Use `/set ui.toolcalls first` to read the complete

@@ -346,7 +346,9 @@ struct TerminalOutputBuffer {
 
   mutating func configureThinking(_ display: ThinkingDisplay) {
     guard display != thinkingDisplay else { return }
+    let bridged = groupsAcrossThinking
     thinkingDisplay = display
+    if bridged != groupsAcrossThinking { rebuildToolGroups() }
     for index in thinkingBlocks.keys { invalidateLine(index) }
   }
 
@@ -408,7 +410,9 @@ struct TerminalOutputBuffer {
 
   mutating func configureTools(_ display: ToolResultDisplay) {
     guard tools != display else { return }
+    let bridged = groupsAcrossThinking
     tools = display
+    if bridged != groupsAcrossThinking { rebuildToolGroups() }
     for index in toolBlocks.keys { invalidateLine(index) }
   }
 
@@ -420,8 +424,38 @@ struct TerminalOutputBuffer {
 
   mutating func configureToolGroups(_ enabled: Bool) {
     guard groupTools != enabled else { return }
+    let bridged = groupsAcrossThinking
     groupTools = enabled
+    if enabled { expandedToolGroups.removeAll() }
+    if bridged != groupsAcrossThinking { rebuildToolGroups() }
     for index in toolBlocks.keys { invalidateLine(index) }
+  }
+
+  private var groupsAcrossThinking: Bool {
+    groupTools && thinkingDisplay == .status && tools != .icons
+  }
+
+  private mutating func extendToolGroup(to index: Int, prefix: String) {
+    var previous = index - 1
+    if groupsAcrossThinking {
+      while thinkingBlocks[previous] != nil { previous -= 1 }
+    }
+    let start = toolBlocks[previous]?.prefix == prefix ? toolGroupStarts[previous] ?? index : index
+    toolGroupStarts[index] = start
+    toolGroupEnds[start] = index + 1
+    toolGroupMembers[start] = nil
+  }
+
+  private mutating func rebuildToolGroups() {
+    toolGroupStarts.removeAll()
+    toolGroupEnds.removeAll()
+    toolGroupMembers.removeAll()
+    toolGroupSummaries.removeAll()
+    for index in toolBlocks.keys.sorted() {
+      extendToolGroup(to: index, prefix: toolBlocks[index]!.prefix)
+      invalidateLine(index)
+    }
+    expandedToolGroups.formIntersection(toolGroupEnds.keys)
   }
 
   var hasRunningTools: Bool { !runningTools.isEmpty }
@@ -435,7 +469,7 @@ struct TerminalOutputBuffer {
   private mutating func groupMembers(start: Int, end: Int) -> [Int] {
     if let members = toolGroupMembers[start] { return members }
     let members = (start..<end).filter {
-      guard !isExcluded($0) else { return false }
+      guard toolBlocks[$0] != nil, !isExcluded($0) else { return false }
       if case .tools(let name) = selection { return name == nil || toolBlocks[$0]?.call?.name == name }
       return true
     }
@@ -447,7 +481,8 @@ struct TerminalOutputBuffer {
     guard let start = toolGroupStarts[index], let end = toolGroupEnds[start] else { return }
     toolGroupSummaries[start] = nil
     invalidateLine(start)
-    if let header = groupMembers(start: start, end: end).first, header != start {
+    if (selection != .all || isExcluded(start)),
+      let header = groupMembers(start: start, end: end).first, header != start {
       invalidateLine(header)
     }
   }
@@ -459,12 +494,10 @@ struct TerminalOutputBuffer {
     let start = toolGroupStarts[position.line] ?? position.line
     guard position.glyph == 0, let end = toolGroupEnds[start] else { return false }
     let members = groupMembers(start: start, end: end)
-    guard position.line == members.first, members.count > 1 else {
-      return false
-    }
+    guard position.line == members.first else { return false }
     if top == nil { top = visiblePositions.first }
     if !expandedToolGroups.insert(start).inserted { expandedToolGroups.remove(start) }
-    for index in start..<end { invalidateLine(index) }
+    for index in members { invalidateLine(index) }
     return true
   }
 
@@ -478,14 +511,9 @@ struct TerminalOutputBuffer {
     } else {
       if !lines[lines.count - 1].glyphs.isEmpty { append("\n") }
       index = lines.count - 1
-      let start = toolBlocks[index - 1]?.prefix == prefix
-        ? toolGroupStarts[index - 1] ?? index : index
-      toolGroupStarts[index] = start
-      toolGroupEnds[start] = index + 1
-      toolGroupMembers[start] = nil
+      extendToolGroup(to: index, prefix: prefix)
       toolBlocks[index] = TerminalToolBlock(call: call, result: nil, prefix: prefix)
       runningTools.insert(index)
-      invalidateLine(start)
       lines.append(Line())
       cursor = 0
     }
@@ -723,10 +751,10 @@ struct TerminalOutputBuffer {
     let originalStart = toolGroupStarts[index] ?? index
     let groupEnd = toolGroupEnds[originalStart] ?? index + 1
     let iconGroup = tools == .icons && toolBlocks[index] != nil
-    let groupIndices = iconGroup || groupTools && selection == .all
+    let isGroup = groupTools && selection == .all && toolBlocks[index] != nil
+    let groupIndices = iconGroup || isGroup
       ? groupMembers(start: originalStart, end: groupEnd) : [index]
     let groupStart = groupIndices.first ?? index
-    let isGroup = groupTools && selection == .all && groupIndices.count > 1
     if iconGroup && index != groupStart { return [] }
     if isGroup && index != groupStart && !expandedToolGroups.contains(originalStart) { return [] }
     if lines[index].cachedWidth == width { return lines[index].rows }
@@ -744,7 +772,9 @@ struct TerminalOutputBuffer {
       return result
     }
     if let tool = toolBlocks[index] {
-      var text = tool.render(display: tools, calls: toolCalls, colors: colors != nil, width: width)
+      let isHeader = !iconGroup && isGroup && index == groupStart
+      let expanded = expandedToolGroups.contains(originalStart)
+      var text = ""
       if iconGroup {
         text = tool.prefix + groupIndices.compactMap { toolBlocks[$0] }.map { block in
           // Prefix once per row; each glyph keeps its own error styling.
@@ -752,23 +782,28 @@ struct TerminalOutputBuffer {
           block.prefix = ""
           return block.render(display: .icons, colors: colors != nil)
         }.joined()
+      } else if !isHeader || expanded {
+        text = tool.render(display: tools, calls: toolCalls, colors: colors != nil, width: width,
+          showPendingCall: isGroup)
       }
-      let isHeader = !iconGroup && isGroup && index == groupStart
-      let expanded = expandedToolGroups.contains(originalStart)
       if isHeader {
         let summary: (text: String, failed: Bool)
         if let cached = toolGroupSummaries[originalStart] { summary = cached }
         else {
           let blocks = groupIndices.compactMap { toolBlocks[$0] }
-          summary = (ToolRunTiming.summary(blocks.map(\.timing)), blocks.contains { $0.result?.isError == true })
+          let latest = blocks.reversed().lazy.compactMap(\.call).first
+          let name = latest?.name ?? "tool"
+          let label = ToolIcon.emoji(for: name) + " " + TerminalListPicker.singleLine(name)
+          let failed = blocks.contains { $0.result?.isError == true }
+          let timing = ToolRunTiming.summary(blocks.map(\.timing))
+          let activity = latest?.displayPurpose.map { " · " + $0 } ?? ""
+          summary = (label + (failed ? " · error" : "") + activity + " · " + timing, failed)
           toolGroupSummaries[originalStart] = summary
         }
-        let failed = summary.failed
-        let color: TerminalThemeStyle = failed ? .errorForeground : .toolCallForeground
-        let header = tool.prefix + (colors != nil ? color.marker
-          + TerminalThemeStyle.toolCallBackground.marker + TerminalThemeStyle.toolCallBold.marker : "")
-          + (expanded ? "▾ " : "▸ ") + summary.text
-          + (failed ? " · error" : "")
+        let color: TerminalThemeStyle = summary.failed ? .errorForeground : .toolCallForeground
+        let style = colors != nil ? color.marker + TerminalThemeStyle.toolCallBackground.marker
+          + TerminalThemeStyle.toolCallBold.marker : ""
+        let header = tool.prefix + style + (expanded ? "▾ " : "▸ ") + summary.text
         text = expanded ? header + "\n" + text : header
       }
       var output = TerminalOutputBuffer()
@@ -780,7 +815,7 @@ struct TerminalOutputBuffer {
       output.clipsToWidth =
         !isHeader && tool.result.map { ToolResultPreview.clipsToWidth($0, display: tools) } ?? false
       output.append(text)
-      if isHeader && !expanded || !isHeader && tools == .lines(0) && toolCalls == .truncate {
+      if isHeader || tools == .lines(0) && toolCalls == .truncate {
         output.truncateLine(to: width)
       }
       output.configureHighlight(highlight)

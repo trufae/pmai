@@ -32,7 +32,7 @@ public struct ToolRunTiming: Codable, Equatable, Sendable {
   }
 
   public static func summary(_ timings: [ToolRunTiming?], now: Date = Date()) -> String {
-    let label = "\(timings.count) tool calls"
+    let label = timings.count == 1 ? "1 tool call" : "\(timings.count) tool calls"
     let known = timings.compactMap { $0 }
     guard known.count == timings.count, let start = known.map(\.startedAt).min(),
       let end = known.map({ $0.finishedAt ?? now }).max()

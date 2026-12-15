@@ -955,17 +955,37 @@ def main(binary):
                 wait_for('── view: tool files_patch')
                 send('GROUP_REQUEST\r')
                 tool('files_patch', {'path': 'file.txt', 'find': 'NEW_LINE', 'replace': 'GROUP_LINE'})
+                chunks.put({'reasoning_content': 'CHECK_PATCH'})
                 tool('files_read', {'path': 'file.txt'})
-                tool('files_read', {'path': 'file.txt'})
+                chunks.put({'reasoning_content': 'VERIFY_PATCH'})
+                tool('files_read', {'path': 'file.txt', '_pmai_purpose': 'Verify the patch'})
                 chunks.put('GROUP_ANSWER\n')
                 chunks.put(None)
                 wait_for('✓ took')
                 assert '+GROUP_LINE' in top() and 'files_patch' not in bottom_output(), screen
                 group_row = next(row for row in range(separator() + 1, rows - 2)
                                  if '▸ ' in screen.get(row, ''))
+                assert '▸ 📖 files_read · Verify the patch · 2 tool calls' in screen[group_row], screen
+                assert 'file.txt' not in bottom_output(), screen
                 send(f'\x1b[<0;2;{group_row}M\x1b[<0;2;{group_row}m')
                 read_for()
-                assert 'files_read' in bottom_output() and 'files_patch' not in bottom_output(), screen
+                assert '▾ 📖 files_read' in bottom_output() and 'file.txt' in bottom_output(), screen
+                assert 'files_patch' not in bottom_output(), screen
+                group_row = next(row for row in range(separator() + 1, rows - 2)
+                                 if '▾ 📖 files_read' in screen.get(row, ''))
+                send(click(2, group_row))
+                wait_until(lambda: '▸ 📖 files_read' in bottom_output()
+                           and 'file.txt' not in bottom_output())
+                send('/set ui.toolgroups off\r')
+                wait_for('Set ui.toolgroups = off.')
+                assert 'file.txt' in bottom_output(), screen
+                send('/set ui.toolgroups on\r')
+                wait_for('Set ui.toolgroups = on.')
+                assert '▸ 📖 files_read' in bottom_output() and 'file.txt' not in bottom_output(), screen
+                group_row = next(row for row in range(separator() + 1, rows - 2)
+                                 if '▸ 📖 files_read' in screen.get(row, ''))
+                send(click(2, group_row))
+                wait_until(lambda: '▾ 📖 files_read' in bottom_output())
                 send('/view tools\r')
                 wait_for('── view: tools')
                 assert 'files_' not in bottom_output() and 'GROUP_LINE' not in bottom(), screen
@@ -974,7 +994,7 @@ def main(binary):
                 assert 'files_patch' in '\n'.join(screen.values()), screen
                 send('/set ui.tools icons\r')
                 wait_for('Set ui.tools = icons.')
-                assert '🩹📖📖' in '\n'.join(screen.values()), screen
+                assert re.findall('[🩹📖]', bottom_output()) == ['🩹', '📖', '📖'], screen
                 send('/view ico\t')
                 wait_for('/view iconlog')
                 send('\r')
