@@ -30,7 +30,7 @@ struct REPLSettingPicker {
   var spaceToggles: Bool {
     switch key {
     case "airplane", "awake", "export.thinking", "export.tools", "ui.broadcast", "ui.markdown",
-      "ui.tableborders", "ui.toolgroups", "use.plan", "debug", "tool.auto", "tool.systemone":
+      "ui.tableborders", "ui.toolgroups", "use.plan", "debug", "tool.auto", "tool.systemone", "ctx.background":
       true
     default: false
     }

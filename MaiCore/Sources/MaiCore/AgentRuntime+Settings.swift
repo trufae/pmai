@@ -246,6 +246,7 @@ extension AgentRuntime {
   }
 
   func clearLiveRequest(for pid: AgentPID) {
+    backgroundContextJobs.removeValue(forKey: pid)?.task.cancel()
     if var request = liveRequests[pid] {
       request.messages = []
       conversationRequests[pid] = request

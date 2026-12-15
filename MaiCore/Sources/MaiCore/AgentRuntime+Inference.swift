@@ -202,6 +202,7 @@ extension AgentRuntime {
     var attempt = 0
     let callID = UUID()
     let callPurpose = AgentDiagnosticScope.current?.purpose ?? purpose
+    let backgroundSessionID = AgentDiagnosticScope.current?.backgroundSessionID
     var lastTransportError: ProviderTransportError?
     while true {
       if !hurryApplied, hurriedRuns.contains(pid) { throw HurryRequested() }
@@ -232,6 +233,7 @@ extension AgentRuntime {
       let attemptNumber = attempt + 1
       let scope = ProviderProcessScope(
         supervisor: supervisor, context: context, provider: provider.descriptor.id, emit: emit,
+        tracksActivity: backgroundSessionID == nil,
         diagnostic: { phase, details in
           await self.recordTransportDiagnostic(phase, details: details, context: context,
             provider: provider.descriptor.id, attempt: attemptNumber,
@@ -244,7 +246,7 @@ extension AgentRuntime {
             try await ProviderProcessScope.$current.withValue(
               scope
             ) {
-              try await provider.complete(outgoingRequest) { event in
+              let observe: ProviderEventHandler = { event in
                 if timing.note(event) {
                   let kind: String
                   switch event {
@@ -263,6 +265,12 @@ extension AgentRuntime {
                   await onEvent(event)
                 }
               }
+              if let backgroundSessionID {
+                var isolated = outgoingRequest
+                isolated.sessionID = backgroundSessionID
+                return try await provider.completeInBackground(isolated, emit: observe)
+              }
+              return try await provider.complete(outgoingRequest, emit: observe)
             }
           }
         }

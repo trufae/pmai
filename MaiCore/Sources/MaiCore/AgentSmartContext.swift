@@ -234,9 +234,12 @@ struct AgentSmartContext {
   }
 
   static func transcript(for evidence: [AgentMessage], in context: AgentPromptContext) -> String {
+    AgentSmartContextPrompt.transcript(of: sourceMessages(for: evidence, in: context))
+  }
+
+  static func sourceMessages(for evidence: [AgentMessage], in context: AgentPromptContext) -> [AgentMessage] {
     let ids = Set(evidence.map(\.id)).union(context.preservedConversation.map(\.id))
       .union(context.conversation.filter { $0.role == .user }.map(\.id))
-    return AgentSmartContextPrompt.transcript(
-      of: context.conversation.filter { ids.contains($0.id) })
+    return context.conversation.filter { ids.contains($0.id) }
   }
 }

@@ -135,6 +135,10 @@ extension AgentRuntime {
     guard let provider = providers[inference.provider] else {
       throw AgentRuntimeError.providerNotRegistered(inference.provider)
     }
+    let background = AgentDiagnosticScope.current?.backgroundSessionID != nil
+    if background, !provider.descriptor.capabilities.contains(.backgroundCompaction) {
+      throw SummaryError.cannotReduce
+    }
     inference.model = resolvedModel(inference.model, for: provider)
     if depth == 0 {
       await refreshDeploymentWindow(for: provider, model: inference.model, options: inference.options)
@@ -174,14 +178,18 @@ extension AgentRuntime {
     if Self.contextTokens(providerRequest) <= budget {
       do {
         let call = try await complete(
-          providerRequest, with: provider, retry: inference.retry, budget: state.budget,
+          providerRequest, with: provider, retry: background ? .none : inference.retry, budget: state.budget,
           context: state.context, pid: state.pid, emit: state.emit
         ) { _ in }
         await recordModelCall(call, provider: inference.provider, request: providerRequest)
         let usage = call.usage(for: providerRequest)
-        state.totalUsage = state.totalUsage.merging(usage)
-        await supervisor.note(state.pid, usage: state.totalUsage.merging(await state.budget.approvalUsage))
-        await state.budget.record(tokens: usage.totalTokens)
+        if background {
+          await state.budget.recordBackground(usage)
+        } else {
+          state.totalUsage = state.totalUsage.merging(usage)
+          await supervisor.note(state.pid, usage: state.totalUsage.merging(await state.budget.auxiliaryUsage))
+          await state.budget.record(tokens: usage.totalTokens)
+        }
         if let previous = consecutiveCutoffs {
           let count = call.response.stopReason == .length ? previous + 1 : 0
           consecutiveCutoffs = count

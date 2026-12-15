@@ -59,7 +59,7 @@ extension AgentRuntime {
       state.request.context.usesWorkingContext || state.request.context == .tools || turn.selectingTools
       ? nil : providerResponse.usage
     state.lastUsageMessageCount = state.workingMessages.count + 1
-    await supervisor.note(state.pid, usage: state.totalUsage.merging(await state.budget.approvalUsage))
+    await supervisor.note(state.pid, usage: state.totalUsage.merging(await state.budget.auxiliaryUsage))
     await state.budget.record(tokens: usage.totalTokens)
 
     if turn.deciding {

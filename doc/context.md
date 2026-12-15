@@ -30,7 +30,7 @@ model's reasoning effort and of the durable compaction threshold.
 | `cache` | Preserves the retained prefix. Can discard dispensable suffix messages without rewriting that prefix. No summary-model calls unless durable compaction is enabled separately. | Does not automatically discard substantive evidence. Context can keep growing. Cache hits depend on the provider and cached input still occupies the window. | Short sessions, exact replay, or workloads where provider cache reuse is particularly valuable. |
 | `size` | Replaces old file-read bodies with read-again references without a model call. Keeps current-task reads intact. | Rewrites older messages, reducing eligible cache reuse from that point. Does not bound one long task or remove large shell/search output, tool arguments or prose. Files may need rereading. | Many separate coding tasks with large reads from previous tasks. |
 | `tools` | Summarizes only large, already-consumed successful tool results. Keeps user/assistant prose and call arguments intact; saved results stay whole. | Can add frequent summary calls and change the cached prefix. Small results, errors, prose and arguments still accumulate. Summaries may omit exact values or code. | Tool output dominates and preserving conversation prose is important. |
-| `adaptive` (default) | Keeps small requests whole and uses bounded excerpts under pressure. Uses a model brief when a compact model or custom smart prompt is configured. | Older evidence can need recall. Model briefs can add latency. | General coding and long mixed tool conversations. |
+| `adaptive` (default) | Keeps small requests whole, prepares briefs ahead of pressure on supported tool loops, and falls back to bounded excerpts. | Older evidence can need recall. Background briefs use additional input and output tokens. | General coding and long mixed tool conversations. |
 | `rolling` | Always uses bounded excerpts when reducing context. Rebuilds the view from saved history after restart without model calls. | Excerpts can omit details and relationships between older events. | Small or local models, and interactive work where a separate summary call would delay the next reply. |
 | `inline` | Asks the acting model for a running summary in the same response as the answer. | The summary uses reply tokens and may lose older details. The answer's text is buffered while the reply is checked. | Keeping the next request as small as possible with a model that reliably follows the summary format. |
 | `tool-loop` | Reduces tool-capable requests early using excerpts. Carries the final answer forward and archives completed tool exchanges. | Excerpts favor recent evidence. Follow-up questions may need an exact recall. | Testing smaller tool-loop requests without summary-model calls. |
@@ -82,9 +82,10 @@ original selected evidence, avoiding repeated summary-of-summary drift.
 Original history remains stored; pin evidence that must stay exact in the
 model view. Summarization cannot guarantee perfect retention of older facts.
 
-Adaptive starts at 90% of the available input budget, or 32,000 estimated
-tokens when the window is unknown. It can include older user messages in its
-working view. When using a model brief, smart and adaptive wait for
+Adaptive's foreground reduction starts at 90% of the available input budget,
+or 32,000 estimated tokens when the window is unknown. A calibrated estimate
+uses the input budget directly. Adaptive can include older user messages in
+its brief. When using a model brief, smart and adaptive wait for
 `min(4000, trigger / 8)` new eligible
 tokens after an attempt before rebuilding a brief that remains over the soft
 trigger. This also applies after a failed or non-shrinking summary: one more
@@ -96,11 +97,40 @@ uses the same model brief when either is configured. Smart and adaptive with a
 custom prompt use the current model if there is no compact assignment.
 Preparation calls count toward token/time limits and usage statistics.
 
+## Background compaction
+
+`ctx.background` is on by default for `adaptive`. In a tool-capable run,
+pmai can start preparing a brief when the working request reaches two thirds
+of its foreground reduction threshold, normally about 60% of the available
+input budget. With an unknown window, the threshold is about 21,300 estimated
+tokens and pmai starts model-window discovery in the background. Briefs use
+the configured `/model -compact` agent, or the conversation model by default.
+OpenAI-compatible and ChatGPT providers use a separate HTTP connection and
+provider session for background calls. Providers without background support
+use their existing context strategy.
+
+The acting model and tools continue while the brief is prepared. At the next
+request boundary, pmai can apply a completed, shrinking brief if its source
+messages and user instructions still match. The current task and latest tool
+exchange are kept available in full. If pmai reaches context pressure first,
+it can build bounded excerpts locally. When excerpts cannot fit at the input
+limit, pmai can wait for an already-running brief subject to the run deadline.
+Original messages remain available in history. Finishing, stopping, or
+hurrying the run cancels outstanding preparation.
+
+`/set ctx.background off` disables the early calls for the current agent.
+`/reset ctx.background` restores the default. In agent JSON this setting is
+`autocompact.background`. It is independent of the `ctx.compact` threshold for
+durable compaction. Background model calls count toward the run's token and
+time budgets and appear in `/export debug trace.json` as `background-context`.
+A single oversized result, pinned message, or attachment can still exceed
+the available input budget.
+
 ## Rolling context and recall
 
 Rolling starts at the same share of a known window as adaptive. Its unknown-window
-trigger is 12,000 estimated tokens. Adaptive without a configured compact model
-or custom smart prompt uses the same excerpting path at its own trigger. In
+trigger is 12,000 estimated tokens. Adaptive without a usable background brief,
+configured compact model, or custom smart prompt uses excerpts at its own trigger. In
 this path automatic window discovery can finish in the background. An
 explicit `/set ctx.window 8192` can give a small model a reliable budget from
 the first request.

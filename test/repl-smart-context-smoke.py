@@ -63,6 +63,7 @@ def main():
                           '/edit prompt smart', 'Fix the parser'])
             assert 'ctx.strategy = smart' in output, output
             assert 'ctx.strategy = smart\n' in output, output
+            assert 'ctx.background = on\n' in output, output
             assert '/set ctx.strategy <cache|size|smart|tools|adaptive|rolling|inline|tool-loop|tool-loop-summary>' in output, output
             assert 'ctx.context' not in output and 'ctx.strategy alias' not in output, output
             assert 'Smart prompt saved' in output, output
@@ -114,11 +115,15 @@ def main():
                        for r in trace['records']), trace
             assert 'earlier unrecorded calls' in trace['coverage'], trace
             output = run(['/set ctx.strategy tool-loop', '/set ctx.strategy',
-                          '/set ctx.strategy tool-loop-summary'], resume=True)
+                          '/set ctx.strategy tool-loop-summary', '/set ctx.background off'], resume=True)
             assert 'ctx.strategy = tool-loop\n' in output, output
             assert json.loads(config.read_text())['agents'][0]['context'] == 'tool-loop-summary'
-            output = run(['/set ctx.strategy', '/set ctx.strategy=cache', '/set ctx.strategy'], resume=True)
+            assert json.loads(config.read_text())['agents'][0]['autocompact']['background'] is False
+            output = run(['/set ctx.strategy', '/set ctx.strategy=cache', '/set ctx.strategy',
+                          '/set ctx.background', '/reset ctx.background'], resume=True)
             assert 'ctx.strategy = tool-loop-summary\n' in output, output
+            assert 'ctx.background = off\n' in output, output
+            assert json.loads(config.read_text())['agents'][0]['autocompact']['background'] is True
             assert 'ctx.strategy = cache' in output, output
             assert json.loads(config.read_text())['agents'][0]['context'] == 'cache'
             saved_config = config.read_bytes()

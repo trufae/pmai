@@ -61,7 +61,7 @@ public final class OpenAICompatibleProvider: StoredChatCompletionProvider, @unch
       displayName: configuration.displayName,
       capabilities: [
         .streaming, .nativeToolCalling, .imageInput, .audioInput, .reasoning,
-        .structuredOutput,
+        .structuredOutput, .backgroundCompaction,
       ])
   }
 
@@ -90,6 +90,15 @@ public final class OpenAICompatibleProvider: StoredChatCompletionProvider, @unch
       : try await completeOnce(
         urlRequest, resolver: resolver, storageRequested: storageRequested, sessionID: sessionID,
         emit: emit)
+  }
+
+  public func completeInBackground(
+    _ request: ProviderRequest, emit: @escaping ProviderEventHandler
+  ) async throws -> ProviderResponse {
+    let connection = URLSession(configuration: session.configuration)
+    defer { connection.finishTasksAndInvalidate() }
+    return try await OpenAICompatibleProvider(configuration: configuration, session: connection)
+      .complete(request, emit: emit)
   }
 
   public func rateCompletion(_ completion: StoredChatCompletion, rating: MessageRating) async throws {

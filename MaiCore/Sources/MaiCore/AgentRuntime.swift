@@ -26,6 +26,7 @@ public actor AgentRuntime {
   /// Temporary controls for active work; never copied into saved profiles.
   var hurriedRuns: Set<AgentPID> = []
   var hurryInterrupts: [AgentPID: [UUID: @Sendable () -> Void]] = [:]
+  var backgroundContextJobs: [AgentPID: BackgroundContextJob] = [:]
   /// Limits learned from rejected requests are scoped to the exact backend and model.
   var contextWindows: [ProviderID: [String: Int]] = [:]
   /// Catalog limits are hints; explicit settings and backend rejections take precedence.
@@ -391,6 +392,10 @@ public actor AgentRuntime {
     interruption: AgentRunInterruption? = nil,
     toolLoopHandoff: (summary: String?, answerID: String)? = nil
   ) async -> AgentResult {
+    if let job = backgroundContextJobs.removeValue(forKey: state.pid) {
+      job.task.cancel()
+      await job.task.value
+    }
     // A pause reports only this run's own assistant output, not an old answer.
     var result = AgentResult(
       runID: state.context.runID, agentID: state.request.agentID, provider: state.request.provider,
@@ -398,7 +403,7 @@ public actor AgentRuntime {
         ?? state.transcript.dropFirst(state.request.messages.count).last { $0.role == .assistant }
         ?? .assistant(""),
       transcript: state.transcript,
-      usage: state.totalUsage.merging(await state.budget.approvalUsage),
+      usage: state.totalUsage.merging(await state.budget.auxiliaryUsage),
       stopReason: response?.stopReason ?? .unknown,
       modelTurns: state.modelTurns + (await state.budget.approvalTurns),
       toolCalls: state.toolCalls, interruption: interruption, modelStats: state.modelStats)

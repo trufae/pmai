@@ -6,13 +6,19 @@ import Foundation
 actor RunBudget {
   private var limits: AgentRunLimits
   private var modelTurns = 0
-  private(set) var approvalUsage: TokenUsage?
+  private var approvalUsage: TokenUsage?
+  private var backgroundUsage: TokenUsage?
+  var auxiliaryUsage: TokenUsage? { approvalUsage.merging(backgroundUsage) }
   private(set) var approvalTurns = 0
 
   func noteApprovalTurn() { approvalTurns += 1 }
   func recordApproval(_ usage: TokenUsage) {
     approvalUsage = approvalUsage.merging(usage)
     tokens += max(0, usage.totalTokens)
+  }
+  func recordBackground(_ usage: TokenUsage) {
+    backgroundUsage = backgroundUsage.merging(usage)
+    record(tokens: usage.totalTokens)
   }
   private var tokens = 0
   private let startedAt = ContinuousClock.now

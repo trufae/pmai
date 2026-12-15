@@ -109,6 +109,7 @@ extension MaiCLI {
           "retry.delay": durationSetting(profile.retry.delaySeconds),
           "ctx.compact": autocompactSetting(profile.autocompact),
           "ctx.recent": profile.autocompact.preserveRecentTokens.map(String.init) ?? "auto",
+          "ctx.background": profile.autocompact.background ? "on" : "off",
           "ctx.window": profile.options.contextWindowTokens.map(String.init) ?? "auto",
           "ctx.strategy": profile.context.rawValue,
         ].merging(settings, uniquingKeysWith: { _, current in current }),

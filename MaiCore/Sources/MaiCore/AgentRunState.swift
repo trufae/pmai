@@ -13,6 +13,8 @@ extension AgentRuntime {
     var transcript: [AgentMessage]
     var toolContext: AgentToolResultContext
     var smartContext = AgentSmartContext()
+    var backgroundContext = AgentSmartContext()
+    var backgroundContextSource: BackgroundContextSnapshot?
     var totalUsage: TokenUsage?
     var autoModelRoute: AutoModelRoute?
     var modelStats: ModelCallStats?

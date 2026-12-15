@@ -1215,6 +1215,9 @@ run continue; that same reduction is not retried at every tool step.
 
 `adaptive` is the default. Under pressure it uses bounded excerpts from older
 history, or a model brief if a compact model or custom smart prompt is configured.
+In tool-capable runs it also prepares briefs ahead of pressure on supported
+providers using a separate connection. Use `/set ctx.background off` to opt
+out. See [Background compaction](../doc/context.md#background-compaction).
 `/set ctx.strategy rolling` always uses excerpts and is useful for small or
 local models. Both keep the current task, pins and active instructions exact.
 The `context_recall` tool in the `context` group can search retained messages and

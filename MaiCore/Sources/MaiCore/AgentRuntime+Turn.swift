@@ -234,6 +234,16 @@ extension AgentRuntime {
     let estimatorProvider = inference.provider
     let adaptive = strategy != .smart
     let focused = strategy.focusesToolLoops && (!definitions.isEmpty || state.hasActiveToolLoop)
+    let background = strategy == .adaptive && state.request.autocompact.background
+      && !hurrying && !managesToolLoop
+    let compactProvider = taskAgents.compact.flatMap { agents[$0]?.provider } ?? state.request.provider
+    let canStartBackground = background && (!definitions.isEmpty || state.hasActiveToolLoop)
+      && providers[compactProvider]?.descriptor.capabilities.contains(.backgroundCompaction) == true
+    if !background {
+      backgroundContextJobs[state.pid]?.task.cancel()
+      state.backgroundContext = AgentSmartContext()
+      state.backgroundContextSource = nil
+    }
     func estimate(_ request: ProviderRequest) -> (tokens: Int, calibrated: Bool) {
       let raw = Self.contextTokens(request)
       if let tokens = calibration?.estimate(raw, for: request, provider: estimatorProvider) {
@@ -252,7 +262,7 @@ extension AgentRuntime {
       let fallback = strategy == .rolling || strategy == .inline ? 12_000
         : (adaptive ? AgentSmartContext.adaptiveThresholdTokens : AgentSmartContext.thresholdTokens)
       let estimateBeforeReduction = estimate(providerRequest)
-      let rolling = hurrying || state.contextTimeout != nil || strategy == .rolling || strategy == .inline
+      let usesExcerpts = hurrying || state.contextTimeout != nil || strategy == .rolling || strategy == .inline
         || strategy == .toolLoop || (strategy == .toolLoopSummary && !focused)
         || (strategy == .adaptive && taskAgents.compact == nil && smartContextTemplate == nil)
       var fixedRequest = providerRequest
@@ -260,9 +270,9 @@ extension AgentRuntime {
       let focusThreshold = focused ? estimate(fixedRequest).tokens + 4_000 : Int.max
       if !hurrying, state.contextTimeout == nil,
         contextWindow(provider: inference.provider, model: inference.model, options: inference.options) == nil,
-        estimateBeforeReduction.tokens >= min(fallback, focusThreshold)
+        estimateBeforeReduction.tokens >= min(canStartBackground ? fallback - fallback / 3 : fallback, focusThreshold)
       {
-        if rolling {
+        if usesExcerpts || (canStartBackground && estimateBeforeReduction.tokens < fallback) {
           discoverContextWindowsInBackground(provider: inference.provider)
         } else {
           try await discoverContextWindows(provider: inference.provider)
@@ -278,6 +288,17 @@ extension AgentRuntime {
       let recentTokens = min(focused ? 1_024 : 8_000, threshold / 4)
       var context = promptContext
       context.instructions = fixedRequest.messages
+      let backgroundStart = threshold - threshold / 3
+      let hasBackgroundWork = backgroundContextJobs[state.pid] != nil || state.backgroundContextSource != nil
+      let checkBackground = background && (hasBackgroundWork
+        || (canStartBackground && estimateBeforeReduction.tokens >= backgroundStart
+          && estimateBeforeReduction.tokens < threshold))
+      let backgroundPending = checkBackground && prepareBackgroundContext(
+        providerRequest, context: context, startAt: backgroundStart,
+        foregroundThreshold: canStartBackground ? threshold : 1,
+        estimate: { estimate($0).tokens }, state: &state)
+      let hasBackgroundBrief = background && state.backgroundContextSource != nil
+      let rolling = usesExcerpts || backgroundPending || hasBackgroundBrief
       let reductionID = UUID()
       let evidence = rolling ? nil : state.smartContext.pending(
         in: context, activeTaskID: state.activeTaskID,
@@ -288,8 +309,12 @@ extension AgentRuntime {
         keepLatestToolExchange: focused,
         estimate: { estimate($0).tokens })
       var projected = providerRequest
-      if !rolling { projected.messages = state.smartContext.messages(from: context) }
-      let projectedEstimate = rolling ? estimateBeforeReduction : estimate(projected)
+      if hasBackgroundBrief {
+        projected.messages = state.backgroundContext.messages(from: context)
+      } else if !rolling {
+        projected.messages = state.smartContext.messages(from: context)
+      }
+      let projectedEstimate = rolling && !hasBackgroundBrief ? estimateBeforeReduction : estimate(projected)
       let projectedTokens = projectedEstimate.tokens
       noteDiagnostic("context.decision", context: state.context, sessionID: state.request.sessionID,
         purpose: "working-context", operationID: reductionID, value: .object([
@@ -381,6 +406,22 @@ extension AgentRuntime {
               ]))
             break
           }
+        }
+      }
+      if needsFallback, backgroundPending, let job = backgroundContextJobs[state.pid],
+        budget.map({ estimate(projected).tokens >= $0 }) == true
+          || state.rejectedContextTokens.map({ Self.contextTokens(projected) >= $0 }) == true
+      {
+        // Excerpts could not produce a sendable request. Give the brief
+        // already in flight a chance before sending an oversized request.
+        await withTaskCancellationHandler { await job.task.value } onCancel: { job.task.cancel() }
+        try Task.checkCancellation()
+        _ = prepareBackgroundContext(providerRequest, context: context, startAt: threshold,
+          foregroundThreshold: 1, estimate: { estimate($0).tokens }, state: &state)
+        if state.backgroundContextSource != nil {
+          var reduced = providerRequest
+          reduced.messages = state.backgroundContext.messages(from: context)
+          if estimate(reduced).tokens < estimate(projected).tokens { projected = reduced }
         }
       }
       providerRequest = projected

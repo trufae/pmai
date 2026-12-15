@@ -36,6 +36,12 @@ public protocol ChatProvider: Sendable {
     _ request: ProviderRequest,
     emit: @escaping ProviderEventHandler
   ) async throws -> ProviderResponse
+
+  /// A tool-free call in a separate session. HTTP providers can also give
+  /// this call its own connection pool.
+  func completeInBackground(
+    _ request: ProviderRequest, emit: @escaping ProviderEventHandler
+  ) async throws -> ProviderResponse
 }
 
 public protocol StoredChatCompletionProvider: ChatProvider {
@@ -62,6 +68,12 @@ extension ChatProvider {
   public func availableModels() async throws -> [ModelDescriptor] { [] }
 
   public func contextWindow(model: String, options: GenerationOptions) async -> Int? { nil }
+
+  public func completeInBackground(
+    _ request: ProviderRequest, emit: @escaping ProviderEventHandler
+  ) async throws -> ProviderResponse {
+    try await complete(request, emit: emit)
+  }
 
   public func complete(_ request: ProviderRequest) async throws -> ProviderResponse {
     try await complete(request) { _ in }

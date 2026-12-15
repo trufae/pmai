@@ -642,6 +642,16 @@ private struct ConfiguredDefaultModelProvider: ChatProvider {
     }
     return try await provider.complete(request, emit: emit)
   }
+
+  func completeInBackground(
+    _ request: ProviderRequest, emit: @escaping ProviderEventHandler
+  ) async throws -> ProviderResponse {
+    var request = request
+    if request.model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      request.model = descriptor.defaultModel ?? request.model
+    }
+    return try await provider.completeInBackground(request, emit: emit)
+  }
 }
 
 public enum PluginRegistryError: LocalizedError, Equatable, Sendable {

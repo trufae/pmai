@@ -77,6 +77,83 @@ func smartContextToolTurns(textProtocol: Bool) async throws {
   #expect(await stats.totals().count == 1)
 }
 
+@Test("Adaptive compacts on a separate session while tools run and rejects a stale brief",
+  arguments: [false, true])
+func adaptiveBackgroundContext(steered: Bool) async throws {
+  let call = ToolCall(id: "read-live", name: "read", arguments: .object([:]))
+  let primary = SmartContextProvider(id: "primary", responses: [
+    .init(message: .init(role: .assistant, content: [.toolCall(call)]),
+      usage: .estimated(inputTokens: 100, outputTokens: 10), stopReason: .toolCall),
+    .init(message: .assistant("Read and checked."), usage: .estimated(inputTokens: 100, outputTokens: 10)),
+  ])
+  let summary = "Keep the original serial number."
+  let compact = SmartContextProvider(id: "primary", responses: [
+    .init(message: .assistant(summary), usage: .estimated(inputTokens: 40, outputTokens: 5)),
+  ])
+  let started = AsyncStream<Void>.makeStream()
+  let runtime = AgentRuntime()
+  try await runtime.register(ConcurrentContextProvider(primary: primary, compact: compact, started: started))
+  let history = runtime.diagnosticHistory
+  let supervisor = runtime.supervisor
+  let session = "background-fixture"
+  let correction = AgentMessage.user("Keep the full record ID too.")
+  let fresh = "Latest tool evidence: ID-218 and serial 913."
+  try await runtime.register(tool: ClosureTool(definition: .init(name: call.name,
+    description: "Read a record", annotations: .init(approval: .automatic))) { _, execution in
+      let deadline = ContinuousClock.now + .seconds(10)
+      while !history.records(sessionID: session).contains(where: { $0.kind == "context.backgroundReady" }) {
+        try #require(ContinuousClock.now < deadline, "The background brief did not arrive during the tool call")
+        try await Task.sleep(for: .milliseconds(10))
+      }
+      if steered { await supervisor.post(correction, to: try #require(execution.run.pid)) }
+      return ToolOutput(text: fresh)
+    })
+  let earlier = AgentMessage.assistant(String(repeating: "Prior serial records.\n", count: 650))
+  let task = AgentMessage.user("Verify the newest record.")
+  let result = try await runtime.run(.init(provider: "primary", messages: [
+    .system("Keep exact identifiers."), .user("Retain the serial."), earlier, task,
+  ], toolNames: [call.name], options: .init(maxOutputTokens: 512, contextWindowTokens: 8_192),
+    limits: .init(maxModelTurns: 3, maxSeconds: 30), toolCallingStrategy: .native,
+    retry: .none, context: .adaptive, sessionID: session))
+  #expect(result.response.text == "Read and checked.")
+  #expect(result.usage?.totalTokens == 265)
+  let first = try #require(await primary.requests.first)
+  let next = try #require(await primary.requests.last)
+  let preparation = try #require(await compact.requests.first)
+  #expect(first.messages.contains(earlier))
+  #expect(preparation.sessionID != nil && preparation.sessionID != session)
+  #expect(preparation.tools.isEmpty)
+  #expect(next.sessionID == session && next.messages.contains(task))
+  #expect(next.messages.flatMap(\.toolResults).contains { $0.text == fresh })
+  #expect(next.messages.contains { $0.text.contains(summary) } == !steered)
+  #expect(next.messages.contains(earlier) == steered)
+  #expect(next.messages.contains(correction) == steered)
+  #expect(result.transcript.contains(earlier))
+}
+
+private struct ConcurrentContextProvider: ChatProvider {
+  let primary: SmartContextProvider
+  let compact: SmartContextProvider
+  let started: (stream: AsyncStream<Void>, continuation: AsyncStream<Void>.Continuation)
+  let descriptor = ProviderDescriptor(id: "primary", displayName: "Concurrent fixture",
+    capabilities: [.nativeToolCalling, .backgroundCompaction])
+
+  func complete(_ request: ProviderRequest, emit: @escaping ProviderEventHandler) async throws -> ProviderResponse {
+    started.continuation.yield()
+    started.continuation.finish()
+    return try await primary.complete(request, emit: emit)
+  }
+
+  func completeInBackground(
+    _ request: ProviderRequest, emit: @escaping ProviderEventHandler
+  ) async throws -> ProviderResponse {
+    var iterator = started.stream.makeAsyncIterator()
+    _ = await iterator.next()
+    try Task.checkCancellation()
+    return try await compact.complete(request, emit: emit)
+  }
+}
+
 @Test("Large working context keeps new source code and tool pairs verbatim",
   arguments: [AgentContextMode.smart, .adaptive])
 func smartContextLargeHistory(mode: AgentContextMode) async throws {

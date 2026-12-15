@@ -285,6 +285,7 @@ extension MaiCLI {
     "retry.delay": "retry.delay",
     "retry.delayseconds": "retry.delay",
     "ctx.compact": "ctx.compact",
+    "ctx.background": "ctx.background",
     "ctx.recent": "ctx.recent",
     "ctx.window": "ctx.window",
   ]
@@ -527,6 +528,7 @@ extension MaiCLI {
       "retry.attempts = \(profile.retry.attempts)",
       "retry.delay = \(durationSetting(profile.retry.delaySeconds))",
       "ctx.compact = \(autocompactSetting(profile.autocompact))",
+      "ctx.background = \(profile.autocompact.background ? "on" : "off")",
       "ctx.recent = \(profile.autocompact.preserveRecentTokens.map(String.init) ?? "auto")",
       "ctx.window = \(profile.options.contextWindowTokens.map(String.init) ?? "auto")",
       "ctx.strategy = \(profile.context.rawValue)",
@@ -758,6 +760,7 @@ extension MaiCLI {
       switch key {
       case "retry.attempts": String(retry.attempts)
       case "retry.delay": durationSetting(retry.delaySeconds)
+      case "ctx.background": autocompact.background ? "on" : "off"
       case "ctx.recent": autocompact.preserveRecentTokens.map(String.init) ?? "auto"
       case "ctx.window": options.contextWindowTokens.map(String.init) ?? "auto"
       default: autocompactSetting(autocompact)
@@ -774,6 +777,12 @@ extension MaiCLI {
     }
     let raw = parts.count == 2 ? parts[1].lowercased() : ""
     switch key {
+    case "ctx.background":
+      guard ["on", "off", "true", "false"].contains(raw) else {
+        await terminal.line("Usage: /set ctx.background <on|off>")
+        return
+      }
+      autocompact.background = raw == "on" || raw == "true"
     case "ctx.window":
       if raw == "auto" {
         options.contextWindowTokens = nil

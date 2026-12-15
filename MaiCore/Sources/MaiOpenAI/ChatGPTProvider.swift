@@ -38,7 +38,9 @@ public final class ChatGPTProvider: ChatProvider, @unchecked Sendable {
     self.timeout = timeout
     descriptor = .init(
       id: id, displayName: displayName,
-      capabilities: [.streaming, .nativeToolCalling, .imageInput, .reasoning, .structuredOutput])
+      capabilities: [
+        .streaming, .nativeToolCalling, .imageInput, .reasoning, .structuredOutput, .backgroundCompaction,
+      ])
   }
 
   public func availableModels() async throws -> [ModelDescriptor] {
@@ -60,6 +62,15 @@ public final class ChatGPTProvider: ChatProvider, @unchecked Sendable {
         ownedBy: "OpenAI", capabilities: modalities?.contains("image") == true ? [.imageInput] : [],
         inputModalities: modalities.map(Set.init))
     }
+  }
+
+  public func completeInBackground(
+    _ request: ProviderRequest, emit: @escaping ProviderEventHandler
+  ) async throws -> ProviderResponse {
+    let connection = URLSession(configuration: session.configuration)
+    defer { connection.finishTasksAndInvalidate() }
+    return try await ChatGPTProvider(id: descriptor.id, displayName: descriptor.displayName,
+      store: store, auth: auth, session: connection, timeout: timeout).complete(request, emit: emit)
   }
 
   public func complete(_ request: ProviderRequest, emit: @escaping ProviderEventHandler)

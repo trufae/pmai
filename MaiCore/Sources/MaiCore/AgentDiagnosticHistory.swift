@@ -93,6 +93,7 @@ struct AgentDiagnosticScope: Sendable {
   @TaskLocal static var current: AgentDiagnosticScope?
   var operationID: UUID
   var purpose: String
+  var backgroundSessionID: String? = nil
 }
 
 extension AgentRuntime {
