@@ -63,7 +63,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     get { outputConversation.thinkingText }
     set { outputConversation.thinkingText = newValue }
   }
-  private var thinkingDisplay: ThinkingDisplay {
+  private var thinkingDisplay: ThinkingDisplay? {
     get { outputConversation.thinkingDisplay }
     set { outputConversation.thinkingDisplay = newValue }
   }
@@ -1588,8 +1588,8 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     lock.withLock { write(sequence) }
   }
 
-  /// A transient reasoning window above the status and editable prompt.
-  func setThinking(_ text: String?, display: ThinkingDisplay = .status) {
+  /// A display with no text reserves blank rows between model turns.
+  func setThinking(_ text: String?, display: ThinkingDisplay? = nil) {
     lock.withLock {
       refreshSize()
       let previousRows = panelRows
@@ -3009,7 +3009,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       panelRows = []
       return
     }
-    guard let thinkingText else {
+    guard let thinkingDisplay else {
       panelRows = []
       return
     }
@@ -3018,11 +3018,14 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       panelRows = []
       return
     }
-    panelRows =
-      thinkingDisplay == .status
-      ? ["Thinking…"]
-      : ThinkingPreview.carouselLines(
-        thinkingText, count: count, width: max(1, columns - 1), measure: Self.displayWidth)
+    if let thinkingText {
+      panelRows = thinkingDisplay == .status
+        ? ["Thinking…"]
+        : ThinkingPreview.carouselLines(
+          thinkingText, count: count, width: max(1, columns - 1), measure: Self.displayWidth)
+    } else {
+      panelRows = []
+    }
     panelRows += Array(repeating: "", count: max(0, count - panelRows.count))
   }
 

@@ -26,6 +26,7 @@ actor TerminalWriter {
   private var thinkingDisplay: ThinkingDisplay = .status
   private var thinkingPreview = ThinkingPreview()
   private var thinkingActive = false
+  private var thinkingPanelReserved = false
   private var lastThinkingDraw = Date.distantPast
   private var thinkingDrawTask: Task<Void, Never>?
   private var childReasoning: [AgentPID: String] = [:]
@@ -391,9 +392,9 @@ actor TerminalWriter {
     case .provider(let context, .reasoningDelta(let text)) where context.depth == 0:
       if !progress { showThinking(text) }
     case .provider(let context, .toolCallDelta) where context.depth == 0:
-      finishThinking()
+      finishThinking(keepPanel: true)
     case .provider(let context, .textDelta(let text)) where context.depth == 0:
-      finishThinking()
+      finishThinking(keepPanel: true)
       if progress {
         emit(text, to: .standardError, continuingProgress: true)
         if !text.isEmpty { progressLineOpen = !text.hasSuffix("\n") }
@@ -403,6 +404,7 @@ actor TerminalWriter {
       }
       wroteRootDelta = true
     case .toolStarted(let context, let call) where context.depth == 0:
+      finishThinking(keepPanel: true)
       finishReply()
       closeRootLine()
       toolStarted(call, context: context)
@@ -628,6 +630,7 @@ actor TerminalWriter {
   }
 
   func recoverAfterError(_ error: any Error) {
+    finishThinking()
     finishReply()
     closeRootLine()
     let message = redactor?.unredact(error.localizedDescription) ?? error.localizedDescription
@@ -642,6 +645,7 @@ actor TerminalWriter {
   }
 
   func recoverAfterCancellation() {
+    finishThinking()
     finishReply()
     closeRootLine()
     status("cancelled", color: .warningForeground)
@@ -1065,15 +1069,21 @@ actor TerminalWriter {
 
   private func drawThinking() {
     thinkingDrawTask = nil
-    screen?.setThinking(thinkingPreview.text, display: thinkingDisplay)
+    if let screen {
+      screen.setThinking(thinkingPreview.text, display: thinkingDisplay)
+      thinkingPanelReserved = true
+    }
     lastThinkingDraw = Date()
   }
 
-  private func finishThinking() {
+  private func finishThinking(keepPanel: Bool = false) {
+    if thinkingPanelReserved, thinkingActive || !keepPanel {
+      screen?.setThinking(nil, display: keepPanel ? thinkingDisplay : nil)
+      thinkingPanelReserved = keepPanel
+    }
     guard thinkingActive else { return }
     thinkingDrawTask?.cancel()
     thinkingDrawTask = nil
-    screen?.setThinking(nil)
     if let screen, REPLRedirection.current == nil {
       screen.finishThinking()
       outputEndedLine = true

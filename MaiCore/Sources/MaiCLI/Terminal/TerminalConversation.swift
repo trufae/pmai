@@ -19,7 +19,7 @@ final class TerminalConversation {
   var auxiliaryReplyBlocks: [String: Int] = [:]
   var toolBlocks: [Int: Int] = [:]
   var thinkingText: String?
-  var thinkingDisplay: ThinkingDisplay = .status
+  var thinkingDisplay: ThinkingDisplay?
   var outputEndedLine = true
 
   func clearOutput() {
