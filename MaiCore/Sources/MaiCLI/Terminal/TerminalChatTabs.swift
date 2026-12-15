@@ -7,6 +7,7 @@ enum REPLTabSelection: Sendable {
   case new
   case fork
   case close(UUID?)
+  case closeAgent(chatID: UUID, pid: AgentPID)
   case menu(UUID, column: Int)
 }
 
@@ -192,6 +193,7 @@ struct TerminalChatTabs {
     let available = width - heading.count - main.count
     let items = subtabs.agents
     let selectedIndex = items.firstIndex { $0.pid == subtabs.focused }
+    let close = " [x]"
     let markers = items.map { $0.status.marker(workingFrame: workingFrame) }
     let counts = items.map { " (\($0.childCount))" }
     let shortcuts = items.indices.map { agentShortcuts && $0 < 8 ? "^\($0 + 2) " : "" }
@@ -199,7 +201,7 @@ struct TerminalChatTabs {
       let item = items[index]
       let markerWidth = markers[index].isEmpty ? 0 : 1 + TerminalScreen.displayWidth(markers[index])
       let titleWidth = shortcuts[index].count + item.path.count + 1 + TerminalScreen.displayWidth(item.name)
-      return min(30, 2 + markerWidth + titleWidth + counts[index].count)
+      return min(30, 2 + markerWidth + titleWidth + counts[index].count + close.count)
     }
     cells += agents.layout(widths: widths, available: available, selected: selectedIndex) { index, width in
       let item = items[index]
@@ -208,8 +210,10 @@ struct TerminalChatTabs {
       let marker = markers[index]
       let count = counts[index]
       let pid = shortcuts[index] + item.pid.description
-      let suffix = width >= count.count + pid.count ? count : ""
-      let remaining = width - suffix.count
+      let showsClose = width >= item.pid.description.count + close.count
+      let labelWidth = width - (showsClose ? close.count : 0)
+      let suffix = labelWidth >= count.count + pid.count ? count : ""
+      let remaining = labelWidth - suffix.count
       let markerWidth = TerminalScreen.displayWidth(marker)
       let showMarker = !marker.isEmpty && remaining >= markerWidth + 3 + pid.count
       let titleWidth = remaining - (showMarker ? markerWidth + 1 : 0)
@@ -219,12 +223,15 @@ struct TerminalChatTabs {
       let path = room >= fullPath.count ? fullPath : String(pid.prefix(room))
       let name = Self.clip(" " + item.name, to: room - path.count)
       let label = Cell(text: padding + path + name + suffix + padding, selected: focused, action: action)
-      guard showMarker else { return [label] }
-      return [
+      var cells = showMarker ? [
         Cell(text: " ", selected: focused, action: action),
         Cell(text: marker, selected: focused, action: action, animating: item.status == .working),
         label,
-      ]
+      ] : [label]
+      if showsClose {
+        cells.append(Cell(text: close, selected: focused, action: .select(.closeAgent(chatID: selected, pid: item.pid))))
+      }
+      return cells
     }
     return cells
   }

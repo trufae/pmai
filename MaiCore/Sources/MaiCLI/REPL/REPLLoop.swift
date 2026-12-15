@@ -923,6 +923,9 @@ extension MaiCLI {
         if id != nil { await confirmCloseChatTab(at: index) }
         else { await closeChatTab(at: index) }
         return
+      case .closeAgent(let chatID, let pid):
+        await closeAgentTab(chatID: chatID, pid: pid)
+        return
       case .slot(let number):
         guard number > 0, number <= tabs.count else {
           await terminal.note("No tab \(number). Use /tab list to see open tabs.")
@@ -1026,21 +1029,57 @@ extension MaiCLI {
         await terminal.note("No running agents in this tab.")
         return
       }
+      cancelTurns(turns)
+      loop.restarts.removeAll { $0.turn.ownerChatID == id }
+      summary?.task.cancel()
+      var stopped = Set(turns.map(\.pid))
+      if let root { stopped.formUnion(await runtime.supervisor.stop(root, reason: "Cancelled")) }
+      cancelAgentPrompts(for: stopped)
+      await refreshStatus()
+    }
+
+    func cancelTurns(_ turns: [REPLTurn]) {
       for var turn in turns {
         turn.restartPrompt = nil
         loop.update(turn)
         turn.task.cancel()
       }
-      loop.restarts.removeAll { $0.turn.ownerChatID == id }
-      summary?.task.cancel()
-      var stopped = Set(turns.map(\.pid))
-      if let root { stopped.formUnion(await runtime.supervisor.stop(root, reason: "Cancelled")) }
+    }
+
+    func cancelAgentPrompts(for stopped: Set<AgentPID>) {
       loop.cancelApprovals { $0.run.pid.map(stopped.contains) ?? false }
       loop.compactions.removeAll { waiting in
         guard waiting.request.run.pid.map(stopped.contains) == true else { return false }
         waiting.reply.resume(with: .cancelRun)
         return true
       }
+    }
+
+    func closeAgentTab(chatID: UUID, pid: AgentPID) async {
+      guard chatID == session.id,
+        let process = await conversationTabs().first(where: { $0.pid == pid && $0.depth > 0 })
+      else { return }
+      let restarting = loop.restarts.contains { $0.turn.pid == pid }
+      if !process.state.isTerminal || loop.turn(for: pid) != nil || restarting {
+        let title = visibleUITitle(process.displayName)
+        let choices = [(value: false, label: "Cancel"), (value: true, label: "Interrupt and close")]
+        guard await pick("Interrupt and close agent \(pid) “\(title)”?", items: choices) == true else { return }
+        let branch = Set(await runtime.supervisor.tree().subtree(of: pid).map(\.pid))
+        cancelTurns(loop.turns.filter { branch.contains($0.pid) })
+        loop.restarts.removeAll { branch.contains($0.turn.pid) }
+        let stopped = Set(await runtime.supervisor.stop(pid, reason: "Closed agent tab"))
+        if stopped.isEmpty, await runtime.supervisor.info(pid)?.state.isTerminal == false {
+          await terminal.note("Could not interrupt agent \(pid).")
+          return
+        }
+        cancelAgentPrompts(for: stopped)
+      }
+      guard await runtime.supervisor.archiveProcess(pid) else { return }
+      if case .agent(let focused) = loop.focus, focused == pid { loop.focus = .main }
+      await recordSubagents(only: [chatID])
+      workspace.upsert(session.chat, selecting: true)
+      await saveWorkspace(&workspace, store: store, terminal: terminal, keepingTabs: tabs)
+      screen?.focusPrompt()
       await refreshStatus()
     }
 
@@ -3712,11 +3751,16 @@ extension MaiCLI {
           await releaseIfIdle(workspace: workspace)
           return false
         }
-        if case .close(.some) = selection, canChangeTab(), screen?.isBufferMode == true {
+        let mayConfirmClose: Bool = switch selection {
+        case .close(.some), .closeAgent: true
+        default: false
+        }
+        if mayConfirmClose, canChangeTab(), screen?.isBufferMode == true {
           // The mouse handler is waiting for its reply on the input thread.
           // Park that thread before borrowing it for the confirmation.
           await parkReader(releasing: reply)
           await switchChatTab(selection)
+          await releaseIfIdle(workspace: workspace)
         } else {
           await switchChatTab(selection)
           reply()

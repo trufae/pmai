@@ -309,34 +309,16 @@ public struct AgentChat: PagedStoredChat, Equatable {
     touch()
   }
 
-  /// Copies the complete conversation and setup into a new, active chat.
-  /// Saved agent runs remain history; the copy gets its own provider session.
+  /// Starts a chat with the source transcript, settings, and a fresh provider session.
   public func forked(title: String? = nil, at date: Date = Date()) -> AgentChat {
     var chat = self
     chat.fork = .init(parentID: id, rootID: fork?.rootID ?? id)
     chat.id = UUID()
     chat.sessionID = ChatSession.newID()
     chat.historyChanges = ChatHistoryChanges()
-    // Both chats can be open in the same supervisor. Each copy needs its own
-    // run identities while keeping the tree and its historical records linked.
-    let runIDs = Dictionary(subagents.map { ($0.runID, UUID()) }, uniquingKeysWith: { first, _ in first })
-    chat.subagents = subagents.map { $0.forked(runIDs: runIDs, sessionID: chat.sessionID) }
-    func remap(_ context: AgentEventContext) -> AgentEventContext {
-      var copy = context
-      copy.runID = runIDs[context.runID] ?? context.runID
-      copy.parentRunID = context.parentRunID.map { runIDs[$0] ?? $0 }
-      return copy
-    }
-    chat.commands = commands.map {
-      var record = $0.copied(to: chat.sessionID)
-      record.run = remap(record.run)
-      return record
-    }
-    chat.diagnostics = diagnostics.map {
-      var record = $0.copied(to: chat.sessionID)
-      record.context = remap(record.context)
-      return record
-    }
+    chat.subagents.removeAll()
+    chat.commands = commands.map { $0.copied(to: chat.sessionID) }
+    chat.diagnostics = diagnostics.map { $0.copied(to: chat.sessionID) }
     let title = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     chat.title = title.isEmpty ? "\(displayTitle) (fork)" : title
     chat.createdAt = date

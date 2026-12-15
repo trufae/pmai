@@ -23,7 +23,7 @@ WORKING = r'[/\\|-]'
 requests = []
 background_started = threading.Event()
 release_background = threading.Event()
-held_tabs = {name: threading.Event() for name in ('TAB_FIRST', 'TAB_SECOND', 'MENU_INTERRUPT')}
+held_tabs = {name: threading.Event() for name in ('TAB_FIRST', 'TAB_SECOND', 'MENU_INTERRUPT', 'CLOSE_AGENT')}
 
 
 class Provider(JSONProvider):
@@ -53,7 +53,7 @@ class Provider(JSONProvider):
             parts = (answer[:len(answer)//2], answer[len(answer)//2:])
         for index, chunk in enumerate(parts):
             if index == 1 and latest in held_tabs:
-                assert held_tabs[latest].wait(20), latest
+                assert held_tabs[latest].wait(60), latest
             event = {'choices': [{'index': 0, 'delta': {'content': chunk}, 'finish_reason': None}]}
             self.wfile.write(('data: ' + json.dumps(event) + '\n\n').encode())
             self.wfile.flush()
@@ -309,23 +309,50 @@ def main(binary):
                 assert users(requests[-1]) == ['ROOT_REQUEST', 'FORKED_TAB_REQUEST detail'], requests[-1]
                 assert any(m['role'] == 'assistant' and 'ANSWER_ROOT_REQUEST' in m['content']
                            for m in requests[-1]['messages']), requests[-1]
-                send('/subagents next\r')
-                wait_until(lambda: re.match(r'#\d+> ', screen.get(26, '')))
-                send('FORKED_TAB_CHILD\r')
-                wait_for('✓ took')
-                assert users(requests[-1]) == original_child_users + ['FORKED_TAB_CHILD'], requests[-1]
+                wait_until(lambda: 'Subagents' not in screen.get(2, ''))
                 send('/tab prev\r')
-                wait_until(lambda: prompt in screen.get(26, ''))
+                wait_until(lambda: prompt in screen.get(26, '') and 'First child' in screen.get(2, ''))
                 send('/subagents next\r')
                 wait_until(lambda: re.match(r'#\d+> ', screen.get(26, '')))
                 send('ORIGINAL_TAB_CHILD\r')
                 wait_for('✓ took')
                 assert users(requests[-1]) == original_child_users + ['ORIGINAL_TAB_CHILD'], requests[-1]
+
+                def close_agent(name):
+                    start = screen[2].index(name)
+                    close = screen[2].index('[x]', start)
+                    click_tab(name, offset=close - start + 1, row=2)
+
+                close_agent('Second child')
+                wait_until(lambda: 'Second child' not in screen[2] and '#2> ' in screen[26])
+                click_tab('Main', row=2)
+                send('/subagents fork Close test\r')
+                wait_for('and switched to it.')
+                send('CLOSE_AGENT\r')
+                wait_for('PARTIAL_CLOSE_AGENT')
+                agent_prompt = screen[26].rstrip()
+                close_agent('Close test')
+                wait_for('Interrupt and close agent')
+                send('\r')  # Cancel is selected by default.
+                wait_for(agent_prompt)
+                close_agent('Close test')
+                wait_for('Interrupt and close agent')
+                send('\x1b[B\r')
+                wait_until(lambda: prompt in screen[26] and 'Close test' not in screen[2])
+                held_tabs['CLOSE_AGENT'].set()
                 send('/exit\r')
                 deadline = time.monotonic() + 10
                 while process.poll() is None:
                     assert time.monotonic() < deadline, captured.decode(errors='replace')
                     read_for(.05)
+                saved_agents = read_chat(saved)['subagents']
+                assert any(agent['displayName'] == 'Second child' and agent.get('isArchived')
+                           for agent in saved_agents), saved_agents
+                assert any(agent['displayName'] == 'Close test' and agent.get('isArchived')
+                           and agent['state'] == 'cancelled' for agent in saved_agents), saved_agents
+                fork = next(chat for path in saved.parent.glob('*.json')
+                            if (chat := read_chat(path))['title'] == 'FORKED_TAB_REQUEST detail')
+                assert not fork.get('subagents'), fork
                 print('PASS conversations: isolated forks, empty history, tab keys, per-agent drafts and scroll, '
                       'background streaming, continued children, nested parents, job focus, and durable resume')
 

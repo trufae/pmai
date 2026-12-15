@@ -112,11 +112,8 @@ func agentChatFork() {
   #expect(fork.primaryAgent == source.primaryAgent)
   #expect(fork.messages == source.messages)
   #expect(fork.pendingContent == source.pendingContent)
-  #expect(fork.subagents.map(\.messages) == source.subagents.map(\.messages))
-  #expect(fork.subagents.map(\.state) == [.completed, .completed])
-  #expect(Set(fork.subagents.map(\.runID)).isDisjoint(with: source.subagents.map(\.runID)))
-  #expect(fork.subagents.last?.parentRunID == fork.subagents.first?.runID)
-  #expect(source.subagents.last?.parentRunID == worker.runID)
+  #expect(fork.subagents.isEmpty)
+  #expect(source.subagents == [worker, child])
   #expect(fork.runtimeConfiguration == source.runtimeConfiguration)
   fork.messages[1].content = [.text("Changed in the fork")]
   fork.pendingContent.removeAll()

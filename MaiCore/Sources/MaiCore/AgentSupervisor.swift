@@ -325,14 +325,18 @@ public actor AgentSupervisor {
       !$0.isArchived && (within?.contains($0.pid) ?? true)
         && ($0.depth > 0 || includingRoot) && (includingRoot || $0.pid != pid)
     }
-    for process in candidates {
-      guard var entry = entries[process.pid] else { continue }
-      entry.info.isArchived = true
-      entry.info.updatedAt = Date()
-      entries[process.pid] = entry
-      publish(.changed(entry.info))
-    }
-    return candidates.map(\.pid)
+    return candidates.map(\.pid).filter { archiveProcess($0) }
+  }
+
+  /// Hide one process from default lists while retaining its transcript and identity.
+  @discardableResult
+  package func archiveProcess(_ pid: AgentPID) -> Bool {
+    guard var entry = entries[pid], !entry.info.isArchived else { return false }
+    entry.info.isArchived = true
+    entry.info.updatedAt = Date()
+    entries[pid] = entry
+    publish(.changed(entry.info))
+    return true
   }
 
   // MARK: - Saving and restoring
