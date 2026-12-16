@@ -49,8 +49,12 @@ extension MaiCLI {
       let exitStatus = waitStatus & 0x7f == 0 ? (waitStatus >> 8) & 0xff : 128 + (waitStatus & 0x7f)
     #endif
     guard exitStatus == 0 else {
-      await terminal.line(
-        "error: Editor exited with status \(exitStatus).", to: .standardError)
+      var message = "error: Editor exited with status \(exitStatus)."
+      if exitStatus == 127 {
+        let location = ProcessInfo.processInfo.environment["PMAI_BOX_ID"] == nil ? "on PATH" : "inside this box"
+        message += " Check that '\(command)' is available \(location) or choose another editor with /set ui.editor COMMAND."
+      }
+      await terminal.line(message, to: .standardError)
       return false
     }
     return true

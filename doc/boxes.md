@@ -114,12 +114,17 @@ pmai box create --binary /path/to/linux-arm64/pmai
 ```
 
 The default recipe expects a Debian/Ubuntu-compatible image with `apt-get` and
-installs Git, certificates, curl, a C/C++ toolchain and GDB. Supply a compatible
+installs Git, certificates, curl, a C/C++ toolchain, GDB and Vim. Supply a compatible
 base image or pin it by digest with `--image`. Without `--binary`, pmai downloads
 the matching static Linux release for the engine architecture and verifies its
 published SHA256 checksum. A supplied binary is trusted explicitly and must run
 on the guest OS and architecture. Image creation checks `pmai --version` before
 the worker starts. A macOS executable cannot run in a Linux container.
+
+`/edit provider` and other editor commands run inside the box. If an older box
+has no editor, run `!apt-get update && apt-get install -y --no-install-recommends vim`
+at the pmai prompt, then retry the edit. To use another installed editor, run
+`/set ui.editor COMMAND`. With `--share-home`, this setting also applies on the host.
 
 Each project gets a separate container, writable system layer, checkout, home,
 and (when online) container network. Child agents and subprocesses inherit the

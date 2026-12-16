@@ -181,7 +181,7 @@ public struct ProjectBoxes: Sendable {
     let recipe = """
       FROM \(box.image)
       USER root
-      RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git curl build-essential gdb && rm -rf /var/lib/apt/lists/*
+      RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git curl build-essential gdb vim && rm -rf /var/lib/apt/lists/*
       COPY --chmod=755 pmai /opt/pmai/pmai
       RUN /opt/pmai/pmai --version
       ENTRYPOINT []
