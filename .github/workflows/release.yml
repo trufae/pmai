@@ -12,69 +12,6 @@ permissions:
   contents: write
 
 jobs:
-  cli:
-    name: CLI (${{ matrix.name }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: macos-26-intel
-            name: macOS x64
-            target: macos-x64
-            runner_arch: x86_64
-          - os: macos-26
-            name: macOS arm64
-            target: macos-arm64
-            runner_arch: arm64
-    runs-on: ${{ matrix.os }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Set up Swift
-        uses: SwiftyLab/setup-swift@d60245579ea3836a3f2fa65ebbe1e8891d577c76 # v1.14.2
-        with:
-          swift-version: swift-${{ env.SWIFT_VERSION }}-RELEASE
-          check-latest: true
-
-      - name: Show Swift version and verify architecture
-        run: |
-          swift --version
-          test "$(uname -m)" = "${{ matrix.runner_arch }}"
-
-      - name: Restore Swift build outputs
-        id: build-cache
-        uses: ./.github/actions/restore-swift-build
-        with:
-          profile: cli-release-native-osize
-
-      - name: Build release CLI
-        run: |
-          args=(--package-path MaiCore --build-system native --disable-index-store --disable-prefetching --jobs 2 -c release --product pmai -Xswiftc -Osize)
-          if [ "${{ matrix.target }}" = "macos-x64" ]; then
-            export PMAI_NO_MLX=1
-          fi
-          swift build "${args[@]}"
-          bin_dir="$(swift build "${args[@]}" --show-bin-path)"
-          python3 sys/build-mlx-metal.py --bin-dir "$bin_dir"
-          cp "$bin_dir/pmai" pmai
-          if [ -f "$bin_dir/mlx.metallib" ]; then cp "$bin_dir/mlx.metallib" .; fi
-          strip -x pmai
-
-      - name: Package CLI
-        run: |
-          asset="pmai-${{ matrix.target }}.zip"
-          zip -j "$asset" ./pmai
-          if [ -f ./mlx.metallib ]; then zip -j "$asset" ./mlx.metallib; fi
-          unzip -l "$asset"
-
-      - name: Upload CLI artifact
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: pmai-${{ matrix.target }}
-          path: pmai-${{ matrix.target }}.zip
-          if-no-files-found: error
-
   musl-cli:
     name: CLI (Linux ${{ matrix.name }})
     env:
@@ -207,8 +144,9 @@ jobs:
           path: pmai-windows-${{ matrix.arch }}.zip
           if-no-files-found: error
 
-  mac-dmg:
-    name: GUI (macOS ${{ matrix.arch }})
+  # Package both macOS products on the same runner to reduce demand for hosted Macs.
+  macos:
+    name: macOS (${{ matrix.arch }})
     strategy:
       fail-fast: false
       matrix:
@@ -256,6 +194,36 @@ jobs:
         with:
           name: pmai-macos-${{ matrix.arch }}-dmg
           path: build/pmai-macos-${{ matrix.arch }}.dmg
+          if-no-files-found: error
+
+      - name: Build release CLI
+        run: |
+          args=(--package-path MaiCore --build-system native --disable-index-store --disable-prefetching --jobs 2 -c release --product pmai -Xswiftc -Osize)
+          if [ "${{ matrix.arch }}" = "arm64" ]; then
+            # The arm64 CLI uses MLX, so keep its build separate from the lean GUI.
+            args+=(--scratch-path MaiCore/.build-cli-release)
+          else
+            export PMAI_NO_MLX=1
+          fi
+          swift build "${args[@]}"
+          bin_dir="$(swift build "${args[@]}" --show-bin-path)"
+          python3 sys/build-mlx-metal.py --bin-dir "$bin_dir"
+          cp "$bin_dir/pmai" pmai
+          if [ -f "$bin_dir/mlx.metallib" ]; then cp "$bin_dir/mlx.metallib" .; fi
+          strip -x pmai
+
+      - name: Package CLI
+        run: |
+          asset="pmai-macos-${{ matrix.arch }}.zip"
+          zip -j "$asset" ./pmai
+          if [ -f ./mlx.metallib ]; then zip -j "$asset" ./mlx.metallib; fi
+          unzip -l "$asset"
+
+      - name: Upload CLI artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pmai-macos-${{ matrix.arch }}
+          path: pmai-macos-${{ matrix.arch }}.zip
           if-no-files-found: error
 
   ipa:
@@ -365,7 +333,7 @@ jobs:
 
   release:
     name: Publish GitHub release
-    needs: [cli, musl-cli, windows-cli, android-app, ipa, mac-dmg]
+    needs: [macos, musl-cli, windows-cli, android-app, ipa]
     runs-on: ubuntu-latest
     steps:
       - name: Download release artifacts
