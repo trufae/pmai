@@ -757,7 +757,8 @@ can start a new turn when selected.
 /set ctx.compact 120k             summarize older exchanges once the chat holds ~N tokens
 /set ctx.background on|off       prepare adaptive briefs in the background (default on)
 /set ctx.strategy cache|size|smart|tools|adaptive|rolling|inline|tool-loop|tool-loop-summary
-/set effort LEVEL [TEXT]          how hard the model thinks (low, medium, high, xhigh, max), plus guidance
+/set effort LEVEL [TEXT]          use auto to adapt, default for provider policy, or a fixed level with guidance
+/edit effortprompt                edit the shared criteria for automatic effort
 /set use.agentsmd on              use applicable AGENTS.md files (off by default)
 /set use.agentsmd ask             ask once per working directory before using them
 /set use.plan off                 stop asking for a numbered plan before the first delegation (on by default)

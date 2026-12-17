@@ -635,6 +635,76 @@ func systemOneOptIn() async throws {
   }
 }
 
+@Test("Automatic effort adapts to failed and recovered work without leaking decisions into chat")
+func adaptiveReasoningEffort() async throws {
+  let runtime = AgentRuntime()
+  await runtime.configureEffort(prompt: "Prefer low for routine checks.")
+  let check = ClosureTool(definition: ToolDefinition(
+    name: "check", description: "Check", inputSchema: .object(["type": .string("object")]),
+    annotations: .init(approval: .automatic))
+  ) { arguments, _ in
+    let failed = arguments.objectValue?["target"] == .string("old")
+    return ToolOutput(text: failed ? "missing dependency" : "verified", isError: failed)
+  }
+  try await runtime.register(tool: check)
+  func attempt(_ target: String) -> AgentMessage {
+    let call = ToolCall(id: target, name: "check", arguments: .object(["target": .string(target)]))
+    return AgentMessage(role: .assistant, content: [.toolCall(call)])
+  }
+  let replies: [AgentMessage] = [
+    .assistant("low"), attempt("old"), .assistant("high"), attempt("new"),
+    .assistant("minimal"), .assistant("Done."),
+  ]
+  let provider = TaskFixtureProvider(id: "chat", responses: replies.map {
+    ProviderResponse(message: $0, usage: .init(inputTokens: 10, outputTokens: 1))
+  })
+  try await runtime.register(provider)
+  let events = TaskFixtureEvents()
+  let result = try await runtime.run(AgentRequest(
+    provider: "chat", model: "main", messages: [.user("Check the build")], toolNames: ["check"],
+    options: .init(reasoningEffort: "automatic", reasoningGuidance: "Report briefly."),
+    limits: .init(maxModelTurns: 3), retry: .none)
+  ) { event in await events.append(event) }
+
+  #expect(result.response.text == "Done.")
+  #expect(await events.text == "Done.")
+  #expect(result.transcript.filter { $0.role == .assistant }.map(\.text) == ["", "", "Done."])
+  #expect(result.usage?.totalTokens == 66)
+  let requests = await provider.requests
+  let decisions = requests.filter { $0.tools.isEmpty }
+  #expect(decisions.allSatisfy { !$0.stream && $0.toolChoice == .none })
+  #expect(decisions.contains { $0.messages.last?.text.contains("missing dependency") == true })
+  #expect(decisions.contains { $0.messages.first?.text.contains("Prefer low for routine checks.") == true })
+  let chat = requests.filter { !$0.tools.isEmpty }
+  #expect(chat.map(\.options.reasoningEffort) == ["low", "high", "minimal"])
+  #expect(chat.allSatisfy { $0.messages.contains { $0.text.contains("Report briefly.") } })
+  #expect(!chat.contains { $0.messages.contains { $0.text.contains("Prefer low for routine checks.") } })
+}
+
+@Test("Invalid effort labels fall back locally and a new prompt gets a fresh decision")
+func automaticEffortFallback() async throws {
+  let runtime = AgentRuntime()
+  let provider = TaskFixtureProvider(id: "chat", responses: [
+    .init(message: .assistant("automatic")), .init(message: .assistant("Hello.")),
+    .init(message: .assistant("XHIGH\n")), .init(message: .assistant("Solved.")),
+    .init(message: .assistant("Fixed.")), .init(message: .assistant("Default.")),
+  ])
+  try await runtime.register(provider)
+  var request = AgentRequest(provider: "chat", messages: [.user("Hi")],
+    options: .init(reasoningEffort: "auto"), retry: .none)
+  let first = try await runtime.run(request)
+  #expect(first.response.text == "Hello.")
+  #expect(await provider.requests.last?.options.reasoningEffort == "low")
+  request.messages = first.transcript + [.user("Investigate the intermittent failure")]
+  let second = try await runtime.run(request)
+  #expect(second.response.text == "Solved.")
+  #expect(await provider.requests.last?.options.reasoningEffort == "xhigh")
+  request.options.reasoningEffort = "high"
+  #expect(try await runtime.run(request).response.text == "Fixed.")
+  request.options.reasoningEffort = nil
+  #expect(try await runtime.run(request).response.text == "Default.")
+}
+
 @Test("AutoModel routes an opted-in request and leaves fixed requests alone")
 func autoModelOneShot() async throws {
   let runtime = AgentRuntime()

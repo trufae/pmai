@@ -46,7 +46,7 @@ extension MaiCLI {
       "http.transport": "auto",
       "limits.terminaltimeout": "0",
       "redact": configuration.redact.rawValue, "delegation": defaults.toolDelegation.rawValue,
-      "effort": defaults.options.reasoningEffort ?? "auto", "ui.editor": "none",
+      "effort": defaults.options.reasoningEffort ?? "default", "ui.editor": "none",
       "ctx.compact": defaults.autocompact.isEnabled ? String(defaults.autocompact.tokens) : "off",
     ]
     if let value = special[key] { return (key, value, false) }

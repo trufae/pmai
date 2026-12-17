@@ -25,13 +25,13 @@ extension MaiCLI {
       let selection = automatic ? "auto (fallback: \(fixed))" : fixed
       var plain = ["Chat: \(selection)"]
       var rows = [["Chat", selection, session.profile.agentDefinition.id,
-                   session.profile.options.reasoningEffort ?? "auto"]]
+                   session.profile.options.reasoningEffort ?? "default"]]
       for task in AgentTask.allCases {
         let id = configuration?.taskAgents[task]
         let agent = configuration?.agents.first { $0.id == id }
         let options = task.inferenceOptions(configured: agent?.options, caller: session.profile.options)
         let inherited = task == .tool && agent != nil && agent?.options.reasoningEffort == nil
-        let effort = (options.reasoningEffort ?? "auto") + (inherited ? " (inherited)" : "")
+        let effort = (options.reasoningEffort ?? "default") + (inherited ? " (inherited)" : "")
         let detail = agent.map {
           "\($0.id) — \($0.provider)::\($0.model), effort \(effort)"
         }
@@ -134,10 +134,8 @@ extension MaiCLI {
   // MARK: Effort
 
   /// `/set effort` shows the reasoning level and guidance of the current
-  /// agent; `/set effort LEVEL [TEXT]` sets them and `/set effort auto` clears
-  /// them. The level
-  /// reaches the provider as the field its API family takes and, with the
-  /// guidance, the system prompt; both persist on the agent like /set does.
+  /// agent. Explicit automatic effort persists like a fixed level. Only
+  /// default/clear restores the provider policy (or inheritance on a tool agent).
   static func handleEffortCommand(
     _ argument: String,
     session: inout REPLSession,
@@ -156,7 +154,7 @@ extension MaiCLI {
       return
     }
     let guidance = fields.count > 1 ? fields[1].trimmingCharacters(in: .whitespacesAndNewlines) : ""
-    if ["auto", "automatic", "default", "clear"].contains(first) {
+    if ["default", "clear"].contains(first) {
       session.profile.options.reasoningEffort = nil
       session.profile.options.reasoningGuidance = nil
     } else if let effort = ReasoningEffort(name: first) {
@@ -172,7 +170,14 @@ extension MaiCLI {
     let effort =
       session.profile.options.reasoningEffort.flatMap(ReasoningEffort.init(name:))
       ?? .automatic
-    if let note = effort.limitation(
+    if effort == .automatic, session.profile.options.reasoningEffort != nil {
+      let provider = await runtime.registeredProvider(session.profile.provider)
+      if provider?.descriptor.capabilities.contains(.managedToolLoop) == true {
+        await terminal.line("This agent manages its own session. Auto effort uses a local estimate.")
+      } else {
+        await terminal.line("Auto effort uses short extra model calls. Use /edit effortprompt to change the criteria.")
+      }
+    } else if let note = effort.limitation(
       model: session.profile.model,
       provider: session.profile.provider.rawValue,
       baseURL: endpoint?.baseURL?.absoluteString ?? "")
@@ -211,7 +216,7 @@ extension MaiCLI {
   static func effortDescription(_ options: GenerationOptions) -> String {
     let level = options.reasoningEffort?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     let guidance = options.reasoningGuidance?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-    var text = "effort = \(level.isEmpty ? "auto" : level)"
+    var text = "effort = \(level.isEmpty ? "default" : level)"
     if !guidance.isEmpty { text += " — \(guidance)" }
     return text
   }

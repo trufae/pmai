@@ -160,7 +160,7 @@ struct CLIOptions {
         guard let effort = ReasoningEffort(name: value) else {
           throw CLIError.unknownOption("effort: \(value)")
         }
-        effortOverride = effort.rawValue
+        effortOverride = ["default", "clear"].contains(value.lowercased()) ? "default" : effort.rawValue
       case "--save-defaults":
         saveDefaults = true
       case "-i", "--incognito":
@@ -333,7 +333,9 @@ struct CLIOptions {
       profile.model = modelOverride
       profile.autoModelMode = nil
     }
-    if let effortOverride { profile.options.reasoningEffort = effortOverride }
+    if let effortOverride {
+      profile.options.reasoningEffort = effortOverride == "default" ? nil : effortOverride
+    }
     if let systemOverride {
       profile.instructions = systemOverride
       profile.systemPrompt = nil

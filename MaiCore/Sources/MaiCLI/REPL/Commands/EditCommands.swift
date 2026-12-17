@@ -24,6 +24,7 @@ extension MaiCLI {
       ("system", "Current agent’s system prompt"),
       ("config", "Configuration file · config"),
       ("auto", "Automatic model routing · auto"),
+      ("effortprompt", "Automatic reasoning effort · effortprompt"),
       ("mcps", "MCP server configuration · mcps"),
       ("memory", "Project memory"),
       ("soul", "Core personality · soul"),
@@ -72,8 +73,14 @@ extension MaiCLI {
     let fields = target.split(maxSplits: 1, whereSeparator: \Character.isWhitespace).map(
       String.init)
     let actionArgument = fields.count == 2 ? fields[1] : ""
-    let action = fields[0].lowercased() == "prompt" && actionArgument.lowercased() == "smart"
-      ? "smart" : fields[0].lowercased()
+    var action = fields[0].lowercased()
+    if action == "prompt" {
+      switch actionArgument.lowercased() {
+      case "smart": action = "smart"
+      case "effort": action = "effortprompt"
+      default: break
+      }
+    }
 
     switch action {
     case "queue":
@@ -227,6 +234,29 @@ extension MaiCLI {
         "Use /edit input at the chat prompt; it opens an empty file, then asks before sending."
       )
 
+    case "effortprompt", "effort-prompt":
+      guard var draft = configuration, let configurationPath else {
+        await terminal.line("error: No writable configuration is active.", to: .standardError)
+        return
+      }
+      var prompts = draft.prompts ?? ConfiguredPrompts()
+      guard let edited = await editTemporaryText(
+        prompts.effort ?? AgentEffortPrompt.template,
+        suffix: "effort-prompt.md", terminal: terminal)
+      else { return }
+      let candidate = edited.trimmingCharacters(in: .whitespacesAndNewlines)
+      prompts.effort = candidate.isEmpty || candidate == AgentEffortPrompt.template ? nil : candidate
+      draft.prompts = prompts
+      do {
+        try draft.save(to: URL(fileURLWithPath: configurationPath))
+        configuration = draft
+        await runtime.configureEffort(prompt: prompts.effort)
+        await terminal.line(prompts.effort == nil
+          ? "Restored the built-in effort prompt." : "Saved effort prompt for all agents.")
+      } catch {
+        await terminal.line("error: \(error.localizedDescription)", to: .standardError)
+      }
+
     case "compact", "smart":
       let smart = action == "smart"
       let defaultPrompt = smart ? AgentSmartContextPrompt.template : defaultCompactPrompt
@@ -364,6 +394,7 @@ extension MaiCLI {
           workerInstructions: editedConfiguration.prompts?.worker)
         await runtime.configureCompaction(prompt: editedConfiguration.prompts?.compact)
         await runtime.configureSmartContext(prompt: editedConfiguration.prompts?.smart)
+        await runtime.configureEffort(prompt: editedConfiguration.prompts?.effort)
         await runtime.configureTaskAgents(editedConfiguration.taskAgents)
         if let agent = editedConfiguration.agents.first(where: {
           $0.id == session.profile.agentID

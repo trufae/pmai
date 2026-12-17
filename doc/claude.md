@@ -89,7 +89,8 @@ Set reasoning effort through pmai:
 ```
 
 Use `/set effort max` for the highest level the adapter advertises, or
-`/set effort auto` to restore the session's original/default effort. pmai maps
+`/set effort default` to restore the session's original effort. With
+`/set effort auto`, pmai estimates the effort locally for each task. pmai maps
 requested levels to supported values. Temperature and token limits have no
 standard ACP control and remain managed by Claude.
 

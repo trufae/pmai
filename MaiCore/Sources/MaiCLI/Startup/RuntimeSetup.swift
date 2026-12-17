@@ -339,6 +339,7 @@ extension MaiCLI {
         workerInstructions: configuration.prompts?.worker)
       await runtime.configureCompaction(prompt: configuration.prompts?.compact)
       await runtime.configureSmartContext(prompt: configuration.prompts?.smart)
+      await runtime.configureEffort(prompt: configuration.prompts?.effort)
       await runtime.configureTaskAgents(configuration.taskAgents)
       let knownTools = Set(await runtime.availableTools().map(\.name))
       for var agent in configuration.agents {

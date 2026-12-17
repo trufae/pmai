@@ -17,6 +17,8 @@ extension AgentRuntime {
     var backgroundContextSource: BackgroundContextSnapshot?
     var totalUsage: TokenUsage?
     var autoModelRoute: AutoModelRoute?
+    var autoEffort: AutoEffortDecision?
+    var effortChanges: [String] = []
     var modelStats: ModelCallStats?
     /// Provider usage describes the previous context until an edit changes it.
     var lastUsage: TokenUsage?

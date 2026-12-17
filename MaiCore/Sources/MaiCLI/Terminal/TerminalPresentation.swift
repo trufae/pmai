@@ -40,8 +40,8 @@ extension MaiCLI {
       ? (profile.provider.rawValue.isEmpty ? "no model selected" : profile.provider.rawValue)
       : "\(profile.provider.rawValue)::\(profile.model)"
     let context = includeContext ? " · \(promptContextStatus(session, contextSize: contextSize, contextWindow: contextWindow))" : ""
-    let effort = visibleUITitle(profile.options.reasoningEffort ?? "auto")
-    return "[\(profile.agentID)]\(context) · \(model) [\(effort.isEmpty ? "auto" : effort)]"
+    let effort = visibleUITitle(profile.options.reasoningEffort ?? "default")
+    return "[\(profile.agentID)]\(context) · \(model) [\(effort.isEmpty ? "default" : effort)]"
   }
 
   /// The final component of the working directory, with a useful root label.

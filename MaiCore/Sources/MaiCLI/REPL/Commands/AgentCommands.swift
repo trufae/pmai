@@ -339,14 +339,15 @@ extension MaiCLI {
     case "effort":
       guard words.count == 3, let effort = ReasoningEffort(name: words[2]) else {
         await terminal.line(
-          "Usage: /agent effort ID LEVEL (off, minimal, low, medium, high, max, auto)")
+          "Usage: /agent effort ID LEVEL (off, minimal, low, medium, high, xhigh, max, auto, default)")
         return
       }
       _ = await updateAgent(
         words[1], session: &session, runtime: runtime,
         configuration: &configuration, configurationPath: configurationPath, terminal: terminal
       ) { definition, _ in
-        definition.options.reasoningEffort = effort.rawValue
+        definition.options.reasoningEffort = ["default", "clear"].contains(words[2].lowercased())
+          ? nil : effort.rawValue
         return nil
       }
     case "add", "new", "create":

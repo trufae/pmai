@@ -126,6 +126,13 @@ extension AgentRuntime {
       AgentContextPruning.projectToolReads(&inference.messages, activeTaskID: state.activeTaskID,
         availableTools: Set(concreteDefinitions.map(\.name)))
     }
+    // Resolve only the outgoing copy. A fixed specialist effort and /hurry take precedence.
+    if !deciding, let effort = inference.options.reasoningEffort?.lowercased(),
+      effort == "auto" || effort == ReasoningEffort.automatic.rawValue
+    {
+      inference.options.reasoningEffort = try await automaticEffort(
+        for: inference, provider: provider, state: &state).rawValue
+    }
     let promptContext = AgentPromptContext(
       messages: inference.messages, activeTaskID: state.activeTaskID)
     var providerMessages = promptContext.messages()

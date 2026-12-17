@@ -655,8 +655,10 @@ extension MaiCLI {
                                  field its API takes (reasoning_effort, think, enable_thinking,
                                  thinking…) and the system prompt says how much care to take
       /set effort LEVEL TEXT     The level plus TEXT, added to the system prompt as guidance
-      /set effort auto           Use pmai's automatic policy, with no guidance; DeepSeek Flash
-                                 defaults to off because its provider default is high
+      /set effort auto           Choose effort per task and reassess as work progresses.
+                                 Uses short tool-free model calls, or local estimates for managed agents.
+      /edit effortprompt         Edit the criteria in your editor
+      /set effort default        Restore provider defaults (thinking off on DeepSeek Flash)
       /set effort off            Disable thinking where supported (also /nothink)
 
     Tool agents inherit chat effort when unset. /agent effort ID LEVEL overrides it;
@@ -791,7 +793,7 @@ extension MaiCLI {
       /agent acp add NAME also saves and selects a same-named agent.
 
     Use /models NAME for model IDs and /model NAME::MODEL_ID to select one.
-    /set effort LEVEL sets a supported reasoning effort. Use auto for the default.
+    /set effort auto estimates task complexity locally. Use default to restore the agent's setting.
     Local ACP agents can access enabled pmai tools over MCP HTTP when they support it.
     Remote ACP agents use host tools and MCP servers in provider options.mcpServers.
     """
@@ -862,6 +864,8 @@ extension MaiCLI {
       /set list                    List current settings and their values
       /reset [SETTING]             Restore one default, or all after reset/cancel confirmation
       /set effort [LEVEL] [TEXT]   Show or set reasoning effort and optional guidance
+      /set effort auto             Adapt effort to the task. Use default for the provider's setting.
+      /edit effortprompt           Edit shared criteria for auto effort. Clear the file to restore defaults.
       /set tool.approval MODE [session]  yolo, ask (default), or smart; saved for this project unless session is given
       /set debug <true|false>       Log model calls, tool activity, and run events for this project
       /set debugfile <PATH|default> Save debug logs at PATH; default uses debug.jsonl in project storage
@@ -1136,6 +1140,7 @@ extension MaiCLI {
     /edit skill NAME         Edit/create a skill's SKILL.md (add --user for a user skill)
     /edit NAME               Edit an existing system or user prompt
     /edit auto               Edit Auto policy, model profiles, and routing rules as JSON
+    /edit effortprompt       Edit automatic effort criteria (also /edit prompt effort)
     /edit agent [ID]         Edit a saved agent as JSON (alias: /agent edit [ID])
     /edit provider [ID]      Edit a configured provider as JSON (alias: /provider edit [ID])
     /edit compact            Edit the global chat-compaction prompt template
@@ -1442,7 +1447,7 @@ extension MaiCLI {
         --model [ID::]MODEL  override model, optionally on provider ID
         --compact-agent NAME  compaction agent or [PROVIDER::]MODEL; - inherits
         --tool-agent NAME   tool-decision agent or [PROVIDER::]MODEL; - inherits
-        --effort LEVEL      override reasoning effort
+        --effort LEVEL      override reasoning effort (auto adapts to the task)
         --save-defaults     save explicit model/provider/URL/agent/task choices
         --no-markdown       print replies verbatim
         --no-stream         disable response streaming

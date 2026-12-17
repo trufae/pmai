@@ -876,6 +876,8 @@ public struct ConfiguredPrompts: Codable, Equatable, Sendable {
   public var compact: String?
   /// Per-turn working context for `context: smart`; `{{transcript}}` is required.
   public var smart: String?
+  /// Criteria for choosing the reasoning level when an agent opts into auto effort.
+  public var effort: String?
   /// Read-only chat recap template. `{{transcript}}` is required.
   public var recap: String?
   /// Template that turns an `subagent_start` brief into the prompt a child agent
@@ -897,6 +899,7 @@ public struct ConfiguredPrompts: Codable, Equatable, Sendable {
   public init(
     compact: String? = nil,
     smart: String? = nil,
+    effort: String? = nil,
     recap: String? = nil,
     delegation: String? = nil,
     worker: String? = nil,
@@ -906,6 +909,7 @@ public struct ConfiguredPrompts: Codable, Equatable, Sendable {
   ) {
     self.compact = compact
     self.smart = smart
+    self.effort = effort
     self.recap = recap
     self.delegation = delegation
     self.worker = worker
@@ -915,7 +919,7 @@ public struct ConfiguredPrompts: Codable, Equatable, Sendable {
   }
 
   private enum CodingKeys: String, CodingKey {
-    case compact, smart, recap, delegation, worker, memory, system, user
+    case compact, smart, effort, recap, delegation, worker, memory, system, user
   }
 
   public init(from decoder: Decoder) throws {
@@ -923,6 +927,7 @@ public struct ConfiguredPrompts: Codable, Equatable, Sendable {
     self.init(
       compact: try container.decodeIfPresent(String.self, forKey: .compact),
       smart: try container.decodeIfPresent(String.self, forKey: .smart),
+      effort: try container.decodeIfPresent(String.self, forKey: .effort),
       recap: try container.decodeIfPresent(String.self, forKey: .recap),
       delegation: try container.decodeIfPresent(String.self, forKey: .delegation),
       worker: try container.decodeIfPresent(String.self, forKey: .worker),

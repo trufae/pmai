@@ -168,6 +168,8 @@ def main():
         assert json.loads(config.read_text())['agents'][0]['options']['reasoningEffort'] == 'low'
         assert 'effort = auto' in run(['/set effort auto', '/set effort'])
         assert 'effort = auto' in run(['/set effort']), 'explicit auto must survive restart'
+        assert 'effort = default' in run(['/set effort default', '/set effort'])
+        assert 'reasoningEffort' not in json.loads(config.read_text())['agents'][0]['options']
         run(['/set effort low'])
         output = run(['/provider', '/model'])
         assert 'Current provider: myai' in output and 'Chat: myai::setup-model' in output, output

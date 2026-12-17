@@ -202,8 +202,10 @@ after selecting the model. Claude calls this setting `effort`; Codex calls it
 `reasoning_effort`. pmai uses a supported level: `max` selects the highest
 available level, and other levels fall back to the nearest lower level (or
 the lowest available level). Positive levels keep reasoning enabled when the
-agent offers that choice. `auto` restores the session's original setting,
-or the adapter's explicit default choice when available. Agents without an
+agent offers that choice. `/set effort default` restores the session's original
+setting or the adapter's explicit default choice when available. With
+`/set effort auto`, pmai estimates effort locally for each request so the
+managed session receives only the user's task. Agents without an
 effort selector receive prompt guidance only. Other generation settings such
 as temperature and token limits have no standard ACP control and remain
 managed by the external agent.

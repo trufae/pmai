@@ -149,6 +149,10 @@ extension AgentRuntime {
     smartContextTemplate = prompt?.trimmingCharacters(in: .whitespacesAndNewlines).nilWhenEmpty
   }
 
+  public func configureEffort(prompt: String?) {
+    effortPrompt = prompt?.trimmingCharacters(in: .whitespacesAndNewlines).nilWhenEmpty
+  }
+
   public func configureTaskAgents(_ assignments: TaskAgentAssignments) {
     taskAgents = assignments
   }

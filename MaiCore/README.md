@@ -1300,12 +1300,38 @@ as `reasoning_effort` unchanged. The runtime also adds a system prompt section
 that says how much care the task deserves, followed by `TEXT` when given, so a
 model without a reasoning control hears it too. `/set effort` shows the current
 setting. New CLI setups start with `low`; saved agent settings take precedence.
-`/set effort auto` normally restores provider defaults, but explicitly
-disables thinking for DeepSeek Flash because that provider otherwise defaults to
-high effort. `/set effort off` (or
+`/set effort default` restores the provider policy, which disables thinking
+for DeepSeek Flash because that provider otherwise defaults to high effort.
+`/set effort off` (or
 `/nothink`) explicitly disables thinking where supported; models such as GPT-OSS
 only allow lowering effort. These settings persist on the agent. iOS uses the
 same MaiCore enum and request mapping, including `xhigh` and `max`.
+
+#### Automatic reasoning effort
+
+Use `/set effort auto` to save automatic effort for this agent or `--effort auto`
+for one invocation. pmai asks the active model to choose a level from `minimal`
+through `max` for the work that remains. The choice applies to both the provider
+setting and the reasoning guidance. A run can show `Auto effort · low → high → low`
+as a routine task runs into trouble and then becomes straightforward again.
+
+Each new request gets a fresh decision. During a task, pmai checks again on
+new user input, a failed tool or malformed reply, recovery, a goal review, or
+after four model turns since the last decision. These short, tool-free calls
+use excerpts of the current request, recent conversation and tool results.
+They add latency and count toward token and time limits. They stay out of chat
+history and leave the saved effort on automatic. If a decision fails or returns
+an invalid level, pmai uses a local estimate or keeps the preceding level.
+Managed agents such as ACP use a local estimate to avoid sending extra prompts
+into their sessions. The CLI marks those decisions with `(local)`.
+
+Use `/edit effortprompt` (also `/edit prompt effort`) to edit the shared
+criteria in `prompts.effort`. For example, you can ask for low effort on
+formatting tasks and high effort when debugging intermittent failures.
+Clear the file and save to restore the built-in criteria.
+
+A fixed level or `/set effort default` skips the decision call. `/reset effort`
+returns the agent to the CLI's stock `low` level and preserves the custom prompt.
 
 `/set ui.thinking status|line|three|five|full` controls presentation independently:
 `status` shows “Thinking…”. In the REPL, `line`, `three`, and `five` show a continuous

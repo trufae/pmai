@@ -64,6 +64,8 @@ def main():
         assert f"Tool agent '{selector}': effort = low (independent)" in output, output
         output = run([f'/agent effort {selector} auto', '/set effort high'])
         assert f"Tool agent '{selector}': effort = automatic (independent)" in output, output
+        output = run([f'/agent effort {selector} default', '/set effort auto'])
+        assert f"Tool agent '{selector}': effort = automatic (inherited from chat)" in output, output
         config.write_bytes(original)
         # Startup selection must use the requested agent without changing the default.
         for flag in ('-a', '--agent'):

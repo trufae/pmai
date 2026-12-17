@@ -81,7 +81,7 @@ struct REPLSettingPicker {
   func detail(voice: ConfiguredVoice) -> String? {
     switch key {
     case "effort":
-      let levels = ["auto", "off"] + ReasoningEffort.names.dropFirst(2)
+      let levels = ["default", "auto", "off"] + ReasoningEffort.names.dropFirst(2)
       return "Levels: \(levels.joined(separator: " · ")). Optional guidance follows the level."
     case "ui.toolcalls": return "truncate · first · positive line count"
     case "ui.tools": return "all · relevant · icons · non-negative line count"

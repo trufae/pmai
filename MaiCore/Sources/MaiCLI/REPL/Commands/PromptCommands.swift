@@ -82,6 +82,7 @@ extension MaiCLI {
     let templates: [(String, String?)] = [
       ("compact", configuration?.prompts?.compact),
       ("smart", configuration?.prompts?.smart),
+      ("effort", configuration?.prompts?.effort),
       ("recap", configuration?.prompts?.recap),
       ("delegation", configuration?.prompts?.delegation),
       ("worker", configuration?.prompts?.worker),
@@ -90,7 +91,7 @@ extension MaiCLI {
     lines.append("")
     lines.append(
       await terminal.paint(
-        "Templates — not sent by name; /edit compact, /edit smart, /edit prompt recap, /edit delegation, /edit worker, /edit memory-prompt:",
+        "Templates — not sent by name; /edit compact, /edit smart, /edit effortprompt, /edit prompt recap, /edit delegation, /edit worker, /edit memory-prompt:",
         role: .thinkingForeground, bold: true))
     for (name, text) in templates {
       let custom = text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false

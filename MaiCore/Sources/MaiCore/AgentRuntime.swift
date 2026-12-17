@@ -55,6 +55,7 @@ public actor AgentRuntime {
   /// The compaction prompt autocompact renders; nil keeps the built-in one.
   var compactionTemplate: String?
   var smartContextTemplate: String?
+  var effortPrompt: String?
   var taskAgents = TaskAgentAssignments()
   /// Durable notes added to the system prompt of top-level runs. A child agent
   /// grepping a file does not need the user's standing preferences, so this
@@ -411,6 +412,9 @@ public actor AgentRuntime {
       modelTurns: state.modelTurns + (await state.budget.approvalTurns),
       toolCalls: state.toolCalls, interruption: interruption, modelStats: state.modelStats)
     result.goal = state.goal
+    if !state.effortChanges.isEmpty {
+      result.autoEffortNotice = state.effortChanges.joined(separator: " → ")
+    }
     if var goal = state.goal, goal.isActive || state.goalReviews > 0 {
       if goal.isActive {
         goal.status = .paused

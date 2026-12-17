@@ -101,6 +101,14 @@ automatically, keeping custom text and agent IDs. Existing unrelated prompt
 names are preserved; a numeric suffix resolves collisions. `/edit compact`
 edits the separate compaction template.
 
+`/set effort auto` adapts reasoning effort as a task progresses. Use
+`/edit effortprompt` (also `/edit prompt effort`) to view or change the shared
+selection criteria in your editor. pmai stores the criteria in `prompts.effort`
+and supplies the task excerpts and allowed labels separately. Clear the file
+and save to restore the built-in criteria.
+See [automatic reasoning effort](../MaiCore/README.md#automatic-reasoning-effort)
+for the decision schedule, token costs and local fallback.
+
 Tool-selection agents inherit the current chat's reasoning effort and guidance
 when their effort is unset. `/agent effort ID LEVEL` gives one an independent
 level; `auto` explicitly selects the automatic policy. `/set effort` reports the

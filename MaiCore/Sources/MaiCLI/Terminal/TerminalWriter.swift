@@ -459,6 +459,9 @@ actor TerminalWriter {
       if outputMode != .quiet, let notice = result.autoModelNotice {
         status("Auto model · \(notice)", color: .infoForeground)
       }
+      if outputMode != .quiet, let notice = result.autoEffortNotice {
+        status("Auto effort · \(notice)", color: .infoForeground)
+      }
       if progress {
         status("[pmai] " + (result.interruption == nil ? "done" : "paused"), color: .infoForeground)
       }
@@ -569,6 +572,9 @@ actor TerminalWriter {
       guard subagentOutput != .none else { return }
       if let notice = result.autoModelNotice {
         childBlock(pid, "Auto model · \(notice)", color: .infoForeground)
+      }
+      if let notice = result.autoEffortNotice {
+        childBlock(pid, "Auto effort · \(notice)", color: .infoForeground)
       }
       if let interruption = result.interruption {
         childBlock(pid, "↲ stopped: \(interruption.summary)", color: .errorForeground)

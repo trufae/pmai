@@ -1394,6 +1394,8 @@ public struct AgentResult: Equatable, Sendable {
   public var goal: AgentGoal? = nil
   /// The model used and why automatic routing picked it, for host presentation.
   public internal(set) var autoModelNotice: String? = nil
+  /// Automatic effort levels used during this run, separate from the saved policy.
+  public internal(set) var autoEffortNotice: String? = nil
   public var runID: UUID
   public var agentID: String
   public var provider: ProviderID
