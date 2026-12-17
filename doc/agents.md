@@ -529,6 +529,15 @@ newest queued user message directly, and `/queue edit INDEX` uses an index
 from `/queue`. `/queue squash [PID]` joins a recipient's queued user messages
 in order, using the focused agent when no PID is given.
 
+`/queue force [PID]` interrupts the focused or specified agent's current model
+call or tool and continues with the queued prompts in order. Completed tool
+results stay in the conversation. If the agent was waiting for a child,
+the child keeps working and sends its answer to the parent's inbox when it
+finishes. The agent can use tools again after reading the prompts.
+Messages you chose to ignore stay queued for a later turn.
+With no new prompts, the command leaves running work alone. In an idle chat
+it submits the queued prompts like `/continue`.
+
 Children report through the same event handler as their parent, background or
 not, with their own pid in the context. In classic mode, pmai turns that into blocks prefixed
 `agent#N` — a child's text is held until a tool call, the next turn, or the end
@@ -730,6 +739,7 @@ can start a new turn when selected.
 /queue                        what is waiting for each process's next turn
 /queue push [@PID[,PID...]] TEXT   queue without starting a turn; also accepts @2 @3
 /queue push @* TEXT           queue for every active process
+/queue force [PID]            interrupt current work and continue with queued prompts
 /set ui.broadcast on|off      default unaddressed messages to @*; saved, default off
 /queue pop [PID]              drop the newest queued message
 /queue edit [last|INDEX]       edit a queued message (alias: /edit queue)

@@ -63,6 +63,8 @@ public actor AgentSupervisor {
     var historyReference: StoredAgentTranscript?
     var transcript: [AgentMessage] = []
     var result: AgentResult?
+    var forceQueue = false
+    var deliverInBackground = false
     /// Ephemeral task boundary: queued steering remains in this active run.
     var activeTaskStartID: String?
     var cancelExternal: (@Sendable () async throws -> Void)?
@@ -463,6 +465,16 @@ public actor AgentSupervisor {
     !(inboxes[pid]?.isEmpty ?? true)
   }
 
+  /// Mark the inbox so a blocking child wait can switch to background delivery.
+  func requestQueueDelivery(_ pid: AgentPID, excluding held: Set<UUID>) -> Bool {
+    guard let entry = entries[pid], !entry.info.state.isTerminal,
+      inboxes[pid]?.contains(where: { $0.isUserInput && !held.contains($0.id) }) == true
+    else { return false }
+    entries[pid]?.forceQueue = true
+    if paused.contains(pid) { resume(pid) }
+    return true
+  }
+
   /// Edits an inbox entry in place if the version opened by the editor is still waiting.
   public func editQueuedMessage(_ original: AgentQueuedMessage, text: String) -> AgentQueuedMessage? {
     guard let index = inboxes[original.pid]?.firstIndex(of: original), original.isUserInput else { return nil }
@@ -543,6 +555,7 @@ public actor AgentSupervisor {
   /// transcript. Hosts that start a turn themselves use this to fold queued
   /// messages into the request.
   public func drainInbox(_ pid: AgentPID, excluding held: Set<UUID> = []) -> [AgentMessage] {
+    entries[pid]?.forceQueue = false
     // Cancellation can arrive while the caller is waiting to enter this actor.
     guard !Task.isCancelled, let queue = inboxes[pid], !queue.isEmpty else { return [] }
     let delivered = queue.filter { !held.contains($0.id) }
@@ -720,6 +733,24 @@ public actor AgentSupervisor {
     entries[pid]?.handle
   }
 
+  /// A forced prompt releases a blocking wait. Switch the child to inbox
+  /// delivery before it can finish, so the parent still gets its answer once.
+  func waitForChild(_ child: AgentPID, caller: AgentPID) async throws -> Bool {
+    while let entry = entries[child], !entry.info.state.isTerminal {
+      let revision = changes.revision
+      if entries[caller]?.forceQueue == true {
+        if entry.info.parent == caller { entries[child]?.deliverInBackground = true }
+        return false
+      }
+      try await changes.wait(after: revision)
+    }
+    return true
+  }
+
+  func deliversInBackground(_ pid: AgentPID) -> Bool {
+    entries[pid]?.deliverInBackground == true
+  }
+
   /// Records progress. Every argument is optional so callers update only what
   /// they know, and an unchanged table publishes nothing.
   public func note(
@@ -874,6 +905,8 @@ public actor AgentSupervisor {
     entry.info.attention = attention
     entry.info.updatedAt = Date()
     if finished {
+      entry.forceQueue = false
+      entry.deliverInBackground = false
       entry.info.pauseRequested = false
       entry.info.finishedAt = Date()
       // "thinking" or a tool name describes a run in progress, not one that ended.

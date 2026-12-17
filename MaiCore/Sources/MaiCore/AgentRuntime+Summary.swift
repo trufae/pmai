@@ -19,14 +19,14 @@ extension AgentRuntime {
             render: { AgentToolResultContext.prompt(outputs: $0, task: task, batch: false) },
             state: &state, purpose: "tool-result")
           state.toolContext.store(summary, for: candidate)
-        } catch let error where error is CancellationError || error is RunDeadlineExceeded || error is HurryRequested {
+        } catch let error where error is CancellationError || error is RunDeadlineExceeded || error is TurnInterrupted {
           throw error
         } catch {
           state.toolContext.store(nil, for: candidate)
           await state.emit(.compactionFailed(state.context, error.localizedDescription))
         }
       }
-    } catch let error where error is CancellationError || error is RunDeadlineExceeded || error is HurryRequested {
+    } catch let error where error is CancellationError || error is RunDeadlineExceeded || error is TurnInterrupted {
       throw error
     } catch {
       state.toolContext.store(nil, for: candidates)

@@ -83,7 +83,7 @@ extension AgentRuntime {
             of: selection, focus: Self.requestedFocus(focus),
             state: &state)
           resolved.append(.compact(messageIDs: selection, summary: text))
-        } catch let error where error is CancellationError || error is RunDeadlineExceeded || error is HurryRequested {
+        } catch let error where error is CancellationError || error is RunDeadlineExceeded || error is TurnInterrupted {
           throw error
         } catch {
           await state.emit(.compactionFailed(state.context, error.localizedDescription))
@@ -253,7 +253,7 @@ extension AgentRuntime {
           // A preflight check can run after tool schemas and instructions
           // have been added. Rebuild that request with the new transcript.
           return preparedTokens != nil && !applied.report.isEmpty
-        } catch let error where error is CancellationError || error is RunDeadlineExceeded || error is HurryRequested {
+        } catch let error where error is CancellationError || error is RunDeadlineExceeded || error is TurnInterrupted {
           throw error
         } catch {
           // The run goes on with what it has; the next boundary tries again

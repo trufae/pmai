@@ -614,6 +614,19 @@ public enum AgentProcessTools {
     return child
   }
 
+  /// A parent can stop waiting to read a forced prompt without stopping the child.
+  static func waitForChild(
+    _ task: Task<AgentResult, Error>, pid: AgentPID, caller: AgentPID?,
+    supervisor: AgentSupervisor
+  ) async throws -> AgentResult? {
+    do {
+      if let caller, try await !supervisor.waitForChild(pid, caller: caller) { return nil }
+    } catch is CancellationError {
+      // Fall through so parent cancellation still cancels and joins the child.
+    }
+    return try await awaitChild(task, pid: pid, supervisor: supervisor)
+  }
+
   /// What `subagent_start` answers when the parent does not wait: the pid to
   /// poll and collect, and whether the child is running or queued behind
   /// `slots` busy siblings.
@@ -893,7 +906,8 @@ public enum AgentProcessTools {
         structuredContent: info.map { processJSON($0) })
     }
     do {
-      let child = try await awaitChild(handle, pid: pid, supervisor: supervisor)
+      guard let child = try await waitForChild(handle, pid: pid, caller: caller, supervisor: supervisor)
+      else { return failure(callID: callID, "Stopped waiting for agent \(pid) to read new user input.") }
       if let caller { await discardDelivery(of: pid, for: caller, supervisor: supervisor) }
       return childResult(callID: callID, pid: pid, agentID: child.agentID, result: child)
     } catch is CancellationError {
@@ -937,8 +951,9 @@ extension AgentSupervisor {
   /// answer to its parent's inbox, in one step — so a parent looking for
   /// either sees both at once.
   func finish(_ pid: AgentPID, result: AgentResult, announce: Bool, deliver: Bool) {
-    finish(pid, result: result, announce: announce)
-    guard deliver, let info = info(pid), let parent = info.parent else { return }
+    let background = deliversInBackground(pid)
+    finish(pid, result: result, announce: announce || background)
+    guard deliver || background, let info = info(pid), let parent = info.parent else { return }
     post(
       AgentProcessTools.deliveryMessage(pid: pid, agentID: info.agentID, result: result),
       to: parent)
@@ -953,8 +968,9 @@ extension AgentSupervisor {
     announce: Bool,
     deliver: Bool
   ) {
-    fail(pid, state: state, message: message, announce: announce)
-    guard deliver, let info = info(pid), let parent = info.parent else { return }
+    let background = deliversInBackground(pid)
+    fail(pid, state: state, message: message, announce: announce || background)
+    guard deliver || background, let info = info(pid), let parent = info.parent else { return }
     post(
       AgentProcessTools.deliveryMessage(
         pid: pid, agentID: info.agentID, ended: info.failure ?? message),

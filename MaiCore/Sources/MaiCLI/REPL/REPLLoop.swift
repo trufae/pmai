@@ -196,6 +196,25 @@ extension MaiCLI {
       compactions.removeAll()
     }
 
+    /// Wake prompts without cancelling the owning run.
+    mutating func interruptDecisions(for affected: Set<AgentPID>, reason: String) {
+      approvals.removeAll { waiting in
+        guard waiting.request.run.pid.map(affected.contains) == true else { return false }
+        waiting.reply.resume(with: .deny(reason: reason))
+        return true
+      }
+      if let waiting = editingApproval,
+        waiting.request.run.pid.map(affected.contains) == true {
+        waiting.reply.resume(with: .deny(reason: reason))
+        editingApproval = nil
+      }
+      compactions.removeAll { waiting in
+        guard waiting.request.run.pid.map(affected.contains) == true else { return false }
+        waiting.reply.resume(with: .continueWithoutCompacting)
+        return true
+      }
+    }
+
     mutating func cancelApprovals(matching matches: (ApprovalRequest) -> Bool) {
       approvals.removeAll { waiting in
         guard matches(waiting.request) else { return false }
@@ -2731,6 +2750,57 @@ extension MaiCLI {
       }
     }
 
+    func forceQueue(_ pid: AgentPID, main: AgentPID) async {
+      guard let info = await runtime.supervisor.info(pid) else {
+        await terminal.note("No agent #\(pid.rawValue). /jobs tree lists the running ones.")
+        return
+      }
+      if await runtime.forceQueue(for: pid) {
+        loop.interruptDecisions(for: [pid], reason: "Interrupted by /queue force.")
+        await terminal.note("Continuing agent#\(pid.rawValue) with queued prompts.")
+        return
+      }
+      let queued = await runtime.supervisor.queuedMessages(for: pid)
+      guard queued.contains(where: \.isUserInput) else {
+        await terminal.note("No queued prompts for agent#\(pid.rawValue).")
+        return
+      }
+      if pid == main, activeTurn == nil {
+        await continueTurn()
+      } else if info.depth > 0, info.state.isTerminal {
+        await continueConversation(info)
+      } else {
+        await terminal.note("Queued prompts for agent#\(pid.rawValue) are held for a later turn.")
+      }
+    }
+
+    func continueConversation(_ info: AgentProcessInfo) async {
+      let pid = info.pid
+      if await runtime.supervisor.isPaused(pid) {
+        await runtime.supervisor.resume(pid)
+        await terminal.note("Continued agent#\(pid.rawValue).")
+      } else if !info.state.isTerminal || loop.conversationTurns[pid] != nil {
+        await terminal.note("agent#\(pid.rawValue) is already running.")
+      } else if var request = await runtime.conversationRequest(for: pid) {
+        let queued = await runtime.supervisor.drainInbox(pid)
+        if queued.isEmpty, let last = request.messages.last,
+          last.role == .assistant, last.toolCalls.isEmpty
+        {
+          await terminal.note("Nothing to continue: the last reply was complete. Type a message instead.")
+        } else if request.messages.contains(where: { $0.role != .system }) || !queued.isEmpty {
+          request.messages = AgentTranscriptEditor.answeringUnansweredToolCalls(
+            in: request.messages, reason: "the previous run ended")
+          await terminal.showQueuedMessages(queued, destination: "agent:\(pid.rawValue)")
+          request.messages.append(contentsOf: queued)
+          await beginTurn(request, process: pid, kind: .conversation)
+        } else {
+          await terminal.note("Nothing to continue yet: this agent has no messages.")
+        }
+      } else {
+        await terminal.note("This older saved job has no conversation settings. Select main or create a new fork.")
+      }
+    }
+
     func handleConversationCommand(_ name: String, argument: String) async -> Bool {
       guard case .agent(let pid) = loop.focus, let info = await runtime.supervisor.info(pid) else { return false }
       let action = argument.split(whereSeparator: \.isWhitespace).first?.lowercased() ?? ""
@@ -2749,29 +2819,7 @@ extension MaiCLI {
       focused.history.replaceAll(with: session.redactor?.unredact(messages) ?? messages)
       focused.title = info.displayName
       if name == "/continue" {
-        if await runtime.supervisor.isPaused(pid) {
-          await runtime.supervisor.resume(pid)
-          await terminal.note("Continued agent#\(pid.rawValue).")
-        } else if !info.state.isTerminal || loop.conversationTurns[pid] != nil {
-          await terminal.note("agent#\(pid.rawValue) is already running.")
-        } else if var request = await runtime.conversationRequest(for: pid) {
-          let queued = await runtime.supervisor.drainInbox(pid)
-          if queued.isEmpty, let last = request.messages.last,
-            last.role == .assistant, last.toolCalls.isEmpty
-          {
-            await terminal.note("Nothing to continue: the last reply was complete. Type a message instead.")
-          } else if request.messages.contains(where: { $0.role != .system }) || !queued.isEmpty {
-            request.messages = AgentTranscriptEditor.answeringUnansweredToolCalls(
-              in: request.messages, reason: "the previous run ended")
-            await terminal.showQueuedMessages(queued, destination: "agent:\(pid.rawValue)")
-            request.messages.append(contentsOf: queued)
-            await beginTurn(request, process: pid, kind: .conversation)
-          } else {
-            await terminal.note("Nothing to continue yet: this agent has no messages.")
-          }
-        } else {
-          await terminal.note("This older saved job has no conversation settings. Select main or create a new fork.")
-        }
+        await continueConversation(info)
       } else if name == "/copy" {
         let copySession = focused
         let command = await runForeground(name) {
@@ -4028,22 +4076,7 @@ extension MaiCLI {
             await terminal.line("Usage: /hurry")
           } else {
             let affected = Set(await runtime.hurry(processes: loop.commandTarget.map { [$0] }))
-            // Wake approvals without cancelling the owning agent turn.
-            loop.approvals.removeAll { waiting in
-              guard waiting.request.run.pid.map(affected.contains) == true else { return false }
-              waiting.reply.resume(with: .deny(reason: "Finishing with /hurry."))
-              return true
-            }
-            if let waiting = loop.editingApproval,
-              waiting.request.run.pid.map(affected.contains) == true {
-              waiting.reply.resume(with: .deny(reason: "Finishing with /hurry."))
-              loop.editingApproval = nil
-            }
-            loop.compactions.removeAll { waiting in
-              guard waiting.request.run.pid.map(affected.contains) == true else { return false }
-              waiting.reply.resume(with: .continueWithoutCompacting)
-              return true
-            }
+            loop.interruptDecisions(for: affected, reason: "Finishing with /hurry.")
             await terminal.note(affected.isEmpty ? "No running task to hurry."
               : "Hurrying \(affected.count) agent(s): interrupted running work, disabled further tools, and lowered reasoning for this task.")
           }
@@ -4665,7 +4698,8 @@ extension MaiCLI {
               defaultAddress: configuration?.ui.broadcast == true ? .active : .target(loop.focus),
               main: main, focusedPID: loop.focus.pid(main: main), addressedPID: loop.commandTarget,
               heldMessages: { loop.chatTurns[$0]?.request.ignoredQueuedMessageIDs ?? [] },
-              supervisor: runtime.supervisor, terminal: terminal, pickMessage: queuePicker,
+              supervisor: runtime.supervisor, terminal: terminal,
+              forceQueue: { await forceQueue($0, main: main) }, pickMessage: queuePicker,
               editText: { body in
                 var edited: String?
                 await withTurnInterruptSetAside {

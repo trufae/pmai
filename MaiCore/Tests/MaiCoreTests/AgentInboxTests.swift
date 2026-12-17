@@ -83,6 +83,45 @@ func hurryInterruptsModel() async throws {
   #expect(final.messages.contains { $0.text.contains(AgentRuntime.hurryPrompt) })
 }
 
+@Test("Forcing queued input stops the old tool batch and allows the revised work", .timeLimit(.minutes(1)))
+func forceQueueDuringToolBatch() async throws {
+  let runtime = AgentRuntime()
+  let pid = await runtime.allocateProcess(agentID: "main")
+  func batch(_ names: [String]) -> ProviderResponse {
+    ProviderResponse(message: AgentMessage(role: .assistant, content: names.map {
+      .toolCall(ToolCall(id: $0, name: $0, arguments: .object([:])))
+    }), stopReason: .toolCall)
+  }
+  let provider = InboxScriptedProvider(responses: [
+    batch(["read", "running", "stale"]), batch(["revised"]),
+    ProviderResponse(message: .assistant("Done."), stopReason: .stop),
+  ])
+  try await runtime.register(provider)
+  let tools: Set<String> = ["read", "running", "stale", "revised"]
+  for name in tools {
+    try await runtime.register(tool: ClosureTool(definition: ToolDefinition(
+      name: name, description: name, inputSchema: .object(["type": .string("object")]),
+      annotations: ToolAnnotations(approval: .automatic))
+    ) { _, _ in
+      if name == "running" {
+        await runtime.supervisor.post(.user("Change direction"), to: pid)
+        try #require(await runtime.forceQueue(for: pid))
+        try await Task.sleep(for: .seconds(3600))
+      }
+      if name == "stale" { Issue.record("Ran a stale tool after /queue force") }
+      return ToolOutput(text: name)
+    })
+  }
+  let result = try await runtime.run(AgentRequest(
+    provider: "inbox-scripted", model: "fixture", messages: [.user("start")], toolNames: tools),
+    process: pid)
+  let results = result.transcript.flatMap(\.toolResults)
+  #expect(results.map(\.callID) == ["read", "running", "stale", "revised"])
+  #expect(results.filter(\.isError).map(\.callID) == ["running", "stale"])
+  #expect(results.filter { !$0.isError }.map(\.text) == ["read", "revised"])
+  #expect(result.transcript.filter { $0.role == .user }.map(\.text) == ["start", "Change direction"])
+}
+
 @Test("A queued message joins the transcript after the tool results of the turn it arrived in")
 func queuedMessageJoinsRunBetweenTurns() async throws {
   let provider = InboxScriptedProvider(responses: [

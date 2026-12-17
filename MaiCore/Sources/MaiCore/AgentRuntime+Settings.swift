@@ -257,7 +257,8 @@ extension AgentRuntime {
     runBudgets[pid] = nil
     pendingReconfigurations[pid] = nil
     hurriedRuns.remove(pid)
-    hurryInterrupts[pid] = nil
+    forcedQueues.remove(pid)
+    turnInterrupts[pid] = nil
   }
 
   /// The agent MaiCore invents when a delegating agent does not name a child:

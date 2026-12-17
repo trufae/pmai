@@ -167,7 +167,7 @@ extension MaiCLI {
       "/view tools ", "/view prompt ", "/view history", "/view diffs", "/view forks", "/view agents", "/view agent ", "/view clear", "/help view",
       "/job", "/jobs", "/jobs tree", "/jobs stop ", "/jobs continue ", "/jobs clear", "/jobs log ",
       "/jobs kill ", "/jobs focus ",
-      "/jobs focus main", "/queue", "/queue push ", "/queue pop", "/queue del",
+      "/jobs focus main", "/queue", "/queue push ", "/queue force", "/queue pop", "/queue del",
       "/queue edit", "/queue edit last", "/queue clear", "/queue squash",
       "/help queue", "/help export", "/help import", "/export archive ", "/import ",
       "/export txt ", "/export markdown ", "/export html ", "/export json ", "/export debug ",

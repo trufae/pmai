@@ -132,6 +132,7 @@ extension MaiCLI {
     heldMessages: (AgentPID) -> Set<UUID>,
     supervisor: AgentSupervisor,
     terminal: TerminalWriter,
+    forceQueue: (AgentPID) async -> Void,
     pickMessage: QueuePicker?,
     editText: (String) async -> String?
   ) async {
@@ -232,11 +233,15 @@ extension MaiCLI {
       }
       await edit(entry)
 
-    case "del", "delete", "rm", "clear", "squash":
-      let pid = rest.isEmpty ? (action == "squash" ? focusedPID : nil)
+    case "force", "del", "delete", "rm", "clear", "squash":
+      let pid = rest.isEmpty ? (action == "squash" || action == "force" ? focusedPID : nil)
         : focusTarget(rest).map { $0.pid(main: main) }
       if !rest.isEmpty, pid == nil {
         await terminal.line("Usage: /queue \(action) [PID]")
+        return
+      }
+      if action == "force", let pid {
+        await forceQueue(pid)
         return
       }
       if action == "squash", let pid {
@@ -309,6 +314,7 @@ extension MaiCLI {
       /queue push @PID TEXT  Queue TEXT for one agent
       /queue push @2,3 TEXT  Queue the same TEXT for several agents (also @2 @3)
       /queue push @* TEXT    Queue TEXT for every active agent
+      /queue force [PID]     Interrupt current work and continue with queued prompts
       /queue pop [PID]       Drop the newest queued message (of one agent)
       /queue edit [last|INDEX]  Edit a queued user message (alias: /edit queue)
       /queue del [PID]       Pick a queued message to drop in buffer mode
@@ -320,6 +326,8 @@ extension MaiCLI {
     the picker, bare /queue edit edits the newest message, and /queue del
     clears the matching queue.
 
+    /queue force targets the focused agent by default. It keeps completed tool
+    results and lets the agent keep using tools. An empty queue does nothing.
     Ctrl+C keeps undelivered messages. /continue submits the chat queue.
     If you type a new message with a nonempty queue, choose submit (queue
     first), ignore (keep it for a later turn), or clear (discard it).

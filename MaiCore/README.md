@@ -735,7 +735,9 @@ without sending, and `/queue pop` drops the newest. In buffer mode, `/queue edit
 (also `/edit queue`) and `/queue del` open a message picker. `/queue edit last`
 opens the newest message in the editor directly, `/queue clear` empties the
 queue, and `/queue squash [PID]` joins the focused or specified agent's queued
-user messages into one.
+user messages into one. Use `/queue force [PID]` to interrupt the current model
+call or tool and continue with the queued prompts in order. It defaults to
+the focused agent and keeps completed tool results.
 `/export txt|markdown|html|json|debug|epub|docx [PATH]` saves the chat as a file using
 the same writers PocketMai uses (`MaiDocuments`). Tool calls, tool results, and
 thinking are omitted from readable documents by default.

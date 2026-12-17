@@ -205,7 +205,7 @@ extension AgentRuntime {
     let backgroundSessionID = AgentDiagnosticScope.current?.backgroundSessionID
     var lastTransportError: ProviderTransportError?
     while true {
-      if !hurryApplied, hurriedRuns.contains(pid) { throw HurryRequested() }
+      if shouldInterruptTurn(pid, hurryApplied: hurryApplied) { throw TurnInterrupted() }
       var outbound = providerRequest
       if redactionMode != .off, let redactor = ContentRedactor.current {
         if systemContext != false, !redactionRules.isEmpty {
@@ -239,9 +239,9 @@ extension AgentRuntime {
             provider: provider.descriptor.id, attempt: attemptNumber,
             callID: callID, purpose: callPurpose, sessionID: outgoingRequest.sessionID)
         })
-      if !hurryApplied, hurriedRuns.contains(pid) { throw HurryRequested() }
+      if shouldInterruptTurn(pid, hurryApplied: hurryApplied) { throw TurnInterrupted() }
       do {
-        let response = try await withHurryInterrupt(for: pid) {
+        let response = try await withTurnInterrupt(for: pid) {
           try await self.withDeadline(budget) {
             try await ProviderProcessScope.$current.withValue(
               scope
@@ -301,8 +301,8 @@ extension AgentRuntime {
         noteDiagnostic("model.response", context: context, sessionID: outgoingRequest.sessionID,
           purpose: callPurpose, callID: callID, value: .object(details))
         return ProviderCall(response: response, timing: timing.observation, ended: Date())
-      } catch is HurryRequested {
-        throw HurryRequested()
+      } catch is TurnInterrupted {
+        throw TurnInterrupted()
       } catch is CancellationError {
         noteDiagnostic("model.cancelled", context: context, sessionID: outgoingRequest.sessionID,
           purpose: callPurpose, callID: callID, value: .object(["attempt": .integer(attempt + 1)]))
@@ -375,7 +375,7 @@ extension AgentRuntime {
           process: pid,
           fallback: policy,
           budget: budget,
-          interruptForHurry: !hurryApplied)
+          hurryApplied: hurryApplied)
         // Lowering retry.attempts while the delay is in progress cancels the
         // pending retry at once instead of making the run wait and call again.
         guard attempt <= updatedPolicy.attempts else { throw error }
@@ -395,7 +395,7 @@ extension AgentRuntime {
   }
 
   func callProvider(_ turn: ModelTurn, state: inout RunState) async throws -> ProviderCall? {
-    if hurriedRuns.contains(state.pid), !state.hurryApplied { throw HurryRequested() }
+    if shouldInterruptTurn(state.pid, hurryApplied: state.hurryApplied) { throw TurnInterrupted() }
     let context = state.context
     let emit = state.emit
     state.modelTurns += 1
@@ -442,7 +442,7 @@ extension AgentRuntime {
         let definitions = try await self.visibleDefinitions(for: current, depth: context.depth)
         return try await AgentExecutionScope.$current.withValue(scope) {
           try await ContentRedactor.$current.withValue(redactor) {
-            try await self.executeHurryAware(
+            try await self.executeInterruptibly(
               toolCall, definitions: definitions, request: current,
               execution: ToolExecutionContext(run: context, modelTurn: modelTurn), budget: budget,
               emit: { event in
@@ -497,10 +497,10 @@ extension AgentRuntime {
       state.contextTimeout = nil
       state.contextRecoveryAttempts = 0
       return response
-    } catch is HurryRequested {
+    } catch is TurnInterrupted {
       state.toolCalls = await toolCount.used
       state.transcript += await toolCount.transcript
-      throw HurryRequested()
+      throw TurnInterrupted()
     } catch let timeout as ContextTransportTimeout {
       state.toolCalls = await toolCount.used
       let tokens = Self.contextTokens(turn.request)
@@ -571,11 +571,11 @@ extension AgentRuntime {
     process pid: AgentPID,
     fallback: AgentRetryPolicy,
     budget: RunBudget,
-    interruptForHurry: Bool
+    hurryApplied: Bool
   ) async throws -> AgentRetryPolicy {
     while true {
       let revision = supervisor.changes.revision
-      if interruptForHurry, hurriedRuns.contains(pid) { throw HurryRequested() }
+      if shouldInterruptTurn(pid, hurryApplied: hurryApplied) { throw TurnInterrupted() }
       let policy = liveRequests[pid]?.retry ?? fallback
       if attempt > policy.attempts { return policy }
       if await budget.deadlinePassed { throw RunDeadlineExceeded() }

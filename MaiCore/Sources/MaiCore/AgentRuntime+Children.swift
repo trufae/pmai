@@ -160,24 +160,19 @@ extension AgentRuntime {
     await supervisor.attach(task, to: childPID)
     let launched = AgentProcessTools.Launch(pid: childPID, task: task, queued: !admitted)
 
-    guard start.wait else {
-      let result = AgentProcessTools.startedResult(
-        callID: call.id,
-        pid: launched.pid,
-        agentID: definition.id,
-        queued: launched.queued,
-        slots: request.limits.maxSubagents)
-      await emit(.toolFinished(parent, result))
-      return result
-    }
-
     let result: ToolResult
     do {
-      let child = try await AgentProcessTools.awaitChild(
-        launched.task, pid: launched.pid, supervisor: supervisor)
-      await emit(.childFinished(parent, child: child))
-      result = AgentProcessTools.childResult(
-        callID: call.id, pid: launched.pid, agentID: definition.id, result: child)
+      if start.wait, let child = try await AgentProcessTools.waitForChild(
+        launched.task, pid: launched.pid, caller: parent.pid, supervisor: supervisor)
+      {
+        await emit(.childFinished(parent, child: child))
+        result = AgentProcessTools.childResult(
+          callID: call.id, pid: launched.pid, agentID: definition.id, result: child)
+      } else {
+        result = AgentProcessTools.startedResult(
+          callID: call.id, pid: launched.pid, agentID: definition.id,
+          queued: launched.queued, slots: request.limits.maxSubagents)
+      }
     } catch {
       result = AgentProcessTools.childFailure(
         callID: call.id, pid: launched.pid, agentID: definition.id, error: error)

@@ -25,7 +25,8 @@ public actor AgentRuntime {
   var autoModelCatalogs: [ProviderID: (expiresAt: ContinuousClock.Instant, models: [ModelDescriptor])] = [:]
   /// Temporary controls for active work; never copied into saved profiles.
   var hurriedRuns: Set<AgentPID> = []
-  var hurryInterrupts: [AgentPID: [UUID: @Sendable () -> Void]] = [:]
+  var forcedQueues: Set<AgentPID> = []
+  var turnInterrupts: [AgentPID: [UUID: @Sendable () -> Void]] = [:]
   var backgroundContextJobs: [AgentPID: BackgroundContextJob] = [:]
   /// Limits learned from rejected requests are scoped to the exact backend and model.
   var contextWindows: [ProviderID: [String: Int]] = [:]
@@ -269,6 +270,9 @@ public actor AgentRuntime {
       state.request = currentRequest(state.request, for: pid)
       await budget.update(limits: state.request.limits)
       do {
+        // A forced queue interrupts just the previous iteration. Let the
+        // normal inbox drain deliver messages and reset tool routing.
+        forcedQueues.remove(pid)
         try await applyPendingInput(to: &state)
         if !hurriedRuns.contains(pid), try await autocompact(&state) { continue }
         state.request = currentRequest(state.request, for: pid)
@@ -308,7 +312,7 @@ public actor AgentRuntime {
         let turn = try await prepareTurn(
           concreteDefinitions: listedDefinitions(in: concreteDefinitions, request: state.request),
           definitions: definitions, state: &state)
-        if hurriedRuns.contains(pid), !state.hurryApplied { continue }
+        if shouldInterruptTurn(pid, hurryApplied: state.hurryApplied) { continue }
         if let rejected = state.rejectedContextTokens,
           Self.contextTokens(turn.request) >= rejected
         {
@@ -357,9 +361,8 @@ public actor AgentRuntime {
               of: pid, supervisor: supervisor, excluding: state.request.ignoredQueuedMessageIDs)
           if moreInput { continue }
         }
-        // A hurry received during this model call needs a final turn with
-        // its message and reduced reasoning, even if cancellation raced a reply.
-        if hurriedRuns.contains(pid), !state.hurryApplied { continue }
+        // Even if cancellation raced a reply, include the new input.
+        if shouldInterruptTurn(pid, hurryApplied: state.hurryApplied) { continue }
         if !hurriedRuns.contains(pid), state.goal?.isActive == true, toolsEnabled, !turn.toolBudgetExhausted,
           state.request.toolCallingStrategy != .off {
           state.goalNeedsReview = true
@@ -379,7 +382,7 @@ public actor AgentRuntime {
             toolLoopHandoff: (contextMode == .toolLoopSummary ? inlineSummary : nil, response.message.id))
         }
         return await finishRun(state, response: response)
-      } catch is HurryRequested {
+      } catch is TurnInterrupted {
         continue
       } catch is RunDeadlineExceeded {
         return await finishRun(state, interruption: await budget.timeInterruption)

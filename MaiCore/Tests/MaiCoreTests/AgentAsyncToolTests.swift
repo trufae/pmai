@@ -59,6 +59,36 @@ func hurryCollectsChildAnswers() async throws {
   #expect(finals.allSatisfy { $0.tools.isEmpty && $0.options.reasoningEffort == "low" })
 }
 
+@Test("Forcing a parent queue releases a blocking wait and keeps the child's answer", .timeLimit(.minutes(1)))
+func forceQueueWhileWaitingForChild() async throws {
+  let runtime = AgentRuntime(approvalHandler: AllowAllApprovals())
+  let parent = await runtime.allocateProcess(agentID: "main")
+  let resumed = AsyncStream<Void>.makeStream()
+  defer { resumed.continuation.finish() }
+  let provider = FixtureProvider { request in
+    if agentName(of: request) != nil {
+      await runtime.supervisor.post(.user("Continue while the child works"), to: parent)
+      try #require(await runtime.forceQueue(for: parent))
+      for await _ in resumed.stream { break }
+      try Task.checkCancellation()
+      return ProviderResponse(message: .assistant("Child findings"), stopReason: .stop)
+    }
+    if request.messages.flatMap(\.toolResults).isEmpty {
+      return ProviderResponse(message: AgentMessage(role: .assistant, content: [
+        .toolCall(startCall(id: "start", task: "Investigate", wait: true))
+      ]), stopReason: .toolCall)
+    }
+    if request.messages.last?.text == "Continue while the child works" {
+      resumed.continuation.yield(())
+    }
+    return ProviderResponse(message: .assistant(request.messages.last?.text ?? ""), stopReason: .stop)
+  }
+  try await runtime.register(provider)
+  let result = try await runtime.run(delegatingRequest(prompt: "Delegate"), process: parent)
+  #expect(result.response.text.contains("Child findings"))
+  #expect(result.transcript.filter { AgentProcessTools.deliveredChildPID(of: $0) != nil }.count == 1)
+}
+
 @Test("Every agent tool is a concurrent call, and use.plan adds the plan-first sentence")
 func agentToolsAreConcurrentAndPlanFirstIsOptional() throws {
   let plain = AgentProcessTools.definitions(offering: [], delegating: true)

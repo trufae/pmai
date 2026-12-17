@@ -283,15 +283,15 @@ extension AgentRuntime {
     guard toolsEnabled else {
       return await fail(approvedCall, "all tools are disabled globally (/tools off).", parent: context, emit: emit)
     }
-    if let pid = context.pid, hurriedRuns.contains(pid) {
-      return await fail(approvedCall, "interrupted by /hurry; no more tools may run for this task.", parent: context, emit: emit)
+    if let pid = context.pid, let reason = toolInterruption(pid) {
+      return await fail(approvedCall, "interrupted by \(reason)", parent: context, emit: emit)
     }
     await emit(.toolStarted(context, approvedCall))
     guard toolsEnabled else {
       return await fail(approvedCall, "all tools are disabled globally (/tools off).", parent: context, emit: emit)
     }
-    if let pid = context.pid, hurriedRuns.contains(pid) {
-      return await fail(approvedCall, "interrupted by /hurry; no more tools may run for this task.", parent: context, emit: emit)
+    if let pid = context.pid, let reason = toolInterruption(pid) {
+      return await fail(approvedCall, "interrupted by \(reason)", parent: context, emit: emit)
     }
     // Approval and event handlers can yield while the user switches modes.
     guard internetAccess.allows(definition, in: availableToolGroups()) else {
@@ -304,8 +304,8 @@ extension AgentRuntime {
       await recordToolUse(definition.name)
     }
     try Task.checkCancellation()
-    if let pid = context.pid, hurriedRuns.contains(pid) {
-      return await fail(approvedCall, "skipped by /hurry; no more tools may run for this task.", parent: context, emit: emit)
+    if let pid = context.pid, let reason = toolInterruption(pid) {
+      return await fail(approvedCall, "skipped by \(reason)", parent: context, emit: emit)
     }
     let result: ToolResult
     switch definition.name {
@@ -407,8 +407,8 @@ extension AgentRuntime {
         var call = originalCall
         try Task.checkCancellation()
         try await holdWhilePaused(pid)
-        if hurriedRuns.contains(pid) {
-          results[index] = await fail(call, "skipped by /hurry; finish using the available information without more tools.", parent: context, emit: emit)
+        if let reason = toolInterruption(pid) {
+          results[index] = await fail(call, "skipped by \(reason)", parent: context, emit: emit)
           continue
         }
         // A prior sequential tool may have taken minutes. Refresh again for
@@ -498,7 +498,7 @@ extension AgentRuntime {
             defer { gate.open() }
             return (
               index,
-              try await self.executeHurryAware(
+              try await self.executeInterruptibly(
                 launchedCall,
                 definitions: callDefinitions,
                 request: callRequest,
@@ -512,7 +512,7 @@ extension AgentRuntime {
           // started together get their pids, and their slots, in call order.
           await gate.wait()
         } else {
-          results[index] = try await executeHurryAware(
+          results[index] = try await executeInterruptibly(
             call,
             definitions: callDefinitions,
             request: callRequest,

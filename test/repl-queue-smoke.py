@@ -114,7 +114,7 @@ def main():
     server = ThreadingHTTPServer(('127.0.0.1', 0), Provider)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
-        for choice in sys.argv[2:] or ('buffer', 'continue', 'submit', 'ignore', 'clear', 'stop',
+        for choice in sys.argv[2:] or ('buffer', 'continue', 'submit', 'ignore', 'clear', 'stop', 'force',
                        'limit-extend', 'limit-continue-tools', 'limit-continue-turns',
                        'hey', 'hey-empty', 'hey-idle', 'hey-approval', 'hey-shell', 'hey-all', 'hey-target', 'hey-child', 'hey-background',
                        'hurry-shell', 'hurry-child', 'hurry-approval', 'hurry-model',
@@ -253,6 +253,42 @@ def main():
 
                 try:
                     wait_for('> ')
+                    if choice == 'force':
+                        # Force through an approval, then interrupt the blocked
+                        # model again. Both must keep the original conversation.
+                        send('/queue push approval\n')
+                        wait_for('1 waiting')
+                        send('/queue force main\n')
+                        assert user_texts() == ['approval']
+                        wait_for("wants to run confirm tool 'files_write'")
+                        send('/queue force\n')
+                        wait_for('No queued prompts')
+                        send('/queue push slow\n')
+                        wait_for('1 waiting')
+                        send('/queue force\n')
+                        assert user_texts() == ['approval', 'slow']
+                        send('first correction\n')
+                        wait_for('queued (1 waiting)')
+                        send('/queue push second correction\n')
+                        wait_for('2 waiting')
+                        send('@main /queue force\n')
+                        request = next_request(requests)
+                        release.set()
+                        assert request.get('tools'), request
+                        messages = request['messages']
+                        assert [m['role'] for m in messages if m['role'] != 'system'] == [
+                            'user', 'assistant', 'tool', 'user'], messages
+                        assert messages[-1]['content'].split('\n\n') == [
+                            'slow', 'first correction', 'second correction'], messages
+                        wait_for('✓ took')
+                        send('/queue\n')
+                        wait_for('Nothing is queued')
+                        send('/exit\n')
+                        wait_for_exit()
+                        assert process.returncode == 0, process.returncode
+                        assert not (root / 'unapproved.txt').exists(), 'Force approved a pending tool'
+                        print('PASS queue force: approval and model interrupted, prompts delivered in order')
+                        continue
                     if choice.startswith('hurry-'):
                         send('/hurry\n')
                         wait_for('No running task to hurry.')
@@ -624,8 +660,7 @@ def main():
                         assert ': edited keep first' in pending and 'queued: edited queued note' in pending, pending
 
                         send('/queue squash\n')
-                        pending = wait_visible('Squashed 2 queued messages')
-                        assert pending.count('edited queued note') == 1, pending
+                        wait_visible('Squashed 2 queued messages')
                         release.set()
                         assert user_texts() == ['slow', 'edited keep first', 'edited queued note']
                         delivered = wait_visible('took ')

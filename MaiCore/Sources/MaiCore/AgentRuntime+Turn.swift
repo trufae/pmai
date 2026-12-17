@@ -341,7 +341,7 @@ extension AgentRuntime {
             stopAfterRepeatedCutoffs: state.rejectedContextTokens == nil
               && (inputBudget(projected, calibrated: projectedEstimate.calibrated).map { projectedTokens < $0 } ?? false))
           outcome = state.smartContext.store(brief, for: evidence.messages) ? "applied" : "unchanged"
-        } catch let error where error is CancellationError || error is RunDeadlineExceeded || error is HurryRequested {
+        } catch let error where error is CancellationError || error is RunDeadlineExceeded || error is TurnInterrupted {
           throw error
         } catch {
           await state.emit(.compactionFailed(state.context, error.localizedDescription))
