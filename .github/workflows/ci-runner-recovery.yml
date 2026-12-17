@@ -1,0 +1,50 @@
+name: Recover unassigned CI runners
+
+on:
+  workflow_run:
+    workflows: [CI]
+    branches: [main]
+    types: [completed]
+
+jobs:
+  recover:
+    if: >-
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.run_attempt == 1 &&
+      github.event.workflow_run.head_sha == github.sha
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      checks: read
+    steps:
+      # Use only GitHub's job metadata. No checkout or build artifacts.
+      - name: Request a Mac once more if GitHub never assigned one
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          jobs=$(gh api "$repo/actions/runs/$RUN_ID/attempts/1/jobs?per_page=100")
+          # GitHub marks the run failed but the unassigned job cancelled.
+          # Never rerun a build or test that actually started.
+          if ! jq -e '
+            .total_count == (.jobs | length) and
+            (.jobs | map(select(.conclusion != "success")) |
+              length > 0 and all(.conclusion == "cancelled" and .runner_id == 0
+                and .steps == [] and (.labels | index("macos-latest") != null)))
+          ' <<< "$jobs" >/dev/null; then exit 0; fi
+
+          for id in $(jq -r '.jobs[] | select(.conclusion == "cancelled") | .id' <<< "$jobs"); do
+            notes=$(gh api "$repo/check-runs/$id/annotations")
+            jq -e 'any(.[]; .message | contains("The job was not acquired by Runner of type hosted"))' \
+              <<< "$notes" >/dev/null || exit 0
+          done
+
+          # An older run would cancel a newer push through CI's concurrency group.
+          latest=$(gh api "$repo/actions/workflows/ci.yml/runs?branch=main&per_page=1" \
+            --jq '.workflow_runs[0] | select(.run_attempt == 1 and .conclusion == "failure") | .id')
+          if [[ "$latest" == "$RUN_ID" ]]; then
+            gh api --method POST "$repo/actions/runs/$RUN_ID/rerun-failed-jobs"
+          fi
