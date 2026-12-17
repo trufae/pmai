@@ -101,16 +101,23 @@ def check_incognito(binary, root):
             output = run_repl([*command, '-i'], ['Private first', 'Private follow-up', '/new', 'Private reset'],
                               cwd=project, env=env)
             assert output.count('Fixture reply') == 3, output
-            output = run_repl([*command, '--incognito', 'Private one-shot'], cwd=project, env=env)
-            assert output.strip() == 'Fixture reply', output
-            captured = [requests.get_nowait() for _ in range(4)]
+            source = 'int main(void) {\n  return 0;\n}\n'
+            for flags, stdin in [([], ''), ([], source), (['-s'], source)]:
+                result = subprocess.run([*command, '--incognito', '-q', *flags, 'Private one-shot'],
+                                        cwd=project, env=env, input=stdin, text=True,
+                                        capture_output=True, timeout=30)
+                assert result.returncode == 0 and result.stdout.strip() == 'Fixture reply', result
+            captured = [requests.get_nowait() for _ in range(6)]
             assert all(not paths for _, paths in captured), captured
             bodies = [body for body, _ in captured]
             assert all(body['store'] is False and 'tools' not in body for body in bodies), bodies
             assert 'sentinel' not in json.dumps(bodies) and str(project) not in json.dumps(bodies), bodies
             turns = [[m['content'] for m in body['messages'] if m['role'] != 'system'] for body in bodies]
-            assert turns == [['Private first'], ['Private first', 'Fixture reply', 'Private follow-up'],
-                             ['Private reset'], ['Private one-shot']], turns
+            assert turns[:4] == [['Private first'], ['Private first', 'Fixture reply', 'Private follow-up'],
+                                 ['Private reset'], ['Private one-shot']], turns
+            for [parts] in turns[4:]:
+                prompt, attachment = parts
+                assert prompt['text'] == 'Private one-shot' and source in attachment['text'], parts
             refused = subprocess.run([*command, '--incognito', '--resume'], cwd=project, env=env,
                                      text=True, capture_output=True, timeout=30)
             assert refused.returncode != 0 and 'requires a fresh session' in refused.stderr, refused

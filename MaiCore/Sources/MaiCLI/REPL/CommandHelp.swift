@@ -1455,7 +1455,7 @@ extension MaiCLI {
         -r, --resume [CHAT] reopen CHAT (list index, ID, or title), or the latest chat,
                             with its saved settings and the agents its runs started
         --state DIR         override this project's chat storage directory (or PMAI_STATE)
-        --stdin             attach standard input as a text file (git diff | pmai --stdin "review it")
+        -s, --stdin         require an attachment from stdin, then open the REPL if no message was given
         --system TEXT       override agent instructions
         -U, --update        check for updates and install the latest release
         --vim ACTION        install, update, or uninstall the bundled Vim integration
@@ -1465,6 +1465,9 @@ extension MaiCLI {
         --box PROJECT|ID    run in an enabled project box on macOS or Linux
         -v, --version       print the pmai version
         --tool-approval MODE yolo, ask, or smart for this run; /set tool.approval saves the project default
+
+      With a message argument, pmai automatically attaches piped or redirected input.
+        cat file.c | pmai -i -q "find bugs in this code"
 
       Config discovery:
         --config, PMAI_CONFIG, ./pmai.json, ~/.pmai/config/config.json

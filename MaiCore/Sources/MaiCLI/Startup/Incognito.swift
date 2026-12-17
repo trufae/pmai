@@ -54,10 +54,7 @@ extension MaiCLI {
     await terminal.configureThinking(ui.thinking)
     await terminal.configureMarkdown(markdownRenderer(
       enabled: options.markdown ?? ui.markdown, forced: options.markdown == true, environment: environment))
-    var attachments = try options.imagePaths.map(imageContent)
-    if options.readStdin {
-      attachments.append(try stdinAttachment(reopeningTerminal: options.initialPrompt == nil))
-    }
+    var attachments = try initialAttachments(options)
     func makeEditor() -> TerminalLineEditor {
       let editor = TerminalLineEditor()
       editor.configure(ui: ui)

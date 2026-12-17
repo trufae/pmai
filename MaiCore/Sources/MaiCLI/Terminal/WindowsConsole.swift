@@ -283,6 +283,12 @@
       handler?()
     }
 
+    static var stdinIsFileOrPipe: Bool {
+      guard let handle = consoleHandle(STDIN_FILENO) else { return false }
+      let type = GetFileType(handle)
+      return type == FILE_TYPE_DISK || type == FILE_TYPE_PIPE
+    }
+
     /// Makes the console standard input again after a pipe was read to its
     /// end, the way `open("/dev/tty")` plus `dup2` does elsewhere.
     static func reopenStandardInputOnConsole() -> Bool {

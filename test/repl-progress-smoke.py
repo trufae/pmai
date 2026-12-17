@@ -75,7 +75,8 @@ def check(binary, server, *, stream, repl):
             args.append('Inspect the fixture')
         env = clean_environment() | {'NO_PROXY': '127.0.0.1,localhost', 'NO_COLOR': '1'}
         with (root / 'stdout').open('w+') as output:
-            process = subprocess.Popen([binary, '--progress', *args], cwd=root, env=env, stdin=subprocess.PIPE,
+            process = subprocess.Popen([binary, '--progress', *args], cwd=root, env=env,
+                                       stdin=subprocess.PIPE if repl else subprocess.DEVNULL,
                                        stdout=output, stderr=subprocess.PIPE)
             log = bytearray()
             try:
@@ -112,7 +113,8 @@ def check(binary, server, *, stream, repl):
                     process.kill()
                     process.wait()
                 process.stderr.close()
-                process.stdin.close()
+                if process.stdin:
+                    process.stdin.close()
         if not repl:
             quiet = subprocess.run([binary, '-q' if stream else '--quiet', *args],
                                    cwd=root, env=env, stdin=subprocess.DEVNULL,

@@ -60,11 +60,17 @@ pmai "explain this project"
 pmai -q commit
 pmai --progress "review this project" > review.md
 git diff | pmai --stdin "review this change"
+cat file.c | pmai -i -q "find bugs in this code"
 pmai --vim install
 ```
 
 Use `-q` or `--quiet` for a one-shot prompt to see only the final reply.
 Tools still run and can ask for approval.
+
+With a prompt argument, pmai reads piped or redirected input through EOF and
+attaches it to that prompt as `stdin.txt`. Empty input is ignored. Use `-s`
+or `--stdin` to require an attachment. Without a prompt argument, `pmai -s`
+reads the attachment first and then opens the REPL on your terminal.
 
 Use `--progress` for live model-turn, tool, and message feedback on stderr while
 stdout contains only the final reply. It also works in the REPL and with redirected output.

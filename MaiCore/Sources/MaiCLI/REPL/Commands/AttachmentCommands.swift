@@ -291,14 +291,41 @@ extension MaiCLI {
     }
   }
 
-  /// Reads standard input to its end and attaches it as a text file, the way
-  /// `/attach` does with a file on disk. With a message on the command line
-  /// the run is one-shot; without one the REPL follows, so the terminal takes
-  /// over as standard input, which needs one to exist.
-  static func stdinAttachment(reopeningTerminal: Bool) throws -> ContentPart {
-    let data = FileHandle.standardInput.readDataToEndOfFile()
-    let attachment = try DocumentAttachmentImporter.attachment(data: data, filename: "stdin.txt")
-    if reopeningTerminal {
+  /// A closed descriptor and character devices such as /dev/null aren't
+  /// attachments, even though neither is a terminal.
+  private static var stdinIsFileOrPipe: Bool {
+    #if os(Windows)
+      return WindowsConsole.stdinIsFileOrPipe
+    #else
+      var info = stat()
+      guard fstat(STDIN_FILENO, &info) == 0 else { return false }
+      let kind = info.st_mode & mode_t(S_IFMT)
+      return kind == mode_t(S_IFREG) || kind == mode_t(S_IFIFO)
+    #endif
+  }
+
+  /// Only one-shot prompts implicitly consume redirected input. Otherwise
+  /// stdin belongs to the REPL or a protocol server unless --stdin was given.
+  static func initialAttachments(_ options: CLIOptions) throws -> [ContentPart] {
+    var attachments = try options.imagePaths.map(imageContent)
+    let oneShot = options.initialPrompt != nil && options.serve == nil
+    guard options.readStdin || (oneShot && stdinIsFileOrPipe) else { return attachments }
+
+    let input = FileHandle.standardInput
+    var data = Data()
+    while let chunk = try input.read(upToCount: 64 * 1024), !chunk.isEmpty {
+      data.append(chunk)
+      guard data.count <= DocumentAttachmentImporter.maximumFileBytes else {
+        throw DocumentImportError.fileTooLarge(limit: DocumentAttachmentImporter.maximumFileBytes)
+      }
+    }
+    do {
+      let attachment = try DocumentAttachmentImporter.attachment(data: data, filename: "stdin.txt")
+      attachments.append(attachment.content)
+    } catch DocumentImportError.emptyText where !options.readStdin {
+      return attachments
+    }
+    if !oneShot {
       #if os(Windows)
         guard WindowsConsole.reopenStandardInputOnConsole() else {
           throw CLIError.stdinWithoutTerminal
@@ -310,7 +337,7 @@ extension MaiCLI {
         guard dup2(tty, STDIN_FILENO) >= 0 else { throw CLIError.stdinWithoutTerminal }
       #endif
     }
-    return attachment.content
+    return attachments
   }
 
   static func imageContent(path: String) throws -> ContentPart {

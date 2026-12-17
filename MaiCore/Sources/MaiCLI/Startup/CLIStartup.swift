@@ -430,11 +430,7 @@ extension MaiCLI {
         session.runtimeConfiguration = AgentChatConfiguration(
           configuration: configuration, providerBaseURLs: setup.providerBaseURLs)
       }
-      session.pendingContent.append(contentsOf: try options.imagePaths.map(imageContent))
-      if options.readStdin {
-        session.pendingContent.append(
-          try stdinAttachment(reopeningTerminal: options.initialPrompt == nil))
-      }
+      session.pendingContent.append(contentsOf: try initialAttachments(options))
       session.touch()
       workspace.upsert(session.chat, selecting: true)
       let themesDirectory = home.rootURL.appendingPathComponent("themes", isDirectory: true)

@@ -183,7 +183,7 @@ struct CLIOptions {
         maxSubagents = try Self.count(after: argument, in: arguments, index: &index)
       case "--image":
         imagePaths.append(try Self.value(after: argument, in: arguments, index: &index))
-      case "--stdin":
+      case "-s", "--stdin":
         readStdin = true
       case "--plugin":
         pluginPaths.append(try Self.value(after: argument, in: arguments, index: &index))
