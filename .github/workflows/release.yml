@@ -196,27 +196,30 @@ jobs:
           path: build/pmai-macos-${{ matrix.arch }}.dmg
           if-no-files-found: error
 
-      - name: Build release CLI
+      - name: Build and package release CLI
         run: |
           args=(--package-path MaiCore --build-system native --disable-index-store --disable-prefetching --jobs 2 -c release --product pmai -Xswiftc -Osize)
           if [ "${{ matrix.arch }}" = "arm64" ]; then
             # The arm64 CLI uses MLX, so keep its build separate from the lean GUI.
-            args+=(--scratch-path MaiCore/.build-cli-release)
+            scratch_path=MaiCore/.build-cli-release
+            args+=(--scratch-path "$scratch_path")
+            python3 sys/build-mlx-metal.py --ensure-toolchain
           else
             export PMAI_NO_MLX=1
           fi
           swift build "${args[@]}"
           bin_dir="$(swift build "${args[@]}" --show-bin-path)"
-          python3 sys/build-mlx-metal.py --bin-dir "$bin_dir"
           cp "$bin_dir/pmai" pmai
-          if [ -f "$bin_dir/mlx.metallib" ]; then cp "$bin_dir/mlx.metallib" .; fi
           strip -x pmai
 
-      - name: Package CLI
-        run: |
+          files=(pmai)
+          if [ "${{ matrix.arch }}" = "arm64" ]; then
+            python3 sys/build-mlx-metal.py --scratch-path "$scratch_path" --bin-dir "$bin_dir"
+            test -s "$bin_dir/mlx.metallib"
+            files+=("$bin_dir/mlx.metallib")
+          fi
           asset="pmai-macos-${{ matrix.arch }}.zip"
-          zip -j "$asset" ./pmai
-          if [ -f ./mlx.metallib ]; then zip -j "$asset" ./mlx.metallib; fi
+          zip -j "$asset" "${files[@]}"
           unzip -l "$asset"
 
       - name: Upload CLI artifact

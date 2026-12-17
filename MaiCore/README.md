@@ -154,9 +154,10 @@ On Apple silicon, `make repl-build` and `make repl-install` download Xcode's
 Metal Toolchain if it is missing and compile the MLX shaders as `mlx.metallib`
 beside `pmai`, so inference works from any directory. When building
 with plain SwiftPM, also run `python3 sys/build-mlx-metal.py --bin-dir PATH`, using
-the path from `swift build --package-path MaiCore --show-bin-path`. Xcode handles
-the iOS Metal resources. `PMAI_NO_MLX=1` builds the CLI without MLX dependencies;
-Apple and remote providers remain available.
+the path from `swift build --package-path MaiCore --show-bin-path`. If you set
+`--scratch-path`, pass the same directory to both SwiftPM commands and the shader
+script. Xcode handles the iOS Metal resources. `PMAI_NO_MLX=1` builds the CLI
+without MLX dependencies. Apple and remote providers remain available.
 
 The Make targets and CI pass `--disable-prefetching` so SwiftPM fetches only
 packages in the active dependency graph. The shared `Package.resolved` also

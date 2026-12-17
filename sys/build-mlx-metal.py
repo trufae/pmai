@@ -31,6 +31,7 @@ def ensure_metal_toolchain():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--package-path', default='MaiCore')
+    parser.add_argument('--scratch-path', type=Path, help='Use the same scratch directory as swift build.')
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument('--bin-dir', help='Write mlx.metallib beside the CLI binary.')
     action.add_argument('--ensure-toolchain', action='store_true', help='Install the Metal Toolchain if missing.')
@@ -40,11 +41,11 @@ def main():
     if args.ensure_toolchain:
         ensure_metal_toolchain()
         return
-    package = Path(args.package_path).resolve()
-    sources = package / '.build/checkouts/mlx-swift/Source/Cmlx/mlx-generated/metal'
+    scratch = (args.scratch_path or Path(args.package_path) / '.build').resolve()
+    sources = scratch / 'checkouts/mlx-swift/Source/Cmlx/mlx-generated/metal'
     shaders = sorted(sources.rglob('*.metal'))
     if not shaders:
-        raise SystemExit('MLX shaders are missing; run swift build before building the Metal library.')
+        raise SystemExit(f'MLX shaders are missing from {sources}. Run swift build with the same scratch path.')
     destination = Path(args.bin_dir).resolve()
     destination.mkdir(parents=True, exist_ok=True)
     # MLX resolves mlx.metallib relative to the executable, independently of cwd.
@@ -61,7 +62,7 @@ def main():
     fingerprint = digest.hexdigest()
     if library.exists() and stamp.exists() and stamp.read_text() == fingerprint:
         return
-    build = package / '.build/pmai-mlx-metal'
+    build = scratch / 'pmai-mlx-metal'
     build.mkdir(parents=True, exist_ok=True)
 
     def compile_shader(source):
