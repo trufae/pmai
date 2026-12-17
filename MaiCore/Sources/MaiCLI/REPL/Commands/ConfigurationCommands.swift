@@ -28,6 +28,7 @@ extension MaiCLI {
     if toolCallingStrategyKeys.contains(key) { key = "tool.calling" }
     if toolProxyKeys.contains(key) { key = "tool.proxy" }
     if ["tools.auto", "tool.automatic"].contains(key) { key = "tool.auto" }
+    if key == "tool.aproval" { key = "tool.approval" }
     if key == "ui.toolresultlines" { key = "ui.tools" }
     if key == "usage.warn" { key = "ui.usagewarn" }
     let configuration = MaiConfiguration()
@@ -38,7 +39,7 @@ extension MaiCLI {
     var defaults = profile
     defaults.resetSettings()
     let special = [
-      "tool.aproval": configuration.approvals.mode.rawValue,
+      "tool.approval": configuration.approvals.mode.rawValue,
       "debug": "false", "debugfile": "default", "airplane": "off", "awake": "off",
       "acp.timeout": "off",
       "acp.context": "agent", "acp.prompt": "agent",

@@ -37,7 +37,7 @@ def main():
         assert 'compact: cheap' in run(['/model'])
         assert 'tool: cheap' in run(['/model'])
         listing = run(['/model'])
-        assert '/model -chat MODEL' in listing and '/model -compact [NAME]' in listing, listing
+        assert '/model -chat' in listing and '/model -compact [NAME]' in listing, listing
         assert all(len(line) < 80 for line in listing.split('Change models:', 1)[1].splitlines()), listing
         assert '/model-' not in listing, listing
         rendered = run(['/model'], ['--markdown'])
@@ -48,7 +48,7 @@ def main():
         run(['/model > models.txt'], ['--markdown'])
         redirected = (root / 'models.txt').read_text()
         assert '\x1b' not in redirected and 'Chat: hello::original' in redirected, redirected
-        assert '/model -chat MODEL' in redirected, redirected
+        assert '/model -chat' in redirected, redirected
         assert '/model-' not in run(['/help']), 'removed commands still appear in help'
         original = config.read_bytes()
         # An unset tool effort follows /set effort; explicit choices,

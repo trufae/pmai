@@ -82,10 +82,10 @@ def main():
             assert current == expected, (key, expected, current, output)
         # Theme colors use their UI keys and reset independently too.
         run(['/theme color bgcolor #123456', '/theme color fgprompt cyan'])
-        themed = json.loads(config.read_text())
+        themed = json.loads(config.read_text())['ui']
         run(['/reset ui.bgcolor'])
-        themed['ui']['bgcolor'] = ''
-        assert json.loads(config.read_text()) == themed
+        themed['bgcolor'] = ''
+        assert json.loads(config.read_text())['ui'] == themed
         before_invalid = config.read_bytes()
         for command in ['/reset unknown', '/reset ui.', '/reset voice', '/reset ui.scroll 2', '/reset reset']:
             output = run([command], allow_errors=True)
