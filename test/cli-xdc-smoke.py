@@ -36,13 +36,16 @@ def main():
     examples = Path(__file__).resolve().parent.parent / 'examples' / 'cli-xdc'
     env = clean_environment()
 
-    def run(directory, *args, allowed=True):
-        command = [binary, 'app', 'run', *(['--allow-exec'] if allowed else []), str(directory), *args]
-        return subprocess.run(command, capture_output=True, env=env, text=True, encoding='utf-8', timeout=30)
-
     with tempfile.TemporaryDirectory(prefix='pmai app ') as directory:
         root = Path(directory)
         source = shutil.copytree(examples / 'c', root / 'compiled app')
+
+        def run(directory, *args, allowed=True):
+            command = [binary, 'app', 'run', *(['--allow-exec'] if allowed else []), str(directory), *args]
+            # The C fixture also starts the compiler and linker on the Windows runner.
+            timeout = 90 if sys.platform == 'win32' and directory == source else 30
+            return subprocess.run(command, capture_output=True, env=env, text=True, encoding='utf-8', timeout=timeout)
+
         compiler = shutil.which('clang') or shutil.which('cc')
         assert compiler, 'CLI XDC smoke test requires a C compiler'
         build = [compiler, '-O2', 'main.c', '-o', '{bin}']
