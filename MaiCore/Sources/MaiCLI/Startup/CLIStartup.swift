@@ -185,8 +185,10 @@ extension MaiCLI {
         options.resolveWorktreeLaunchPaths(home: home, environment: environment)
         let checkout = try selectStartupWorktree(options, home: home, environment: environment)
         try enterStartupDirectory(checkout)
-        let action = options.worktree == nil ? "Opened" : "Created"
-        FileHandle.standardError.write(Data("\(action) worktree at \(checkout.path)\n".utf8))
+        if options.outputMode != .quiet {
+          let action = options.worktree == nil ? "Opened" : "Created"
+          FileHandle.standardError.write(Data("\(action) worktree at \(checkout.path)\n".utf8))
+        }
       }
       if options.listChats {
         let project = try home.openProject(atWorkingDirectory: AgentExecutionScope.directory)
@@ -416,7 +418,7 @@ extension MaiCLI {
       memoryState.adopt(project: project, settings: configuration?.memory ?? .init())
       todoState.focus(project: project)
       skillState.focus(project: project)
-      let terminal = TerminalWriter(progress: options.progress, showsThinking: options.initialPrompt == nil)
+      let terminal = TerminalWriter(outputMode: options.outputMode, showsThinking: options.initialPrompt == nil)
       await terminal.configureColors(configuration?.ui ?? .init())
       await runtime.configureMemory(memoryState.promptSection)
       await runtime.configureWorkingDirectoryContext(true)
@@ -495,7 +497,7 @@ extension MaiCLI {
           options: options, environment: environment)
         return
       }
-      if loaded == nil, FileManager.default.fileExists(atPath: configurationPath) {
+      if options.outputMode != .quiet, loaded == nil, FileManager.default.fileExists(atPath: configurationPath) {
         await terminal.line("Created \(configurationPath)", to: .standardError)
       }
       // The bridge is what a pmai_run call runs its command on. The loop keeps

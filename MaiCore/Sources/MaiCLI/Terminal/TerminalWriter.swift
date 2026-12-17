@@ -22,6 +22,10 @@ import MaiMarkdown
 /// prefixed with the child's pid (`agent#3`), so two children working at once
 /// stay readable and the prefix says who said what.
 actor TerminalWriter {
+  enum OutputMode: Sendable {
+    case normal, progress, quiet
+  }
+
   private let showsThinking: Bool
   private var thinkingDisplay: ThinkingDisplay = .status
   private var thinkingPreview = ThinkingPreview()
@@ -33,7 +37,8 @@ actor TerminalWriter {
   private var wroteRootDelta = false
   private var streamedReplyBlocks: Set<Int> = []
   private var rootLineOpen = false
-  nonisolated let progress: Bool
+  nonisolated let outputMode: OutputMode
+  private var progress: Bool { outputMode == .progress }
   private var progressLineOpen = false
   /// When set, output is collected for another surface instead of hitting the tty.
   private let capturesOutput: Bool
@@ -101,9 +106,9 @@ actor TerminalWriter {
     }
   }
 
-  init(capturesOutput: Bool = false, progress: Bool = false, showsThinking: Bool = true) {
+  init(capturesOutput: Bool = false, outputMode: OutputMode = .normal, showsThinking: Bool = true) {
     self.capturesOutput = capturesOutput
-    self.progress = progress && !capturesOutput
+    self.outputMode = capturesOutput ? .normal : outputMode
     self.showsThinking = showsThinking
     let environment = ProcessInfo.processInfo.environment
     let noColor = environment["NO_COLOR"] != nil || environment["TERM"] == "dumb"
@@ -277,7 +282,7 @@ actor TerminalWriter {
   }
 
   func chatOutput(redactor: ContentRedactor?) async -> TerminalWriter {
-    let output = TerminalWriter(progress: progress, showsThinking: showsThinking)
+    let output = TerminalWriter(outputMode: outputMode, showsThinking: showsThinking)
     await output.configureConversation(screen: screen, ui: ui, markdown: markdown, redactor: redactor)
     return output
   }
@@ -301,11 +306,15 @@ actor TerminalWriter {
   }
 
   func consume(_ event: AgentEvent, redactor: ContentRedactor? = nil) async {
+    // Streamed text can belong to a turn that ends in a tool call.
+    if outputMode == .quiet {
+      guard case .finished(let context, _) = event, context.depth == 0 else { return }
+    }
     let redactor = redactor ?? self.redactor
     let context = event.terminalContext
     let destination = screen?.conversationID(for: context)
     if let voiceProcess, context.pid == voiceProcess, context.depth > 0, screen?.isBufferMode != true {
-      if voiceOutput == nil { voiceOutput = TerminalWriter(progress: progress, showsThinking: showsThinking) }
+      if voiceOutput == nil { voiceOutput = TerminalWriter(outputMode: outputMode, showsThinking: showsThinking) }
       await voiceOutput?.consumeConversation(
         event.terminalForegroundEvent, destination: nil, screen: screen,
         ui: ui, markdown: markdown, redactor: redactor)
@@ -323,14 +332,14 @@ actor TerminalWriter {
       let writer: TerminalWriter
       if let existing = conversationWriters[pid] { writer = existing }
       else {
-        writer = TerminalWriter(progress: progress, showsThinking: showsThinking)
+        writer = TerminalWriter(outputMode: outputMode, showsThinking: showsThinking)
         conversationWriters[pid] = writer
       }
       await writer.consumeConversation(
         event.terminalForegroundEvent, destination: destination, screen: screen,
         ui: ui, markdown: markdown, redactor: redactor)
       if let voiceProcess, context.pid == voiceProcess, let echo = screen.voiceOutputDestination {
-        if voiceOutput == nil { voiceOutput = TerminalWriter(progress: progress, showsThinking: showsThinking) }
+        if voiceOutput == nil { voiceOutput = TerminalWriter(outputMode: outputMode, showsThinking: showsThinking) }
         await voiceOutput?.consumeConversation(
           event.terminalForegroundEvent, destination: echo, screen: screen,
           ui: ui, markdown: markdown, redactor: redactor, replyOwner: "voice:\(voiceProcess.rawValue)")
@@ -447,7 +456,7 @@ actor TerminalWriter {
       }
       streamedReplyBlocks.removeAll()
       closeRootLine(force: true)
-      if let notice = result.autoModelNotice {
+      if outputMode != .quiet, let notice = result.autoModelNotice {
         status("Auto model · \(notice)", color: .infoForeground)
       }
       if progress {

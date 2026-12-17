@@ -65,8 +65,7 @@ struct CLIOptions {
   var maxModelTurns: Int?
   var maxSubagents: Int?
   var stream = true
-  /// Show live activity on stderr and reserve stdout for final replies.
-  var progress = false
+  var outputMode: TerminalWriter.OutputMode = .normal
   /// Override the project approval policy for this process.
   var approvalMode: ToolApprovalMode?
   /// Reopen the most recently updated chat instead of starting a fresh one.
@@ -191,7 +190,9 @@ struct CLIOptions {
       case "--no-stream":
         stream = false
       case "--progress":
-        progress = true
+        outputMode = .progress
+      case "-q", "--quiet":
+        outputMode = .quiet
       case "--tool-approval", "--tool-aproval":
         let value = try Self.value(after: argument, in: arguments, index: &index)
         guard let mode = ToolApprovalMode(rawValue: value) else {
@@ -266,6 +267,9 @@ struct CLIOptions {
     }
     if pinPrompt, initialPrompt == nil || serve != nil {
       throw CLIError.unknownOption("--pin-prompt requires a one-shot prompt")
+    }
+    if outputMode == .quiet, initialPrompt == nil || serve != nil {
+      throw CLIError.unknownOption("--quiet requires a one-shot prompt")
     }
     if outcomePath != nil, initialPrompt == nil || serve != nil {
       throw CLIError.unknownOption("--outcome-json requires a one-shot prompt")

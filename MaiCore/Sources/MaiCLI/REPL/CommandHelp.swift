@@ -1447,6 +1447,7 @@ extension MaiCLI {
         --no-markdown       print replies verbatim
         --no-stream         disable response streaming
         --progress          live activity on stderr; final replies on stdout
+        -q, --quiet         print only the final reply for a one-shot prompt
         --plugin PATH       load a native .dylib plugin (repeatable)
         --print-config      print a complete example configuration
         --projects          list every project pmai has been started in, then exit

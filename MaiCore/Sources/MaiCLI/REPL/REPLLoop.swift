@@ -1737,7 +1737,7 @@ extension MaiCLI {
       let separateChatOutput = kind == .chat && screen != nil && redirection == nil
       let output: TerminalWriter
       if separateChatOutput { output = await terminal.chatOutput(redactor: redactor) }
-      else if redirection != nil { output = TerminalWriter(progress: terminal.progress) }
+      else if redirection != nil { output = TerminalWriter(outputMode: terminal.outputMode) }
       else if kind == .btw { output = TerminalWriter(capturesOutput: true) }
       else { output = terminal }
       if kind == .btw || redirection != nil {

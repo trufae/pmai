@@ -49,7 +49,7 @@ extension MaiCLI {
       return
     }
     let ui = configuration?.ui ?? .init()
-    let terminal = TerminalWriter(progress: options.progress, showsThinking: options.initialPrompt == nil)
+    let terminal = TerminalWriter(outputMode: options.outputMode, showsThinking: options.initialPrompt == nil)
     await terminal.configureColors(ui)
     await terminal.configureThinking(ui.thinking)
     await terminal.configureMarkdown(markdownRenderer(

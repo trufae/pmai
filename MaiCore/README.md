@@ -214,6 +214,10 @@ does not exist, pmai creates it from the example configuration. This always
 edits the user config, regardless of `--config`, `PMAI_CONFIG`, or `./pmai.json`,
 and works even when the existing JSON is invalid.
 
+For a one-shot prompt, `pmai -q commit` prints only the final reply.
+`-q` (or `--quiet`) hides reasoning, tool activity, and intermediate messages.
+Approval requests and errors remain visible.
+
 Use `--progress` to follow a run while collecting its final answer:
 
 ```sh

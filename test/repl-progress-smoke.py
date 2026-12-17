@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Progress must reach stderr before the final answer, without polluting stdout."""
+"""Progress goes to stderr, while quiet one-shot prompts print only the final answer."""
 import json
 import os
 from pathlib import Path
@@ -34,7 +34,7 @@ class Provider(JSONProvider):
             self.send_response(200)
             self.send_header('Content-Type', 'text/event-stream')
             self.end_headers()
-            deltas = [{'role': 'assistant'}, {'content': text}]
+            deltas = [{'role': 'assistant'}, {'reasoning_content': 'Checking evidence'}, {'content': text}]
             if calls:
                 deltas.append({'tool_calls': [dict(calls[0], index=0)]})
             for delta in deltas:
@@ -45,7 +45,7 @@ class Provider(JSONProvider):
                 {'index': 0, 'delta': {}, 'finish_reason': finish}]}) + '\n\ndata: [DONE]\n\n').encode())
             self.wfile.flush()
         else:
-            message = {'role': 'assistant', 'content': text}
+            message = {'role': 'assistant', 'reasoning_content': 'Checking evidence', 'content': text}
             if calls:
                 message['tool_calls'] = calls
             self.respond({'choices': [{'message': message, 'finish_reason': finish}]})
@@ -68,15 +68,14 @@ def check(binary, server, *, stream, repl):
             'approvals': {'mode': 'yolo'},
             'ui': {'tools': 0 if stream else 'icons', 'thinking': 'full'},
         }))
-        command = [binary, '--config', str(config), '--home', str(root / 'home'),
-                   '--no-markdown', '--progress']
+        args = ['--config', str(config), '--home', str(root / 'home'), '--no-markdown']
         if not stream:
-            command.append('--no-stream')
+            args.append('--no-stream')
         if not repl:
-            command.append('Inspect the fixture')
+            args.append('Inspect the fixture')
         env = clean_environment() | {'NO_PROXY': '127.0.0.1,localhost', 'NO_COLOR': '1'}
         with (root / 'stdout').open('w+') as output:
-            process = subprocess.Popen(command, cwd=root, env=env, stdin=subprocess.PIPE,
+            process = subprocess.Popen([binary, '--progress', *args], cwd=root, env=env, stdin=subprocess.PIPE,
                                        stdout=output, stderr=subprocess.PIPE)
             log = bytearray()
             try:
@@ -114,6 +113,13 @@ def check(binary, server, *, stream, repl):
                     process.wait()
                 process.stderr.close()
                 process.stdin.close()
+        if not repl:
+            quiet = subprocess.run([binary, '-q' if stream else '--quiet', *args],
+                                   cwd=root, env=env, stdin=subprocess.DEVNULL,
+                                   capture_output=True, text=True, timeout=30)
+            assert quiet.returncode == 0, quiet.stderr
+            assert quiet.stdout == 'FINAL ANSWER café\n', quiet.stdout
+            assert not quiet.stderr, quiet.stderr
 
 
 def main():
