@@ -257,12 +257,30 @@ struct ChatChunkManifest: Codable {
     let handle = try FileHandle(forReadingFrom: url)
     defer { try? handle.close() }
     let prefix = try handle.read(upToCount: 256) ?? Data()
-    // Legacy files can be very large. Never run JSONSerialization on them just
-    // to determine their format.
-    guard prefix.starts(with: Data("{\"format\":\"pmai-chunks\",".utf8)) else { return nil }
-    let manifest = try JSONDecoder().decode(Self.self, from: Data(contentsOf: url))
-    guard manifest.format == formatName, manifest.version == 1 else {
-      throw ChatHistoryError.unsupportedVersion
+    // Whitespace and key order can change when a JSON file is reformatted.
+    // Check just the first key so we don't parse an entire legacy transcript.
+    let fields = prefix.split(separator: UInt8(ascii: "\""), maxSplits: 2)
+    guard fields.count == 3,
+      CodingKeys(stringValue: String(decoding: fields[1], as: UTF8.self)) != nil
+    else { return nil }
+    let decoder = JSONDecoder()
+    let data = try Data(contentsOf: url)
+    if !prefix.starts(with: Data("{\"format\":\"pmai-chunks\",".utf8)) {
+      struct Header: Decodable { let format: String? }
+      guard try decoder.decode(Header.self, from: data).format == formatName else { return nil }
+    }
+    var manifest = try decoder.decode(Self.self, from: data)
+    while true {
+      guard manifest.format == formatName, manifest.version == 1 else {
+        throw ChatHistoryError.unsupportedVersion
+      }
+      // Older versions could migrate a reformatted manifest as a legacy chat,
+      // wrapping the original manifest in an empty one on each migration.
+      guard manifest.chunks.isEmpty, manifest.children.isEmpty,
+        let nested = try? decoder.decode(Self.self, from: manifest.metadata),
+        nested.format == formatName, nested.partsDirectory == manifest.partsDirectory
+      else { break }
+      manifest = nested
     }
     try manifest.validateShape()
     return manifest

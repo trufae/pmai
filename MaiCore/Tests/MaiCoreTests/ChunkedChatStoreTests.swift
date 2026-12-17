@@ -110,6 +110,33 @@ func chunkedLegacyRoundTrip() async throws {
   #expect(try store.loadChat(id: chat.id)?.subagents == chat.subagents)
 }
 
+@Test("Reformatted and repeatedly migrated manifests still list and open the original chat")
+func chunkedReformattedManifest() throws {
+  let store = try chunkTestStore()
+  defer { try? FileManager.default.removeItem(at: store.directoryURL) }
+  let chat = chunkTestChat(count: 1)
+  let url = store.fileURL(for: chat.id)
+  try store.save(chat)
+  try store.migrateChat(id: chat.id)
+  let manifest = try #require(try ChatChunkManifest.read(at: url))
+  let encoder = JSONEncoder()
+  encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+  var data = try encoder.encode(manifest)
+  try data.write(to: url)
+  try store.migrateChat(id: chat.id)
+  #expect(try Data(contentsOf: url) == data)
+  #expect(try store.loadWorkspace(paged: true).chats.map(\.id) == [chat.id])
+  #expect(try store.loadChatPage(id: chat.id)?.messages == chat.messages)
+
+  for _ in 0..<2 {
+    data = try ChatChunkManifest(partsDirectory: manifest.partsDirectory, metadata: data).encoded()
+  }
+  try data.write(to: url)
+  #expect(try store.loadWorkspace(paged: true).chats.map(\.id) == [chat.id])
+  #expect(try store.loadChatHistory(id: chat.id)?.messages == chat.messages)
+  #expect(try Data(contentsOf: url) == data)
+}
+
 @Test("A projection cannot overwrite or export the complete history")
 func chunkedProjectionSafety() throws {
   let store = try chunkTestStore()
