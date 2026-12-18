@@ -2,6 +2,36 @@ import Foundation
 import MaiCore
 import MaiMarkdown
 
+/// Cache the group facts, but fit the purpose to the current terminal width.
+struct TerminalToolGroupSummary {
+  let failed: Bool
+  private let label: String
+  private let purpose: String?
+  private let timing: String
+  private let speed: String?
+
+  init(_ blocks: [TerminalToolBlock]) {
+    let latest = blocks.last
+    let name = latest?.call?.name ?? "tool"
+    failed = latest?.result?.isError == true
+    label = ToolIcon.emoji(for: name) + " " + TerminalListPicker.singleLine(name)
+      + (failed ? " · error" : "")
+    purpose = latest?.call?.displayPurpose
+    timing = " · " + ToolRunTiming.summary(blocks.map(\.timing))
+    speed = latest?.call?.progress?.modelSpeed.map { " · avg " + $0 }
+  }
+
+  func header(prefix: String, width: Int) -> String {
+    let start = prefix + label
+    let available = width - TerminalThemeStyle.clippedRow(start + timing, width: .max).cells
+    let rate = speed.flatMap { $0.count <= available ? $0 : nil } ?? ""
+    let activity = purpose.map {
+      TerminalToolBlock.truncatedCall($0, width: available - rate.count - 3)
+    } ?? ""
+    return start + (activity.isEmpty ? "" : " · " + activity) + timing + rate
+  }
+}
+
 /// Complete tool data is retained independently of its current preview size.
 struct TerminalToolBlock {
   var call: ToolCall?

@@ -386,6 +386,10 @@ public struct ToolCall: Codable, Equatable, Identifiable, Sendable {
 public struct ToolCallProgress: Codable, Equatable, Sendable {
   public var toolCall: Int
   public var modelTurn: Int
+  /// Live display only. Keep the run's generation rate out of saved tool calls.
+  package var modelSpeed: String?
+
+  private enum CodingKeys: String, CodingKey { case toolCall, modelTurn }
 
   public init(toolCall: Int, modelTurn: Int) {
     self.toolCall = toolCall

@@ -471,7 +471,7 @@ extension AgentRuntime {
           continue
         }
         state.toolCalls += 1
-        call.progress = .init(toolCall: state.toolCalls, modelTurn: modelTurn)
+        call.progress = state.toolProgress
         await supervisor.note(pid, toolCalls: state.toolCalls, activity: call.name)
         // Repeating a call is often right — the directory changed, a file
         // was written, a child is being polled — so only a call that keeps

@@ -74,7 +74,7 @@ extension AgentRuntime {
       let hasBudget = await budgetAllowsGoalReview(state)
       if hasBudget {
         state.toolCalls += 1
-        call.progress = .init(toolCall: state.toolCalls, modelTurn: state.modelTurns)
+        call.progress = state.toolProgress
       }
       await state.emit(.toolStarted(state.context, call))
       let result: ToolResult

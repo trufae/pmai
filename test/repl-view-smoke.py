@@ -944,6 +944,8 @@ def main(binary):
                 tool('files_read', {'path': 'file.txt'})
                 chunks.put({'reasoning_content': 'VERIFY_PATCH'})
                 tool('files_read', {'path': 'file.txt', '_pmai_purpose': 'Verify the patch'})
+                # The tool row should show generation speed before the final answer arrives.
+                wait_until(lambda: re.search(r'▸ 📖 files_read .*2 tool calls .*~\d+\.\d tok/s', bottom_output()))
                 chunks.put('GROUP_ANSWER\n')
                 chunks.put(None)
                 wait_for('✓ took')
@@ -1008,8 +1010,11 @@ def main(binary):
                 chunks.put(None)
                 wait_for('✓ took')
                 send('/view off\r')
-                wait_for('files_read')
-                assert 'GROUP_LINE' in '\n'.join(screen.values()), screen
+                # The newest result is collapsed and older results may have scrolled away.
+                wait_for('▸ 📖 files_read · 1 tool call')
+                group_row = next(row for row, line in screen.items() if '▸ 📖 files_read · 1 tool call' in line)
+                send(click(3, group_row))
+                wait_until(lambda: 'GROUP_LINE' in '\n'.join(screen.values()))
                 send('/view log\r')
                 wait_for('── view: message log')
                 send('/tab new Separate view\r')

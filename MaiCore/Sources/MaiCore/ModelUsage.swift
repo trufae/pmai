@@ -161,6 +161,10 @@ public struct ModelCallStats: Codable, Equatable, Sendable {
     return Double(outputTokens) / generationSeconds
   }
 
+  package var formattedSpeed: String? {
+    tokensPerSecond.map { ModelUsageFormat.speed($0, estimated: tokensEstimated) }
+  }
+
   public var promptTokensPerSecond: Double? {
     guard inputTokens > 0, promptSeconds > 0, !tokensEstimated else { return nil }
     return Double(inputTokens) / promptSeconds
@@ -175,7 +179,7 @@ public struct ModelCallStats: Codable, Equatable, Sendable {
   public var summary: String {
     let approx = tokensEstimated ? "~" : ""
     return [
-      tokensPerSecond.map { ModelUsageFormat.speed($0, estimated: tokensEstimated) },
+      formattedSpeed,
       firstTokenSeconds.map { "first tok \(ModelUsageFormat.seconds($0))" },
       "\(approx)\(ModelUsageFormat.count(inputTokens)) in",
       cachedTokens > 0 ? "\(ModelUsageFormat.count(cachedTokens)) cached" : nil,

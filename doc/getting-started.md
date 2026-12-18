@@ -119,7 +119,10 @@ Old chats without recorded timings show “time unavailable”.
 
 In the CLI, `/set ui.toolgroups on` switches to buffer mode and shows consecutive
 tool calls in one clickable row with the latest tool's icon, name, and purpose
-when supplied. Click the row to expand or collapse the calls. With
+when supplied. Alongside the call count and elapsed time, the row shows the
+run's average generation speed in `tok/s` through the latest tool request.
+Tool execution time is excluded. A `~` marks an estimated rate.
+Click the row to expand or collapse the calls. With
 `/set ui.thinking status`, tool calls stay together across hidden reasoning.
 `/set ui.toolgroups off` restores individual rows. Use `/set ui.tools 3` for up
 to three result lines per expanded call, or `/set ui.tools 0` for call details

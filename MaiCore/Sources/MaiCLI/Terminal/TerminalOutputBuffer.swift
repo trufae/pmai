@@ -242,7 +242,7 @@ struct TerminalOutputBuffer {
   private var toolGroupStarts: [Int: Int] = [:]
   private var toolGroupEnds: [Int: Int] = [:]
   private var toolGroupMembers: [Int: [Int]] = [:]
-  private var toolGroupSummaries: [Int: (text: String, failed: Bool)] = [:]
+  private var toolGroupSummaries: [Int: TerminalToolGroupSummary] = [:]
   private var expandedToolGroups: Set<Int> = []
   private var revealToolGroupEnd: Int?
   private var visibleToolGroup: Int?
@@ -941,24 +941,16 @@ struct TerminalOutputBuffer {
           showPendingCall: isGroup, markdown: markdownRenderer)
       }
       if isHeader {
-        let summary: (text: String, failed: Bool)
+        let summary: TerminalToolGroupSummary
         if let cached = toolGroupSummaries[originalStart] { summary = cached }
         else {
-          let blocks = groupIndices.compactMap { toolBlocks[$0] }
-          // Keep the label and status on the same call as the group grows.
-          let latest = blocks.last
-          let name = latest?.call?.name ?? "tool"
-          let label = ToolIcon.emoji(for: name) + " " + TerminalListPicker.singleLine(name)
-          let failed = latest?.result?.isError == true
-          let timing = ToolRunTiming.summary(blocks.map(\.timing))
-          let activity = latest?.call?.displayPurpose.map { " · " + $0 } ?? ""
-          summary = (label + (failed ? " · error" : "") + activity + " · " + timing, failed)
+          summary = TerminalToolGroupSummary(groupIndices.compactMap { toolBlocks[$0] })
           toolGroupSummaries[originalStart] = summary
         }
         let color: TerminalThemeStyle = summary.failed ? .errorForeground : .toolCallForeground
         let style = colors != nil ? color.marker + TerminalThemeStyle.toolCallBackground.marker
           + TerminalThemeStyle.toolCallBold.marker : ""
-        let header = tool.prefix + style + (expanded ? "▾ " : "▸ ") + summary.text
+        let header = summary.header(prefix: tool.prefix + style + (expanded ? "▾ " : "▸ "), width: width)
         text = expanded ? header + "\n" + text : header
         previewStart = previewStart.map { $0 + 1 }
       }

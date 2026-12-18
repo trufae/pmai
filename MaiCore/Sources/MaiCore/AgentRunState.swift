@@ -75,6 +75,12 @@ extension AgentRuntime {
 
     var workingMessages: [AgentMessage] { AgentConversationContext.messages(from: transcript) }
 
+    var toolProgress: ToolCallProgress {
+      var progress = ToolCallProgress(toolCall: toolCalls, modelTurn: modelTurns)
+      progress.modelSpeed = modelStats?.formattedSpeed
+      return progress
+    }
+
     var contextMessages: [AgentMessage] {
       request.context == .tools ? toolContext.messages(from: workingMessages) : workingMessages
     }
