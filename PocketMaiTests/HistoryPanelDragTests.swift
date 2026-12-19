@@ -1,9 +1,32 @@
-import Foundation
+import UIKit
 import XCTest
 
 @testable import PocketMai
 
 final class HistoryPanelDragTests: XCTestCase {
+  @MainActor
+  func testSearchSelectionBlocksPanelSwipesUntilCollapsed() throws {
+    let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+    let previousKey = scene.keyWindow
+    let window = UIWindow(windowScene: scene)
+    let controller = UIViewController()
+    window.rootViewController = controller
+    let field = UISearchTextField(frame: CGRect(x: 0, y: 80, width: 250, height: 44))
+    field.text = "search"
+    controller.view.addSubview(field)
+    window.makeKeyAndVisible()
+    defer {
+      window.isHidden = true
+      previousKey?.makeKey()
+    }
+
+    XCTAssertTrue(field.becomeFirstResponder())
+    field.selectedTextRange = field.textRange(from: field.beginningOfDocument, to: field.endOfDocument)
+    XCTAssertTrue(window.textSelectionBlocksPanelSwipe)
+    field.selectedTextRange = field.textRange(from: field.endOfDocument, to: field.endOfDocument)
+    XCTAssertFalse(window.textSelectionBlocksPanelSwipe)
+  }
+
   func testLongLeftSwipeFromFoldersDoesNotOvershootConversations() {
     let drag = HistoryPanelDrag(startingDepth: 2, panelWidth: 390)
     XCTAssertEqual(drag.offset(for: -100), -100)
