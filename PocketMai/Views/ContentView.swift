@@ -928,6 +928,28 @@ struct HistoryPanelDrag {
   }
 }
 
+extension UIWindow {
+  var textSelectionBlocksPanelSwipe: Bool {
+    if InlineMessageSelection.isActive(in: self) { return true }
+    // Query the focused input without walking every message view on a pan.
+    let query = PanelSelectionQuery()
+    UIApplication.shared.sendAction(#selector(UIView.pmaiCheckSelection(_:)), to: nil, from: query, for: nil)
+    return query.window === self
+  }
+}
+
+private final class PanelSelectionQuery: NSObject {
+  weak var window: UIWindow?
+}
+
+private extension UIView {
+  @objc func pmaiCheckSelection(_ query: PanelSelectionQuery) {
+    if let input = self as? UITextInput, input.selectedTextRange?.isEmpty == false {
+      query.window = window
+    }
+  }
+}
+
 private struct HistoryPanelPanBridge: UIViewRepresentable {
   let isEnabled: Bool
   let hapticsEnabled: Bool
@@ -1070,25 +1092,20 @@ private struct HistoryPanelPanBridge: UIViewRepresentable {
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
       guard isEnabled, let pan = gestureRecognizer as? UIPanGestureRecognizer,
-        let view = pan.view
+        let view = pan.view as? UIWindow
       else { return false }
 
       let location = pan.location(in: view)
       let translation = pan.translation(in: view)
       let velocity = pan.velocity(in: view)
       let startX = location.x - translation.x
-      let isHorizontal = abs(velocity.x) > abs(velocity.y) * 1.15
-      switch drawerDepth {
-      case 0:
-        return startX <= view.bounds.width / 3 && velocity.x > 0 && isHorizontal
-      case 1, 2:
-        if velocity.x > 0 {
-          return startX <= panelWidth && isHorizontal
-        }
-        return velocity.x < 0 && isHorizontal
-      default:
-        return velocity.x < 0 && isHorizontal
+      guard abs(velocity.x) > abs(velocity.y) * 1.15 else { return false }
+      let canSwipe = switch drawerDepth {
+      case 0: startX <= view.bounds.width / 3 && velocity.x > 0
+      case 1, 2: velocity.x < 0 || startX <= panelWidth
+      default: velocity.x < 0
       }
+      return canSwipe && !view.textSelectionBlocksPanelSwipe
     }
 
     func gestureRecognizer(

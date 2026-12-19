@@ -364,6 +364,7 @@ struct ChatWorkspacePan: UIGestureRecognizerRepresentable {
       let translation = pan.translation(in: view)
       let start = CGPoint(x: location.x - translation.x, y: location.y - translation.y)
       guard drag.canBegin(startX: start.x, viewWidth: view.bounds.width, velocity: velocity),
+        view.window?.textSelectionBlocksPanelSwipe != true,
         !drag.isOpen || !canScrollBack(in: view, from: start)
       else {
         return false

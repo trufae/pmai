@@ -97,6 +97,7 @@ final class ConversationMessageRenderingTests: XCTestCase {
     let caret = code.caretRect(for: code.endOfDocument)
     let dragEnd = code.convert(CGPoint(x: caret.midX, y: caret.midY), to: nil)
     selection.moveHandle(start: false, to: prose.convert(tap, to: nil), state: .began)
+    XCTAssertTrue(window.textSelectionBlocksPanelSwipe)
     selection.moveHandle(start: false, to: dragEnd, state: .ended)
     let plain = try XCTUnwrap(selection.contents(formatted: false))
     let rich = try XCTUnwrap(selection.contents(formatted: true))
@@ -113,7 +114,9 @@ final class ConversationMessageRenderingTests: XCTestCase {
     let cell = try XCTUnwrap(fragments.first { $0.text == "beta" })
     let gutter = cell.convert(CGPoint(x: cell.bounds.maxX + 3, y: cell.bounds.midY), to: nil)
     selection.clear()
+    XCTAssertFalse(window.textSelectionBlocksPanelSwipe)
     XCTAssertTrue(selection.beginFromMenu(at: gutter))
+    XCTAssertTrue(window.textSelectionBlocksPanelSwipe)
     XCTAssertEqual(selection.contents(formatted: false)?.text, "beta")
 
     // Accessibility opens the menu without a touch location. Its initial
