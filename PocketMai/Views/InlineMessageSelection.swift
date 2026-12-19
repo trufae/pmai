@@ -56,6 +56,10 @@ final class InlineMessageSelection {
     }
   }
 
+  static func isActive(in window: UIWindow) -> Bool {
+    activeSelection?.overlay?.window === window
+  }
+
   private final class Fragment {
     let location: MessageSelectionLocation
     let text: NSAttributedString
