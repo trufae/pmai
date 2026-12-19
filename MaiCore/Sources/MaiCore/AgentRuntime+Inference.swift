@@ -21,6 +21,7 @@ extension AgentRuntime {
     case .toolStarted(let context, let call):
       noteDiagnostic("tool.started", context: context, value: .object([
         "tool": .string(call.name), "toolCallID": .string(call.id),
+        "hasPurpose": .bool(call.displayPurpose != nil),
       ]))
     case .toolFinished(let context, let result):
       noteDiagnostic("tool.finished", context: context, value: .object([
@@ -460,13 +461,11 @@ extension AgentRuntime {
           reduceContextOnTimeout: recoverTimeout,
           purpose: turn.selectingTools ? "tool-selection" : "conversation", emit: emit
         ) { event in
-          if turn.selectingTools {
-            switch event {
-            case .textDelta, .reasoningDelta: return
-            default: break
-            }
-          }
-          if turn.usesTextToolProtocol || turn.requestsInlineSummary, case .textDelta = event { return }
+          // Tool specialists can spend many turns working before the primary
+          // answers. Stream their reasoning, but keep draft replies private.
+          if case .textDelta = event,
+            turn.selectingTools || turn.usesTextToolProtocol || turn.requestsInlineSummary
+          { return }
           switch event {
           case .contextUsage(var usage):
             if !turn.provider.descriptor.capabilities.contains(.managedToolLoop) {

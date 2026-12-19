@@ -383,12 +383,21 @@ struct TerminalOutputBuffer {
     thinkingDisplay = display
     if bridged != groupsAcrossThinking { rebuildToolGroups() }
     for index in thinkingBlocks.keys { invalidateLine(index) }
+    // With tools in a separate pane, reasoning may be the only visible content.
+    if excludedSelection != nil {
+      for (start, frame) in activityFrames {
+        invalidateLine(start)
+        invalidateLine(frame.end)
+      }
+    }
   }
 
   /// Keep the source intact so closing a dedicated view restores its blocks.
   mutating func configureExcluding(_ selection: TerminalOutputSelection?) {
     guard excludedSelection != selection else { return }
+    let bridged = groupsAcrossThinking
     excludedSelection = selection
+    if bridged != groupsAcrossThinking { rebuildToolGroups() }
     toolGroupMembers = [:]
     toolGroupSummaries = [:]
     for index in thinkingBlocks.keys { invalidateLine(index) }
@@ -529,7 +538,7 @@ struct TerminalOutputBuffer {
   }
 
   private var groupsAcrossThinking: Bool {
-    groupTools && thinkingDisplay == .status && tools != .icons
+    groupTools && tools != .icons && (thinkingDisplay == .status || excludedSelection == .thinking)
   }
 
   private mutating func extendToolGroup(to index: Int, prefix: String) {
@@ -849,7 +858,7 @@ struct TerminalOutputBuffer {
     if selection == .all, let start = lines[index].activityStart, let frame = activityFrames[start] {
       rows = activityRows(index, start: start, frame: frame, width: width)
     } else {
-      rows = lineRows(index, width: width)
+      rows = lineRows(index, width: width, thinking: thinkingDisplay)
     }
     lines[index].cachedWidth = width
     lines[index].rows = rows
@@ -858,9 +867,13 @@ struct TerminalOutputBuffer {
 
   private mutating func activityRows(_ index: Int, start: Int, frame: ActivityFrame, width: Int) -> [Row] {
     let decorated = width >= 6
+    // Reasoning-only frames open on request. Frames with tools open automatically
+    // and keep each completed preview at the configured size.
+    let display: ThinkingDisplay = frame.hasWork ? thinkingDisplay : .full
     if index == start || index == frame.end {
-      guard (start...frame.end).contains(where: { !isExcluded($0) && !activeThinking.contains($0) })
-      else { return [] }
+      guard (start...frame.end).contains(where: {
+        !isExcluded($0) && !activeThinking.contains($0) && (display != .status || thinkingBlocks[$0] == nil)
+      }) else { return [] }
     }
     let base = Self.reset + TerminalThemeStyle.base(colors)
     let edge = base + TerminalThemeStyle.resolve(TerminalThemeStyle.thinkingForeground.marker, ui: colors)
@@ -876,7 +889,7 @@ struct TerminalOutputBuffer {
     }
     if frame.isExpanded && !activeThinking.contains(index) {
       let bodyWidth = decorated ? width - 4 : width
-      rows += lineRows(index, width: bodyWidth, showFramedThinking: true).map { row in
+      rows += lineRows(index, width: bodyWidth, thinking: display).map { row in
         var row = row
         if index == start { row.position.glyph += 1 }
         guard decorated else { return row }
@@ -898,7 +911,7 @@ struct TerminalOutputBuffer {
     return rows
   }
 
-  private mutating func lineRows(_ index: Int, width: Int, showFramedThinking: Bool = false) -> [Row] {
+  private mutating func lineRows(_ index: Int, width: Int, thinking display: ThinkingDisplay) -> [Row] {
     guard !lines[index].discarded, !isExcluded(index) else { return [] }
     switch selection {
     case .all: break
@@ -938,7 +951,7 @@ struct TerminalOutputBuffer {
         }.joined()
       } else if !isHeader || expanded {
         (text, previewStart) = tool.render(display: tools, calls: toolCalls, colors: colors != nil, width: width,
-          showPendingCall: isGroup, markdown: markdownRenderer)
+          inExpandedGroup: isGroup, markdown: markdownRenderer)
       }
       if isHeader {
         let summary: TerminalToolGroupSummary
@@ -950,7 +963,8 @@ struct TerminalOutputBuffer {
         let color: TerminalThemeStyle = summary.failed ? .errorForeground : .toolCallForeground
         let style = colors != nil ? color.marker + TerminalThemeStyle.toolCallBackground.marker
           + TerminalThemeStyle.toolCallBold.marker : ""
-        let header = summary.header(prefix: tool.prefix + style + (expanded ? "▾ " : "▸ "), width: width)
+        let header = summary.header(prefix: tool.prefix + style + (expanded ? "▾ " : "▸ "),
+          width: width, expanded: expanded)
         text = expanded ? header + "\n" + text : header
         previewStart = previewStart.map { $0 + 1 }
       }
@@ -962,7 +976,7 @@ struct TerminalOutputBuffer {
       // still wrap: whole emojis move to the next row, long lines stay readable.
       output.clippedPreviewStart = previewStart
       output.append(text)
-      if isHeader || tools == .lines(0) && toolCalls == .truncate {
+      if isHeader || !isGroup && tools == .lines(0) && toolCalls == .truncate {
         output.truncateLine(to: width)
       }
       output.configureHighlight(highlight)
@@ -981,7 +995,6 @@ struct TerminalOutputBuffer {
     }
     if thinkingBlocks[index] != nil {
       var result: [Row] = []
-      let display: ThinkingDisplay = showFramedThinking ? .full : thinkingDisplay
       if display == .full || (display != .status && !activeThinking.contains(index))
       {
         thinkingBlocks[index]?.configureWrap(wrap)
@@ -1007,7 +1020,13 @@ struct TerminalOutputBuffer {
           thinkingBlocks[index]?.configureHighlight(highlight)
           result = Self.blockRows(&thinkingBlocks[index]!, index: index, width: width)
         }
-        if display != .full { result = Array(result.suffix(display.lineCount)) }
+        if display != .full {
+          // A paragraph break before the call shouldn't consume the preview.
+          while let last = result.last, TerminalThemeStyle.clippedRow(last.text, width: .max).cells == 0 {
+            result.removeLast()
+          }
+          result = Array(result.suffix(display.lineCount))
+        }
       }
       return result
     }

@@ -100,7 +100,7 @@ public enum ToolCallPurpose {
     "description": .string("A short user-facing phrase explaining what this call will accomplish and why."),
   ])
   public static let instruction = """
-    When the tool lists \(key), fill it with a short user-facing phrase about the purpose of this call, for example "Read foo.txt to find the configured port". Describe the expected action, without claiming it has already succeeded.
+    Include \(key) on every call that lists it, even when marked optional. Give a short user-facing reason for this step, such as "Find the configured port" or "Verify the fix". The interface already shows the tool name. Avoid repeating arguments or claiming success.
     In a plain-text TOOL_CALL block, put \(key) immediately after the tool name.
     """
 

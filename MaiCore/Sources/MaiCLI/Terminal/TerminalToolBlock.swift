@@ -21,14 +21,14 @@ struct TerminalToolGroupSummary {
     speed = latest?.call?.progress?.modelSpeed.map { " · avg " + $0 }
   }
 
-  func header(prefix: String, width: Int) -> String {
+  func header(prefix: String, width: Int, expanded: Bool) -> String {
     let start = prefix + label
     let available = width - TerminalThemeStyle.clippedRow(start + timing, width: .max).cells
-    let rate = speed.flatMap { $0.count <= available ? $0 : nil } ?? ""
-    let activity = purpose.map {
-      TerminalToolBlock.truncatedCall($0, width: available - rate.count - 3)
-    } ?? ""
-    return start + (activity.isEmpty ? "" : " · " + activity) + timing + rate
+    let activity = expanded ? "" : purpose.map { TerminalToolBlock.truncatedCall($0, width: available - 3) } ?? ""
+    let detail = activity.isEmpty ? "" : " · " + activity
+    let remaining = available - TerminalLineEditor.displayWidth(of: detail)
+    let rate = speed.flatMap { $0.count <= remaining ? $0 : nil } ?? ""
+    return start + detail + timing + rate
   }
 }
 
@@ -41,9 +41,17 @@ struct TerminalToolBlock {
 
   func render(
     display: ToolResultDisplay, calls: ToolCallDisplay = .truncate, colors: Bool, width: Int = .max,
-    showPendingCall: Bool = false, markdown: MarkdownTerminalRenderer? = nil
+    inExpandedGroup: Bool = false, markdown: MarkdownTerminalRenderer? = nil
   ) -> (text: String, previewStart: Int?) {
     let prefixWidth = TerminalThemeStyle.clippedRow(prefix, width: .max).cells
+    var call = self.call
+    var output: [String] = []
+    // Keep each reason with its own call, ahead of potentially long arguments.
+    if inExpandedGroup, let purpose = call?.displayPurpose {
+      call?.purpose = nil
+      let style = colors ? TerminalThemeStyle.thinkingForeground.marker : ""
+      output.append(prefix + style + purpose + (colors ? "\u{1B}[0m" : ""))
+    }
     func styled(_ text: String, color: TerminalThemeStyle,
       background: TerminalThemeStyle = .toolCallBackground, diff: Bool = false,
       truncate: Bool = false) -> String {
@@ -72,12 +80,12 @@ struct TerminalToolBlock {
       let label =
         call.map { String(ToolCallPreview.render($0, display: calls).dropFirst(2)) }
         ?? (result.isError ? "error" : "done")
-      return (styled(
+      output.append(styled(
         "\(result.isError ? "✘" : "✔") \(label)",
-        color: result.isError ? .errorForeground : .toolCallForeground, truncate: calls == .truncate), nil)
+        color: result.isError ? .errorForeground : .toolCallForeground, truncate: calls == .truncate))
+      return (output.joined(separator: "\n"), nil)
     }
-    var output: [String] = []
-    if let call, showPendingCall || display != .lines(0) || call.progress != nil || call.purpose != nil {
+    if let call, inExpandedGroup || display != .lines(0) || call.progress != nil || call.purpose != nil {
       output.append(styled(ToolCallPreview.render(call, display: calls), color: .toolCallForeground,
         truncate: calls == .truncate))
     }

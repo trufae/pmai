@@ -83,12 +83,11 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
   private var paintedTabFrame = ""
   private var processConversations: [AgentPID: String] = [:]
   private var markdownTemplate: MarkdownTerminalRenderer?
-  private var transcriptThinking: ThinkingDisplay { ui.mode == .buffer ? .status : ui.thinking }
   private var outputConversation: TerminalConversation {
     let id = TerminalConversationScope.id ?? selectedConversation
     if let conversation = conversations[id] { return conversation }
     let conversation = TerminalConversation()
-    conversation.transcript.configureThinking(transcriptThinking)
+    conversation.transcript.configureThinking(ui.thinking)
     conversation.transcript.configureTools(ui.tools)
     conversation.transcript.configureToolCalls(ui.toolCalls)
     conversation.transcript.configureToolGroups(ui.toolGroups)
@@ -256,7 +255,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
         scrollbarDrag = nil
       }
       for conversation in conversations.values {
-        conversation.transcript.configureThinking(transcriptThinking)
+        conversation.transcript.configureThinking(ui.thinking)
         conversation.transcript.configureTools(ui.tools)
         conversation.transcript.configureToolCalls(ui.toolCalls)
         conversation.transcript.configureToolGroups(ui.toolGroups)

@@ -933,19 +933,29 @@ def main(binary):
                 wait_for('Set ui.toolgroups = on.')
                 send('/set ui.tools all\r')
                 wait_for('Set ui.tools = all.')
+                send('/set ui.thinking line\r')
+                wait_for('Set ui.thinking = line.')
                 send('/clear\r')
-                read_for()
+                resize(46, columns)  # Fit both expanded calls, their reasons and the full results.
                 send('/view files_patch\r')
                 wait_for('── view: tool files_patch')
                 send('GROUP_REQUEST\r')
                 chunks.put('Checking the patch before answering.\n')
                 tool('files_patch', {'path': 'file.txt', 'find': 'NEW_LINE', 'replace': 'GROUP_LINE'})
                 chunks.put({'reasoning_content': 'CHECK_PATCH'})
-                tool('files_read', {'path': 'file.txt'})
-                chunks.put({'reasoning_content': 'VERIFY_PATCH'})
+                tool('files_read', {'path': 'file.txt', '_pmai_purpose': 'Check surrounding lines'})
+                chunks.put({'reasoning_content': 'EARLIER_DETAIL\nVERIFY_PATCH\n\n'})
                 tool('files_read', {'path': 'file.txt', '_pmai_purpose': 'Verify the patch'})
+                # The last reasoning row separates calls until the user hides it.
+                wait_until(lambda: 'Verify the patch' in bottom_output())
+                preview = bottom_output()
+                assert 'EARLIER_DETAIL' not in preview and 'CHECK_PATCH' in preview, screen
+                assert 0 <= preview.find('files_read') < preview.find('VERIFY_PATCH') < preview.rfind('files_read'), screen
+                send('/set ui.thinking status\r')
+                wait_for('Set ui.thinking = status.')
                 # The tool row should show generation speed before the final answer arrives.
                 wait_until(lambda: re.search(r'▸ 📖 files_read .*2 tool calls .*~\d+\.\d tok/s', bottom_output()))
+                assert 'VERIFY_PATCH' not in bottom_output(), screen
                 chunks.put('GROUP_ANSWER\n')
                 chunks.put(None)
                 wait_for('✓ took')
@@ -963,10 +973,12 @@ def main(binary):
                 group_row = next(row for row in range(separator() + 1, rows - 2)
                                  if '▸ ' in screen.get(row, ''))
                 assert '▸ 📖 files_read · Verify the patch · 2 tool calls' in screen[group_row], screen
-                assert 'file.txt' not in bottom_output(), screen
+                assert 'file.txt' not in bottom_output() and 'Check surrounding lines' not in bottom_output(), screen
                 send(f'\x1b[<0;2;{group_row}M\x1b[<0;2;{group_row}m')
-                read_for()
-                assert '▾ 📖 files_read' in bottom_output() and 'file.txt' in bottom_output(), screen
+                wait_until(lambda: '▾ 📖 files_read' in bottom_output() and bottom_output().count('file.txt') == 2)
+                details = bottom_output()
+                assert (0 <= details.find('Check surrounding lines') < details.find('file.txt')
+                        < details.find('Verify the patch') < details.rfind('file.txt')), screen
                 assert 'files_patch' not in bottom_output(), screen
                 group_row = next(row for row in range(separator() + 1, rows - 2)
                                  if '▾ 📖 files_read' in screen.get(row, ''))

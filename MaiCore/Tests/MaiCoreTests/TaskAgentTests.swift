@@ -166,11 +166,12 @@ func taskAgentBTWRequest() async throws {
   arguments: [false, true])
 func taskAgentToolRouting(textProtocol: Bool) async throws {
   let toolCall = ToolCall(id: "c1", name: "echo", arguments: .object(["text": .string("evidence")]))
-  let first =
+  let action: ContentPart =
     textProtocol
-    ? ProviderResponse(
-      message: .assistant("{\"tool\":\"echo\",\"arguments\":{\"text\":\"evidence\"}}"))
-    : ProviderResponse(message: AgentMessage(role: .assistant, content: [.toolCall(toolCall)]))
+    ? .text(#"{"tool":"echo","arguments":{"text":"evidence"}}"#)
+    : .toolCall(toolCall)
+  let first = ProviderResponse(message: AgentMessage(
+    role: .assistant, content: [.reasoning("Checking the evidence"), action]))
   let primary = TaskFixtureProvider(
     id: "primary", responses: [.init(message: .assistant("final answer"))])
   let specialist = TaskFixtureProvider(
@@ -209,6 +210,7 @@ func taskAgentToolRouting(textProtocol: Bool) async throws {
   #expect(mainRequest.toolChoice == .automatic)
   #expect(mainRequest.messages.flatMap(\.toolResults).contains { $0.text.contains("evidence") })
   #expect(!mainRequest.messages.contains { $0.text.contains("private draft") })
+  #expect(await events.reasoning == "Checking the evidence")
   #expect(await events.text == "final answer")
 }
 
@@ -556,6 +558,7 @@ private actor TaskFixtureProvider: ChatProvider {
     requests.append(request)
     guard !responses.isEmpty else { throw TaskFixtureError.unexpectedCall }
     let response = responses.removeFirst()
+    if !response.message.reasoning.isEmpty { await emit(.reasoningDelta(response.message.reasoning)) }
     if !response.message.text.isEmpty { await emit(.textDelta(response.message.text)) }
     return response
   }
@@ -563,7 +566,9 @@ private actor TaskFixtureProvider: ChatProvider {
 private enum TaskFixtureError: Error { case unexpectedCall }
 private actor TaskFixtureEvents {
   var text = ""
+  var reasoning = ""
   func append(_ event: AgentEvent) {
+    if case .provider(_, .reasoningDelta(let value)) = event { reasoning += value }
     if case .provider(_, .textDelta(let value)) = event { text += value }
   }
 }

@@ -920,7 +920,8 @@ extension MaiCLI {
       /set ui.toolcalls <truncate|first|N>  Clip arguments (default) or wrap their first N source lines
                                    See /help ui.toolcalls for examples. Buffer mode also updates earlier calls.
       /set ui.thinking MODE        Thinking display: status, line, three, five, or full
-                                   Buffer mode: status bar label or one rolling line of text
+                                   Buffer mode shows live text in the status bar and keeps
+                                   up to 1, 3, 5 or all rows between tools. Status hides text.
                                    Use /view thinking for the full reasoning
       /set ui.subagents LEVEL      What child agents print: all, tools, stats, or none
       /set ui.broadcast BOOL       Default unaddressed messages to @* / @@ / bare @ (on/off; default off)

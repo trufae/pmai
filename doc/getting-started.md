@@ -119,18 +119,24 @@ Old chats without recorded timings show “time unavailable”.
 
 In the CLI, `/set ui.toolgroups on` switches to buffer mode and shows consecutive
 tool calls in one clickable row with the latest tool's icon, name, and purpose
-when supplied. Alongside the call count and elapsed time, the row shows the
-run's average generation speed in `tok/s` through the latest tool request.
+when supplied. The row shows the call count and elapsed time. When space permits,
+it also shows the run's average generation speed in `tok/s` through the latest tool request.
 Tool execution time is excluded. A `~` marks an estimated rate.
-Click the row to expand or collapse the calls. With
-`/set ui.thinking status`, tool calls stay together across hidden reasoning.
+Click the row to expand the calls and read each supplied reason above its
+arguments. Click again to collapse the group.
 `/set ui.toolgroups off` restores individual rows. Use `/set ui.tools 3` for up
 to three result lines per expanded call, or `/set ui.tools 0` for call details
 only. The status bar shows the current prompt's elapsed time at the right,
 including time spent awaiting approval.
 
-Tool previews lead with a short explanation when the model supplies one, followed
-by the tool name and arguments. Use `/set ui.toolcalls first` to read the complete
+In buffer mode, `/set ui.thinking line` shows live reasoning in the status bar
+and keeps its last row between tool calls in Activity. This includes reasoning
+from an assigned tool agent when the provider supplies it. Use `three`, `five`,
+or `full` for more detail. With `/set ui.thinking status`, reasoning stays hidden
+between calls and adjacent calls remain grouped. Use `/view thinking` to read
+the full reasoning in a separate pane and `/view off` to return.
+
+Use `/set ui.toolcalls first` to read the complete
 first line of tool arguments, wrapped to the terminal width, or
 `/set ui.toolcalls 5` to show the first five
 source lines of each argument (including heredoc scripts). Hidden lines are
