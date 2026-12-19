@@ -27,7 +27,7 @@ actor TerminalWriter {
   }
 
   private let showsThinking: Bool
-  private var thinkingDisplay: ThinkingDisplay = .status
+  private var thinkingDisplay = ConfiguredTerminalUI().thinking
   private var thinkingPreview = ThinkingPreview()
   private var thinkingActive = false
   private var thinkingPanelReserved = false
@@ -956,7 +956,7 @@ actor TerminalWriter {
     let visible =
       thinkingDisplay == .full
       ? text
-      : thinkingDisplay == .status
+      : !thinkingDisplay.showsLiveText
         ? "Thinking…"
         : ThinkingPreview.lines(text, count: thinkingDisplay.lineCount, width: 70).joined(
           separator: "\n")
@@ -1061,6 +1061,7 @@ actor TerminalWriter {
       if thinkingDisplay != .full && screen == nil {
         status("Thinking…", color: .thinkingForeground)
       }
+      if !thinkingDisplay.showsLiveText { drawThinking() }
     }
     let safe = delta.unicodeScalars.filter {
       $0 == "\n" || $0 == "\t" || !CharacterSet.controlCharacters.contains($0)
@@ -1077,6 +1078,7 @@ actor TerminalWriter {
       }
     }
     if showsThinkingPreview {
+      guard thinkingDisplay.showsLiveText else { return }
       thinkingPreview.append(text)
       let now = Date()
       if now.timeIntervalSince(lastThinkingDraw) >= 0.05 {

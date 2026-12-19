@@ -7,10 +7,13 @@ struct TerminalScrollbar: Equatable {
   let maximum: Int
   let thumb: Range<Int>
   let leadingRows: Int
+  /// Absolute transcript offset at the top of this track.
+  let firstRow: Int
 
-  init(rows: Int, top: Int, height: Int, leadingRows: Int = 0) {
+  init(rows: Int, top: Int, height: Int, leadingRows: Int = 0, firstRow: Int = 0) {
     self.height = max(1, height)
     self.leadingRows = leadingRows
+    self.firstRow = firstRow
     maximum = max(0, rows - self.height)
     let size =
       maximum == 0
@@ -26,9 +29,9 @@ struct TerminalScrollbar: Equatable {
 
   func offset(at row: Int, grab: Int) -> Int {
     let travel = height - thumb.count
-    guard travel > 0 else { return 0 }
+    guard travel > 0 else { return firstRow }
     let start = min(travel, max(0, row - leadingRows - min(max(0, grab), thumb.count - 1)))
-    return Int((Double(start) * Double(maximum) / Double(travel)).rounded())
+    return firstRow + Int((Double(start) * Double(maximum) / Double(travel)).rounded())
   }
 
   func cell(at row: Int, width: Int = 1, ui: ConfiguredTerminalUI? = nil) -> String {

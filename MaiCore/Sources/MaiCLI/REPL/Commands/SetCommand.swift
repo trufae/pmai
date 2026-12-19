@@ -755,10 +755,11 @@ extension MaiCLI {
       ui.mode = mode
     } else if key == "ui.thinking" {
       guard let mode = ThinkingDisplay(rawValue: parts[1].lowercased()) else {
-        await terminal.line("Usage: /set ui.thinking <status|line|three|five|full>")
+        await terminal.line("Usage: /set ui.thinking <\(ThinkingDisplay.allCases.map(\.rawValue).joined(separator: "|"))>")
         return
       }
       ui.thinking = mode
+      if mode == .activity && !restoringDefault { ui.mode = .buffer }
       await terminal.configureThinking(mode)
     } else if levelKeys.contains(key) {
       guard let level = SubagentOutputLevel(rawValue: parts[1].lowercased()) else {

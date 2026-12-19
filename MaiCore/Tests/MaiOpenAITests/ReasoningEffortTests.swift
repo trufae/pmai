@@ -384,7 +384,8 @@ func deepSeekReasoningHistoryFollowsTools() throws {
 @Test("Thinking presentation survives old configurations and leaves generation independent")
 func thinkingConfiguration() throws {
   let legacy = try JSONDecoder().decode(ConfiguredTerminalUI.self, from: Data("{}".utf8))
-  #expect(legacy.thinking == .status)
+  #expect(ConfiguredTerminalUI().thinking == .activity)
+  #expect(legacy.thinking == .activity)
   for mode in ThinkingDisplay.allCases {
     let ui = ConfiguredTerminalUI(thinking: mode)
     #expect(

@@ -919,9 +919,11 @@ extension MaiCLI {
       /set ui.tools <all|relevant|icons|N>  Full results, relevant previews, emoji rows, or first N lines (0 hides them)
       /set ui.toolcalls <truncate|first|N>  Clip arguments (default) or wrap their first N source lines
                                    See /help ui.toolcalls for examples. Buffer mode also updates earlier calls.
-      /set ui.thinking MODE        Thinking display: status, line, three, five, or full
-                                   Buffer mode shows live text in the status bar and keeps
-                                   up to 1, 3, 5 or all rows between tools. Status hides text.
+      /set ui.thinking MODE        activity (default) shows “Thinking…” and keeps full
+                                   reasoning between tools. Selecting it enables buffer mode.
+                                   status shows only “Thinking…” and hides reasoning.
+                                   line, three, five and full show a live preview and keep
+                                   the last 1, 3, 5 or all rows between tools in buffer mode.
                                    Use /view thinking for the full reasoning
       /set ui.subagents LEVEL      What child agents print: all, tools, stats, or none
       /set ui.broadcast BOOL       Default unaddressed messages to @* / @@ / bare @ (on/off; default off)

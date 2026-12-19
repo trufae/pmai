@@ -180,7 +180,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     case dragging(position: Int, frame: UUID?)
   }
   private var viewSeparatorDrag: ViewSeparatorDrag?
-  private var scrollbarDrag: (view: Bool, grab: Int, row: Int)?
+  private var scrollbarDrag: (view: Bool, bar: TerminalScrollbar, grab: Int, row: Int)?
   private var textSelection: TerminalTextSelection? {
     didSet {
       if textSelection?.scrollEvent == nil { stopSelectionScroll() }
@@ -1022,7 +1022,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
         let start = view?.buffer.activityHeader(at: event.row - pane.row),
         conversations[id]?.transcript.toggleActivityFrame(start: start) == true
       {
-        view?.buffer.pinViewport()
+        view?.buffer.pinViewport(activity: start)
         drawOutputRows()
         placeCaret()
         return nil
@@ -1847,8 +1847,10 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       let width = paneContentWidth(inView: inView)
       let origin = inView ? viewColumn : outputColumn
       let paneWidth = inView ? viewColumns : outputColumns
-      let barColumn = origin + (ui.scrollbar < 0 ? 0 : width)
-      guard event.column >= barColumn, event.column < barColumn + paneWidth - width else { return false }
+      let gutter = max(1, paneWidth - width)
+      let barColumn = origin + (ui.scrollbar < 0 ? 0 : paneWidth - gutter)
+      guard event.column >= barColumn, event.column < barColumn + gutter,
+        width < paneWidth || hasBlockScrollbar(inView: inView) else { return false }
       viewSeparatorDrag = nil
       let height = inView ? viewContentHeight : outputHeight
       let row = event.row - (inView ? contentOrigin + viewHeaderRows : outputOrigin)
@@ -1858,9 +1860,11 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
           ? view!.buffer.scrollbar(width: width, height: height)
           : transcript.scrollbar(width: width, height: height)
       }
-      guard row >= bar.leadingRows else { return false }
+      guard (bar.leadingRows..<(bar.leadingRows + bar.height)).contains(row) else { return false }
       let grab = bar.thumb.contains(row) ? row - bar.thumb.lowerBound : bar.thumb.count / 2
-      scrollbarDrag = (inView, grab, event.row)
+      // The visible part of Activity can change height or reveal a nested tool
+      // group during the drag. Keep mapping the pointer to the original track.
+      scrollbarDrag = (inView, bar, grab, event.row)
       // Preserve the grabbed cell rather than jumping when pressing the handle.
       if bar.thumb.contains(row) { return true }
     }
@@ -1876,18 +1880,17 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     let height = drag.view ? viewContentHeight : outputHeight
     if drag.view { updateViewBuffer() }
     let width = paneContentWidth(inView: drag.view)
-    guard height > 0, width < (drag.view ? viewColumns : outputColumns) else {
+    guard height > 0 else {
       scrollbarDrag = nil
       return true
     }
     TerminalConversationScope.$id.withValue(nil) {
       let row = event.row - (drag.view ? contentOrigin + viewHeaderRows : outputOrigin)
+      let offset = drag.bar.offset(at: row, grab: drag.grab)
       if drag.view {
-        let bar = view!.buffer.scrollbar(width: width, height: height)
-        view?.buffer.scroll(to: bar.offset(at: row, grab: drag.grab), width: width, height: height)
+        view?.buffer.scroll(to: offset, width: width, height: height)
       } else {
-        let bar = transcript.scrollbar(width: width, height: height)
-        transcript.scroll(to: bar.offset(at: row, grab: drag.grab), width: width, height: height)
+        transcript.scroll(to: offset, width: width, height: height)
       }
     }
     drawScrollFrame(drag.view ? .view : .main)
@@ -2252,6 +2255,12 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     }
   }
 
+  private func hasBlockScrollbar(inView: Bool) -> Bool {
+    TerminalConversationScope.$id.withValue(nil) {
+      inView ? view?.buffer.hasBlockScrollbar == true : transcript.hasBlockScrollbar
+    }
+  }
+
   private var firstInputRow: Int { rows - inputRows.count + 1 }
   private var statusRow: Int { firstInputRow - 1 }
   private var statusColumns: Int { isVerticalView ? outputColumns : columns }
@@ -2392,7 +2401,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     let column = outputColumn + (ui.scrollbar < 0 ? outputColumns - width : 0)
     var visible = selectedTextRows(lines, inView: false, row: outputOrigin, column: column, width: width)
       .map { paintPaneContent($0, width: width) }
-    if width < outputColumns {
+    if width < outputColumns || hasBlockScrollbar(inView: false) {
       let bar = TerminalConversationScope.$id.withValue(nil) {
         transcript.scrollbar(width: width, height: outputHeight)
       }
@@ -2470,13 +2479,14 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     _ text: String, row: Int, index: Int, column: Int, columns: Int, width: Int,
     bar: TerminalScrollbar
   ) -> String {
-    let gutter = columns - width
-    guard gutter > 0 else { return text }
+    // With no dedicated gutter, the Activity border doubles as the track.
+    let gutter = max(1, columns - width)
     let cell = bar.cell(at: index, width: gutter, ui: scrollbarColors)
     if ui.scrollbar < 0 {
       return cell + move(row: row, column: column + gutter) + text
     }
-    return text + Self.reset + move(row: row, column: column + width) + cell
+    guard !cell.isEmpty else { return text }
+    return text + Self.reset + move(row: row, column: column + columns - gutter) + cell
   }
 
   private func updateViewBuffer() {
@@ -2548,7 +2558,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     var visible = selectedTextRows(lines, inView: true, row: contentOrigin + headerRows, column: column,
       width: width).map { paintPaneContent($0, width: width) }
     if let voiceHeader { visible.insert(voiceHeader, at: 0) }
-    if width < viewColumns {
+    if width < viewColumns || hasBlockScrollbar(inView: true) {
       let bar = view!.buffer.scrollbar(width: width, height: contentHeight)
       visible = visible.enumerated().map { index, text in
         if index < headerRows { return text }
@@ -2762,7 +2772,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       let conversation = conversations[selectedConversation], let text = conversation.thinkingText
     else { return nil }
     let label = " Thinking…"
-    guard ui.thinking != .status else { return label }
+    guard ui.thinking.showsLiveText else { return label }
     let available = width - Self.displayWidth(label) - 2
     let preview = ThinkingPreview.carouselLines(text, count: 1, width: available, measure: Self.displayWidth).first
     return preview.map { $0.isEmpty ? label : label + " " + $0 } ?? label
@@ -3093,7 +3103,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       return
     }
     if let thinkingText = conversation.thinkingText {
-      panelRows = thinkingDisplay == .status
+      panelRows = !thinkingDisplay.showsLiveText
         ? ["Thinking…"]
         : ThinkingPreview.carouselLines(
           thinkingText, count: count, width: max(1, columns - 1), measure: Self.displayWidth)

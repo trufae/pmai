@@ -461,7 +461,7 @@ extension MaiCLI {
           enabled: options.markdown ?? configuration?.ui.markdown ?? true,
           forced: options.markdown == true,
           environment: environment))
-      await terminal.configureThinking(configuration?.ui.thinking ?? .status)
+      await terminal.configureThinking(configuration?.ui.thinking ?? ConfiguredTerminalUI().thinking)
       await terminal.configureTools(
         configuration?.ui.tools ?? ConfiguredTerminalUI().tools)
       await terminal.configureColors(configuration?.ui ?? .init())

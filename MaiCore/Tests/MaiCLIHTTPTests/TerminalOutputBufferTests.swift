@@ -741,6 +741,49 @@ func terminalBufferActivityFrame() throws {
   #expect(ungrouped.allSatisfy { TerminalLineEditor.displayWidth(of: $0) <= 40 })
 }
 
+@Test("Long Activity keeps both disclosures reachable without covering the answer")
+func terminalBufferScrollingActivity() throws {
+  var buffer = TerminalOutputBuffer(framesActivity: true)
+  buffer.configureThinking(.activity)
+  buffer.configureToolGroups(true)
+  buffer.configureTools(.all)
+  func rows() -> [String] {
+    buffer.visibleTextRows(width: 40, height: 6, pinToolGroups: true).map(\.text)
+  }
+  buffer.append("prompt\n")
+  buffer.appendTool(call: ToolCall(id: "1", name: "files_read", arguments: .object([:])),
+    result: ToolResult(callID: "1", text: "one\ntwo\nthree\nfour\nfive\nsix"))
+  let thought = buffer.appendThinking("first detail\na\nb\nc\nd\nlast detail")
+  buffer.finishThinking(thought)
+  buffer.appendTool(call: ToolCall(id: "2", name: "run", arguments: .object([:])),
+    result: ToolResult(callID: "2", text: "done"))
+  buffer.append("answer")
+
+  let tail = rows()
+  #expect(tail.count == 6 && tail.first?.contains("▾ Activity") == true)
+  #expect(tail.joined().contains("last detail") && tail.last == "answer")
+  let bar = buffer.scrollbar(width: 40, height: 6)
+  #expect(bar.maximum > 0 && bar.leadingRows == 1)
+  buffer.scroll(to: bar.offset(at: 1, grab: 0), width: 40, height: 6)
+  let start = rows()
+  #expect(start.first?.contains("▾ Activity") == true && start.joined().contains("first detail"))
+  let group = try #require(start.firstIndex { $0.contains("files_read") })
+  #expect(buffer.toggleToolGroup(row: group, showLatest: true) == true)
+  let nested = rows()
+  #expect(nested.first?.contains("▾ Activity") == true && nested.dropFirst().first?.contains("▾ 📖") == true)
+  #expect(nested.last?.contains("six") == true)
+  buffer.configureHighlight("two")
+  #expect(buffer.scrollToFirstHighlight(width: 40) == true)
+  #expect(rows().joined().contains("two"))
+  #expect(buffer.toggleToolGroup(row: 1) == true)
+  buffer.follow()
+  #expect(rows().last == "answer")
+  #expect(buffer.toggleActivityFrame(row: 0) == true)
+  let folded = rows()
+  #expect(folded.joined().contains("▸ Activity") && folded.last == "answer")
+  #expect(!folded.joined().contains("detail") && !buffer.hasBlockScrollbar)
+}
+
 @Test("Prose, reasoning and agent prefixes break tool groups; tool views keep calls ungrouped")
 func terminalBufferToolGroupBoundaries() {
   var buffer = TerminalOutputBuffer()

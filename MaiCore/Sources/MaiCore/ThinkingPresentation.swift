@@ -2,8 +2,9 @@ import Foundation
 
 /// Presentation only. It never changes generation options or stored reasoning.
 public enum ThinkingDisplay: String, Codable, CaseIterable, Identifiable, Sendable {
-  case status, line, three, five, full
+  case status, line, three, five, full, activity
   public var id: String { rawValue }
+  public var showsLiveText: Bool { self != .status && self != .activity }
   public var lineCount: Int {
     switch self {
     case .three: 3
@@ -18,6 +19,7 @@ public enum ThinkingDisplay: String, Codable, CaseIterable, Identifiable, Sendab
     case .three: "Three scrolling lines"
     case .five: "Five scrolling lines"
     case .full: "Full text"
+    case .activity: "Full text in Activity"
     }
   }
 }

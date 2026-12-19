@@ -40,7 +40,7 @@ func configurationTolerantDisplaySettings() throws {
   let ui = try #require(saved["ui"] as? [String: Any])
   #expect(ui["title"] == nil)
   #expect(configuration.ui.bold == false)
-  #expect(configuration.ui.thinking == .status)
+  #expect(configuration.ui.thinking == .activity)
   #expect(configuration.ui.tools == .lines(0))
   #expect(configuration.providers.map(\.id) == ["local"])
 }

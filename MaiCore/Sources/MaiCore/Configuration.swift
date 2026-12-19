@@ -693,7 +693,7 @@ public struct ConfiguredTerminalUI: Codable, Equatable, Sendable {
     toolGroups: Bool = false,
     subagentOutput: SubagentOutputLevel = .all,
     broadcast: Bool = false,
-    thinking: ThinkingDisplay = .status,
+    thinking: ThinkingDisplay = .activity,
     editor: String = ""
   ) {
     self.color = color
@@ -864,7 +864,7 @@ public struct ConfiguredTerminalUI: Codable, Equatable, Sendable {
         SubagentOutputLevel.self, forKey: .subagentOutput)) ?? .all,
       broadcast: (try? container.decodeIfPresent(Bool.self, forKey: .broadcast)) ?? false,
       thinking: (try? container.decodeIfPresent(ThinkingDisplay.self, forKey: .thinking))
-        ?? .status,
+        ?? Self().thinking,
       editor: (try? container.decodeIfPresent(String.self, forKey: .editor)) ?? "")
   }
 }

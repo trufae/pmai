@@ -1334,17 +1334,20 @@ Clear the file and save to restore the built-in criteria.
 A fixed level or `/set effort default` skips the decision call. `/reset effort`
 returns the agent to the CLI's stock `low` level and preserves the custom prompt.
 
-`/set ui.thinking status|line|three|five|full` controls presentation independently:
-`status` shows “Thinking…”. In the REPL, `line`, `three`, and `five` show a continuous
-character carousel filling one, three, or five rows: newlines become spaces, and
-the oldest characters slide out as new text arrives. Rows update in place without
-clearing and repainting the prompt. Small terminals reduce the preview height;
-resizing reflows the retained text. `full` prints all reasoning in grey italics.
-Compact previews occupy transient rows above the REPL prompt and clear
-at text/tool boundaries, cancellation and errors. Pipes and captured output use
-a plain status instead of cursor controls; `full` retains plain reasoning there.
+`/set ui.thinking status|line|three|five|full|activity` controls how reasoning
+appears. The default, `activity`, shows only “Thinking…” in the status bar and
+keeps each complete passage between tool calls. Selecting `activity` enables
+buffer mode. `status` hides those passages. In buffer mode, `line`, `three`,
+`five`, and `full` show a live preview in the status bar and keep the last
+one, three, five, or all rows between calls. Long Activity blocks keep their
+fold button in view and have a draggable scrollbar.
+
+In classic mode, `line`, `three`, and `five` use transient scrolling rows above
+the prompt. These clear at text or tool boundaries, cancellation and errors.
+`full` prints all reasoning in grey italics. Pipes and captured output use
+a plain status except for `full`, which retains plain reasoning.
 `NO_COLOR` disables styling. The complete reasoning stays in the transcript in
-every mode. iOS offers the same display modes in Settings, keeps completed
+every mode. iOS offers all modes except `activity` in Settings, keeps completed
 reasoning in separate disclosure blocks, and preserves their order between
 responses and tool calls. Its default is a five-line tail with an estimated token
 and character count; the complete block is rendered only when expanded.

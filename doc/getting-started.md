@@ -129,12 +129,19 @@ to three result lines per expanded call, or `/set ui.tools 0` for call details
 only. The status bar shows the current prompt's elapsed time at the right,
 including time spent awaiting approval.
 
-In buffer mode, `/set ui.thinking line` shows live reasoning in the status bar
-and keeps its last row between tool calls in Activity. This includes reasoning
-from an assigned tool agent when the provider supplies it. Use `three`, `five`,
-or `full` for more detail. With `/set ui.thinking status`, reasoning stays hidden
-between calls and adjacent calls remain grouped. Use `/view thinking` to read
-the full reasoning in a separate pane and `/view off` to return.
+By default, the status bar shows only “Thinking…” while reasoning arrives.
+Activity keeps each complete passage between tool calls. Use
+`/set ui.thinking activity` to select this mode and enable buffer mode.
+When Activity fills the pane, its ▾ stays at the top. Scroll with the wheel
+or Page Up/Down, or drag the scrollbar. If the pane has no scrollbar, one
+appears on the right border of Activity. Click the header to fold the block.
+
+For a live preview in the status bar, choose `line`, `three`, `five`, or `full`.
+These keep the last one, three, five, or all rows between calls, including
+reasoning from an assigned tool agent when the provider supplies it.
+With `/set ui.thinking status`, reasoning stays hidden between calls and
+adjacent calls remain grouped. Use `/view thinking` to read the full reasoning
+in a separate pane and `/view off` to return.
 
 Use `/set ui.toolcalls first` to read the complete
 first line of tool arguments, wrapped to the terminal width, or

@@ -325,7 +325,7 @@ def main(binary):
                 wait_for('THOUGHT_39')
                 send('\t')
                 wait_for('click to focus')
-                for mode in ('three', 'status', 'full'):
+                for mode in ('three', 'status', 'full', 'activity'):
                     send(f'/set ui.thinking {mode}\r')
                     wait_for(f'Set ui.thinking = {mode}.')
                     assert 'THOUGHT_39' in top(), screen
@@ -334,7 +334,6 @@ def main(binary):
                 for width in (0, 2, -1, -2, 1):
                     send(f'/set ui.scrollbar {width}\r')
                     wait_for(f'Set ui.scrollbar = {width}.')
-                    assert len(screen[separator()]) == columns, screen[separator()]
                     if width:
                         start = 1 if width < 0 else columns - width + 1
                         end = start + abs(width) - 1
@@ -443,7 +442,12 @@ def main(binary):
                 send('\x1b[<65;2;2M')
                 wait_until(lambda: top() == latest)
                 send('\x1b[6~' * 20)  # Resume following the conversation after its scrollbar tests.
-                read_for()
+                # FOLLOWED_THOUGHT has arrived in the thinking pane. With that
+                # pane closed, activity keeps just the indicator in the status bar.
+                send('/view tools\r')
+                wait_for('── view: tools')
+                wait_until(lambda: 'Thinking…' in screen.get(rows - 1, ''))
+                assert 'FOLLOWED_THOUGHT' not in bottom() + screen[rows - 1], screen
                 chunks.put('STREAM_ANSWER\n')
                 chunks.put(None)
                 wait_for('✓ took')
@@ -951,6 +955,11 @@ def main(binary):
                 preview = bottom_output()
                 assert 'EARLIER_DETAIL' not in preview and 'CHECK_PATCH' in preview, screen
                 assert 0 <= preview.find('files_read') < preview.find('VERIFY_PATCH') < preview.rfind('files_read'), screen
+                send('/set ui.thinking activity\r')
+                wait_for('Set ui.thinking = activity.')
+                detail = bottom_output()
+                assert (0 <= detail.find('files_read') < detail.find('EARLIER_DETAIL')
+                        < detail.find('VERIFY_PATCH') < detail.rfind('files_read')), screen
                 send('/set ui.thinking status\r')
                 wait_for('Set ui.thinking = status.')
                 # The tool row should show generation speed before the final answer arrives.

@@ -276,7 +276,7 @@ struct SettingsView: View {
   private var advancedOptionsContent: some View {
     Toggle("Show thinking", isOn: settingsBinding(\.showThinkingByDefault))
     Picker("Thinking display", selection: $thinkingDisplay) {
-      ForEach(ThinkingDisplay.allCases) { mode in
+      ForEach(ThinkingDisplay.allCases.filter { $0 != .activity }) { mode in
         Text(mode.displayName).tag(mode)
       }
     }

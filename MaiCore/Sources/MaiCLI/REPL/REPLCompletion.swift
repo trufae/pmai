@@ -48,8 +48,6 @@ extension MaiCLI {
       "/set debugfile ", "/set debugfile default",
       "/set ui.", "/set effort", "/set effort off", "/set effort auto", "/nothink",
       "/set effort default",
-      "/set ui.thinking status", "/set ui.thinking line", "/set ui.thinking three",
-      "/set ui.thinking five", "/set ui.thinking full",
       "/set export.", "/set export.tools on", "/set export.tools off",
       "/set export.thinking on", "/set export.thinking off",
       "/fork", "/fork --worktree", "/fork --reuse ", "/sessions", "/sessions list", "/sessions pick", "/sessions off", "/sessions main",
@@ -214,6 +212,7 @@ extension MaiCLI {
     values += ACPCatalog.agents.flatMap {
       ["/provider add acp \($0.id)", "/agent acp add \($0.id)"]
     }
+    values += ThinkingDisplay.allCases.map { "/set ui.thinking \($0.rawValue)" }
     values += ConfiguredVoice.settingNames.map { "/set voice.\($0) " }
     for mode in VoiceCaptureMode.allCases { values.append("/set voice.mode \(mode.rawValue)") }
     for key in ["input", "output"] {
