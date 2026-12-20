@@ -57,6 +57,9 @@ actor TerminalApprovalHandler: ApprovalHandler {
   /// for stdin.
   private var prompter: Prompter?
   private var compactionPrompter: CompactionPrompter?
+  /// The person chose `a` (yolo) at a context decision: summarize without
+  /// asking again for this session.
+  private var compactionYolo = false
 
   init(
     configuration: ConfiguredApprovals, projectSettingsURL: URL, mode: ToolApprovalMode? = nil
@@ -171,6 +174,7 @@ actor TerminalApprovalHandler: ApprovalHandler {
     defaultApprovalMode = ConfiguredApprovals().mode
     approvalMode = defaultApprovalMode
     sessionApprovalMode = nil
+    compactionYolo = false
     debugEnabled = false
   }
 
@@ -182,9 +186,13 @@ actor TerminalApprovalHandler: ApprovalHandler {
     compactionPrompter = prompter
   }
 
+  func setCompactionYolo(_ on: Bool) { compactionYolo = on }
+
   func decideCompaction(_ request: AutocompactionRequest) async throws -> AutocompactionDecision {
-    // Unattended tool approval does not grant permission to replace conversation history.
+    // Unattended tool approval does not grant permission to replace conversation history;
+    // only an explicit `a` (yolo) at this decision turns the question off.
     if let delegate { return try await delegate.decideCompaction(request) }
+    if compactionYolo { return .compact }
     if let compactionPrompter { return try await compactionPrompter(request) }
     guard isatty(STDIN_FILENO) != 0 else { return .compact }
     FileHandle.standardError.write(Data(
@@ -197,11 +205,14 @@ actor TerminalApprovalHandler: ApprovalHandler {
     while true {
       guard let line = editor.readLine(
         prompt: (request.pruning == nil ? "" : "[p] prune old tool output / ")
-          + "[y] summarize / [n] keep context / [x] clear chat and continue / [c] stop: ", completions: [])
+          + "[y] summarize / [a] always summarize (yolo) / [n] keep context / [x] clear chat and continue / [c] stop: ", completions: [])
       else { return .cancelRun }
       if editor.wasInterrupted { throw CancellationError() }
       switch line.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
       case "y", "yes", "compact", "s", "summarize": return .compact
+      case "a", "always", "yolo":
+        compactionYolo = true
+        return .compact
       case "p", "prune":
         if request.pruning != nil { return .pruneToolOutput }
       case "n", "no", "continue", "skip": return .continueWithoutCompacting

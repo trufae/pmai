@@ -336,7 +336,8 @@ func workingContextWindow(window: Int, fixture: (AgentContextMode, Bool)) async 
   ]
   let result = try await runtime.run(AgentRequest(
     provider: "small", model: "fixture", messages: messages,
-    options: .init(contextWindowTokens: fromCatalog ? nil : window), context: mode))
+    options: .init(contextWindowTokens: fromCatalog ? nil : window),
+    autocompact: .init(tokens: 0), context: mode))
   #expect(result.response.text == "done")
   #expect(Array(result.transcript.prefix(messages.count)) == messages)
   #expect(await provider.rejections == 0)

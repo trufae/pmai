@@ -3,6 +3,15 @@ import Testing
 
 @testable import MaiCore
 
+@Test("A new agent autocompacts at 64k tokens with background briefs on")
+func defaultAutocompactIsEnabled() {
+  let defaults = AgentAutocompact()
+  #expect(defaults.isEnabled)
+  #expect(defaults.tokens == 65_536)
+  #expect(defaults.background)
+  #expect(AgentDefinition(id: "main", provider: "hello", model: "m").autocompact == defaults)
+}
+
 @Test("Context estimates add new tool output to measured provider usage")
 func compactionCountsAppendedOutput() {
   let original: [AgentMessage] = [.user("go"), .assistant("working")]
@@ -55,11 +64,13 @@ func compactionRetainsRecentExchanges() throws {
 func compactionTailConfiguration() throws {
   let defaults = try JSONDecoder().decode(AgentAutocompact.self, from: Data(#"{"tokens":16000}"#.utf8))
   #expect(defaults.recentTokenBudget == 4_000)
-  #expect(AgentAutocompact().recentTokenBudget == 0)
+  #expect(AgentAutocompact().recentTokenBudget == 8_000)
   #expect(AgentAutocompact(tokens: 64_000).recentTokenBudget == 8_000)
   let empty = try JSONDecoder().decode(AgentAutocompact.self, from: Data("{}".utf8))
   #expect(empty == AgentAutocompact())
-  #expect(!empty.isEnabled)
+  #expect(empty.isEnabled)
+  let off = try JSONDecoder().decode(AgentAutocompact.self, from: Data(#"{"tokens":0}"#.utf8))
+  #expect(!off.isEnabled)
   let explicit = AgentAutocompact(tokens: 16_000, preserveRecentTokens: 0)
   #expect(try JSONDecoder().decode(AgentAutocompact.self, from: JSONEncoder().encode(explicit)) == explicit)
 }

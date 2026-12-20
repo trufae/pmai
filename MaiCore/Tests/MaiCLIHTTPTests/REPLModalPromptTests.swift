@@ -45,6 +45,8 @@ func pinnedDecisionQuestions() throws {
   let question = try #require(REPLModalPrompt.compaction(request, id: UUID()).question)
   #expect(question.contains("1000 tokens (threshold 900)"))
   #expect(question.contains("y summarize"))
+  #expect(question.contains("a always summarize"))
+  #expect(REPLModalPrompt.compaction(request, id: UUID()).input.choices.contains("a"))
   #expect(REPLModalPrompt.queue.question?.contains("queued messages") == true)
   #expect(REPLModalPrompt.chop(id: "message").question == nil)
 }

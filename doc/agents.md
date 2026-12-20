@@ -310,7 +310,8 @@ still running keep going and are saved again when they end.
 
 ## Autocompact
 
-An agent with `autocompact.tokens` above zero has its conversation summarized
+An agent with `autocompact.tokens` above zero — the default is 64k, `/set
+ctx.compact off` sets zero — has its conversation summarized
 by the runtime, before a model turn, once it is estimated to hold that many
 tokens — the provider's own input count from the last call when it reports
 one, the character count otherwise. Everything except the system prompt and
@@ -781,7 +782,7 @@ can start a new turn when selected.
 /set limits.maxSeconds 10m        wall-clock cap on a run, children included (off to lift)
 /set limits.maxTotalTokens 120k   token cap on a run (off to lift)
 /set retry.attempts N             repeats of a failed model call; /set retry.delay 5
-/set ctx.compact 120k             summarize older exchanges once the chat holds ~N tokens
+/set ctx.compact 120k             summarize older exchanges once the chat holds ~N tokens (default 64k)
 /set ctx.background on|off       prepare adaptive briefs in the background (default on)
 /set ctx.strategy cache|size|smart|tools|adaptive|rolling|inline|tool-loop|tool-loop-summary
 /set effort LEVEL [TEXT]          use auto to adapt, default for provider policy, or a fixed level with guidance

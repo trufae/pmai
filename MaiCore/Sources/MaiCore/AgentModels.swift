@@ -1049,9 +1049,12 @@ public enum AgentContextMode: String, CaseIterable, Codable, Equatable, Sendable
 }
 
 public struct AgentAutocompact: Codable, Equatable, Sendable {
+  /// Automatic compaction threshold for an agent that does not set one.
+  public static let defaultTokens = 65_536
+
   /// Estimated tokens at which the host asks whether to prune tool output,
-  /// summarize, keep context, or stop. Defaults to zero, disabling this prompt; automatic
-  /// file-read pruning in `context: size` is independent.
+  /// summarize, keep context, or stop. Defaults to 64k tokens; zero disables
+  /// this prompt. Automatic file-read pruning in `context: size` is independent.
   public var tokens: Int
   /// Recent exchanges retained verbatim during summarization. Nil reserves
   /// a quarter of the trigger, capped at 8k tokens; zero keeps only the newest
@@ -1060,7 +1063,10 @@ public struct AgentAutocompact: Codable, Equatable, Sendable {
   /// Prepare an adaptive working brief concurrently before context pressure.
   public var background: Bool
 
-  public init(tokens: Int = 0, preserveRecentTokens: Int? = nil, background: Bool = true) {
+  public init(
+    tokens: Int = AgentAutocompact.defaultTokens, preserveRecentTokens: Int? = nil,
+    background: Bool = true
+  ) {
     self.tokens = max(0, tokens)
     self.preserveRecentTokens = preserveRecentTokens.map { max(0, $0) }
     self.background = background
@@ -1074,7 +1080,8 @@ public struct AgentAutocompact: Codable, Equatable, Sendable {
   public init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     self.init(
-      tokens: try container.decodeIfPresent(Int.self, forKey: .tokens) ?? 0,
+      tokens: try container.decodeIfPresent(Int.self, forKey: .tokens)
+        ?? AgentAutocompact.defaultTokens,
       preserveRecentTokens: try container.decodeIfPresent(Int.self, forKey: .preserveRecentTokens),
       background: try container.decodeIfPresent(Bool.self, forKey: .background) ?? true)
   }

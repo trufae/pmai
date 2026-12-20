@@ -862,7 +862,7 @@ extension MaiCLI {
     }
     if key == "ctx.compact", autocompact.isEnabled {
       notes.append(
-        "Before a model turn at about \(autocompact.tokens) tokens, choose pruning old tool output, summarizing older context, keeping context, or stopping. The newest exchange is kept verbatim."
+        "Before a model turn at about \(autocompact.tokens) tokens, choose pruning old tool output, summarizing older context, keeping context, or stopping. The newest exchange is kept verbatim. Answer a to summarize without being asked again this session."
       )
     }
     let applied = current()

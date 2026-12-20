@@ -320,7 +320,8 @@ context-edit tools remain available.
 ## Durable compaction and limits
 
 `ctx.strategy` controls the model's working view; `ctx.compact` controls a
-separate durable context-action prompt. It defaults to off. For example:
+separate durable context-action prompt. It defaults to 64k tokens; `/set
+ctx.compact off` disables it. For example:
 
 ```text
 /set ctx.window 32768

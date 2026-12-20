@@ -2100,6 +2100,11 @@ extension MaiCLI {
       var decision: AutocompactionDecision?
       switch text.lowercased() {
       case "y", "yes", "compact", "s", "summarize": decision = .compact
+      case "a", "always", "yolo":
+        await services.approvalHandler.setCompactionYolo(true)
+        await terminal.line(
+          "Autocompaction is automatic for this session. /set ctx.compact off disables it.")
+        decision = .compact
       case "p", "prune":
         if waiting.request.pruning != nil {
           decision = .pruneToolOutput
@@ -2122,7 +2127,7 @@ extension MaiCLI {
         decision = .clearChat
       default:
         if !text.hasPrefix("/") {
-          await terminal.line("Choose y (summarize), p (prune available old tool output), n (keep context), m (model), x (clear chat), or c (stop). Slash commands remain available.")
+          await terminal.line("Choose y (summarize), a (always summarize, no more prompts), p (prune available old tool output), n (keep context), m (model), x (clear chat), or c (stop). Slash commands remain available.")
           return true
         }
       }
@@ -5600,7 +5605,7 @@ extension MaiCLI {
             }
             await terminal.line(
               (request.pruning == nil ? "" : "[p] prune old tool output · ")
-                + "[y] summarize older context · [n] keep context this response · [m] change model · [x] clear chat and continue · [c] stop\n/model, /model -chat, and /model -compact remain available before deciding."
+                + "[y] summarize older context · [a] always summarize (yolo, this session) · [n] keep context this response · [m] change model · [x] clear chat and continue · [c] stop\n/model, /model -chat, and /model -compact remain available before deciding."
             )
           }
           if let chatID { await notifyClosedTab(chatID) }

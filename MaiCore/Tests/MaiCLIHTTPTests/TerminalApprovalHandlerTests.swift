@@ -33,6 +33,22 @@ func sessionYoloApproval() async throws {
   #expect(!(try await handler.decidePromptPathAccess(path, preparingTurn: false, forceConfirmation: true)))
 }
 
+@Test("Compaction yolo answers without asking after the person chooses it")
+func compactionYoloStopsPrompting() async throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent("pmai-approval-\(UUID())")
+  try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let handler = try TerminalApprovalHandler(
+    configuration: .init(), projectSettingsURL: directory.appendingPathComponent("settings.json"))
+  let request = AutocompactionRequest(
+    run: AgentEventContext(runID: UUID(), parentRunID: nil, agentID: "main", depth: 0),
+    estimatedTokens: 100, threshold: 50)
+  await handler.setCompactionPrompter { _ in .continueWithoutCompacting }
+  #expect(try await handler.decideCompaction(request) == .continueWithoutCompacting)
+  await handler.setCompactionYolo(true)
+  #expect(try await handler.decideCompaction(request) == .compact)
+}
+
 @Test("Always yolo persists path approvals for one project and session ask overrides it")
 func persistentYoloApproval() async throws {
   let directory = FileManager.default.temporaryDirectory.appendingPathComponent("pmai-approval-\(UUID())")

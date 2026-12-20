@@ -1112,12 +1112,13 @@ no automatic retry is sent. `/export debug PATH` saves the chat for local review
 
 `/set ctx.` lists the current settings whose keys start with `ctx.`, using the
 same format as `/set`. Other setting prefixes, such as `/set retry.`, work too.
-`/set ctx.compact 64k` enables a context action prompt before a model turn
-once the conversation reaches about that many tokens (using the provider's
-count when available). Choose **prune old tool output**, **summarize older
+A context action prompt appears before a model turn once the conversation
+reaches the agent's `ctx.compact` threshold, 64k tokens by default (using the
+provider's count when available). Choose **prune old tool output**, **summarize older
 context**, **keep context for this response**, or **stop**. The `yolo` approval mode does
-not bypass this choice. The prompt also permits changing the model or clearing
-the chat. Noninteractive CLI runs continue to summarize automatically.
+not bypass this choice; choose `a` at the prompt to summarize without being
+asked again for the rest of the session. The prompt also permits changing the
+model or clearing the chat. Noninteractive CLI runs summarize automatically.
 Pruning shows its expected savings, needs no model call, and keeps the first
 800 and last 200 characters of large successful tool outputs, including search
 and shell results. The middle is discarded. Errors, call arguments, conversation
@@ -1135,8 +1136,8 @@ the newest exchange exceeds this budget. Provider usage is supplemented with
 an estimate for tool output and queued messages added since that call.
 `✂ context: compacted 14 messages into a summary` reports that replacement.
 `/set ctx.compact off` (`autocompact.tokens: 0` in the agent configuration)
-disables the context action prompt entirely. `/set ctx.compact` shows the
-current setting.
+disables the context action prompt entirely, and `/set ctx.compact 20k` sets
+another threshold. `/set ctx.compact` shows the current setting.
 
 For a small model, set `/set ctx.window 32768` to declare its total context
 window. This persists as `options.contextWindowTokens` on the agent and is

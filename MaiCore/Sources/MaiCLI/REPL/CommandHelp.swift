@@ -893,7 +893,7 @@ extension MaiCLI {
       /set retry.attempts N        Times a failed model call is repeated (default 2)
       /set retry.delay SECONDS     Wait before each retry (default 5)
       /set ctx.                    List context settings and their current values
-      /set ctx.compact <off|N|Nk>  Prompt to prune tool output or summarize older context at ~N tokens
+      /set ctx.compact <off|N|Nk>  Prompt to prune tool output or summarize older context at ~N tokens (default 64k)
       /set ctx.recent <auto|N|Nk>  Recent tokens kept verbatim when summarizing (auto: up to 8k)
       /set ctx.background <on|off>  Prepare adaptive context briefs in the background (on by default)
       /set ctx.sources <off|indexed>  Search large files, web pages and tool results via context_recall

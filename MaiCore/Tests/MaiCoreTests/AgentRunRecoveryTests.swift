@@ -578,8 +578,12 @@ func recoverySettingsRoundTrip() throws {
     AgentDefinition.self, from: Data(#"{"id":"a","provider":"p"}"#.utf8))
   #expect(minimal.retry == AgentRetryPolicy(attempts: 2, delaySeconds: 5))
   #expect(minimal.autocompact == AgentAutocompact())
-  #expect(!minimal.autocompact.isEnabled)
-  #expect(minimal.autocompact.tokens == 0)
+  #expect(minimal.autocompact.isEnabled)
+  #expect(minimal.autocompact.tokens == AgentAutocompact.defaultTokens)
+  let compactionOff = try JSONDecoder().decode(
+    AgentDefinition.self,
+    from: Data(#"{"id":"a","provider":"p","autocompact":{"tokens":0}}"#.utf8))
+  #expect(!compactionOff.autocompact.isEnabled)
   #expect(minimal.limits.maxSeconds == nil)
   #expect(minimal.limits.runTimeoutSeconds == nil)
   #expect(minimal.toolCallingStrategy == .automatic)

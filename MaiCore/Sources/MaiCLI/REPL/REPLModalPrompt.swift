@@ -46,7 +46,9 @@ enum REPLModalPrompt {
       let choices = request.tool.name == "files_path_access" ? ["y", "a", "s", "n", "c"] : ["y", "a", "s", "t", "n", "e", "c"]
       return TerminalPrompt(text: "approve [\(choices.joined(separator: "/"))]> ", id: "approval-\(id)", choices: choices)
     case .compaction(let request, let id):
-      let choices = request.pruning == nil ? ["y", "n", "m", "x", "c"] : ["p", "y", "n", "m", "x", "c"]
+      let choices = request.pruning == nil
+        ? ["y", "a", "n", "m", "x", "c"]
+        : ["p", "y", "a", "n", "m", "x", "c"]
       return TerminalPrompt(text: "compact [\(choices.joined(separator: "/"))]> ", id: "compaction-\(id)", choices: choices)
     case .queue:
       return TerminalPrompt(text: "queue [submit/ignore/clear]> ", id: "queue", choices: ["submit", "ignore", "clear"])
@@ -77,7 +79,7 @@ enum REPLModalPrompt {
       let pruning = request.pruning.map { "\nPruning preview: \($0.summary)." } ?? ""
       return "Context limit for \(request.run.agentID): about \(request.estimatedTokens) tokens (threshold \(request.threshold)). What should happen next?\(pruning)\n"
         + (request.pruning == nil ? "" : "p prune tool output · ")
-        + "y summarize · n keep context · m change model · x clear chat · c stop"
+        + "y summarize · a always summarize (yolo) · n keep context · m change model · x clear chat · c stop"
     case .queue:
       return "Submit queued messages before this message, ignore them for this turn, or clear them?\nsubmit · ignore · clear"
     case .limit(let reason, _):
