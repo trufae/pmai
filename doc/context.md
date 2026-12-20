@@ -22,6 +22,64 @@ The configuration key is the agent's `context`, for example `"context": "adaptiv
 `/reset ctx.strategy` restores `adaptive`. Context strategy is independent of the
 model's reasoning effort and of the durable compaction threshold.
 
+## Indexed source recall
+
+On a small model window, try these settings with the context tools enabled.
+
+```text
+/set ctx.window 16k
+/set ctx.sources indexed
+```
+
+The default is `off`. The setting is independent of `ctx.strategy`. Use
+`/reset ctx.sources` to restore the default. In an agent configuration, the
+equivalent option is `"indexedSources": true` inside `options`. The agent needs
+`context_recall` enabled to receive searchable excerpts.
+
+A normal large `files_read` or `web_fetch` returns a preview and a source ID.
+The agent can search the whole snapshot in one call, then follow the
+identifiers in the results to their definitions.
+
+```json
+{"source_id":"…","queries":["loadProfile","resolveDefaults"]}
+```
+
+Pass up to eight search strings. Exact matches across multiple lines come
+first. If a phrase has no literal match, sources up to 2 MB also support ranked
+keyword search using the local sparse vector index. Hits show one-based line
+numbers in the decoded text and zero-based character offsets. Omit the
+queries and pass `offset` and `limit` to read a continuous excerpt. These
+character offsets differ from the UTF-8 byte offsets used by `web_fetch` and
+`files_read`. For complete enumeration use explicit pages or line ranges.
+A ranked or limited result cannot establish that all matches were found.
+
+Other large tool outputs, including explicit file ranges, grep and command
+results, can appear as excerpts with a saved message `id`. Use that `id`
+instead of `source_id` with `queries` to search the retained output. The
+original result stays in chat history. Recall never repeats the command.
+A batch shares a model-view allowance. If the estimated prompt still exceeds
+its input allowance after reduction, pmai reports a context error. Token
+counts are estimates and a provider may enforce a different limit.
+
+Full source snapshots stay in memory, separate from the persistent project
+`/vdb` index. Each runtime retains up to 32 snapshots totaling 32 MB of source
+text, plus one active sparse index. Eviction or a restart can require a new
+read. Recall requires the originating result in the current conversation.
+File changes or a change to the workspace access policy invalidate the handle.
+A child given a web snapshot ID can still use the existing `web_fetch`
+paging interface subject to its own tool permissions.
+
+### Comparing models
+
+After `make repl-build`, run `python3 test/bench/indexed-sources.py --live`
+to compare off and indexed at 16K and 32K. This opt-in benchmark calls the
+configured provider with synthetic data and may incur charges. It uses
+isolated state and a limited tool list. Compare answers and citations first,
+then inspect peak input, total input, cached tokens, tool calls and rolling
+projections. The code task should find lines 882, 1128 and 704, 7 attempts,
+813 ms base and 2091 ms effective delay. The ferry task should use Quill803
+and Hazel115 to compute (29 − 6 − 5) / 3 = 6 tandems.
+
 ## Comparison
 
 | Strategy | Good | Bad | Use it when |
