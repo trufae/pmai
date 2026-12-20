@@ -77,6 +77,7 @@ def main():
     parser.add_argument("--binary", type=Path, default=Path("MaiCore/.build/debug/pmai"))
     home = Path(os.environ.get("PMAI_HOME", Path.home() / ".pmai"))
     parser.add_argument("--config", type=Path, default=os.environ.get("PMAI_CONFIG", home / "config/config.json"))
+    parser.add_argument("--proxy", action="store_true", help="Use the pmai tool proxy")
     parser.add_argument("--mode", choices=["off", "indexed", "both"], default="both")
     args = parser.parse_args()
     saved = json.loads(args.config.read_text(encoding="utf-8"))
@@ -84,7 +85,7 @@ def main():
     provider = next(p for p in saved["providers"] if p["id"] == selected["provider"])
     agent = dict(id="main", provider=provider["id"], model=selected["model"], context="rolling",
                  instructions="Use the supplied tools to verify answers. Be concise.",
-                 subagentNames=[], toolGroupNames=[], toolPolicy=dict(automatic=False), useToolProxy=False,
+                 subagentNames=[], toolGroupNames=[], toolPolicy=dict(automatic=False), useToolProxy=args.proxy,
                  autocompact=dict(tokens=0))
     config = dict(agents=[agent], defaultAgent="main", providers=[provider], toolsEnabled=True,
                   approvals=dict(mode="yolo"))
@@ -108,7 +109,7 @@ def main():
                     agent["options"] = dict(selected.get("options", {}), contextWindowTokens=window,
                                             indexedSources=mode == "indexed")
                     metrics = trial(args.binary.resolve(), directory, config, prompt)
-                    print(json.dumps(dict(model=agent["model"], window=window, case=case, mode=mode,
+                    print(json.dumps(dict(model=agent["model"], proxy=args.proxy, window=window, case=case, mode=mode,
                                           **metrics)), flush=True)
         server.shutdown()
 
