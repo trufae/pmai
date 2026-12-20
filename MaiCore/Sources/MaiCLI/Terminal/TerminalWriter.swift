@@ -70,7 +70,7 @@ actor TerminalWriter {
   private var rootDestination: String?
   /// Text each child has streamed since its last block boundary.
   private var childText: [AgentPID: String] = [:]
-  private var childAgents: [AgentPID: String] = [:]
+  private var childPaths: [AgentPID: String] = [:]
   private var childToolCalls: [AgentPID: Int] = [:]
   private var childTokens: [AgentPID: Int] = [:]
   /// The usage of each child's call in progress; it joins `childTokens` when
@@ -179,7 +179,7 @@ actor TerminalWriter {
     conversationWriters[pid] = nil
     childText[pid] = nil
     childReasoning[pid] = nil
-    childAgents[pid] = nil
+    childPaths[pid] = nil
     childToolCalls[pid] = nil
     childTokens[pid] = nil
     childCallTokens[pid] = nil
@@ -312,12 +312,24 @@ actor TerminalWriter {
     }
     let redactor = redactor ?? self.redactor
     let context = event.terminalContext
+    // Resolve ancestry before buffer mode routes each conversation to its own writer.
+    var childPath: String?
+    switch event {
+    case .childStarted(_, let child), .childQueued(_, let child):
+      if let pid = child.pid {
+        let parent = context.pid.flatMap { childPaths[$0] } ?? "/root"
+        let name = child.agentID == "\(context.agentID).worker" ? "worker" : child.agentID
+        childPath = parent + "/" + name.replacingOccurrences(of: "/", with: "∕")
+        childPaths[pid] = childPath
+      }
+    default: break
+    }
     let destination = screen?.conversationID(for: context)
     if let voiceProcess, context.pid == voiceProcess, context.depth > 0, screen?.isBufferMode != true {
       if voiceOutput == nil { voiceOutput = TerminalWriter(outputMode: outputMode, showsThinking: showsThinking) }
       await voiceOutput?.consumeConversation(
         event.terminalForegroundEvent, destination: nil, screen: screen,
-        ui: ui, markdown: markdown, redactor: redactor)
+        ui: ui, markdown: markdown, redactor: redactor, childPath: childPath)
       return
     }
     if case .started = event, let destination { screen?.activateConversation(destination) }
@@ -337,29 +349,29 @@ actor TerminalWriter {
       }
       await writer.consumeConversation(
         event.terminalForegroundEvent, destination: destination, screen: screen,
-        ui: ui, markdown: markdown, redactor: redactor)
+        ui: ui, markdown: markdown, redactor: redactor, childPath: childPath)
       if let voiceProcess, context.pid == voiceProcess, let echo = screen.voiceOutputDestination {
         if voiceOutput == nil { voiceOutput = TerminalWriter(outputMode: outputMode, showsThinking: showsThinking) }
         await voiceOutput?.consumeConversation(
           event.terminalForegroundEvent, destination: echo, screen: screen,
-          ui: ui, markdown: markdown, redactor: redactor, replyOwner: "voice:\(voiceProcess.rawValue)")
+          ui: ui, markdown: markdown, redactor: redactor, replyOwner: "voice:\(voiceProcess.rawValue)", childPath: childPath)
       }
       return
     }
-    TerminalConversationScope.$id.withValue(destination) { consumeEvent(event) }
+    TerminalConversationScope.$id.withValue(destination) { consumeEvent(event, childPath: childPath) }
   }
 
   private func consumeConversation(
     _ event: AgentEvent, destination: String?, screen: TerminalScreen?,
     ui: ConfiguredTerminalUI, markdown: MarkdownTerminalRenderer?, redactor: ContentRedactor?,
-    replyOwner: String? = nil
+    replyOwner: String? = nil, childPath: String? = nil
   ) {
     configureConversation(screen: screen, ui: ui, markdown: markdown, redactor: redactor)
     self.replyOwner = replyOwner
     TerminalConversationScope.$id.withValue(destination) {
       TerminalConversationScope.$replyOwner.withValue(replyOwner) {
         if case .started = event { resetResponse() }
-        consumeEvent(event)
+        consumeEvent(event, childPath: childPath)
       }
     }
   }
@@ -381,7 +393,7 @@ actor TerminalWriter {
     subagentOutput = ui.subagentOutput
   }
 
-  private func consumeEvent(_ event: AgentEvent) {
+  private func consumeEvent(_ event: AgentEvent, childPath: String?) {
     switch event {
     case .warning(let context, let message) where context.depth == 0:
       finishReply()
@@ -465,28 +477,21 @@ actor TerminalWriter {
       if progress {
         status("[pmai] " + (result.interruption == nil ? "done" : "paused"), color: .infoForeground)
       }
-    case .childStarted(let parent, let child):
+    case .childStarted(let parent, let child), .childQueued(let parent, let child):
       guard let pid = child.pid else { return }
-      childAgents[pid] = child.agentID
       childToolCalls[pid] = 0
       childTokens[pid] = 0
       childCallTokens[pid] = 0
       childText[pid] = nil
       childrenEnded.remove(pid)
       guard subagentOutput != .none else { return }
-      let starter = parent.pid.map { parent.depth > 0 ? " by agent#\($0.rawValue)" : "" } ?? ""
-      childBlock(pid, "↳ \(child.agentID) started\(starter)")
-    case .childQueued(let parent, let child):
-      guard let pid = child.pid else { return }
-      childAgents[pid] = child.agentID
-      childToolCalls[pid] = 0
-      childTokens[pid] = 0
-      childCallTokens[pid] = 0
-      childText[pid] = nil
-      childrenEnded.remove(pid)
-      guard subagentOutput != .none else { return }
-      let starter = parent.pid.map { parent.depth > 0 ? " by agent#\($0.rawValue)" : "" } ?? ""
-      childBlock(pid, "↳ \(child.agentID) queued\(starter): waiting for a free agent slot")
+      let starter = parent.pid.map { child.depth > 1 ? " by agent#\($0.rawValue)" : "" } ?? ""
+      let path = childPath ?? child.agentID
+      if case .childQueued = event {
+        childBlock(pid, "↳ \(path) queued\(starter): waiting for a free agent slot")
+      } else {
+        childBlock(pid, "↳ \(path) started\(starter)")
+      }
     case .childFinished:
       // The child's own `finished` event already printed its answer.
       break
@@ -539,7 +544,7 @@ actor TerminalWriter {
       screen?.discardQueuedMessages { $0 == message.id }
       flushChildText(pid)
       guard subagentOutput != .none else { return }
-      childBlock(pid, "⇐ you [from queue]: \(message.text)", color: .promptForeground)
+      childBlock(pid, "⇐ [from queue]: \(message.text)", color: .promptForeground)
     case .transcriptEdited(let context, let report):
       guard let pid = context.pid else { return }
       flushChildText(pid)
@@ -593,7 +598,8 @@ actor TerminalWriter {
       let summary = facts.isEmpty ? "" : " · " + facts.joined(separator: " · ")
       let answer = AgentProcessInfo.oneLine(
         redactor?.unredact(result.response.text) ?? result.response.text, limit: 120)
-      childBlock(pid, "↲ done\(summary)" + (answer.isEmpty ? "" : ": \(answer)"))
+      let path = childPaths[pid].map { " · " + $0 } ?? ""
+      childBlock(pid, "↲ done\(path)\(summary)" + (answer.isEmpty ? "" : ": \(answer)"))
     default:
       break
     }

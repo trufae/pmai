@@ -155,11 +155,11 @@ instructions still come from `context`, `task`, and `output`.
 
 ## Hosts without the runtime
 
-The family is not tied to `AgentRuntime`. `AgentProcessTools` holds the four
+The family is not tied to `AgentRuntime`. `AgentProcessTools` holds the tool
 schemas, the parsing of a `subagent_start` call, the registration and
 bookkeeping of a child in the `AgentSupervisor`, and the answers to
-`subagent_status`, `subagent_result`, and `subagent_stop`; the runtime is one caller of
-it. A host with a tool loop of its own brings the one thing MaiCore cannot
+`subagent_status`, `subagent_message`, `subagent_result`, and `subagent_stop`.
+The runtime is one caller of it. A host with a tool loop of its own brings the one thing MaiCore cannot
 know — how a child actually runs — as a closure that returns an `AgentResult`,
 and gets the same pids, the same queueing, and the same result wording.
 
@@ -220,7 +220,7 @@ time, and both are properties of the tool call, not of the model.
 **A concurrent tool call is started, not awaited.** `ToolAnnotations.concurrent`
 marks a tool whose calls the run starts and leaves running while it goes on to
 the next call of the same reply; the results still join the transcript in call
-order once the last of them is in. The four `subagent_*` tools are concurrent, so
+order once the last of them is in. The `subagent_*` tools are concurrent, so
 a reply that carries three `subagent_start` calls starts three children at once
 and blocks only until the last of them has answered — the parent never waits
 for one child to finish before starting the next. A tool that writes what a
@@ -380,10 +380,8 @@ parent's tool allow-list, its delegation mode and its subagents, and taking its
 instructions from the delegation prompt. A worker is a peer of its parent: it
 can hand part of its task down in turn, and `limits.maxSubagentDepth` is what
 stops the recursion; a parent that narrows the child's `tools` and leaves the
-agent family out gets a leaf, since it said what the child may use. At the
-depth limit the agent tools are not offered at all
-(the child could not start anything, so the four schemas would be paid on every
-call for nothing), which also keeps the leaves of a deep tree cheap.
+agent family out gets a leaf, since it said what the child may use. At the depth
+limit the CLI hides `subagent_start` and keeps controls for existing jobs.
 
 This is what makes the feature usable without configuration: switch delegation
 on and the existing agent keeps working, with the option of moving bulky tool
@@ -406,16 +404,16 @@ Omitting the parameter falls back to the derived worker.
 
 ## The tool family
 
-All four are native, reserved names in the `agents` tool group. They are only
-offered when that group is enabled for the running agent and its
-`limits.maxSubagents` is greater than zero. `/tools enable agents` and `/tools
+The runtime reserves these names in the `agents` tool group. Starting work
+also requires a positive `limits.maxSubagents` and remaining depth. `/tools enable agents` and `/tools
 disable agents` change that permission on the current agent; `/agent tools ID
 +agents` and `-agents` change another saved agent.
 
 | Tool | Arguments | Returns |
 |---|---|---|
 | `subagent_start` | `agent?`, `context`, `task`, `output`, `wait?`, `tools?` | pid, plus the answer when `wait`; without `wait`, the answer arrives later as a message |
-| `subagent_status` | `pid?`, `tree?`, `log?` | one process, or the caller's subtree; with `pid` and `log`, that agent's recent transcript |
+| `subagent_status` | `pid?`, `tree?`, `log?`, `recall?` | children or a nested tree with `parent_pid`. With a pid, inspect recent messages or search retained evidence |
+| `subagent_message` | `pid`, `message` | queue a follow-up for a live descendant's next turn |
 | `subagent_result` | `pid`, `wait?` | final answer, usage, stop reason; a child that stopped without answering returns the end of its transcript |
 | `subagent_stop` | `pid`, `reason?` | what was stopped |
 
@@ -432,6 +430,35 @@ set `wait: false` and start the next subagent on the following turn. A subagent
 with permission and depth remaining can use the same tool to split its own
 assignment. With `use.plan` on, the tool asks for a short numbered plan for
 multistep work when the tool protocol permits prose before calls.
+
+### Following up on a delegated task
+
+CLI job events show the chain of agents, for example `/root/coder/verifier`.
+Two instances can have the same path. Use the pid from `/jobs` or
+`subagent_status` to address one of them. Use `/view jobs` to watch the tree
+or `/jobs focus 3` to switch to job #3.
+
+For a plan shared across turns, `todo_list({"pending":true})` keeps the
+original item numbers. Give each worker a task and the relevant facts. Use
+`wait:false` when you may need to steer a worker. For example, after starting
+job #3, the parent can make these calls as needed.
+
+```text
+subagent_status({"tree":true})
+subagent_message({"pid":"3","message":"Also check the empty input case."})
+subagent_status({"pid":"3","recall":{"query":"empty input"}})
+subagent_status({"pid":"3","recall":{"id":"<message id>","offset":0,"limit":500}})
+```
+
+A successful send means the update is queued. A paused or queued worker
+reads it when it gets a turn. Finished jobs and native ACP jobs reject
+messages. An explicit list of the original four tools keeps those permissions.
+Enable the group or add `subagent_message` to allow steering.
+
+`recall` uses the same evidence filters and page sizes as `context_recall`
+on the selected descendant. Use either `log` or `recall` per call. Check
+the result before calling `todo_done`. Finishing a job never checks off a
+todo automatically.
 
 `subagent_stop` kills a subtree, not just one node, because a half-stopped tree
 leaks running work nobody is waiting for.
