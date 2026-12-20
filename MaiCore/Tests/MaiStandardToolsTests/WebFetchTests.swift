@@ -10,6 +10,24 @@ import FoundationNetworking
 private let fetchContext = ToolExecutionContext(
   run: AgentEventContext(runID: UUID(), parentRunID: nil, agentID: "test", depth: 0), modelTurn: 1)
 
+@Test("Web fetch caches Markdown on request and keeps plain text as the default")
+func webFetchMarkdown() async throws {
+  let fixture = FetchFixture(
+    body: #"<html><body><h1>Guide</h1><p><a href="https://example.org">Docs</a></p></body></html>"#,
+    contentType: "text/html")
+  defer { fixture.remove() }
+  let service = fixture.service()
+  let plain = try await service.fetch(arguments: ["url": .string(fixture.url)])
+  #expect(fetchedBody(plain) == "Guide\nDocs")
+  let metadata = try await service.fetch(arguments: [
+    "url": .string(fixture.url), "html2md": .bool(true), "max_bytes": .integer(0),
+  ])
+  let id = try #require(metadata.structuredContent?.objectValue?["source_id"])
+  let page = try await service.fetch(arguments: ["source_id": id])
+  #expect(fetchedBody(page).contains("# Guide"))
+  #expect(fetchedBody(page).contains("[Docs](https://example.org)"))
+}
+
 @Test("Web fetch pages reconstruct large UTF-8 sources without refetching or dropping braces")
 func webFetchPagesPreserveLargeSource() async throws {
   let sourceURL = URL(fileURLWithPath: #filePath)
@@ -156,6 +174,7 @@ private func fetchedBody(_ output: ToolOutput) -> String {
 private final class FetchFixture: @unchecked Sendable {
   let url = "https://\(UUID().uuidString.lowercased()).example.test/source.swift"
   let body: Data
+  let contentType: String
   let status: Int
   let declaredLength: Bool
   let hangs: Bool
@@ -165,8 +184,9 @@ private final class FetchFixture: @unchecked Sendable {
   var requests: Int { lock.withLock { count } }
   var stopped: Bool { lock.withLock { didStop } }
 
-  init(body: String, status: Int = 200, declaredLength: Bool = false, hangs: Bool = false) {
+  init(body: String, contentType: String = "text/plain; charset=utf-8", status: Int = 200, declaredLength: Bool = false, hangs: Bool = false) {
     self.body = Data(body.utf8)
+    self.contentType = contentType
     self.status = status
     self.declaredLength = declaredLength
     self.hangs = hangs
@@ -194,7 +214,7 @@ private final class FetchProtocol: URLProtocol, @unchecked Sendable {
   override func startLoading() {
     guard let fixture else { client?.urlProtocol(self, didFailWithError: URLError(.resourceUnavailable)); return }
     fixture.noteRequest()
-    var headers = ["Content-Type": "text/plain; charset=utf-8"]
+    var headers = ["Content-Type": fixture.contentType]
     if fixture.declaredLength { headers["Content-Length"] = String(fixture.body.count) }
     let response = HTTPURLResponse(url: request.url!, statusCode: fixture.status, httpVersion: "HTTP/1.1", headerFields: headers)!
     client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)

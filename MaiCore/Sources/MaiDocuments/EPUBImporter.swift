@@ -289,8 +289,10 @@ final class HTMLToMarkdownParser: DocumentXMLHandler {
   private var preformattedText = ""
   private var skipDepth = 0
 
+  private(set) var parsedCompletely = false
+
   func parse(_ data: Data) -> String {
-    DocumentXML.parse(data, handler: self, htmlEntities: true)
+    parsedCompletely = DocumentXML.parse(data, handler: self, htmlEntities: true)
     flushBlock()
     return Self.render(blockStack.first ?? [])
   }

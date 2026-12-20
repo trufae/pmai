@@ -1,5 +1,6 @@
 import Foundation
 import MaiCore
+import MaiDocuments
 
 #if canImport(FoundationNetworking)
   import FoundationNetworking
@@ -8,15 +9,17 @@ import MaiCore
 public struct WebFetchedContent: Equatable, Sendable {
   public let title: String
   public let text: String
+  public let mimeType: String
 
-  public init(title: String, text: String) {
+  public init(title: String, text: String, mimeType: String = "text/plain") {
+    self.mimeType = mimeType
     self.title = title
     self.text = text
   }
 }
 
 public enum WebFetchContentCleaner {
-  public static func clean(_ content: String, contentType: String?) -> WebFetchedContent {
+  public static func clean(_ content: String, contentType: String?, html2md: Bool = false) -> WebFetchedContent {
     let mime = contentType?.split(separator: ";").first?
       .trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
     let prefix = content.trimmingCharacters(in: .whitespacesAndNewlines).prefix(256).lowercased()
@@ -24,10 +27,10 @@ public enum WebFetchContentCleaner {
     let looksLikeHTML = mime == "text/html" || mime == "application/xhtml+xml"
       || (mime.isEmpty && (prefix.hasPrefix("<!doctype html") || prefix.hasPrefix("<html")))
     return looksLikeHTML
-      ? cleanHTML(content) : WebFetchedContent(title: "", text: content)
+      ? cleanHTML(content, html2md: html2md) : WebFetchedContent(title: "", text: content)
   }
 
-  private static func cleanHTML(_ html: String) -> WebFetchedContent {
+  private static func cleanHTML(_ html: String, html2md: Bool) -> WebFetchedContent {
     let title =
       firstMatch(in: html, pattern: #"<title\b[^>]*>([\s\S]*?)</title\s*>"#)
       .map { cleanText(stripTags($0)) } ?? ""
@@ -41,6 +44,10 @@ public enum WebFetchContentCleaner {
       "object", "embed", "form", "nav", "footer", "header", "aside",
     ] {
       text = replacingRegex(#"<\#(tag)\b[^>]*>[\s\S]*?</\#(tag)\s*>"#, in: text, with: "\n")
+    }
+
+    if html2md, let markdown = HTMLImporter.completeMarkdown(from: text) {
+      return WebFetchedContent(title: title, text: markdown, mimeType: "text/markdown")
     }
 
     text = replacingRegex(
@@ -139,9 +146,10 @@ public struct MaiWebFetchTool: AgentTool {
   public static let name = "web_fetch"
   public static let toolDefinition = ToolDefinition(
     name: name,
-    description: "Fetch a URL, or search/read a cached source_id without downloading it again. HTML becomes readable text; source code and other text stay intact. For large extraction tasks, fetch with max_bytes 0 and pass the source_id, question and expected summary to subagent_start when available.",
+    description: "Fetch a URL, or search/read a cached source_id without downloading it again. To save tokens, keep the plain-text default for HTML and use query with a small max_bytes. Use html2md=true for Markdown headings, lists and external links. Other text stays intact. For large extraction tasks, fetch with max_bytes 0 and pass the source_id, question and expected summary to subagent_start when available.",
     parameters: [
       ToolParameterDef(name: "url", type: "string", description: "HTTP or HTTPS URL to fetch. Supply either url or source_id.", required: false),
+      ToolParameterDef(name: "html2md", type: "boolean", description: "Convert HTML to Markdown on URL fetch (default false). Falls back to plain text if parsing fails. Cached sources keep their format.", required: false),
       ToolParameterDef(name: "source_id", type: "string", description: "Cached source returned by an earlier fetch; shared with child agents. An expired source must be fetched again by URL.", required: false),
       ToolParameterDef(name: "offset", type: "integer", description: "UTF-8 byte offset in the source, starting at 0. Use nextOffset to continue.", required: false),
       ToolParameterDef(name: "max_bytes", type: "integer", description: "Page size: 4-256000 bytes, or 0 for metadata only. Default: up to 16000, reduced when context is tight.", required: false),
@@ -249,7 +257,8 @@ public actor MaiWebFetchService {
         else {
           return ToolOutput(text: "Error: fetched content is not readable text or HTML.", isError: true)
         }
-        let cleaned = WebFetchContentCleaner.clean(raw, contentType: contentType)
+        let cleaned = WebFetchContentCleaner.clean(
+          raw, contentType: contentType, html2md: arguments["html2md"]?.boolValue == true)
         guard !cleaned.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
           return ToolOutput(text: "Error: no readable text was found at \(url.absoluteString).", isError: true)
         }
@@ -322,7 +331,7 @@ public actor MaiWebFetchService {
       content: [
         .text(header),
         .resource(
-          ResourceContent(uri: source.url, name: title, mimeType: "text/plain", text: text)),
+          ResourceContent(uri: source.url, name: title, mimeType: source.content.mimeType, text: text)),
       ],
       structuredContent: .object([
         "tool": .string(MaiWebFetchTool.name), "source_id": .string(sourceID), "url": .string(source.url),

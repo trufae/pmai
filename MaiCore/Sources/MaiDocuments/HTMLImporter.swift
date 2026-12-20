@@ -29,6 +29,14 @@ public enum HTMLImporter {
     return markdown
   }
 
+  /// Web fetch can fall back to plain text if malformed HTML stops the parser early.
+  package static func completeMarkdown(from html: String) -> String? {
+    let parser = HTMLToMarkdownParser()
+    let markdown = parser.parse(prepared(Data(html.utf8)))
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    return parser.parsedCompletely && !markdown.isEmpty ? markdown : nil
+  }
+
   /// HTML permits void elements without a closing slash and arbitrary script
   /// contents; XMLParser does not. Normalize those two common differences so
   /// ordinary browser HTML follows the same portable parser as XHTML/EPUB.

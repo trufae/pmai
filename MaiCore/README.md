@@ -1963,8 +1963,12 @@ unfinished JSON frames are not treated as results. Stdio stderr is retained
 as diagnostics. A shortened terminal preview does not shorten the tool result
 sent to the model; `/set ui.toolResultLines all` shows the full result.
 
-`web_fetch` preserves plain text/source code and cleans only HTML. Its default
-page is at most 16,000 UTF-8 bytes; `max_bytes` can request up to 256,000 or
+`web_fetch` preserves plain text and source code. HTML defaults to compact
+plain text. Set `"html2md": true` on the initial URL fetch to keep Markdown
+headings, lists, and external links. If parsing fails, the tool falls back to
+plain text. Cached pages keep the original output format. To save tokens,
+combine `query` with a small `max_bytes`.
+The default page is at most 16,000 UTF-8 bytes. Use `max_bytes` for up to 256,000 bytes or
 `0` for metadata only. Downloads are capped at 16 MB while receiving data,
 including chunked responses. Each successful fetch returns a `source_id`,
 `totalBytes`, `offset`, `nextOffset`, and `truncated`. Continue with
