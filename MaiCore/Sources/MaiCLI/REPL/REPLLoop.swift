@@ -95,7 +95,11 @@ extension MaiCLI {
     var restarting: Set<AgentPID> = []
     var cancelledForRestart: Set<AgentPID> = []
     var restarts: [REPLRestart] = []
-    var commandTarget: AgentPID?
+    // Foreground commands can read ahead. Keep the draft and history on the
+    // selected conversation while dispatching to temporary recipients.
+    var addressedCommand: (pid: AgentPID, inputFocus: REPLMessageTarget)?
+    var commandTarget: AgentPID? { addressedCommand?.pid }
+    var inputFocus: REPLMessageTarget { addressedCommand?.inputFocus ?? focus }
     var summary: REPLSummary?
     var foregroundCommand: String?
     var runningAlias = false
@@ -1418,7 +1422,7 @@ extension MaiCLI {
         prompt = "\(remoteShell.name)> "
       } else if configuration?.ui.broadcast == true {
         prompt = "@*> "
-      } else if case .agent(let pid) = loop.focus {
+      } else if case .agent(let pid) = loop.inputFocus {
         prompt = "#\(pid.rawValue)> "
       } else {
         let branch = session.profile.provider.rawValue.hasPrefix("remote.") ? remoteGitStatus?.branch : checkoutBranch
@@ -1428,7 +1432,7 @@ extension MaiCLI {
       let title = loop.chatTitles[session.id] ?? ""
       let conversationID: String
       let historyScope: String
-      if case .agent(let pid) = loop.focus {
+      if case .agent(let pid) = loop.inputFocus {
         conversationID = "agent:\(pid.rawValue)"
         let id = await runtime.conversationID(for: pid)
         historyScope = id.map { "agent:\($0)" } ?? "chat:\(session.id):\(conversationID)"
@@ -1519,7 +1523,7 @@ extension MaiCLI {
       let completionCache = REPLCompletionCache()
       let shellMode = remoteShell != nil
       let focusedMessages: [AgentMessage]?
-      if case .agent(let pid) = loop.focus {
+      if case .agent(let pid) = loop.inputFocus {
         let messages = await runtime.supervisor.transcript(pid)
         focusedMessages = session.redactor?.unredact(messages) ?? messages
       } else {
@@ -3886,13 +3890,13 @@ extension MaiCLI {
                 await hey(addition, recipients: recipients.map(\.pid))
               } else {
                 let focus = loop.focus
-                let target = loop.commandTarget
+                let previousCommand = loop.addressedCommand
                 let draining = loop.drainingThen
                 loop.drainingThen = true
                 var exits = false
                 for recipient in recipients {
+                  loop.addressedCommand = (recipient.pid, loop.inputFocus)
                   loop.focus = recipient.pid == main ? .main : .agent(recipient.pid)
-                  loop.commandTarget = recipient.pid
                   await terminal.note("agent#\(recipient.pid.rawValue): \(fields[0])")
                   if await handleEvent(.line(addressed.body, heredoc: false, promptID: nil)) {
                     exits = true
@@ -3900,7 +3904,7 @@ extension MaiCLI {
                   }
                 }
                 loop.focus = focus
-                loop.commandTarget = target
+                loop.addressedCommand = previousCommand
                 loop.drainingThen = draining
                 await refreshStatus()
                 if exits { return true }
@@ -5780,7 +5784,7 @@ extension MaiCLI {
         }
         let line: String
         let focus = loop.focus
-        let target = loop.commandTarget
+        let previousCommand = loop.addressedCommand
         var restoreTarget = false
         if !aliasLines.isEmpty {
           let action = aliasLines.removeFirst()
@@ -5791,10 +5795,10 @@ extension MaiCLI {
             await terminal.note("alias: \(error.localizedDescription)", tone: .error)
             break
           }
-          if action.target != nil {
+          if let target = action.target {
             restoreTarget = true
+            loop.addressedCommand = (target, loop.inputFocus)
             loop.focus = action.focus
-            loop.commandTarget = action.target
           }
           loop.runningAlias = true
         } else {
@@ -5805,7 +5809,7 @@ extension MaiCLI {
         loop.runningAlias = false
         if restoreTarget {
           loop.focus = focus
-          loop.commandTarget = target
+          loop.addressedCommand = previousCommand
         }
         if shouldExit {
           exits = true
