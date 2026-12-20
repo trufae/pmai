@@ -597,11 +597,6 @@ final class RemoteMessageActionTests: XCTestCase {
           host.view.layoutIfNeeded()
           try await Task.sleep(for: .milliseconds(20))
         }
-        let input = try XCTUnwrap(editor(in: host.view))
-        // The test inserts text directly. Keep system keyboard startup out of discovery.
-        if let field = input as? UITextField { field.inputView = UIView() }
-        if let view = input as? UITextView { view.inputView = UIView() }
-        XCTAssertTrue(input.becomeFirstResponder())
 
         let requested = expectation(description: "Remote discovery requested")
         let stopped = expectation(description: "Remote discovery cancelled")
@@ -615,6 +610,11 @@ final class RemoteMessageActionTests: XCTestCase {
         navigation.toggleConversationPin(chat.conversation.id)
         XCTAssertTrue(navigation.isConversationPinned(chat.conversation.id))
 
+        let input = try XCTUnwrap(editor(in: host.view))
+        // Focus only after the mock request is pending so keyboard startup cannot delay it.
+        if let field = input as? UITextField { field.inputView = UIView() }
+        if let view = input as? UITextView { view.inputView = UIView() }
+        XCTAssertTrue(input.becomeFirstResponder())
         let draft = "Typed while the host was busy"
         input.insertText(draft)
         let draftDeadline = ContinuousClock.now + .seconds(10)
