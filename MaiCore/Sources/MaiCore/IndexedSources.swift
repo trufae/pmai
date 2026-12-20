@@ -61,7 +61,7 @@ package actor IndexedSources {
   }
 
   func recall(
-    owner: String, id: String, queries: [String], offset: Int, limit: Int
+    owner: String, id: String, queries: [String], offset: Int, limit: Int, ranked: Bool = true
   ) throws -> ToolOutput {
     guard var source = snapshots[id], source.owner == owner else {
       return ToolOutput(text: "Error: source unavailable or expired. Read the original again.", isError: true)
@@ -100,7 +100,7 @@ package actor IndexedSources {
       }
       groups.append(hits)
     }
-    if groups.contains(where: { $0.isEmpty }), text.utf8.count <= 2_000_000 {
+    if ranked, groups.contains(where: { $0.isEmpty }), text.utf8.count <= 2_000_000 {
       if source.index == nil {
         try Task.checkCancellation()
         var database = MaiVectorDatabase()
@@ -195,17 +195,41 @@ package struct IndexedSourceScope: Sendable {
     } else if let query = args["query"]?.stringValue {
       queries = [query]
     }
+    var sources: [String] = []
+    var seen = Set<String>()
+    for message in history.reversed() {
+      for result in message.toolResults {
+        let metadata = result.structuredContent?.objectValue
+        let reads = metadata?["reads"]?.arrayValue ?? []
+        let ids = [metadata?["indexed_source"]?.stringValue] + reads.map {
+          $0.objectValue?["metadata"]?.objectValue?["indexed_source"]?.stringValue
+        }
+        for id in ids.compactMap({ $0 }) where seen.insert(id).inserted {
+          sources.append(id)
+        }
+      }
+    }
+    let limit = min(args["limit"]?.intValue ?? 2000, byteBudget / 2)
+    if args["source_id"] == nil && args["id"] == nil && !queries.isEmpty {
+      guard !sources.isEmpty else {
+        return ToolOutput(text: "Error: no indexed sources in this chat. Read a file or page first.", isError: true)
+      }
+      // Search exact terms together without building a new sparse index
+      // for every file where the symbol is absent.
+      let recent = sources.prefix(4)
+      var results: [String] = []
+      var failed = true
+      for source in recent {
+        let result = try await store.recall(owner: owner, id: source, queries: queries,
+          offset: args["offset"]?.intValue ?? 0, limit: limit / recent.count, ranked: false)
+        failed = failed && result.isError
+        results.append(result.text)
+      }
+      return ToolOutput(text: results.joined(separator: "\n"), isError: failed)
+    }
     let id: String
     if let source = args["source_id"]?.stringValue {
-      guard args["id"] == nil, history.contains(where: { message in
-        message.toolResults.contains { result in
-          let metadata = result.structuredContent?.objectValue
-          return metadata?["indexed_source"]?.stringValue == source
-            || metadata?["reads"]?.arrayValue?.contains(where: {
-              $0.objectValue?["metadata"]?.objectValue?["indexed_source"]?.stringValue == source
-            }) == true
-        }
-      }) else {
+      guard args["id"] == nil, seen.contains(source) else {
         return ToolOutput(text: "Error: no such retained source in this conversation.", isError: true)
       }
       id = source
@@ -220,6 +244,6 @@ package struct IndexedSourceScope: Sendable {
       id = handle
     }
     return try await store.recall(owner: owner, id: id, queries: queries,
-      offset: args["offset"]?.intValue ?? 0, limit: min(args["limit"]?.intValue ?? 2000, byteBudget / 2))
+      offset: args["offset"]?.intValue ?? 0, limit: limit)
   }
 }

@@ -44,8 +44,9 @@ identifiers in the results to their definitions.
 {"source_id":"…","queries":["loadProfile","resolveDefaults"]}
 ```
 
-Pass up to eight search strings. Exact matches across multiple lines come
-first. If a phrase has no literal match, sources up to 2 MB also support ranked
+Pass up to eight search strings. With just `queries`, the tool searches the four
+most recent sources for exact matches in one call. With a specific ID,
+if a phrase has no literal match, sources up to 2 MB also support ranked
 keyword search using the local sparse vector index. Hits show one-based line
 numbers in the decoded text and zero-based character offsets. Omit the
 queries and pass `offset` and `limit` to read a continuous excerpt. These

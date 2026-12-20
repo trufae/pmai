@@ -320,7 +320,7 @@ public enum MaiContextTools {
 
   static let indexedRecallDefinition: ToolDefinition = {
     var definition = recallDefinition
-    definition.description += " For large sources, batch identifiers in queries with source_id or a saved tool message id. Follow references to definitions. Stop when you have the evidence."
+    definition.description += " Batch identifiers in queries to search the four most recent sources at once. Set source_id or a saved tool message id to search one. Follow references to definitions. Stop when you have the evidence."
     var schema = definition.inputSchema.objectValue ?? [:]
     var properties = schema["properties"]?.objectValue ?? [:]
     properties["source_id"] = .object([
@@ -329,7 +329,7 @@ public enum MaiContextTools {
     properties["queries"] = .object([
       "type": .string("array"), "items": .object(["type": .string("string")]),
       "minItems": .integer(1), "maxItems": .integer(8),
-      "description": .string("Search up to eight identifiers or phrases together. Returns matching lines, with ranked fallback."),
+      "description": .string("Search up to eight identifiers or phrases together. Exact lines across recent sources, with ranked fallback for one specified source."),
     ])
     schema["properties"] = .object(properties)
     definition.inputSchema = .object(schema)

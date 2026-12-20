@@ -47,3 +47,19 @@ func indexedBatchRecall() async throws {
     #expect(removed.isError)
   }
 }
+
+@Test("One search follows an identifier across retained files and excludes removed sources")
+func indexedCrossFileRecall() async throws {
+  let scope = IndexedSourceScope(store: IndexedSources(), owner: "chat", byteBudget: 3000)
+  var messages: [AgentMessage] = []
+  for (name, body) in [("route", "active = Q18"), ("policy", "Q18 = 29"), ("old", "Q18 = 14")] {
+    let id = try #require(await scope.retain(label: name, text: body))
+    let result = ToolResult(callID: name, content: [.text("preview")],
+      structuredContent: .object(["indexed_source": .string(id)]))
+    messages.append(AgentMessage(role: .tool, content: [.toolResult(result)]))
+  }
+  let output = try await scope.recall(["queries": .array([.string("Q18")])], in: Array(messages.prefix(2)))
+  #expect(output.text.contains("active = Q18"))
+  #expect(output.text.contains("Q18 = 29"))
+  #expect(!output.text.contains("Q18 = 14"))
+}
