@@ -352,7 +352,7 @@ jobs:
           sha256sum pmai-*.zip pmai-macos-*.dmg PocketMai-*.ipa PocketMai-Android.apk > SHA256SUMS
 
       - name: Publish GitHub release
-        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           name: PocketMai ${{ github.ref_name }}
           generate_release_notes: true
