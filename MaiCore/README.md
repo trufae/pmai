@@ -1006,9 +1006,10 @@ status bar and editable prompt stay fixed at the bottom. The wheel scrolls one
 line per event by default; `/set ui.scroll=3` changes this to three lines.
 `ui.scroll` accepts a positive integer, applies immediately, and persists in the
 configuration. Output is retained in memory, including tool output and submitted
-commands, and reflows when the terminal resizes. Use `/set ui.wrap word` to
-wrap transcript text at word boundaries. Words wider than the pane still split
-across rows. `/set ui.wrap char` restores the default character wrapping.
+commands, and reflows when the terminal resizes. By default, the transcript
+wraps at word boundaries. Words wider than the pane still split across rows.
+Use `/set ui.wrap char` for character wrapping or `/set ui.wrap word` to restore
+the default.
 The wrap setting applies immediately and persists across sessions.
 Incoming output keeps your place while you scroll; Page Down
 to the end resumes following it. Submitting input or pressing Ctrl+L also returns

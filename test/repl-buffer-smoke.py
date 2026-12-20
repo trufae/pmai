@@ -224,7 +224,7 @@ def main(binary):
                 assert '!' in screen[rows - 1] and '?' in screen[rows], screen
                 send('\x03')
                 wait_for('^C')
-                # The input wraps words even with the default transcript setting.
+                # Multiline input keeps words together.
                 prompt_width = screen[rows].index('> ') + 2
                 first_word = 'x' * (columns - prompt_width - 6)
                 word = '界WORD_BOUNDARY'
@@ -236,8 +236,6 @@ def main(binary):
                 assert '!' in screen[rows - 1] and word in screen[rows], screen
                 send('\x03')
                 wait_for('^C')
-                send('/set ui.wrap word\r')
-                wait_for('Set ui.wrap = word.')
                 send('TRANSCRIPT_WORD_WRAP\r')
                 chunks.put('x' * (columns - 5) + ' WHOLE_TRANSCRIPT_WORD\n')
                 chunks.put(None)
