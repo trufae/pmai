@@ -164,3 +164,56 @@ package actor IndexedSources {
     let anchor: String.Index
   }
 }
+
+/// Installed only for a tool call whose agent has opted in and can recall.
+package struct IndexedSourceScope: Sendable {
+  @TaskLocal package static var current: IndexedSourceScope?
+  let store: IndexedSources
+  let owner: String
+  package let byteBudget: Int
+
+  package func retain(
+    label: String, text: String, valid: @escaping IndexedSources.Validation = { true }
+  ) async -> String? {
+    await store.retain(owner: owner, label: label, text: text, valid: valid)
+  }
+
+  func recall(_ args: [String: JSONValue], in transcript: [AgentMessage]) async throws -> ToolOutput {
+    let history = AgentConversationContext.messages(from: transcript, includingToolLoopEvidence: true)
+    var queries: [String] = []
+    if let values = args["queries"]?.arrayValue {
+      queries = values.compactMap(\.stringValue)
+      guard !queries.isEmpty, queries.count == values.count else {
+        return ToolOutput(text: "Error: queries must contain search strings.", isError: true)
+      }
+    } else if let query = args["query"]?.stringValue {
+      queries = [query]
+    }
+    let id: String
+    if let source = args["source_id"]?.stringValue {
+      guard args["id"] == nil, history.contains(where: { message in
+        message.toolResults.contains { result in
+          let metadata = result.structuredContent?.objectValue
+          return metadata?["indexed_source"]?.stringValue == source
+            || metadata?["reads"]?.arrayValue?.contains(where: {
+              $0.objectValue?["metadata"]?.objectValue?["indexed_source"]?.stringValue == source
+            }) == true
+        }
+      }) else {
+        return ToolOutput(text: "Error: no such retained source in this conversation.", isError: true)
+      }
+      id = source
+    } else {
+      let excluded = MaiContextTools.recallCallIDs(in: history)
+      guard let messageID = args["id"]?.stringValue,
+        let message = history.first(where: { $0.id == messageID && $0.role == .tool }),
+        !message.toolResults.isEmpty, message.toolResults.allSatisfy({ !excluded.contains($0.callID) }),
+        let handle = await retain(label: "Saved result " + messageID,
+          text: AgentSmartContextPrompt.evidenceText(message))
+      else { return ToolOutput(text: "Error: supply source_id or a retained tool message id.", isError: true) }
+      id = handle
+    }
+    return try await store.recall(owner: owner, id: id, queries: queries,
+      offset: args["offset"]?.intValue ?? 0, limit: min(args["limit"]?.intValue ?? 2000, byteBudget / 2))
+  }
+}

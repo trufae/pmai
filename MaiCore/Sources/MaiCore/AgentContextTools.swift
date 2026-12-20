@@ -318,6 +318,24 @@ public enum MaiContextTools {
     annotations: ToolAnnotations(
       readOnly: true, idempotent: true, openWorld: false, approval: .automatic))
 
+  static let indexedRecallDefinition: ToolDefinition = {
+    var definition = recallDefinition
+    definition.description += " For large sources, batch identifiers in queries with source_id or a saved tool message id. Follow references to definitions. Stop when you have the evidence."
+    var schema = definition.inputSchema.objectValue ?? [:]
+    var properties = schema["properties"]?.objectValue ?? [:]
+    properties["source_id"] = .object([
+      "type": .string("string"), "description": .string("In-memory source from a tool. Omit queries to page by character offset."),
+    ])
+    properties["queries"] = .object([
+      "type": .string("array"), "items": .object(["type": .string("string")]),
+      "minItems": .integer(1), "maxItems": .integer(8),
+      "description": .string("Search up to eight identifiers or phrases together. Returns matching lines, with ranked fallback."),
+    ])
+    schema["properties"] = .object(properties)
+    definition.inputSchema = .object(schema)
+    return definition
+  }()
+
   public static let definitions: [ToolDefinition] = [
     ToolDefinition(
       name: listName,
@@ -380,6 +398,10 @@ public enum MaiContextTools {
           return ToolOutput(
             text: "Error: this run has no process table, so its context cannot be edited.",
             isError: true)
+        }
+        if definition.name == recallName, let scope = IndexedSourceScope.current,
+          let fields = arguments.objectValue, fields["source_id"] != nil || fields["queries"] != nil {
+          return try await scope.recall(fields, in: supervisor.transcript(pid))
         }
         return await execute(
           name: definition.name,

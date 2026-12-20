@@ -358,8 +358,14 @@ extension AgentRuntime {
           history: commandHistory,
           sessionID: request.sessionID ?? context.runID.uuidString,
           run: context, callID: approvedCall.id, tool: approvedCall.name)
+        let sources = request.options.indexedSources == true
+          && definitions.contains(MaiContextTools.indexedRecallDefinition)
+          ? IndexedSourceScope(store: indexedSources, owner: request.sessionID ?? "",
+            byteBudget: execution.suggestedOutputBytes ?? 3072) : nil
         let output = try await AgentCommandScope.$current.withValue(scope) {
-          try await tool.call(arguments: approvedCall.arguments, context: execution)
+          try await IndexedSourceScope.$current.withValue(sources) {
+            try await tool.call(arguments: approvedCall.arguments, context: execution)
+          }
         }
         result = ToolResult(
           callID: approvedCall.id,

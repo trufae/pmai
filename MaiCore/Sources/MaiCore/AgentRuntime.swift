@@ -8,6 +8,7 @@ public actor AgentRuntime {
   // avoids forwarding accessors; none of it is part of the public API.
   var providers: [ProviderID: any ChatProvider] = [:]
   var tools: [String: any AgentTool] = [:]
+  let indexedSources = IndexedSources()
   var agents: [String: AgentDefinition] = [:]
   /// The operational part of every request currently running. Transcripts
   /// stay local to their run; hosts may replace these settings between model

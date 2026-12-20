@@ -366,7 +366,13 @@ extension AgentRuntime {
     var definitions: [ToolDefinition] = []
     let modes = toolModes(for: request)
     for name in tools.keys.sorted() where modes[name] != .disabled {
-      if let tool = tools[name] { definitions.append(tool.definition) }
+      if let tool = tools[name] {
+        if request.options.indexedSources == true && tool.definition == MaiContextTools.recallDefinition {
+          definitions.append(MaiContextTools.indexedRecallDefinition)
+        } else {
+          definitions.append(tool.definition)
+        }
+      }
     }
     // Raw AgentRequest callers predate tool groups, so nil preserves their
     // behavior. Hosts pass the profile's groups and make this a real per-agent

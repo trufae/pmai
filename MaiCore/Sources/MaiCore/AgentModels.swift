@@ -810,6 +810,8 @@ public struct GenerationOptions: Codable, Equatable, Sendable {
   public var maxOutputTokens: Int?
   /// Total model context, including its reply. Harness-only; never sent as an API option.
   public var contextWindowTokens: Int?
+  /// Local harness option. A missing value keeps ordinary tool output.
+  public var indexedSources: Bool?
   /// A `ReasoningEffort` name (`automatic`, `disabled`, `minimal` … `max`), which the runtime turns into a
   /// system prompt section and a provider into the fields its API family
   /// understands; or a provider's own value, sent as `reasoning_effort` as it
@@ -825,6 +827,7 @@ public struct GenerationOptions: Codable, Equatable, Sendable {
     temperature: Double? = nil,
     maxOutputTokens: Int? = nil,
     contextWindowTokens: Int? = nil,
+    indexedSources: Bool? = nil,
     reasoningEffort: String? = nil,
     reasoningGuidance: String? = nil,
     includeStreamUsage: Bool = true,
@@ -832,6 +835,7 @@ public struct GenerationOptions: Codable, Equatable, Sendable {
   ) {
     self.temperature = temperature
     self.maxOutputTokens = maxOutputTokens
+    self.indexedSources = indexedSources
     self.contextWindowTokens = contextWindowTokens.flatMap { $0 > 0 ? $0 : nil }
     self.reasoningEffort = reasoningEffort
     self.reasoningGuidance = reasoningGuidance
@@ -840,7 +844,7 @@ public struct GenerationOptions: Codable, Equatable, Sendable {
   }
 
   private enum CodingKeys: String, CodingKey {
-    case temperature, maxOutputTokens, contextWindowTokens, reasoningEffort, reasoningGuidance,
+    case temperature, maxOutputTokens, contextWindowTokens, indexedSources, reasoningEffort, reasoningGuidance,
       includeStreamUsage
     case additional
   }
@@ -851,6 +855,7 @@ public struct GenerationOptions: Codable, Equatable, Sendable {
       temperature: try container.decodeIfPresent(Double.self, forKey: .temperature),
       maxOutputTokens: try container.decodeIfPresent(Int.self, forKey: .maxOutputTokens),
       contextWindowTokens: try container.decodeIfPresent(Int.self, forKey: .contextWindowTokens),
+      indexedSources: try container.decodeIfPresent(Bool.self, forKey: .indexedSources),
       reasoningEffort: try container.decodeIfPresent(String.self, forKey: .reasoningEffort),
       reasoningGuidance: try container.decodeIfPresent(String.self, forKey: .reasoningGuidance),
       includeStreamUsage: try container.decodeIfPresent(Bool.self, forKey: .includeStreamUsage)
