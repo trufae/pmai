@@ -215,8 +215,8 @@ func smartContextLargeHistory(mode: AgentContextMode) async throws {
   #expect(diagnostics.contains { $0.kind == "compaction.completed" && $0.operationID == summary.operationID })
 }
 
-@Test("An oversized fresh result remains recoverable from the retained chat")
-func rollingContextRecallsOversizedResult() async throws {
+@Test("An oversized fresh result remains recoverable from the retained chat", arguments: [false, true])
+func rollingContextRecallsOversizedResult(indexed: Bool) async throws {
   let fetch = ToolCall(id: "get-output", name: "large_output", arguments: .object([:]))
   let recall = ToolCall(id: "find-middle", name: MaiContextTools.recallName,
     arguments: .object(["query": .string("CASE-MIDDLE")]))
@@ -234,8 +234,10 @@ func rollingContextRecallsOversizedResult() async throws {
     })
   let task = AgentMessage.user("Read the test log and identify the middle value.")
   let result = try await runtime.run(.init(provider: "primary", model: "fixture", messages: [task],
-    toolNames: [fetch.name, recall.name], options: .init(maxOutputTokens: 512, contextWindowTokens: 6_144),
-    toolCallingStrategy: .native, retry: .none, context: .rolling))
+    toolNames: [fetch.name, recall.name],
+    options: .init(maxOutputTokens: 512, contextWindowTokens: 6_144, indexedSources: indexed),
+    toolCallingStrategy: .native, retry: .none,
+    autocompact: .init(tokens: indexed ? 4_000 : 0), context: .rolling))
   #expect(result.response.text == "Found the saved result.")
   let saved = try #require(result.transcript.first { $0.toolResults.contains { $0.callID == fetch.id } })
   #expect(saved.toolResults.first?.text == full)

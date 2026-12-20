@@ -167,7 +167,18 @@ extension AgentRuntime {
         1,
         min(
           state.request.autocompact.tokens, requiredThreshold ?? windowThreshold ?? Int.max))
-      let estimate = preparedTokens ?? state.estimatedTokens
+      var estimate = preparedTokens ?? state.estimatedTokens
+      // Saved tool bodies can dwarf the actual working view. Avoid asking
+      // for durable compaction just because an archived result is large.
+      if preparedTokens == nil, estimate >= threshold, state.request.options.indexedSources == true,
+        let definitions = try? visibleDefinitions(for: state.request, depth: state.context.depth),
+        listedDefinitions(in: definitions, request: state.request).contains(MaiContextTools.indexedRecallDefinition) {
+        var projected = state.workingMessages
+        AgentRollingContext.projectSources(&projected, activeTaskID: state.activeTaskID,
+          batchBytes: AgentRollingContext.sourceBudget(window: window))
+        estimate = AgentAutocompaction.estimatedTokens(of: projected, lastUsage: state.lastUsage,
+          lastUsageMessageCount: state.lastUsageMessageCount)
+      }
       let recentBudget =
         window != nil || requiredThreshold != nil
         ? min(state.request.autocompact.recentTokenBudget, threshold / 4)
