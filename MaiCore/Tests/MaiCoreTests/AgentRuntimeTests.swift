@@ -1175,7 +1175,7 @@ func textToolAcceptsNativeCalls() async throws {
   #expect(!result.transcript.contains { $0.text.contains("missing_tool_call") })
 }
 
-@Test("Tool previews explain the purpose while execution receives the original arguments",
+@Test("Tool purposes stay separate from the command preview and execution arguments",
   arguments: [ToolCallingStrategy.native, .text, .xml, .json])
 func toolPurposePreview(strategy: ToolCallingStrategy) async throws {
   let purpose = "Read foo.txt to find the configured port"
@@ -1231,7 +1231,8 @@ func toolPurposePreview(strategy: ToolCallingStrategy) async throws {
     if case .toolStarted(_, let call) = event { return call }
     return nil
   }.first)
-  #expect(ToolCallPreview.render(started) == "→ run_shell \"\(script)\" · \(purpose)")
+  #expect(started.displayPurpose == purpose)
+  #expect(ToolCallPreview.render(started) == "→ run_shell \"\(script)\"")
   let sent = try #require(await provider.requests.first)
   if strategy == .native {
     #expect(sent.tools.first { $0.name == "run_shell" }?.parameters.contains {

@@ -801,8 +801,17 @@ actor TerminalWriter {
   // MARK: - Tool output
 
   private func toolStarted(_ call: ToolCall, context: AgentEventContext, updating: Bool = false) {
+    func showPurpose() {
+      guard !updating, let purpose = call.displayPurpose else { return }
+      if context.depth > 0, let pid = context.pid {
+        childBlock(pid, purpose, color: .thinkingForeground)
+      } else {
+        status(purpose, color: .thinkingForeground)
+      }
+    }
     // Progress must announce a call before it finishes, even with compact/icon UI settings.
     if progress {
+      showPurpose()
       let preview = ToolCallPreview.render(call, display: .truncate)
       compactToolCalls[context.runID, default: [:]][call.id] = (String(preview.dropFirst(2)), .truncate, call)
       toolStatus(preview, context: context, color: .toolCallForeground, background: .toolCallBackground,
@@ -825,6 +834,7 @@ actor TerminalWriter {
       toolIcon(ToolIcon.emoji(for: call.name), context: context)
       return
     }
+    showPurpose()
     if tools == .lines(0) {
       compactToolCalls[context.runID, default: [:]][call.id] = (String(preview.dropFirst(2)), ui.toolCalls, call)
       guard call.displayPurpose != nil, !updating else { return }

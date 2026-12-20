@@ -2890,7 +2890,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       }
       let elapsed = (DispatchTime.now().uptimeNanoseconds - activityStartedAt) / 1_000_000_000
       if elapsed != displayedActivitySecond {
-        if ui.mode == .buffer, ui.toolGroups, transcript.hasRunningTools {
+        if ui.mode == .buffer, transcript.hasRunningToolSummary {
           transcript.refreshToolGroupTimes()
           drawOutputRows()
         }

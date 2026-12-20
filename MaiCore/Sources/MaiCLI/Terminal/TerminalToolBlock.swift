@@ -44,11 +44,9 @@ struct TerminalToolBlock {
     inExpandedGroup: Bool = false, markdown: MarkdownTerminalRenderer? = nil
   ) -> (text: String, previewStart: Int?) {
     let prefixWidth = TerminalThemeStyle.clippedRow(prefix, width: .max).cells
-    var call = self.call
     var output: [String] = []
     // Keep each reason with its own call, ahead of potentially long arguments.
-    if inExpandedGroup, let purpose = call?.displayPurpose {
-      call?.purpose = nil
+    if let purpose = call?.displayPurpose {
       let style = colors ? TerminalThemeStyle.thinkingForeground.marker : ""
       output.append(prefix + style + purpose + (colors ? "\u{1B}[0m" : ""))
     }

@@ -661,7 +661,7 @@ func terminalBufferToolGroups() {
   #expect(collapsed[1].contains("2 tool calls") && collapsed[1].contains("error"))
   #expect(!collapsed.joined().contains("contents"))
   #expect(!collapsed.joined().contains("running"))
-  #expect(!buffer.hasRunningTools)
+  #expect(!buffer.hasRunningToolSummary)
   #expect(buffer.toggleToolGroup(row: 0) == false)
   #expect(buffer.toggleToolGroup(row: 1) == true)
   let expanded = buffer.visibleRows(width: 80, height: 20).joined(separator: "\n")
@@ -733,6 +733,7 @@ func terminalBufferActivityFrame() throws {
   #expect(!collapsed.joined().contains("Checking before I answer"))
   #expect(!collapsed.joined().contains("read result"))
   let disclosure = try #require(collapsed.firstIndex { $0.contains("▸ Activity") })
+  #expect(collapsed[disclosure].contains("▸ Activity · 1 tool call · "))
   #expect(buffer.toggleActivityFrame(row: disclosure) == true)
   #expect(rows().contains { $0.contains("read result") })
   buffer.configureToolGroups(false)
@@ -780,7 +781,7 @@ func terminalBufferScrollingActivity() throws {
   #expect(rows().last == "answer")
   #expect(buffer.toggleActivityFrame(row: 0) == true)
   let folded = rows()
-  #expect(folded.joined().contains("▸ Activity") && folded.last == "answer")
+  #expect(folded.joined().contains("▸ Activity · 2 tool calls · ") && folded.last == "answer")
   #expect(!folded.joined().contains("detail") && !buffer.hasBlockScrollbar)
 }
 

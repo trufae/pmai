@@ -277,7 +277,6 @@ package enum ToolCallPreview {
       if !bare { parts.append(("\(key)=", .parameter)) }
       parts.append((value, .value))
     }
-    if let purpose = call.displayPurpose { parts.append((" · \(purpose)", .name)) }
     return parts.map { part in
       let lines = display == .truncate ? [part.text] : part.text.components(separatedBy: "\n")
       let safe = lines.map { ToolResultPreview.safeLine($0, maximumLength: .max) }

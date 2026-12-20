@@ -579,9 +579,17 @@ struct TerminalOutputBuffer {
     expandedToolGroups.formIntersection(toolGroupEnds.keys)
   }
 
-  var hasRunningTools: Bool { !runningTools.isEmpty }
+  var hasRunningToolSummary: Bool {
+    runningTools.contains { index in
+      groupTools || lines[index].activityStart.flatMap { activityFrames[$0] }?.isExpanded == false
+    }
+  }
 
   mutating func refreshToolGroupTimes() {
+    for start in Set(runningTools.compactMap { lines[$0].activityStart }) where activityFrames[start]?.isExpanded == false {
+      invalidateLine(start)
+    }
+    guard groupTools else { return }
     for start in Set(runningTools.compactMap { toolGroupStarts[$0] }) {
       invalidateToolGroup(containing: start)
     }
@@ -653,6 +661,7 @@ struct TerminalOutputBuffer {
       toolBlocks[index]?.result = result
       toolBlocks[index]?.timing.finishedAt = Date()
       runningTools.remove(index)
+      if let start = lines[index].activityStart, start != index { invalidateLine(start) }
     }
     invalidateToolGroup(containing: index)
     invalidateLine(index)
@@ -896,7 +905,11 @@ struct TerminalOutputBuffer {
     let edge = base + TerminalThemeStyle.resolve(TerminalThemeStyle.thinkingForeground.marker, ui: colors)
     var rows: [Row] = []
     if index == start {
-      let label = (frame.isExpanded ? "▾ " : "▸ ") + "Activity"
+      var label = frame.isExpanded ? "▾ Activity" : "▸ Activity"
+      if !frame.isExpanded {
+        let timings = (start...frame.end).compactMap { isExcluded($0) ? nil : toolBlocks[$0]?.timing }
+        if !timings.isEmpty { label += " · " + ToolRunTiming.summary(timings) }
+      }
       let shown = String(label.prefix(decorated ? width - 3 : width))
       let header = decorated
         ? "╭ " + shown + (shown.count < width - 3 ? " " : "")

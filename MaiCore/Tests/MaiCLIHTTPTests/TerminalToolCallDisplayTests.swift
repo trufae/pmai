@@ -93,21 +93,22 @@ func terminalToolPurposeWhileRunning() async {
   let call = ToolCall(id: "shell", name: "run_shell",
     arguments: .object(["script": .string("cat foo.txt")]),
     purpose: "Read foo.txt to find the configured port", progress: .init(toolCall: 1, modelTurn: 1))
-  let label = "run_shell \"cat foo.txt\" · Read foo.txt to find the configured port"
+  let label = "run_shell \"cat foo.txt\""
+  let purpose = "Read foo.txt to find the configured port"
   let result = ToolResult(callID: call.id, text: "port=8080")
 
   var buffer = TerminalOutputBuffer()
   buffer.configureTools(.lines(0))
   let block = buffer.appendTool(call: call, result: nil)
-  #expect(buffer.visibleRows(width: 100, height: 20).contains("→ " + label))
+  #expect(buffer.visibleRows(width: 40, height: 20).joined(separator: "\n").contains(purpose + "\n→ " + label))
   buffer.appendTool(call: nil, result: result, to: block)
-  #expect(buffer.visibleRows(width: 100, height: 20).contains("✔ " + label))
+  #expect(buffer.visibleRows(width: 40, height: 20).joined(separator: "\n").contains(purpose + "\n✔ " + label))
 
   let writer = TerminalWriter(capturesOutput: true)
   await writer.configureTools(.lines(0))
   let context = AgentEventContext(runID: UUID(), parentRunID: nil, agentID: "main", depth: 0)
   await writer.consume(.toolStarted(context, call))
-  #expect(await writer.drainCaptured().contains("→ " + label))
+  #expect(await writer.drainCaptured().contains(purpose + "\n→ " + label))
   await writer.consume(.toolFinished(context, result))
   #expect(await writer.drainCaptured().contains("✔ " + label))
 }
