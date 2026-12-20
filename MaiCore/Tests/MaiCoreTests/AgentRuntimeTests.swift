@@ -1842,6 +1842,7 @@ func agentToolGroup() {
     AgentRuntime.agentToolGroup.toolNames == [
       AgentRuntime.agentStartToolName,
       AgentRuntime.agentStatusToolName,
+      AgentRuntime.agentMessageToolName,
       AgentRuntime.agentResultToolName,
       AgentRuntime.agentStopToolName,
     ])
@@ -1875,6 +1876,21 @@ func agentToolGroupPermission() async throws {
 
   let names = Set(try #require(await provider.requests.first).tools.map(\.name))
   #expect(AgentRuntime.agentToolNames.isDisjoint(with: names))
+}
+
+@Test("An explicit legacy list keeps delegation without granting messaging")
+func legacyAgentToolList() async throws {
+  let runtime = AgentRuntime()
+  let names: Set<String> = ["agent_start", "agent_status", "agent_result", "agent_stop"]
+  let request = AgentRequest(
+    provider: "scripted", model: "fixture", messages: [.user("Delegate")],
+    toolNames: names, toolGroupNames: [])
+  let worker = await runtime.derivedWorker(for: request, toolNames: AgentProcessTools.updatedNames(names))
+  let child = await runtime.request(for: worker, messages: [.user("Verify")])
+  for run in [request, child] {
+    let offered = try await runtime.visibleDefinitions(for: run)
+    #expect(Set(offered.map(\.name)) == AgentProcessTools.updatedNames(names))
+  }
 }
 
 @Test("Subagents use the default concurrency limit")
@@ -1991,7 +2007,7 @@ func toolDelegationRunsToolsInAChild() async throws {
     parentTools == [
       "read_file",
       AgentRuntime.agentStartToolName, AgentRuntime.agentStatusToolName,
-      AgentRuntime.agentResultToolName, AgentRuntime.agentStopToolName,
+      AgentRuntime.agentMessageToolName, AgentRuntime.agentResultToolName, AgentRuntime.agentStopToolName,
     ])
   // The derived worker gets the same tool and, as a peer of its parent, the
   // agent family too: it may hand work down in turn until the depth limit.

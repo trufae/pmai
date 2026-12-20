@@ -40,10 +40,10 @@ private func childResult(_ text: String, agentID: String = "worker") -> AgentRes
     toolCalls: 0)
 }
 
-@Test("The agent tools are the same four names AgentRuntime offers, and only those")
+@Test("The agent tools are the same names AgentRuntime offers, and only those")
 func processToolNames() {
   #expect(AgentProcessTools.toolNames == [
-    "subagent_start", "subagent_status", "subagent_result", "subagent_stop",
+    "subagent_start", "subagent_status", "subagent_message", "subagent_result", "subagent_stop",
   ])
   #expect(AgentProcessTools.toolNames == AgentRuntime.agentToolNames)
   #expect(AgentRuntime.agentStartToolName == AgentProcessTools.startToolName)
@@ -63,7 +63,7 @@ func processToolDefinitions() throws {
     delegating: false)
   #expect(named.map(\.name) == [
     AgentProcessTools.startToolName, AgentProcessTools.statusToolName,
-    AgentProcessTools.resultToolName, AgentProcessTools.stopToolName,
+    AgentProcessTools.messageToolName, AgentProcessTools.resultToolName, AgentProcessTools.stopToolName,
   ])
   let start = try #require(named.first)
   let agent = try #require(start.inputSchema.objectValue?["properties"]?.objectValue?["agent"])
@@ -197,6 +197,54 @@ func hostRunsChild() async throws {
       callID: "c5", caller: parent, supervisor: supervisor)
     #expect(log.text.contains("[2] assistant: Done reading"))
   }
+}
+
+@Test("A parent can steer a nested job and recall its evidence without crossing chat boundaries")
+func subagentHandoff() async throws {
+  let supervisor = AgentSupervisor()
+  let root = await supervisor.register(runID: UUID(), parent: nil, agentID: "main", depth: 0)
+  let child = await supervisor.register(runID: UUID(), parent: root, agentID: "coder", depth: 1)
+  let job = await supervisor.register(runID: UUID(), parent: child, agentID: "worker", depth: 2)
+  let other = await supervisor.register(runID: UUID(), parent: nil, agentID: "other", depth: 0)
+  let evidence = AgentMessage.assistant("parser failed on line 42")
+  await supervisor.note(job, state: .paused, transcript: [
+    .system("private parser instructions"), evidence, .assistant("unrelated"),
+  ])
+  let tree = await AgentProcessTools.status(
+    arguments: ["tree": .bool(true)], callID: "tree", caller: root, supervisor: supervisor)
+  let rows = try #require(tree.structuredContent?.objectValue?["agents"]?.arrayValue)
+  #expect(rows.count == 2)
+  #expect(rows.last?.objectValue?["parent_pid"] == .string(String(child.rawValue)))
+  #expect(tree.text.contains("    └── \(job) worker"))
+
+  func send(_ sender: AgentPID, to target: AgentPID, text: String = "Check line 42") async -> ToolResult {
+    await AgentProcessTools.message(
+      arguments: ["pid": .string(target.description), "message": .string(text)],
+      callID: "send", caller: sender, supervisor: supervisor)
+  }
+  #expect(await send(other, to: job).isError)
+  #expect(await send(child, to: root).isError)
+  #expect(await send(root, to: job, text: "  ").isError)
+  #expect(await send(root, to: job).isError == false)
+  let updates = await supervisor.drainInbox(job)
+  #expect(updates.map(\.text) == ["Follow-up from agent \(root):\nCheck line 42"])
+
+  func recall(_ caller: AgentPID, _ fields: [String: JSONValue]) async -> ToolResult {
+    await AgentProcessTools.status(
+      arguments: ["pid": .string(job.description), "recall": .object(fields)],
+      callID: "search", caller: caller, supervisor: supervisor)
+  }
+  let query: [String: JSONValue] = ["query": .string("parser")]
+  #expect(await recall(other, query).isError)
+  let match = await recall(root, query)
+  #expect(match.text.contains(evidence.id))
+  #expect(!match.text.contains("private") && !match.text.contains("unrelated"))
+  let page = await recall(root, ["id": .string(evidence.id), "offset": .integer(17), "limit": .integer(7)])
+  #expect(page.text.contains("line 42"))
+
+  await supervisor.finish(job, result: childResult("done"), announce: false)
+  #expect(await send(root, to: job).isError)
+  #expect(await supervisor.queuedMessages(for: job).isEmpty)
 }
 
 @Test("A child past the limit waits for a slot, and subagent_stop ends a waiting child")

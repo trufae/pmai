@@ -1,6 +1,6 @@
 import Foundation
 
-/// The `subagent_*` tool family — start, status, result, stop — as any host can
+/// The `subagent_*` tool family — start, status, message, result, stop — as any host can
 /// offer it: the definitions a model sees, the parsing of what it passes, the
 /// process bookkeeping around a child run, and the results a parent gets
 /// back. The one thing a host brings is how a child actually runs, as a
@@ -11,10 +11,11 @@ import Foundation
 public enum AgentProcessTools {
   public static let startToolName = "subagent_start"
   public static let statusToolName = "subagent_status"
+  public static let messageToolName = "subagent_message"
   public static let resultToolName = "subagent_result"
   public static let stopToolName = "subagent_stop"
   public static let toolNames: Set<String> = [
-    startToolName, statusToolName, resultToolName, stopToolName,
+    startToolName, statusToolName, messageToolName, resultToolName, stopToolName,
   ]
 
   /// Older start calls used different arguments and defaults.
@@ -70,7 +71,7 @@ public enum AgentProcessTools {
     }
   }
 
-  /// The four definitions, worded for what this parent may do: name one of
+  /// The definitions, worded for what this parent may do: name one of
   /// `agents`, run a worker with its own tools when `delegating`, or both.
   /// `planFirst` adds the request to open a multi-step task with a plan
   /// (`use.plan`). Every one of them is a concurrent call: the run starts
@@ -146,6 +147,9 @@ public enum AgentProcessTools {
         " For multistep work, if your tool protocol allows prose before calls, write a short numbered plan showing which steps you will delegate and which can run in parallel."
     }
 
+    let pid: JSONValue = .object([
+      "type": .string("string"), "description": .string("Subagent pid from \(startToolName) or \(statusToolName), e.g. 2 for #2."),
+    ])
     return [
       ToolDefinition(
         name: startToolName,
@@ -166,19 +170,16 @@ public enum AgentProcessTools {
       ToolDefinition(
         name: statusToolName,
         description:
-          "Check the state of your subagents without waiting. Use tree to include nested subagents, or pid and log to inspect one transcript.",
+          "Check the state of your subagents without waiting. Use tree for nested jobs. With pid, use log for recent messages or recall with {query} or {id, offset, limit} for specific evidence.",
         inputSchema: .object([
           "type": .string("object"),
           "properties": .object([
-            "pid": .object([
-              "type": .string("string"),
-              "description": .string(
-                "An agent's pid, the number after # (2 for '#2 main.worker')."),
-            ]),
+            "pid": pid,
             "tree": .object([
               "type": .string("boolean"),
               "description": .string("Include all descendants."),
             ]),
+            "recall": MaiContextTools.recallDefinition.inputSchema,
             "log": .object([
               "type": .string("integer"),
               "description": .string(
@@ -195,16 +196,26 @@ public enum AgentProcessTools {
           concurrent: true,
           approval: .automatic)),
       ToolDefinition(
+        name: messageToolName,
+        description: "Queue a correction or extra context for a live subagent's next turn. Does not restart finished jobs.",
+        inputSchema: .object([
+          "type": .string("object"),
+          "properties": .object([
+            "pid": pid,
+            "message": .object(["type": .string("string"), "description": .string("Short follow-up for this task.")]),
+          ]),
+          "required": .array([.string("pid"), .string("message")]),
+          "additionalProperties": .bool(false),
+        ]),
+        annotations: ToolAnnotations(concurrent: true, approval: .confirm)),
+      ToolDefinition(
         name: resultToolName,
         description:
           "Collect a background subagent's answer by pid when your next step depends on it. Waits by default. A failed subagent returns its error and recent transcript.",
         inputSchema: .object([
           "type": .string("object"),
           "properties": .object([
-            "pid": .object([
-              "type": .string("string"),
-              "description": .string("The pid returned by \(startToolName)."),
-            ]),
+            "pid": pid,
             "wait": .object([
               "type": .string("boolean"),
               "description": .string("Block until it finishes (default true)."),
@@ -227,10 +238,7 @@ public enum AgentProcessTools {
         inputSchema: .object([
           "type": .string("object"),
           "properties": .object([
-            "pid": .object([
-              "type": .string("string"),
-              "description": .string("The pid to stop."),
-            ]),
+            "pid": pid,
             "reason": .object([
               "type": .string("string"),
               "description": .string("Why, for the log."),
@@ -741,12 +749,19 @@ public enum AgentProcessTools {
     let listed: [AgentProcessInfo]
     var structured: [String: JSONValue] = [:]
     var text: String
+    let recall = arguments["recall"]?.objectValue
+    if arguments["recall"] != nil, recall == nil || rawPID.isEmpty || arguments["log"] != nil {
+      return failure(callID: callID, "use recall with a pid and a query or message id, without log.")
+    }
     if rawPID.isEmpty {
       let wholeTree = arguments["tree"]?.coercedBoolValue ?? false
-      let descendants = Array(tree.subtree(of: caller).dropFirst())
-      listed = wholeTree ? descendants : descendants.filter { $0.parent == caller }
-      text = listed.isEmpty ? "No child agents." : listed.map(\.summaryLine).joined(separator: "\n")
-      if !listed.isEmpty {
+      listed = wholeTree ? Array(tree.subtree(of: caller).dropFirst()) : tree.children(of: caller)
+      if listed.isEmpty {
+        text = "No child agents."
+      } else {
+        text = wholeTree
+          ? tree.lines(from: caller).dropFirst().joined(separator: "\n")
+          : listed.map(\.summaryLine).joined(separator: "\n")
         text += "\nThe number after # is the pid the subagent_* tools take."
       }
     } else {
@@ -760,7 +775,13 @@ public enum AgentProcessTools {
       }
       listed = [info]
       text = info.summaryLine
-      if let count = logCount(arguments["log"]) {
+      if let recall {
+        let evidence = await MaiContextTools.execute(
+          name: MaiContextTools.recallName, arguments: recall, pid: pid, supervisor: supervisor)
+        text += "\n" + evidence.text
+        if evidence.isError { return ToolResult(callID: callID, text: text, isError: true) }
+        structured["recall"] = .string(evidence.text)
+      } else if let count = logCount(arguments["log"]) {
         let excerpt = await transcriptExcerpt(pid, last: count, supervisor: supervisor)
         text += "\n" + excerpt.text
         structured["transcript"] = excerpt.json
@@ -826,6 +847,7 @@ public enum AgentProcessTools {
       "turns": .integer(info.modelTurns),
       "tools": .integer(info.toolCalls),
     ]
+    if let parent = info.parent { value["parent_pid"] = .string(String(parent.rawValue)) }
     if !info.task.isEmpty { value["title"] = .string(info.task) }
     if let tokens = info.usage?.totalTokens { value["tokens"] = .integer(tokens) }
     if let failure = info.failure { value["error"] = .string(failure) }
@@ -855,6 +877,29 @@ public enum AgentProcessTools {
       return .failure(ChildLookupError(message: "agent \(pid) is not one of yours."))
     }
     return .success(pid)
+  }
+
+  // MARK: - subagent_message
+
+  public static func message(
+    arguments: [String: JSONValue],
+    callID: String,
+    caller: AgentPID?,
+    supervisor: AgentSupervisor
+  ) async -> ToolResult {
+    guard let caller else { return failure(callID: callID, "this run has no process table.") }
+    let text = arguments["message"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    guard !text.isEmpty else { return failure(callID: callID, "a non-empty message is required.") }
+    let rawPID = arguments["pid"]?.coercedStringValue ?? ""
+    switch childPID(rawPID, of: caller, in: await supervisor.tree()) {
+    case .failure(let error): return failure(callID: callID, error.message)
+    case .success(let pid):
+      let update = AgentMessage.user("Follow-up from agent \(caller):\n\(text)")
+      guard await supervisor.postIfRunning(update, to: pid) != nil else {
+        return failure(callID: callID, "agent \(pid) has ended or does not accept messages.")
+      }
+      return ToolResult(callID: callID, text: "Queued for agent \(pid)'s next turn.")
+    }
   }
 
   // MARK: - subagent_result

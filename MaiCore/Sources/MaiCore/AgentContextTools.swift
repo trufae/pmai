@@ -306,6 +306,18 @@ public enum MaiContextTools {
       required: required)
   }
 
+  static let recallDefinition = ToolDefinition(
+    name: recallName,
+    description: "Search the current chat's retained user, assistant and tool evidence, or read a page by message ID. Use this to recover details omitted from the working context.",
+    parameters: [
+      ToolParameterDef(name: "query", type: "string", description: "Literal search text, case-insensitive. Returns up to five recent matches with message IDs and offsets.", required: false),
+      ToolParameterDef(name: "id", type: "string", description: "Exact message ID from search results or earlier context excerpts.", required: false),
+      ToolParameterDef(name: "offset", type: "integer", description: "Start at this character offset within the message evidence. Default: 0.", required: false),
+      ToolParameterDef(name: "limit", type: "integer", description: "Characters to read by ID, up to 2000. Default: 1000.", required: false),
+    ],
+    annotations: ToolAnnotations(
+      readOnly: true, idempotent: true, openWorld: false, approval: .automatic))
+
   public static let definitions: [ToolDefinition] = [
     ToolDefinition(
       name: listName,
@@ -314,17 +326,7 @@ public enum MaiContextTools {
       parameters: [],
       annotations: ToolAnnotations(
         readOnly: true, idempotent: true, openWorld: false, approval: .automatic)),
-    ToolDefinition(
-      name: recallName,
-      description: "Search the current chat's retained user, assistant and tool evidence, or read a page by message ID. Use this to recover details omitted from the working context.",
-      parameters: [
-        ToolParameterDef(name: "query", type: "string", description: "Literal search text, case-insensitive. Returns up to five recent matches with message IDs and offsets.", required: false),
-        ToolParameterDef(name: "id", type: "string", description: "Exact message ID from search results or earlier context excerpts.", required: false),
-        ToolParameterDef(name: "offset", type: "integer", description: "Start at this character offset within the message evidence. Default: 0.", required: false),
-        ToolParameterDef(name: "limit", type: "integer", description: "Characters to read by ID, up to 2000. Default: 1000.", required: false),
-      ],
-      annotations: ToolAnnotations(
-        readOnly: true, idempotent: true, openWorld: false, approval: .automatic)),
+    recallDefinition,
     ToolDefinition(
       name: removeName,
       description:

@@ -275,13 +275,15 @@ extension AgentRuntime {
     toolNames: Set<String>,
     delegates: Bool = true
   ) -> AgentDefinition {
-    AgentDefinition(
+    let configured = Self.configuredAgentTools(for: request)
+    let inherited = configured.isEmpty && request.toolGroupNames == nil ? Self.agentToolNames : configured
+    return AgentDefinition(
       id: "\(request.agentID).worker",
       displayName: "\(request.agentID) worker",
       instructions: workerInstructions ?? AgentDelegationPrompt.workerInstructions,
       provider: request.provider,
       model: request.model,
-      toolNames: delegates ? toolNames.union(Self.agentToolNames) : toolNames.subtracting(Self.agentToolNames),
+      toolNames: delegates ? toolNames.union(inherited) : toolNames.subtracting(Self.agentToolNames),
       toolGroupNames: delegates
         ? (request.toolGroupNames ?? [])
         : (request.toolGroupNames ?? []).subtracting([Self.agentToolGroup.id, Self.agentToolGroup.catalogID]),
