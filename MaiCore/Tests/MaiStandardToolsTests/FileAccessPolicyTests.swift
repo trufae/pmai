@@ -1,5 +1,5 @@
 import Foundation
-import MaiCore
+@testable import MaiCore
 import Testing
 
 @testable import MaiStandardTools
@@ -593,4 +593,32 @@ func conversationFileAccessLog() async throws {
   #expect(log.snapshot() == ["child.txt", "private/secret.txt", "public.txt"].map {
     fixture.root.appendingPathComponent($0).resolvingSymlinksInPath().path
   }.sorted())
+}
+
+@Test("Indexed file reads stop serving content after a change or access revocation", arguments: [false, true])
+func indexedFileRecall(revoke: Bool) async throws {
+  let fixture = try PathFixture()
+  defer { fixture.cleanup() }
+  let policy = MaiFileAccessPolicy { _, _ in false }
+  let path = fixture.root.appendingPathComponent("public.txt")
+  try Data((String(repeating: "padding\n", count: 160) + "needle 29").utf8).write(to: path)
+  let scope = IndexedSourceScope(store: IndexedSources(), owner: "chat", byteBudget: 1024)
+  let output = try await IndexedSourceScope.$current.withValue(scope) {
+    try await policyCall(fixture.tool(.read, policy: policy), ["path": .string("public.txt")])
+  }
+  let id = try #require(output.structuredContent?.objectValue?["indexed_source"])
+  #expect(!output.text.contains("needle 29"))
+  let message = AgentMessage(role: .tool, content: [.toolResult(ToolResult(
+    callID: "read", content: output.content, structuredContent: output.structuredContent))])
+  let args: [String: JSONValue] = ["source_id": id, "queries": .array([.string("needle")])]
+  let found = try await scope.recall(args, in: [message])
+  #expect(found.text.contains("needle 29"))
+  if revoke {
+    policy.set(.init(url: path, access: .deny))
+  } else {
+    try Data("changed".utf8).write(to: path)
+  }
+  let stale = try await scope.recall(args, in: [message])
+  #expect(stale.isError)
+  #expect(!stale.text.contains("needle 29"))
 }

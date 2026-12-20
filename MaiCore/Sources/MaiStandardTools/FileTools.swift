@@ -144,6 +144,8 @@ public struct MaiFileWorkspaceTool: AgentTool {
 
   public func call(arguments: JSONValue, context: ToolExecutionContext) async throws -> ToolOutput {
     var arguments = arguments.objectValue ?? [:]
+    let indexWholeFile = IndexedSourceScope.current != nil && arguments["offset"] == nil
+      && arguments["max_bytes"] == nil && arguments["start_line"] == nil && arguments["end_line"] == nil
     if operation == .read, arguments["reads"] == nil,
       arguments["start_line"] == nil, arguments["end_line"] == nil,
       arguments["max_bytes"] == nil, let limit = context.suggestedOutputBytes {
@@ -186,7 +188,8 @@ public struct MaiFileWorkspaceTool: AgentTool {
       case .grep:
         return try await workspace.grep(arguments)
       case .read:
-        var output = try await workspace.read(arguments, ocrProvider: ocrProvider)
+        var output = try await workspace.read(
+          arguments, ocrProvider: ocrProvider, indexWholeFile: indexWholeFile)
         if let page = output.structuredContent?.objectValue,
           page["truncated"]?.boolValue == true, let next = page["nextOffset"]?.intValue {
           let path = page["path"]?.compactJSONString ?? "the same path"
@@ -1127,7 +1130,24 @@ struct MaiFileWorkspace: Sendable {
     case auto, markdown, text
   }
 
-  func read(_ arguments: [String: JSONValue], ocrProvider: (any OCRProvider)?) async throws -> ToolOutput {
+  private struct FileVersion: Equatable, Sendable {
+    let modified: Date
+    let size: UInt64
+    let inode: UInt64?
+
+    init?(_ file: URL) {
+      guard let attributes = try? FileManager.default.attributesOfItem(atPath: file.path),
+        let date = attributes[.modificationDate] as? Date,
+        let bytes = attributes[.size] as? NSNumber else { return nil }
+      modified = date
+      size = bytes.uint64Value
+      inode = (attributes[.systemFileNumber] as? NSNumber)?.uint64Value
+    }
+  }
+
+  func read(
+    _ arguments: [String: JSONValue], ocrProvider: (any OCRProvider)?, indexWholeFile: Bool = false
+  ) async throws -> ToolOutput {
     let lineRead = arguments["start_line"] != nil || arguments["end_line"] != nil
     if lineRead && (arguments["offset"] != nil || arguments["max_bytes"] != nil) {
       throw MaiFileWorkspaceError.mixedReadWindows
@@ -1143,6 +1163,7 @@ struct MaiFileWorkspace: Sendable {
     else {
       throw MaiFileWorkspaceError.notFile(displayPath(rawPath))
     }
+    let version = indexWholeFile ? FileVersion(file) : nil
     let attachment = try await convertedDocument(at: file, format: format, ocrProvider: ocrProvider)
     try Task.checkCancellation()
     let content: FileContent
@@ -1161,7 +1182,25 @@ struct MaiFileWorkspace: Sendable {
       }
       return try readLines(text, path: rawPath, arguments: arguments)
     }
-    let window = try textWindow(data, arguments: arguments, path: rawPath)
+    // A caller asking for an explicit range authorizes only that range.
+    // Revalidate the path, policy revision and file version before each recall.
+    var page = arguments
+    var indexedID: String?
+    if let version, let scope = IndexedSourceScope.current,
+      data.count > min(scope.byteBudget, 2048), data.count <= 32_000_000,
+      let fullText = String(data: data, encoding: .utf8), FileVersion(file) == version {
+      let revision = configuration.confirmedPolicyRevision
+      indexedID = await scope.retain(label: file.path, text: fullText) {
+        configuration.pathAccessPolicy?.snapshot().revision == revision
+          && (try? resolve(rawPath, allowRoot: false, mustExist: true)) == file
+          && FileManager.default.isReadableFile(atPath: file.path)
+          && FileVersion(file) == version
+      }
+      if indexedID != nil {
+        page["max_bytes"] = .integer(min(640, arguments["max_bytes"]?.intValue ?? 640))
+      }
+    }
+    let window = try textWindow(data, arguments: page, path: rawPath)
     var metadata: [String: JSONValue] = [
       "path": .string(displayPath(rawPath)),
       "format": .string(format.rawValue),
@@ -1176,6 +1215,10 @@ struct MaiFileWorkspace: Sendable {
       metadata["conversion"] = attachment.note.map(JSONValue.string) ?? .null
     }
     var parts: [ContentPart] = [.file(FileContent(name: content.name, mimeType: content.mimeType, text: window.text))]
+    if let indexedID {
+      metadata["indexed_source"] = .string(indexedID)
+      parts.insert(.text("File: \(displayPath(rawPath)), \(data.count) bytes. Search the full text with context_recall source_id \(indexedID) and batched queries."), at: 0)
+    }
     if attachment == nil, (arguments["offset"]?.intValue ?? 0) == 0,
       window.offset == 0, window.nextOffset == data.count
     {
