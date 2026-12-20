@@ -37,11 +37,12 @@ func indexedBatchRecall() async throws {
   AgentRollingContext.projectSources(&projected, activeTaskID: nil, batchBytes: 1200)
   let scope = IndexedSourceScope(store: IndexedSources(), owner: "chat", byteBudget: 1200)
   for message in projected {
-    #expect(message.text.contains(message.id))
-    #expect(message.text.utf8.count <= 600)
+    let preview = try #require(message.toolResults.first)
+    #expect(preview.text.contains(message.id))
+    #expect(preview.text.utf8.count <= 600)
     let args: [String: JSONValue] = ["id": .string(message.id), "queries": .array([.string("answer")])]
     let result = try await scope.recall(args, in: original)
-    #expect(result.text.contains("answer-" + message.toolResults[0].callID))
+    #expect(result.text.contains("answer-" + preview.callID))
     let removed = try await scope.recall(args, in: [])
     #expect(removed.isError)
   }
