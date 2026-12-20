@@ -38,10 +38,10 @@ final class MacVoice {
     let command = words.dropFirst().joined(separator: " ").lowercased()
     switch command {
     case "off", "stop": stop()
-    case "pause": pause()
+    case "pause", "mute": pause()
     case "discard", "cancel": discard()
     case "send": finishCapture()
-    case "resume", "record":
+    case "resume", "record", "unmute":
       if isActive, state != .error { resume() }
       else if !conversation.busy || submitting || conversation.canUseVoiceAgent { start(.conversation, in: conversation) }
     case "" where isActive: stop()
@@ -54,7 +54,7 @@ final class MacVoice {
         : ["walkie-talkie", "walkie", "ptt"].contains(command) ? .walkieTalkie : .conversation
       start(mode, in: conversation)
     default:
-      conversation.error = "/voice [on | off | realtime | walkie-talkie | dictate | pause | resume | send | discard]. Control-Space records/sends, Control-T sends, Control-G discards."
+      conversation.error = "/voice [on | off | realtime | walkie-talkie | dictate | pause | resume | mute | unmute | send | discard]. Control-Space records/sends, Control-T sends, Control-G discards."
     }
     return true
   }

@@ -54,9 +54,10 @@ def main():
         for _, message in invalid:
             assert message in output, (message, output)
         assert config.read_text() == before, ('An invalid setting modified the config', before, config.read_text())
-        output = run_repl(args, ['/voice ' + c for c in ('send', 'resume', 'record', 'discard', 'pause', 'cancel')]
+        controls = ('send', 'resume', 'record', 'discard', 'pause', 'cancel', 'mute', 'unmute')
+        output = run_repl(args, ['/voice ' + c for c in controls]
                           + ['/voice typo', '/voice status', '/set voice.speed', '/set voice.captureCommand'], cwd=root, env=env)
-        for command in ('send', 'resume', 'record', 'discard', 'pause', 'cancel'):
+        for command in controls:
             assert f'Cannot {command}: voice is off' in output, output
         assert "Unknown command 'typo'" in output and 'Configured: mode=' in output, output
         assert 'Range: 0.25–4' in output and 'raw 16 kHz' in output, output
@@ -121,6 +122,10 @@ def main():
             wait('Voice: listening')
             send('/voice resume')
             wait('already recording')
+            send('/voice mute')
+            wait('walkie-talkie · paused')
+            send('/voice unmute')
+            wait('walkie-talkie · listening')
             send('/voice pause')
             wait('walkie-talkie · paused')
             send('/voice send')

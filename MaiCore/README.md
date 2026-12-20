@@ -2380,8 +2380,9 @@ such as `myai::auto` to select a provider's own model named `auto`.
 transcription and sends the utterance. Ctrl+G or `/voice discard` drops the current
 recording and partial transcript without sending, then pauses voice. Ctrl+Space
 and Ctrl+G preserve your typed draft. Ctrl+Space also starts another recording
-or interrupts the voice reply to let you speak. `/voice pause`
-mutes capture and playback; `/voice off` stops the voice agent. A dedicated status
+or interrupts the voice reply to let you speak. `/voice mute` (or `/voice pause`)
+stops capture and playback. `/voice unmute` (or `/voice resume`) starts recording
+again. `/voice off` stops the voice agent. A dedicated status
 row shows recording, level, partial native transcription, thinking, speech, pause,
 and errors. Capture pauses during playback to avoid transcribing the speakers.
 This supports parallel text and voice conversations, with alternating microphone
@@ -2486,7 +2487,7 @@ without shell expansion. For example:
 On macOS, `system` input uses Apple's on-device Speech recognizer with live
 partial transcripts, microphone energy detection and final recognition at the
 end of the utterance. Install the recognition language in macOS and grant
-Microphone and Speech Recognition access. `system` output uses native speech
+Microphone access to your terminal. `system` output uses native speech
 synthesis with `voice.language` and an optional voice identifier in `voice.voice`.
 SwiftPM embeds the required privacy descriptions in the CLI; custom executable
 packaging must preserve these. Native audio is registered by the `org.mai.voice`

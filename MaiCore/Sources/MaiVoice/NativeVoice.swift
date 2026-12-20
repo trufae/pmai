@@ -113,15 +113,23 @@
         )
       }
       let microphone = await AVCaptureDevice.requestAccess(for: .audio)
-      let authorized = await withCheckedContinuation { continuation in
-        SFSpeechRecognizer.requestAuthorization(
-          NativeVoiceCallbacks.authorizationReply { continuation.resume(returning: $0) })
+      // macOS attributes CLI permission prompts to the terminal. Asking for
+      // speech authorization can abort the process if the host lacks the usage
+      // string. CLI recognition is strictly on-device (see the request below).
+      if microphone, Bundle.main.bundleURL.pathExtension == "app" {
+        let authorized = await withCheckedContinuation { continuation in
+          SFSpeechRecognizer.requestAuthorization(
+            NativeVoiceCallbacks.authorizationReply { continuation.resume(returning: $0) })
+        }
+        guard authorized else {
+          throw VoiceError.unavailable("Allow Speech Recognition access in macOS Privacy & Security settings.")
+        }
       }
       try Task.checkCancellation()
       guard generation == self.generation else { throw CancellationError() }
-      guard microphone, authorized else {
+      guard microphone else {
         throw VoiceError.unavailable(
-          "Allow microphone and Speech Recognition access in macOS Privacy & Security settings.")
+          "Allow microphone access in macOS Privacy & Security settings.")
       }
       guard recognizer.isAvailable else {
         throw VoiceError.unavailable(

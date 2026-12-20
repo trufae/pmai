@@ -11,7 +11,8 @@ extension MaiCLI {
     /voice send             Finish transcription and send
     /voice discard          Discard capture/transcript and pause (Ctrl+G)
     Ctrl+Space              Start recording, or send the current recording
-    /voice pause            Mute capture and stop speech
+    /voice pause|mute       Mute capture and stop speech
+    /voice unmute           Resume recording
     /voice off              Stop voice and its agent
     /voice status           Show active settings, state, agent PID and last error
     /voice voices [FILTER]  List available speech voice IDs and languages

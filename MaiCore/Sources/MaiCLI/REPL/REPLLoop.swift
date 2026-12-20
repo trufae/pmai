@@ -3579,7 +3579,7 @@ extension MaiCLI {
         }
         return
       }
-      if ["discard", "cancel", "pause", "send", "record", "resume"].contains(command), voiceSession == nil {
+      if ["discard", "cancel", "pause", "mute", "send", "record", "resume", "unmute"].contains(command), voiceSession == nil {
         await terminal.line("voice: Cannot \(command): voice is off. Start with /voice on, /voice realtime, or /voice walkie-talkie.", to: .standardError)
         return
       }
@@ -3592,7 +3592,11 @@ extension MaiCLI {
         }
         return
       }
-      if command == "pause" { await voiceSession?.pause(); return }
+      if command == "pause" || command == "mute" {
+        voiceResumeAfterCancel = false
+        await voiceSession?.pause()
+        return
+      }
       if command == "send", let voiceSession {
         guard await voiceSession.state == .listening else {
           await terminal.line("voice: Nothing to send while \(await voiceSession.state.rawValue). Use /voice record to begin recording.", to: .standardError)
@@ -3600,7 +3604,7 @@ extension MaiCLI {
         }
         await voiceSession.send(); return
       }
-      if ["record", "resume"].contains(command), let voiceSession {
+      if ["record", "resume", "unmute"].contains(command), let voiceSession {
         if await voiceSession.state == .listening {
           await terminal.line("Voice is already recording. Use /voice send or /voice discard.")
           return

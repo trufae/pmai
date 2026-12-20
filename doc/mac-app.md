@@ -161,6 +161,7 @@ transcription stays on device and requires an installed recognition language.
 
 `/voice` toggles conversation mode. `/voice on`, `off`, `pause`, `resume`, `send`,
 `discard`, `realtime`, `walkie-talkie`, and `dictate` also work in the composer.
+`/voice mute` and `/voice unmute` are aliases for pause and resume.
 **Control-Space** records/sends, **Control-T** sends the current voice turn, and
 **Control-G** discards it. The **Voice** menu exposes these controls. On current
 pmai hosts, voice uses a separate agent with access to the text conversation,
