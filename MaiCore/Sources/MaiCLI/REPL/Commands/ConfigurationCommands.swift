@@ -302,6 +302,7 @@ extension MaiCLI {
     "ctx.compact": "ctx.compact",
     "ctx.background": "ctx.background",
     "ctx.recent": "ctx.recent",
+    "ctx.sources": "ctx.sources",
     "ctx.window": "ctx.window",
   ]
 
@@ -545,6 +546,7 @@ extension MaiCLI {
       "ctx.compact = \(autocompactSetting(profile.autocompact))",
       "ctx.background = \(profile.autocompact.background ? "on" : "off")",
       "ctx.recent = \(profile.autocompact.preserveRecentTokens.map(String.init) ?? "auto")",
+      "ctx.sources = \(profile.options.indexedSources == true ? "indexed" : "off")",
       "ctx.window = \(profile.options.contextWindowTokens.map(String.init) ?? "auto")",
       "ctx.strategy = \(profile.context.rawValue)",
     ]
@@ -777,6 +779,7 @@ extension MaiCLI {
       case "retry.delay": durationSetting(retry.delaySeconds)
       case "ctx.background": autocompact.background ? "on" : "off"
       case "ctx.recent": autocompact.preserveRecentTokens.map(String.init) ?? "auto"
+      case "ctx.sources": options.indexedSources == true ? "indexed" : "off"
       case "ctx.window": options.contextWindowTokens.map(String.init) ?? "auto"
       default: autocompactSetting(autocompact)
       }
@@ -798,6 +801,12 @@ extension MaiCLI {
         return
       }
       autocompact.background = raw == "on" || raw == "true"
+    case "ctx.sources":
+      guard raw == "off" || raw == "indexed" else {
+        await terminal.line("Usage: /set ctx.sources <off|indexed>")
+        return
+      }
+      options.indexedSources = raw == "indexed" ? true : nil
     case "ctx.window":
       if raw == "auto" {
         options.contextWindowTokens = nil
@@ -848,6 +857,9 @@ extension MaiCLI {
     session.profile.options = options
     session.touch()
     var notes: [String] = []
+    if key == "ctx.sources", options.indexedSources == true {
+      notes.append("Keep context_recall enabled to search large tool results and in-memory sources.")
+    }
     if key == "ctx.compact", autocompact.isEnabled {
       notes.append(
         "Before a model turn at about \(autocompact.tokens) tokens, choose pruning old tool output, summarizing older context, keeping context, or stopping. The newest exchange is kept verbatim."

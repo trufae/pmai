@@ -191,9 +191,11 @@ def main():
         provider = next(p for p in saved['providers'] if p['id'] == 'local')
         assert provider['apiKeyFile'] == str(key_file), provider
         assert 'ctx.strategy = adaptive' in run(['/set ctx.strategy'])
-        run(['/set ctx.strategy cache'])
+        run(['/set ctx.strategy cache', '/set ctx.sources indexed'])
         assert 'ctx.strategy = cache' in run(['/set ctx.strategy'])
-        run(['/reset ctx.strategy'])
+        assert 'ctx.sources = indexed' in run(['/set ctx.sources'])
+        run(['/reset ctx.strategy', '/reset ctx.sources'])
+        assert 'ctx.sources = off' in run(['/set ctx.sources'])
         assert 'ctx.strategy = adaptive' in run(['/set ctx.strategy'])
         run(['/model'])  # Normalize the newly created task agents' named prompts.
         original = config.read_bytes()

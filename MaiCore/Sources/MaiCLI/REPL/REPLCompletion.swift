@@ -96,6 +96,7 @@ extension MaiCLI {
       "/set ctx.compact off",
       "/set ctx.background ", "/set ctx.background on", "/set ctx.background off",
       "/set ctx.recent ", "/set ctx.recent auto",
+      "/set ctx.sources ", "/set ctx.sources off", "/set ctx.sources indexed",
       "/set ctx.window ", "/set ctx.window auto", "/set usage.warn ",
       "/set ctx.strategy ", "/set ctx.strategy cache", "/set ctx.strategy size", "/set ctx.strategy smart",
       "/set ctx.strategy tools",

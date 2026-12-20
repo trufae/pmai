@@ -896,6 +896,7 @@ extension MaiCLI {
       /set ctx.compact <off|N|Nk>  Prompt to prune tool output or summarize older context at ~N tokens
       /set ctx.recent <auto|N|Nk>  Recent tokens kept verbatim when summarizing (auto: up to 8k)
       /set ctx.background <on|off>  Prepare adaptive context briefs in the background (on by default)
+      /set ctx.sources <off|indexed>  Search large files, web pages and tool results via context_recall
       /set ctx.window <auto|N|Nk>  Model context size including reply space (e.g. 32768)
       /set ctx.strategy <\(AgentContextMode.allCases.map(\.rawValue).joined(separator: "|"))>  Choose the working context strategy
       /set export.                 List document export settings

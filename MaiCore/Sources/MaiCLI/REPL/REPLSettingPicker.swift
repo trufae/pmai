@@ -41,6 +41,7 @@ struct REPLSettingPicker {
     if spaceToggles { return current == "true" || current == "false" ? ["false", "true"] : ["off", "on"] }
     return switch key {
     case "acp.context", "acp.prompt": ["agent", "replace"]
+    case "ctx.sources": ["off", "indexed"]
     case "ctx.strategy": AgentContextMode.allCases.map(\.rawValue)
     case "delegation": ["off", "subagent"]
     case "http.transport":
