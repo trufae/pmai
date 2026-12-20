@@ -1401,7 +1401,7 @@ plugin API. Older native plugins without group metadata are grouped by their
 tool-name prefix and described by the first sentence of each tool. MaiCore's
 runtime-native families come with a description of their own that says what
 they are for and how the tools work together: `subagent_start`, `subagent_status`,
-`subagent_result`, and `subagent_stop` form the `agents` group, the `chats_*` tools
+`subagent_message`, `subagent_result`, and `subagent_stop` form the `agents` group, the `chats_*` tools
 `chats`, the `todo_*` tools `todo`, the `context_*` tools `context`, and the
 `skills_*` tools `skills` (`AgentRuntime.builtInToolGroups`); enable or
 disable each group independently on each agent.
@@ -1695,7 +1695,8 @@ Markdown task list (`- [ ] pending`, `- [x] done`); PocketMai keeps one in its
 Todo tool settings. The item, the Markdown form, and the tools live in
 `AgentTodo.swift`, so both hosts behave the same.
 
-`todo_list` shows the numbered list, `todo_add` appends pending items (one per
+`todo_list` shows the numbered list. Pass `pending: true` to omit completed
+items and keep the original numbers. `todo_add` appends pending items (one per
 line adds several at once), and `todo_done` ticks off one or several by number
 or title fragment, separated by commas or newlines. Both answer in one line,
 not with the whole list, and their descriptions tell the model to plan only
@@ -1896,7 +1897,10 @@ agent's `limits.maxSubagents` above zero. `subagent_start` takes a three-part br
 answer unless `wait` is false. An optional `title` explains why the child is
 running in `/jobs` and `subagent_status`; it defaults to a summary of `task` and
 is saved with the job. The title stays visible alongside the current activity.
-`subagent_status` lists the caller's children without waiting. `subagent_result`
+`subagent_status` lists children, shows a nested tree with `tree: true`, or searches
+one child's context with `pid` and `recall`. `subagent_message` queues a follow-up
+for a live descendant. [Examples](../doc/agents.md#following-up-on-a-delegated-task)
+show how to steer a job and retrieve evidence. `subagent_result`
 collects a background answer, and `subagent_stop` cancels a subtree. A caller
 may address pids inside its subtree. The former `agent_*` names, `spawn_agent`,
 and `agent_launch` remain callable as aliases.
@@ -1918,11 +1922,11 @@ MaiCore's built-in text and are editable with `/edit delegation` and
 `/edit worker`. See `doc/agents.md` for the design behind all of this.
 
 The tool family itself lives in `AgentProcessTools`, apart from the runtime,
-so a host with a tool loop of its own offers the same four tools over the
+so a host with a tool loop of its own offers the same tools over the
 same `AgentSupervisor`: `definitions(offering:delegating:)` builds the
 schemas, `StartArguments` parses a call, `register` and `run` (or `launch`,
 which does both in a task of its own) put a child in the table and record how
-it ended, and `status`, `result`, and `stop` answer the other three calls.
+it ended, and `status`, `message`, `result`, and `stop` handle the other calls.
 `AgentSupervisor.complete` marks a host-driven process idle between turns.
 PocketMai runs its children this way — each one an isolated run of its own
 tool loop in a Swift task — and `AgentRuntime` uses the same code for the
