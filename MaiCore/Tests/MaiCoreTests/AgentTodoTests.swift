@@ -86,6 +86,11 @@ func todoMatching() {
   #expect(list.add("run tests") == nil)
   #expect(list.add("Write tests") != nil)
   #expect(list.items.count == 4)
+  let pending = MaiTodoTools.execute(name: "todo_list", arguments: ["pending": .bool(true)], list: &list)
+  #expect(!pending.contains("1. [x]"))
+  #expect(pending.contains("4. [ ] Write tests"))
+  _ = MaiTodoTools.execute(name: "todo_done", arguments: ["task": .string("Write tests")], list: &list)
+  #expect(list.items[3].isDone)
 }
 
 @Test("Removing an item drops it and renumbers the rest")
@@ -201,6 +206,11 @@ func todoFileBackedTools() async throws {
     arguments: .object(["task": .string("announce")]), context: context)
   #expect(done.text.hasPrefix("Done: Announce it"))
   #expect(try String(contentsOf: url, encoding: .utf8) == "- [ ] Ship it\n- [x] Announce it\n")
+
+  let remaining = try await byName["todo_list"]!.call(
+    arguments: .object(["pending": .bool(true)]), context: context)
+  #expect(remaining.text.contains("1. [ ] Ship it"))
+  #expect(!remaining.text.contains("Announce it"))
 
   let missing = try await byName["todo_done"]!.call(
     arguments: .object(["task": .string("nothing")]), context: context)
