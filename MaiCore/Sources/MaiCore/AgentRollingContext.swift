@@ -88,6 +88,45 @@ enum AgentRollingContext {
     return Projection(messages: projection.messages, omitted: older.count, tokens: tokens, clippedResults: clippedResults)
   }
 
+  /// Allocate roughly 1/16 of a window per tool batch and retain up to
+  /// four such batches of bodies. Only change the provider's copy. The
+  /// transcript keeps the exact structured data, commands and attachments.
+  static func sourceBudget(window: Int?) -> Int {
+    min(24_000, max(768, (window ?? 16_384) / 16 * 3))
+  }
+
+  static func projectSources(
+    _ messages: inout [AgentMessage], activeTaskID: String?, batchBytes: Int
+  ) {
+    let protected = AgentPromptContext.protectedInstructionMessageIDs(
+      in: messages, activeTaskID: activeTaskID)
+    let recalls = MaiContextTools.recallCallIDs(in: messages)
+    var remaining = batchBytes * 4
+    var upper = messages.endIndex
+    while upper > 0 {
+      guard messages[upper - 1].role == .tool else { upper -= 1; continue }
+      var lower = upper - 1
+      while lower > 0 && messages[lower - 1].role == .tool { lower -= 1 }
+      let count = messages[lower..<upper].reduce(0) { $0 + $1.toolResults.count }
+      let share = max(192, min(remaining, batchBytes) / max(1, count))
+      for index in lower..<upper where !protected.contains(messages[index].id) {
+        let id = messages[index].id
+        messages[index].content = messages[index].content.map { part in
+          guard case .toolResult(var result) = part else { return part }
+          let body = AgentSmartContextPrompt.describe(part)
+          remaining = max(0, remaining - min(share, body.utf8.count))
+          guard body.utf8.count > share, !recalls.contains(result.callID) else { return part }
+          let reference = "\n[Excerpt. Search with context_recall id \(id) and queries, or page by offset.]"
+          result.content = [.text(excerpt(body, bytes: max(64, share - reference.utf8.count)) + reference)]
+            + result.content.flatMap(AgentSmartContextPrompt.binaryAttachments)
+          result.structuredContent = nil
+          return .toolResult(result)
+        }
+      }
+      upper = lower
+    }
+  }
+
   /// As a last resort, provide a readable page of a result that cannot fit.
   /// Keep the call ID, error flag, attachments and all recorded source data.
   private static func boundToolResults(

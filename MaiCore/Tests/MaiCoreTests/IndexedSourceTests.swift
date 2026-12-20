@@ -25,3 +25,24 @@ func indexedSourceIsolation() async throws {
   let expired = try await store.recall(owner: "a", id: id, queries: [], offset: 0, limit: 128)
   #expect(expired.isError)
 }
+
+@Test("A batch of large tool results remains searchable after the prompt is shortened")
+func indexedBatchRecall() async throws {
+  let body = String(repeating: "padding\n", count: 300)
+  let original = ["one", "two"].map { id in
+    AgentMessage(role: .tool, content: [.toolResult(ToolResult(
+      callID: id, text: body + "answer-\(id)\n" + body))])
+  }
+  var projected = original
+  AgentRollingContext.projectSources(&projected, activeTaskID: nil, batchBytes: 1200)
+  let scope = IndexedSourceScope(store: IndexedSources(), owner: "chat", byteBudget: 1200)
+  for message in projected {
+    #expect(message.text.contains(message.id))
+    #expect(message.text.utf8.count <= 600)
+    let args: [String: JSONValue] = ["id": .string(message.id), "queries": .array([.string("answer")])]
+    let result = try await scope.recall(args, in: original)
+    #expect(result.text.contains("answer-" + message.toolResults[0].callID))
+    let removed = try await scope.recall(args, in: [])
+    #expect(removed.isError)
+  }
+}

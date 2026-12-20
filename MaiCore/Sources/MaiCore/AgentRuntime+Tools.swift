@@ -438,12 +438,17 @@ extension AgentRuntime {
               callRequest.autocompact.isEnabled ? callRequest.autocompact.tokens : Int.max,
               Self.inputTokenBudget(window: $0, options: callRequest.options))
           } ?? callRequest.autocompact.tokens
-        let suggestedOutputBytes = ToolExecutionContext.suggestedOutputBytes(
+        var suggestedOutputBytes = ToolExecutionContext.suggestedOutputBytes(
           contextTokens: outputThreshold, usedTokens: usedTokens,
           toolCalls: calls.count)
+        let callDefinitions = try visibleDefinitions(for: callRequest, depth: depth)
+        if callRequest.options.indexedSources == true,
+          callDefinitions.contains(MaiContextTools.indexedRecallDefinition) {
+          let share = max(256, AgentRollingContext.sourceBudget(window: window) / calls.count)
+          suggestedOutputBytes = min(suggestedOutputBytes ?? share, share)
+        }
         let execution = ToolExecutionContext(
           run: context, modelTurn: modelTurn, suggestedOutputBytes: suggestedOutputBytes)
-        let callDefinitions = try visibleDefinitions(for: callRequest, depth: depth)
         let name = AgentProcessTools.canonicalName(call.name)
         let target = callRequest.usesToolProxy && name == ToolProxy.callName
           ? ToolProxy.resolveCall(arguments: call.arguments.objectValue ?? [:], definitions: callDefinitions).call
