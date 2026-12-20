@@ -336,3 +336,44 @@ func webFetchPrunesPreviousBodies() {
   #expect(messages[4].toolResults[0].text == String(repeating: "x", count: 2000))
   #expect(AgentContextPruning.prune(&messages) == nil)
 }
+
+@Test("Indexed web fetch follows two references beyond the preview without downloading again")
+func webFetchIndexedRecall() async throws {
+  let fixture = FetchFixture(body: "See A47 and B19\n" + String(repeating: "other\n", count: 180)
+    + "A47 capacity 29\nB19 reduction 6")
+  defer { fixture.remove() }
+  let runtime = AgentRuntime(approvalHandler: AllowAllApprovals())
+  try await runtime.register(IndexedWebProvider(url: fixture.url))
+  try await runtime.register(tool: MaiWebFetchTool(service: fixture.service()))
+  try await runtime.register(tools: MaiContextTools.makeTools(supervisor: runtime.supervisor))
+  let result = try await runtime.run(AgentRequest(
+    provider: "indexed-web", model: "fixture", messages: [.user("Look up the rules")],
+    toolNames: [MaiWebFetchTool.name, MaiContextTools.recallName],
+    options: GenerationOptions(contextWindowTokens: 16_384, indexedSources: true),
+    limits: AgentRunLimits(maxModelTurns: 3, maxToolCalls: 2)))
+  #expect(result.response.text.contains("A47 capacity 29"))
+  #expect(result.response.text.contains("B19 reduction 6"))
+  #expect(fixture.requests == 1)
+}
+
+private struct IndexedWebProvider: ChatProvider {
+  let descriptor = ProviderDescriptor(id: "indexed-web", displayName: "Indexed web", capabilities: [.nativeToolCalling])
+  let url: String
+
+  func complete(_ request: ProviderRequest, emit: @escaping ProviderEventHandler) async throws -> ProviderResponse {
+    let results = request.messages.flatMap(\.toolResults)
+    let call: ToolCall
+    if results.isEmpty {
+      call = ToolCall(id: "fetch", name: MaiWebFetchTool.name, arguments: .object(["url": .string(url)]))
+    } else if results.count == 1 {
+      #expect(!results[0].text.contains("capacity 29"))
+      let id = try #require(results[0].structuredContent?.objectValue?["source_id"])
+      call = ToolCall(id: "search", name: MaiContextTools.recallName, arguments: .object([
+        "source_id": id, "queries": .array([.string("A47"), .string("B19")]),
+      ]))
+    } else {
+      return ProviderResponse(message: .assistant(results[1].text), stopReason: .stop)
+    }
+    return ProviderResponse(message: AgentMessage(role: .assistant, content: [.toolCall(call)]), stopReason: .toolCall)
+  }
+}

@@ -31,11 +31,17 @@ package actor IndexedSources {
   }
 
   package func retain(
-    owner: String, label: String, text: String, valid: @escaping Validation = { true }
+    owner: String, label: String, text: String, sourceID: String? = nil, valid: @escaping Validation = { true }
   ) -> String? {
     let size = text.utf8.count
     guard size > 0, size <= capacity else { return nil }
-    if let id = recent.last(where: { id in
+    if let sourceID, let existing = snapshots[sourceID] {
+      guard existing.owner == owner else { return nil }
+      recent.removeAll { $0 == sourceID }
+      recent.append(sourceID)
+      return sourceID
+    }
+    if sourceID == nil, let id = recent.last(where: { id in
       guard let old = snapshots[id], old.owner == owner, old.label == label,
         old.text.utf8.count == size else { return false }
       return old.text.utf8.elementsEqual(text.utf8) && old.valid()
@@ -47,7 +53,7 @@ package actor IndexedSources {
     while let oldest = recent.first, bytes > capacity - size || recent.count >= 32 {
       remove(oldest)
     }
-    let id = UUID().uuidString
+    let id = sourceID ?? UUID().uuidString
     snapshots[id] = Snapshot(owner: owner, label: label, text: text, valid: valid)
     bytes += size
     recent.append(id)
@@ -173,9 +179,9 @@ package struct IndexedSourceScope: Sendable {
   package let byteBudget: Int
 
   package func retain(
-    label: String, text: String, valid: @escaping IndexedSources.Validation = { true }
+    label: String, text: String, sourceID: String? = nil, valid: @escaping IndexedSources.Validation = { true }
   ) async -> String? {
-    await store.retain(owner: owner, label: label, text: text, valid: valid)
+    await store.retain(owner: owner, label: label, text: text, sourceID: sourceID, valid: valid)
   }
 
   func recall(_ args: [String: JSONValue], in transcript: [AgentMessage]) async throws -> ToolOutput {

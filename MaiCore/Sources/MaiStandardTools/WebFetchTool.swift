@@ -166,7 +166,10 @@ public struct MaiWebFetchTool: AgentTool {
 
   public func call(arguments: JSONValue, context: ToolExecutionContext) async throws -> ToolOutput {
     var values = arguments.objectValue ?? [:]
-    if values["max_bytes"] == nil, let limit = context.suggestedOutputBytes {
+    if IndexedSourceScope.current != nil, values["url"] != nil, values["max_bytes"] == nil,
+      values["offset"] == nil, values["query"] == nil {
+      values["max_bytes"] = .integer(min(640, context.suggestedOutputBytes ?? 640))
+    } else if values["max_bytes"] == nil, let limit = context.suggestedOutputBytes {
       values["max_bytes"] = .integer(min(16_000, max(4, limit)))
     }
     return try await service.fetch(arguments: values)
@@ -320,25 +323,36 @@ public actor MaiWebFetchService {
     var header = "Web Fetch tool (url: \"\(source.url)\"):\nsource_id: \(sourceID)\nBytes \(start)-\(end) of \(source.bytes); nextOffset: \(end)."
     let title = String(source.content.title.prefix(512))
     if !title.isEmpty { header += "\nTitle: \(title)" }
-    if limit == 0 {
+    var indexedID: String?
+    if let scope = IndexedSourceScope.current, source.bytes > limit {
+      indexedID = await scope.retain(label: source.url, text: source.content.text, sourceID: sourceID)
+    }
+    if indexedID != nil && !query.isEmpty && matchOffset == nil && limit > 0 {
+      header += "\nNo matches at or after offset \(offset)."
+    }
+    if indexedID != nil {
+      header += "\nSearch the full page with context_recall using this source_id and queries together. Use web_fetch offset \(end) for the next byte page."
+    } else if limit == 0 {
       header += "\nMetadata only. Read this source_id with query or a positive max_bytes, or pass it to a child agent for extraction."
     } else if !query.isEmpty, matchOffset == nil {
       header += "\nNo matches at or after offset \(offset)."
     } else if end < source.bytes {
       header += "\nMore content is available: call web_fetch with this source_id and offset \(end), or narrow it with query."
     }
+    var metadata: [String: JSONValue] = [
+      "tool": .string(MaiWebFetchTool.name), "source_id": .string(sourceID), "url": .string(source.url),
+      "totalBytes": .integer(source.bytes), "offset": .integer(start),
+      "nextOffset": .integer(end), "truncated": .bool(end < source.bytes),
+      "matchOffset": matchOffset.map(JSONValue.integer) ?? .null,
+    ]
+    metadata["indexed_source"] = indexedID.map(JSONValue.string)
     return ToolOutput(
       content: [
         .text(header),
         .resource(
           ResourceContent(uri: source.url, name: title, mimeType: source.content.mimeType, text: text)),
       ],
-      structuredContent: .object([
-        "tool": .string(MaiWebFetchTool.name), "source_id": .string(sourceID), "url": .string(source.url),
-        "totalBytes": .integer(source.bytes), "offset": .integer(start),
-        "nextOffset": .integer(end), "truncated": .bool(end < source.bytes),
-        "matchOffset": matchOffset.map(JSONValue.integer) ?? .null,
-      ]))
+      structuredContent: .object(metadata))
   }
 
   private static func normalizedURL(from raw: String) -> URL? {
