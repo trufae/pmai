@@ -1,0 +1,27 @@
+import Testing
+@testable import MaiCore
+
+@Test("Source recall follows references to definitions and preserves Unicode offsets")
+func indexedSourceRecall() async throws {
+  let store = IndexedSources()
+  let text = "🦊 rule: Q18 and H92\nold note\nQ18 standard capacity 29\nH92 holiday reduction 6"
+  let id = try #require(await store.retain(owner: "a", label: "guide", text: text))
+  let hits = try await store.recall(owner: "a", id: id, queries: ["Q18", "H92"], offset: 0, limit: 900)
+  #expect(hits.text.contains("L3 @29: Q18 standard capacity 29"))
+  #expect(hits.text.contains("L4 @54: H92 holiday reduction 6"))
+  let ranked = try await store.recall(owner: "a", id: id, queries: ["reduction holiday"], offset: 0, limit: 900)
+  #expect(ranked.text.contains("H92 holiday reduction"))
+  let page = try await store.recall(owner: "a", id: id, queries: [], offset: 54, limit: 128)
+  #expect(page.text.contains("H92 holiday reduction 6"))
+}
+
+@Test("A source cannot be read from another session or after eviction")
+func indexedSourceIsolation() async throws {
+  let store = IndexedSources(capacity: 8)
+  let id = try #require(await store.retain(owner: "a", label: "one", text: "private"))
+  let other = try await store.recall(owner: "b", id: id, queries: [], offset: 0, limit: 128)
+  #expect(other.isError)
+  _ = await store.retain(owner: "a", label: "two", text: "next")
+  let expired = try await store.recall(owner: "a", id: id, queries: [], offset: 0, limit: 128)
+  #expect(expired.isError)
+}
