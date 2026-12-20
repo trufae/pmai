@@ -15,6 +15,9 @@ extension MaiCLI {
   static func handleWorkspaceChatCommand(
     _ argument: String,
     store: AgentChatStore,
+    home: AgentHome,
+    project: AgentProject,
+    configurationPath: String?,
     session: inout REPLSession,
     workspace: inout AgentChatWorkspace,
     chatTitles: inout [UUID: String],
@@ -105,6 +108,32 @@ extension MaiCLI {
       }
       await terminal.line(
         try chatInfo(loadWorkspaceChat(chat, from: store), workspace: workspace, selectedID: session.id))
+    case "resume":
+      guard let chat = rest.isEmpty ? session.chat : resolveChat(rest, in: workspace) else {
+        await terminal.line("Usage: /chat resume [INDEX|ID|TITLE]")
+        return
+      }
+      guard store.fileExists(for: chat.id) else {
+        await terminal.line("This chat hasn't been saved yet. Send a message or rename it first.")
+        return
+      }
+      var command = "pmai -C \(shellQuote(project.workingDirectory))"
+      var environment = ProcessInfo.processInfo.environment
+      environment.removeValue(forKey: AgentHome.environmentVariable)
+      if home.rootURL.path != AgentHome.resolve(environment: environment).rootURL.path {
+        command += " --home \(shellQuote(home.rootURL.path))"
+      }
+      if store.directoryURL.path != home.chatStore(for: project).directoryURL.path {
+        command += " --state \(shellQuote(store.directoryURL.path))"
+      }
+      if let configurationPath {
+        let path = URL(fileURLWithPath: configurationPath).standardizedFileURL.path
+        let local = URL(fileURLWithPath: project.workingDirectory).appendingPathComponent("pmai.json")
+        if path != local.path && path != home.configurationFileURL().path {
+          command += " --config \(shellQuote(path))"
+        }
+      }
+      await terminal.line("\(command) --resume \(chat.id.uuidString)")
     case "session":
       switch rest.lowercased() {
       case "":

@@ -199,7 +199,7 @@ extension MaiCLI {
       "/clear", "/chat list",
       "/chat list active", "/chat list archived", "/chat list all", "/chat new ", "/chat fork",
       "/tab", "/tab new", "/tab fork", "/tab next", "/tab prev", "/tab close", "/tab use ", "/tab list", "/tab title ",
-      "/chat use ", "/chat next", "/chat previous", "/chat info", "/chat session",
+      "/chat use ", "/chat next", "/chat previous", "/chat info", "/chat resume", "/chat session",
       "/chat session new", "/chat title", "/chat title ", "/chat title none", "/chat rename ",
       "/chat pin", "/chat pin ", "/chat unpin", "/chat unpin ",
       "/chat archive", "/chat unarchive ", "/chat del ",

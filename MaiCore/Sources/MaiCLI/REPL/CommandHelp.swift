@@ -992,6 +992,7 @@ extension MaiCLI {
       /chat use INDEX|ID|TITLE      Switch to a chat by list index, ID prefix, or title
       /chat next|previous|prev      Cycle newer or older through chats (wraps around)
       /chat info [INDEX|ID|TITLE]   Show a chat's agent, session, size, and timestamps
+      /chat resume [INDEX|ID|TITLE] Print a shell command to reopen this or another saved chat
       /chat session [new]           Show the session id providers see, or start a fresh one
       /chat title [TEXT|none]       Show or set this chat's temporary prompt and terminal/tab title
       /chat rename TITLE            Rename the active chat

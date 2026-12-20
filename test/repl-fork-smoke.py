@@ -2,6 +2,7 @@
 """Check chat forks, switching, and independent continuation without a model server."""
 import json
 from pathlib import Path
+import shlex
 import sys
 import tempfile
 from smoke import project_storage, clean_environment, read_chat, run_repl
@@ -11,7 +12,7 @@ def main():
     binary = str(Path(sys.argv[1]).resolve())
     with tempfile.TemporaryDirectory(prefix='pmai-fork-') as directory:
         root = Path(directory).resolve()
-        config = root / 'config.json'
+        config = root / "fork's config.json"
         config.write_text(json.dumps({
             'defaultAgent': 'main',
             'providers': [{'id': 'hello', 'kind': 'hello',
@@ -38,6 +39,8 @@ def main():
             for agent in [snapshot['primaryAgent'], *snapshot['runtimeConfiguration']['agents']]:
                 for key in ('toolNames', 'toolGroupNames', 'subagentNames'):
                     agent[key].sort()
+                if 'proxyExposedTools' in agent:
+                    agent['proxyExposedTools'].sort()
             return snapshot
 
         run(['/chat rename Original', 'Shared history.'])
@@ -48,9 +51,10 @@ def main():
         assert original['pendingContent'], original
 
         def assert_original_unchanged():
-            # Resuming updates the last-used time even without editing a chat.
+            # Check the saved conversation independently of diagnostic timestamps.
             current = chat('Original')
-            assert current == original | {'updatedAt': current['updatedAt']}, current
+            for key in ('id', 'sessionID', 'primaryAgent', 'messages', 'pendingContent', 'runtimeConfiguration'):
+                assert current[key] == original[key], key
 
         output = run(['/chat fork', '/chat info'], ['-r', 'Original'])
         assert "Forked 'Original' into 'Original (fork)' and switched to it." in output, output
@@ -63,7 +67,7 @@ def main():
 
         # The command switches immediately: edits and messages belong to the copy.
         output = run(['/chat fork Alternative branch', '/msg edit 2 Changed only here.',
-                      'Continue the fork.', '/chat use Original', '/msg log'],
+                      'Continue the fork.', '/chat use Original', '/chat resume', '/msg log'],
                      ['-r', 'Original'], split=True)
         assert 'Changed only here.' not in output[-1], output[-1]
         assert 'Continue the fork.' not in output[-1], output[-1]
@@ -72,7 +76,12 @@ def main():
         assert not branch['pendingContent'], branch
         assert_original_unchanged()
         branch_bytes = chat_file('Alternative branch').read_bytes()
-        run(['Continue the original.'], ['-r', 'Original'])
+        # A pasted command must reopen the selected chat from outside the project.
+        command = shlex.split(next(line[line.index('pmai -C '):] for line in output[-2].splitlines()
+                                   if 'pmai -C ' in line))
+        reopened = run_repl([binary, *command[1:]], ['/chat info', 'Continue the original.'],
+                            cwd=root.parent, env=dict(environment, PWD=str(root.parent)))
+        assert original['id'] in reopened, reopened
         assert chat_file('Alternative branch').read_bytes() == branch_bytes
         assert 'Continue the original.' not in json.dumps(branch['messages'])
 

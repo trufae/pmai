@@ -670,6 +670,9 @@ numbers: `-1` is the last entry, `-2` the second-to-last. Chat indexes follow
 `/chat list all`, including archived chats, so `/chat use -1` or `pmai -r -1`
 selects the final chat in that list. `/projects open -1` selects the final project
 in `/projects`. Zero and positions beyond either end are invalid.
+Use `/chat resume` to print a command you can paste into another terminal.
+It includes the project directory and the full chat ID, so you can run it
+from any directory. Use `/chat resume INDEX|ID|TITLE` for another saved chat.
 Switching chats shows when the conversation started and how many messages it contains.
 `/tab fork [TITLE]` opens a copy of the current chat in a new tab and keeps the
 original tab open. `/chat fork [TITLE]` switches the current tab to the copy.

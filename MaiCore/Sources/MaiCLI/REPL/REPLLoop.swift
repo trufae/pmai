@@ -4060,7 +4060,7 @@ extension MaiCLI {
         let chatNavigation =
           commandFields.first == "/chat"
           && (commandFields.count == 1 && canShowPicker || [
-            "list", "chats", "ls", "use", "switch", "open", "next", "previous", "prev", "info",
+            "list", "chats", "ls", "use", "switch", "open", "next", "previous", "prev", "info", "resume",
             "new", "del", "delete", "rm",
           ].contains(commandFields.dropFirst().first ?? ""))
         if session.historyWindow != nil, !metadataCommands.contains(commandFields.first ?? ""),
@@ -5091,6 +5091,9 @@ extension MaiCLI {
                 try await handleWorkspaceChatCommand(
                   argument,
                   store: store,
+                  home: home,
+                  project: project,
+                  configurationPath: services.configurationPath,
                   session: &session,
                   workspace: &workspace,
                   chatTitles: &loop.chatTitles,
