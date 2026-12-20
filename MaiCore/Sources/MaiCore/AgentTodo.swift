@@ -119,12 +119,19 @@ public struct AgentTodoList: Codable, Equatable, Sendable {
 
   /// The numbered rendering models and people see; numbers are what
   /// `todo_done` takes, so they must match what `todo_list` printed.
-  public var listing: String {
+  public var listing: String { listing(pendingOnly: false) }
+
+  fileprivate func listing(pendingOnly: Bool) -> String {
     guard !isEmpty else { return "No todos." }
-    let lines = items.enumerated().map { index, item in
-      "\(index + 1). [\(item.isDone ? "x" : " ")] \(item.title)"
+    var lines: [String] = []
+    var pending = 0
+    for (index, item) in items.enumerated() {
+      if !item.isDone { pending += 1 }
+      if pendingOnly && item.isDone { continue }
+      lines.append("\(index + 1). [\(item.isDone ? "x" : " ")] \(item.title)")
     }
-    return "Todo (\(pendingCount) pending, \(doneCount) done):\n" + lines.joined(separator: "\n")
+    guard !lines.isEmpty else { return "No pending todos." }
+    return "Todo (\(pending) pending, \(items.count - pending) done):\n" + lines.joined(separator: "\n")
   }
 
   /// Finds an item by its 1-based number, an id prefix of at least eight
@@ -143,7 +150,8 @@ public struct AgentTodoList: Codable, Equatable, Sendable {
     {
       return found
     }
-    return items.firstIndex { $0.title.caseInsensitiveCompare(trimmed) == .orderedSame }
+    return items.firstIndex { !$0.isDone && $0.title.caseInsensitiveCompare(trimmed) == .orderedSame }
+      ?? items.firstIndex { $0.title.caseInsensitiveCompare(trimmed) == .orderedSame }
       ?? items.firstIndex { !$0.isDone && $0.title.localizedCaseInsensitiveContains(trimmed) }
       ?? items.firstIndex { $0.title.localizedCaseInsensitiveContains(trimmed) }
   }
@@ -223,7 +231,10 @@ public enum MaiTodoTools {
     ToolDefinition(
       name: listName,
       description: "List todo items, numbered, with [x] marking completed items.",
-      parameters: [],
+      parameters: [
+        ToolParameterDef(name: "pending", type: "boolean",
+          description: "Show only unfinished tasks, keeping their original numbers for todo_done.", required: false)
+      ],
       annotations: ToolAnnotations(
         readOnly: true, idempotent: true, openWorld: false, approval: .automatic)),
     ToolDefinition(
@@ -272,7 +283,7 @@ public enum MaiTodoTools {
     list: inout AgentTodoList
   ) -> String {
     switch name {
-    case listName: list.listing
+    case listName: list.listing(pendingOnly: arguments["pending"]?.coercedBoolValue ?? false)
     case addName: add(arguments: arguments, list: &list)
     case doneName: markDone(arguments: arguments, list: &list)
     default: "Error: unknown todo tool '\(name)'."
@@ -303,7 +314,8 @@ public enum MaiTodoTools {
         }
         let text: String
         if definition.name == listName {
-          text = try AgentTodoList.load(from: target).listing
+          var list = try AgentTodoList.load(from: target)
+          text = execute(name: listName, arguments: fields, list: &list)
         } else {
           text = try await AgentTodoList.updateFile(at: target) { list in
             execute(name: definition.name, arguments: fields, list: &list)
