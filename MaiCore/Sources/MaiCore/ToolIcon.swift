@@ -18,6 +18,7 @@ public enum ToolIcon {
     "files_zip": "🧳", "files_unzip": "🪆",
     "files_mkdir": "🗃️", "files_write": "✏️", "files_rename": "🏷️", "files_delete": "🗑️",
     AgentProcessTools.startToolName: "🚀", AgentProcessTools.statusToolName: "📡",
+    AgentProcessTools.messageToolName: "✉️",
     AgentProcessTools.resultToolName: "📦", AgentProcessTools.stopToolName: "🛑",
     "context_list": "📜", "context_recall": "🧠", "context_remove": "✂️", "context_rewrite": "🖋️",
     "context_compact": "🗜️", "todo_list": "📋", "todo_add": "📌", "todo_done": "✅",

@@ -330,6 +330,10 @@ extension AgentRuntime {
       result = await AgentProcessTools.status(
         arguments: approvedCall.arguments.objectValue ?? [:], callID: approvedCall.id,
         caller: context.pid, supervisor: supervisor)
+    case Self.agentMessageToolName:
+      result = await AgentProcessTools.message(
+        arguments: approvedCall.arguments.objectValue ?? [:], callID: approvedCall.id,
+        caller: context.pid, supervisor: supervisor)
     case Self.agentResultToolName:
       result = await AgentProcessTools.result(
         arguments: approvedCall.arguments.objectValue ?? [:], callID: approvedCall.id,

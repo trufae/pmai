@@ -82,6 +82,9 @@ enum SubagentTool {
     case AgentProcessTools.statusToolName:
       result = await AgentProcessTools.status(
         arguments: arguments, callID: callID, caller: caller, supervisor: supervisor)
+    case AgentProcessTools.messageToolName:
+      result = await AgentProcessTools.message(
+        arguments: arguments, callID: callID, caller: caller, supervisor: supervisor)
     case AgentProcessTools.resultToolName:
       result = await AgentProcessTools.result(
         arguments: arguments, callID: callID, caller: caller, supervisor: supervisor)
@@ -295,12 +298,15 @@ enum SubagentRunner {
     conversation.messages.compactMap { message in
       let text = message.text
       guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-      switch message.role {
-      case .user: return .user(text)
-      case .assistant, .error: return .assistant(text)
-      case .system: return .system(text)
-      case .tool: return AgentMessage(role: .tool, content: [.text(text)])
+      let role: AgentRole = switch message.role {
+      case .user: .user
+      case .assistant, .error: .assistant
+      case .system: .system
+      case .tool: .tool
       }
+      var entry = AgentMessage(id: message.id.uuidString.lowercased(), role: role, content: text)
+      entry.context = message.context
+      return entry
     }
   }
 }

@@ -6,7 +6,7 @@ import Foundation
 /// enabled agents group also lets it start workers. `subagent` additionally
 /// enables workers for legacy requests without explicit tool groups, so bulky work can be sent one level down to a child whose
 /// transcript is thrown away — the parent's context grows by one answer
-/// instead of by a call and a result for every step. It costs four schemas
+/// instead of by a call and a result for every step. It costs extra schemas
 /// on every call, so it pays only when a task's tool output is large.
 public enum AgentToolDelegation: String, Codable, Equatable, Sendable {
   case inline

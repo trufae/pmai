@@ -8,6 +8,7 @@ extension AgentRuntime {
   }
   public static let agentStartToolName = AgentProcessTools.startToolName
   public static let agentStatusToolName = AgentProcessTools.statusToolName
+  public static let agentMessageToolName = AgentProcessTools.messageToolName
   public static let agentResultToolName = AgentProcessTools.resultToolName
   public static let agentStopToolName = AgentProcessTools.stopToolName
   public static let agentToolNames: Set<String> = AgentProcessTools.toolNames
@@ -19,6 +20,7 @@ extension AgentRuntime {
       "Use \(agentStartToolName) to split work into focused subtasks with separate contexts. "
       + "Independent subagents can run in parallel, and each can delegate further when allowed. "
       + "\(agentStatusToolName) shows progress in the subagent tree. "
+      + "\(agentMessageToolName) sends follow-ups to live jobs. "
       + "\(agentResultToolName) collects a background result. "
       + "\(agentStopToolName) cancels a subagent and its descendants.",
     toolNames: agentToolNames)
@@ -322,12 +324,23 @@ extension AgentRuntime {
     return definitions.filter { !hidden.contains($0.name) }
   }
 
+  // Explicit lists saved before subagent_message still enable delegation.
+  private static let originalAgentTools: Set<String> = [
+    agentStartToolName, agentStatusToolName, agentResultToolName, agentStopToolName,
+  ]
+
+  static func configuredAgentTools(for request: AgentRequest) -> Set<String> {
+    if request.toolGroupNames?.contains(agentToolGroup.id) == true
+      || request.toolGroupNames?.contains(agentToolGroup.catalogID) == true {
+      return agentToolNames
+    }
+    let names = AgentProcessTools.updatedNames(request.toolNames)
+    guard originalAgentTools.isSubset(of: names) else { return [] }
+    return names.contains(agentMessageToolName) ? agentToolNames : originalAgentTools
+  }
+
   static func canDeriveWorker(for request: AgentRequest) -> Bool {
-    let enabled =
-      request.toolDelegation.delegatesTools
-      || request.toolGroupNames?.contains(agentToolGroup.id) == true
-      || request.toolGroupNames?.contains(agentToolGroup.catalogID) == true
-      || agentToolNames.isSubset(of: AgentProcessTools.updatedNames(request.toolNames))
+    let enabled = request.toolDelegation.delegatesTools || !configuredAgentTools(for: request).isEmpty
     return request.toolPolicy.mode(
       for: agentStartToolName, in: [agentToolGroup], enabled: enabled,
       useToolProxy: request.useToolProxy, exposedTools: request.proxyExposedTools) != .disabled
@@ -358,17 +371,14 @@ extension AgentRuntime {
     // Raw AgentRequest callers predate tool groups, so nil preserves their
     // behavior. Hosts pass the profile's groups and make this a real per-agent
     // permission; accepting the full name set also honors hand-written files.
-    let legacyAgentToolsEnabled =
-      request.toolGroupNames.map {
-        $0.contains(Self.agentToolGroup.id)
-          || $0.contains(Self.agentToolGroup.catalogID)
-          || Self.agentToolNames.isSubset(of: AgentProcessTools.updatedNames(request.toolNames))
-      } ?? true
-    let agentToolsEnabled = Self.agentToolNames.contains {
+    let configured = Self.configuredAgentTools(for: request)
+    let implicit = request.toolGroupNames == nil && configured.isEmpty
+    func enabled(_ name: String) -> Bool {
       request.toolPolicy.mode(
-        for: $0, in: [Self.agentToolGroup], enabled: legacyAgentToolsEnabled,
+        for: name, in: [Self.agentToolGroup], enabled: implicit || configured.contains(name),
         useToolProxy: request.useToolProxy, exposedTools: request.proxyExposedTools) != .disabled
     }
+    let agentToolsEnabled = Self.agentToolNames.contains(where: enabled)
     if agentToolsEnabled, delegating || !offeredAgents.isEmpty {
       let canStart =
         request.limits.maxSubagents > 0
@@ -381,11 +391,7 @@ extension AgentRuntime {
     }
     return definitions.filter { definition in
       (request.restrictedToolNames?.contains(definition.name) ?? true)
-        && (!Self.agentToolNames.contains(definition.name)
-          || request.toolPolicy.mode(
-            for: definition.name, in: [Self.agentToolGroup], enabled: legacyAgentToolsEnabled,
-            useToolProxy: request.useToolProxy, exposedTools: request.proxyExposedTools)
-            != .disabled)
+        && (!Self.agentToolNames.contains(definition.name) || enabled(definition.name))
     }
   }
 

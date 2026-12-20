@@ -130,5 +130,7 @@ final class SubagentToolTests: XCTestCase {
     let transcript = SubagentRunner.transcript(of: conversation)
     XCTAssertEqual(transcript.map(\.role), [.user, .assistant])
     XCTAssertEqual(transcript.map(\.text), ["brief", "answer"])
+    conversation.messages.append(ChatMessage(role: .user, text: "follow-up"))
+    XCTAssertEqual(SubagentRunner.transcript(of: conversation).prefix(2).map(\.id), transcript.map(\.id))
   }
 }
