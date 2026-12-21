@@ -130,9 +130,20 @@ public struct AgentTranscript: Codable, Equatable, Sendable {
         keep.insert(index)
       }
     }
-    return keep.sorted().map { index in
+    // Keep a searchable snapshot without sending the entire parent to the model.
+    // Respect manual exclusions and use the parent's edited text for recall.
+    return messages.indices.compactMap { index in
       var message = messages[index]
-      message.context = nil
+      if keep.contains(index) {
+        message.context = nil
+      } else {
+        guard message.context?.excluded != true || message.context?.threadArchived == true
+          || message.context?.toolLoopArchived == true else { return nil }
+        var context = message.context ?? AgentMessageContext()
+        context.excluded = true
+        context.threadArchived = true
+        message.context = context
+      }
       return message
     }
   }

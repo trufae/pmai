@@ -495,7 +495,7 @@ public enum MaiContextTools {
   private static func recall(_ arguments: [String: JSONValue], in transcript: [AgentMessage]) -> ToolOutput {
     // Include automatic projections and archived tool loops while respecting
     // manual exclusions and context reset.
-    let history = AgentConversationContext.messages(from: transcript, includingToolLoopEvidence: true)
+    let history = AgentConversationContext.messages(from: transcript, includingArchivedEvidence: true)
     let recallCalls = recallCallIDs(in: history)
     let evidence = history.lazy.compactMap { original -> AgentMessage? in
       guard !AgentPromptContext.isInstruction(original) else { return nil }

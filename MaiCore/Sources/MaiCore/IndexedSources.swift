@@ -185,7 +185,7 @@ package struct IndexedSourceScope: Sendable {
   }
 
   func recall(_ args: [String: JSONValue], in transcript: [AgentMessage]) async throws -> ToolOutput {
-    let history = AgentConversationContext.messages(from: transcript, includingToolLoopEvidence: true)
+    let history = AgentConversationContext.messages(from: transcript, includingArchivedEvidence: true)
     var queries: [String] = []
     if let values = args["queries"]?.arrayValue {
       queries = values.compactMap(\.stringValue)

@@ -687,8 +687,13 @@ Use `/view forks` to see the conversation tree. See
 Use `/thread` to open a child in the same tab with the focused conversation’s
 pinned messages and last message, in order and without duplicates. It keeps
 system and developer instructions and matching tool calls and results.
-`/thread MESSAGE` also sends the first prompt to the child. Use
-`/subagents parent` to return to the original conversation.
+The child saves a snapshot of earlier conversation history. When `context_recall`
+is enabled, a one-line instruction tells the child how to search that history.
+Later messages in the parent stay in the parent.
+
+Use `/thread MESSAGE` to give the child its first prompt, for example
+`/thread Check the migration against the constraints we discussed`.
+Use `/subagents parent` to return to the original conversation.
 
 To create an idle child, use `/subagents fork [--empty] [TITLE]`. The `--empty`
 option starts it with just the settings and system instructions. Run this
@@ -868,7 +873,7 @@ work in progress, and landing a second large change into them would collide.
   child would answer a question the parent has forgotten. Within a session a
   chat keeps one pid across all its turns, which is what makes a background
   child started three turns ago still collectable.
-- **Children do not share the parent's transcript.** Everything a child knows
-  arrived through its brief. This is what keeps the cost model honest.
+- **Delegated agents receive a brief.** User-created forks and threads can
+  also inherit a snapshot of the parent conversation.
 - **No inter-sibling messaging.** `#2` cannot talk to `#3`. Coordination goes
   through the parent, which is the only process with the whole picture.

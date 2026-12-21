@@ -299,6 +299,32 @@ private actor InlineReplyEvents {
   }
 }
 
+@Test("A thread can recall earlier parent messages without sending them in its opening prompt")
+func threadRecall() async throws {
+  let recall = ToolCall(id: "lookup", name: MaiContextTools.recallName,
+    arguments: .object(["query": .string("serial")]))
+  let primary = SmartContextProvider(id: "primary", responses: [
+    .init(message: .init(role: .assistant, content: [.toolCall(recall)]), stopReason: .toolCall),
+    .init(message: .assistant("913")),
+  ])
+  let runtime = AgentRuntime()
+  try await runtime.register(primary)
+  try await runtime.register(tools: MaiContextTools.makeTools(supervisor: runtime.supervisor))
+  var removed = AgentMessage.user("Old serial 123")
+  removed.context = AgentMessageContext(excluded: true)
+  let parent = AgentTranscript(messages: [removed, .user("Current serial 913"), .assistant("Recorded.")])
+  let request = AgentRequest(provider: "primary",
+    messages: parent.threadMessages() + [.user("Which serial?")],
+    toolNames: [recall.name], toolCallingStrategy: .native, retry: .none)
+  _ = try await runtime.run(request)
+  let requests = await primary.requests
+  let opening = try #require(requests.first)
+  #expect(!opening.messages.contains { $0.text.contains("913") })
+  let result = try #require(requests.last?.messages.flatMap(\.toolResults).first)
+  #expect(result.text.contains("913"))
+  #expect(!result.text.contains("123"))
+}
+
 @Test("Tool-loop strategies reduce working input and retain exact archived evidence for follow-ups",
   arguments: [AgentContextMode.toolLoop, .toolLoopSummary])
 func focusedToolLoopContext(mode: AgentContextMode) async throws {

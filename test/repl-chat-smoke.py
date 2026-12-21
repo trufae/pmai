@@ -109,10 +109,13 @@ path.write_text('Edited in editor: ' + path.read_text())
         parent = read_chat(saved)
         assert parent['messages'] == source, parent
         child, nested = sorted(parent['subagents'], key=lambda agent: agent['depth'])
-        assert child['messages'] == source[:2] + [fixture[3], fixture[4], source[-1]], child
+        def active(agent):
+            return [m for m in agent['messages'] if not m.get('context', {}).get('excluded')]
+
+        assert active(child) == source[:2] + [fixture[3], fixture[4], source[-1]], child
         assert nested['parentRunID'] == child['runID'], nested
-        assert nested['messages'][:3] == source[:2] + [source[-1]], nested
-        assert nested['messages'][3]['content'] == [part('text', 'Follow up')], nested
+        assert active(nested)[:3] == source[:2] + [source[-1]], nested
+        assert active(nested)[3]['content'] == [part('text', 'Follow up')], nested
 
         reset()
         output = run(['/clear'])[0]
