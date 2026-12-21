@@ -57,7 +57,7 @@ struct MacWorkspaceChanges: View {
     }
     .task(id: refresh) {
       do {
-        let changes = try await location.use { try await WorkspaceChanges.load(on: $0, commit: commit) }
+        let changes = try await location.use(worker: true) { try await WorkspaceChanges.load(on: $0, commit: commit) }
         try Task.checkCancellation()
         self.changes = changes
         error = nil
@@ -117,7 +117,7 @@ struct MacWorkspaceUntracked: View {
     }
     .task(id: refresh) {
       do {
-        let paths = try await location.use { try await WorkspaceUntrackedFiles.load(on: $0) }
+        let paths = try await location.use(worker: true) { try await WorkspaceUntrackedFiles.load(on: $0) }
         try Task.checkCancellation()
         self.paths = paths
         error = nil
@@ -134,6 +134,9 @@ struct MacWorkspaceGit: View {
   let openWorktree: (String) -> Void
   let forkWorktree: ((String) -> Void)?
   let openConversation: (ACPSessionInfo) -> Void
+  let switchedBranch: () -> Void
+  @State private var search = ""
+  @State private var deletion: Deletion?
   @State private var repository: WorkspaceGitRepository?
   @State private var context: WorkspaceGitContext?
   @State private var section = SectionChoice.branches
@@ -150,7 +153,31 @@ struct MacWorkspaceGit: View {
     case branches = "Branches", worktrees = "Worktrees", history = "History"
   }
 
+  private enum Deletion {
+    case branch(WorkspaceGitRepository.Branch)
+    case worktree(WorkspaceGitRepository.Worktree)
+
+    var title: String {
+      switch self {
+      case .branch: "Delete Branch"
+      case .worktree: "Remove Worktree"
+      }
+    }
+
+    var message: String {
+      switch self {
+      case .branch(let branch): "Delete local branch “\(branch.name)” if it is fully merged?"
+      case .worktree(let tree): "Remove the checkout at \(tree.path)? Its branch and saved chats will be kept."
+      }
+    }
+  }
+
+  private var words: [String] {
+    search.split(whereSeparator: \.isWhitespace).map(String.init)
+  }
+
   private struct Refresh: Identifiable {
+    var deletion: Deletion? = nil
     var branch: WorkspaceGitRepository.Branch? = nil
     var creation: (name: String, base: String, fork: Bool)? = nil
     let id = UUID()
@@ -176,6 +203,11 @@ struct MacWorkspaceGit: View {
         MacWorkspaceRefresh(title: "Refresh Repository") { refresh = Refresh() }.disabled(updating)
       }
       .padding(12)
+      if repository != nil {
+        TextField(section == .history ? "Search commit messages" : "Filter " + section.rawValue.lowercased(), text: $search)
+          .textFieldStyle(.roundedBorder).padding(.horizontal, 12).padding(.bottom, 8)
+          .onChange(of: section) { search = "" }
+      }
       if let current = repository?.currentWorktree {
         let box = context?.boxID.map { " · Box \($0.prefix(8).lowercased())" } ?? ""
         Label(current.branchLabel + box, systemImage: "arrow.triangle.branch")
@@ -193,6 +225,11 @@ struct MacWorkspaceGit: View {
       }
     }
     .task(id: refresh.id) { await update(refresh) }
+    .confirmationDialog(deletion?.title ?? "", isPresented: Binding(
+      get: { deletion != nil }, set: { if !$0 { deletion = nil } }
+    ), titleVisibility: .visible, presenting: deletion) { item in
+      Button(item.title, role: .destructive) { refresh = Refresh(deletion: item) }
+    } message: { item in Text(item.message) }
     .alert("New Worktree", isPresented: $newWorktree) {
       TextField("Name (optional)", text: $worktreeName)
       TextField("Base branch or commit (HEAD)", text: $base)
@@ -213,8 +250,11 @@ struct MacWorkspaceGit: View {
     switch section {
     case .branches:
       List {
-        let local = repository.branches.filter { !$0.isRemote }
-        let remote = repository.branches.filter(\.isRemote)
+        let branches = repository.branches.filter { branch in
+          words.allSatisfy { branch.name.localizedCaseInsensitiveContains($0) }
+        }
+        let local = branches.filter { !$0.isRemote }
+        let remote = branches.filter(\.isRemote)
         Section("Local Branches") {
           if let current = repository.currentWorktree, current.branch == nil, let commit = current.commit {
             Text("Detached HEAD · \(commit.prefix(7))").foregroundStyle(.secondary)
@@ -236,7 +276,12 @@ struct MacWorkspaceGit: View {
               }
             }
             .help(branch.name)
-            .contextMenu { Button("Copy Branch Name") { macCopyWorkspaceText(branch.name) } }
+            .contextMenu {
+              Button("Copy Branch Name") { macCopyWorkspaceText(branch.name) }
+              if context?.deletableBranchRefs?.contains(branch.ref) == true {
+                Button("Delete Branch…", role: .destructive) { deletion = .branch(branch) }
+              }
+            }
           }
         }
         if !remote.isEmpty {
@@ -251,7 +296,10 @@ struct MacWorkspaceGit: View {
       .listStyle(.plain)
     case .worktrees:
       List {
-        ForEach(repository.worktrees) { worktree in
+        let matches = repository.worktrees.filter { tree in
+          words.allSatisfy { (tree.path + " " + tree.branchLabel).localizedCaseInsensitiveContains($0) }
+        }
+        ForEach(matches) { worktree in
           Section {
             worktreeRow(worktree)
             ForEach(context?.agents(in: worktree) ?? []) { activity in
@@ -271,7 +319,7 @@ struct MacWorkspaceGit: View {
       .listStyle(.plain)
     case .history:
       if let head = repository.head {
-        MacWorkspaceGitHistory(location: location, head: head).id(head)
+        MacWorkspaceGitHistory(location: location, head: head, words: words).id([head] + words)
       } else {
         ContentUnavailableView("No Commits", systemImage: "clock.arrow.circlepath")
       }
@@ -282,6 +330,11 @@ struct MacWorkspaceGit: View {
         HStack {
           VStack(alignment: .leading, spacing: 3) {
             Text(ACPWorkspaceFolder.displayName(for: worktree.path)).lineLimit(1)
+            if worktree.id == repository?.currentWorktree?.id {
+              Text("Current worktree").font(.caption).foregroundStyle(Color.accentColor)
+            } else if worktree.isLocked || worktree.isPrunable {
+              Text(worktree.isLocked ? "Locked" : "Unavailable").font(.caption).foregroundStyle(.secondary)
+            }
             Text(worktree.branchLabel)
               .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
           }
@@ -293,6 +346,9 @@ struct MacWorkspaceGit: View {
                 Button("Fork Current Chat Here", systemImage: "arrow.branch") { forkWorktree(worktree.path) }
               }
               Button("Browse Files", systemImage: "folder") { browse(worktree.path) }
+              if context?.removableWorktreePaths?.contains(worktree.path) == true {
+                Button("Remove Worktree…", role: .destructive) { deletion = .worktree(worktree) }
+              }
             } label: {
               Image(systemName: "ellipsis.circle")
             }
@@ -312,8 +368,17 @@ struct MacWorkspaceGit: View {
     updating = true
     defer { if !Task.isCancelled { updating = false } }
     do {
-      let updated = try await location.use { connection in
-        if let branch = refresh.branch { try await WorkspaceGitRepository.switchBranch(branch, on: connection) }
+      let updated = try await location.use(worker: true) { connection in
+        if let branch = refresh.branch {
+          try await WorkspaceGitRepository.switchBranch(branch, on: connection)
+          try Task.checkCancellation()
+          switchedBranch()
+        }
+        switch refresh.deletion {
+        case .branch(let branch): try await connection.deleteBranch(branch)
+        case .worktree(let tree): try await connection.removeWorktree(at: tree.path)
+        case nil: break
+        }
         if let request = refresh.creation {
           let path = try await connection.createWorktree(name: request.name, base: request.base.isEmpty ? "HEAD" : request.base)
           try Task.checkCancellation()
@@ -338,6 +403,7 @@ struct MacWorkspaceGit: View {
 private struct MacWorkspaceGitHistory: View {
   let location: MacWorkspaceLocation
   let head: String
+  let words: [String]
   @State private var commits: [WorkspaceGitCommit] = []
   @State private var hasMore = true
   @State private var loading = false
@@ -368,8 +434,8 @@ private struct MacWorkspaceGitHistory: View {
       loading = true
       defer { if !Task.isCancelled { loading = false } }
       do {
-        let result = try await location.use {
-          try await WorkspaceGitCommit.loadPage(head: head, offset: commits.count, on: $0)
+        let result = try await location.use(worker: true) {
+          try await WorkspaceGitCommit.loadPage(head: head, offset: commits.count, searchWords: words, on: $0)
         }
         try Task.checkCancellation()
         commits += result.commits

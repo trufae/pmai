@@ -67,7 +67,7 @@ final class MacWorkspace {
     guard incognitoConversation == nil else { return nil }
     let path = selected?.cwd ?? cwd
     guard !path.isEmpty, hostID == nil || host != nil else { return nil }
-    return MacWorkspaceLocation(host: host, hostStore: backend.hostStore, cwd: path)
+    return MacWorkspaceLocation(host: host, hostStore: backend.hostStore, home: home, cwd: path)
   }
   var inspectorPages: [MacWorkspacePage] {
     incognitoConversation == nil ? MacWorkspacePage.available(isRemote: hostID != nil) : []
@@ -507,14 +507,22 @@ final class MacWorkspace {
     return configuration
   }
 
-  @concurrent private static func localConfiguration(home: AgentHome, cwd: String, sessionID: String? = nil)
+  @concurrent static func localConfiguration(home: AgentHome, cwd: String, sessionID: String? = nil,
+    inspector: Bool = false)
     async throws -> ACPClient.Configuration
   {
     var environment = MacCLI.environment
     let directory = URL(fileURLWithPath: cwd, isDirectory: true)
     let boxed = try ProjectBoxes(home: home, environment: environment).find(at: directory)?.enabled == true
     if !boxed { environment[WebXDCAuthoringTools.workerEnvironmentKey] = "1" }
-    let executable = boxed ? "pmai" : try MacCLI.executable(environment: environment, workingDirectory: directory)
+    let executable: String
+    if boxed {
+      executable = "pmai"
+    } else if inspector, let bundled = Bundle.main.executableURL {
+      executable = bundled.path
+    } else {
+      executable = try MacCLI.executable(environment: environment, workingDirectory: directory)
+    }
     var arguments = ["--acp", "--home", home.rootURL.path]
     // CLI startup restores the chat's runtime configuration before registering
     // providers, agents, MCP and skills. ACP then opens that same conversation.

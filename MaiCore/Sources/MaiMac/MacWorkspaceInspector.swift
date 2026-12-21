@@ -10,7 +10,7 @@ enum MacWorkspacePage: String, Identifiable {
   var id: Self { self }
 
   static func available(isRemote: Bool) -> [Self] {
-    if !isRemote { return [.files, .attachments, .agents, .todos, .terminal, .details] }
+    if !isRemote { return [.files, .changes, .reviews, .untracked, .git, .attachments, .agents, .todos, .terminal, .details] }
     return [.files, .changes, .reviews, .untracked, .git, .agents, .todos, .terminal, .details]
   }
 
@@ -18,7 +18,7 @@ enum MacWorkspacePage: String, Identifiable {
     switch self {
     case .files: "Files"
     case .changes: "Changes"
-    case .reviews: "Review Drafts"
+    case .reviews: "Issue & PR Reviews"
     case .untracked: "Untracked Files"
     case .git: "Git"
     case .terminal: "Terminal"
@@ -58,6 +58,7 @@ struct MacWorkspaceLocation: Sendable {
 
   let host: ACPRemoteHost?
   let hostStore: ACPRemoteHostStore
+  let home: AgentHome
   let cwd: String
 
   var id: ID { ID(host: host, cwd: cwd) }
@@ -65,18 +66,22 @@ struct MacWorkspaceLocation: Sendable {
   var name: String { ACPWorkspaceFolder.displayName(for: cwd) }
 
   func at(_ path: String) -> Self {
-    Self(host: host, hostStore: hostStore, cwd: path)
+    Self(host: host, hostStore: hostStore, home: home, cwd: path)
   }
 
-  @concurrent private func connection() async throws -> WorkspaceConnection {
+  @concurrent private func connection(worker: Bool) async throws -> WorkspaceConnection {
     try Task.checkCancellation()
     if let host { return try hostStore.connection(for: host).workspace(cwd: cwd) }
+    if worker {
+      let configuration = try await MacWorkspace.localConfiguration(home: home, cwd: cwd, inspector: true)
+      return .remote(ACPClient(configuration: configuration), cwd: cwd)
+    }
     return .local(MaiWorkspaceFiles(configuration: .init(
       rootURL: URL(fileURLWithPath: cwd, isDirectory: true), displayName: name)))
   }
 
-  @MainActor func use<Value: Sendable>(_ operation: (WorkspaceConnection) async throws -> Value) async throws -> Value {
-    let connection = try await connection()
+  @MainActor func use<Value: Sendable>(worker: Bool = false, _ operation: (WorkspaceConnection) async throws -> Value) async throws -> Value {
+    let connection = try await connection(worker: worker)
     do {
       let result = try await operation(connection)
       await connection.close()
@@ -254,6 +259,9 @@ struct MacWorkspaceInspector: View {
             } : nil, openConversation: { info in
               workspace.selectFolder(info.cwd)
               workspace.open(info)
+            }, switchedBranch: {
+              fileDestination = nil
+              filesVisited = false
             })
             .id(location.id)
         case .reviews:

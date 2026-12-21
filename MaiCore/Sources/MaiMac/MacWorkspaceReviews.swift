@@ -12,6 +12,19 @@ struct MacWorkspaceReviews: View {
   @State private var error: String?
   @State private var draftURL = ""
   @State private var drafting = false
+  @State private var filter = ReviewFilter.all
+
+  private enum ReviewFilter: String, CaseIterable {
+    case all = "All", issues = "Issues", requests = "PRs & MRs"
+
+    func includes(_ draft: WorkspaceReviewDraft) -> Bool {
+      switch self {
+      case .all: true
+      case .issues: draft.target.kind == .issue
+      case .requests: draft.target.kind != .issue
+      }
+    }
+  }
 
   private struct ChatRevision: Equatable {
     let id: UUID?
@@ -22,7 +35,7 @@ struct MacWorkspaceReviews: View {
   var body: some View {
     let busy = conversation?.busy == true
     let revision = ChatRevision(id: conversation?.id, busy: busy, count: busy ? nil : conversation?.messages.count)
-    let drafts = (inChat + onHost).sorted { $0.date > $1.date }
+    let drafts = (inChat + onHost).filter(filter.includes).sorted { $0.date > $1.date }
     VStack(spacing: 0) {
       HStack {
         if conversation != nil {
@@ -35,6 +48,10 @@ struct MacWorkspaceReviews: View {
         MacWorkspaceRefresh(title: "Refresh Review Drafts") { refresh += 1 }
       }
       .padding(12)
+      Picker("Review Type", selection: $filter) {
+        ForEach(ReviewFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+      }
+      .labelsHidden().pickerStyle(.segmented).padding(.horizontal, 12).padding(.bottom, 8)
       if let error { MacWorkspaceError(message: error) }
       if drafts.isEmpty {
         if loading {
@@ -56,6 +73,7 @@ struct MacWorkspaceReviews: View {
           .buttonStyle(.plain)
           .contextMenu {
             Link("Open \(draft.target.kind.rawValue)", destination: draft.target.url)
+            Button("Copy URL") { macCopyWorkspaceText(draft.target.url.absoluteString) }
             Button("Copy Review") { macCopyWorkspaceText(draft.text) }
           }
         }
@@ -66,7 +84,7 @@ struct MacWorkspaceReviews: View {
       loading = true
       defer { if !Task.isCancelled { loading = false } }
       do {
-        let drafts = try await location.use { try await WorkspaceReviewDraft.onHost($0) }
+        let drafts = try await location.use(worker: true) { try await WorkspaceReviewDraft.onHost($0) }
         try Task.checkCancellation()
         onHost = drafts
         error = nil
