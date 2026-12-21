@@ -133,6 +133,7 @@ private struct MacSettingsWindow: View {
 
   var body: some View {
     MacSettingsView(workspace: backend.activeWorkspace ?? fallbackWorkspace)
+      .onExitCommand { NSApp.keyWindow?.performClose(nil) }
   }
 }
 
