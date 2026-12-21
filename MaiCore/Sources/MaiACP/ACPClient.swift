@@ -99,6 +99,7 @@ public actor ACPClient {
   private var supportsList = false
   private var supportsFiles = false
   private var supportsTodos = false
+  private var supportsGlobalTodos = false
   private var supportsTerminal = false
   private var supportsPrompts = false
   private var commandCatalog = PromptCatalog(builtins: [])
@@ -385,7 +386,7 @@ public actor ACPClient {
     cwd: String, request: ACPWorkspaceTodoRequest, inChat: Bool = false
   ) async throws -> ACPWorkspaceTodos {
     let peer = try await connectedPeer()
-    guard supportsTodos else {
+    guard supportsTodos, request.scope != .global || supportsGlobalTodos else {
       throw JSONRPCError.invalidParams("Update the remote pmai host to manage its todos")
     }
     let body = try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(request))
@@ -1031,6 +1032,7 @@ public actor ACPClient {
       supportsPromptImages = initialized.objectValue?["agentCapabilities"]?.objectValue?["promptCapabilities"]?
         .objectValue?["image"]?.boolValue == true
       supportsFiles = pmaiCapabilities?["workspaceFiles"]?.intValue == 1
+      supportsGlobalTodos = pmaiCapabilities?["globalTodos"]?.intValue == 1
       supportsTodos = pmaiCapabilities?["workspaceTodos"]?.intValue == 1
       supportsTerminal = pmaiCapabilities?["workspaceTerminal"]?.intValue == 1
       supportsPrompts = pmaiCapabilities?["workspacePrompts"]?.intValue == 1

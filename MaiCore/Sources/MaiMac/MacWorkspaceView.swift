@@ -76,7 +76,7 @@ struct MacWorkspaceView: View {
           Button("Chat Settings", systemImage: "slider.horizontal.3") {
             showIncognitoSettings = true
           }.popover(isPresented: $showIncognitoSettings) {
-            MacConversationDetails(conversation: conversation, workspace: workspace)
+            MacConversationDetails(conversation: conversation)
               .frame(width: 350, height: 240)
           }
         }
@@ -239,7 +239,7 @@ struct MacChatView: View {
           if index < firstVisibleIndex { firstVisibleRunID = conversation.messageRuns[index].id }
           DispatchQueue.main.async { scrollToSearchResult(id, proxy: proxy) }
         }
-        .overlay(alignment: .bottomTrailing) {
+        .overlay(alignment: .bottom) {
           if !followsBottom {
             Button { searchScrollTarget = nil; followsBottom = true; proxy.scrollTo("bottom", anchor: .bottom) } label: {
               Label("Latest", systemImage: "arrow.down")

@@ -6,7 +6,31 @@ struct MacWorkspaceTodos: View {
   let location: MacWorkspaceLocation
   let home: AgentHome
   let conversation: MacConversation?
-  @State private var title = ""
+  @State private var scope = AgentTodoScope.local
+  @State private var localTitle = ""
+  @State private var globalTitle = ""
+
+  var body: some View {
+    VStack(spacing: 0) {
+      Picker("Todos", selection: $scope) {
+        Text("Local").tag(AgentTodoScope.local)
+        Text("Global").tag(AgentTodoScope.global)
+      }
+      .labelsHidden().pickerStyle(.segmented).padding([.horizontal, .top], 12)
+      MacTodoList(location: location, home: home, conversation: conversation,
+        scope: scope, title: scope == .local ? $localTitle : $globalTitle)
+        .id(scope)
+    }
+    .frame(maxHeight: .infinity, alignment: .top)
+  }
+}
+
+private struct MacTodoList: View {
+  let location: MacWorkspaceLocation
+  let home: AgentHome
+  let conversation: MacConversation?
+  let scope: AgentTodoScope
+  @Binding var title: String
   @State private var snapshot: ACPWorkspaceTodos?
   @State private var action = Action(request: .init(.list))
   @State private var editing = false
@@ -59,6 +83,7 @@ struct MacWorkspaceTodos: View {
         ProgressView("Loading todos…").frame(maxHeight: .infinity)
       }
     }
+    .frame(maxHeight: .infinity, alignment: .top)
     .task(id: action.id) { await update(action) }
     .onChange(of: conversation?.busy) { wasBusy, busy in
       if wasBusy == true, busy == false, !editing { perform(.init(.list)) }
@@ -118,7 +143,8 @@ struct MacWorkspaceTodos: View {
     defer { if !Task.isCancelled { editing = false } }
     error = nil
     do {
-      let request = action.request
+      var request = action.request
+      if scope == .global { request.scope = .global }
       let result: ACPWorkspaceTodos
       if location.isRemote {
         if let conversation, conversation.cwd == location.cwd, conversation.connected,

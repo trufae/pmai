@@ -10,7 +10,7 @@ enum MacWorkspacePage: String, Identifiable {
   var id: Self { self }
 
   static func available(isRemote: Bool) -> [Self] {
-    if !isRemote { return [.files, .attachments, .agents, .todos, .details] }
+    if !isRemote { return [.files, .attachments, .agents, .todos, .terminal, .details] }
     return [.files, .changes, .reviews, .untracked, .git, .agents, .todos, .terminal, .details]
   }
 
@@ -126,7 +126,7 @@ struct MacWorkspaceInspector: View {
         } else if location == nil {
           noWorkspace
         }
-        if workspace.showInspector, let location, location.isRemote, terminalVisited || page == .terminal {
+        if workspace.showInspector, let location, terminalVisited || page == .terminal {
           terminal(location: location)
         }
       }
@@ -192,7 +192,10 @@ struct MacWorkspaceInspector: View {
       if location.host?.backend == .openCode {
         MacWorkspaceCommandView(location: location)
       } else {
-        MacWorkspaceTerminal(location: location, visible: visible)
+        MacWorkspaceTerminal(location: location, home: workspace.home, visible: visible)
+          .id(location.isRemote ? nil : workspace.backend.boxes.first {
+            $0.enabled && (location.cwd == $0.project || location.cwd.hasPrefix($0.project + "/"))
+          }?.id)
       }
     }
     .id(location.id)
@@ -213,7 +216,7 @@ struct MacWorkspaceInspector: View {
       if let chat = workspace.selected {
         Group {
           switch page {
-          case .details: MacConversationDetails(conversation: chat, workspace: workspace)
+          case .details: MacConversationDetails(conversation: chat)
           case .agents: MacWorkspaceAgents(conversation: chat)
           default: MacWorkspaceAttachments(conversation: chat)
           }

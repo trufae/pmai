@@ -1,5 +1,6 @@
 import AppKit
 import MaiACP
+import MaiCore
 import MaiStandardTools
 import Observation
 import SwiftTerm
@@ -7,6 +8,7 @@ import SwiftUI
 
 struct MacWorkspaceTerminal: View {
   let location: MacWorkspaceLocation
+  let home: AgentHome
   let visible: Bool
   @State private var terminal = MacWorkspaceTerminalSession()
 
@@ -19,27 +21,38 @@ struct MacWorkspaceTerminal: View {
         if terminal.active {
           Button("End Session") { terminal.stop() }
         } else {
-          Button("Open Terminal") { terminal.start(location) }
+          Button("Open Terminal") { terminal.start(location, home: home) }
         }
       }
       .padding(.horizontal, 12).padding(.vertical, 8)
       if let error = terminal.error { MacWorkspaceError(message: error) }
-      MacWorkspaceTerminalView(session: terminal, visible: visible)
+      MacWorkspaceTerminalView(session: terminal, local: !location.isRemote, visible: visible)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
+    .task { if visible { terminal.start(location, home: home) } }
     .onDisappear { terminal.stop() }
   }
 }
 
 private struct MacWorkspaceTerminalView: NSViewRepresentable {
   let session: MacWorkspaceTerminalSession
+  let local: Bool
   let visible: Bool
 
+  func makeCoordinator() -> LocalTerminalDelegate { LocalTerminalDelegate(session) }
+
   func makeNSView(context: Context) -> TerminalView {
-    let view = TerminalView(frame: .zero, font: .monospacedSystemFont(ofSize: 12, weight: .regular))
+    let view: TerminalView
+    if local {
+      let processView = LocalProcessTerminalView(frame: .zero)
+      processView.processDelegate = context.coordinator
+      view = processView
+    } else {
+      view = TerminalView(frame: .zero, font: .monospacedSystemFont(ofSize: 12, weight: .regular))
+      view.terminalDelegate = session
+    }
     view.configureNativeColors()
-    view.setAccessibilityLabel("Remote Terminal")
-    view.terminalDelegate = session
+    view.setAccessibilityLabel("Workspace Terminal")
     session.view = view
     return view
   }
@@ -49,6 +62,26 @@ private struct MacWorkspaceTerminalView: NSViewRepresentable {
     if !visible, let window = view.window, window.firstResponder === view {
       window.makeFirstResponder(nil)
     }
+  }
+}
+
+@MainActor
+private final class LocalTerminalDelegate: LocalProcessTerminalViewDelegate {
+  let session: MacWorkspaceTerminalSession
+  init(_ session: MacWorkspaceTerminalSession) { self.session = session }
+
+  func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
+  func sizeChanged(source: LocalProcessTerminalView, newCols: Int, newRows: Int) {}
+  func setTerminalTitle(source: LocalProcessTerminalView, title: String) {}
+  func processTerminated(source: TerminalView, exitCode: Int32?) {
+    session.active = false
+    session.status = exitCode.map { "Terminal exited (\($0))" } ?? "Terminal closed"
+  }
+
+  func processFailedToStart(source: TerminalView, error: LocalProcessError) {
+    session.active = false
+    session.status = "Terminal closed"
+    session.error = error.localizedDescription
   }
 }
 
@@ -66,7 +99,7 @@ private final class MacWorkspaceTerminalSession: TerminalViewDelegate {
 
   var status = "Terminal closed"
   var error: String?
-  private(set) var active = false
+  var active = false
 
   @ObservationIgnored weak var view: TerminalView?
   @ObservationIgnored private var run: Task<Void, Never>?
@@ -75,7 +108,7 @@ private final class MacWorkspaceTerminalSession: TerminalViewDelegate {
   @ObservationIgnored private var pendingInput = Data()
   @ObservationIgnored private var size = Size(columns: 80, rows: 24)
 
-  func start(_ location: MacWorkspaceLocation) {
+  func start(_ location: MacWorkspaceLocation, home: AgentHome) {
     guard !active, let view else { return }
     status = "Connecting…"
     error = nil
@@ -84,11 +117,42 @@ private final class MacWorkspaceTerminalSession: TerminalViewDelegate {
     size = Size(columns: dimensions.cols, rows: dimensions.rows)
     view.resetToInitialState()
     view.window?.makeFirstResponder(view)
-    run = Task { await runTerminal(location) }
+    if location.isRemote {
+      run = Task { await runTerminal(location) }
+      return
+    }
+    guard let local = view as? LocalProcessTerminalView else { active = false; return }
+    do {
+      let cwd = URL(fileURLWithPath: location.cwd, isDirectory: true)
+      var environment = MacCLI.environment
+      environment["TERM"] = "xterm-256color"
+      environment["COLORTERM"] = "truecolor"
+      environment["PWD"] = cwd.path
+      let boxes = ProjectBoxes(home: home, environment: environment)
+      let executable: String
+      let arguments: [String]
+      if let box = try boxes.find(at: cwd), box.enabled {
+        let launch = try boxes.shellCommand(box, cwd: cwd)
+        executable = launch.command
+        arguments = launch.arguments
+        status = "Project Box"
+      } else {
+        executable = environment["SHELL"] ?? "/bin/zsh"
+        arguments = ["-l"]
+        status = "This Mac"
+      }
+      local.startProcess(executable: executable, args: arguments,
+        environment: environment.map { "\($0.key)=\($0.value)" }, currentDirectory: cwd.path)
+    } catch {
+      active = false
+      status = "Terminal closed"
+      self.error = error.localizedDescription
+    }
   }
 
   func stop() {
     guard active else { return }
+    (view as? LocalProcessTerminalView)?.terminate()
     run?.cancel()
     writer?.cancel()
   }

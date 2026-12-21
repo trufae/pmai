@@ -14,6 +14,7 @@ struct MacSettingsScope: Identifiable, Hashable {
 final class MacSettingsStore {
   var scopes: [MacSettingsScope] = []
   var scopeID = ""
+  private(set) var box: ProjectBox?
   var document: ConfigurationDocument?
   var skills: [AgentSkill] = []
   var error: String?
@@ -26,7 +27,7 @@ final class MacSettingsStore {
   var configuration: MaiConfiguration { document?.configuration ?? .init() }
   var globalURL: URL { home.configurationFileURL() }
   var isNewWorkspace: Bool {
-    scope?.cwd != nil && scope.map { !FileManager.default.fileExists(atPath: $0.url.path) } == true
+    box == nil && scope?.cwd != nil && scope.map { !FileManager.default.fileExists(atPath: $0.url.path) } == true
   }
 
   func prepare(cwd: String?) {
@@ -48,12 +49,27 @@ final class MacSettingsStore {
   func reload() {
     error = nil
     notice = nil
+    box = nil
     document = nil
     skills = []
     guard let scope else { return }
     do {
-      if let cwd = scope.cwd, try ProjectBoxes(home: home).find(at: URL(fileURLWithPath: cwd))?.enabled == true {
-        throw MaiConfigurationError.invalidFile("This project's settings are inside its box. Use Project Box → Configure in Terminal to edit providers, MCP servers and skills there. Global settings do not configure boxed workers.")
+      let boxes = ProjectBoxes(home: home)
+      if let cwd = scope.cwd, let box = try boxes.find(at: URL(fileURLWithPath: cwd)), box.enabled {
+        self.box = box
+        // Match the worker's PMAI_CONFIG. Never seed a private box from host settings.
+        let directory = box.sharedConfigurationDirectory.map { URL(fileURLWithPath: $0) }
+          ?? boxes.guestHome(box).rootURL
+        let url = directory.appendingPathComponent("config.json")
+        let expected = box.sharedConfigurationDirectory == nil
+          ? boxes.directory(box).resolvingSymlinksInPath().appendingPathComponent("home")
+          : directory.resolvingSymlinksInPath()
+        guard FileManager.default.fileExists(atPath: url.path),
+          url.resolvingSymlinksInPath() == expected.appendingPathComponent("config.json") else {
+          throw ProjectBoxes.Failure("Cannot open the project box configuration at \(url.path).")
+        }
+        document = try ConfigurationDocument(url: url)
+        return
       }
       let initial: Data
       if scope.cwd != nil, !FileManager.default.fileExists(atPath: scope.url.path),
@@ -73,7 +89,7 @@ final class MacSettingsStore {
     try edit(&updated)
     try document.save(updated)
     self.document = document
-    notice = "Saved. New local conversations use these settings; open conversations keep their current runtime."
+    notice = "Saved. Start a new chat to use these settings."
   }
 
   func saveProvider(_ provider: ConfiguredProvider, replacing id: String?) throws {

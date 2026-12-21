@@ -7,6 +7,7 @@ public struct ACPWorkspaceTodoRequest: Codable, Sendable {
     case list, add, setDone, delete
   }
 
+  public var scope: AgentTodoScope?
   public let action: Action
   public let title: String?
   public let index: Int?
@@ -67,20 +68,24 @@ public struct ACPWorkspaceTodos: Codable, Sendable {
     self.canEdit = canEdit
   }
 
-  /// Reads or updates the same project list used by local CLI tools.
+  /// Reads or updates the same todo lists used by local CLI tools.
   public static func local(home: AgentHome, cwd: URL, request: ACPWorkspaceTodoRequest,
     canAdd: Bool = true, canEdit: Bool = true
   ) async throws -> Self {
+    func todoURL(create: Bool) throws -> URL? {
+      if request.scope == .global { return home.globalTodoURL }
+      return try home.todoURL(atWorkingDirectory: cwd, createProject: create)
+    }
     let list: AgentTodoList
     if request.action == .list {
-      list = try home.todoURL(atWorkingDirectory: cwd, createProject: false)
+      list = try todoURL(create: false)
         .map(AgentTodoList.load(from:)) ?? .init()
     } else {
       try Task.checkCancellation()
       guard request.action == .add ? canAdd : canEdit else {
         throw JSONRPCError.invalidParams("The requested Todo action is disabled on this host")
       }
-      guard let url = try home.todoURL(atWorkingDirectory: cwd, createProject: request.action == .add) else {
+      guard let url = try todoURL(create: request.action == .add) else {
         throw JSONRPCError.invalidParams("This workspace has no todo list")
       }
       list = try await AgentTodoList.updateFile(at: url) { list in

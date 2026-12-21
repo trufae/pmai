@@ -8,8 +8,10 @@ import SwiftUI
 private enum MacSettingsEditor: Identifiable {
   case provider(ConfiguredProvider?), mcp(ConfiguredMCPServer?), prompt(PromptCatalog.Entry?), skill(AgentSkill?)
   case host(ACPRemoteHost), connection
+  case agent(AgentDefinition?)
   var id: String {
     switch self {
+    case .agent(let value): "agent:" + (value?.id ?? "new")
     case .provider(let value): "provider:" + (value?.id ?? "new")
     case .mcp(let value): "mcp:" + (value?.id ?? "new")
     case .prompt(let value): "prompt:" + (value?.id ?? "new")
@@ -48,6 +50,7 @@ struct MacSettingsView: View {
           .tabItem { Label("Servers", systemImage: "server.rack") }.tag("servers")
         providers.tabItem { Label("Providers", systemImage: "cpu") }.tag("providers")
         mcps.tabItem { Label("MCP Servers", systemImage: "puzzlepiece.extension") }.tag("mcps")
+        agents.tabItem { Label("Agents", systemImage: "person.2") }.tag("agents")
         prompts.tabItem { Label("Prompts", systemImage: "text.bubble") }.tag("prompts")
         reminders.tabItem { Label("Reminders", systemImage: "bell") }.tag("reminders")
         skills.tabItem { Label("Skills", systemImage: "sparkles") }.tag("skills")
@@ -61,7 +64,7 @@ struct MacSettingsView: View {
         }.font(.callout).padding()
       }
     }
-    .frame(width: 760, height: 620)
+    .frame(width: 840, height: 640)
     .task {
       workspace.backend.servers.prepare(cwd: workspace.hostID == nil ? workspace.cwd : nil)
       store.prepare(cwd: workspace.hostID == nil ? workspace.cwd : nil)
@@ -70,6 +73,7 @@ struct MacSettingsView: View {
     }
     .sheet(item: $editor) { selection in
       switch selection {
+      case .agent(let value): MacSavedAgentEditor(store: store, definition: value)
       case .provider(let value): MacProviderEditor(store: store, provider: value)
       case .mcp(let value): MacMCPEditor(store: store, server: value)
       case .prompt(let value): MacPromptEditor(store: store, entry: value)
@@ -104,7 +108,7 @@ struct MacSettingsView: View {
         Button("Show pmai Data in Finder") { NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: workspace.home.rootURL.path) }
       }
       Section("Configuration") {
-        Text("Providers, MCP servers, and prompts can be edited globally or for a local workspace. Creating workspace settings copies the current global configuration; later global changes do not override that workspace.")
+        Text("Choose Global or a workspace when editing settings. New workspace settings start as a copy of the global configuration. For boxed projects, Agents and Prompts edit the box configuration directly.")
         Text("Connection settings for remote hosts are saved on this Mac. Providers, prompts, and skills on a remote server are managed on that server.")
           .foregroundStyle(.secondary)
         Button("Open Global Configuration") { NSWorkspace.shared.open(store.globalURL) }
@@ -153,7 +157,7 @@ struct MacSettingsView: View {
             }
           }
         }))
-        .disabled(store.document == nil)
+        .disabled(store.document == nil || store.box != nil)
         if let notice = store.notice { Text(notice).font(.caption).foregroundStyle(.secondary) }
       }
       Section("Local reminders") {
@@ -225,8 +229,50 @@ struct MacSettingsView: View {
     }
   }
 
+  private var agents: some View {
+    VStack(spacing: 0) {
+      if let chat = workspace.selected, chat.canEditAgentProfiles, !chat.incognito {
+        MacChatAgentSettings(conversation: chat, store: store).id(chat.id)
+        Divider()
+      }
+      MacSettingsPane(store: store, title: "Saved Agents on This Mac", allowsBox: true, addTitle: "Add Agent…",
+        add: { editor = .agent(nil) }) {
+        if store.configuration.agents.isEmpty {
+          Text("No saved agents in this configuration.")
+        }
+        ForEach(store.configuration.agents) { agent in
+          MacSettingsRow(title: agent.displayName, detail: agent.provider.rawValue + " · " + agent.model,
+            symbol: "person") {
+            if agent.id == store.configuration.defaultAgent {
+              Text("Default").foregroundStyle(.secondary)
+            } else if agent.isEnabled {
+              Button("Make Default") { store.perform { try store.save { $0.defaultAgent = agent.id } } }
+            } else {
+              Text("Disabled").foregroundStyle(.secondary)
+            }
+            Button("Edit…") { editor = .agent(agent) }
+            removeButton {
+              removal = .init(title: "Remove \(agent.displayName)?",
+                message: "This also removes task assignments and subagent references. Open chats keep their settings.") {
+                store.perform {
+                  try store.save { configuration in
+                    configuration.removeAgent(agent.id)
+                    if !configuration.agents.contains(where: { $0.id == configuration.defaultAgent && $0.isEnabled }) {
+                      configuration.defaultAgent = configuration.agents.first(where: \.isEnabled)?.id
+                    }
+                  }
+                }
+              }
+            }
+            .disabled(agent.isEnabled && store.configuration.agents.filter(\.isEnabled).count < 2)
+          }
+        }
+      }
+    }
+  }
+
   private var prompts: some View {
-    MacSettingsPane(store: store, title: "Prompts", addTitle: "Add Prompt…", add: { editor = .prompt(nil) }) {
+    MacSettingsPane(store: store, title: "Prompts", allowsBox: true, addTitle: "Add Prompt…", add: { editor = .prompt(nil) }) {
       ForEach([PromptCatalog.Kind.user, .system, .builtin], id: \.self) { kind in
         Section(kind == .user ? "User Prompts" : kind == .system ? "System Prompts" : "Built-in Prompts") {
           ForEach(store.configuration.promptCatalog().entries(of: kind).filter {
@@ -289,6 +335,7 @@ struct MacSettingsView: View {
 private struct MacSettingsPane<Content: View>: View {
   @Bindable var store: MacSettingsStore
   let title: String
+  var allowsBox = false
   let addTitle: String
   let add: () -> Void
   @ViewBuilder let content: Content
@@ -303,17 +350,33 @@ private struct MacSettingsPane<Content: View>: View {
           Spacer()
           Button("Reload", systemImage: "arrow.clockwise", action: store.reload).labelStyle(.iconOnly).help("Reload settings from disk")
         }
-        Text(store.scope?.url.path ?? "").font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+        if let box = store.box {
+          Text(box.sharedConfigurationDirectory == nil
+            ? "This configuration is private to the project box."
+            : "This box shares its configuration with the host. Edits affect both.")
+          if !allowsBox {
+            Text("Use Project Box → Configure in Terminal to manage these settings.")
+          }
+        }
+        if let url = store.document?.url {
+          Text(url.path).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+        }
         if store.isNewWorkspace {
           Text("Saving creates workspace settings from the current global configuration.").font(.caption).foregroundStyle(.secondary)
         }
         HStack {
           Text(title).font(.headline)
           Spacer()
-          Button(addTitle, systemImage: "plus", action: add).disabled(store.document == nil)
+          if store.box == nil || allowsBox {
+            Button(addTitle, systemImage: "plus", action: add).disabled(store.document == nil)
+          }
         }.padding(.top, 8)
       }.padding()
-      Form { content }.formStyle(.grouped).disabled(store.document == nil)
+      if store.box == nil || allowsBox {
+        Form { content }.formStyle(.grouped).disabled(store.document == nil)
+      } else {
+        Spacer()
+      }
       if let notice = store.notice { Text(notice).font(.caption).foregroundStyle(.secondary).padding() }
     }
   }

@@ -341,6 +341,23 @@ public struct ProjectBoxes: Sendable {
       if ["--home", "--config"].contains(arguments[index]) { index += 2; continue }
       forwarded.append(arguments[index]); index += 1
     }
+    // Docker Desktop can retain old file entries after host atomic saves.
+    // Refresh their directories before the worker reads settings and history.
+    let worker = box.sharedConfigurationDirectory == nil ? ["/opt/pmai/pmai"] : ["/bin/sh", "-c", #"""
+      ls -A /pmai/state "${PMAI_CONFIG%/*}" >/dev/null || exit $?
+      if [ -d .pmai ]; then ls -A .pmai >/dev/null || exit $?; fi
+      exec /opt/pmai/pmai "$@"
+      """#, "pmai"]
+    return execution(box, cwd: cwd, tty: tty, command: worker + forwarded)
+  }
+
+  public func shellCommand(_ box: ProjectBox, cwd: URL) throws -> (command: String, arguments: [String], directory: String) {
+    try Self.validate(box)
+    return execution(box, cwd: cwd, tty: true, command: ["/bin/sh", "-il"])
+  }
+
+  private func execution(_ box: ProjectBox, cwd: URL, tty: Bool, command: [String])
+    -> (command: String, arguments: [String], directory: String) {
     let path = cwd.resolvingSymlinksInPath().path
     let source = workspace(box).resolvingSymlinksInPath().standardizedFileURL.path
     let guestPath = path == source || path.hasPrefix(source + "/") ? box.project + path.dropFirst(source.count) : path
@@ -349,14 +366,7 @@ public struct ProjectBoxes: Sendable {
       "$pmai_engine" start "$pmai_box" >/dev/null || exit $?
       exec "$pmai_engine" exec "$pmai_tty" --workdir "$pmai_cwd" "$pmai_box" "$@"
       """#
-    // Docker Desktop can retain old file entries after host atomic saves.
-    // Refresh their directories before the worker reads settings and history.
-    let worker = box.sharedConfigurationDirectory == nil ? ["/opt/pmai/pmai"] : ["/bin/sh", "-c", #"""
-      ls -A /pmai/state "${PMAI_CONFIG%/*}" >/dev/null || exit $?
-      if [ -d .pmai ]; then ls -A .pmai >/dev/null || exit $?; fi
-      exec /opt/pmai/pmai "$@"
-      """#, "pmai"]
-    return ("/bin/sh", ["-c", script, "pmai-box", box.engine, box.name, guestPath, tty ? "-it" : "-i"] + worker + forwarded, guestPath)
+    return ("/bin/sh", ["-c", script, "pmai-box", box.engine, box.name, guestPath, tty ? "-it" : "-i"] + command, guestPath)
   }
   public func diff(_ box: ProjectBox) async throws -> String {
     try await start(box)

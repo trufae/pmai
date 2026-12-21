@@ -199,7 +199,7 @@ public struct AgentTodoList: Codable, Equatable, Sendable {
   }
 }
 
-public enum AgentTodoScope: String, CaseIterable, Sendable {
+public enum AgentTodoScope: String, Codable, CaseIterable, Sendable {
   case local, global
 }
 

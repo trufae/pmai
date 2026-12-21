@@ -53,6 +53,7 @@ struct MacWorkspaceAgents: View {
           }
         }
       }
+      .frame(maxHeight: .infinity, alignment: .top)
       .task(id: conversation.connected) {
         guard conversation.connected else { return }
         while !Task.isCancelled {

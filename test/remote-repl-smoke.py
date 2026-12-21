@@ -101,6 +101,12 @@ def workspace_todos(port, token, startup, workspace):
         original, _ = client.rpc(method, {"cwd": str(startup), "request": {"action": "list"}})
         assert original["items"] == [], original
 
+        shared = todos("add", scope="global", title="Across projects")
+        other, _ = client.rpc(method, {"cwd": str(startup), "request": {"action": "list", "scope": "global"}})
+        assert [item["title"] for item in other["items"]] == ["Across projects"], other
+        assert todos()["revision"] == first["revision"]
+        assert todos("delete", scope="global", index=0, revision=shared["revision"])["items"] == []
+
         second = todos("add", title="From sidebar")
         try:
             todos("delete", index=0, revision=first["revision"])

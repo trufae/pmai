@@ -361,6 +361,7 @@ public actor ACPServer {
         "_meta": .object(["pmai": .object([
           "incognito": .integer(incognito ? 1 : 0),
           "workspaceFiles": .integer(incognito ? 0 : 1), "permissionEditing": .integer(incognito ? 0 : 1),
+          "globalTodos": .integer(incognito || todoHome == nil ? 0 : 1),
           "yolo": .integer(incognito ? 0 : 1), "workspaceTodos": .integer(incognito || todoHome == nil ? 0 : 1),
           "workspacePrompts": .integer(incognito ? 0 : 1),
           "workspaceTerminal": .integer(!incognito && Self.hasPTY ? 1 : 0),
