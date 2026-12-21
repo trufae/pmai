@@ -44,9 +44,10 @@ struct MaiMacApp: App {
         .tint(appearance.accentColor)
         .accentColor(appearance.accentColor)
     }
-    Window("Servers", id: "servers") {
+    Window("Serving", id: "servers") {
       MacServersView(server: backend.servers)
         .frame(minWidth: 660, minHeight: 560)
+        .onExitCommand { NSApp.keyWindow?.performClose(nil) }
         .tint(appearance.accentColor)
         .onAppear {
           delegate.backend = backend
@@ -227,8 +228,8 @@ private struct MacWorkspaceCommands: Commands {
         .disabled(workspace == nil || workspace?.hostID != nil || workspace?.cwd.isEmpty == true
           || workspace?.incognitoConversation != nil)
     }
-    CommandMenu("Servers") {
-      Button("Manage Servers…") { openWindow(id: "servers") }
+    CommandMenu("Serving") {
+      Button("Serving Settings…") { openWindow(id: "servers") }
       if backend.servers.attentionCount > 0 {
         Button("Review \(backend.servers.attentionCount) Pending Requests…") { openWindow(id: "servers") }
       }

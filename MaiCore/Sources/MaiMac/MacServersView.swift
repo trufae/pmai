@@ -14,7 +14,7 @@ struct MacServersView: View {
         Image(systemName: server.snapshot.running ? "antenna.radiowaves.left.and.right" : "server.rack")
           .foregroundStyle(server.snapshot.running ? Color.green : .secondary)
         VStack(alignment: .leading, spacing: 4) {
-          Text("Servers").font(.headline)
+          Text("Serving").font(.headline)
           Text(server.busy ? "Updating server…" : server.snapshot.status)
             .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
         }

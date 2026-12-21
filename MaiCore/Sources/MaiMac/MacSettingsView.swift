@@ -47,7 +47,7 @@ struct MacSettingsView: View {
         general.tabItem { Label("General", systemImage: "gearshape") }.tag("general")
         hosts.tabItem { Label("Hosts", systemImage: "network") }.tag("hosts")
         MacServersView(server: workspace.backend.servers)
-          .tabItem { Label("Servers", systemImage: "server.rack") }.tag("servers")
+          .tabItem { Label("Serving", systemImage: "server.rack") }.tag("servers")
         providers.tabItem { Label("Providers", systemImage: "cpu") }.tag("providers")
         mcps.tabItem { Label("MCP Servers", systemImage: "puzzlepiece.extension") }.tag("mcps")
         agents.tabItem { Label("Agents", systemImage: "person.2") }.tag("agents")

@@ -62,10 +62,10 @@ struct MacWorkspaceView: View {
   @ToolbarContentBuilder private var workspaceToolbar: some ToolbarContent {
     ToolbarItemGroup {
       let pending = workspace.backend.servers.attentionCount
-      let serverTitle = pending > 0 ? "\(pending) Pending Requests" : "Servers"
+      let serverTitle = pending > 0 ? "\(pending) Pending Requests" : "Serving"
       let serverIcon = pending > 0 ? "person.badge.key.fill" : "server.rack"
       Button(serverTitle, systemImage: serverIcon) { openWindow(id: "servers") }
-        .help("Manage servers and remote clients")
+        .help("Manage serving and remote clients")
       if let conversation = workspace.selected, !conversation.connected && !conversation.busy {
         Button("Reconnect", systemImage: "arrow.clockwise") { workspace.reconnect(conversation) }
       }
