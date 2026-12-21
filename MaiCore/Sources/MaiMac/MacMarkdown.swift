@@ -127,20 +127,29 @@ struct MacMarkdown: View, @MainActor Equatable {
           .streamingResponseTail(index == items.count - 1)
       }
     case .table(let table):
-      ScrollView(.horizontal) {
-        Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 10) {
-          GridRow { ForEach(Array(table.headers.enumerated()), id: \.offset) { index, cell in
+      Grid(alignment: .topLeading, horizontalSpacing: 12, verticalSpacing: 10) {
+        GridRow {
+          ForEach(Array(table.headers.enumerated()), id: \.offset) { index, cell in
             inline(cell).bold().foregroundStyle(appearance.accentColor)
               .streamingResponseTail(table.rows.isEmpty && index == table.headers.count - 1)
-          } }
-          Divider()
-          ForEach(Array(table.rows.enumerated()), id: \.offset) { rowIndex, row in
-            GridRow { ForEach(Array(row.enumerated()), id: \.offset) { column, cell in
-              inline(cell).streamingResponseTail(rowIndex == table.rows.count - 1 && column == row.count - 1)
-            } }
+              .fixedSize(horizontal: false, vertical: true)
+              .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
           }
-        }.padding(12)
-      }.background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 8))
+        }
+        Divider()
+        ForEach(Array(table.rows.enumerated()), id: \.offset) { rowIndex, row in
+          GridRow {
+            ForEach(Array(row.enumerated()), id: \.offset) { column, cell in
+              inline(cell)
+                .streamingResponseTail(rowIndex == table.rows.count - 1 && column == row.count - 1)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+            }
+          }
+        }
+      }
+      .padding(12)
+      .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 8))
     }
   }
 }
