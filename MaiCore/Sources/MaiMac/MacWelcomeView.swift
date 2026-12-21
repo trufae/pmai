@@ -5,10 +5,25 @@ import SwiftUI
 struct MacWelcomeView: View {
   @Bindable var workspace: MacWorkspace
 
-  private var recent: [ACPSessionInfo] {
-    Array(workspace.snapshot.sessions.filter { $0.isArchived != true }.sorted {
-      ($0.updatedAt ?? .distantPast) > ($1.updatedAt ?? .distantPast)
-    }.prefix(3))
+  @State private var recent: [ACPSessionInfo] = []
+
+  private struct RecentRequest: Equatable {
+    let host: UUID?
+    let revision: Int
+  }
+
+  @concurrent private static func latest(_ sessions: [ACPSessionInfo]) async -> [ACPSessionInfo] {
+    var result: [ACPSessionInfo] = []
+    for session in sessions where session.isArchived != true {
+      if Task.isCancelled { return [] }
+      let date = session.updatedAt ?? .distantPast
+      let index = result.firstIndex { ($0.updatedAt ?? .distantPast) < date } ?? result.count
+      if index < 3 {
+        result.insert(session, at: index)
+        if result.count > 3 { result.removeLast() }
+      }
+    }
+    return result
   }
 
   var body: some View {
@@ -57,6 +72,12 @@ struct MacWelcomeView: View {
         .frame(maxWidth: .infinity, minHeight: geometry.size.height)
       }
     }
+    .task(id: RecentRequest(host: workspace.hostID, revision: workspace.backend.snapshotRevision)) {
+      let matches = await Self.latest(workspace.snapshot.sessions)
+      guard !Task.isCancelled else { return }
+      recent = matches
+    }
+    .onChange(of: workspace.hostID) { recent = [] }
   }
 
   private func recentConversation(_ session: ACPSessionInfo) -> some View {

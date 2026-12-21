@@ -165,7 +165,8 @@ final class MacConversation: Identifiable {
       self.canUseVoiceAgent = await (client as? ACPClient)?.voiceSupported() ?? false
       self.connected = true
       self.status = "Ready"
-      self.didChange?()
+      // Opening a session does not change the workspace listing. The first
+      // completed turn will publish the new chat's title and saved session.
     }
   }
 

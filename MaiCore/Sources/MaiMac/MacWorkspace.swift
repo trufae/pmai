@@ -92,17 +92,19 @@ final class MacWorkspace {
     conversations.first { $0.hostID == hostID && $0.cwd == session.cwd && $0.sessionID == session.sessionID }
   }
 
+  // Mount the composer on the first frame of an inherited tab. The ACP
+  // connection runs separately and does not have to finish before typing.
+  func openInheritedChat() {
+    guard inheritedLocation, selected == nil, !cwd.isEmpty, hostID == nil || host != nil,
+      backend.snapshots[hostID]?.folders.contains(where: { $0.cwd == cwd }) == true else { return }
+    newChat()
+  }
+
   func restore() async {
     guard !restored else { return }
     restored = true
+    openInheritedChat()
     if selected != nil { return }
-    // A new tab inherits a loaded location; its folders and sessions are shared.
-    // Avoid a disk scan or a separate remote connection just to show them again.
-    if inheritedLocation, !cwd.isEmpty, hostID == nil || host != nil,
-      backend.snapshots[hostID]?.folders.contains(where: { $0.cwd == cwd }) == true {
-      newChat()
-      return
-    }
     busy = true
     do {
       try await backend.prepare()
@@ -238,6 +240,7 @@ final class MacWorkspace {
     }
     conversations.append(conversation)
     selectedID = conversation.id
+    remember()
     if let forkPrompt {
       conversation.connectFork(prompt: forkPrompt, attachments: attachments, preparing: prepare)
     } else {
@@ -307,7 +310,7 @@ final class MacWorkspace {
             if let host {
               client = try await backend.withHostStore { try $0.connection(for: host).makeSession(cwd: session.cwd) }
             } else {
-              client = ACPClient(configuration: try localConfiguration(cwd: session.cwd))
+              client = ACPClient(configuration: try await Self.localConfiguration(home: home, cwd: session.cwd))
             }
             temporaryClient = client
           }
@@ -469,11 +472,11 @@ final class MacWorkspace {
         profile = nil
       }
       try Task.checkCancellation()
-      return try makeClient(profile: profile, conversation: conversation)
+      return try await makeClient(profile: profile, conversation: conversation)
     }
   }
 
-  private func makeClient(profile: RemoteHostConnection?, conversation: MacConversation) throws -> any RemoteSessionClient {
+  private func makeClient(profile: RemoteHostConnection?, conversation: MacConversation) async throws -> any RemoteSessionClient {
     let update: @Sendable (JSONValue) async -> Void = { [weak conversation] in await conversation?.receive($0) }
     let permission: @Sendable (JSONValue) async throws -> String? = { [weak conversation] in
       await conversation?.askPermission($0)
@@ -483,9 +486,10 @@ final class MacWorkspace {
       return try profile.makeSession(cwd: conversation.cwd, sessionID: conversation.sessionID,
         onUpdate: update, onPermission: permission, onDisconnect: disconnect)
     }
-    return ACPClient(configuration: conversation.incognito ? try incognitoConfiguration()
-      : try localConfiguration(cwd: conversation.cwd, sessionID: conversation.sessionID),
-      onUpdate: update, onPermission: permission, onDisconnect: disconnect)
+    let configuration = conversation.incognito ? try incognitoConfiguration()
+      : try await Self.localConfiguration(home: home, cwd: conversation.cwd, sessionID: conversation.sessionID)
+    try Task.checkCancellation()
+    return ACPClient(configuration: configuration, onUpdate: update, onPermission: permission, onDisconnect: disconnect)
   }
 
   private func incognitoConfiguration() throws -> ACPClient.Configuration {
@@ -503,7 +507,9 @@ final class MacWorkspace {
     return configuration
   }
 
-  func localConfiguration(cwd: String, sessionID: String? = nil) throws -> ACPClient.Configuration {
+  @concurrent private static func localConfiguration(home: AgentHome, cwd: String, sessionID: String? = nil)
+    async throws -> ACPClient.Configuration
+  {
     var environment = MacCLI.environment
     let directory = URL(fileURLWithPath: cwd, isDirectory: true)
     let boxed = try ProjectBoxes(home: home, environment: environment).find(at: directory)?.enabled == true
@@ -560,8 +566,11 @@ final class MacWorkspace {
 
   func remember() {
     guard backend.activeWorkspace === self else { return }
-    UserDefaults.standard.set(hostID?.uuidString, forKey: "mac.host")
-    UserDefaults.standard.set(cwd, forKey: "mac.cwd")
+    let defaults = UserDefaults.standard
+    if defaults.string(forKey: "mac.host") != hostID?.uuidString {
+      defaults.set(hostID?.uuidString, forKey: "mac.host")
+    }
+    if defaults.string(forKey: "mac.cwd") != cwd { defaults.set(cwd, forKey: "mac.cwd") }
   }
 
   func openTerminal() {

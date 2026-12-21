@@ -19,7 +19,7 @@ final class MacBackend {
     didSet { snapshotRevision += 1 }
   }
   private(set) var snapshotRevision = 0
-  private var remoteRefreshIDs: [UUID: UUID] = [:]
+  private var refreshIDs: [UUID?: UUID] = [:]
   private var hostReadRevision = 0
   weak var activeWorkspace: MacWorkspace?
   private var preparation: Task<Void, Error>?
@@ -64,10 +64,10 @@ final class MacBackend {
 
   func refresh(hostID: UUID?) async throws {
     let request = UUID()
-    if let hostID { remoteRefreshIDs[hostID] = request }
+    refreshIDs[hostID] = request
     let loadedHosts = try await readHosts()
     if let hostID {
-      guard remoteRefreshIDs[hostID] == request, !Task.isCancelled else { return }
+      guard refreshIDs[hostID] == request, !Task.isCancelled else { return }
       guard let host = loadedHosts.first(where: { $0.id == hostID }) else {
         snapshots[hostID] = nil
         return
@@ -76,38 +76,52 @@ final class MacBackend {
       do {
         let snapshot = try await client.workspace() ?? .init()
         try Task.checkCancellation()
-        if remoteRefreshIDs[hostID] == request, hosts.contains(host) { snapshots[hostID] = snapshot }
+        if refreshIDs[hostID] == request, hosts.contains(host) { snapshots[hostID] = snapshot }
       }
       catch { await client.disconnect(); throw error }
       await client.disconnect()
     } else {
-      let manager = ProjectBoxes(home: home, environment: MacCLI.environment)
-      boxes = try manager.list()
-      var local = try await AgentHomeACPWorkspace(home: home).snapshot()
-      var failure: Error?
-      for box in boxes where box.enabled {
-        local.sessions.removeAll { $0.cwd == box.project || $0.cwd.hasPrefix(box.project + "/") }
-        do {
-          if try await manager.isRunning(box) {
-            let cwd = URL(fileURLWithPath: box.project)
-            let launch = try manager.launchCommand(box, arguments: ["--acp"], cwd: cwd)
-            let client = ACPClient(configuration: .init(command: launch.command,
-              arguments: launch.arguments, environment: MacCLI.environment,
-              workingDirectory: cwd, remoteWorkingDirectory: box.project, readClientFiles: false))
-            do {
-              let guest = try await client.workspace() ?? .init()
-              boxSessions[box.id] = guest.sessions.filter { $0.cwd == box.project || $0.cwd.hasPrefix(box.project + "/") }
-            } catch { await client.disconnect(); throw error }
-            await client.disconnect()
-          }
-        } catch { failure = error }
-        local.sessions += boxSessions[box.id] ?? []
-      }
-      // Cross-boundary moves cannot be handled by a single ACP worker.
-      if boxes.contains(where: \.enabled) { local.canMoveSessions = false }
-      snapshots[nil] = local
-      if let failure { throw failure }
+      guard refreshIDs[nil] == request else { return }
+      let result = try await Self.localSnapshot(home: home, cached: boxSessions, previous: snapshots[nil])
+      guard refreshIDs[nil] == request, !Task.isCancelled else { return }
+      boxes = result.boxes
+      boxSessions = result.sessions
+      if let snapshot = result.snapshot { snapshots[nil] = snapshot }
+      if let failure = result.failure { throw failure }
     }
+  }
+
+  // Keep the project index, box discovery and session merging off the UI actor.
+  @concurrent private static func localSnapshot(home: AgentHome, cached: [UUID: [ACPSessionInfo]],
+    previous: ACPWorkspaceSnapshot?) async throws -> (boxes: [ProjectBox], sessions: [UUID: [ACPSessionInfo]],
+      snapshot: ACPWorkspaceSnapshot?, failure: Error?)
+  {
+    var boxSessions = cached
+    let manager = ProjectBoxes(home: home, environment: MacCLI.environment)
+    let boxes = try manager.list()
+    var local = try await AgentHomeACPWorkspace(home: home).snapshot()
+    var failure: Error?
+    for box in boxes where box.enabled {
+      local.sessions.removeAll { $0.cwd == box.project || $0.cwd.hasPrefix(box.project + "/") }
+      do {
+        if try await manager.isRunning(box) {
+          let cwd = URL(fileURLWithPath: box.project)
+          let launch = try manager.launchCommand(box, arguments: ["--acp"], cwd: cwd)
+          let client = ACPClient(configuration: .init(command: launch.command,
+            arguments: launch.arguments, environment: MacCLI.environment,
+            workingDirectory: cwd, remoteWorkingDirectory: box.project, readClientFiles: false))
+          do {
+            let guest = try await client.workspace() ?? .init()
+            boxSessions[box.id] = guest.sessions.filter { $0.cwd == box.project || $0.cwd.hasPrefix(box.project + "/") }
+          } catch { await client.disconnect(); throw error }
+          await client.disconnect()
+        }
+      } catch { failure = error }
+      local.sessions += boxSessions[box.id] ?? []
+    }
+    // Cross-boundary moves cannot be handled by a single ACP worker.
+    if boxes.contains(where: \.enabled) { local.canMoveSessions = false }
+    return (boxes, boxSessions, local == previous ? nil : local, failure)
   }
 
   func close() async {

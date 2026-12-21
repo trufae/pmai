@@ -27,6 +27,7 @@ struct MacSidebar: View {
     let listed: Set<String>
     let visible: [ACPSessionInfo]
     let visibleIDs: [String]
+    let indices: [String: Int]
   }
 
   private var scope: SessionScope {
@@ -135,7 +136,9 @@ struct MacSidebar: View {
         if ($0.isPinned == true) != ($1.isPinned == true) { return $0.isPinned == true }
         return ($0.updatedAt ?? .distantPast) > ($1.updatedAt ?? .distantPast)
       }
-      return SessionResults(listed: listed, visible: visible, visibleIDs: visible.map(\.sessionID))
+      let ids = visible.map(\.sessionID)
+      let indices = Dictionary(zip(ids, ids.indices), uniquingKeysWith: { first, _ in first })
+      return SessionResults(listed: listed, visible: visible, visibleIDs: ids, indices: indices)
     }
     let results = await withTaskCancellationHandler {
       await worker.value
@@ -145,7 +148,8 @@ struct MacSidebar: View {
   }
 
   private var selectedSessions: [ACPSessionInfo] {
-    sessions.filter { selectedSessionIDs.contains($0.sessionID) }
+    guard selectedSessionIDs.count > 1, let results else { return [] }
+    return selectedSessionIDs.compactMap { results.indices[$0] }.sorted().map { results.visible[$0] }
   }
 
   private var selectionContext: [String] {
@@ -156,18 +160,17 @@ struct MacSidebar: View {
   private var conversationSelection: Binding<Set<String>> {
     Binding(get: { selectedSessionIDs }, set: { ids in
       selectedSessionIDs = ids
-      if ids.count == 1, let session = sessions.first(where: { ids.contains($0.sessionID) }) {
-        workspace.open(session)
+      if ids.count == 1, let id = ids.first, let results, let index = results.indices[id] {
+        workspace.open(results.visible[index])
       }
     })
   }
 
   private func syncSelection() {
     if workspace.sidebarSection == .conversations, let chat = workspace.selected,
-      let session = sessions.first(where: {
-        chat.hostID == workspace.hostID && chat.cwd == $0.cwd && chat.sessionID == $0.sessionID
-      }) {
-      selectedSessionIDs = [session.sessionID]
+      chat.hostID == workspace.hostID, chat.cwd == workspace.cwd, let id = chat.sessionID,
+      results?.indices[id] != nil {
+      selectedSessionIDs = [id]
     } else { selectedSessionIDs = [] }
   }
 
@@ -316,6 +319,14 @@ struct MacSidebar: View {
     }
   }
 
+  private var openConversations: [String: MacConversation] {
+    var result: [String: MacConversation] = [:]
+    for chat in workspace.conversations where chat.hostID == workspace.hostID && chat.cwd == workspace.cwd {
+      if let id = chat.sessionID { result[id] = chat }
+    }
+    return result
+  }
+
   private var conversations: some View {
     Group {
       if workspace.cwd.isEmpty {
@@ -342,8 +353,9 @@ struct MacSidebar: View {
           .selectionDisabled()
           .messageScrollBounce()
         }
+        let openChats = openConversations
         ForEach(sessions) { session in
-          let chat = workspace.conversation(for: session)
+          let chat = openChats[session.sessionID]
           chatRow(title: session.title, chat: chat, pinned: session.isPinned == true, date: session.updatedAt)
             .messageScrollBounce()
             .tag(session.sessionID)

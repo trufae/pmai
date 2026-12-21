@@ -43,6 +43,7 @@ final class MacWindowTabs: NSObject {
     let workspace = MacWorkspace(backend: backend, inheriting: parent.flatMap {
       windows[ObjectIdentifier($0)]?.workspace
     })
+    workspace.openInheritedChat()
     open(workspace, beside: parent, openWindow: openWindow)
   }
 
