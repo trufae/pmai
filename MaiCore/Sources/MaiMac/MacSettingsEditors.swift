@@ -1,4 +1,5 @@
 import AppKit
+import MaiACP
 import MaiCore
 import SwiftUI
 
@@ -127,14 +128,28 @@ struct MacProviderEditor: View {
   @State private var headers: [MacKeyValue]
   @State private var headerEnvironment: [MacKeyValue]
 
-  init(store: MacSettingsStore, provider: ConfiguredProvider?) {
+  @State private var command: String
+  @State private var arguments: String
+  private let remoteACP: Bool
+
+  init(store: MacSettingsStore, provider: ConfiguredProvider?, preset: ACPCatalogAgent? = nil) {
     self.store = store
     originalID = provider?.id
-    let draft = provider ?? .init(id: "", kind: .openAI)
+    let draft = provider ?? preset?.configuredProvider() ?? .init(id: "", kind: .openAI)
+    var options = draft.options
+    remoteACP = draft.kind == ACPConfiguredProviderFactory.providerKind && options["url"] != nil
+    if draft.kind == ACPConfiguredProviderFactory.providerKind && !remoteACP {
+      _command = State(initialValue: options.removeValue(forKey: "command")?.stringValue ?? "")
+      let args = options.removeValue(forKey: "args")?.arrayValue ?? []
+      _arguments = State(initialValue: args.compactMap(\.stringValue).joined(separator: "\n"))
+    } else {
+      _command = State(initialValue: "")
+      _arguments = State(initialValue: "")
+    }
     _draft = State(initialValue: draft)
     _url = State(initialValue: draft.baseURL?.absoluteString ?? "")
     _timeout = State(initialValue: draft.timeout.map { String($0) } ?? "")
-    _options = State(initialValue: MacSettingsValues.json(draft.options))
+    _options = State(initialValue: MacSettingsValues.json(options))
     _headers = State(initialValue: MacKeyValue.rows(draft.headers))
     _headerEnvironment = State(initialValue: MacKeyValue.rows(draft.headerEnvironment))
   }
@@ -150,16 +165,38 @@ struct MacProviderEditor: View {
               Text($0).tag($0)
             }
           }
-          TextField("API endpoint (optional)", text: $url)
+          if draft.kind != ACPConfiguredProviderFactory.providerKind {
+            TextField("API endpoint (optional)", text: $url)
+          }
           TextField("Default model", text: $draft.defaultModel.orEmpty)
           if draft.kind == .chatGPT { Text("Uses the same saved ChatGPT sign-in as the CLI.").font(.caption).foregroundStyle(.secondary) }
         }
-        Section("Authentication") {
-          SecureField("API key", text: $draft.apiKey.orEmpty)
-          TextField("API key environment variable", text: $draft.apiKeyEnvironment.orEmpty)
-          TextField("API key file", text: $draft.apiKeyFile.orEmpty)
-          Text("An available environment variable takes precedence, followed by the key file and API key. Finder-launched apps may have a different environment from your shell.")
-            .font(.caption).foregroundStyle(.secondary)
+        if draft.kind == ACPConfiguredProviderFactory.providerKind {
+          if remoteACP {
+            Text("Edit the remote ACP connection in Advanced provider options.")
+          } else {
+            Section("Local ACP command") {
+              TextField("Executable", text: $command)
+              MacSettingsText(title: "Arguments (one per line)", text: $arguments, height: 64)
+              if store.box != nil {
+                Text("Install and sign in to the adapter inside the project box.")
+              } else if let path = ACPCatalog.resolve(command, environment: MacCLI.environment) {
+                Text("Found " + path).foregroundStyle(.secondary).textSelection(.enabled)
+              } else if let install = ACPCatalog.agents.first(where: { $0.command == command })?.install {
+                Text("Missing adapter. Install with " + install).textSelection(.enabled)
+              } else {
+                Text("Enter an executable on PATH or an absolute path.").foregroundStyle(.secondary)
+              }
+            }
+          }
+        } else {
+          Section("Authentication") {
+            SecureField("API key", text: $draft.apiKey.orEmpty)
+            TextField("API key environment variable", text: $draft.apiKeyEnvironment.orEmpty)
+            TextField("API key file", text: $draft.apiKeyFile.orEmpty)
+            Text("An available environment variable takes precedence, followed by the key file and API key. Finder-launched apps may have a different environment from your shell.")
+              .font(.caption).foregroundStyle(.secondary)
+          }
         }
         DisclosureGroup("Advanced") {
           TextField("Provider kind", text: Binding(get: { draft.kind.rawValue }, set: { draft.kind = .init($0) }))
@@ -177,6 +214,13 @@ struct MacProviderEditor: View {
     value.baseURL = try MacSettingsValues.url(url)
     value.timeout = try MacSettingsValues.timeout(timeout)
     value.options = try MacSettingsValues.options(options)
+    if value.kind == ACPConfiguredProviderFactory.providerKind && !remoteACP {
+      let executable = command.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !executable.isEmpty else { throw MaiConfigurationError.invalidFile("Enter the ACP executable.") }
+      value.options["command"] = .string(executable)
+      value.options["args"] = arguments.isEmpty ? nil : .array(arguments.components(separatedBy: "\n").map(JSONValue.string))
+      _ = try ACPConfiguredProviderFactory().makeProvider(from: value, environment: MacCLI.environment)
+    }
     value.headers = try MacKeyValue.dictionary(headers)
     value.headerEnvironment = try MacKeyValue.dictionary(headerEnvironment)
     try store.saveProvider(value, replacing: originalID)

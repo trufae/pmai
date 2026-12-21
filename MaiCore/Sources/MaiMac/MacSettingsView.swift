@@ -7,7 +7,7 @@ import SwiftUI
 
 private enum MacSettingsEditor: Identifiable {
   case provider(ConfiguredProvider?), mcp(ConfiguredMCPServer?), prompt(PromptCatalog.Entry?), skill(AgentSkill?)
-  case host(ACPRemoteHost), connection
+  case host(ACPRemoteHost), connection, acp(ACPCatalogAgent)
   case agent(AgentDefinition?)
   var id: String {
     switch self {
@@ -17,6 +17,7 @@ private enum MacSettingsEditor: Identifiable {
     case .prompt(let value): "prompt:" + (value?.id ?? "new")
     case .skill(let value): "skill:" + (value?.id ?? "new")
     case .host(let value): "host:" + value.id.uuidString
+    case .acp(let agent): "acp:" + agent.id
     case .connection: "connection"
     }
   }
@@ -79,6 +80,7 @@ struct MacSettingsView: View {
       case .prompt(let value): MacPromptEditor(store: store, entry: value)
       case .skill(let value): MacSkillEditor(store: store, skill: value)
       case .host(let value): MacHostEditor(workspace: workspace, host: value)
+      case .acp(let agent): MacProviderEditor(store: store, provider: nil, preset: agent)
       case .connection: MacConnectionSheet(workspace: workspace)
       }
     }
@@ -193,7 +195,28 @@ struct MacSettingsView: View {
 
   private var providers: some View {
     MacSettingsPane(store: store, title: "Providers", addTitle: "Add Provider…", add: { editor = .provider(nil) }) {
-      if store.configuration.providers.isEmpty { Text("Add the providers you want to use in local conversations.").foregroundStyle(.secondary) }
+      Section("ACP coding agents") {
+        HStack {
+          ForEach(["opencode", "codex", "claude"], id: \.self) { id in
+            if let agent = ACPCatalog.agent(id) {
+              let existing = store.configuration.providers.first { $0.id == id && $0.kind == ACPConfiguredProviderFactory.providerKind }
+              Button(id == "opencode" ? "OpenCode" : id.capitalized,
+                systemImage: existing == nil ? "plus" : "pencil") {
+                if let existing { editor = .provider(existing) }
+                else { editor = .acp(agent) }
+              }
+            }
+          }
+          Menu("More ACP…") {
+            ForEach(ACPCatalog.agents, id: \.id) { agent in
+              Button(agent.displayName) { editor = .acp(agent) }
+            }
+          }.fixedSize()
+        }.buttonStyle(.bordered)
+        Text("Choose a preset, save it, then select the provider in Agents or in a new chat. Each tool uses its own sign-in.")
+          .font(.caption).foregroundStyle(.secondary)
+      }
+      if store.configuration.providers.isEmpty { Text("No providers in this configuration.").foregroundStyle(.secondary) }
       ForEach(store.configuration.providers) { provider in
         MacSettingsRow(title: provider.displayName ?? provider.id,
           detail: [provider.id, provider.kind.rawValue, provider.defaultModel].compactMap { $0 }.joined(separator: " · "), symbol: "cpu") {
