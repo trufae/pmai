@@ -115,6 +115,7 @@ public actor ACPClient {
   private var supportsPromptReplay = false
   private var supportsClientMessageID = false
   private var supportsMessageEditing = false
+  private var supportsMessageRating = false
   private var supportsMessagePinning = false
   private var busy = false
   private var internetAccess = InternetAccessPolicy()
@@ -169,6 +170,7 @@ public actor ACPClient {
   public func promptImagesSupported() async -> Bool { supportsPromptImages }
   public func promptReplaySupported() async -> Bool { supportsPromptReplay }
   public func messageEditingSupported() async -> Bool { supportsMessageEditing }
+  public func messageRatingSupported() async -> Bool { supportsMessageRating }
   public func messagePinningSupported() async -> Bool { supportsMessagePinning }
 
   public func configurationOptions() async throws -> [RemoteSessionOption] {
@@ -231,6 +233,18 @@ public actor ACPClient {
     var params: [String: JSONValue] = ["sessionId": .string(sessionID)]
     params["messageId"] = messageID.map(JSONValue.string) ?? .null
     _ = try await peer.request(ACP.Method.sessionRewind, params: .object(params), timeout: 60)
+  }
+
+  public func rateMessage(_ messageID: String, rating: MessageRating?) async throws {
+    guard !busy, sessionLoaded, supportsMessageRating, let sessionID, let peer else {
+      throw JSONRPCError.invalidParams("Connect to an idle host that supports message ratings.")
+    }
+    busy = true
+    defer { busy = false }
+    _ = try await peer.request(ACP.Method.sessionRateMessage, params: .object([
+      "sessionId": .string(sessionID), "messageId": .string(messageID),
+      "rating": rating.map { .string($0.rawValue) } ?? .null,
+    ]), timeout: 60)
   }
 
   public func setMessagePinned(_ messageID: String, pinned: Bool) async throws {
@@ -835,6 +849,7 @@ public actor ACPClient {
     supportsPromptReplay = false
     supportsClientMessageID = false
     supportsMessageEditing = false
+    supportsMessageRating = false
     supportsMessagePinning = false
     supportsAgentProfiles = false
     supportsAgentCatalog = false
@@ -1043,6 +1058,7 @@ public actor ACPClient {
       supportsPromptReplay = (pmaiCapabilities?["promptReplay"]?.intValue ?? 0) >= 2
       supportsClientMessageID = pmaiCapabilities?["clientMessageId"]?.intValue == 1
       supportsMessageEditing = pmaiCapabilities?["messageEditing"]?.intValue == 1
+      supportsMessageRating = pmaiCapabilities?["messageRating"]?.intValue == 1
       supportsMessagePinning = pmaiCapabilities?["messagePinning"]?.intValue == 1
       if configuration.systemPrompt != nil && !codexPrompt,
         initialized.objectValue?["agentCapabilities"]?.objectValue?["sessionCapabilities"]?

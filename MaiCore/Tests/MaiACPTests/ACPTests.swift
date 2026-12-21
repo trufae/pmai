@@ -1491,6 +1491,10 @@ func acpSessionRecovery() async throws {
     "sessionId": .string(id), "prompt": .array([ACP.ContentBlock.text("remember this").json])
   ]), timeout: promptReplyTimeout)
   let messageID = try #require(await firstSnapshots.last.first?.objectValue?["remoteID"]?.stringValue)
+  let replyID = try #require(await firstSnapshots.last.last?.objectValue?["remoteID"]?.stringValue)
+  _ = try await first.request(ACP.Method.sessionRateMessage, params: .object([
+    "sessionId": .string(id), "messageId": .string(replyID), "rating": .string("good"),
+  ]), timeout: 5)
   let pin = ["sessionId": JSONValue.string(id), "messageId": .string(messageID)]
   _ = try await first.request(ACP.Method.sessionPinMessage,
     params: .object(pin.merging(["pinned": .bool(true)]) { _, new in new }), timeout: 5)
@@ -1503,6 +1507,11 @@ func acpSessionRecovery() async throws {
   _ = try await second.request("session/load", params: load, timeout: 5)
   #expect(await replay.joined.contains("remember this"))
   #expect(await secondSnapshots.last.first?.objectValue?["pinned"]?.boolValue == true)
+  var restored: [ACPConversationMessage] = []
+  ACPConversationTranscript.apply(.object([
+    "sessionUpdate": .string("_pmai/message_snapshot"), "messages": .array(await secondSnapshots.last),
+  ]), to: &restored)
+  #expect(restored.last?.rating == .good)
   _ = try await second.request(ACP.Method.sessionPinMessage,
     params: .object(pin.merging(["pinned": .bool(false)]) { _, new in new }), timeout: 5)
   #expect(await secondSnapshots.last.first?.objectValue?["pinned"]?.boolValue == false)

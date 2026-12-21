@@ -26,6 +26,7 @@ public enum ACP {
     /// Generates a new reply from a saved user message and its attachments.
     public static let sessionReplayPrompt = "_pmai/session/replay_prompt"
     public static let sessionEditMessage = "_pmai/session/edit_message"
+    public static let sessionRateMessage = "_pmai/session/rate_message"
     public static let sessionPinMessage = "_pmai/session/pin_message"
     /// Runs an already-enabled host tool at a workspace path without creating
     /// or changing a chat session. This is used by PocketMai's remote terminal.

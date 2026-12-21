@@ -257,7 +257,7 @@ public actor ACPServer {
       case ACP.Method.authenticate, ACP.Method.sessionNew, ACP.Method.sessionPrompt,
         ACP.Method.sessionReplayPrompt,
         ACP.Method.sessionSetConfigOption, ACP.Method.sessionRewind, ACP.Method.sessionEditMessage,
-        ACP.Method.sessionPinMessage, "ping":
+        ACP.Method.sessionPinMessage, ACP.Method.sessionRateMessage, "ping":
         break
       default:
         throw JSONRPCError.methodNotFound(method)
@@ -289,6 +289,8 @@ public actor ACPServer {
       return try await rewindSession(params: params)
     case ACP.Method.sessionEditMessage:
       return try await editMessage(params: params)
+    case ACP.Method.sessionRateMessage:
+      return try await rateMessage(params: params)
     case ACP.Method.sessionPinMessage:
       return try await setMessagePinned(params: params)
     case ACP.Method.sessionRunTool:
@@ -369,6 +371,7 @@ public actor ACPServer {
           "clientMessageId": .integer(1),
           "agents": .integer(incognito ? 0 : 1),
           "messageEditing": .integer(1),
+          "messageRating": .integer(1),
           "messagePinning": .integer(1),
           "voice": .integer(incognito ? 0 : 1),
           "agentProfiles": .integer(incognito || profileDocument == nil ? 0 : 1),
@@ -1248,6 +1251,33 @@ public actor ACPServer {
       await messageSnapshot(session: id)
     }
     await sessionState(id)
+    return .object([:])
+  }
+
+  private func rateMessage(params: JSONValue?) async throws -> JSONValue {
+    guard let fields = params?.objectValue, let id = fields["sessionId"]?.stringValue,
+      let messageID = fields["messageId"]?.stringValue, let value = fields["rating"],
+      var saved = sessions[id]?.saved else {
+      throw JSONRPCError.invalidParams("Provide a session, message ID, and rating")
+    }
+    let rating = value.stringValue.flatMap(MessageRating.init(rawValue:))
+    guard rating != nil || value == .null else {
+      throw JSONRPCError.invalidParams("Use good, bad, or null to clear a rating")
+    }
+    guard sessions[id]?.busy != true, sessions[id]?.voiceBusy != true, !loadingSessions.contains(id) else {
+      throw JSONRPCError.invalidParams("Wait for the current response before rating messages")
+    }
+    guard let index = saved.transcript.firstIndex(where: { $0.id == messageID }),
+      saved.transcript[index].role == .assistant, saved.transcript[index].toolCalls.isEmpty,
+      !saved.transcript[index].text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+      throw JSONRPCError.invalidParams("Choose a completed assistant reply")
+    }
+    sessions[id]?.busy = true
+    defer { sessions[id]?.busy = false }
+    saved.transcript[index].rating = rating
+    try await save(saved)
+    sessions[id]?.saved.transcript = saved.transcript
+    await messageSnapshot(session: id)
     return .object([:])
   }
 

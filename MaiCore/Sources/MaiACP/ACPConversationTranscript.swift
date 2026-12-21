@@ -16,12 +16,15 @@ public struct ACPConversationMessage: Codable, Identifiable, Equatable, Sendable
   public var toolTiming: ToolRunTiming?
   public var toolActivity: String?
   public var isPinned: Bool
+  public var rating: MessageRating?
+  public var hasToolCalls: Bool
 
   public init(
     id: UUID = UUID(), role: String, text: String, toolID: String? = nil,
     status: String? = nil, toolName: String? = nil, toolInput: JSONValue? = nil,
     createdAt: Date? = Date(), remoteID: String? = nil, toolTiming: ToolRunTiming? = nil,
-    toolActivity: String? = nil, isPinned: Bool = false
+    toolActivity: String? = nil, isPinned: Bool = false, rating: MessageRating? = nil,
+    hasToolCalls: Bool = false
   ) {
     self.id = id
     self.role = role
@@ -35,10 +38,13 @@ public struct ACPConversationMessage: Codable, Identifiable, Equatable, Sendable
     self.toolTiming = toolTiming
     self.toolActivity = toolActivity
     self.isPinned = isPinned
+    self.rating = rating
+    self.hasToolCalls = hasToolCalls
   }
 
   private enum CodingKeys: String, CodingKey {
     case id, role, text, toolID, status, toolName, toolInput, createdAt, remoteID, toolTiming, toolActivity, isPinned
+    case rating, hasToolCalls
   }
 
   public init(from decoder: Decoder) throws {
@@ -55,6 +61,8 @@ public struct ACPConversationMessage: Codable, Identifiable, Equatable, Sendable
     remoteID = try values.decodeIfPresent(String.self, forKey: .remoteID)
     toolTiming = try values.decodeIfPresent(ToolRunTiming.self, forKey: .toolTiming)
     toolActivity = try values.decodeIfPresent(String.self, forKey: .toolActivity)
+    rating = try values.decodeIfPresent(MessageRating.self, forKey: .rating)
+    hasToolCalls = try values.decodeIfPresent(Bool.self, forKey: .hasToolCalls) ?? false
     isPinned = try values.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
   }
 }
@@ -99,6 +107,8 @@ public enum ACPConversationTranscript {
           messages.append(.object([
             "remoteID": .string(message.id), "role": .string(message.role.rawValue),
             "text": .string(message.text), "pinned": .bool(message.isPinned),
+            "rating": message.rating.map { .string($0.rawValue) } ?? .null,
+            "hasToolCalls": .bool(!message.toolCalls.isEmpty),
           ]))
         }
       }
@@ -137,7 +147,9 @@ public enum ACPConversationTranscript {
           toolName: fields["toolName"]?.stringValue, toolInput: fields["toolInput"],
           createdAt: fields["created"]?.numberValue.map { Date(timeIntervalSince1970: $0 / 1000) },
           remoteID: remoteID, toolTiming: timing(from: fields["_pmaiTiming"]),
-          toolActivity: fields["_pmaiToolActivity"]?.stringValue, isPinned: fields["pinned"]?.boolValue == true)
+          toolActivity: fields["_pmaiToolActivity"]?.stringValue, isPinned: fields["pinned"]?.boolValue == true,
+          rating: fields["rating"]?.stringValue.flatMap(MessageRating.init(rawValue:)),
+          hasToolCalls: fields["hasToolCalls"]?.boolValue == true)
       }
       if object["preserveHistory"]?.boolValue == true {
         // OpenCode's active context can omit earlier messages or content parts.

@@ -48,6 +48,8 @@ public protocol RemoteSessionClient: AnyObject, Sendable {
   func replayPrompt(_ messageID: String, restarting: Bool,
     emit: @escaping @Sendable (ProviderEvent) async -> Void) async throws -> ProviderStopReason
   func messageEditingSupported() async -> Bool
+  func messageRatingSupported() async -> Bool
+  func rateMessage(_ messageID: String, rating: MessageRating?) async throws
   func messagePinningSupported() async -> Bool
   func setMessagePinned(_ messageID: String, pinned: Bool) async throws
   /// Replaces a message's text. Nil removes the message.
@@ -79,6 +81,11 @@ public protocol RemoteSessionClient: AnyObject, Sendable {
 
 extension RemoteSessionClient {
   public func newChatAgents() async throws -> [RemoteChatAgent] { [] }
+
+  public func messageRatingSupported() async -> Bool { false }
+  public func rateMessage(_ messageID: String, rating: MessageRating?) async throws {
+    throw JSONRPCError.invalidParams("This host does not support message ratings.")
+  }
 
   public func messagePinningSupported() async -> Bool { false }
 
