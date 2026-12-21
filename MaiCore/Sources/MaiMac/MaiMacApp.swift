@@ -12,6 +12,8 @@ enum MaiMacEntry {
     if CommandLine.arguments.dropFirst().contains(where: { !$0.hasPrefix("-psn_") }) {
       await MaiCLI.main()
     } else {
+      // Let AppKit repeat held letters instead of showing the accent picker.
+      UserDefaults.standard.register(defaults: ["ApplePressAndHoldEnabled": false])
       MaiMacApp.main()
     }
   }
