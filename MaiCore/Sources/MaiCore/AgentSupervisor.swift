@@ -144,9 +144,12 @@ public actor AgentSupervisor {
     entries[pid]?.activeTaskStartID
   }
 
-  public func transcriptPage(_ pid: AgentPID, before: Int? = nil) throws -> AgentTranscriptPage {
+  public func transcriptPage(_ pid: AgentPID, before: Int? = nil) async throws -> AgentTranscriptPage {
     if let reference = entries[pid]?.historyReference {
-      return try reference.loadPage(before: before)
+      // Keep process updates and cancellation independent of page I/O.
+      return try await Task.detached(priority: .userInitiated) {
+        try reference.loadPage(before: before)
+      }.value
     }
     let messages = entries[pid]?.transcript ?? []
     guard messages.count > 64 || before != nil else { return AgentTranscriptPage(messages: messages) }

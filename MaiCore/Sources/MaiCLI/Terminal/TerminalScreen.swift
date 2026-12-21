@@ -416,6 +416,10 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     }
   }
 
+  func hasConversation(_ id: String) -> Bool {
+    lock.withLock { conversations[id] != nil }
+  }
+
   func seedConversation(_ id: String, messages: [AgentMessage]) {
     lock.withLock { seedConversationLocked(id, messages: messages) }
   }
@@ -1292,16 +1296,15 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
 
   func writeTool(call: ToolCall?, result: ToolResult?, prefix: String, block: Int?) -> Int {
     lock.withLock {
-      refreshSize()
+      if isOutputVisible { refreshSize() }
       let line = block.flatMap { toolBlocks.removeValue(forKey: $0) }
       let index = transcript.appendTool(call: call, result: result, prefix: prefix, to: line)
       let handle = nextToolBlock
       nextToolBlock += 1
       if result == nil { toolBlocks[handle] = index }
-      if ui.mode == .buffer, prepareOutputDrawing() {
+      if ui.mode == .buffer {
         outputEndedLine = true
-        requestScrollDraw()
-        if ui.mode != .buffer { placeCaret() }
+        if prepareOutputDrawing() { requestScrollDraw() }
       }
       return handle
     }
@@ -1320,12 +1323,12 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
 
   func writeReply(_ text: String, rendered: String) -> Int {
     lock.withLock {
-      refreshSize()
+      if isOutputVisible { refreshSize() }
       let block = transcript.appendReply(text, to: replyBlock)
       replyBlock = block
+      if ui.mode == .buffer { outputEndedLine = true }
       guard prepareOutputDrawing() else { return block }
       if ui.mode == .buffer {
-        outputEndedLine = true
         requestScrollDraw()
       } else if !rendered.isEmpty {
         write(Self.restoreCursor + rendered + Self.saveCursor)
@@ -1448,7 +1451,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
   func writeThinking(_ text: String, full: Bool) {
     guard !text.isEmpty else { return }
     lock.withLock {
-      refreshSize()
+      if isOutputVisible { refreshSize() }
       thinkingBlock = transcript.appendThinking(text, to: thinkingBlock)
       guard prepareOutputDrawing() else { return }
       if ui.mode == .buffer {
@@ -1499,7 +1502,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
         handle.write(Data(TerminalThemeStyle.resolve(text).utf8))
         return
       }
-      refreshSize()
+      if isOutputVisible { refreshSize() }
       transcript.append(text)
       guard prepareOutputDrawing() else { return }
       if ui.mode == .buffer {

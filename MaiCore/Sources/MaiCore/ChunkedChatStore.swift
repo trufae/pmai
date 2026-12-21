@@ -117,17 +117,17 @@ public struct StoredAgentTranscript: Equatable, Sendable {
   }
   public func loadPage(before: Int? = nil) throws -> AgentTranscriptPage {
     defer { withExtendedLifetime(pin) {} }
-    return try ChatStorageAccess.withLock(at: directory.deletingPathExtension()) {
-      let saved = try manifest()
-      let range = saved.pageRange(before: before, limit: 64)
-      struct Messages: Decodable { var messages: [AgentMessage] }
-      let data = try saved.data(in: directory, range: range, includeChildren: false)
-      let messages = try MaiJSONCoding.default.makeDecoder().decode(Messages.self, from: data)
-        .messages
-      return AgentTranscriptPage(
-        messages: messages,
-        window: .init(range: range, totalCount: saved.count, revision: saved.revision))
-    }
+    // This immutable manifest pins its UUID-named chunks and blobs. A
+    // concurrent checkpoint writes new files and cannot reclaim these.
+    let saved = try manifest()
+    let range = saved.pageRange(before: before, limit: 64)
+    struct Messages: Decodable { var messages: [AgentMessage] }
+    let data = try saved.data(in: directory, range: range, includeChildren: false)
+    let messages = try MaiJSONCoding.default.makeDecoder().decode(Messages.self, from: data)
+      .messages
+    return AgentTranscriptPage(
+      messages: messages,
+      window: .init(range: range, totalCount: saved.count, revision: saved.revision))
   }
 
   public func loadMessages() throws -> [AgentMessage] {

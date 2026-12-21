@@ -337,7 +337,7 @@ actor TerminalWriter {
     if let screen, screen.isBufferMode, context.depth > 0,
       let pid = context.pid, REPLRedirection.current == nil
     {
-      if case .modelStarted = event, let supervisor, let destination {
+      if case .modelStarted = event, let supervisor, let destination, !screen.hasConversation(destination) {
         let messages = await supervisor.transcript(pid)
         screen.seedConversation(destination, messages: redactor?.unredact(messages) ?? messages)
       }
@@ -1034,7 +1034,7 @@ actor TerminalWriter {
   private func finishReply(messageID: String? = nil) {
     finishThinking()
     var output = ""
-    if var renderer = markdownRenderer {
+    if screen?.isBufferMode != true, var renderer = markdownRenderer {
       output = renderer.flush()
       markdown = renderer
     }
@@ -1048,8 +1048,10 @@ actor TerminalWriter {
   private func writeReply(_ text: String) {
     guard !text.isEmpty else { return }
     finishIconLine()
+    // The alternate screen renders its own Markdown at pane width, lazily
+    // for hidden tabs. Only the classic terminal needs a second byte stream.
     var output = text
-    if var renderer = markdownRenderer {
+    if screen?.isBufferMode != true, var renderer = markdownRenderer {
       output = renderer.feed(text)
       markdown = renderer
     }

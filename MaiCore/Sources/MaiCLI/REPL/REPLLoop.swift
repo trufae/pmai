@@ -486,6 +486,7 @@ extension MaiCLI {
       if let chop = loop.chatChop { interruptHandler.restore(chop.interrupt) {} }
       if let rewind = loop.chatRewind { interruptHandler.restore(rewind.interrupt) {} }
     }
+    var agentPageRevisions: [AgentPID: UInt64] = [:]
     var agentHistoryWindows: [AgentPID: ChatHistoryWindow] = [:]
 
     func modalPrompt(for chatID: UUID) -> REPLModalPrompt? {
@@ -585,7 +586,7 @@ extension MaiCLI {
       if id != session.id, tabs.contains(id) { finishedTabs.insert(id) }
     }
 
-    func refreshConversation() async {
+    func refreshConversation(processSnapshot: [AgentProcessInfo]? = nil) async {
       if voiceSession != nil, await runtime.internetAccessPolicy().isOffline,
         configuration?.voice.input == "openai" || configuration?.voice.output == "openai" {
         await stopVoice()
@@ -608,7 +609,9 @@ extension MaiCLI {
         finishedTabs.remove(session.id)
         finishedTabs.formIntersection(tabs)
       }
-      let processes = await conversationTabs()
+      let processes: [AgentProcessInfo]
+      if let processSnapshot { processes = processSnapshot }
+      else { processes = await conversationTabs() }
       if case .agent(let pid) = loop.focus, !processes.contains(where: { $0.pid == pid }) {
         loop.focus = .main
       }
@@ -658,13 +661,22 @@ extension MaiCLI {
         } catch { await terminal.line(error.localizedDescription, to: .standardError) }
       }
       if case .agent(let pid) = loop.focus {
-        if let page = try? await runtime.supervisor.transcriptPage(
-          pid, before: agentHistoryWindows[pid]?.range.upperBound)
+        let id = "agent:\(pid.rawValue)"
+        // Live tabs already retain the stream. Only a cold tab needs its
+        // messages. Recheck a paged tab's bounds when its transcript grows.
+        let retained = screen.hasConversation(id)
+        if retained { screen.selectConversation(id, messages: []) }
+        let revision = processes.first { $0.pid == pid }?.transcriptRevision
+        if !retained || (screen.historyWindow != nil && agentPageRevisions[pid] != revision),
+          let page = try? await runtime.supervisor.transcriptPage(
+            pid, before: agentHistoryWindows[pid]?.range.upperBound)
         {
+          agentPageRevisions[pid] = revision
           agentHistoryWindows[pid] = page.window
-          screen.selectConversation(
-            "agent:\(pid.rawValue)",
-            messages: session.redactor?.unredact(page.messages) ?? page.messages, window: page.window)
+          if !retained {
+            screen.selectConversation(
+              id, messages: session.redactor?.unredact(page.messages) ?? page.messages, window: page.window)
+          }
           screen.configureHistory(
             window: page.window, totalCount: page.window?.totalCount ?? page.messages.count
           ) { earlier in
@@ -1446,10 +1458,15 @@ extension MaiCLI {
 
     func refreshStatus() async {
       await refreshConversation()
+      guard screen != nil else { return }
+      reader.update(await inputPrompt())
+      await refreshStatusLine()
+    }
+
+    func refreshStatusLine() async {
       guard let screen else { return }
       services.modelCatalog.select(session.profile.provider)
       let status = await statusLine()
-      reader.update(await inputPrompt())
       screen.setStatus(
         status.text, animating: status.animating, attention: modalPrompt(for: session.id) != nil,
         question: modalPrompt(for: session.id)?.question,
@@ -2880,34 +2897,38 @@ extension MaiCLI {
       return true
     }
 
-    func switchAgent(_ selection: REPLAgentSwitch) async {
-      let tabs = await conversationTabs()
-      if case .session(let chatID, let pid) = selection {
-        guard chatID == session.id, pid == nil || tabs.contains(where: { $0.pid == pid }) else { return }
-        loop.focus = pid.map { .agent($0) } ?? .main
-        screen?.focusPrompt()
-        await refreshStatus()
-        return
+    func switchAgent(_ selection: REPLAgentSwitch, reply: () -> Void = {}) async {
+      // The reader must see the new draft and destination before consuming
+      // the next key. Provider status and quota work can follow the handoff.
+      func select() async {
+        let tabs = await conversationTabs()
+        guard !tabs.isEmpty else { return }
+        let root = chatProcessIDs[session.id]
+        let current: AgentPID? = if case .agent(let pid) = loop.focus { pid } else { root }
+        let index = tabs.firstIndex { $0.pid == current } ?? 0
+        let target: AgentPID?
+        switch selection {
+        case .slot(let number):
+          guard tabs.indices.contains(number - 1) else { return }
+          target = tabs[number - 1].pid
+        case .next:
+          target = tabs[(index + 1) % tabs.count].pid
+        case .previous:
+          target = tabs[(index + tabs.count - 1) % tabs.count].pid
+        case .parent:
+          target = tabs[index].parent ?? root
+        case .session(let chatID, let pid):
+          guard chatID == session.id, pid == nil || tabs.contains(where: { $0.pid == pid }) else { return }
+          target = pid ?? root
+          screen?.focusPrompt()
+        }
+        loop.focus = target == root ? .main : target.map { .agent($0) } ?? .main
+        await refreshConversation(processSnapshot: tabs)
+        reader.update(await inputPrompt())
       }
-      guard !tabs.isEmpty else { return }
-      let current: AgentPID? = if case .agent(let pid) = loop.focus { pid } else { chatProcessIDs[session.id] }
-      let index = tabs.firstIndex { $0.pid == current } ?? 0
-      let target: AgentPID?
-      switch selection {
-      case .slot(let number):
-        target = tabs.indices.contains(number - 1) ? tabs[number - 1].pid : nil
-      case .next:
-        target = tabs[(index + 1) % tabs.count].pid
-      case .previous:
-        target = tabs[(index + tabs.count - 1) % tabs.count].pid
-      case .parent:
-        target = tabs[index].parent ?? tabs.first?.pid
-      case .session:
-        return
-      }
-      guard let target else { return }
-      loop.focus = target == chatProcessIDs[session.id] ? .main : .agent(target)
-      await refreshStatus()
+      await select()
+      reply()
+      await refreshStatusLine()
     }
 
     func handleSubagents(_ argument: String) async {
@@ -3852,9 +3873,8 @@ extension MaiCLI {
           screen?.updateViewHistory((try? REPLHistoryCommand.run("", editor: editor)) ?? "No input history.")
         }
       case .switchAgent(let selection, let reply):
-        defer { reply() }
-        guard modalPrompt(for: session.id) == nil, !loop.exiting else { return false }
-        await switchAgent(selection)
+        guard modalPrompt(for: session.id) == nil, !loop.exiting else { reply(); return false }
+        await switchAgent(selection, reply: reply)
       case .appQuestion(_, let reply):
         reply.finish(throwing: CancellationError())
 
