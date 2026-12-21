@@ -50,8 +50,23 @@ public enum MarkdownInlineParser {
     parse(Array(text), allowsLinks: true)
   }
 
+  // Plain progress paragraphs are common in agent tabs. Avoid building
+  // nodes and every split offset just to emit a single literal run.
+  private static func isLiteral(_ text: String) -> Bool {
+    !text.utf8.contains {
+      switch $0 {
+      // Keep in sync with InlineScanner.scan().
+      case UInt8(ascii: "\\"), UInt8(ascii: "`"), UInt8(ascii: "$"), UInt8(ascii: "*"),
+        UInt8(ascii: "_"), UInt8(ascii: "~"), UInt8(ascii: "["), UInt8(ascii: "!"),
+        UInt8(ascii: "<"), UInt8(ascii: "&"): true
+      default: false
+      }
+    }
+  }
+
   public static func runs(from text: String) -> [MarkdownInlineRun] {
-    parse(text).runs
+    if isLiteral(text) { return text.isEmpty ? [] : [MarkdownInlineRun(text)] }
+    return parse(text).runs
   }
 
   public static func plainText(_ text: String) -> String {
@@ -61,6 +76,10 @@ public enum MarkdownInlineParser {
   /// The number of leading characters of `text` that can be rendered now
   /// without waiting for more of the line. Zero means hold everything.
   public static func streamableLength(of text: String) -> Int {
+    if isLiteral(text) {
+      guard let last = text.lastIndex(where: { $0.isWhitespace }) else { return 0 }
+      return text.distance(from: text.startIndex, to: last) + 1
+    }
     let parsed = parse(text)
     let limit = parsed.unresolvedOffset ?? text.count
     return parsed.splitOffsets.last(where: { $0 <= limit }) ?? 0
