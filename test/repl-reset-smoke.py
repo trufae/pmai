@@ -50,7 +50,7 @@ def main():
         changes = [
             'effort max Extra reasoning guidance', 'tool.approval yolo', 'debug true',
             f'debugfile {root / "custom-debug.jsonl"}', 'airplane on', 'redact warn',
-            'delegation subagent', 'tool.calling xml', 'tool.proxy all', 'tool.systemone true',
+            'delegation subagent', 'subagents.strategy parallel', 'tool.calling xml', 'tool.proxy all', 'tool.systemone true',
             'tool.auto off', 'limits.maxToolCalls 9', 'limits.maxModelTurns 7',
             'limits.maxSubagents 3', 'limits.maxSubagentDepth 4', 'limits.maxTotalTokens 1234',
             'limits.maxSeconds 123', 'retry.attempts 8', 'retry.delay 0.1',
@@ -71,7 +71,7 @@ def main():
         ]
         run(['/set ' + change for change in changes])
         modified = settings(run(['/set']))
-        assert modified != stock
+        assert modified['subagents.strategy'] == 'parallel', modified
         # Reset each exposed setting individually, preserving every other one.
         expected = modified.copy()
         for key in stock:

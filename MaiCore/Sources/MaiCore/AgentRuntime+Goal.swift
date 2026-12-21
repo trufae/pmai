@@ -132,10 +132,11 @@ extension AgentRuntime {
   func awaitGoalWorkers(_ state: RunState) async throws -> Bool {
     let pid = state.pid
     let held = state.request.ignoredQueuedMessageIDs
+    let parallel = subagentStrategy == .parallel
     let supervisor = self.supervisor
     return try await withDeadline(state.budget) {
       try await AgentProcessTools.awaitChildren(
-        of: pid, supervisor: supervisor, excluding: held, includingDescendants: true)
+        of: pid, supervisor: supervisor, excluding: held, includingDescendants: true, resumeOnDelivery: parallel)
     }
   }
 

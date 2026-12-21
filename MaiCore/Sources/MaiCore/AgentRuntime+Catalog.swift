@@ -413,6 +413,6 @@ extension AgentRuntime {
       return AgentProcessTools.OfferedAgent(id: name, purpose: purpose)
     }
     return AgentProcessTools.definitions(
-      offering: offered, delegating: delegating, planFirst: plansBeforeDelegating)
+      offering: offered, delegating: delegating, planFirst: plansBeforeDelegating, strategy: subagentStrategy)
   }
 }

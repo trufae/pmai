@@ -966,6 +966,10 @@ public enum AgentsMDMode: String, Codable, Sendable {
   case off, on, ask, maybe
 }
 
+public enum SubagentStrategy: String, Codable, CaseIterable, Sendable {
+  case balanced, parallel
+}
+
 public struct ConfiguredUse: Codable, Equatable, Sendable {
   /// Loads applicable AGENTS.md files only when explicitly enabled.
   public var agentsmd: AgentsMDMode
@@ -976,12 +980,15 @@ public struct ConfiguredUse: Codable, Equatable, Sendable {
   /// so it costs nothing where children are not allowed. On by default.
   public var plan: Bool
 
-  public init(agentsmd: AgentsMDMode = .off, plan: Bool = true) {
+  public var subagentStrategy: SubagentStrategy
+
+  public init(agentsmd: AgentsMDMode = .off, plan: Bool = true, subagentStrategy: SubagentStrategy = .balanced) {
+    self.subagentStrategy = subagentStrategy
     self.agentsmd = agentsmd
     self.plan = plan
   }
 
-  private enum CodingKeys: String, CodingKey { case agentsmd, plan }
+  private enum CodingKeys: String, CodingKey { case agentsmd, plan, subagentStrategy }
 
   public init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -994,7 +1001,8 @@ public struct ConfiguredUse: Codable, Equatable, Sendable {
     }
     self.init(
       agentsmd: agentsmd,
-      plan: try container.decodeIfPresent(Bool.self, forKey: .plan) ?? true)
+      plan: try container.decodeIfPresent(Bool.self, forKey: .plan) ?? true,
+      subagentStrategy: try container.decodeIfPresent(SubagentStrategy.self, forKey: .subagentStrategy) ?? .balanced)
   }
 }
 

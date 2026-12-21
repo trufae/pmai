@@ -134,7 +134,8 @@ extension AgentRuntime {
   /// Whether `subagent_start` asks the model to open a request of several steps
   /// with a numbered plan before its first delegation (`use.plan`). Off until
   /// a host says otherwise.
-  public func configurePlanning(_ enabled: Bool) {
+  public func configurePlanning(_ enabled: Bool, strategy: SubagentStrategy = .balanced) {
+    subagentStrategy = strategy
     plansBeforeDelegating = enabled
   }
 

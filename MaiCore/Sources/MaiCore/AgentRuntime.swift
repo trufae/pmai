@@ -53,6 +53,7 @@ public actor AgentRuntime {
   var delegationTemplate: String?
   var workerInstructions: String?
   var plansBeforeDelegating = false
+  var subagentStrategy: SubagentStrategy = .balanced
   /// The compaction prompt autocompact renders; nil keeps the built-in one.
   var compactionTemplate: String?
   var smartContextTemplate: String?
@@ -360,7 +361,8 @@ public actor AgentRuntime {
           let moreInput = state.goal?.isActive == true
             ? try await awaitGoalWorkers(state)
             : try await AgentProcessTools.awaitChildren(
-              of: pid, supervisor: supervisor, excluding: state.request.ignoredQueuedMessageIDs)
+              of: pid, supervisor: supervisor, excluding: state.request.ignoredQueuedMessageIDs,
+              resumeOnDelivery: subagentStrategy == .parallel)
           if moreInput { continue }
         }
         // Even if cancellation raced a reply, include the new input.

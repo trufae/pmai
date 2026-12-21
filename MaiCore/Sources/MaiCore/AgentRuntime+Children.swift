@@ -16,7 +16,8 @@ extension AgentRuntime {
     emit: @escaping AgentEventHandler
   ) async -> ToolResult {
     let arguments = call.arguments.objectValue ?? [:]
-    guard let start = AgentProcessTools.StartArguments(arguments: arguments, toolName: legacyName)
+    guard let start = AgentProcessTools.StartArguments(
+      arguments: arguments, toolName: legacyName, strategy: subagentStrategy)
     else {
       return await fail(call, "the brief needs a non-empty 'task'.", parent: parent, emit: emit)
     }

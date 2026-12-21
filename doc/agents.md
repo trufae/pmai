@@ -418,12 +418,20 @@ disable agents` change that permission on the current agent; `/agent tools ID
 | `subagent_result` | `pid`, `wait?` | final answer, usage, stop reason; a child that stopped without answering returns the end of its transcript |
 | `subagent_stop` | `pid`, `reason?` | what was stopped |
 
-`wait` defaults to **true**: the parent blocks until the child answers. That is
-the common case — the parent delegates, waits, and continues with one clean
-result — and because the call is concurrent, several starts in one reply are
-already a fan-out. `wait: false` returns a pid immediately and the answer is
-delivered to the parent's inbox when the child ends (see *Asynchronous calls*);
-`subagent_result` collects it sooner when the parent cannot go on without it.
+The CLI defaults to `/set subagents.strategy balanced`. Each start waits for
+its answer unless you pass `wait: false`. Starts in the same reply run together.
+When the parent runs out of work, it collects background answers as a batch.
+
+Use `/set subagents.strategy parallel` to give the parent a pid immediately
+and let it resume on the first available answer. For example, one worker can
+identify the affected files while another prepares fixtures. As soon as the
+file list arrives the parent can assign fixes without waiting for the fixtures.
+This can use more model turns. Explicit `wait` values take precedence and
+`subagent_result` still waits by default. Both strategies respect the existing
+delegation permissions, concurrency slots and depth limits.
+
+The CLI stores the setting in `use.subagentStrategy`. Run
+`/reset subagents.strategy` to restore the default.
 
 Give each subagent one concrete task, the context it needs, and a concise output
 to return. Start independent tasks in the same reply. In a text tool protocol,
@@ -802,6 +810,7 @@ can start a new turn when selected.
 /edit effortprompt                edit the shared criteria for automatic effort
 /set use.agentsmd on              use applicable AGENTS.md files (off by default)
 /set use.agentsmd ask             ask once per working directory before using them
+/set subagents.strategy parallel  continue when any worker delivers a result
 /set use.plan off                 stop asking for a numbered plan before the first delegation (on by default)
 /continue                         run a paused, failed, or cancelled task on from where it stopped
 /edit delegation                  edit the brief template

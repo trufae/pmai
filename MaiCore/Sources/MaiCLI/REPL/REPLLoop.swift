@@ -1323,7 +1323,7 @@ extension MaiCLI {
         }
       }
       await runtime.configureProjectInstructionDirectory(approved ? directory : nil)
-      await runtime.configurePlanning(configuration?.use.plan ?? true)
+      await runtime.configurePlanning(configuration?.use.plan ?? true, strategy: configuration?.use.subagentStrategy ?? .balanced)
     }
 
     func statusLine() async -> (text: String, animating: Bool) {

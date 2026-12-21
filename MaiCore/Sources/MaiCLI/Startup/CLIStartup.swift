@@ -424,7 +424,7 @@ extension MaiCLI {
       await runtime.configureWorkingDirectoryContext(true)
       await runtime.configureProjectInstructionDirectory(
         configuration?.use.agentsmd == .on ? AgentExecutionScope.directory : nil)
-      await runtime.configurePlanning(configuration?.use.plan ?? true)
+      await runtime.configurePlanning(configuration?.use.plan ?? true, strategy: configuration?.use.subagentStrategy ?? .balanced)
       var session = REPLSession(chat: workspace.selectedChat!)
       if let configuration {
         session.runtimeConfiguration = AgentChatConfiguration(

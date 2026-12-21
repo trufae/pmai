@@ -933,6 +933,7 @@ extension MaiCLI {
       /set redact on|off|warn   Filter model requests using ~/.pmai/redact.txt (warn logs counts)
       /set use.agentsmd MODE       Use applicable AGENTS.md files: on, off (default), or ask
                                    (prompts once per working directory in an interactive session)
+      /set subagents.strategy balanced|parallel   Wait for the batch or continue as workers finish.
       /set use.plan BOOL           Ask an agent that can start children to open a request of
                                    several steps with a numbered plan before delegating (on/off)
 

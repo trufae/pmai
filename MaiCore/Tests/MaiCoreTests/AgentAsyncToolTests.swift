@@ -422,6 +422,43 @@ private actor Barrier {
   }
 }
 
+@Test("Parallel delegation uses the first answer to unblock another worker", .timeLimit(.minutes(1)))
+func parallelChildDelivery() async throws {
+  let runtime = AgentRuntime(approvalHandler: AllowAllApprovals())
+  await runtime.configurePlanning(true, strategy: .parallel)
+  let started = AsyncStream<Void>.makeStream()
+  let dependency = AsyncStream<Void>.makeStream()
+  defer {
+    started.continuation.finish()
+    dependency.continuation.finish()
+  }
+  let provider = FixtureProvider { request in
+    if agentName(of: request) != nil {
+      let first = request.messages.contains { $0.role == .user && $0.text.contains("find input") }
+      for await _ in (first ? started.stream : dependency.stream) { break }
+      try Task.checkCancellation()
+      return ProviderResponse(message: .assistant(first ? "found input" : "used input"), stopReason: .stop)
+    }
+    if request.messages.flatMap(\.toolResults).isEmpty {
+      return ProviderResponse(message: AgentMessage(role: .assistant, content: [
+        .toolCall(startCall(id: "first", task: "find input")),
+        .toolCall(startCall(id: "second", task: "prepare output")),
+      ]), stopReason: .toolCall)
+    }
+    // Neither worker can finish until the parent has received the pids.
+    started.continuation.yield(())
+    let answers = request.messages.filter { AgentProcessTools.deliveredChildPID(of: $0) != nil }
+    if answers.contains(where: { $0.text.contains("found input") }) {
+      dependency.continuation.yield(())
+    }
+    return ProviderResponse(message: .assistant(answers.map(\.text).joined()), stopReason: .stop)
+  }
+  try await runtime.register(provider)
+  let result = try await runtime.run(delegatingRequest(prompt: "Delegate"))
+  #expect(result.response.text.contains("used input"))
+  #expect(result.transcript.filter { AgentProcessTools.deliveredChildPID(of: $0) != nil }.count == 2)
+}
+
 @Test("Two background children are taken in with one resume, once both have delivered")
 func backgroundChildrenDeliverTogether() async throws {
   let provider = FixtureProvider { request in

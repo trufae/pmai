@@ -80,7 +80,8 @@ public enum AgentProcessTools {
   public static func definitions(
     offering agents: [OfferedAgent],
     delegating: Bool,
-    planFirst: Bool = false
+    planFirst: Bool = false,
+    strategy: SubagentStrategy = .balanced
   ) -> [ToolDefinition] {
     let offered = agents.sorted { $0.id < $1.id }
     var startProperties: [String: JSONValue] = [
@@ -110,7 +111,9 @@ public enum AgentProcessTools {
       "wait": .object([
         "type": .string("boolean"),
         "description": .string(
-          "Wait for the answer (default true). Set false to get a pid and keep working. The answer arrives automatically as a message."
+          strategy == .parallel
+            ? "Default false. Return a pid and continue. Set true only for an immediate dependency."
+            : "Default true. Set false to get a pid and keep working. Answers arrive automatically."
         ),
       ]),
       "tools": .object([
@@ -142,6 +145,11 @@ public enum AgentProcessTools {
     } else {
       startDescription += " Choose a configured agent from the agent argument."
     }
+    if strategy == .parallel {
+      startDescription += " Split work into the smallest independently verifiable results."
+        + " Keep useful work for yourself. Start dependent steps as soon as their inputs arrive."
+        + " Background answers arrive automatically. Avoid polling or waiting on unrelated jobs."
+    }
     if planFirst {
       startDescription +=
         " For multistep work, if your tool protocol allows prose before calls, write a short numbered plan showing which steps you will delegate and which can run in parallel."
@@ -170,7 +178,7 @@ public enum AgentProcessTools {
       ToolDefinition(
         name: statusToolName,
         description:
-          "Check the state of your subagents without waiting. Use tree for nested jobs. With pid, use log for recent messages or recall with {query} or {id, offset, limit} for specific evidence.",
+          "Check a blocker without polling for completion. Use tree for nested jobs. With pid, use log for recent messages or recall with {query} or {id, offset, limit} for specific evidence.",
         inputSchema: .object([
           "type": .string("object"),
           "properties": .object([
@@ -197,7 +205,7 @@ public enum AgentProcessTools {
           approval: .automatic)),
       ToolDefinition(
         name: messageToolName,
-        description: "Queue a correction or extra context for a live subagent's next turn. Does not restart finished jobs.",
+        description: "Send a dependency result, scope change or correction to a live subagent for its next turn. Does not restart finished jobs.",
         inputSchema: .object([
           "type": .string("object"),
           "properties": .object([
@@ -211,7 +219,7 @@ public enum AgentProcessTools {
       ToolDefinition(
         name: resultToolName,
         description:
-          "Collect a background subagent's answer by pid when your next step depends on it. Waits by default. A failed subagent returns its error and recent transcript.",
+          "Collect a background subagent's answer by pid when your next step depends on it. Waits by default. Skip this call when you have independent work. A failed subagent returns its error and recent transcript.",
         inputSchema: .object([
           "type": .string("object"),
           "properties": .object([
@@ -290,7 +298,9 @@ public enum AgentProcessTools {
     public var headline: String { title ?? brief.headline }
 
     /// Nil when there is no task to hand out.
-    public init?(arguments: [String: JSONValue], toolName: String = startToolName) {
+    public init?(arguments: [String: JSONValue], toolName: String = startToolName,
+      strategy: SubagentStrategy = .balanced
+    ) {
       let brief =
         AgentTaskBrief(arguments: arguments)
         ?? (arguments["prompt"]?.stringValue).map { AgentTaskBrief(task: $0) }
@@ -303,7 +313,8 @@ public enum AgentProcessTools {
         tools: arguments["tools"]?.arrayValue.map {
           AgentProcessTools.updatedNames(Set($0.compactMap(\.stringValue)))
         },
-        wait: arguments["wait"]?.coercedBoolValue ?? (toolName != legacyLaunchToolName))
+        wait: arguments["wait"]?.coercedBoolValue
+          ?? (toolName != legacyLaunchToolName && (toolName != startToolName || strategy == .balanced)))
     }
 
     /// `toolNames` narrowed to what was asked for, when the two overlap; a
@@ -586,21 +597,26 @@ public enum AgentProcessTools {
   /// read. A run calls it when its model has answered: true means go round
   /// once more — with every child's delivery in the inbox by then, so one
   /// turn takes all of them in rather than one turn per child — and false
-  /// means nothing is on its way and the run may end.
+  /// means nothing is on its way and the run may end. With resumeOnDelivery,
+  /// the parent can use a completed result while siblings are still working.
   public static func awaitChildren(
     of pid: AgentPID,
     supervisor: AgentSupervisor,
     excluding held: Set<UUID> = [],
-    includingDescendants: Bool = false
+    includingDescendants: Bool = false,
+    resumeOnDelivery: Bool = false
   ) async throws -> Bool {
     while true {
       let revision = supervisor.changes.revision
       try Task.checkCancellation()
-      let queued = await supervisor.queuedMessages(for: pid).filter { !held.contains($0.id) }
-      if queued.contains(where: { deliveredChildPID(of: $0.message) == nil }) { return true }
+      // Check the inbox last. A child can finish and deliver between the
+      // two reads. If it was still working, the revision wakes us again.
       let tree = await supervisor.tree()
       let children = includingDescendants ? tree.subtree(of: pid).dropFirst() : tree.children(of: pid)[...]
       let working = children.contains { !$0.state.isTerminal }
+      let queued = await supervisor.queuedMessages(for: pid).filter { !held.contains($0.id) }
+      if resumeOnDelivery && !queued.isEmpty { return true }
+      if queued.contains(where: { deliveredChildPID(of: $0.message) == nil }) { return true }
       guard working else { return !queued.isEmpty }
       try await supervisor.changes.wait(after: revision)
     }

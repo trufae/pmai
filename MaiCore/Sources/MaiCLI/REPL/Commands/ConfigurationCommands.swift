@@ -155,7 +155,7 @@ extension MaiCLI {
     do { try await runtime.configureRedaction(draft.redact) }
     catch { await terminal.line("warning: \(error.localizedDescription)", to: .standardError) }
     await runtime.configureProjectInstructionDirectory(nil)
-    await runtime.configurePlanning(draft.use.plan)
+    await runtime.configurePlanning(draft.use.plan, strategy: draft.use.subagentStrategy)
     session.redactor = await runtime.contentRedactor(sessionID: session.sessionID)
     await terminal.configureRedactor(session.redactor)
     await terminal.configureMarkdown(markdownRenderer(
@@ -891,14 +891,13 @@ extension MaiCLI {
 
   static func useSettings(_ use: ConfiguredUse) -> [String] {
     [
+      "subagents.strategy = \(use.subagentStrategy.rawValue)",
       "use.agentsmd = \(use.agentsmd.rawValue)",
       "use.plan = \(use.plan ? "on" : "off")",
     ]
   }
 
-  /// `/set use.plan [on|off]`: shows or changes whether an agent that can
-  /// start children is asked to open a multi-step request with a plan before
-  /// its first `subagent_start`.
+  /// Planning and scheduling are host settings shared by all chats.
   static func setPlanning(
     parts: [String],
     runtime: AgentRuntime,
@@ -906,20 +905,36 @@ extension MaiCLI {
     configurationPath: String?,
     terminal: TerminalWriter
   ) async {
-    let enabled = configuration?.use.plan ?? true
+    let key = parts[0].lowercased()
+    var use = configuration?.use ?? .init()
     guard parts.count > 1 else {
-      await terminal.line("use.plan = \(enabled ? "on" : "off")")
+      await listSettings(useSettings(use).filter { $0.hasPrefix(key + " =") }, terminal: terminal)
       return
     }
-    guard parts.count == 2, let wanted = booleanSetting(parts[1]) else {
-      await terminal.line("Usage: /set use.plan <on|off>")
-      return
+    let confirmation: String
+    if key == "subagents.strategy" {
+      guard parts.count == 2, let strategy = SubagentStrategy(rawValue: parts[1].lowercased()) else {
+        await terminal.line("Usage: /set subagents.strategy <balanced|parallel>")
+        return
+      }
+      use.subagentStrategy = strategy
+      confirmation = "Set subagents.strategy = \(strategy.rawValue)."
+    } else {
+      guard parts.count == 2, let wanted = booleanSetting(parts[1]) else {
+        await terminal.line("Usage: /set use.plan <on|off>")
+        return
+      }
+      use.plan = wanted
+      confirmation = "Set use.plan = \(wanted ? "on" : "off"). "
+        + (wanted
+          ? "An agent with children opens a request of several steps with a numbered plan."
+          : "Agents delegate without planning first.")
     }
     guard var draft = configuration, let configurationPath else {
       await terminal.line("error: No writable configuration is active.", to: .standardError)
       return
     }
-    draft.use.plan = wanted
+    draft.use = use
     do {
       try draft.save(to: URL(fileURLWithPath: configurationPath))
       configuration = draft
@@ -927,12 +942,8 @@ extension MaiCLI {
       await terminal.line("error: \(error.localizedDescription)", to: .standardError)
       return
     }
-    await runtime.configurePlanning(wanted)
-    await terminal.line(
-      "Set use.plan = \(wanted ? "on" : "off"). "
-        + (wanted
-          ? "An agent with children opens a request of several steps with a numbered plan."
-          : "Agents delegate without planning first."))
+    await runtime.configurePlanning(use.plan, strategy: use.subagentStrategy)
+    await terminal.line(confirmation)
   }
 
   static func exportSettings(

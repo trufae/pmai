@@ -42,6 +42,7 @@ struct REPLSettingPicker {
     return switch key {
     case "acp.context", "acp.prompt": ["agent", "replace"]
     case "ctx.sources": ["off", "indexed"]
+    case "subagents.strategy": SubagentStrategy.allCases.map(\.rawValue)
     case "ctx.strategy": AgentContextMode.allCases.map(\.rawValue)
     case "delegation": ["off", "subagent"]
     case "http.transport":
