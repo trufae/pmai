@@ -351,7 +351,7 @@ extension MaiCLI {
     let editor = TerminalLineEditor(historyURL: historyURL)
     let aliases = CommandAliasStore(home: home)
     var agentsMarkdownChoice: (directory: URL, mode: AgentsMDMode, approved: Bool)?
-    var announcedAttention: Set<AgentPID> = []
+    var announcedAttention: Set<UUID> = []
     // One process per chat, not per turn: a background agent started three
     // turns ago is still the current run's child, so it stays collectable,
     // and a message typed while a turn runs has a pid to wait in.
@@ -3698,6 +3698,22 @@ extension MaiCLI {
     await releaseReader(workspace: workspace)
     startup.mark("prompt input released")
 
+    var exitDeadline: Task<Void, Never>?
+    func requestExit() async -> Bool {
+      loop.beginExit()
+      supervisorFeed.cancel()
+      // The input reader has stopped. Give cancelled turns a chance to
+      // settle, but a provider ignoring cancellation cannot own the tty.
+      if loop.hasTurns {
+        exitDeadline = Task {
+          do { try await Task.sleep(for: .seconds(3)) } catch { return }
+          continuation.yield(.exitDeadline)
+        }
+      }
+      await runtime.supervisor.shutdownLocalProcesses()
+      return !loop.hasTurns
+    }
+
     func handleEvent(_ event: REPLEvent) async -> Bool {
       switch event {
       case .remotePairing(let request):
@@ -4819,9 +4835,7 @@ extension MaiCLI {
           }
           if name == "/exit" || name == "/quit" {
             await stopVoice()
-            loop.beginExit()
-            if loop.hasTurns { return false }
-            return true
+            return await requestExit()
           }
           if name == "/continue" {
             if activeTurn != nil {
@@ -5368,8 +5382,13 @@ extension MaiCLI {
         loop.readerParked = true
         await closeChatRewind()
         await closeChatChop()
-        loop.beginExit()
-        if loop.hasTurns { return false }
+        return await requestExit()
+
+      case .exitDeadline:
+        guard loop.exiting else { return false }
+        for turn in loop.turns where turn.chatID != nil && turn.restartPrompt == nil {
+          _ = await keepPartialTranscript(of: turn, reason: "the session ended")
+        }
         return true
 
       case .summaryFinished(let id, let messages):
@@ -5458,7 +5477,7 @@ extension MaiCLI {
           paused = goalCheckpoint ? nil : result.interruption
         case .failure(let error):
           let cancelled = error is CancellationError || wasInterrupted || turn?.restartPrompt != nil
-          if cancelled {
+          if cancelled && !loop.exiting {
             if let turn {
               let stopped = Set(await runtime.supervisor.stop(turn.pid, reason: "Cancelled"))
               loop.cancelApprovals { $0.run.pid.map(stopped.contains) ?? false }
@@ -5559,7 +5578,7 @@ extension MaiCLI {
             }
           }
         }
-        if let turn, turn.chatID != nil || turn.kind == .conversation {
+        if !loop.exiting, let turn, turn.chatID != nil || turn.kind == .conversation {
           // The agents the run started, and earlier ones still going, are
           // saved with their chat as they stand now.
           await recordSubagents()
@@ -5660,6 +5679,7 @@ extension MaiCLI {
         await refreshStatus()
 
       case .supervisor:
+        guard !loop.exiting else { return false }
         let batch = supervisorUpdates.take()
         for pid in batch.archived { await terminal.releaseProcess(pid, removing: false) }
         for pid in batch.removed { await terminal.releaseProcess(pid, removing: true) }
@@ -5803,6 +5823,7 @@ extension MaiCLI {
       else if let incoming = await eventIterator.next() { event = incoming }
       else { break }
       if await dispatchEvent(event) { break }
+      if loop.exiting { continue }
       await startRestarts()
       var exits = false
       // Turns must have settled their transcripts, and background children
@@ -5860,13 +5881,16 @@ extension MaiCLI {
       await releaseIfIdle(workspace: workspace)
     }
 
+    exitDeadline?.cancel()
+    loop.beginExit()
+    reader.stop()
+    screen?.deactivate()
     try? await AwakeController.shared.setEnabled(false)
     await stopVoice()
-    loop.beginExit()
+    await runtime.supervisor.shutdownLocalProcesses()
     await remoteServer.stop()
     await ForwirohRemote.shared.close()
     await MaiRunTerminalHost.shared.install(runner: nil)
-    reader.stop()
     services.modelCatalog.cancel()
     services.voiceCatalog.cancel()
     supervisorFeed.cancel()
@@ -5879,14 +5903,13 @@ extension MaiCLI {
     await terminal.attach(screen: nil)
     editor.install(surface: nil)
     TerminalScreen.install(nil)
-    screen?.deactivate()
   }
 
   /// Reports background agents that are waiting on somebody, once each. A
   /// process that stops asking and asks again is announced again.
   private static func announceAgentAttention(
     runtime: AgentRuntime,
-    announced: inout Set<AgentPID>,
+    announced: inout Set<UUID>,
     terminal: TerminalWriter,
     skippingApprovals: Bool = false
   ) async {
@@ -5896,9 +5919,9 @@ extension MaiCLI {
       guard skippingApprovals, case .approval = process.attention else { return true }
       return false
     }
-    let pids = Set(waiting.map(\.pid))
-    announced.formIntersection(pids)
-    let updates = waiting.filter { announced.insert($0.pid).inserted }
+    // A follow-up can reuse a pid and finish within the same UI batch.
+    announced.formIntersection(waiting.map(\.runID))
+    let updates = waiting.filter { announced.insert($0.runID).inserted }
     await terminal.agentNotices(updates)
   }
 }

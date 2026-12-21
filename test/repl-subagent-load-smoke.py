@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Keep local commands and Ctrl+C responsive while 80 agents make progress."""
+"""Keep local commands, Ctrl+C and Ctrl+D responsive while 80 agents make progress."""
 import fcntl
 import json
 import os
@@ -97,6 +97,7 @@ def main(binary, mode):
             fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 40, 180, 0, 0))
             env = clean_environment() | {'TERM': 'xterm-256color', 'NO_COLOR': '1',
                                         'NO_PROXY': '127.0.0.1,localhost'}
+            original_flags = termios.tcgetattr(slave)[3]
             process = subprocess.Popen([str(Path(binary).resolve()), '--config', str(config),
                 '--home', str(root / 'home'), '--no-stream', '--no-markdown'],
                 cwd=root, env=env, stdin=slave, stdout=slave, stderr=slave, start_new_session=True)
@@ -132,18 +133,24 @@ def main(binary, mode):
                     output.clear()
                     send(command)
                     wait(expected)
-                # Interrupt while child commands are still running, then type again.
                 output.clear()
-                os.write(master, b'\x03')
-                send('/history path')
-                wait(str(root / 'home/history.json'))
-                finish.set()
-                send('/exit')
+                if mode == 'buffer':
+                    # Leave the parent provider blocked and children busy.
+                    # EOF must cancel the tree without another keystroke.
+                    os.write(master, b'\x04')
+                else:
+                    os.write(master, b'\x03')
+                    send('/history path')
+                    wait(str(root / 'home/history.json'))
+                    finish.set()
+                    send('/exit')
                 deadline = time.monotonic() + 15
                 while process.poll() is None:
                     assert time.monotonic() < deadline, output.decode(errors='replace')
                     read_pty(master, output, .05)
                 assert process.wait() == 0
+                mask = termios.ECHO | termios.ICANON | termios.ISIG
+                assert termios.tcgetattr(master)[3] & mask == original_flags & mask
             finally:
                 finish.set()
                 if process.poll() is None:

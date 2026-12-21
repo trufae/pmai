@@ -20,6 +20,7 @@ enum REPLEvent: Sendable {
   /// operation. `endedInput` distinguishes a raw Ctrl+C byte from SIGINT.
   case interrupt(REPLInterruptID?, endedInput: Bool)
   case endOfFile
+  case exitDeadline
   case turnFinished(AgentPID, Result<AgentResult, any Error>)
   case summaryFinished(UUID, [AgentMessage]?)
   case approval(ApprovalRequest, REPLApprovalReply)
@@ -49,16 +50,16 @@ final class REPLSupervisorUpdates: @unchecked Sendable {
   }
 
   private let lock = NSLock()
-  private var pending: Batch?
+  private var batch = Batch()
+  private var scheduled = false
 
   /// Only the first update schedules a wake-up; typed lines keep their place.
   func insert(_ event: AgentSupervisorEvent) -> Bool {
     lock.withLock {
-      let wakes = pending == nil
-      var batch = pending ?? Batch()
+      let wakes = !scheduled
+      scheduled = true
       if case .removed(let pid) = event {
         batch.removed.insert(pid)
-        pending = batch
         return wakes
       }
       let info: AgentProcessInfo
@@ -77,15 +78,14 @@ final class REPLSupervisorUpdates: @unchecked Sendable {
       }
       batch.hasChildren = batch.hasChildren || info.depth > 0
       batch.changedPIDs.insert(info.pid)
-      pending = batch
       return wakes
     }
   }
 
   func take() -> Batch {
     lock.withLock {
-      defer { pending = nil }
-      return pending ?? Batch()
+      defer { batch = Batch(); scheduled = false }
+      return batch
     }
   }
 }

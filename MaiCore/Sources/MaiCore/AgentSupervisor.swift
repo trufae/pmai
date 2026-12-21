@@ -73,6 +73,7 @@ public actor AgentSupervisor {
   /// Resident transcript budget for checkpointed, collected processes. Job
   /// identities survive eviction so inspection and navigation stay stable.
   private let finishedRetention: Int
+  private var shuttingDown = false
   private var entries: [AgentPID: Entry] = [:]
   private var cachedTree: AgentProcessTree?
   /// Messages posted to a process that its run has not read yet, oldest first.
@@ -160,9 +161,12 @@ public actor AgentSupervisor {
   }
 
   public func releaseFinishedTranscripts(_ saved: [AgentProcessRecord]) {
+    guard !saved.isEmpty else { return }
+    // Archiving invalidates the process tree but never changes run IDs.
+    let snapshot = tree()
     for record in saved {
       guard let reference = record.historyReference,
-        let pid = tree().info(runID: record.runID)?.pid,
+        let pid = snapshot.info(runID: record.runID)?.pid,
         var entry = entries[pid], entry.info.state.isTerminal, entry.info.isCollected,
         entry.info.updatedAt == record.updatedAt,
         entry.historyReference != reference || !entry.transcript.isEmpty
@@ -657,7 +661,28 @@ public actor AgentSupervisor {
     return true
   }
 
+  /// Terminal shutdown of this host. Cancel the whole local forest in one
+  /// pass, including children whose parents already returned. Remote sessions
+  /// have their own lifetime and may outlive this client.
+  public func shutdownLocalProcesses() {
+    shuttingDown = true
+    let live = entries.values.compactMap { entry in
+      entry.info.externalSessionID == nil && !entry.info.state.isTerminal ? entry.info.pid : nil
+    }
+    for pid in live {
+      entries[pid]?.handle?.cancel()
+      fail(pid, state: .cancelled, message: "Host exiting", announce: false)
+    }
+  }
+
   public func attach(_ handle: Task<AgentResult, Error>, to pid: AgentPID) {
+    // A start may have registered a pid before shutdown and only now
+    // finished building its task.
+    if shuttingDown && entries[pid]?.info.externalSessionID == nil {
+      handle.cancel()
+      fail(pid, state: .cancelled, message: "Host exiting", announce: false)
+      return
+    }
     entries[pid]?.handle = handle
   }
 
@@ -980,6 +1005,7 @@ public actor AgentSupervisor {
   /// Drops the oldest terminal processes past the retention limit, never one
   /// that still has a live descendant hanging off it.
   private func pruneFinished() {
+    guard !shuttingDown, entries.count > finishedRetention else { return }
     let removable = removableFinished().filter {
       $0.isCollected && entries[$0.pid]?.historyReference != nil
     }
