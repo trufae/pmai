@@ -257,7 +257,7 @@ struct MacChatView: View {
         if let session = conversation.webXDC, conversation.showWebXDC {
           MacWebXDCRunner(session: session, conversation: conversation)
         }
-        composer
+        MacChatComposerBar(conversation: conversation, showApps: $showApps, send: send)
       }
     }
     .onDisappear { conversation.voice.stop(); conversation.webXDC?.suspendAudio() }
@@ -306,7 +306,24 @@ struct MacChatView: View {
     .buttonStyle(.borderless).padding(10).background(.bar)
   }
 
-  private var composer: some View {
+  private func send() {
+    if !conversation.incognito, let openFork, let prompt = PromptSlashCommand.argument(for: "fork", in: conversation.draft) {
+      conversation.fork(prompt: prompt, open: openFork)
+    } else {
+      conversation.send()
+      followsBottom = true
+    }
+  }
+}
+
+// Draft changes should only invalidate the input bar, not the transcript.
+private struct MacChatComposerBar: View {
+  @Bindable var conversation: MacConversation
+  @Binding var showApps: Bool
+  let send: () -> Void
+  private var typography = MacChatTypography()
+
+  var body: some View {
     VStack(alignment: .leading, spacing: 8) {
       if let app = conversation.webXDC, !conversation.showWebXDC {
         Button { conversation.showWebXDC = true } label: { Label("Open " + app.app.name, systemImage: "app") }
@@ -384,15 +401,6 @@ struct MacChatView: View {
     .frame(maxWidth: 860)
     .padding(.horizontal, 28).padding(.top, 10).padding(.bottom, 14)
     .frame(maxWidth: .infinity)
-  }
-
-  private func send() {
-    if !conversation.incognito, let openFork, let prompt = PromptSlashCommand.argument(for: "fork", in: conversation.draft) {
-      conversation.fork(prompt: prompt, open: openFork)
-    } else {
-      conversation.send()
-      followsBottom = true
-    }
   }
 
   private func chooseAttachments(images: Bool = false, folders: Bool = false) {

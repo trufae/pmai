@@ -13,11 +13,12 @@ final class MacPromptCompletion {
   @ObservationIgnored var choose: ((Int) -> Void)?
 
   func dismiss() {
+    guard !matches.isEmpty else { return }
     matches = []
     selected = -1
   }
 
-  func update(text: String, selection: NSRange, catalog: PromptCatalog, aliases: [String: String] = [:]) {
+  func update(text: String, selection: NSRange, catalog: PromptCatalog, aliases: @autoclosure () -> [String: String] = [:]) {
     dismiss()
     guard selection.length == 0, let caret = Range(selection, in: text)?.lowerBound,
       let start = text.firstIndex(where: { !$0.isWhitespace }),
@@ -31,7 +32,8 @@ final class MacPromptCompletion {
     // Keep the catalog's lookup precedence when a configured prompt shadows
     // a builtin or skill. System prompts cannot be invoked by this composer.
     var seen = Set<String>()
-    aliasNames = prefix == "/" ? Set(aliases.keys) : []
+    let aliases = prefix == "/" ? aliases() : [:]
+    aliasNames = Set(aliases.keys)
     let aliasEntries: [PromptCatalog.Entry] = aliasNames.sorted().map {
       .init(kind: .user, name: $0, commandName: $0, text: aliases[$0] ?? "")
     }

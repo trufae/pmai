@@ -47,9 +47,28 @@ final class MacConversation: Identifiable {
   let aliases: CommandAliasStore
   let home: AgentHome
   var agents: [AgentProcessRecord] = []
+  @ObservationIgnored private var draftSave: Task<Void, Never>?
   var draft = "" {
-    didSet { if let draftKey { UserDefaults.standard.set(draft, forKey: draftKey) } }
+    didSet {
+      draftSave?.cancel()
+      guard draftKey != nil else { return }
+      if draft.isEmpty {
+        saveDraft()
+      } else {
+        draftSave = Task { [weak self] in
+          try? await Task.sleep(for: .milliseconds(350))
+          guard !Task.isCancelled else { return }
+          self?.saveDraft()
+        }
+      }
+    }
   }
+
+  private func saveDraft() {
+    draftSave = nil
+    if let draftKey { UserDefaults.standard.set(draft, forKey: draftKey) }
+  }
+
   var busy = false
   var attachments: [MacAttachment] = []
   var importingAttachments = false
@@ -479,6 +498,10 @@ final class MacConversation: Identifiable {
   }
 
   func close() async {
+    if let draftSave {
+      draftSave.cancel()
+      saveDraft()
+    }
     closing = true
     voice.stop()
     stopWebXDC()

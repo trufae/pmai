@@ -77,10 +77,15 @@ private struct MacComposerEditor: NSViewRepresentable {
     let catalogChanged = editor.prompts != prompts
     editor.prompts = prompts
     editor.aliases = aliases
-    if editor.font != typography.editorFont { editor.font = typography.editorFont }
+    let font = typography.editorFont
+    if editor.font != font {
+      editor.font = font
+      editor.needsMeasurement = true
+    }
     var replaced = false
     if editor.string != text, !editor.hasMarkedText() {
       editor.updatingCompletion = true
+      editor.needsMeasurement = true
       editor.string = text
       editor.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
       editor.updatingCompletion = false
@@ -104,6 +109,7 @@ private struct MacComposerEditor: NSViewRepresentable {
     init(_ parent: MacComposerEditor) { self.parent = parent }
     func textDidChange(_ notification: Notification) {
       guard let editor = notification.object as? ComposerTextView else { return }
+      editor.needsMeasurement = true
       parent.text = editor.string
       editor.refreshCompletions()
     }
@@ -157,18 +163,29 @@ private struct MacComposerEditor: NSViewRepresentable {
     return resigned
   }
 
-  func fittingHeight(for width: CGFloat) -> CGFloat {
-    guard let font, let textStorage else { return 0 }
-    // SwiftUI probes multiple widths, including very narrow ones. Measuring
-    // must never resize the live editor: the last probe need not be the width
-    // SwiftUI finally chooses, and would leave its text wrapping too early.
-    let storage = NSTextStorage(attributedString: textStorage)
+  // SwiftUI probes several widths. Keep a separate, bounded layout so probes
+  // never resize the live editor or rebuild TextKit for each proposed width.
+  var needsMeasurement = true
+  private let measurementStorage = NSTextStorage()
+  private lazy var measurementContainer: NSTextContainer = {
     let layout = NSLayoutManager()
-    let container = NSTextContainer(containerSize: NSSize(
-      width: max(1, width - textContainerInset.width * 2), height: CGFloat.greatestFiniteMagnitude))
-    container.lineFragmentPadding = textContainer?.lineFragmentPadding ?? 0
-    storage.addLayoutManager(layout)
+    let container = NSTextContainer(containerSize: NSSize(width: 1, height: CGFloat.greatestFiniteMagnitude))
+    container.lineFragmentPadding = 0
+    container.maximumNumberOfLines = 5
+    measurementStorage.addLayoutManager(layout)
     layout.addTextContainer(container)
+    return container
+  }()
+
+  func fittingHeight(for width: CGFloat) -> CGFloat {
+    let container = measurementContainer
+    guard let font, let textStorage, let layout = container.layoutManager else { return 0 }
+    if needsMeasurement {
+      measurementStorage.setAttributedString(textStorage)
+      needsMeasurement = false
+    }
+    let available = max(1, width - textContainerInset.width * 2)
+    if container.size.width != available { container.size.width = available }
     layout.ensureLayout(for: container)
     let lineHeight = layout.defaultLineHeight(for: font)
     let textHeight = max(layout.usedRect(for: container).height, layout.extraLineFragmentRect.maxY)
