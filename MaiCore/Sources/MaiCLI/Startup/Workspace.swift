@@ -196,7 +196,7 @@ extension MaiCLI {
     if let id = workspace.selectedChatID { kept.insert(id) }
     workspace.removeDisposableChats(keeping: closing ? [] : kept)
     let write = await REPLWorkspaceWriter.shared.enqueue(
-      workspace, store: store, supervisor: await terminal.checkpointSupervisor())
+      workspace, store: store, supervisor: await terminal.checkpointSupervisor(), background: background)
     if background {
       Task {
         do { _ = try await write.value }

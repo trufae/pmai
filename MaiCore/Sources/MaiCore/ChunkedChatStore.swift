@@ -513,9 +513,9 @@ private final class ChatChunkWriter {
     pending.append(93)
     let old = previous.indices.contains(chunks.count) ? previous[chunks.count] : nil
     let value = try JSONSerialization.jsonObject(with: pending)
-    let canonical = try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys])
-    let oldValue = try previousValue(old)
-    if let old, old.count == count, oldValue == canonical {
+    if let old, old.count == count,
+      try previousValue(old) == JSONSerialization.data(withJSONObject: value, options: [.sortedKeys])
+    {
       chunks.append(old)
     } else {
       let name = "\(UUID().uuidString).json"
@@ -633,6 +633,26 @@ extension PagedStoredChat {
     let retained = manifest.referencedFiles.union(old?.referencedFiles ?? [])
     ChatStorageAccess.reclaim(expired, keeping: retained, in: directory)
     historyChanges.committed(to: url, revision: manifest.revision, count: manifest.count)
+  }
+}
+
+extension ChatFileStore where Chat == AgentChat {
+  /// Only completed child references are needed after a checkpoint. Avoid
+  /// decoding the parent history and its growing diagnostic timeline again.
+  package func savedTranscripts(id: UUID, runs: Set<UUID>) throws -> [AgentProcessRecord] {
+    guard !runs.isEmpty else { return [] }
+    let url = fileURL(for: id)
+    return try ChatStorageAccess.withLock(at: url) {
+      guard let manifest = try ChatChunkManifest.read(at: url) else { return [] }
+      let directory = try manifest.directory(relativeTo: url)
+      let decoder = coding.makeDecoder()
+      return try manifest.children.compactMap { child in
+        var record = try decoder.decode(AgentProcessRecord.self, from: child.metadata)
+        guard runs.contains(record.runID) else { return nil }
+        record.historyReference = try StoredAgentTranscript(directory: directory, snapshot: child.encoded())
+        return record
+      }
+    }
   }
 }
 

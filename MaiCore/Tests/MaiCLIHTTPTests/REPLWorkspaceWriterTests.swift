@@ -12,7 +12,7 @@ func replWorkspaceWriteOrdering() async throws {
   let writer = REPLWorkspaceWriter()
   var chat = AgentChat(title: "first", primaryAgent: .init(id: "main", provider: "hello", model: "test"))
   var workspace = AgentChatWorkspace(chats: [chat])
-  let first = await writer.enqueue(workspace, store: store)
+  let first = await writer.enqueue(workspace, store: store, background: true)
   chat.title = "latest"
   workspace.upsert(chat)
   let latest = await writer.enqueue(workspace, store: store)
