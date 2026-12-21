@@ -18,10 +18,15 @@ final class MacConversationSearch {
   var activeQuery: String { isPresented ? query.trimmingCharacters(in: .whitespacesAndNewlines) : "" }
   var position: Int { selectedID.flatMap { matches.firstIndex(of: $0) }.map { $0 + 1 } ?? 0 }
 
-  func show() { isPresented = true; focusRequest += 1 }
-  func close() { isPresented = false }
+  func show(_ messages: [ACPConversationMessage]) {
+    self.messages = messages
+    isPresented = true
+    focusRequest += 1
+  }
+  func close() { isPresented = false; messages = [] }
 
   func update(_ messages: [ACPConversationMessage]) {
+    guard isPresented else { return }
     self.messages = messages
     refresh()
   }
@@ -100,7 +105,9 @@ struct MacFindCommands: Commands {
   var body: some Commands {
     CommandGroup(after: .textEditing) {
       Divider()
-      Button("Find in Conversation…") { workspace?.selected?.find.show() }
+      Button("Find in Conversation…") {
+        if let chat = workspace?.selected { chat.find.show(chat.messages) }
+      }
         .keyboardShortcut("f", modifiers: .command).disabled(workspace?.selected == nil)
       Button("Find Next") { workspace?.selected?.find.advance() }
         .keyboardShortcut("g", modifiers: .command)

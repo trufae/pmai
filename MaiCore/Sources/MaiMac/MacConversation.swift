@@ -13,8 +13,13 @@ final class MacConversation: Identifiable {
   let incognito: Bool
   var sessionID: String?
   var title: String
-  var messages: [ACPConversationMessage] = [] {
-    didSet { prepareMessageRuns() }
+  private var transcript: [ACPConversationMessage] = []
+  var messages: [ACPConversationMessage] {
+    get { transcript }
+    set {
+      transcript = newValue
+      prepareMessageRuns()
+    }
   }
   let find = MacConversationSearch()
   let voice = MacVoice()
@@ -74,7 +79,7 @@ final class MacConversation: Identifiable {
   var importingAttachments = false
   var canSend: Bool {
     connected && !busy && !importingAttachments
-      && (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty)
+      && (!attachments.isEmpty || draft.contains { !$0.isWhitespace })
   }
   var connected = false
   var status = "Connecting…"
@@ -165,8 +170,6 @@ final class MacConversation: Identifiable {
       self.canUseVoiceAgent = await (client as? ACPClient)?.voiceSupported() ?? false
       self.connected = true
       self.status = "Ready"
-      // Opening a session does not change the workspace listing. The first
-      // completed turn will publish the new chat's title and saved session.
     }
   }
 
@@ -205,15 +208,17 @@ final class MacConversation: Identifiable {
   }
 
   func send() {
-    do {
-      if !incognito, let output = try aliases.handle(draft) {
-        messages.append(.init(role: "assistant", text: output))
-        draft = ""
-        error = nil
-        return
-      }
-    } catch { self.error = error.localizedDescription; return }
-    if !incognito, voice.handleCommand(draft, in: self) { draft = ""; return }
+    if !incognito, draft.first(where: { !$0.isWhitespace }) == "/" {
+      do {
+        if let output = try aliases.handle(draft) {
+          messages.append(.init(role: "assistant", text: output))
+          draft = ""
+          error = nil
+          return
+        }
+      } catch { self.error = error.localizedDescription; return }
+      if voice.handleCommand(draft, in: self) { draft = ""; return }
+    }
     guard canSend, !closing, client != nil else { return }
     let submitted = attachments
     let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -231,11 +236,29 @@ final class MacConversation: Identifiable {
     return true
   }
 
+  // A local prompt is always its own row. Publish it in the same update as
+  // clearing the editor, without regrouping the entire conversation.
+  private func appendPrompt(_ text: String, attachments: [MacAttachment]) -> UUID {
+    let display = attachments.isEmpty ? text : ([text] + attachments.map { "Attached: \($0.name)" })
+      .filter { !$0.isEmpty }.joined(separator: "\n\n")
+    let message = ACPConversationMessage(role: "user", text: display)
+    transcript.append(message)
+    if messagePreparation == nil {
+      messageRuns.append(.init(messages: [message], isActivity: false))
+      find.update(transcript)
+    } else {
+      prepareMessageRuns()
+    }
+    if title == "New Chat" { title = String(display.prefix(80)) }
+    return message.id
+  }
+
   private func submit(_ text: String, attachments submittedAttachments: [MacAttachment] = [],
     restoreDraft: Bool = false, literal: Bool = false,
     completion: ((Result<String, Error>) -> Void)? = nil) {
     guard connected, !busy, !closing, let client else { return }
-    let literal = literal || incognito
+    let prefix = text.first { !$0.isWhitespace }
+    let literal = literal || incognito || (prefix != "/" && prefix != "$")
     let expansion: [String]?
     do {
       if !literal, let output = try aliases.handle(text) {
@@ -251,7 +274,19 @@ final class MacConversation: Identifiable {
       return
     }
     submissionCancelled = false
+    let previousTitle = title
+    let echo = literal ? appendPrompt(text, attachments: submittedAttachments) : nil
     perform {
+      if let echo, self.submissionCancelled || self.closing || Task.isCancelled {
+        if self.transcript.last?.id == echo {
+          self.messages.removeLast()
+          self.title = previousTitle
+        }
+        if restoreDraft, self.draft.isEmpty { self.draft = text }
+        self.attachments.insert(contentsOf: submittedAttachments, at: 0)
+        completion?(.failure(CancellationError()))
+        return
+      }
       self.status = "Working…"
       var remainingAttachments = submittedAttachments
       var sentPrompt = false
@@ -283,10 +318,7 @@ final class MacConversation: Identifiable {
           }
           let attached = remainingAttachments
           request.attachments = attached.map(\.content)
-          let displayText = ([line] + attached.map { "Attached: \($0.name)" })
-            .filter { !$0.isEmpty }.joined(separator: "\n\n")
-          self.messages.append(.init(role: "user", text: displayText))
-          if self.title == "New Chat" { self.title = String(displayText.prefix(80)) }
+          if echo == nil { _ = self.appendPrompt(line, attachments: attached) }
           if !self.incognito { self.voice.beginReply() }
           sentPrompt = true
           let reason = try await client.prompt(request) { _ in }
@@ -429,6 +461,10 @@ final class MacConversation: Identifiable {
       voice.receive(update)
       return
     }
+    if kind == "config_option_update" {
+      options = RemoteSessionOption.parse(update.objectValue?["configOptions"])
+      return
+    }
     if kind == "_pmai/message_snapshot" {
       let loading = loadingMessages != nil
       let previous = loadingMessages ?? messages
@@ -440,13 +476,26 @@ final class MacConversation: Identifiable {
       guard !closing, !Task.isCancelled else { return }
       if loading { loadingMessages = restored }
       else { messages = restored }
+    } else if kind == "_pmai/session_state" {
+      return
     } else if loadingMessages != nil {
       ACPConversationTranscript.apply(update, to: &loadingMessages!)
     } else {
-      ACPConversationTranscript.apply(update, to: &messages)
-    }
-    if kind == "config_option_update" {
-      options = RemoteSessionOption.parse(update.objectValue?["configOptions"])
+      let count = transcript.count
+      ACPConversationTranscript.apply(update, to: &transcript)
+      // Ordinary streaming deltas only append to the final assistant row.
+      // Snapshots, tool activity and pending history loads use the full reducer.
+      if kind == "agent_message_chunk", messagePreparation == nil,
+        let last = transcript.last, last.role == "assistant" {
+        if transcript.count > count {
+          messageRuns.append(.init(messages: [last], isActivity: false))
+        } else if messageRuns.last?.id == last.id {
+          messageRuns[messageRuns.count - 1].messages[0] = last
+        }
+        find.update(transcript)
+      } else {
+        prepareMessageRuns()
+      }
     }
   }
 

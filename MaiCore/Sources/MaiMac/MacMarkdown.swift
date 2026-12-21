@@ -30,6 +30,9 @@ struct MacMarkdown: View, @MainActor Equatable {
           }
           .messageScrollBounce(enabled: bouncesAsBlock)
         }
+      } else if role == "user", !text.isEmpty {
+        // Show the submitted text while the Markdown parser is occupied.
+        Text(verbatim: text).messageScrollBounce()
       } else if !text.isEmpty {
         ProgressView().controlSize(.small).messageScrollBounce()
       }

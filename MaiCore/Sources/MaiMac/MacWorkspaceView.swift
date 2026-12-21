@@ -134,7 +134,7 @@ struct MacChatView: View {
         ScrollView {
           // A bounded eager stack avoids stale height estimates for streaming bubbles.
           VStack(alignment: .leading, spacing: 18) {
-            if conversation.messages.isEmpty {
+            if conversation.messageRuns.isEmpty {
               VStack(alignment: .leading, spacing: 12) {
                 Image(systemName: "sparkle").font(.largeTitle).foregroundStyle(.tint)
                 Text("What would you like to work on?").font(.title2.weight(.semibold))
@@ -153,7 +153,7 @@ struct MacChatView: View {
                     searchQuery: conversation.find.activeQuery,
                     isSearchSelected: conversation.find.isPresented && message.id == conversation.find.selectedID,
                     isStreaming: conversation.connected && conversation.busy
-                      && conversation.messages.last?.id == message.id).equatable()
+                      && conversation.messageRuns.last?.id == message.id).equatable()
                 }
               }
               .messageScrollBounce(enabled: run.isActivity || run.messages.first?.role != "assistant")
