@@ -7,6 +7,7 @@ struct MacServersView: View {
   @Bindable var server: MacServerStore
   @State private var revoking: RemoteHostingClient?
   @State private var qrImage: NSImage?
+  @State private var routing: MacAutoModelDraft?
 
   var body: some View {
     VStack(spacing: 0) {
@@ -38,7 +39,7 @@ struct MacServersView: View {
               Button("Copy Endpoint") { copy(endpoint) }
             }
             if server.protocolName == "openai" {
-              Text("Use this base URL in an OpenAI-compatible client. Models, chat completions, and audio use this Mac’s configured providers.")
+              Text("Use this base URL in an OpenAI-compatible client. Request “auto” for automatic model routing, or specify a provider and model.")
                 .foregroundStyle(.secondary)
               if let token = server.snapshot.bearerToken, !token.isEmpty {
                 HStack {
@@ -82,26 +83,7 @@ struct MacServersView: View {
             }
           }
         }
-        Section("Clients") {
-          if server.snapshot.clients.isEmpty {
-            Text("No accepted clients. Pair a device using the QR code or connection link.").foregroundStyle(.secondary)
-          }
-          ForEach(server.snapshot.clients) { client in
-            HStack {
-              Circle().fill(client.connections > 0 ? Color.green : .secondary).frame(width: 7, height: 7)
-              VStack(alignment: .leading, spacing: 4) {
-                Text(client.name).font(.headline)
-                Text("\(client.kind) · \(client.connections > 0 ? "Active" : "Offline")")
-                  .font(.caption).foregroundStyle(.secondary)
-                Text(client.id).font(.caption2).foregroundStyle(.secondary).textSelection(.enabled)
-              }
-              Spacer()
-              Button("Revoke…", role: .destructive) { revoking = client }.disabled(server.busy)
-            }
-          }
-          Text("Forwiroh device access and chat access are separate approvals. Accept both to connect; revoke either to remove that access. Start Forwiroh to view its saved devices.")
-            .font(.caption).foregroundStyle(.secondary)
-        }
+        if server.protocolName != "openai" { clients }
         if let error = server.error ?? server.snapshot.failure {
           Section {
             Text(error).foregroundStyle(.red).textSelection(.enabled)
@@ -112,6 +94,12 @@ struct MacServersView: View {
         }
         if let notice = server.notice { Section { Text(notice).foregroundStyle(.secondary) } }
       }.formStyle(.grouped)
+    }
+    .sheet(item: $routing) { draft in
+      MacAutoModelEditor(draft: draft) { url in
+        server.notice = "Auto routing saved. Start the proxy to use it."
+        NotificationCenter.default.post(name: .macAutoModelSaved, object: url)
+      }
     }
     .task { await server.refresh() }
     .task(id: server.snapshot.pairingURI) {
@@ -126,6 +114,29 @@ struct MacServersView: View {
     } message: { Text("This removes its saved access and disconnects active connections. The client must pair again to reconnect.") }
   }
 
+  private var clients: some View {
+    Section("Clients") {
+      if server.snapshot.clients.isEmpty {
+        Text("No accepted clients. Pair a device using the QR code or connection link.").foregroundStyle(.secondary)
+      }
+      ForEach(server.snapshot.clients) { client in
+        HStack {
+          Circle().fill(client.connections > 0 ? Color.green : .secondary).frame(width: 7, height: 7)
+          VStack(alignment: .leading, spacing: 4) {
+            Text(client.name).font(.headline)
+            Text("\(client.kind) · \(client.connections > 0 ? "Active" : "Offline")")
+              .font(.caption).foregroundStyle(.secondary)
+            Text(client.id).font(.caption2).foregroundStyle(.secondary).textSelection(.enabled)
+          }
+          Spacer()
+          Button("Revoke…", role: .destructive) { revoking = client }.disabled(server.busy)
+        }
+      }
+      Text("Forwiroh device access and chat access are separate approvals. Accept both to connect; revoke either to remove that access. Start Forwiroh to view its saved devices.")
+        .font(.caption).foregroundStyle(.secondary)
+    }
+  }
+
   private var configuration: some View {
     Group {
       Section("Server") {
@@ -133,7 +144,7 @@ struct MacServersView: View {
           Text("Forwiroh").tag("forwiroh")
           Text("Local Network (ACP)").tag("local")
           Text("OpenTunnel").tag("opentunnel")
-          Text("OpenAI-compatible HTTP").tag("openai")
+          Text("OpenAI-compatible HTTP · Model Proxy").tag("openai")
         }.onChange(of: server.protocolName) { old, new in
           if old == "openai", server.port == "11435" { server.port = "19283" }
           if new == "openai", server.port == "19283" { server.port = "11435" }
@@ -153,6 +164,20 @@ struct MacServersView: View {
           if server.protocolName == "opentunnel" {
             TextField("Existing wss:// gateway URL (optional)", text: $server.publicURL)
             Text("Leave empty to create a tunnel using the installed OpenTunnel CLI.").font(.caption).foregroundStyle(.secondary)
+          }
+        }
+      }
+      if server.protocolName == "openai" {
+        Section("Auto model routing") {
+          HStack {
+            Text("Clients can request “auto” to choose a model for each request.")
+            Spacer()
+            Button("Configure Auto…") {
+              do {
+                routing = try server.autoModelDraft()
+                server.error = nil
+              } catch { server.error = error.localizedDescription }
+            }
           }
         }
       }

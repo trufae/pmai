@@ -95,7 +95,7 @@ final class MacSettingsStore {
     } catch { self.error = error.localizedDescription }
   }
 
-  static func initialData() throws -> Data {
+  nonisolated static func initialData() throws -> Data {
     try MaiConfiguration(toolSources: [.init(id: "standard-tools", kind: "standard-tools")], fileAccess: .init()).encoded()
   }
 

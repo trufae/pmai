@@ -47,6 +47,10 @@ final class MacServerStore: ApprovalHandler {
     return [local, global].first { FileManager.default.fileExists(atPath: $0.path) }
   }
 
+  func autoModelDraft() throws -> MacAutoModelDraft {
+    try MacAutoModelDraft(url: configurationURL ?? home.configurationFileURL())
+  }
+
   func prepare(cwd: String?) {
     guard !prepared else { return }
     prepared = true

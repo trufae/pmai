@@ -72,6 +72,9 @@ struct MacSettingsView: View {
       do { try await workspace.backend.readHosts() }
       catch { store.error = error.localizedDescription }
     }
+    .onReceive(NotificationCenter.default.publisher(for: .macAutoModelSaved)) { notification in
+      if editor == nil, let url = notification.object as? URL, store.document?.url == url { store.reload() }
+    }
     .sheet(item: $editor) { selection in
       switch selection {
       case .agent(let value): MacSavedAgentEditor(store: store, definition: value)
