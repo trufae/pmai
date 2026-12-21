@@ -108,7 +108,7 @@ struct MacSettingsView: View {
         Button("Show pmai Data in Finder") { NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: workspace.home.rootURL.path) }
       }
       Section("Configuration") {
-        Text("Choose Global or a workspace when editing settings. New workspace settings start as a copy of the global configuration. For boxed projects, Agents and Prompts edit the box configuration directly.")
+        Text("Choose Global or a workspace when editing settings. New workspace settings start as a copy of the global configuration. Boxed projects use the private or shared configuration shown in each tab.")
         Text("Connection settings for remote hosts are saved on this Mac. Providers, prompts, and skills on a remote server are managed on that server.")
           .foregroundStyle(.secondary)
         Button("Open Global Configuration") { NSWorkspace.shared.open(store.globalURL) }
@@ -235,7 +235,7 @@ struct MacSettingsView: View {
         MacChatAgentSettings(conversation: chat, store: store).id(chat.id)
         Divider()
       }
-      MacSettingsPane(store: store, title: "Saved Agents on This Mac", allowsBox: true, addTitle: "Add Agent…",
+      MacSettingsPane(store: store, title: "Saved Agents on This Mac", addTitle: "Add Agent…",
         add: { editor = .agent(nil) }) {
         if store.configuration.agents.isEmpty {
           Text("No saved agents in this configuration.")
@@ -272,7 +272,7 @@ struct MacSettingsView: View {
   }
 
   private var prompts: some View {
-    MacSettingsPane(store: store, title: "Prompts", allowsBox: true, addTitle: "Add Prompt…", add: { editor = .prompt(nil) }) {
+    MacSettingsPane(store: store, title: "Prompts", addTitle: "Add Prompt…", add: { editor = .prompt(nil) }) {
       ForEach([PromptCatalog.Kind.user, .system, .builtin], id: \.self) { kind in
         Section(kind == .user ? "User Prompts" : kind == .system ? "System Prompts" : "Built-in Prompts") {
           ForEach(store.configuration.promptCatalog().entries(of: kind).filter {
@@ -297,7 +297,7 @@ struct MacSettingsView: View {
   }
 
   private var skills: some View {
-    MacSettingsPane(store: store, title: "Skills", addTitle: "Create Skill…", add: { editor = .skill(nil) }) {
+    MacSettingsPane(store: store, title: "Skills", managesSkills: true, addTitle: "Create Skill…", add: { editor = .skill(nil) }) {
       Section {
         HStack {
           Button("Import Skill…", systemImage: "square.and.arrow.down", action: store.importSkill)
@@ -310,7 +310,9 @@ struct MacSettingsView: View {
             }
           }
         }
-        Text("Workspace skills override global skills with the same name. Editing a skill keeps its scripts and reference files.")
+        Text(store.box == nil
+          ? "Workspace skills override global skills with the same name. Editing keeps supporting files."
+          : "These skills belong to the box’s " + (store.box?.sharedConfigurationDirectory == nil ? "private home." : "shared host home."))
           .font(.caption).foregroundStyle(.secondary)
       }
       if store.skills.isEmpty { Text("No skills in this scope. Create one or import an existing skill folder.").foregroundStyle(.secondary) }
@@ -328,17 +330,19 @@ struct MacSettingsView: View {
   }
 
   private func removeButton(_ action: @escaping () -> Void) -> some View {
-    Button("Remove", systemImage: "trash", action: action).labelStyle(.iconOnly).buttonStyle(.borderless).help("Remove…")
+    Button("Remove…", role: .destructive, action: action)
   }
 }
 
 private struct MacSettingsPane<Content: View>: View {
   @Bindable var store: MacSettingsStore
   let title: String
-  var allowsBox = false
+  var managesSkills = false
   let addTitle: String
   let add: () -> Void
-  @ViewBuilder let content: Content
+  @ViewBuilder let content: () -> Content
+
+  private var available: Bool { managesSkills ? store.skillsAvailable : store.document != nil }
 
   var body: some View {
     VStack(spacing: 0) {
@@ -354,28 +358,32 @@ private struct MacSettingsPane<Content: View>: View {
           Text(box.sharedConfigurationDirectory == nil
             ? "This configuration is private to the project box."
             : "This box shares its configuration with the host. Edits affect both.")
-          if !allowsBox {
-            Text("Use Project Box → Configure in Terminal to manage these settings.")
-          }
         }
-        if let url = store.document?.url {
+        if !managesSkills, let url = store.document?.url {
           Text(url.path).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
         }
-        if store.isNewWorkspace {
+        if !managesSkills, store.isNewWorkspace {
           Text("Saving creates workspace settings from the current global configuration.").font(.caption).foregroundStyle(.secondary)
         }
         HStack {
           Text(title).font(.headline)
           Spacer()
-          if store.box == nil || allowsBox {
-            Button(addTitle, systemImage: "plus", action: add).disabled(store.document == nil)
-          }
+          Button(addTitle, systemImage: "plus", action: add)
+            .buttonStyle(.borderedProminent).disabled(!available)
         }.padding(.top, 8)
       }.padding()
-      if store.box == nil || allowsBox {
-        Form { content }.formStyle(.grouped).disabled(store.document == nil)
+      if available {
+        Form { content() }.formStyle(.grouped)
       } else {
-        Spacer()
+        ContentUnavailableView {
+          Label("Configuration unavailable", systemImage: "exclamationmark.triangle")
+        } description: {
+          Text("Choose another configuration or correct the file and reload.")
+        } actions: {
+          if store.scopeID != store.globalURL.path {
+            Button("Edit Global Settings") { store.scopeID = store.globalURL.path; store.reload() }
+          }
+        }
       }
       if let notice = store.notice { Text(notice).font(.caption).foregroundStyle(.secondary).padding() }
     }
@@ -395,7 +403,7 @@ private struct MacSettingsRow<Actions: View>: View {
         Text(title).font(.body.weight(.medium))
         Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(2)
       }.frame(maxWidth: .infinity, alignment: .leading)
-      actions
+      HStack(spacing: 8) { actions }.buttonStyle(.bordered).fixedSize()
     }.padding(.vertical, 4)
   }
 }

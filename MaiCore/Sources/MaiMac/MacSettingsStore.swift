@@ -17,6 +17,7 @@ final class MacSettingsStore {
   private(set) var box: ProjectBox?
   var document: ConfigurationDocument?
   var skills: [AgentSkill] = []
+  private(set) var skillsAvailable = false
   var error: String?
   var notice: String?
   let home: AgentHome
@@ -31,9 +32,13 @@ final class MacSettingsStore {
   }
 
   func prepare(cwd: String?) {
+    let cwd = cwd.flatMap { $0.isEmpty ? nil : $0 }
+    var paths = [String]()
+    var indexError: String?
+    do { paths = try home.loadProjectIndex().projects.compactMap(\.workingDirectory) }
+    catch { indexError = error.localizedDescription }
+    if let cwd { paths.append(cwd) }
     do {
-      var paths = try home.loadProjectIndex().projects.compactMap(\.workingDirectory)
-      if let cwd, !cwd.isEmpty { paths.append(cwd) }
       scopes = [.init(name: "Global", url: globalURL, cwd: nil)] + Set(paths).sorted().map {
         .init(name: URL(fileURLWithPath: $0).lastPathComponent, url: URL(fileURLWithPath: $0).appendingPathComponent("pmai.json"), cwd: $0)
       }
@@ -42,8 +47,12 @@ final class MacSettingsStore {
         let boxed = try cwd.map { try ProjectBoxes(home: home).find(at: URL(fileURLWithPath: $0))?.enabled == true } ?? false
         scopeID = local.flatMap { boxed || FileManager.default.fileExists(atPath: $0.path) ? $0.path : nil } ?? globalURL.path
       }
-      reload()
-    } catch { self.error = error.localizedDescription }
+    } catch {
+      scopeID = globalURL.path
+      indexError = error.localizedDescription
+    }
+    reload()
+    if error == nil { error = indexError }
   }
 
   func reload() {
@@ -52,10 +61,12 @@ final class MacSettingsStore {
     box = nil
     document = nil
     skills = []
+    skillsAvailable = false
     guard let scope else { return }
     do {
       let boxes = ProjectBoxes(home: home)
       if let cwd = scope.cwd, let box = try boxes.find(at: URL(fileURLWithPath: cwd)), box.enabled {
+        try ProjectBoxes.validate(box)
         self.box = box
         // Match the worker's PMAI_CONFIG. Never seed a private box from host settings.
         let directory = box.sharedConfigurationDirectory.map { URL(fileURLWithPath: $0) }
@@ -64,23 +75,28 @@ final class MacSettingsStore {
         let expected = box.sharedConfigurationDirectory == nil
           ? boxes.directory(box).resolvingSymlinksInPath().appendingPathComponent("home")
           : directory.resolvingSymlinksInPath()
-        guard FileManager.default.fileExists(atPath: url.path),
-          url.resolvingSymlinksInPath() == expected.appendingPathComponent("config.json") else {
+        guard directory.resolvingSymlinksInPath().path == expected.path,
+          url.resolvingSymlinksInPath().path == expected.appendingPathComponent("config.json").path else {
           throw ProjectBoxes.Failure("Cannot open the project box configuration at \(url.path).")
         }
-        document = try ConfigurationDocument(url: url)
+        loadSkills()
+        document = try ConfigurationDocument(url: url, initialData: Self.initialData())
         return
       }
+      loadSkills()
       let initial: Data
       if scope.cwd != nil, !FileManager.default.fileExists(atPath: scope.url.path),
         FileManager.default.fileExists(atPath: globalURL.path) {
         initial = try Data(contentsOf: globalURL)
       } else {
-        initial = try MaiConfiguration(toolSources: [.init(id: "standard-tools", kind: "standard-tools")], fileAccess: .init()).encoded()
+        initial = try Self.initialData()
       }
       document = try ConfigurationDocument(url: scope.url, initialData: initial)
-      try reloadSkills()
     } catch { self.error = error.localizedDescription }
+  }
+
+  static func initialData() throws -> Data {
+    try MaiConfiguration(toolSources: [.init(id: "standard-tools", kind: "standard-tools")], fileAccess: .init()).encoded()
   }
 
   func save(_ edit: (inout MaiConfiguration) throws -> Void) throws {
@@ -159,6 +175,17 @@ final class MacSettingsStore {
   }
 
   func skillsRoot(create: Bool = false) throws -> URL {
+    if let box {
+      if box.sharedConfigurationDirectory != nil { return home.skillsDirectoryURL }
+      let boxes = ProjectBoxes(home: home)
+      let root = boxes.guestHome(box).skillsDirectoryURL
+      let expected = boxes.directory(box).resolvingSymlinksInPath()
+        .appendingPathComponent("home").appendingPathComponent(root.lastPathComponent)
+      guard root.resolvingSymlinksInPath().path == expected.path else {
+        throw ProjectBoxes.Failure("Cannot open the private box skills folder.")
+      }
+      return root
+    }
     guard let cwd = scope?.cwd else { return home.skillsDirectoryURL }
     let folder = URL(fileURLWithPath: cwd)
     if let project = try home.loadProject(atWorkingDirectory: folder) { return home.skillsURL(for: project) }
@@ -166,7 +193,19 @@ final class MacSettingsStore {
     throw MaiConfigurationError.invalidFile("Open this folder as a workspace before managing its skills.")
   }
 
+  private func loadSkills() {
+    do {
+      try reloadSkills()
+      skillsAvailable = true
+    } catch { self.error = error.localizedDescription }
+  }
+
   func reloadSkills() throws {
+    if box == nil, let cwd = scope?.cwd,
+      try home.loadProject(atWorkingDirectory: URL(fileURLWithPath: cwd)) == nil {
+      skills = []
+      return
+    }
     skills = AgentSkillCatalog.load(directory: try skillsRoot()).sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
   }
 
