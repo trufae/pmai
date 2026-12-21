@@ -705,14 +705,50 @@ actor TerminalWriter {
     }
   }
 
-  /// Print a side question as one labelled block without resetting the
-  /// main reply's streaming renderer or its delta bookkeeping.
-  func btwResponse(_ text: String, pid: AgentPID) {
-    finishReply()
-    closeRootLine()
-    let body = render(text.trimmingCharacters(in: .whitespacesAndNewlines))
-      .components(separatedBy: "\n").map { "btw#\(pid.rawValue) │ " + $0 }.joined(separator: "\n")
-    write(body + "\n")
+  private func disclosure(_ title: String, text: String, markdown: Bool = false) {
+    finishIconLine()
+    if REPLRedirection.current == nil,
+      screen?.writeDisclosure(title: title, text: text, markdown: markdown) == true { return }
+    let body = (markdown ? render(text) : text).components(separatedBy: "\n")
+      .map { "│ " + $0 }.joined(separator: "\n")
+    line("╭ \(title)\n\(body)\n╰─")
+  }
+
+  func btwResponse(_ text: String, pid: AgentPID, question: String) {
+    let prompt = AgentProcessInfo.oneLine(TerminalListPicker.singleLine(question), limit: 80)
+    let title = "🤖 /btw \(pid)" + (prompt.isEmpty ? "" : " · " + prompt)
+    disclosure(title, text: text.trimmingCharacters(in: .whitespacesAndNewlines), markdown: true)
+  }
+
+  func agentNotices(_ processes: [AgentProcessInfo]) {
+    guard !processes.isEmpty else { return }
+    let lines = processes.map { process in
+      let outcome: String
+      let color: TerminalThemeStyle
+      var summary = TerminalListPicker.singleLine(process.attention?.summary ?? "")
+      switch process.attention {
+      case .approval: outcome = "needs approval"; color = .warningForeground
+      case .input: outcome = "waiting for input"; color = .warningForeground
+      case .error: outcome = "✗ stopped"; color = .errorForeground
+      case .finished:
+        outcome = "✓ finished"
+        color = .successForeground
+        let heading = summary.prefix { $0 == "#" }
+        if !heading.isEmpty, summary.dropFirst(heading.count).first == " " {
+          summary = String(summary.dropFirst(heading.count + 1))
+        }
+        summary = MarkdownInlineParser.plainText(summary)
+          .replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "`", with: "")
+      case nil: outcome = "changed"; color = .infoForeground
+      }
+      let name = process.agentID.hasSuffix(".worker") ? "worker" : process.agentID
+      let label = TerminalListPicker.singleLine(name)
+      let detail = summary.isEmpty ? "" : " · " + summary
+      return "\(process.pid) \(label) " + paint(outcome, role: color)
+        + detail + "  ·  /jobs log \(process.pid.rawValue)"
+    }
+    disclosure("🤖 " + (lines.count == 1 ? "Agent update" : "\(lines.count) agent updates"),
+      text: lines.joined(separator: "\n"))
   }
 
   enum Tone {
@@ -915,7 +951,8 @@ actor TerminalWriter {
     guard terminalOutput, REPLRedirection.current == nil,
       ToolResultPreview.clipsToWidth(result, display: display)
     else { return .max }
-    return max(1, TerminalLineEditor.terminalColumns() - (context.depth > 0 ? 9 : 0))
+    let prefix = context.depth > 0 ? context.pid.map { childLabel($0) } ?? "" : ""
+    return max(1, TerminalLineEditor.terminalColumns() - TerminalLineEditor.displayWidth(of: prefix))
   }
 
   private func toolStatus(
@@ -1009,8 +1046,10 @@ actor TerminalWriter {
     emitStatus(body)
   }
 
+  private func childLabel(_ pid: AgentPID) -> String { "🤖 agent#\(pid.rawValue) " }
+
   private func childPrefix(_ pid: AgentPID) -> String {
-    let label = "agent#\(pid.rawValue) "
+    let label = childLabel(pid)
     guard colorsStatus else { return label }
     return styled(label, foreground: Self.childColors[abs(pid.rawValue) % Self.childColors.count])
   }
@@ -1076,7 +1115,7 @@ actor TerminalWriter {
       thinkingActive = true
       thinkingPreview = ThinkingPreview()
       lastThinkingDraw = .distantPast
-      if thinkingDisplay != .full && screen == nil {
+      if thinkingDisplay != .full && screen == nil && !capturesOutput {
         status("Thinking…", color: .thinkingForeground)
       }
       if !thinkingDisplay.showsLiveText { drawThinking() }

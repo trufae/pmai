@@ -2399,7 +2399,7 @@ extension MaiCLI {
         let request = try await runtime.taskRequest(.btw, from: request)
         let pid = await runtime.allocateProcess(
           agentID: request.agentID, task: "btw: \(text)")
-        await terminal.note("btw#\(pid.rawValue) started · Ctrl+C cancels it; /jobs kill \(pid.rawValue) stops it by ID")
+        await terminal.note("🤖 btw#\(pid.rawValue) started · Ctrl+C cancels it; /jobs kill \(pid.rawValue) stops it by ID")
         await beginTurn(request, process: pid, kind: .btw)
       } catch {
         await terminal.line("error: \(error.localizedDescription)", to: .standardError)
@@ -5531,7 +5531,8 @@ extension MaiCLI {
           if turn.kind == .btw, turn.redirection == nil {
             let destination = usesChatTabs ? "chat:\(turn.ownerChatID)" : nil
             await TerminalConversationScope.$id.withValue(destination) {
-              await terminal.btwResponse(await turn.output.drainCaptured(), pid: turn.pid)
+              await terminal.btwResponse(await turn.output.drainCaptured(), pid: turn.pid,
+                question: turn.request.messages.last?.text ?? "")
             }
           }
           let prefix = turn.kind == .btw ? "btw " : ""
@@ -5897,19 +5898,7 @@ extension MaiCLI {
     }
     let pids = Set(waiting.map(\.pid))
     announced.formIntersection(pids)
-    for process in waiting where !announced.contains(process.pid) {
-      announced.insert(process.pid)
-      let verb =
-        switch process.attention {
-        case .approval: "needs approval"
-        case .input: "is waiting for you"
-        case .error: "stopped"
-        case .finished: "finished"
-        case nil: "changed"
-        }
-      await terminal.line(
-        "agent \(process.pid) (\(process.agentID)) \(verb): "
-          + "\(process.attention?.summary ?? "")  ·  /jobs log \(process.pid.rawValue)")
-    }
+    let updates = waiting.filter { announced.insert($0.pid).inserted }
+    await terminal.agentNotices(updates)
   }
 }

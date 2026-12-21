@@ -166,6 +166,8 @@ struct TerminalOutputBuffer {
 
   private struct ActivityFrame {
     var end: Int
+    // A named disclosure owns its content, even between two tool calls.
+    var title: String?
     var hasWork = false
     var expanded: Bool?
     var isExpanded: Bool { expanded ?? hasWork }
@@ -370,9 +372,14 @@ struct TerminalOutputBuffer {
     let muted = thinkingColors
     for index in thinkingBlocks.keys { thinkingBlocks[index]?.configureColors(muted) }
     for index in replyBlocks.keys {
-      let theme = lines[index].activityStart == nil ? ui : muted
+      let theme = isActivityReply(index) ? muted : ui
       replyBlocks[index]?.output.configureColors(theme)
     }
+  }
+
+  private func isActivityReply(_ index: Int) -> Bool {
+    guard let start = lines[index].activityStart else { return false }
+    return activityFrames[start]?.title == nil
   }
 
   private var thinkingColors: ConfiguredTerminalUI? {
@@ -459,13 +466,14 @@ struct TerminalOutputBuffer {
   /// activity once a tool call or another model turn follows it.
   private mutating func addActivity(at index: Int, thinking: Bool = false) {
     guard framesActivity, lines[index].activityStart == nil else { return }
-    let start = index > 0 ? lines[index - 1].activityStart ?? index : index
+    let previous = index > 0 ? lines[index - 1].activityStart : nil
+    let start = previous.flatMap { activityFrames[$0]?.title == nil ? $0 : nil } ?? index
     var frame = activityFrames[start] ?? ActivityFrame(end: index)
     // The previous last line loses its bottom border as the frame grows.
     if frame.end != start { invalidateLine(frame.end) }
     frame.end = index
     frame.hasWork = frame.hasWork || !thinking
-    if lines.indices.contains(index + 1), let next = activityFrames.removeValue(forKey: index + 1) {
+    if activityFrames[index + 1]?.title == nil, let next = activityFrames.removeValue(forKey: index + 1) {
       frame.end = next.end
       frame.hasWork = frame.hasWork || next.hasWork
       frame.expanded = frame.expanded ?? next.expanded
@@ -476,6 +484,23 @@ struct TerminalOutputBuffer {
       invalidateLine(member)
     }
     if start != index { invalidateLine(start) }
+  }
+
+  /// Keep an independent disclosure in the transcript. Markdown replies
+  /// reflow at the pane width. Status lines retain their own styling.
+  mutating func appendDisclosure(title: String, text: String, markdown: Bool) {
+    let index: Int
+    if markdown {
+      index = appendReply(text)
+      finishReply(index)
+    } else {
+      var body = TerminalOutputBuffer()
+      body.append(text)
+      index = retain(body)
+    }
+    lines[index].activityStart = index
+    activityFrames[index] = ActivityFrame(end: index, title: title, hasWork: true)
+    invalidateLine(index)
   }
 
   mutating func markReplyActivity(_ block: Int) {
@@ -905,15 +930,15 @@ struct TerminalOutputBuffer {
     let edge = base + TerminalThemeStyle.resolve(TerminalThemeStyle.thinkingForeground.marker, ui: colors)
     var rows: [Row] = []
     if index == start {
-      var label = frame.isExpanded ? "▾ Activity" : "▸ Activity"
+      var label = (frame.isExpanded ? "▾ " : "▸ ") + (frame.title ?? "Activity")
       if !frame.isExpanded {
         let timings = (start...frame.end).compactMap { isExcluded($0) ? nil : toolBlocks[$0]?.timing }
         if !timings.isEmpty { label += " · " + ToolRunTiming.summary(timings) }
       }
-      let shown = String(label.prefix(decorated ? width - 3 : width))
+      let shown = TerminalThemeStyle.clippedRow(label, width: decorated ? width - 3 : width)
       let header = decorated
-        ? "╭ " + shown + (shown.count < width - 3 ? " " : "")
-          + String(repeating: "─", count: max(0, width - 4 - shown.count)) + "╮" : shown
+        ? "╭ " + shown.text + (shown.cells < width - 3 ? " " : "")
+          + String(repeating: "─", count: max(0, width - 4 - shown.cells)) + "╮" : shown.text
       rows.append(Row(position: Position(line: index, glyph: 0), text: edge + header + base,
         contentCells: 0..<0))
     }
@@ -1016,7 +1041,7 @@ struct TerminalOutputBuffer {
     }
     if replyBlocks[index] != nil {
       if replyBlocks[index]!.width != width {
-        let theme = lines[index].activityStart == nil ? colors : thinkingColors
+        let theme = isActivityReply(index) ? thinkingColors : colors
         replyBlocks[index]?.configure(markdownRenderer, width: width, colors: theme)
       }
       replyBlocks[index]?.output.configureWrap(wrap)

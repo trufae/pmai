@@ -1402,6 +1402,16 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     }
   }
 
+  func writeDisclosure(title: String, text: String, markdown: Bool) -> Bool {
+    lock.withLock {
+      guard ui.mode == .buffer else { return false }
+      transcript.appendDisclosure(title: title, text: text, markdown: markdown)
+      outputEndedLine = true
+      if prepareOutputDrawing() { requestScrollDraw() }
+      return true
+    }
+  }
+
   /// A command document is a separate completed block, so later reply deltas
   /// cannot be appended into its table or list.
   func writeMarkdown(_ text: String, rendered: String) {

@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import pty
 import queue
+import re
 import struct
 import subprocess
 import sys
@@ -122,13 +123,22 @@ def main():
                     request(prompt, isolated=True, model='org/small:latest', provider='side')
                 # Both side requests reach the provider while the main stream is held.
                 gates['second'].set()
-                wait('│ END-second')
+                # Folding a side answer must leave the main turn running.
+                header = wait('▾ 🤖 /btw')
+                row = re.findall(r'\x1b\[(\d+);\d+H', header)[-1]
+                wait('END-second')
                 wait('✓ btw took')
+                click = f'\x1b[<0;4;{row}M\x1b[<0;4;{row}m'
+                send(click)
+                wait('▸ 🤖 /btw')
+                send(click)
+                wait('▾ 🤖 /btw')
+                wait('END-second')
                 assert not gates['main'].is_set()
                 send('queued-main\n')
                 wait('queued: queued-main')
                 gates['first'].set()
-                wait('│ END-first')
+                wait('END-first')
                 wait('✓ btw took')
                 gates['main'].set()
                 wait('END-main')
@@ -146,7 +156,7 @@ def main():
                 wait('END-next-main')
                 wait('✓ took')
                 send('\x03')
-                wait('│ cancelled')
+                wait('cancelled')
                 wait('✗ btw took')
 
                 # Stopping a side question restores Ctrl+C to the main turn.
