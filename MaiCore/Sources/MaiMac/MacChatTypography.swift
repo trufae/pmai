@@ -1,6 +1,10 @@
 import AppKit
 import SwiftUI
 
+extension EnvironmentValues {
+  @Entry var liveChatTextSize: Double? = nil
+}
+
 /// Saved message fonts and a shared size for Markdown and the composer.
 struct MacChatTypography: DynamicProperty {
   // Match PocketMai's AppearanceSettings defaults.
@@ -10,8 +14,10 @@ struct MacChatTypography: DynamicProperty {
   @AppStorage("mac.chat.userFont") var userFont = MacChatFont.rounded
   @AppStorage("mac.chat.assistantFont") var assistantFont = MacChatFont.serif
 
+  @Environment(\.liveChatTextSize) private var liveSize
+
   private var scale: CGFloat {
-    Self.clamped(size)
+    Self.clamped(liveSize ?? size)
       / NSFont.preferredFont(forTextStyle: .body).pointSize
   }
 
@@ -62,38 +68,5 @@ struct MacChatFontCommands: Commands {
       Button("Actual Chat Text Size") { typography.size = MacChatTypography.defaultSize }
         .keyboardShortcut("0", modifiers: .command)
     }
-  }
-}
-
-// Keep per-frame state outside MacChatView. Like PocketMai's tiled zoom,
-// preview the gesture without reflowing Markdown or publishing font changes.
-struct MacChatZoom: ViewModifier {
-  let size: Double
-  @Binding var isPinching: Bool
-  let commit: (Double, CGFloat) -> Void
-  @GestureState private var pinch: MagnifyGesture.Value?
-
-  func body(content: Content) -> some View {
-    let base = MacChatTypography.clamped(size)
-    let preview = MacChatTypography.clamped(base * (pinch?.magnification ?? 1))
-    content
-      .scaleEffect(preview / base, anchor: pinch?.startAnchor ?? .center)
-      .clipped()
-      .simultaneousGesture(
-        MagnifyGesture()
-          .updating($pinch) { value, state, transaction in
-            transaction.disablesAnimations = true
-            state = value
-          }
-          .onEnded { value in
-            let target = MacChatTypography.stepped(base * value.magnification)
-            isPinching = false
-            guard target != size else { return }
-            var transaction = Transaction()
-            transaction.disablesAnimations = true
-            withTransaction(transaction) { commit(target, value.startAnchor.y) }
-          }
-      )
-      .onChange(of: pinch != nil) { _, active in isPinching = active }
   }
 }

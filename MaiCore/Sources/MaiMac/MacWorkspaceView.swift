@@ -118,7 +118,8 @@ struct MacChatView: View {
   @State private var searchScrollTarget: UUID?
   @State private var historyScrollSession = MacHistoryScrollSession()
   @FocusState private var findFocused: Bool
-  @State private var isPinching = false
+  @GestureState private var isPinching = false
+  @State private var liveTextSize: Double?
   private var typography = MacChatTypography()
 
   private var firstVisibleIndex: Int {
@@ -176,12 +177,11 @@ struct MacChatView: View {
           }
         }
         .chatScrollBounce(phase: scrollPhase, enabled: !isPinching)
-        .modifier(MacChatZoom(size: typography.size, isPinching: $isPinching) { size, anchorY in
-          historyScrollSession.prepareForResize(at: anchorY)
-          followsBottom = false
-          searchScrollTarget = nil
-          typography.size = size
-        })
+        .simultaneousGesture(chatZoom)
+        .onChange(of: isPinching) { _, active in
+          // A cancelled gesture has no onEnded callback.
+          if !active { liveTextSize = nil }
+        }
         .defaultScrollAnchor(.bottom, for: .initialOffset)
         .onChange(of: conversation.messageRuns.first?.id, initial: true) { _, _ in
           if firstVisibleRunID == nil || !conversation.messageRuns.contains(where: { $0.id == firstVisibleRunID }) {
@@ -195,8 +195,9 @@ struct MacChatView: View {
           // Follow layout, including asynchronously parsed Markdown and tool updates.
           // Content growth must never be mistaken for the user scrolling away.
           DispatchQueue.main.async {
-            guard scrollPhase == .idle, !isPinching else { return }
+            guard scrollPhase == .idle || isPinching else { return }
             historyScrollSession.restore()
+            guard !isPinching else { return }
             if let target = searchScrollTarget, conversation.find.isPresented {
               scrollToSearchResult(target, proxy: proxy)
             } else if followsBottom { proxy.scrollTo("bottom", anchor: .bottom) }
@@ -205,6 +206,7 @@ struct MacChatView: View {
         }
         .onScrollPhaseChange { old, phase, context in
           scrollPhase = phase
+          guard !isPinching else { return }
           if phase == .interacting {
             historyScrollSession.cancel()
             followsBottom = false
@@ -270,11 +272,36 @@ struct MacChatView: View {
         MacChatComposerBar(conversation: conversation, showApps: $showApps, send: send)
       }
     }
+    .environment(\.liveChatTextSize, liveTextSize)
     .onDisappear { conversation.voice.stop(); conversation.webXDC?.suspendAudio() }
     .background(Color(nsColor: .textBackgroundColor))
     .sheet(isPresented: Binding(get: { conversation.permission != nil }, set: {
       if !$0 { conversation.answerPermission(nil) }
     })) { MacPermissionSheet(conversation: conversation) }
+  }
+
+  // Reflow at actual font sizes. Keep the saved size fixed as the gesture
+  // baseline and capture the message under the fingers once, before reflow.
+  private var chatZoom: some Gesture {
+    MagnifyGesture()
+      .updating($isPinching) { _, active, transaction in
+        transaction.disablesAnimations = true
+        active = true
+      }
+      .onChanged { value in
+        let target = MacChatTypography.stepped(MacChatTypography.clamped(typography.size) * value.magnification)
+        guard target != (liveTextSize ?? typography.size) else { return }
+        if liveTextSize == nil {
+          historyScrollSession.prepareForResize(at: value.startAnchor.y)
+          followsBottom = false
+          searchScrollTarget = nil
+        }
+        liveTextSize = target
+      }
+      .onEnded { value in
+        typography.resize(to: MacChatTypography.clamped(typography.size) * value.magnification)
+        liveTextSize = nil
+      }
   }
 
   private func revealEarlierMessages() {
