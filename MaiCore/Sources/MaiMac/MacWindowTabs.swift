@@ -31,6 +31,10 @@ final class MacWindowTabs: NSObject {
     super.init()
     NotificationCenter.default.addObserver(self, selector: #selector(windowClosed(_:)),
       name: NSWindow.willCloseNotification, object: nil)
+    NotificationCenter.default.addObserver(self, selector: #selector(visibilityChanged(_:)),
+      name: NSWindow.didChangeOcclusionStateNotification, object: nil)
+    NotificationCenter.default.addObserver(self, selector: #selector(windowActivated(_:)),
+      name: NSWindow.didBecomeKeyNotification, object: nil)
   }
 
   func launch(for id: UUID?, backend: MacBackend) -> MacWindowLaunch {
@@ -43,8 +47,7 @@ final class MacWindowTabs: NSObject {
     let workspace = MacWorkspace(backend: backend, inheriting: parent.flatMap {
       windows[ObjectIdentifier($0)]?.workspace
     })
-    workspace.openInheritedChat()
-    open(workspace, beside: parent, openWindow: openWindow)
+    open(workspace, beside: parent, openWindow: openWindow) { workspace.openInheritedChat() }
   }
 
   func openFork(_ info: ACPSessionInfo, from conversation: MacConversation, in source: MacWorkspace,
@@ -52,9 +55,10 @@ final class MacWindowTabs: NSObject {
     let workspace = MacWorkspace(backend: source.backend, inheriting: source)
     workspace.hostID = conversation.hostID
     workspace.cwd = info.cwd
-    workspace.open(info, forkPrompt: prompt, attachments: attachments)
     let parent = windows.values.first { $0.workspace === source }?.window
-    open(workspace, beside: parent, openWindow: openWindow)
+    open(workspace, beside: parent, openWindow: openWindow) {
+      workspace.open(info, forkPrompt: prompt, attachments: attachments)
+    }
   }
 
   func reopenLast(openWindow: (UUID) -> Void) {
@@ -74,7 +78,8 @@ final class MacWindowTabs: NSObject {
     return nil
   }
 
-  private func open(_ workspace: MacWorkspace, beside parent: NSWindow?, openWindow: (UUID) -> Void) {
+  private func open(_ workspace: MacWorkspace, beside parent: NSWindow?, openWindow: (UUID) -> Void,
+    prepare: () -> Void = {}) {
     if let parent {
       // Join the native group before showing the tab. SwiftUI's openWindow
       // presents a standalone window before its content mounts.
@@ -87,16 +92,21 @@ final class MacWindowTabs: NSObject {
       window.toolbarStyle = .unified
       let controller = NSWindowController(window: window)
       attach(window, launch: launch, requestID: nil, controller: controller)
+      // AppKit synchronously lays out the tab group during insertion. Let it
+      // settle the frame before mounting SwiftUI or publishing a new chat.
+      parent.addTabbedWindow(window, ordered: .above)
+      prepare()
       let content = NSHostingController(rootView:
         MacWorkspaceContent(tabs: self, launch: launch, requestID: nil))
       // The parent supplies the frame and the window already has a minimum.
       // Avoid measuring the entire workspace for a preferred tab size.
       content.sizingOptions = []
+      if let bounds = window.contentView?.bounds { content.view.frame = bounds }
       window.contentViewController = content
-      parent.addTabbedWindow(window, ordered: .above)
       window.makeKeyAndOrderFront(nil)
       return
     }
+    prepare()
     let id = UUID()
     pending[id] = MacWindowLaunch(workspace: workspace)
     openWindow(id)
@@ -109,12 +119,27 @@ final class MacWindowTabs: NSObject {
     window.tabbingIdentifier = "pmai-workspace"
     window.tabbingMode = .automatic
     windows[key] = Entry(window: window, workspace: launch.workspace, controller: controller)
+    launch.workspace.windowVisible = window.occlusionState.contains(.visible)
+    if window.isKeyWindow { launch.workspace.backend.activeWorkspace = launch.workspace }
     if let requestID { pending[requestID] = nil }
+  }
+
+  // A native tab can become key without a SwiftUI scene activation.
+  @objc private func windowActivated(_ notification: Notification) {
+    guard let window = notification.object as? NSWindow,
+      let workspace = windows[ObjectIdentifier(window)]?.workspace else { return }
+    workspace.backend.activeWorkspace = workspace
+  }
+
+  @objc private func visibilityChanged(_ notification: Notification) {
+    guard let window = notification.object as? NSWindow else { return }
+    windows[ObjectIdentifier(window)]?.workspace.windowVisible = window.occlusionState.contains(.visible)
   }
 
   @objc private func windowClosed(_ notification: Notification) {
     guard let window = notification.object as? NSWindow,
       let entry = windows.removeValue(forKey: ObjectIdentifier(window)) else { return }
+    entry.workspace.windowVisible = false
     entry.workspace.closeIncognito()
     // Keep navigation and the selected conversation, including its unsent draft.
     // Closing a tab never stops or disconnects the shared conversation.

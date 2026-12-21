@@ -12,11 +12,6 @@ struct MacSidebar: View {
   typealias PreparedSessions = (request: SessionRequest, results: SessionResults)
   @State private var prepared: PreparedSessions?
 
-  init(workspace: MacWorkspace) {
-    self.workspace = workspace
-    _prepared = State(initialValue: workspace.backend.sidebarCache)
-  }
-
   struct SessionScope: Equatable, Sendable {
     let host: UUID?
     let cwd: String
@@ -124,6 +119,12 @@ struct MacSidebar: View {
 
   private func prepareSessions(for request: SessionRequest?) async {
     guard let request, self.request == request, prepared?.request != request else { return }
+    // Mount the native list before inserting cached rows. Supplying the whole
+    // history in its initial layout can reenter the AppKit table delegate.
+    if let cached = workspace.backend.sidebarCache, cached.request == request {
+      prepared = cached
+      return
+    }
     let snapshot = workspace.snapshot
     if !request.search.isEmpty {
       do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
@@ -357,20 +358,21 @@ struct MacSidebar: View {
         }.selectionDisabled().messageScrollBounce()
         ForEach(unlisted) { chat in
           Button { selectedSessionIDs = []; workspace.select(chat) } label: {
-            chatRow(title: chat.title, chat: chat)
+            SidebarChatRow(title: chat.title, chat: chat, workspace: workspace).equatable()
           }
           .contextMenu { openChatActions(chat) }
           .selectionDisabled()
-          .messageScrollBounce()
         }
         let openChats = openConversations
         ForEach(sessions) { session in
           let chat = openChats[session.sessionID]
-          chatRow(title: session.title, chat: chat, pinned: session.isPinned == true, date: session.updatedAt)
-            .messageScrollBounce()
+          SidebarChatRow(title: session.title, chat: chat, workspace: workspace,
+            pinned: session.isPinned == true, date: session.updatedAt)
+            .equatable()
             .tag(session.sessionID)
         }
-        if sessions.isEmpty && unlisted.isEmpty {
+        if sessions.isEmpty && unlisted.isEmpty,
+          prepared != nil || workspace.backend.sidebarCache?.request != request {
           Text(workspace.isRefreshing || prepared?.request != request ? "Loading conversations…"
             : workspace.search.isEmpty ? "No \(workspace.showArchived ? "archived" : "active") conversations." : "No matching conversations.")
             .foregroundStyle(.secondary)
@@ -386,19 +388,6 @@ struct MacSidebar: View {
       Label(title, systemImage: icon).lineLimit(1)
       Spacer()
       if selected { Image(systemName: "checkmark").accessibilityLabel("Selected") }
-    }.contentShape(Rectangle())
-  }
-
-  private func chatRow(title: String, chat: MacConversation?, pinned: Bool = false, date: Date? = nil) -> some View {
-    HStack {
-      Image(systemName: chat?.permission != nil ? "hand.raised" : pinned ? "pin.fill" : "bubble.left")
-      VStack(alignment: .leading, spacing: 3) {
-        Text(title).lineLimit(2)
-        if let date { Text(.currentDate, format: .reference(to: date)).font(.caption).foregroundStyle(.secondary) }
-      }
-      Spacer()
-      if chat?.busy == true { ProgressView().controlSize(.mini).accessibilityLabel("Working") }
-      if let chat, workspace.selectedID == chat.id { Image(systemName: "checkmark").accessibilityLabel("Selected") }
     }.contentShape(Rectangle())
   }
 
@@ -480,6 +469,35 @@ struct MacSidebar: View {
   private func copy(_ text: String) {
     NSPasteboard.general.clearContents()
     NSPasteboard.general.setString(text, forType: .string)
+  }
+}
+
+// Keep each List element a single view. Working and permission indicators
+// subscribe to their own chat without invalidating the entire session list.
+private struct SidebarChatRow: View, @MainActor Equatable {
+  let title: String
+  let chat: MacConversation?
+  let workspace: MacWorkspace
+  var pinned = false
+  var date: Date?
+
+  static func == (lhs: Self, rhs: Self) -> Bool {
+    lhs.title == rhs.title && lhs.chat === rhs.chat && lhs.workspace === rhs.workspace
+      && lhs.pinned == rhs.pinned && lhs.date == rhs.date
+  }
+
+  var body: some View {
+    HStack {
+      Image(systemName: chat?.permission != nil ? "hand.raised" : pinned ? "pin.fill" : "bubble.left")
+      VStack(alignment: .leading, spacing: 3) {
+        Text(title).lineLimit(2)
+        if let date { Text(.currentDate, format: .reference(to: date)).font(.caption).foregroundStyle(.secondary) }
+      }
+      Spacer()
+      if chat?.busy == true { ProgressView().controlSize(.mini).accessibilityLabel("Working") }
+      if let chat, workspace.selectedID == chat.id { Image(systemName: "checkmark").accessibilityLabel("Selected") }
+    }.contentShape(Rectangle())
+    .messageScrollBounce()
   }
 }
 

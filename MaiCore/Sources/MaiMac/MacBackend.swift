@@ -14,12 +14,15 @@ final class MacBackend {
   var hosts: [ACPRemoteHost] = []
   var boxes: [ProjectBox] = []
   private var boxSessions: [UUID: [ACPSessionInfo]] = [:]
-  private(set) var conversations: [MacConversation] = []
+  @ObservationIgnored private(set) var conversations: [MacConversation] = []
   let workspaces = NSHashTable<MacWorkspace>.weakObjects()
   @ObservationIgnored var sidebarCache: MacSidebar.PreparedSessions?
 
   func addConversation(_ chat: MacConversation) {
     conversations.append(chat)
+    for workspace in workspaces.allObjects where workspace.hostID == chat.hostID && workspace.cwd == chat.cwd {
+      workspace.conversationsChanged()
+    }
   }
 
   func removeConversations(where matches: (MacConversation) -> Bool) {
@@ -28,6 +31,7 @@ final class MacBackend {
       workspace.clearSelection(where: matches)
     }
     conversations.removeAll(where: matches)
+    for workspace in workspaces.allObjects { workspace.conversationsChanged() }
   }
 
   var snapshots: [UUID?: ACPWorkspaceSnapshot] = [:] {

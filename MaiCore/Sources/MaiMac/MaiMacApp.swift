@@ -97,7 +97,6 @@ struct MacWorkspaceContent: View {
   let tabs: MacWindowTabs
   let launch: MacWindowLaunch
   let requestID: UUID?
-  @Environment(\.appearsActive) private var appearsActive
   @Environment(\.openWindow) private var openWindow
   private var appearance = MacAppearance()
   private var workspace: MacWorkspace { launch.workspace }
@@ -109,8 +108,7 @@ struct MacWorkspaceContent: View {
       }
     }
       .background {
-        MacWindowTabBridge(tabs: tabs, launch: launch, requestID: requestID,
-          title: workspace.selected?.title ?? "pmai")
+        MacWindowTitle(tabs: tabs, launch: launch, requestID: requestID)
           .frame(width: 0, height: 0)
       }
       .modifier(MacWritingToolsDisabled())
@@ -119,9 +117,18 @@ struct MacWorkspaceContent: View {
       .frame(minWidth: 780, minHeight: 520)
       .focusedSceneValue(\.macWorkspace, workspace)
       .task { await workspace.restore() }
-      .onChange(of: appearsActive, initial: true) { _, active in
-        if active { workspace.backend.activeWorkspace = workspace }
-      }
+  }
+}
+
+// Title changes only affect the native window bridge.
+private struct MacWindowTitle: View {
+  let tabs: MacWindowTabs
+  let launch: MacWindowLaunch
+  let requestID: UUID?
+
+  var body: some View {
+    MacWindowTabBridge(tabs: tabs, launch: launch, requestID: requestID,
+      title: launch.workspace.selected?.title ?? "pmai")
   }
 }
 

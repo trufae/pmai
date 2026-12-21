@@ -23,7 +23,23 @@ final class MacWorkspace {
   var snapshot: ACPWorkspaceSnapshot {
     backend.snapshots[hostID] ?? .init()
   }
-  var conversations: [MacConversation] { backend.conversations }
+  // Always read the shared registry, but coalesce its notifications while
+  // this tab is covered. Selection and running conversations remain live.
+  @ObservationIgnored private var conversationsPending = false
+  @ObservationIgnored var windowVisible = true {
+    didSet { if windowVisible && conversationsPending { conversationsChanged() } }
+  }
+
+  var conversations: [MacConversation] {
+    access(keyPath: \.conversations)
+    return backend.conversations
+  }
+
+  func conversationsChanged() {
+    conversationsPending = !windowVisible
+    if windowVisible { withMutation(keyPath: \.conversations) {} }
+  }
+
   // Observing a selection must not subscribe the whole window to new chats.
   private var currentChat: MacConversation?
   var selectedID: UUID? { currentChat?.id }
