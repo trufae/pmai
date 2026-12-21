@@ -123,9 +123,6 @@ struct MacMessageRow: View, @MainActor Equatable {
             messageID: message.id, cache: conversation.incognito ? nil : conversation.renderedMessages).equatable()
             .environment(\.isStreamingResponse,
               message.role == "assistant" && isStreaming && searchQuery.isEmpty)
-          if message.role == "assistant", message.remoteID != nil, !message.hasToolCalls {
-            MacReplyActions(message: message, conversation: conversation)
-          }
         }
       }
     }
@@ -138,41 +135,37 @@ struct MacMessageRow: View, @MainActor Equatable {
     }
     .padding(.leading, message.role == "user" ? 36 : 0)
     .frame(maxWidth: .infinity, alignment: message.role == "user" ? .trailing : .leading)
-    .contextMenu {
-      Button("Copy") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(message.text, forType: .string) }
-      if message.role == "user", conversation.canRewind, message.remoteID != nil {
-        Button("Edit from Here…") { conversation.rewind(message) }.disabled(conversation.busy)
-      }
-    }
+    .modifier(MacMessageActions(message: message, conversation: conversation))
     .id("message-\(message.id)")
   }
 }
 
-private struct MacReplyActions: View {
+private struct MacMessageActions: ViewModifier {
   let message: ACPConversationMessage
   let conversation: MacConversation
+  @State private var hovering = false
   @State private var confirmingDelete = false
   @State private var editing = false
   @State private var draft = ""
 
-  var body: some View {
-    HStack(spacing: 4) {
-      if conversation.canRateMessages {
-        action("Thumbs up", "hand.thumbsup", selected: message.rating == .good) {
-          conversation.apply(.rate(message.rating == .good ? nil : .good), to: message)
-        }
-        action("Thumbs down", "hand.thumbsdown", selected: message.rating == .bad) {
-          conversation.apply(.rate(message.rating == .bad ? nil : .bad), to: message)
-        }
-      }
-      if conversation.canEditMessages {
-        action("Delete reply", "trash") { confirmingDelete = true }
-          .confirmationDialog("Delete this reply?", isPresented: $confirmingDelete, titleVisibility: .visible) {
-            Button("Delete", role: .destructive) { conversation.apply(.delete, to: message) }
+  func body(content: Content) -> some View {
+    if message.role == "assistant", message.remoteID != nil, !message.hasToolCalls {
+      content
+        .overlay(alignment: .topTrailing) {
+          if hovering {
+            Menu { replyActions } label: {
+              Image(systemName: "ellipsis.circle").frame(width: 24, height: 24)
+            }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            .accessibilityLabel("Reply actions")
+            .help("Reply actions")
           }
-        action("Edit reply", "pencil") {
-          draft = message.text
-          editing = true
+        }
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        .contextMenu { replyActions }
+        .confirmationDialog("Delete this reply?", isPresented: $confirmingDelete, titleVisibility: .visible) {
+          Button("Delete", role: .destructive) { conversation.apply(.delete, to: message) }
         }
         .sheet(isPresented: $editing) {
           VStack(alignment: .leading, spacing: 12) {
@@ -193,28 +186,51 @@ private struct MacReplyActions: View {
           }
           .padding(20)
         }
-      }
-      if conversation.canPinMessages {
-        action(message.isPinned ? "Unpin reply" : "Pin reply", "pin", selected: message.isPinned) {
-          conversation.apply(.pin(!message.isPinned), to: message)
+    } else {
+      content.contextMenu {
+        copyButton
+        if message.role == "user", conversation.canRewind, message.remoteID != nil {
+          Button("Edit from Here…") { conversation.rewind(message) }.disabled(conversation.busy)
         }
       }
     }
-    .disabled(conversation.busy || !conversation.connected)
   }
 
-  private func action(_ title: String, _ symbol: String, selected: Bool = false,
-    perform: @escaping () -> Void) -> some View {
-    Button(action: perform) {
-      Image(systemName: selected ? symbol + ".fill" : symbol)
-        .frame(width: 24, height: 24)
-        .contentShape(Rectangle())
+  private var copyButton: some View {
+    Button("Copy", systemImage: "doc.on.doc") { macCopyWorkspaceText(message.text) }
+  }
+
+  @ViewBuilder private var replyActions: some View {
+    copyButton
+    Divider()
+    Group {
+      Group {
+        Button("Thumbs up", systemImage: message.rating == .good ? "hand.thumbsup.fill" : "hand.thumbsup") {
+          conversation.apply(.rate(message.rating == .good ? nil : .good), to: message)
+        }
+        Button("Thumbs down", systemImage: message.rating == .bad ? "hand.thumbsdown.fill" : "hand.thumbsdown") {
+          conversation.apply(.rate(message.rating == .bad ? nil : .bad), to: message)
+        }
+      }
+      .disabled(!conversation.canRateMessages)
+      if conversation.connected, !conversation.canRateMessages {
+        Text("This host doesn’t support ratings")
+      }
+      if conversation.canPinMessages {
+        Button(message.isPinned ? "Unpin reply" : "Pin reply", systemImage: message.isPinned ? "pin.slash" : "pin") {
+          conversation.apply(.pin(!message.isPinned), to: message)
+        }
+      }
+      if conversation.canEditMessages {
+        Button("Edit reply…", systemImage: "pencil") {
+          draft = message.text
+          editing = true
+        }
+        Divider()
+        Button("Delete reply…", systemImage: "trash", role: .destructive) { confirmingDelete = true }
+      }
     }
-    .buttonStyle(.borderless)
-    .foregroundStyle(selected ? Color.accentColor : Color.secondary)
-    .accessibilityLabel(title)
-    .accessibilityAddTraits(selected ? .isSelected : [])
-    .help(title)
+    .disabled(conversation.busy || !conversation.connected)
   }
 }
 
