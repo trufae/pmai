@@ -1302,7 +1302,8 @@ extension MaiCLI {
       services.todo.focus(project: project)
       await runtime.configureMemory(services.memory.promptSection)
       let directory = AgentExecutionScope.directory.standardizedFileURL
-      let mode = configuration?.use.agentsmd ?? .off
+      let use = configuration?.use ?? .init()
+      let mode = use.agentsmd
       let approved: Bool
       switch mode {
       case .on:
@@ -1323,7 +1324,7 @@ extension MaiCLI {
         }
       }
       await runtime.configureProjectInstructionDirectory(approved ? directory : nil)
-      await runtime.configurePlanning(configuration?.use.plan ?? true, strategy: configuration?.use.subagentStrategy ?? .balanced)
+      await runtime.configurePlanning(use.plan, strategy: use.subagentStrategy)
     }
 
     func statusLine() async -> (text: String, animating: Bool) {

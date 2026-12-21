@@ -39,8 +39,10 @@ class Provider(BaseHTTPRequestHandler):
             leaf_started.set()
             release_leaf.wait(60)
         elif not results:
-            arguments = {'task': f'level {depth + 1}', 'output': 'One line.',
-                         'wait': request['model'].endswith('blocking')}
+            arguments = {'task': f'level {depth + 1}', 'output': 'One line.'}
+            # Omitted wait must keep the parent free to work in the default strategy.
+            if request['model'].endswith('blocking'):
+                arguments['wait'] = True
             if depth == 0:
                 arguments['title'] = 'Review level 1'
             elif depth == 2:

@@ -237,10 +237,10 @@ tells the two apart; the runtime marks such a child collected and emits
 pending delivery so nothing is read twice.
 
 **A run waits for outstanding work.** If the parent answers with no more
-tool calls, `AgentProcessTools.awaitChildren` waits for input. In the default
-`balanced` strategy the parent takes the remaining answers in one model turn.
-In `parallel` it resumes whenever one or more answers are ready and can use
-them to unblock siblings. A person's message wakes either strategy immediately.
+tool calls, `AgentProcessTools.awaitChildren` waits for input. The CLI defaults
+to `parallel`, so the parent resumes as results arrive and can use them to
+unblock siblings. In `balanced` it takes the remaining answers in one model
+turn. A person's message wakes either strategy immediately.
 Both check again before ending the run, including for nested workers.
 When a run exhausts its turn budget, pending deliveries stay queued for the
 next turn on the same pid.
@@ -413,17 +413,17 @@ disable agents` change that permission on the current agent; `/agent tools ID
 | `subagent_result` | `pid`, `wait?` | final answer, usage, stop reason; a child that stopped without answering returns the end of its transcript |
 | `subagent_stop` | `pid`, `reason?` | what was stopped |
 
-The CLI defaults to `/set subagents.strategy balanced`. Each start waits for
-its answer unless you pass `wait: false`. Starts in the same reply run together.
-When the parent runs out of work, it collects background answers as a batch.
+The CLI defaults to `/set subagents.strategy parallel`. Each start returns a
+pid immediately and the parent can resume on the first available answer.
+For example, one worker can identify the affected files while another prepares
+fixtures. As soon as the file list arrives the parent can assign fixes without
+waiting for the fixtures. This can use more model turns.
 
-Use `/set subagents.strategy parallel` to give the parent a pid immediately
-and let it resume on the first available answer. For example, one worker can
-identify the affected files while another prepares fixtures. As soon as the
-file list arrives the parent can assign fixes without waiting for the fixtures.
-This can use more model turns. Explicit `wait` values take precedence and
-`subagent_result` still waits by default. Both strategies respect the existing
-delegation permissions, concurrency slots and depth limits.
+Use `/set subagents.strategy balanced` to wait for each answer by default
+and collect background answers as a batch. Starts in the same reply run
+together. Explicit `wait` values take precedence and `subagent_result` still
+waits by default. Both strategies respect the existing delegation permissions,
+concurrency slots and depth limits.
 
 The CLI stores the setting in `use.subagentStrategy`. Run
 `/reset subagents.strategy` to restore the default.
@@ -805,7 +805,8 @@ can start a new turn when selected.
 /edit effortprompt                edit the shared criteria for automatic effort
 /set use.agentsmd on              use applicable AGENTS.md files (off by default)
 /set use.agentsmd ask             ask once per working directory before using them
-/set subagents.strategy parallel  continue when any worker delivers a result
+/set subagents.strategy parallel  continue when any worker delivers a result (default)
+/set subagents.strategy balanced  wait for the batch
 /set use.plan off                 stop asking for a numbered plan before the first delegation (on by default)
 /continue                         run a paused, failed, or cancelled task on from where it stopped
 /edit delegation                  edit the brief template

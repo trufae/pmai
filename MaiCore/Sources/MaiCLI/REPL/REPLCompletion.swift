@@ -122,7 +122,7 @@ extension MaiCLI {
       "/theme color fgtoolresult yellow", "/set use.", "/set use.agentsmd on",
       "/set use.agentsmd off",
       "/set use.agentsmd ask",
-      "/set subagents.strategy balanced", "/set subagents.strategy parallel",
+      "/set subagents.strategy parallel", "/set subagents.strategy balanced",
       "/set use.plan on", "/set use.plan off",
       "/theme color bold on", "/theme color bold off",
       "/set ui.markdown on", "/set ui.markdown off",

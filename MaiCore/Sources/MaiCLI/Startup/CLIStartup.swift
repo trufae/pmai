@@ -422,9 +422,10 @@ extension MaiCLI {
       await terminal.configureColors(configuration?.ui ?? .init())
       await runtime.configureMemory(memoryState.promptSection)
       await runtime.configureWorkingDirectoryContext(true)
+      let use = configuration?.use ?? .init()
       await runtime.configureProjectInstructionDirectory(
-        configuration?.use.agentsmd == .on ? AgentExecutionScope.directory : nil)
-      await runtime.configurePlanning(configuration?.use.plan ?? true, strategy: configuration?.use.subagentStrategy ?? .balanced)
+        use.agentsmd == .on ? AgentExecutionScope.directory : nil)
+      await runtime.configurePlanning(use.plan, strategy: use.subagentStrategy)
       var session = REPLSession(chat: workspace.selectedChat!)
       if let configuration {
         session.runtimeConfiguration = AgentChatConfiguration(

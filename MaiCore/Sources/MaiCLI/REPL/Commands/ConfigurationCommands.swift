@@ -914,7 +914,7 @@ extension MaiCLI {
     let confirmation: String
     if key == "subagents.strategy" {
       guard parts.count == 2, let strategy = SubagentStrategy(rawValue: parts[1].lowercased()) else {
-        await terminal.line("Usage: /set subagents.strategy <balanced|parallel>")
+        await terminal.line("Usage: /set subagents.strategy <parallel|balanced>")
         return
       }
       use.subagentStrategy = strategy

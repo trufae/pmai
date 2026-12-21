@@ -121,10 +121,10 @@ extension MaiCLI {
       }
       return
     }
+    let use = configuration?.use ?? .init()
     if case .tool(let name) = selection {
       guard action == "show", let tool = (tools + AgentProcessTools.definitions(
-        offering: [], delegating: true, planFirst: configuration?.use.plan ?? true,
-          strategy: configuration?.use.subagentStrategy ?? .balanced))
+        offering: [], delegating: true, planFirst: use.plan, strategy: use.subagentStrategy))
         .first(where: { $0.name == name }) else {
         await terminal.line(toolHelp)
         return
@@ -168,8 +168,7 @@ extension MaiCLI {
       var tools = await runtime.availableTools()
       if group.id == AgentRuntime.agentToolGroup.id {
         tools += AgentProcessTools.definitions(
-          offering: [], delegating: true, planFirst: configuration?.use.plan ?? true,
-          strategy: configuration?.use.subagentStrategy ?? .balanced)
+          offering: [], delegating: true, planFirst: use.plan, strategy: use.subagentStrategy)
       }
       for name in group.toolNames.sorted() {
         let mode = modesByName[name] ?? .disabled

@@ -967,7 +967,7 @@ public enum AgentsMDMode: String, Codable, Sendable {
 }
 
 public enum SubagentStrategy: String, Codable, CaseIterable, Sendable {
-  case balanced, parallel
+  case parallel, balanced
 }
 
 public struct ConfiguredUse: Codable, Equatable, Sendable {
@@ -982,7 +982,7 @@ public struct ConfiguredUse: Codable, Equatable, Sendable {
 
   public var subagentStrategy: SubagentStrategy
 
-  public init(agentsmd: AgentsMDMode = .off, plan: Bool = true, subagentStrategy: SubagentStrategy = .balanced) {
+  public init(agentsmd: AgentsMDMode = .off, plan: Bool = true, subagentStrategy: SubagentStrategy = .parallel) {
     self.subagentStrategy = subagentStrategy
     self.agentsmd = agentsmd
     self.plan = plan
@@ -1002,7 +1002,8 @@ public struct ConfiguredUse: Codable, Equatable, Sendable {
     self.init(
       agentsmd: agentsmd,
       plan: try container.decodeIfPresent(Bool.self, forKey: .plan) ?? true,
-      subagentStrategy: try container.decodeIfPresent(SubagentStrategy.self, forKey: .subagentStrategy) ?? .balanced)
+      subagentStrategy: try container.decodeIfPresent(SubagentStrategy.self, forKey: .subagentStrategy)
+        ?? ConfiguredUse().subagentStrategy)
   }
 }
 
