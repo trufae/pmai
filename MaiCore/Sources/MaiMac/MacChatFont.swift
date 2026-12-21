@@ -105,39 +105,45 @@ struct MacChatFontSettings: View {
 
   var body: some View {
     MacChatFontPicker(title: "Your messages", selection: typography.$userFont, families: families)
+      .onAppear {
+        families = NSFontManager.shared.availableFontFamilies.sorted {
+          $0.localizedCaseInsensitiveCompare($1) == .orderedAscending
+        }
+      }
     MacChatFontPicker(title: "Assistant replies", selection: typography.$assistantFont, families: families)
-    HStack {
-      Text("Text size")
-      Slider(value: typography.$size, in: MacChatTypography.sizeRange, step: 0.5)
-        .accessibilityLabel("Chat text size")
-      Text("\(typography.size.formatted(.number.precision(.fractionLength(0...1)))) pt")
-        .monospacedDigit().frame(minWidth: 60, alignment: .trailing)
-      Stepper("Chat text size", value: typography.$size, in: MacChatTypography.sizeRange, step: 0.5)
-        .labelsHidden()
-    }
-    VStack(alignment: .leading, spacing: 10) {
-      Text("How do I resize the text?")
-        .font(typography.messageFont(for: "user"))
-        .padding(.horizontal, 12).padding(.vertical, 8)
-        .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
-        .frame(maxWidth: .infinity, alignment: .trailing)
-      Text("Pinch in a chat or press ⌘+ and ⌘−. Press ⌘0 to reset the size.")
-        .font(typography.messageFont(for: "assistant"))
-    }
-    .padding(.vertical, 6)
-    .onAppear {
-      families = NSFontManager.shared.availableFontFamilies.sorted {
-        $0.localizedCaseInsensitiveCompare($1) == .orderedAscending
+    LabeledContent("Text size") {
+      HStack {
+        Slider(value: Binding(get: { typography.size }, set: { typography.resize(to: $0) }),
+          in: MacChatTypography.sizeRange)
+          .accessibilityLabel("Chat text size")
+        Text("\(typography.size.formatted(.number.precision(.fractionLength(0...1)))) pt")
+          .monospacedDigit().frame(minWidth: 54, alignment: .trailing)
+        Stepper("Chat text size", value: typography.$size, in: MacChatTypography.sizeRange, step: 0.5)
+          .labelsHidden()
+        Button("Reset Size") { typography.size = MacChatTypography.defaultSize }
+          .disabled(typography.size == MacChatTypography.defaultSize)
       }
     }
+    VStack(alignment: .leading, spacing: 6) {
+      Text("How do I zoom?")
+        .font(typography.messageFont(for: "user"))
+        .padding(.horizontal, 10).padding(.vertical, 6)
+        .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+        .frame(maxWidth: .infinity, alignment: .trailing)
+      Text("Pinch in a chat or use ⌘+ and ⌘−.")
+        .font(typography.messageFont(for: "assistant"))
+        .fixedSize(horizontal: false, vertical: true)
+    }
     HStack {
-      Button("Reset Size") { typography.size = MacChatTypography.defaultSize }
-        .disabled(typography.size == MacChatTypography.defaultSize)
-      Button("Reset Chat Fonts") {
+      Text("Press ⌘0 to reset the text size.").font(.callout).foregroundStyle(.secondary)
+      Spacer()
+      Button("Reset Fonts and Size") {
         typography.userFont = .rounded
         typography.assistantFont = .serif
         typography.size = MacChatTypography.defaultSize
       }
+      .disabled(typography.userFont == .rounded && typography.assistantFont == .serif
+        && typography.size == MacChatTypography.defaultSize)
     }
   }
 }

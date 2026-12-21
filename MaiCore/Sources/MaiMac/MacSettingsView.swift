@@ -43,7 +43,7 @@ struct MacSettingsView: View {
   }
 
   var body: some View {
-    NavigationSplitView {
+    HStack(spacing: 0) {
       List(selection: Binding<String?>(get: { pane }, set: { if let value = $0 { pane = value } })) {
         Section("On This Mac") {
           Label("General", systemImage: "gearshape").tag("general")
@@ -63,10 +63,10 @@ struct MacSettingsView: View {
         }
       }
       .listStyle(.sidebar)
-      .navigationSplitViewColumnWidth(min: 168, ideal: 188, max: 240)
-    } detail: {
+      .frame(width: 188)
+      Divider()
       VStack(spacing: 0) {
-        selectedPane
+        selectedPane.id(pane)
         if let error = store.error {
           HStack(alignment: .top) {
             Image(systemName: "exclamationmark.triangle").foregroundStyle(.red)
@@ -78,7 +78,8 @@ struct MacSettingsView: View {
       }
       .frame(minWidth: 620, maxWidth: .infinity, maxHeight: .infinity)
     }
-    .frame(minWidth: 810, idealWidth: 930, minHeight: 540, idealHeight: 660)
+    .frame(minWidth: 810, idealWidth: 900, minHeight: 480, idealHeight: 600)
+    .windowResizeBehavior(.enabled)
     .task {
       workspace.backend.servers.prepare(cwd: workspace.hostID == nil ? workspace.cwd : nil)
       store.prepare(cwd: workspace.hostID == nil ? workspace.cwd : nil)
@@ -136,10 +137,13 @@ struct MacSettingsView: View {
         MacChatFontSettings()
       }
       Section("Configuration and Data") {
-        Text("The Mac app and CLI share settings. A workspace’s pmai.json takes precedence over the global file.")
-          .foregroundStyle(.secondary)
-        LabeledContent("Global configuration") {
-          Text(store.globalURL.path).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+        VStack(alignment: .leading, spacing: 6) {
+          LabeledContent("Global configuration") {
+            Text(store.globalURL.path).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+              .help(store.globalURL.path)
+          }
+          Text("The app and CLI share this file. Workspace settings in pmai.json take priority.")
+            .font(.callout).foregroundStyle(.secondary)
         }
         HStack {
           Button("Open Configuration") { NSWorkspace.shared.open(store.globalURL) }

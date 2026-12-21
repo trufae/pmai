@@ -44,6 +44,7 @@ struct MaiMacApp: App {
         .tint(appearance.accentColor)
         .accentColor(appearance.accentColor)
     }
+    .windowResizability(.contentMinSize)
     Window("Serving", id: "servers") {
       MacServersView(server: backend.servers)
         .frame(minWidth: 660, minHeight: 560)
