@@ -43,29 +43,42 @@ struct MacSettingsView: View {
   }
 
   var body: some View {
-    VStack(spacing: 0) {
-      TabView(selection: $pane) {
-        general.tabItem { Label("General", systemImage: "gearshape") }.tag("general")
-        hosts.tabItem { Label("Hosts", systemImage: "network") }.tag("hosts")
-        MacServersView(server: workspace.backend.servers)
-          .tabItem { Label("Serving", systemImage: "server.rack") }.tag("servers")
-        providers.tabItem { Label("Providers", systemImage: "cpu") }.tag("providers")
-        mcps.tabItem { Label("MCP Servers", systemImage: "puzzlepiece.extension") }.tag("mcps")
-        agents.tabItem { Label("Agents", systemImage: "person.2") }.tag("agents")
-        prompts.tabItem { Label("Prompts", systemImage: "text.bubble") }.tag("prompts")
-        reminders.tabItem { Label("Reminders", systemImage: "bell") }.tag("reminders")
-        skills.tabItem { Label("Skills", systemImage: "sparkles") }.tag("skills")
+    NavigationSplitView {
+      List(selection: Binding<String?>(get: { pane }, set: { if let value = $0 { pane = value } })) {
+        Section("On This Mac") {
+          Label("General", systemImage: "gearshape").tag("general")
+          Label("Keyboard", systemImage: "keyboard").tag("keyboard")
+          Label("Reminders", systemImage: "bell").tag("reminders")
+        }
+        Section("Chat") {
+          Label("Providers", systemImage: "cpu").tag("providers")
+          Label("Agents", systemImage: "person.2").tag("agents")
+          Label("Prompts", systemImage: "text.bubble").tag("prompts")
+          Label("Skills", systemImage: "sparkles").tag("skills")
+          Label("MCP Servers", systemImage: "puzzlepiece.extension").tag("mcps")
+        }
+        Section("Connections") {
+          Label("Hosts", systemImage: "network").tag("hosts")
+          Label("Serving", systemImage: "server.rack").tag("servers")
+        }
       }
-      if let error = store.error {
-        HStack(alignment: .top) {
-          Image(systemName: "exclamationmark.triangle").foregroundStyle(.red)
-          Text(error).textSelection(.enabled)
-          Spacer()
-          Button("Dismiss") { store.error = nil }
-        }.font(.callout).padding()
+      .listStyle(.sidebar)
+      .navigationSplitViewColumnWidth(min: 168, ideal: 188, max: 240)
+    } detail: {
+      VStack(spacing: 0) {
+        selectedPane
+        if let error = store.error {
+          HStack(alignment: .top) {
+            Image(systemName: "exclamationmark.triangle").foregroundStyle(.red)
+            Text(error).textSelection(.enabled)
+            Spacer()
+            Button("Dismiss") { store.error = nil }
+          }.font(.callout).padding()
+        }
       }
+      .frame(minWidth: 620, maxWidth: .infinity, maxHeight: .infinity)
     }
-    .frame(width: 840, height: 640)
+    .frame(minWidth: 810, idealWidth: 930, minHeight: 540, idealHeight: 660)
     .task {
       workspace.backend.servers.prepare(cwd: workspace.hostID == nil ? workspace.cwd : nil)
       store.prepare(cwd: workspace.hostID == nil ? workspace.cwd : nil)
@@ -95,42 +108,74 @@ struct MacSettingsView: View {
     } message: { Text(removal?.message ?? "") }
   }
 
+  @ViewBuilder private var selectedPane: some View {
+    switch pane {
+    case "keyboard": keyboard
+    case "reminders": reminders
+    case "providers": providers
+    case "agents": agents
+    case "prompts": prompts
+    case "skills": skills
+    case "mcps": mcps
+    case "hosts": hosts
+    case "servers": MacServersView(server: workspace.backend.servers)
+    default: general
+    }
+  }
+
   private var general: some View {
     Form {
       Section("Appearance") {
-        ColorPicker("Accent color", selection: appearance.accentBinding, supportsOpacity: false)
-        Button("Use System Accent") { appearance.accentHex = "" }
-          .disabled(appearance.accentHex.isEmpty)
-        Text("Colors controls, your messages, bold text, and quotes. Pinch the trackpad over a conversation to resize its text.")
-          .foregroundStyle(.secondary)
+        HStack {
+          ColorPicker("Accent color", selection: appearance.accentBinding, supportsOpacity: false)
+          Button("Use System Accent") { appearance.accentHex = "" }
+            .disabled(appearance.accentHex.isEmpty)
+        }
       }
-      Section("Chat Fonts") {
+      Section("Chat Text") {
         MacChatFontSettings()
       }
-      Section("pmai for Mac") {
-        Text("Settings share the CLI’s configuration, saved hosts, and skills. Global settings apply unless a workspace has its own pmai.json.")
-        LabeledContent("Data", value: workspace.home.rootURL.path)
-        Button("Show pmai Data in Finder") { NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: workspace.home.rootURL.path) }
-      }
-      Section("Configuration") {
-        Text("Choose Global or a workspace when editing settings. New workspace settings start as a copy of the global configuration. Boxed projects use the private or shared configuration shown in each tab.")
-        Text("Connection settings for remote hosts are saved on this Mac. Providers, prompts, and skills on a remote server are managed on that server.")
+      Section("Configuration and Data") {
+        Text("The Mac app and CLI share settings. A workspace’s pmai.json takes precedence over the global file.")
           .foregroundStyle(.secondary)
-        Button("Open Global Configuration") { NSWorkspace.shared.open(store.globalURL) }
+        LabeledContent("Global configuration") {
+          Text(store.globalURL.path).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+        }
+        HStack {
+          Button("Open Configuration") { NSWorkspace.shared.open(store.globalURL) }
+            .disabled(!FileManager.default.fileExists(atPath: store.globalURL.path))
+          Button("Show Data in Finder") {
+            NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: workspace.home.rootURL.path)
+          }.help(workspace.home.rootURL.path)
+        }
       }
-      Section("Keyboard") {
+    }.formStyle(.grouped)
+  }
+
+  private var keyboard: some View {
+    Form {
+      Section("Conversation") {
+        LabeledContent("Send message", value: "Return")
+        LabeledContent("New line", value: "⇧Return")
+        LabeledContent("Stop response", value: "⌘.")
+        LabeledContent("Complete prompt or skill", value: "/ or $, then Tab or ⇧Tab")
+        LabeledContent("Find in conversation", value: "⌘F")
+        LabeledContent("Next or previous match", value: "⌘G or ⇧⌘G")
+      }
+      Section("Text Size") {
+        LabeledContent("Larger or smaller text", value: "⌘+ or ⌘−")
+        LabeledContent("Reset text size", value: "⌘0")
+      }
+      Section("Windows and Workspaces") {
         LabeledContent("New chat", value: "⌘N")
         LabeledContent("New tab", value: "⌘T")
         LabeledContent("Reopen closed tab", value: "⇧⌘T")
+        LabeledContent("Select tab", value: "⌘1–9")
         LabeledContent("Close tab or window", value: "⌘W")
         LabeledContent("Open workspace", value: "⇧⌘O")
-        LabeledContent("Toggle left sidebar", value: "⌘S")
-        LabeledContent("Toggle conversation options", value: "⌘O")
-        LabeledContent("Send message", value: "Return")
-        LabeledContent("New line", value: "Shift-Return")
-        LabeledContent("Complete prompt or skill", value: "/ or $, then Tab / Shift-Tab")
-        LabeledContent("Resize chat text", value: "Pinch or ⌘+ / ⌘−; ⌘0 to reset")
-        LabeledContent("Stop response", value: "⌘.")
+        LabeledContent("Connect to host", value: "⇧⌘K")
+        LabeledContent("Toggle sidebar", value: "⌘S")
+        LabeledContent("Toggle workspace tools", value: "⌘O")
       }
     }.formStyle(.grouped)
   }
@@ -138,14 +183,7 @@ struct MacSettingsView: View {
   private var reminders: some View {
     Form {
       Section("Assistant tools") {
-        Picker("Configuration", selection: Binding(get: { store.scopeID }, set: {
-          store.scopeID = $0
-          store.reload()
-        })) {
-          ForEach(store.scopes) { scope in
-            Text(scope.cwd == nil ? scope.name : "Workspace: " + scope.name).tag(scope.id)
-          }
-        }
+        MacSettingsScopePicker(store: store)
         Toggle("Allow the assistant to change reminders", isOn: Binding(get: {
           store.configuration.toolSources.filter { $0.kind == MaiStandardToolsPlugin.factoryKind }
             .allSatisfy { $0.options[ReminderTools.writeOption]?.boolValue != false }
@@ -175,9 +213,14 @@ struct MacSettingsView: View {
   private var hosts: some View {
     VStack(spacing: 0) {
       HStack {
-        Text("Saved Hosts").font(.headline)
+        VStack(alignment: .leading, spacing: 4) {
+          Text("Saved Hosts").font(.headline)
+          Text("Connect to another machine. To share this Mac, use Serving.")
+            .font(.caption).foregroundStyle(.secondary)
+        }
         Spacer()
-        Button("Connect Host…", systemImage: "plus") { editor = .connection }.disabled(workspace.busy)
+        Button("Connect Host…", systemImage: "plus") { editor = .connection }
+          .buttonStyle(.borderedProminent).disabled(workspace.busy)
       }.padding()
       Form {
         if workspace.hosts.isEmpty { Text("Add a pairing link or connection profile from a pmai or OpenCode host.").foregroundStyle(.secondary) }
@@ -216,17 +259,19 @@ struct MacSettingsView: View {
             }
           }.fixedSize()
         }.buttonStyle(.bordered)
-        Text("Choose a preset, save it, then select the provider in Agents or in a new chat. Each tool uses its own sign-in.")
+        Text("Save a preset, then choose the provider in Agents or a new chat. Each tool uses its own sign-in.")
           .font(.caption).foregroundStyle(.secondary)
       }
-      if store.configuration.providers.isEmpty { Text("No providers in this configuration.").foregroundStyle(.secondary) }
-      ForEach(store.configuration.providers) { provider in
-        MacSettingsRow(title: provider.displayName ?? provider.id,
-          detail: [provider.id, provider.kind.rawValue, provider.defaultModel].compactMap { $0 }.joined(separator: " · "), symbol: "cpu") {
-          Button("Edit…") { editor = .provider(provider) }
-          removeButton {
-            removal = .init(title: "Remove \(provider.id)?", message: "Remove this provider from the selected configuration. Providers still used by configured agents must be reassigned before removal.") {
-              store.perform { try store.save { try $0.removeProvider(provider.id) } }
+      Section("Configured providers (\(store.configuration.providers.count))") {
+        if store.configuration.providers.isEmpty { Text("No providers in this configuration.").foregroundStyle(.secondary) }
+        ForEach(store.configuration.providers) { provider in
+          MacSettingsRow(title: provider.displayName ?? provider.id,
+            detail: [provider.id, provider.kind.rawValue, provider.defaultModel].compactMap { $0 }.joined(separator: " · "), symbol: "cpu") {
+            Button("Edit…") { editor = .provider(provider) }
+            removeButton {
+              removal = .init(title: "Remove \(provider.id)?", message: "Remove this provider from the selected configuration. Providers still used by configured agents must be reassigned before removal.") {
+                store.perform { try store.save { try $0.removeProvider(provider.id) } }
+              }
             }
           }
         }
@@ -360,6 +405,73 @@ struct MacSettingsView: View {
   }
 }
 
+private struct MacSettingsScopePicker: View {
+  let store: MacSettingsStore
+  @State private var showing = false
+  @State private var query = ""
+  @FocusState private var searchFocused: Bool
+
+  private func select(_ scope: MacSettingsScope) {
+    showing = false
+    guard store.scopeID != scope.id else { return }
+    store.scopeID = scope.id
+    store.reload()
+  }
+
+  private var matches: [MacSettingsScope] {
+    guard !query.isEmpty else { return store.scopes }
+    return store.scopes.filter {
+      $0.name.localizedCaseInsensitiveContains(query) || $0.cwd?.localizedCaseInsensitiveContains(query) == true
+    }
+  }
+
+  var body: some View {
+    Button {
+      query = ""
+      showing = true
+    } label: {
+      HStack {
+        Image(systemName: store.scope?.cwd == nil ? "globe" : "folder")
+        Text(store.scope?.name ?? "Choose configuration").lineLimit(1).truncationMode(.middle)
+        Image(systemName: "chevron.down").font(.caption)
+      }
+    }
+    .accessibilityLabel("Configuration")
+    .accessibilityValue(store.scope?.name ?? "")
+    .help("Choose global or workspace settings")
+    .popover(isPresented: $showing) {
+      VStack(spacing: 0) {
+        TextField("Find a workspace by name or path", text: $query)
+          .focused($searchFocused)
+          .onAppear { searchFocused = true }
+          .onSubmit { if matches.count == 1, let match = matches.first { select(match) } }
+          .padding(10)
+        Divider()
+        List(matches) { scope in
+          Button { select(scope) } label: {
+            HStack {
+              Image(systemName: scope.cwd == nil ? "globe" : "folder").foregroundStyle(.secondary)
+              VStack(alignment: .leading) {
+                Text(scope.name)
+                Text(scope.cwd ?? scope.url.path).font(.caption).foregroundStyle(.secondary)
+                  .lineLimit(1).truncationMode(.middle)
+              }
+              Spacer()
+              if store.scopeID == scope.id { Image(systemName: "checkmark").foregroundStyle(.tint) }
+            }
+            .contentShape(Rectangle())
+          }.buttonStyle(.plain)
+        }
+        .overlay {
+          if matches.isEmpty { Text("No matching workspaces").foregroundStyle(.secondary) }
+        }
+      }
+      .frame(width: 420, height: 360)
+      .onExitCommand { showing = false }
+    }
+  }
+}
+
 private struct MacSettingsPane<Content: View>: View {
   @Bindable var store: MacSettingsStore
   let title: String
@@ -374,9 +486,8 @@ private struct MacSettingsPane<Content: View>: View {
     VStack(spacing: 0) {
       VStack(alignment: .leading, spacing: 8) {
         HStack {
-          Picker("Edit settings for", selection: Binding(get: { store.scopeID }, set: { store.scopeID = $0; store.reload() })) {
-            ForEach(store.scopes) { scope in Text(scope.cwd == nil ? scope.name : "Workspace: " + scope.name).tag(scope.id).help(scope.url.path) }
-          }.frame(maxWidth: 380)
+          Text("Configuration").foregroundStyle(.secondary)
+          MacSettingsScopePicker(store: store)
           Spacer()
           Button("Reload", systemImage: "arrow.clockwise", action: store.reload).labelStyle(.iconOnly).help("Reload settings from disk")
         }
@@ -386,7 +497,8 @@ private struct MacSettingsPane<Content: View>: View {
             : "This box shares its configuration with the host. Edits affect both.")
         }
         if !managesSkills, let url = store.document?.url {
-          Text(url.path).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+          Text(url.path).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+            .textSelection(.enabled).help(url.path)
         }
         if !managesSkills, store.isNewWorkspace {
           Text("Saving creates workspace settings from the current global configuration.").font(.caption).foregroundStyle(.secondary)
