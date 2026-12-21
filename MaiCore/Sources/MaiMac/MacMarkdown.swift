@@ -35,17 +35,19 @@ struct MacMarkdown: View, @MainActor Equatable {
       }
     }.font(typography.messageFont(for: role)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
       .overlayPreferenceValue(Text.LayoutKey.self) { layouts in
-        GeometryReader { geometry in
-          MacMarkdownLinkCursor(rects: layouts.flatMap { anchored in
-            let origin = geometry[anchored.origin]
-            return anchored.layout.flatMap { line in
-              line.compactMap { run -> CGRect? in
-                guard run[MacMarkdownLink.self] != nil else { return nil }
-                return run.typographicBounds.rect.offsetBy(dx: origin.x, dy: origin.y)
+        if document?.hasLinks == true {
+          GeometryReader { geometry in
+            MacMarkdownLinkCursor(rects: layouts.flatMap { anchored in
+              let origin = geometry[anchored.origin]
+              return anchored.layout.flatMap { line in
+                line.compactMap { run -> CGRect? in
+                  guard run[MacMarkdownLink.self] != nil else { return nil }
+                  return run.typographicBounds.rect.offsetBy(dx: origin.x, dy: origin.y)
+                }
               }
-            }
-          })
-        }.allowsHitTesting(false)
+            })
+          }.allowsHitTesting(false)
+        }
       }
       .task(id: text) {
         guard document?.source != text else { return }
@@ -55,19 +57,18 @@ struct MacMarkdown: View, @MainActor Equatable {
   }
 
   private func inline(_ text: String) -> some View {
-    var attributed = document?.inlineText[text] ?? AttributedString(text)
+    let prepared = document?.inlineText[text]
+    var attributed = prepared?.value ?? AttributedString(text)
     for run in attributed.runs where run.inlinePresentationIntent?.contains(.stronglyEmphasized) == true {
       attributed[run.range].foregroundColor = appearance.accentColor
     }
-    for run in attributed.runs where run.link != nil {
-      attributed[run.range].underlineStyle = .single
-    }
+
     attributed = MacSearchHighlight.apply(to: attributed, query: searchQuery)
-    let rendered = attributed.runs.reduce(Text("")) { result, run in
+    let rendered = prepared?.hasLinks == true ? attributed.runs.reduce(Text("")) { result, run in
       let part = Text(AttributedString(attributed[run.range]))
       let marked = run.link == nil ? part : part.customAttribute(MacMarkdownLink())
       return Text("\(result)\(marked)")
-    }
+    } : Text(attributed)
     return rendered.streamingTextReveal(String(attributed.characters))
   }
 
@@ -198,14 +199,20 @@ private actor MacMarkdownParser {
 struct MacMarkdownDocument: Sendable {
   let source: String
   let blocks: [MarkdownBlock]
-  let inlineText: [String: AttributedString]
+  struct Inline: Sendable {
+    let value: AttributedString
+    let hasLinks: Bool
+  }
+  let inlineText: [String: Inline]
   let codeText: [Int: AttributedString]
+  let hasLinks: Bool
 
   init(source: String) throws {
     try Task.checkCancellation()
     self.source = source
     blocks = MarkdownBlockParser.blocks(from: source)
-    var inlineText: [String: AttributedString] = [:]
+    var hasLinks = false
+    var inlineText: [String: Inline] = [:]
     var codeText: [Int: AttributedString] = [:]
     for (index, block) in blocks.enumerated() {
       try Task.checkCancellation()
@@ -224,10 +231,18 @@ struct MacMarkdownDocument: Sendable {
       }
       for text in strings where inlineText[text] == nil {
         try Task.checkCancellation()
-        inlineText[text] = (try? AttributedString(markdown: text,
+        var attributed = (try? AttributedString(markdown: text,
           options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text)
+        var linked = false
+        for run in attributed.runs where run.link != nil {
+          attributed[run.range].underlineStyle = .single
+          linked = true
+        }
+        hasLinks = hasLinks || linked
+        inlineText[text] = Inline(value: attributed, hasLinks: linked)
       }
     }
+    self.hasLinks = hasLinks
     self.inlineText = inlineText
     self.codeText = codeText
   }
