@@ -43,7 +43,7 @@ extension AgentRuntime {
       !managesToolLoop, !turn.deciding
     {
       state.contextCalibration = ContextCalibration(provider: turn.provider.descriptor.id,
-        request: turn.request, observed: reported.inputTokens)
+        request: turn.request, estimated: turn.requestSize.tokens, observed: reported.inputTokens)
     }
     if var usage = providerResponse.contextUsage {
       if !managesToolLoop {

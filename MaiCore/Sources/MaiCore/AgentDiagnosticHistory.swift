@@ -75,16 +75,16 @@ public final class AgentDiagnosticHistory: @unchecked Sendable {
   }
 
   public func records(sessionID: String, saved: [AgentDiagnosticRecord] = []) -> [AgentDiagnosticRecord] {
-    lock.withLock {
-      var combined = Dictionary(saved.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
-      for record in entries.values where record.sessionID == sessionID || combined[record.id] != nil {
-        combined[record.id] = record
-      }
-      return combined.values.sorted {
-        if $0.timestamp != $1.timestamp { return $0.timestamp < $1.timestamp }
-        if $0.sequence != $1.sequence { return $0.sequence < $1.sequence }
-        return $0.id.uuidString < $1.id.uuidString
-      }
+    // Sorting a checkpoint must not block new records or cancellation.
+    let entries = lock.withLock { self.entries }
+    var combined = Dictionary(saved.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+    for record in entries.values where record.sessionID == sessionID || combined[record.id] != nil {
+      combined[record.id] = record
+    }
+    return combined.values.sorted {
+      if $0.timestamp != $1.timestamp { return $0.timestamp < $1.timestamp }
+      if $0.sequence != $1.sequence { return $0.sequence < $1.sequence }
+      return $0.id.uuidString < $1.id.uuidString
     }
   }
 }
@@ -107,12 +107,17 @@ extension AgentRuntime {
       callID: callID, operationID: operationID ?? AgentDiagnosticScope.current?.operationID, value: value))
   }
 
-  static func diagnosticRequest(_ request: ProviderRequest) -> [String: JSONValue] {
-    [
+  // Encoding the full diagnostic payload must not monopolize the shared
+  // runtime actor while other agents and the prompt need its settings.
+  nonisolated static func diagnosticRequest(_ request: ProviderRequest, size: RequestSize?) async
+    -> ([String: JSONValue], RequestSize)
+  {
+    let size = size ?? RequestSize(request)
+    return ([
       "model": .string(request.model), "stream": .bool(request.stream),
-      "estimatedInputTokens": .integer(contextTokens(request)),
+      "estimatedInputTokens": .integer(size.tokens),
       "estimatedRequestBytes": .integer((try? JSONEncoder().encode(request).count) ?? 0),
-      "toolSchemaBytes": .integer((try? JSONEncoder().encode(request.tools).count) ?? 0),
+      "toolSchemaBytes": .integer(size.schemaBytes),
       "instructionCharacters": .integer(AgentTranscriptEditor.characterCount(
         of: request.messages.filter(AgentPromptContext.isInstruction))),
       "reasoningCharacters": .integer(request.messages.reduce(0) { $0 + $1.reasoning.count }),
@@ -120,6 +125,6 @@ extension AgentRuntime {
       "lastMessageID": request.messages.last.map { .string($0.id) } ?? .null,
       "toolNames": .array(request.tools.map { .string($0.name) }),
       "options": (try? DebugDiagnostics.value(request.options)) ?? .null,
-    ]
+    ], size)
   }
 }

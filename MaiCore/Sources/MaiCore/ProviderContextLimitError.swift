@@ -52,9 +52,9 @@ extension AgentRuntime {
     let estimated: Int
     let observed: Int
 
-    init(provider: ProviderID, request: ProviderRequest, observed: Int) {
+    init(provider: ProviderID, request: ProviderRequest, estimated: Int, observed: Int) {
       self.provider = provider
-      estimated = AgentRuntime.contextTokens(request)
+      self.estimated = estimated
       self.observed = observed
       var framing = request
       framing.messages = []
@@ -122,11 +122,35 @@ extension AgentRuntime {
   /// Account for UTF-8 text, tool schemas, message framing and reply space.
   /// Tokenization is approximate; a provider rejection can tighten this budget.
   public static func contextTokens(_ request: ProviderRequest) -> Int {
-    let bytes =
-      request.messages.reduce(0) { total, message in
-        total + ((try? JSONEncoder().encode(message).count) ?? message.text.utf8.count)
-      } + ((try? JSONEncoder().encode(request.tools).count) ?? 0)
-    return bytes / 3 + request.messages.count * 8 + 64
+    RequestSize(request).tokens
+  }
+
+  /// Keep exact byte totals for the immutable request. Progress during a
+  /// tool batch only needs to size the messages appended since dispatch.
+  struct RequestSize: Sendable {
+    let schemaBytes: Int
+    private let bytes: Int
+    private let count: Int
+
+    init(_ request: ProviderRequest) {
+      schemaBytes = (try? JSONEncoder().encode(request.tools).count) ?? 0
+      bytes = schemaBytes + Self.messageBytes(request.messages)
+      count = request.messages.count
+    }
+
+    private static func messageBytes(_ messages: [AgentMessage]) -> Int {
+      let encoder = JSONEncoder()
+      return messages.reduce(0) { total, message in
+        total + ((try? encoder.encode(message).count) ?? message.text.utf8.count)
+      }
+    }
+
+    var tokens: Int { bytes / 3 + count * 8 + 64 }
+
+    func tokens(adding messages: [AgentMessage]) -> Int {
+      guard !messages.isEmpty else { return tokens }
+      return (bytes + Self.messageBytes(messages)) / 3 + (count + messages.count) * 8 + 64
+    }
   }
 
   static func inputTokenBudget(window: Int, options: GenerationOptions, calibrated: Bool = false) -> Int {

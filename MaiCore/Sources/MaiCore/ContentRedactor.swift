@@ -98,6 +98,7 @@ public final class ContentRedactor: @unchecked Sendable {
 
   private func redact(_ text: String, count: inout Int) -> String {
     lock.withLock {
+      guard !rules.isEmpty else { return text }
       let source = text as NSString
       let entire = NSRange(location: 0, length: source.length)
       let protected = originals.keys.flatMap { token -> [NSRange] in
@@ -173,39 +174,40 @@ public final class ContentRedactor: @unchecked Sendable {
   }
 
   public func unredact(_ text: String) -> String {
-    lock.withLock {
-      // One pass: a secret containing another placeholder stays literal.
-      let source = text as NSString
-      let ranges = originals.flatMap { token, original -> [(NSRange, String)] in
-        var matches: [(NSRange, String)] = []
-        var search = NSRange(location: 0, length: source.length)
-        while search.length > 0 {
-          let range = source.range(of: token, range: search)
-          if range.location == NSNotFound { break }
-          matches.append((range, original))
-          search = NSRange(location: NSMaxRange(range), length: source.length - NSMaxRange(range))
-        }
-        return matches
-      }.sorted { $0.0.location < $1.0.location }
-      let result = NSMutableString(string: text)
-      for (range, original) in ranges.reversed() {
-        result.replaceCharacters(in: range, with: original)
+    let originals = lock.withLock { self.originals }
+    guard !originals.isEmpty else { return text }
+    // One pass: a secret containing another placeholder stays literal.
+    let source = text as NSString
+    let ranges = originals.flatMap { token, original -> [(NSRange, String)] in
+      var matches: [(NSRange, String)] = []
+      var search = NSRange(location: 0, length: source.length)
+      while search.length > 0 {
+        let range = source.range(of: token, range: search)
+        if range.location == NSNotFound { break }
+        matches.append((range, original))
+        search = NSRange(location: NSMaxRange(range), length: source.length - NSMaxRange(range))
       }
-      return result as String
+      return matches
+    }.sorted { $0.0.location < $1.0.location }
+    guard !ranges.isEmpty else { return text }
+    let result = NSMutableString(string: text)
+    for (range, original) in ranges.reversed() {
+      result.replaceCharacters(in: range, with: original)
     }
+    return result as String
   }
 
   fileprivate func pendingTokenLength(in text: String) -> Int {
-    lock.withLock {
-      if originals.keys.contains(where: { text.hasSuffix($0) }) { return 0 }
-      let limit = min(text.count, originals.keys.map(\.count).max() ?? 0)
-      guard limit > 0 else { return 0 }
-      for length in stride(from: limit, through: 1, by: -1) {
-        let suffix = text.suffix(length)
-        if originals.keys.contains(where: { $0.hasPrefix(suffix) }) { return length }
-      }
-      return 0
+    let originals = lock.withLock { self.originals }
+    guard !originals.isEmpty else { return 0 }
+    if originals.keys.contains(where: { text.hasSuffix($0) }) { return 0 }
+    let limit = min(text.count, originals.keys.map(\.count).max() ?? 0)
+    guard limit > 0 else { return 0 }
+    for length in stride(from: limit, through: 1, by: -1) {
+      let suffix = text.suffix(length)
+      if originals.keys.contains(where: { $0.hasPrefix(suffix) }) { return length }
     }
+    return 0
   }
 
   private func map(_ value: JSONValue, using transform: (String) -> String, restoring: Bool = false)
@@ -239,7 +241,8 @@ public final class ContentRedactor: @unchecked Sendable {
   }
 
   public func unredact(_ value: JSONValue) -> JSONValue {
-    map(value, using: unredact, restoring: true)
+    guard lock.withLock({ !originals.isEmpty }) else { return value }
+    return map(value, using: unredact, restoring: true)
   }
 
   private func map(
@@ -309,11 +312,13 @@ public final class ContentRedactor: @unchecked Sendable {
   }
 
   public func unredact(_ messages: [AgentMessage]) -> [AgentMessage] {
-    map(messages, using: unredact, restoring: true)
+    guard lock.withLock({ !originals.isEmpty }) else { return messages }
+    return map(messages, using: unredact, restoring: true)
   }
 
   public func unredact(_ records: [AgentProcessRecord]) -> [AgentProcessRecord] {
-    records.map { record in
+    guard lock.withLock({ !originals.isEmpty }) else { return records }
+    return records.map { record in
       var record = record
       record.task = unredact(record.task)
       record.failure = record.failure.map(unredact)
@@ -323,6 +328,7 @@ public final class ContentRedactor: @unchecked Sendable {
   }
 
   public func redact(_ request: ProviderRequest) -> (request: ProviderRequest, count: Int) {
+    guard lock.withLock({ !rules.isEmpty }) else { return (request, 0) }
     var count = 0
     func text(_ value: String) -> String { redact(value, count: &count) }
     var request = request

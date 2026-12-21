@@ -141,12 +141,13 @@ extension AgentRuntime {
     var response: ProviderResponse
     var timing: StreamTimingObservation
     var ended: Date
+    var estimatedInputTokens: Int?
 
     /// Calls without reported usage still spend tokens and count toward limits.
     func usage(for request: ProviderRequest) -> TokenUsage {
       response.usage
         ?? .estimated(
-          inputTokens: AgentRuntime.contextTokens(request),
+          inputTokens: estimatedInputTokens ?? AgentRuntime.contextTokens(request),
           outputTokens: ModelCallStats.estimatedTokenCount(
             forCharacterCount: AgentTranscriptEditor.characterCount(of: response.message)))
     }
@@ -192,6 +193,7 @@ extension AgentRuntime {
     budget: RunBudget,
     context: AgentEventContext,
     pid: AgentPID,
+    preparedSize: RequestSize? = nil,
     retriesEmptyReply: Bool = true,
     systemContext: Bool? = nil,
     hurryApplied: Bool = false,
@@ -208,11 +210,13 @@ extension AgentRuntime {
     while true {
       if shouldInterruptTurn(pid, hurryApplied: hurryApplied) { throw TurnInterrupted() }
       var outbound = providerRequest
+      var size = preparedSize
       if redactionMode != .off, let redactor = ContentRedactor.current {
         if systemContext != false, !redactionRules.isEmpty {
           outbound.messages.insert(
             .system(ContentRedactor.placeholderInstructions), at: 0)
         }
+        size = nil  // Redaction can change both messages and schemas.
         let filtered = redactor.redact(outbound)
         outbound = filtered.request
         if redactionMode == .warn, filtered.count > 0 {
@@ -223,7 +227,8 @@ extension AgentRuntime {
       let display = ContentRedactor.current.map { RedactionStream($0) }
       await provider.configureInternetAccess(internetAccess)
       let timing = StreamTimingRecorder()
-      var requestDetails = Self.diagnosticRequest(outgoingRequest)
+      let (details, outgoingSize) = await Self.diagnosticRequest(outgoingRequest, size: size)
+      var requestDetails = details
       requestDetails["attempt"] = .integer(attempt + 1)
       requestDetails["provider"] = .string(provider.descriptor.id.rawValue)
       noteDiagnostic("model.request", context: context, sessionID: outgoingRequest.sessionID,
@@ -282,7 +287,7 @@ extension AgentRuntime {
           "model.response", context: context, provider: provider.descriptor.id.rawValue,
           attempt: attempt + 1, value: response)
         let usage = response.usage ?? .estimated(
-          inputTokens: Self.contextTokens(outgoingRequest),
+          inputTokens: outgoingSize.tokens,
           outputTokens: ModelCallStats.estimatedTokenCount(
             forCharacterCount: AgentTranscriptEditor.characterCount(of: response.message)))
         var details: [String: JSONValue] = [
@@ -301,7 +306,8 @@ extension AgentRuntime {
         }
         noteDiagnostic("model.response", context: context, sessionID: outgoingRequest.sessionID,
           purpose: callPurpose, callID: callID, value: .object(details))
-        return ProviderCall(response: response, timing: timing.observation, ended: Date())
+        return ProviderCall(response: response, timing: timing.observation, ended: Date(),
+          estimatedInputTokens: preparedSize?.tokens)
       } catch is TurnInterrupted {
         throw TurnInterrupted()
       } catch is CancellationError {
@@ -401,6 +407,7 @@ extension AgentRuntime {
     let emit = state.emit
     state.modelTurns += 1
     state.modelRequest = turn.request
+    state.modelRequestSize = turn.requestSize
     state.modelRequestTranscriptCount = state.transcript.count
     state.modelInputTokens = nil
     state.contextUsage = nil
@@ -455,7 +462,7 @@ extension AgentRuntime {
       }) {
         try await complete(
           turn.request, with: turn.provider, retry: turn.retry, budget: state.budget,
-          context: context, pid: state.pid, retriesEmptyReply: !repairsEmptyReply,
+          context: context, pid: state.pid, preparedSize: turn.requestSize, retriesEmptyReply: !repairsEmptyReply,
           systemContext: state.request.systemContext,
           hurryApplied: state.hurryApplied,
           reduceContextOnTimeout: recoverTimeout,
@@ -502,7 +509,7 @@ extension AgentRuntime {
       throw TurnInterrupted()
     } catch let timeout as ContextTransportTimeout {
       state.toolCalls = await toolCount.used
-      let tokens = Self.contextTokens(turn.request)
+      let tokens = turn.requestSize.tokens
       let threshold = max(1, tokens - tokens / 3)
       state.contextRecoveryAttempts += 1
       state.contextTimeout = timeout
@@ -523,12 +530,12 @@ extension AgentRuntime {
       let threshold =
         window.map {
           Self.inputTokenBudget(window: $0, options: turn.request.options) * 3 / 4
-        } ?? max(1, Self.contextTokens(turn.request) / 2)
+        } ?? max(1, turn.requestSize.tokens / 2)
       if state.request.context.usesWorkingContext,
         !turn.provider.descriptor.capabilities.contains(.managedToolLoop), !turn.deciding
       {
         state.adaptiveThreshold = min(state.adaptiveThreshold ?? Int.max, threshold)
-        state.rejectedContextTokens = Self.contextTokens(turn.request)
+        state.rejectedContextTokens = turn.requestSize.tokens
         state.contextTimeout = nil
         state.smartContext = AgentSmartContext()
         return nil
@@ -536,7 +543,7 @@ extension AgentRuntime {
       let before = AgentTranscriptEditor.characterCount(of: state.workingMessages)
       _ = try await autocompact(
         &state, requiredThreshold: threshold,
-        preparedTokens: max(threshold, Self.contextTokens(turn.request)))
+        preparedTokens: max(threshold, turn.requestSize.tokens))
       guard AgentTranscriptEditor.characterCount(of: state.workingMessages) < before else { throw error }
       return nil
     } catch let error as any ProviderToolCallError

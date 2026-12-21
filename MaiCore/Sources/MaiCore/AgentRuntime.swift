@@ -316,7 +316,7 @@ public actor AgentRuntime {
           definitions: definitions, state: &state)
         if shouldInterruptTurn(pid, hurryApplied: state.hurryApplied) { continue }
         if let rejected = state.rejectedContextTokens,
-          Self.contextTokens(turn.request) >= rejected
+          turn.requestSize.tokens >= rejected
         {
           if let timeout = state.contextTimeout { throw timeout.underlying }
           throw ProviderContextLimitError(

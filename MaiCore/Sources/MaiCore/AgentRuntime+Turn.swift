@@ -13,6 +13,7 @@ extension AgentRuntime {
     let contextMode: AgentContextMode
     let requestsInlineSummary: Bool
     let toolPurposeNames: Set<String>
+    let requestSize: RequestSize
     let estimatedInputTokens: Int
     let inputTokenBudget: Int?
 
@@ -267,12 +268,13 @@ extension AgentRuntime {
       state.backgroundContext = AgentSmartContext()
       state.backgroundContextSource = nil
     }
-    func estimate(_ request: ProviderRequest) -> (tokens: Int, calibrated: Bool) {
-      let raw = Self.contextTokens(request)
+    func estimate(_ request: ProviderRequest) -> (tokens: Int, calibrated: Bool, size: RequestSize) {
+      let size = RequestSize(request)
+      let raw = size.tokens
       if let tokens = calibration?.estimate(raw, for: request, provider: estimatorProvider) {
-        return (tokens, true)
+        return (tokens, true, size)
       }
-      return (raw, false)
+      return (raw, false, size)
     }
     func inputBudget(_ request: ProviderRequest, calibrated: Bool) -> Int? {
       contextWindow(provider: estimatorProvider, model: request.model, options: request.options).map {
@@ -471,7 +473,8 @@ extension AgentRuntime {
     if state.request.options.indexedSources == true, !managesToolLoop, !deciding,
       let budget = inputBudget(providerRequest, calibrated: false) {
       func cost(_ request: ProviderRequest) -> Int {
-        max(Self.contextTokens(request), estimate(request).tokens)
+        let value = estimate(request)
+        return max(value.size.tokens, value.tokens)
       }
       let before = cost(providerRequest)
       if before >= budget {
@@ -499,7 +502,7 @@ extension AgentRuntime {
       textToolMode: textToolMode, toolBudgetExhausted: toolBudgetExhausted,
       contextMode: strategy, requestsInlineSummary: inlineSummary,
       toolPurposeNames: toolPurposeNames,
-      estimatedInputTokens: finalEstimate.tokens,
+      requestSize: finalEstimate.size, estimatedInputTokens: finalEstimate.tokens,
       inputTokenBudget: inputBudget(providerRequest, calibrated: finalEstimate.calibrated))
   }
 

@@ -23,7 +23,8 @@ extension AgentRuntime {
     /// Provider usage describes the previous context until an edit changes it.
     var lastUsage: TokenUsage?
     var lastUsageMessageCount = 0
-    var modelRequest: ProviderRequest?
+    var modelRequest: ProviderRequest? { didSet { modelRequestSize = nil } }
+    var modelRequestSize: RequestSize?
     var modelRequestTranscriptCount = 0
     var modelInputTokens: Int?
     var contextCalibration: ContextCalibration?
@@ -91,7 +92,7 @@ extension AgentRuntime {
     }
 
     var contextSize: AgentContextSize {
-      guard var modelRequest else { return AgentContextSize(messages: contextMessages) }
+      guard let modelRequest else { return AgentContextSize(messages: contextMessages) }
       if var contextUsage {
         let added = AgentConversationContext.messages(from: Array(transcript.dropFirst(contextUsageTranscriptCount)))
         contextUsage.usedTokens += AgentContextSize(messages: added).estimatedTokens
@@ -104,10 +105,10 @@ extension AgentRuntime {
           windowTokens: contextWindowTokens)
         return AgentContextSize(usage: usage, messageCount: modelRequest.messages.count + added.count)
       }
-      modelRequest.messages += added
-      var size = AgentContextSize(request: modelRequest)
-      size.usage = ContextUsage(usedTokens: size.estimatedTokens, windowTokens: contextWindowTokens)
-      return size
+      let size = modelRequestSize ?? RequestSize(modelRequest)
+      let usage = ContextUsage(usedTokens: size.tokens(adding: added),
+        windowTokens: contextWindowTokens)
+      return AgentContextSize(usage: usage, messageCount: modelRequest.messages.count + added.count)
     }
 
     mutating func recordRepair(_ feedback: String) {

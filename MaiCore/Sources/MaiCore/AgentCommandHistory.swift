@@ -102,25 +102,25 @@ public final class AgentCommandHistory: @unchecked Sendable {
   }
 
   public func records(sessionID: String, saved: [AgentCommandRecord] = []) -> [AgentCommandRecord] {
-    lock.withLock {
-      var combined: [UUID: AgentCommandRecord] = [:]
-      var savedOrder: [UUID: Int] = [:]
-      for (index, record) in saved.enumerated() {
-        combined[record.id] = entries[record.id] ?? record
-        savedOrder[record.id] = index
+    // Sorting a checkpoint must not block new records or cancellation.
+    let entries = lock.withLock { self.entries }
+    var combined: [UUID: AgentCommandRecord] = [:]
+    var savedOrder: [UUID: Int] = [:]
+    for (index, record) in saved.enumerated() {
+      combined[record.id] = entries[record.id] ?? record
+      savedOrder[record.id] = index
+    }
+    for record in entries.values where record.sessionID == sessionID {
+      combined[record.id] = record
+    }
+    return combined.values.sorted {
+      if $0.startedAt != $1.startedAt {
+        return ($0.startedAt ?? .distantPast) < ($1.startedAt ?? .distantPast)
       }
-      for record in entries.values where record.sessionID == sessionID {
-        combined[record.id] = record
+      if $0.startedAt == nil, savedOrder[$0.id] != savedOrder[$1.id] {
+        return (savedOrder[$0.id] ?? .max) < (savedOrder[$1.id] ?? .max)
       }
-      return combined.values.sorted {
-        if $0.startedAt != $1.startedAt {
-          return ($0.startedAt ?? .distantPast) < ($1.startedAt ?? .distantPast)
-        }
-        if $0.startedAt == nil, savedOrder[$0.id] != savedOrder[$1.id] {
-          return (savedOrder[$0.id] ?? .max) < (savedOrder[$1.id] ?? .max)
-        }
-        return $0.id.uuidString < $1.id.uuidString
-      }
+      return $0.id.uuidString < $1.id.uuidString
     }
   }
 
