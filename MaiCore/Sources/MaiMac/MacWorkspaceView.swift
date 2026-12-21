@@ -89,7 +89,6 @@ struct MacWorkspaceView: View {
       Button(title, systemImage: "sidebar.right") {
         withAnimation { workspace.showInspector.toggle() }
       }
-      .keyboardShortcut("o", modifiers: .command)
       .help("\(title) (⌃⇧S or ⌘O)")
       .disabled(workspace.incognitoConversation != nil)
     }

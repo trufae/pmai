@@ -66,9 +66,11 @@ final class MacWindowTabs: NSObject {
     open(workspace, beside: activeWindow, openWindow: openWindow)
   }
 
-  func selectTab(at index: Int) {
-    guard let tabs = activeWindow?.tabbedWindows, tabs.indices.contains(index) else { return }
+  @discardableResult
+  func selectTab(at index: Int) -> Bool {
+    guard let tabs = activeWindow?.tabbedWindows, tabs.indices.contains(index) else { return false }
     tabs[index].makeKeyAndOrderFront(nil)
+    return true
   }
 
   private var activeWindow: NSWindow? {
@@ -156,6 +158,8 @@ struct MacWindowTabBridge: NSViewRepresentable {
   func makeNSView(context: Context) -> WindowProbe { WindowProbe() }
 
   func updateNSView(_ view: WindowProbe, context: Context) {
+    view.tabs = tabs
+    view.workspace = launch.workspace
     view.attach = { window in
       tabs.attach(window, launch: launch, requestID: requestID)
       if window.title != title { window.title = title }
@@ -165,7 +169,25 @@ struct MacWindowTabBridge: NSViewRepresentable {
   }
 
   final class WindowProbe: NSView {
+    weak var tabs: MacWindowTabs?
+    weak var workspace: MacWorkspace?
     var attach: ((NSWindow) -> Void)?
+
+    // Native tabs and the AppKit composer can have focus before SwiftUI
+    // enables workspace commands. Route shortcuts from the key window itself.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+      guard let window, window.isKeyWindow, window.attachedSheet == nil,
+        let key = event.charactersIgnoringModifiers?.lowercased() else { return false }
+      let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
+      if flags == .command, let number = Int(key), (1...9).contains(number) {
+        return tabs?.selectTab(at: number - 1) == true
+      }
+      guard (flags == [.control, .shift] && key == "s") || (flags == .command && key == "o"),
+        let workspace, workspace.incognitoConversation == nil else { return false }
+      withAnimation { workspace.showInspector.toggle() }
+      return true
+    }
+
     override func viewDidMoveToWindow() {
       super.viewDidMoveToWindow()
       updateWindow()
