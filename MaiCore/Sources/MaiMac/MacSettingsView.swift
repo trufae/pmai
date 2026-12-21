@@ -174,8 +174,8 @@ struct MacSettingsView: View {
         LabeledContent("Close tab or window", value: "⌘W")
         LabeledContent("Open workspace", value: "⇧⌘O")
         LabeledContent("Connect to host", value: "⇧⌘K")
-        LabeledContent("Toggle sidebar", value: "⌘S")
-        LabeledContent("Toggle workspace tools", value: "⌘O")
+        LabeledContent("Toggle left sidebar", value: "⌘S")
+        LabeledContent("Toggle right sidebar (Workspace Tools)", value: "⌃⇧S or ⌘O")
       }
     }.formStyle(.grouped)
   }

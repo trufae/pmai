@@ -117,8 +117,9 @@ before changing protocols or settings. The app and CLI use the same host
 identity and client store, so only one can serve from a given pmai home at a time.
 
 **⌘S** toggles the left sidebar in the active window, also available as
-**View → Toggle Sidebar**. **⌘O** or the trailing toolbar button shows or hides
-**Workspace Tools**. Drag its divider to resize it. Use the pop-up at the top
+**View → Toggle Sidebar**. Press **⌃⇧S** (Control–Shift–S) or **⌘O**, or click the
+trailing toolbar button to toggle the **Workspace Tools** sidebar on the right.
+Drag its divider to resize it. Use the pop-up at the top
 of the sidebar or choose a page directly from **View → Workspace Tools**.
 
 **Files** browses the selected folder and previews documents and images.

@@ -86,9 +86,12 @@ struct MacWorkspaceView: View {
     if #available(macOS 26.0, *) { ToolbarSpacer(.fixed) }
     ToolbarItem {
       let title = workspace.showInspector ? "Hide Workspace Tools" : "Show Workspace Tools"
-      Button(title, systemImage: "sidebar.right") { workspace.showInspector.toggle() }
-        .help("\(title) (⌘O)")
-        .disabled(workspace.incognitoConversation != nil)
+      Button(title, systemImage: "sidebar.right") {
+        withAnimation { workspace.showInspector.toggle() }
+      }
+      .keyboardShortcut("o", modifiers: .command)
+      .help("\(title) (⌃⇧S or ⌘O)")
+      .disabled(workspace.incognitoConversation != nil)
     }
   }
 

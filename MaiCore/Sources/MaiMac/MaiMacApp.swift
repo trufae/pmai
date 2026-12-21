@@ -207,7 +207,7 @@ private struct MacWorkspaceCommands: Commands {
       Button(workspace?.showInspector == true ? "Hide Workspace Tools" : "Show Workspace Tools") {
         withAnimation { workspace?.showInspector.toggle() }
       }
-      .keyboardShortcut("o", modifiers: .command)
+      .keyboardShortcut("s", modifiers: [.control, .shift])
       .disabled(workspace == nil || workspace?.incognitoConversation != nil)
       Menu("Workspace Tools") {
         ForEach(workspace?.inspectorPages ?? MacWorkspacePage.available(isRemote: false)) { page in
