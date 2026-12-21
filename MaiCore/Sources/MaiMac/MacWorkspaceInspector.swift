@@ -122,7 +122,8 @@ struct MacWorkspaceInspector: View {
     VStack(spacing: 0) {
       header(location: page == .files ? fileLocation : location)
       Divider()
-      ZStack {
+      // A retained file browser or terminal can be taller than the active page.
+      ZStack(alignment: .top) {
         if workspace.showInspector, let fileLocation, let location, filesVisited || page == .files {
           files(location: fileLocation, workspacePath: location.cwd, destination: destination)
         }
@@ -135,7 +136,7 @@ struct MacWorkspaceInspector: View {
           terminal(location: location)
         }
       }
-      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
     .onChange(of: location?.id) { _, _ in
       fileDestination = nil
