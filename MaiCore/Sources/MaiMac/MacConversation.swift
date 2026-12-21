@@ -21,6 +21,13 @@ final class MacConversation: Identifiable {
       prepareMessageRuns()
     }
   }
+  // Keep only a small, evictable set of recently displayed Markdown rows.
+  let renderedMessages: NSCache<NSUUID, MacMarkdownDocument> = {
+    let cache = NSCache<NSUUID, MacMarkdownDocument>()
+    cache.countLimit = 16
+    cache.totalCostLimit = 512 * 1024
+    return cache
+  }()
   let find = MacConversationSearch()
   let voice = MacVoice()
   var webXDC: MacWebXDCSession?
@@ -55,6 +62,7 @@ final class MacConversation: Identifiable {
   @ObservationIgnored private var draftSave: Task<Void, Never>?
   var draft = "" {
     didSet {
+      cancelPendingSend()
       draftSave?.cancel()
       guard draftKey != nil else { return }
       if draft.isEmpty {
@@ -75,11 +83,24 @@ final class MacConversation: Identifiable {
   }
 
   var busy = false
-  var attachments: [MacAttachment] = []
+  var attachments: [MacAttachment] = [] {
+    didSet { cancelPendingSend() }
+  }
   var importingAttachments = false
-  var canSend: Bool {
-    connected && !busy && !importingAttachments
-      && (!attachments.isEmpty || draft.contains { !$0.isWhitespace })
+  private(set) var connecting = false
+  private(set) var sendOnConnect = false
+  private var hasInput: Bool {
+    !importingAttachments && (!attachments.isEmpty || draft.contains { !$0.isWhitespace })
+  }
+  var canSend: Bool { connected && !busy && hasInput }
+  var canSendOnConnect: Bool {
+    guard connecting, !sendOnConnect, hasInput else { return false }
+    let prefix = draft.first { !$0.isWhitespace }
+    return incognito || (prefix != "/" && prefix != "$")
+  }
+
+  func cancelPendingSend() {
+    if sendOnConnect { sendOnConnect = false }
   }
   var connected = false
   var status = "Connecting…"
@@ -142,7 +163,8 @@ final class MacConversation: Identifiable {
   }
 
   func connect(preparing prepareClient: @escaping @MainActor () async throws -> any RemoteSessionClient) {
-    guard !connected else { return }
+    guard !connected, !busy, !closing else { return }
+    connecting = true
     perform {
       let client = try await prepareClient()
       guard !self.closing, !Task.isCancelled else {
@@ -155,7 +177,9 @@ final class MacConversation: Identifiable {
       self.loadingMessages = client is OpenCodeClient ? self.messages : []
       defer { self.loadingMessages = nil }
       self.sessionID = try await client.connect()
-      self.messages = self.loadingMessages ?? self.messages
+      if let loaded = self.loadingMessages, !loaded.isEmpty || !self.messages.isEmpty {
+        self.messages = loaded
+      }
       self.loadingMessages = nil
       if let draftKey = self.draftKey { UserDefaults.standard.set(self.draft, forKey: draftKey) }
       self.options = try await client.configurationOptions()
@@ -208,6 +232,12 @@ final class MacConversation: Identifiable {
   }
 
   func send() {
+    if canSendOnConnect {
+      // Keep the draft in the editor until the handshake succeeds. Edits,
+      // cancellation and failed connections all disarm this one-shot send.
+      sendOnConnect = true
+      return
+    }
     if !incognito, draft.first(where: { !$0.isWhitespace }) == "/" {
       do {
         if let output = try aliases.handle(draft) {
@@ -380,6 +410,7 @@ final class MacConversation: Identifiable {
 
   func importAttachments(_ urls: [URL]) {
     guard !importingAttachments, !urls.isEmpty else { return }
+    cancelPendingSend()
     importingAttachments = true
     let local = hostID == nil && !incognito
     Task {
@@ -528,9 +559,20 @@ final class MacConversation: Identifiable {
     busy = true
     error = nil
     operation = Task {
-      defer { busy = false; operation = nil; webXDC?.flushChat() }
+      defer {
+        busy = false
+        operation = nil
+        if connecting {
+          connecting = false
+          let pending = sendOnConnect
+          cancelPendingSend()
+          if pending, error == nil, !closing, !Task.isCancelled, canSend { send() }
+        }
+        webXDC?.flushChat()
+      }
       do { try await action() }
       catch {
+        cancelPendingSend()
         if !Task.isCancelled { self.error = error.localizedDescription }
         self.connected = await self.client?.isConnected ?? false
         status = connected ? "Ready" : "Disconnected"
@@ -539,6 +581,7 @@ final class MacConversation: Identifiable {
   }
 
   func stop() {
+    cancelPendingSend()
     submissionCancelled = true
     voice.stop()
     dismissPermissions()
@@ -548,6 +591,7 @@ final class MacConversation: Identifiable {
   }
 
   func close() async {
+    cancelPendingSend()
     if let draftSave {
       draftSave.cancel()
       saveDraft()

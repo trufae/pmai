@@ -134,7 +134,9 @@ struct MacChatView: View {
         ScrollView {
           // A bounded eager stack avoids stale height estimates for streaming bubbles.
           VStack(alignment: .leading, spacing: 18) {
-            if conversation.messageRuns.isEmpty {
+            if conversation.messageRuns.isEmpty, conversation.connecting, conversation.sessionID != nil {
+              ProgressView("Opening conversation…").controlSize(.small).padding(.vertical, 28)
+            } else if conversation.messageRuns.isEmpty {
               VStack(alignment: .leading, spacing: 12) {
                 Image(systemName: "sparkle").font(.largeTitle).foregroundStyle(.tint)
                 Text("What would you like to work on?").font(.title2.weight(.semibold))
@@ -366,6 +368,15 @@ private struct MacChatComposerBar: View {
         Button { conversation.showWebXDC = true } label: { Label("Open " + app.app.name, systemImage: "app") }
           .buttonStyle(.borderless)
       }
+      if conversation.connecting {
+        HStack(spacing: 8) {
+          ProgressView().controlSize(.small)
+          Text(conversation.sendOnConnect ? "Sending when connected…" : "Connecting…")
+          if conversation.sendOnConnect {
+            Button("Cancel Send", action: conversation.cancelPendingSend).buttonStyle(.borderless)
+          }
+        }.font(.callout).foregroundStyle(.secondary)
+      }
       if conversation.voice.isActive { MacVoiceStatus(conversation: conversation) }
       if conversation.importingAttachments {
         ProgressView("Preparing attachments…").controlSize(.small)
@@ -417,14 +428,14 @@ private struct MacChatComposerBar: View {
           }
         if !conversation.incognito { MacVoiceButton(conversation: conversation) }
         Group {
-          if conversation.busy {
+          if conversation.busy && !conversation.canSendOnConnect {
             Button(action: conversation.stop) { Label("Stop", systemImage: "stop.fill") }
               .help("Stop response (⌘.)")
           } else {
             Button(action: send) { Label("Send", systemImage: "arrow.up") }
               .keyboardShortcut(.return, modifiers: .command)
-              .disabled(!conversation.canSend)
-              .help("Return sends. Shift-Return adds a new line.")
+              .disabled(!conversation.canSend && !conversation.canSendOnConnect)
+              .help(conversation.connecting ? "Send when connected" : "Return sends. Shift-Return adds a new line.")
           }
         }
         .labelStyle(.iconOnly)

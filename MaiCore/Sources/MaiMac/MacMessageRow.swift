@@ -119,7 +119,8 @@ struct MacMessageRow: View, @MainActor Equatable {
             systemImage: message.role == "user" ? "person.crop.circle" : "sparkle")
             .font(typography.font(.callout).weight(.semibold)).foregroundStyle(.secondary)
             .messageScrollBounce()
-          MacMarkdown(text: message.text, searchQuery: searchQuery, role: message.role).equatable()
+          MacMarkdown(text: message.text, searchQuery: searchQuery, role: message.role,
+            messageID: message.id, cache: conversation.incognito ? nil : conversation.renderedMessages).equatable()
             .environment(\.isStreamingResponse,
               message.role == "assistant" && isStreaming && searchQuery.isEmpty)
           if message.role == "assistant", message.remoteID != nil, !message.hasToolCalls {

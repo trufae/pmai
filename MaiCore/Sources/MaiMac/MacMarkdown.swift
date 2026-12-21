@@ -8,9 +8,23 @@ struct MacMarkdown: View, @MainActor Equatable {
   let text: String
   var searchQuery = ""
   var role = "assistant"
+  let messageID: UUID?
+  let cache: NSCache<NSUUID, MacMarkdownDocument>?
   @State private var document: MacMarkdownDocument?
   private var typography = MacChatTypography()
   private var appearance = MacAppearance()
+
+  init(text: String, searchQuery: String = "", role: String = "assistant",
+    messageID: UUID? = nil, cache: NSCache<NSUUID, MacMarkdownDocument>? = nil) {
+    self.text = text
+    self.searchQuery = searchQuery
+    self.role = role
+    self.messageID = messageID
+    self.cache = cache
+    if let messageID, let prepared = cache?.object(forKey: messageID as NSUUID), prepared.source == text {
+      _document = State(initialValue: prepared)
+    }
+  }
 
   static func == (lhs: Self, rhs: Self) -> Bool {
     lhs.text == rhs.text && lhs.searchQuery == rhs.searchQuery && lhs.role == rhs.role
@@ -55,6 +69,7 @@ struct MacMarkdown: View, @MainActor Equatable {
       .task(id: text) {
         guard document?.source != text else { return }
         guard let prepared = try? await MacMarkdownParser.shared.parse(text), !Task.isCancelled else { return }
+        if let messageID { cache?.setObject(prepared, forKey: messageID as NSUUID, cost: text.utf8.count) }
         document = prepared
       }
   }
@@ -208,7 +223,7 @@ private actor MacMarkdownParser {
 
 /// Width-independent parsing is retained by each bubble. Resizing only lays out
 /// prepared text; neither block parsing nor inline Markdown runs on the UI thread.
-struct MacMarkdownDocument: Sendable {
+final class MacMarkdownDocument: Sendable {
   let source: String
   let blocks: [MarkdownBlock]
   struct Inline: Sendable {
