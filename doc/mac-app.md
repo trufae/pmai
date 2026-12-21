@@ -63,6 +63,14 @@ conversations remain open when switching folders or hosts. Permission requests
 are attached to the conversation that requested them, with an attention icon
 in the conversation list.
 
+The **…** menu below each reply includes Copy and the actions supported by the
+host. Completed replies show generation speed in tokens per second and total
+elapsed time, including tool calls. A **~** marks an estimated speed. Older
+chats may have no saved timing information.
+
+Open a new tab with **⌘T**. Press **⌘1** through **⌘9** to select the corresponding
+tab from left to right in the current window. **⇧⌘T** reopens the last closed tab.
+
 **New Window** (⌘⇧N) starts a fresh chat on the current host and folder. Each
 window navigates independently, while open conversations and their backend
 connections are shared. Different chats can run in parallel; opening the same

@@ -1,5 +1,6 @@
 import AppKit
 import MaiACP
+import MaiCore
 import MaiUI
 import SwiftUI
 
@@ -143,49 +144,51 @@ struct MacMessageRow: View, @MainActor Equatable {
 private struct MacMessageActions: ViewModifier {
   let message: ACPConversationMessage
   let conversation: MacConversation
-  @State private var hovering = false
   @State private var confirmingDelete = false
   @State private var editing = false
   @State private var draft = ""
 
   func body(content: Content) -> some View {
-    if message.role == "assistant", message.remoteID != nil, !message.hasToolCalls {
-      content
-        .overlay(alignment: .topTrailing) {
-          if hovering {
-            Menu { replyActions } label: {
-              Image(systemName: "ellipsis.circle").frame(width: 24, height: 24)
+    if message.role == "assistant" {
+      VStack(alignment: .leading, spacing: 4) {
+        content
+        HStack(spacing: 8) {
+          Spacer(minLength: 0)
+          if let metrics = message.replyMetrics {
+            Text(summary(metrics)).font(.caption).monospacedDigit().foregroundStyle(.secondary)
+          }
+          Menu { replyActions } label: {
+            Image(systemName: "ellipsis.circle").frame(width: 24, height: 24)
+          }
+          .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+          .accessibilityLabel("Reply actions")
+          .help("Reply actions")
+        }
+      }
+      .contentShape(Rectangle())
+      .contextMenu { replyActions }
+      .confirmationDialog("Delete this reply?", isPresented: $confirmingDelete, titleVisibility: .visible) {
+        Button("Delete", role: .destructive) { conversation.apply(.delete, to: message) }
+      }
+      .sheet(isPresented: $editing) {
+        VStack(alignment: .leading, spacing: 12) {
+          Text("Edit reply").font(.headline)
+          TextEditor(text: $draft).font(.body)
+            .frame(minWidth: 420, minHeight: 200)
+          HStack {
+            Spacer()
+            Button("Cancel") { editing = false }.keyboardShortcut(.cancelAction)
+            Button("Save") {
+              conversation.apply(.edit(draft), to: message)
+              editing = false
             }
-            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-            .accessibilityLabel("Reply actions")
-            .help("Reply actions")
+            .keyboardShortcut(.defaultAction)
+            .disabled(draft == message.text || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+              || conversation.busy || !conversation.connected)
           }
         }
-        .contentShape(Rectangle())
-        .onHover { hovering = $0 }
-        .contextMenu { replyActions }
-        .confirmationDialog("Delete this reply?", isPresented: $confirmingDelete, titleVisibility: .visible) {
-          Button("Delete", role: .destructive) { conversation.apply(.delete, to: message) }
-        }
-        .sheet(isPresented: $editing) {
-          VStack(alignment: .leading, spacing: 12) {
-            Text("Edit reply").font(.headline)
-            TextEditor(text: $draft).font(.body)
-              .frame(minWidth: 420, minHeight: 200)
-            HStack {
-              Spacer()
-              Button("Cancel") { editing = false }.keyboardShortcut(.cancelAction)
-              Button("Save") {
-                conversation.apply(.edit(draft), to: message)
-                editing = false
-              }
-              .keyboardShortcut(.defaultAction)
-              .disabled(draft == message.text || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                || conversation.busy || !conversation.connected)
-            }
-          }
-          .padding(20)
-        }
+        .padding(20)
+      }
     } else {
       content.contextMenu {
         copyButton
@@ -196,13 +199,27 @@ private struct MacMessageActions: ViewModifier {
     }
   }
 
+  private func summary(_ metrics: ReplyMetrics) -> String {
+    let elapsed = metrics.elapsedSeconds
+    let duration = elapsed >= 60 && elapsed < Double(Int.max)
+      ? ModelUsageFormat.duration(elapsed) : ModelUsageFormat.seconds(elapsed)
+    guard let speed = metrics.tokensPerSecond else { return duration }
+    return ModelUsageFormat.speed(speed, estimated: metrics.tokensEstimated) + " · " + duration
+  }
+
   private var copyButton: some View {
     Button("Copy", systemImage: "doc.on.doc") { macCopyWorkspaceText(message.text) }
   }
 
   @ViewBuilder private var replyActions: some View {
     copyButton
-    Divider()
+    if message.remoteID != nil, !message.hasToolCalls {
+      Divider()
+      hostActions
+    }
+  }
+
+  private var hostActions: some View {
     Group {
       Group {
         Button("Thumbs up", systemImage: message.rating == .good ? "hand.thumbsup.fill" : "hand.thumbsup") {

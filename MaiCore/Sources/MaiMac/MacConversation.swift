@@ -369,7 +369,13 @@ final class MacConversation: Identifiable {
           if echo == nil { _ = self.appendPrompt(line, attachments: attached) }
           if !self.incognito { self.voice.beginReply() }
           sentPrompt = true
-          let reason = try await client.prompt(request) { _ in }
+          let timing = StreamTimingRecorder()
+          let reason = try await client.prompt(request) { event in
+            if case .textDelta(let text) = event, !text.isEmpty { timing.noteTokenChunk() }
+          }
+          if reason == .stop || reason == .length {
+            self.estimateReplyMetricsIfNeeded(timing.observation)
+          }
           remainingAttachments.removeAll()
           if reason == .cancelled { self.submissionCancelled = true }
         }
@@ -390,6 +396,20 @@ final class MacConversation: Identifiable {
       self.status = "Ready"
       self.didChange?()
     }
+  }
+
+  // Older hosts send only text. Keep this estimate local and prefer host metrics.
+  private func estimateReplyMetricsIfNeeded(_ timing: StreamTimingObservation) {
+    guard let last = transcript.indices.last, transcript[last].role == "assistant",
+      transcript[last].replyMetrics == nil, !transcript[last].text.isEmpty,
+      !transcript[last].hasToolCalls else { return }
+    let end = Date()
+    let generation = ModelCallStats.resolveTiming(timing, end: end).generationSeconds
+    guard generation > 0 else { return }
+    let tokens = ModelCallStats.estimatedTokenCount(forCharacterCount: transcript[last].text.count)
+    transcript[last].replyMetrics = ReplyMetrics(elapsedSeconds: end.timeIntervalSince(timing.requestStart),
+      tokensPerSecond: Double(tokens) / generation, tokensEstimated: true)
+    prepareMessageRuns()
   }
 
   /// Native settings and host commands use the same path when typed directly
