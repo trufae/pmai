@@ -11,7 +11,7 @@ struct MacChatTypography: DynamicProperty {
   @AppStorage("mac.chat.assistantFont") var assistantFont = MacChatFont.serif
 
   private var scale: CGFloat {
-    min(Self.sizeRange.upperBound, max(Self.sizeRange.lowerBound, size))
+    Self.clamped(size)
       / NSFont.preferredFont(forTextStyle: .body).pointSize
   }
 
@@ -32,9 +32,18 @@ struct MacChatTypography: DynamicProperty {
     resize(to: size + delta)
   }
 
+  static func clamped(_ size: Double) -> Double {
+    min(sizeRange.upperBound, max(sizeRange.lowerBound, size))
+  }
+
+  static func stepped(_ size: Double) -> Double {
+    clamped((size * 2).rounded() / 2)
+  }
+
   func resize(to newSize: Double) {
     guard newSize.isFinite else { return }
-    size = min(Self.sizeRange.upperBound, max(Self.sizeRange.lowerBound, (newSize * 2).rounded() / 2))
+    let target = Self.stepped(newSize)
+    if size != target { size = target }
   }
 }
 
@@ -53,5 +62,38 @@ struct MacChatFontCommands: Commands {
       Button("Actual Chat Text Size") { typography.size = MacChatTypography.defaultSize }
         .keyboardShortcut("0", modifiers: .command)
     }
+  }
+}
+
+// Keep per-frame state outside MacChatView. Like PocketMai's tiled zoom,
+// preview the gesture without reflowing Markdown or publishing font changes.
+struct MacChatZoom: ViewModifier {
+  let size: Double
+  @Binding var isPinching: Bool
+  let commit: (Double, CGFloat) -> Void
+  @GestureState private var pinch: MagnifyGesture.Value?
+
+  func body(content: Content) -> some View {
+    let base = MacChatTypography.clamped(size)
+    let preview = MacChatTypography.clamped(base * (pinch?.magnification ?? 1))
+    content
+      .scaleEffect(preview / base, anchor: pinch?.startAnchor ?? .center)
+      .clipped()
+      .simultaneousGesture(
+        MagnifyGesture()
+          .updating($pinch) { value, state, transaction in
+            transaction.disablesAnimations = true
+            state = value
+          }
+          .onEnded { value in
+            let target = MacChatTypography.stepped(base * value.magnification)
+            isPinching = false
+            guard target != size else { return }
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) { commit(target, value.startAnchor.y) }
+          }
+      )
+      .onChange(of: pinch != nil) { _, active in isPinching = active }
   }
 }

@@ -6,10 +6,32 @@ import SwiftUI
 final class MacHistoryScrollSession {
   private let markers = NSMapTable<NSUUID, NSView>.strongToWeakObjects()
   private weak var anchor: NSView?
+  private var rowFraction: CGFloat = 0
   private var viewportY: CGFloat = 0
 
   func attach(_ view: NSView, id: UUID) { markers.setObject(view, forKey: id as NSUUID) }
   func cancel() { anchor = nil }
+
+  // Keep the relative position within the message under the pinch, even when
+  // earlier messages wrap by different amounts at the new size.
+  func prepareForResize(at fraction: CGFloat) {
+    cancel()
+    var nearest = CGFloat.infinity
+    guard let views = markers.objectEnumerator() else { return }
+    for case let view as NSView in views {
+      guard let clip = view.enclosingScrollView?.contentView, view.bounds.height > 0 else { continue }
+      let y = clip.bounds.height * fraction
+      let frame = view.convert(view.bounds, to: clip).offsetBy(dx: 0, dy: -clip.bounds.minY)
+      let offset = min(max(0, y - frame.minY), frame.height)
+      let distance = abs(frame.minY + offset - y)
+      guard distance < nearest else { continue }
+      anchor = view
+      rowFraction = offset / frame.height
+      viewportY = frame.minY + offset
+      nearest = distance
+      if distance == 0 { break }
+    }
+  }
 
   func prepareForPrepend(id: UUID) -> Bool {
     // Keep the original anchor if another page is needed to fill the viewport.
@@ -20,6 +42,7 @@ final class MacHistoryScrollSession {
       let scroll = view.enclosingScrollView, let document = scroll.documentView,
       scroll.contentView.bounds.minY < 160 else { return false }
     anchor = view
+    rowFraction = 0
     viewportY = view.convert(.zero, to: document).y - scroll.contentView.bounds.minY
     return true
   }
@@ -28,7 +51,8 @@ final class MacHistoryScrollSession {
     guard let anchor, let scroll = anchor.enclosingScrollView,
       let document = scroll.documentView else { return }
     let clip = scroll.contentView
-    let target = anchor.convert(.zero, to: document).y - viewportY
+    let point = NSPoint(x: 0, y: anchor.bounds.height * rowFraction)
+    let target = anchor.convert(point, to: document).y - viewportY
     let minimum = -scroll.contentInsets.top
     let maximum = max(minimum, document.bounds.height - clip.bounds.height + scroll.contentInsets.bottom)
     let y = min(max(minimum, target), maximum)

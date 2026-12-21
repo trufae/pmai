@@ -117,8 +117,7 @@ struct MacChatView: View {
   @State private var searchScrollTarget: UUID?
   @State private var historyScrollSession = MacHistoryScrollSession()
   @FocusState private var findFocused: Bool
-  @State private var pinchBaseFontSize: Double?
-  @GestureState private var isPinching = false
+  @State private var isPinching = false
   private var typography = MacChatTypography()
 
   private var firstVisibleIndex: Int {
@@ -158,7 +157,6 @@ struct MacChatView: View {
               .messageScrollBounce(enabled: run.isActivity || run.messages.first?.role != "assistant")
               .background(alignment: .top) {
                 MacHistoryScrollMarker(session: historyScrollSession, id: run.id)
-                  .frame(height: 1)
               }
               .id(run.id)
             }
@@ -177,21 +175,12 @@ struct MacChatView: View {
           }
         }
         .chatScrollBounce(phase: scrollPhase, enabled: !isPinching)
-        .simultaneousGesture(
-          MagnifyGesture()
-            .updating($isPinching) { _, active, _ in active = true }
-            .onChanged { value in
-              if pinchBaseFontSize == nil {
-                pinchBaseFontSize = typography.size
-                followsBottom = false
-                historyScrollSession.cancel()
-              }
-              typography.resize(to: (pinchBaseFontSize ?? typography.size) * value.magnification)
-            }
-        )
-        .onChange(of: isPinching) { _, active in
-          if !active { pinchBaseFontSize = nil }
-        }
+        .modifier(MacChatZoom(size: typography.size, isPinching: $isPinching) { size, anchorY in
+          historyScrollSession.prepareForResize(at: anchorY)
+          followsBottom = false
+          searchScrollTarget = nil
+          typography.size = size
+        })
         .defaultScrollAnchor(.bottom, for: .initialOffset)
         .onChange(of: conversation.messageRuns.first?.id, initial: true) { _, _ in
           if firstVisibleRunID == nil || !conversation.messageRuns.contains(where: { $0.id == firstVisibleRunID }) {
@@ -205,7 +194,7 @@ struct MacChatView: View {
           // Follow layout, including asynchronously parsed Markdown and tool updates.
           // Content growth must never be mistaken for the user scrolling away.
           DispatchQueue.main.async {
-            guard scrollPhase == .idle else { return }
+            guard scrollPhase == .idle, !isPinching else { return }
             historyScrollSession.restore()
             if let target = searchScrollTarget, conversation.find.isPresented {
               scrollToSearchResult(target, proxy: proxy)
