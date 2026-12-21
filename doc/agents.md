@@ -221,11 +221,10 @@ time, and both are properties of the tool call, not of the model.
 marks a tool whose calls the run starts and leaves running while it goes on to
 the next call of the same reply; the results still join the transcript in call
 order once the last of them is in. The `subagent_*` tools are concurrent, so
-a reply that carries three `subagent_start` calls starts three children at once
-and blocks only until the last of them has answered — the parent never waits
-for one child to finish before starting the next. A tool that writes what a
-later call reads stays sequential, which is the default; a plugin may mark its
-own long, independent calls concurrent in the same way.
+a reply that carries three `subagent_start` calls starts three children together.
+Only calls with `wait: true` keep the batch open until their children answer.
+Tools run sequentially by default so later calls can read earlier writes.
+Plugins can mark independent calls concurrent.
 
 **A child started with `wait: false` reports by itself.** The start answers at
 once with a pid, and when the child ends its answer — or the reason it ended
@@ -237,18 +236,14 @@ tells the two apart; the runtime marks such a child collected and emits
 `subagent_result` still exists for taking the answer early; doing so drops the
 pending delivery so nothing is read twice.
 
-**A run does not end with children still working.** When the model answers
-with no tool calls while one of its children is alive, the run holds
-(`AgentProcessTools.awaitChildren`) until every live child has delivered —
-one more model turn takes all the answers in, rather than one turn per child,
-which is what a model waiting for "the third one" needs — unless a person's
-message arrives first, and then asks the model once more, so the final answer
-accounts for every child it started. This is what lets a one-shot `pmai "…"`
-fan out without exiting on
-top of its own children, and what keeps a worker from answering its parent
-while its grandchildren are still running. A run out of turns ends anyway and
-leaves the delivery queued for the next turn on the same pid, which is how a
-chat still owns a child started three turns ago.
+**A run waits for outstanding work.** If the parent answers with no more
+tool calls, `AgentProcessTools.awaitChildren` waits for input. In the default
+`balanced` strategy the parent takes the remaining answers in one model turn.
+In `parallel` it resumes whenever one or more answers are ready and can use
+them to unblock siblings. A person's message wakes either strategy immediately.
+Both check again before ending the run, including for nested workers.
+When a run exhausts its turn budget, pending deliveries stay queued for the
+next turn on the same pid.
 
 ## Limits pause, they do not fail
 
