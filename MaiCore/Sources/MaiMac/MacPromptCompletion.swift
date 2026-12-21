@@ -76,9 +76,16 @@ struct MacPromptCompletionList: View {
         .font(.caption).foregroundStyle(.secondary).padding(8)
     }
     .frame(maxWidth: 440)
-    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
-    .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(.quaternary, lineWidth: 1) }
-    .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
+    .background {
+      let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+      if #available(macOS 26.0, *) {
+        shape.fill(.clear).glassEffect(.regular, in: shape)
+      } else {
+        shape.fill(.regularMaterial)
+          .overlay { shape.strokeBorder(.quaternary, lineWidth: 1) }
+          .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
+      }
+    }
   }
 }
 

@@ -83,6 +83,7 @@ struct MacWorkspaceView: View {
         Button("Close Incognito Chat", systemImage: "lock.open", action: workspace.closeIncognito)
       }
     }
+    if #available(macOS 26.0, *) { ToolbarSpacer(.fixed) }
     ToolbarItem {
       let title = workspace.showInspector ? "Hide Workspace Tools" : "Show Workspace Tools"
       Button(title, systemImage: "sidebar.right") { workspace.showInspector.toggle() }
@@ -230,9 +231,18 @@ struct MacChatView: View {
         }
         .overlay(alignment: .bottom) {
           if !followsBottom {
-            Button { searchScrollTarget = nil; followsBottom = true; proxy.scrollTo("bottom", anchor: .bottom) } label: {
-              Label("Latest", systemImage: "arrow.down")
-            }.buttonStyle(.bordered).padding()
+            let latest = Button("Latest", systemImage: "arrow.down") {
+              searchScrollTarget = nil
+              followsBottom = true
+              proxy.scrollTo("bottom", anchor: .bottom)
+            }
+            Group {
+              if #available(macOS 26.0, *) {
+                latest.buttonStyle(.glass)
+              } else {
+                latest.buttonStyle(.bordered)
+              }
+            }.padding()
           }
         }
       }
