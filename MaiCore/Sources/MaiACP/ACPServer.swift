@@ -1924,6 +1924,7 @@ public actor ACPServer {
 
     let scope = AgentExecutionScope(
       sessionID: id, workingDirectory: sessions[id]!.saved.workingDirectory)
+    let started = ContinuousClock.now
     let task = Task { [weak self] in
       guard let self else { throw JSONRPCTransportError.closed }
       return try await AgentExecutionScope.$current.withValue(scope) {
@@ -1941,6 +1942,12 @@ public actor ACPServer {
         task.cancel()
       }
       sessions[id]?.saved.transcript = result.transcript
+      if result.interruption == nil, result.stopReason != .cancelled, let stats = result.modelStats,
+        let index = result.transcript.lastIndex(where: { $0.id == result.response.id }) {
+        sessions[id]?.saved.transcript[index].replyMetrics = ReplyMetrics(
+          elapsedSeconds: started.duration(to: .now) / .seconds(1),
+          tokensPerSecond: stats.tokensPerSecond, tokensEstimated: stats.tokensEstimated)
+      }
       sessions[id]?.saved.promptInFlight = false
       sessions[id]?.saved.updatedAt = Date()
       if !replay {
@@ -2002,11 +2009,17 @@ public actor ACPServer {
     _ initial: AgentRequest, process: AgentPID, session id: String
   ) async throws -> AgentResult {
     var request = initial
+    var previousStats: ModelCallStats?
     while true {
-      let result = try await runtime.run(request, process: process, pauseOnToolLimit: true) { [weak self] event in
+      var result = try await runtime.run(request, process: process, pauseOnToolLimit: true) { [weak self] event in
         await self?.forward(event, session: id)
       }
+      if var stats = previousStats {
+        if let latest = result.modelStats { stats.merge(latest) }
+        result.modelStats = stats
+      }
       guard let limit = result.interruption else { return result }
+      previousStats = result.modelStats
       sessions[id]?.saved.transcript = result.transcript
       sessions[id]?.saved.updatedAt = Date()
       sessions[id]?.liveUpdates = []

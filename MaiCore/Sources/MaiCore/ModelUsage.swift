@@ -87,6 +87,19 @@ public final class StreamTimingRecorder: @unchecked Sendable {
   }
 }
 
+/// Elapsed time includes tools and waiting. Speed covers model generation only.
+public struct ReplyMetrics: Codable, Equatable, Sendable {
+  public let elapsedSeconds: TimeInterval
+  public let tokensPerSecond: Double?
+  public let tokensEstimated: Bool
+
+  public init(elapsedSeconds: TimeInterval, tokensPerSecond: Double?, tokensEstimated: Bool) {
+    self.elapsedSeconds = elapsedSeconds
+    self.tokensPerSecond = tokensPerSecond
+    self.tokensEstimated = tokensEstimated
+  }
+}
+
 // MARK: - One call
 
 /// Metrics for one or more model calls behind an assistant message. Token counts

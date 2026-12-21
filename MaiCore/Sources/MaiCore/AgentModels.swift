@@ -508,6 +508,7 @@ public struct AgentMessage: Codable, Equatable, PinnableMessage, Sendable {
   public var context: AgentMessageContext? = nil
   public var rating: MessageRating? = nil
   public var storedCompletion: StoredChatCompletion? = nil
+  public var replyMetrics: ReplyMetrics?
   /// The visible part of a reply after an interrupted turn.
   public var isPartialReply = false
 
@@ -525,7 +526,7 @@ public struct AgentMessage: Codable, Equatable, PinnableMessage, Sendable {
 
   private enum CodingKeys: String, CodingKey {
     case id, role, content, providerState, isPinned, context, rating, storedCompletion
-    case isPartialReply, autoModelSelection
+    case isPartialReply, autoModelSelection, replyMetrics
   }
 
   public init(from decoder: Decoder) throws {
@@ -537,6 +538,7 @@ public struct AgentMessage: Codable, Equatable, PinnableMessage, Sendable {
     context = try container.decodeIfPresent(AgentMessageContext.self, forKey: .context)
     rating = try container.decodeIfPresent(MessageRating.self, forKey: .rating)
     storedCompletion = try container.decodeIfPresent(StoredChatCompletion.self, forKey: .storedCompletion)
+    replyMetrics = try container.decodeIfPresent(ReplyMetrics.self, forKey: .replyMetrics)
     autoModelSelection = try container.decodeIfPresent(AutoModelSelection.self, forKey: .autoModelSelection)
     isPartialReply = try container.decodeIfPresent(Bool.self, forKey: .isPartialReply) ?? false
     isPinned = try container.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
@@ -551,6 +553,7 @@ public struct AgentMessage: Codable, Equatable, PinnableMessage, Sendable {
     try container.encodeIfPresent(context, forKey: .context)
     try container.encodeIfPresent(rating, forKey: .rating)
     try container.encodeIfPresent(storedCompletion, forKey: .storedCompletion)
+    try container.encodeIfPresent(replyMetrics, forKey: .replyMetrics)
     try container.encodeIfPresent(autoModelSelection, forKey: .autoModelSelection)
     if isPartialReply { try container.encode(true, forKey: .isPartialReply) }
     if isPinned { try container.encode(true, forKey: .isPinned) }

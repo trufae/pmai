@@ -18,13 +18,14 @@ public struct ACPConversationMessage: Codable, Identifiable, Equatable, Sendable
   public var isPinned: Bool
   public var rating: MessageRating?
   public var hasToolCalls: Bool
+  public var replyMetrics: ReplyMetrics?
 
   public init(
     id: UUID = UUID(), role: String, text: String, toolID: String? = nil,
     status: String? = nil, toolName: String? = nil, toolInput: JSONValue? = nil,
     createdAt: Date? = Date(), remoteID: String? = nil, toolTiming: ToolRunTiming? = nil,
     toolActivity: String? = nil, isPinned: Bool = false, rating: MessageRating? = nil,
-    hasToolCalls: Bool = false
+    hasToolCalls: Bool = false, replyMetrics: ReplyMetrics? = nil
   ) {
     self.id = id
     self.role = role
@@ -40,11 +41,12 @@ public struct ACPConversationMessage: Codable, Identifiable, Equatable, Sendable
     self.isPinned = isPinned
     self.rating = rating
     self.hasToolCalls = hasToolCalls
+    self.replyMetrics = replyMetrics
   }
 
   private enum CodingKeys: String, CodingKey {
     case id, role, text, toolID, status, toolName, toolInput, createdAt, remoteID, toolTiming, toolActivity, isPinned
-    case rating, hasToolCalls
+    case rating, hasToolCalls, replyMetrics
   }
 
   public init(from decoder: Decoder) throws {
@@ -62,6 +64,7 @@ public struct ACPConversationMessage: Codable, Identifiable, Equatable, Sendable
     toolTiming = try values.decodeIfPresent(ToolRunTiming.self, forKey: .toolTiming)
     toolActivity = try values.decodeIfPresent(String.self, forKey: .toolActivity)
     rating = try values.decodeIfPresent(MessageRating.self, forKey: .rating)
+    replyMetrics = try values.decodeIfPresent(ReplyMetrics.self, forKey: .replyMetrics)
     hasToolCalls = try values.decodeIfPresent(Bool.self, forKey: .hasToolCalls) ?? false
     isPinned = try values.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
   }
@@ -104,12 +107,20 @@ public enum ACPConversationTranscript {
           ]))
         }
         if !message.text.isEmpty {
-          messages.append(.object([
+          var entry: [String: JSONValue] = [
             "remoteID": .string(message.id), "role": .string(message.role.rawValue),
             "text": .string(message.text), "pinned": .bool(message.isPinned),
             "rating": message.rating.map { .string($0.rawValue) } ?? .null,
             "hasToolCalls": .bool(!message.toolCalls.isEmpty),
-          ]))
+          ]
+          if let metrics = message.replyMetrics {
+            entry["_pmaiReplyMetrics"] = .object([
+              "elapsedSeconds": .number(metrics.elapsedSeconds),
+              "tokensPerSecond": metrics.tokensPerSecond.map(JSONValue.number) ?? .null,
+              "tokensEstimated": .bool(metrics.tokensEstimated),
+            ])
+          }
+          messages.append(.object(entry))
         }
       }
     }
@@ -132,7 +143,7 @@ public enum ACPConversationTranscript {
     switch kind {
     case "_pmai/message_snapshot":
       let previous = Dictionary(messages.compactMap { message in
-        message.remoteID.map { ($0, message.id) }
+        message.remoteID.map { ($0, (id: message.id, metrics: message.replyMetrics)) }
       }, uniquingKeysWith: { first, _ in first })
       let tools = Dictionary(messages.compactMap { message in
         message.toolID.map { ($0, message.id) }
@@ -141,7 +152,7 @@ public enum ACPConversationTranscript {
         guard let fields = value.objectValue, let remoteID = fields["remoteID"]?.stringValue,
           let role = fields["role"]?.stringValue, let text = fields["text"]?.stringValue else { return nil }
         return ACPConversationMessage(
-          id: previous[remoteID] ?? fields["toolID"]?.stringValue.flatMap { tools[$0] } ?? UUID(),
+          id: previous[remoteID]?.id ?? fields["toolID"]?.stringValue.flatMap { tools[$0] } ?? UUID(),
           role: role, text: text,
           toolID: fields["toolID"]?.stringValue, status: fields["status"]?.stringValue,
           toolName: fields["toolName"]?.stringValue, toolInput: fields["toolInput"],
@@ -149,7 +160,8 @@ public enum ACPConversationTranscript {
           remoteID: remoteID, toolTiming: timing(from: fields["_pmaiTiming"]),
           toolActivity: fields["_pmaiToolActivity"]?.stringValue, isPinned: fields["pinned"]?.boolValue == true,
           rating: fields["rating"]?.stringValue.flatMap(MessageRating.init(rawValue:)),
-          hasToolCalls: fields["hasToolCalls"]?.boolValue == true)
+          hasToolCalls: fields["hasToolCalls"]?.boolValue == true,
+          replyMetrics: replyMetrics(from: fields["_pmaiReplyMetrics"]) ?? previous[remoteID]?.metrics)
       }
       if object["preserveHistory"]?.boolValue == true {
         // OpenCode's active context can omit earlier messages or content parts.
@@ -211,6 +223,14 @@ public enum ACPConversationTranscript {
       if !text.isEmpty { messages.append(.init(role: "plan", text: text)) }
     default: break
     }
+  }
+
+  private static func replyMetrics(from value: JSONValue?) -> ReplyMetrics? {
+    guard let fields = value?.objectValue, let elapsed = fields["elapsedSeconds"]?.numberValue,
+      elapsed.isFinite, elapsed >= 0 else { return nil }
+    let speed = fields["tokensPerSecond"]?.numberValue.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+    return ReplyMetrics(elapsedSeconds: elapsed, tokensPerSecond: speed,
+      tokensEstimated: fields["tokensEstimated"]?.boolValue == true)
   }
 
   public static func timingJSON(_ timing: ToolRunTiming?) -> JSONValue {
