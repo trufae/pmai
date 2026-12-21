@@ -17,7 +17,7 @@ from http.server import ThreadingHTTPServer
 from smoke import clean_environment, expect_pty, JSONProvider, read_pty
 
 
-def main(binary, mode):
+def main(binary, mode, *, workers=80, reads=8, fixture_lines=1, measure_tabs=None):
     started = set()
     lock = threading.Lock()
     progress = threading.Event()
@@ -37,7 +37,7 @@ def main(binary, mode):
                     message = {'role': 'assistant', 'content': 'ROOT-DONE'}
                 else:
                     calls = [('subagent_start', {'agent': 'worker', 'task': f'worker {i}',
-                              'output': 'Read the fixtures.', 'wait': False}) for i in range(80)]
+                              'output': 'Read the fixtures.', 'wait': False}) for i in range(workers)]
                     message = self.calls(calls)
             else:
                 name = next(m['content'] for m in request['messages'] if m['role'] == 'user')
@@ -45,10 +45,10 @@ def main(binary, mode):
                     started.add(name)
                 if turns == 0:
                     message = self.calls([('run_shell', {'command': 'sleep 1'})])
-                elif turns == 9:
+                elif turns == reads + 1:
                     progress.set()
                     message = self.calls([('run_shell', {'command': 'sleep 30'})])
-                elif turns > 9:
+                elif turns > reads + 1:
                     message = {'role': 'assistant', 'content': 'WORKER-DONE'}
                 else:
                     message = self.calls([('files_read', {'path': f'fixture-{turns - 1}.txt'})])
@@ -83,23 +83,27 @@ def main(binary, mode):
                     {'id': 'root', 'provider': 'mock', 'model': 'root', 'stream': False,
                      'toolGroupNames': ['agents'], 'subagentNames': ['worker'],
                      'useToolProxy': False, 'retry': {'attempts': 0},
-                     'limits': {'maxSubagents': 80, 'maxToolCalls': 100}},
+                     'limits': {'maxSubagents': workers, 'maxToolCalls': 100}},
                     {'id': 'worker', 'provider': 'mock', 'model': 'worker', 'stream': False,
                      'toolNames': ['files_read', 'run_shell'], 'useToolProxy': False,
-                     'retry': {'attempts': 0}}],
+                     'retry': {'attempts': 0},
+                     'limits': {'maxToolCalls': 40, 'maxModelTurns': 40}}],
                 'approvals': {'mode': 'yolo'}, 'memory': {'enabled': False},
                 'use': {'plan': False, 'agentsmd': 'off'},
                 'ui': {'mode': mode, 'subagentOutput': 'none'},
             }))
-            for i in range(8):
-                (root / f'fixture-{i}.txt').write_text('fixture data\n')
+            for i in range(reads):
+                (root / f'fixture-{i}.txt').write_text('fixture data\n' * fixture_lines)
             master, slave = pty.openpty()
             fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 40, 180, 0, 0))
             env = clean_environment() | {'TERM': 'xterm-256color', 'NO_COLOR': '1',
                                         'NO_PROXY': '127.0.0.1,localhost'}
             original_flags = termios.tcgetattr(slave)[3]
-            process = subprocess.Popen([str(Path(binary).resolve()), '--config', str(config),
-                '--home', str(root / 'home'), '--no-stream', '--no-markdown'],
+            command = [str(Path(binary).resolve()), '--config', str(config),
+                '--home', str(root / 'home'), '--no-stream']
+            if measure_tabs is None:
+                command.append('--no-markdown')
+            process = subprocess.Popen(command,
                 cwd=root, env=env, stdin=slave, stdout=slave, stderr=slave, start_new_session=True)
             os.close(slave)
             output = bytearray()
@@ -119,10 +123,12 @@ def main(binary, mode):
 
             try:
                 wait('> ', 15)
-                send('Start 80 workers')
-                until(lambda: len(started) == 80, '80 workers did not start')
+                send(f'Start {workers} workers')
+                until(lambda: len(started) == workers, 'workers did not start')
                 send('/history')
-                wait('1. Start 80 workers')
+                wait(f'1. Start {workers} workers')
+                if measure_tabs is not None:
+                    measure_tabs(master, process, progress)
                 until(progress.is_set, 'workers did not make progress')
                 for command, expected in [
                     ('/history path', str(root / 'home/history.json')),
@@ -160,7 +166,7 @@ def main(binary, mode):
     finally:
         server.shutdown()
         server.server_close()
-    print(f'80-agent UI responsiveness ({mode}): PASS')
+    print(f'{workers}-agent UI responsiveness ({mode}): PASS')
 
 
 if __name__ == '__main__':
