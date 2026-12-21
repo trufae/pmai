@@ -55,6 +55,8 @@ func runProcessHistoryKill() async throws {
   #expect(history.kill(pid: pid, sessionID: "chat"))
   let output = try await task.value
   #expect(output.isError)
+  #expect(output.structuredContent?.objectValue?["killed"] == .bool(true))
+  #expect(output.text.contains("killed by user"))
   let finished = try #require(history.records(sessionID: "chat").first)
   #expect(finished.state == .killed)
   #expect(finished.endedAt != nil)

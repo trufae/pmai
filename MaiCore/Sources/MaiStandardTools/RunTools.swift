@@ -251,6 +251,8 @@ public struct MaiRunTool: AgentTool {
       if outcome.timedOut {
         sections.append("[timed out after \(Int(timeout)) seconds; the process was killed]")
         sections.append("[Before retrying, split combined commands to isolate the slow step or narrow the search. Increase timeout_seconds only for work expected to take longer; use files_read/files_read_range for known files and files_list for a single folder when available.]")
+      } else if outcome.killed {
+        sections.append("[killed by user]")
       } else if interactive || outcome.exitCode != 0 {
         sections.append("[exit code \(outcome.exitCode)]")
       }
@@ -261,13 +263,14 @@ public struct MaiRunTool: AgentTool {
           "pid": .integer(Int(outcome.pid)),
           "exitCode": .integer(Int(outcome.exitCode)),
           "timedOut": .bool(outcome.timedOut),
+          "killed": .bool(outcome.killed),
           "durationMs": .integer(Int(outcome.duration * 1000)),
           "truncated": .bool(outcome.stdoutDropped > 0 || outcome.stderrDropped > 0),
           "cwd": .string(workingDirectory.path),
           "stdoutFile": outcome.stdoutFile.map(JSONValue.string) ?? .null,
           "stderrFile": outcome.stderrFile.map(JSONValue.string) ?? .null,
         ]),
-        isError: outcome.timedOut || outcome.exitCode != 0)
+        isError: outcome.timedOut || outcome.killed || outcome.exitCode != 0)
     }
 
     /// Removes CSI, OSC, and the common two-byte terminal escape sequences.
@@ -476,6 +479,8 @@ enum MaiRunToolError: LocalizedError {
     var stderrDropped: Int
     var exitCode: Int32
     var timedOut: Bool
+    // A shell's wait can return zero when its background child is killed first.
+    var killed: Bool
     var duration: TimeInterval
     var stdoutFile: String?
     var stderrFile: String?
@@ -737,6 +742,7 @@ enum MaiRunToolError: LocalizedError {
               stderrDropped: stderrDropped,
               exitCode: exited ? process.terminationStatus : -1,
               timedOut: timedOut,
+              killed: killed,
               duration: Date().timeIntervalSince(started),
               stdoutFile: stdoutFile?.path,
               stderrFile: stderrFile?.path)
