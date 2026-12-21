@@ -782,7 +782,8 @@ func terminalBufferScrollingActivity() throws {
   #expect(buffer.toggleActivityFrame(row: 0) == true)
   let folded = rows()
   #expect(folded.joined().contains("▸ Activity · 2 tool calls · ") && folded.last == "answer")
-  #expect(!folded.joined().contains("detail") && !buffer.hasBlockScrollbar)
+  #expect(folded.joined().contains("last detail"))
+  #expect(!folded.joined().contains("first detail") && !buffer.hasBlockScrollbar)
 }
 
 @Test("Prose, reasoning and agent prefixes break tool groups; tool views keep calls ungrouped")

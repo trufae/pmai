@@ -168,6 +168,7 @@ struct TerminalOutputBuffer {
     var end: Int
     // A named disclosure owns its content, even between two tool calls.
     var title: String?
+    var lastThought: Int?
     var hasWork = false
     var expanded: Bool?
     var isExpanded: Bool { expanded ?? hasWork }
@@ -457,6 +458,8 @@ struct TerminalOutputBuffer {
     activeThinking.remove(block)
     invalidateLine(block)
     if let start = lines[block].activityStart, let frame = activityFrames[start] {
+      if let previous = frame.lastThought { invalidateLine(previous) }
+      activityFrames[start]?.lastThought = block
       if start != block { invalidateLine(start) }
       if frame.end != block { invalidateLine(frame.end) }
     }
@@ -474,6 +477,10 @@ struct TerminalOutputBuffer {
     frame.end = index
     frame.hasWork = frame.hasWork || !thinking
     if activityFrames[index + 1]?.title == nil, let next = activityFrames.removeValue(forKey: index + 1) {
+      if let latest = next.lastThought {
+        if let previous = frame.lastThought { invalidateLine(previous) }
+        frame.lastThought = latest
+      }
       frame.end = next.end
       frame.hasWork = frame.hasWork || next.hasWork
       frame.expanded = frame.expanded ?? next.expanded
@@ -942,9 +949,13 @@ struct TerminalOutputBuffer {
       rows.append(Row(position: Position(line: index, glyph: 0), text: edge + header + base,
         contentCells: 0..<0))
     }
-    if frame.isExpanded && !activeThinking.contains(index) {
+    // Keep the latest completed thought across subsequent calls. Streaming
+    // reasoning still belongs to the live panel until it finishes.
+    let preview = !frame.isExpanded && frame.lastThought == index && thinkingDisplay != .status
+    if (frame.isExpanded || preview) && !activeThinking.contains(index) {
       let bodyWidth = decorated ? width - 4 : width
-      rows += lineRows(index, width: bodyWidth, thinking: display).map { row in
+      let compact: ThinkingDisplay = thinkingDisplay.lineCount > 1 ? thinkingDisplay : .line
+      rows += lineRows(index, width: bodyWidth, thinking: preview ? compact : display).map { row in
         var row = row
         if index == start { row.position.glyph += 1 }
         guard decorated else { return row }
