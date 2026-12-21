@@ -135,6 +135,12 @@ Activity keeps each complete passage between tool calls. Use
 When Activity fills the pane, its ▾ stays at the top. Scroll with the wheel
 or Page Up/Down, or drag the scrollbar. If the pane has no scrollbar, one
 appears on the right border of Activity. Click the header to fold the block.
+The latest completed thought stays visible as a compact preview while tools run.
+Click the scroll percentage in the status bar or a view footer to jump to the
+bottom of that pane and follow new output.
+
+In buffer mode, 🤖 agent updates and each `/btw` answer have their own clickable
+headers. Fold them independently and use `/jobs log PID` for the full agent log.
 
 For a live preview in the status bar, choose `line`, `three`, `five`, or `full`.
 These keep the last one, three, five, or all rows between calls, including

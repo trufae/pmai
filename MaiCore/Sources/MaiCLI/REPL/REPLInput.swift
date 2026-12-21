@@ -31,7 +31,7 @@ enum REPLEvent: Sendable {
   case voiceControl(REPLVoiceControl)
   case voiceTranscript(UUID, UUID, String)
   case voiceStatus(UUID, String?)
-  case historyPage(Bool)
+  case historyPage(TerminalHistoryPage)
   case switchAgent(REPLAgentSwitch, reply: @Sendable () -> Void)
   case switchTab(REPLTabSelection, reply: @Sendable () -> Void)
   case viewCommand(String, tab: UUID, reply: @Sendable () -> Void)

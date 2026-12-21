@@ -321,7 +321,7 @@ def main(binary):
                 send('g')
                 wait_for('view: thinking · 0%')
                 assert 'THOUGHT_00' in top(), screen
-                send('G')
+                send(click(screen[separator()].index('%') + 1, separator()))
                 wait_for('THOUGHT_39')
                 send('\t')
                 wait_for('click to focus')

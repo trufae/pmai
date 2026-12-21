@@ -8,11 +8,23 @@ enum TerminalConversationScope {
   @TaskLocal static var replyOwner: String?
 }
 
+enum TerminalHistoryPage: Sendable {
+  case earlier, later, latest
+
+  func before(_ window: ChatHistoryWindow) -> Int? {
+    switch self {
+    case .earlier: window.range.lowerBound + 32
+    case .later: min(window.totalCount, window.range.upperBound + 32)
+    case .latest: nil
+    }
+  }
+}
+
 final class TerminalConversation {
   var transcript = TerminalOutputBuffer(framesActivity: true)
   var messageLines: [(String, Int)] = []
   var historyWindow: ChatHistoryWindow?
-  var historyLoader: (@Sendable (Bool) -> Void)?
+  var historyLoader: (@Sendable (TerminalHistoryPage) -> Void)?
   var thinkingBlock: Int?
   var replyBlock: Int?
   var messageReplyBlocks: [String: Int] = [:]

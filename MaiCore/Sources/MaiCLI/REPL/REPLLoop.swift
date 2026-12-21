@@ -679,8 +679,8 @@ extension MaiCLI {
           }
           screen.configureHistory(
             window: page.window, totalCount: page.window?.totalCount ?? page.messages.count
-          ) { earlier in
-            continuation.yield(.historyPage(earlier))
+          ) { direction in
+            continuation.yield(.historyPage(direction))
           }
         }
       } else {
@@ -689,8 +689,8 @@ extension MaiCLI {
         screen.configureHistory(
           window: session.historyWindow,
           totalCount: session.historyWindow?.totalCount ?? session.history.count
-        ) { earlier in
-          continuation.yield(.historyPage(earlier))
+        ) { direction in
+          continuation.yield(.historyPage(direction))
         }
       }
       if screen.viewNeedsMessages {
@@ -3816,13 +3816,11 @@ extension MaiCLI {
         guard id == voiceID, await voiceSession?.acceptsSubmission(token) == true else { return false }
         if voiceChatID != session.id { await stopVoice() }
         else { await startVoiceTurn(text) }
-      case .historyPage(let earlier):
+      case .historyPage(let direction):
         if case .agent(let pid) = loop.focus,
           let window = screen?.historyWindow ?? agentHistoryWindows[pid]
         {
-          let before =
-            earlier
-            ? window.range.lowerBound + 32 : min(window.totalCount, window.range.upperBound + 32)
+          let before = direction.before(window)
           do {
             let page = try await runtime.supervisor.transcriptPage(pid, before: before)
             agentHistoryWindows[pid] = page.window
@@ -3837,13 +3835,11 @@ extension MaiCLI {
           return false
         }
         guard case .main = loop.focus, let window = screen?.historyWindow ?? session.historyWindow,
-          earlier ? window.hasEarlier : window.hasLater
+          direction == .earlier ? window.hasEarlier : window.hasLater
         else { return false }
         let currentStore = store
         let id = session.id
-        let before =
-          earlier
-          ? window.range.lowerBound + 32 : min(window.totalCount, window.range.upperBound + 32)
+        let before = direction.before(window)
         do {
           if let page = try await Task.detached(
             priority: .userInitiated,

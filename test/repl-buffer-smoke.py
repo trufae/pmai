@@ -321,7 +321,8 @@ def main(binary):
                 chunks.put(None)
                 wait_for('✓ took')
                 visible = '\n'.join(screen.get(row, '') for row in range(2, rows))
-                assert 'THINK_ROW' not in visible and 'THINK_ANSWER' in visible, screen
+                assert 'THINK_ROW7' in visible and 'THINK_ANSWER' in visible, screen
+                assert 'THINK_ROW6' not in visible, screen
                 send('/view thinking\r')
                 wait_for('── view: thinking')
                 assert 'THINK_ROW7' in '\n'.join(output()), screen
@@ -358,13 +359,15 @@ def main(binary):
                                 struct.pack('HHHH', rows, columns, 0, 0))
                     os.kill(process.pid, signal.SIGWINCH)
                     read_for()
-                    compact = [line for line in output() if line.startswith('✔ files_read ')]
+                    compact = [line for line in output() if '✔ files_read ' in line]
                     assert len(compact) == 1, screen
-                    full = '✔ files_read ' + tool_path
-                    row = next(row for row, line in screen.items() if line == compact[0])
-                    available = columns - scrollbar_spans.get(row, (0, 0))[1]
-                    expected = full[:available - 1] + '…' if len(full) > available else full
-                    assert compact[0].rstrip() == expected, (columns, compact, screen)
+                    # The Activity border reserves two cells on each side.
+                    shown = compact[0].removeprefix('│ ').removesuffix(' │').rstrip()
+                    assert len(compact[0]) <= columns, (columns, compact)
+                    if len(tool_path) + len('✔ files_read ') + 4 <= columns:
+                        assert tool_path in shown, (columns, compact)
+                    else:
+                        assert shown.endswith('…'), (columns, compact)
                 for mode in ('first', 'truncate'):
                     send(f'/set ui.toolcalls {mode[0]}\t\r')
                     wait_for(f'Set ui.toolcalls = {mode}.')
@@ -374,7 +377,8 @@ def main(binary):
                                 struct.pack('HHHH', rows, columns, 0, 0))
                     os.kill(process.pid, signal.SIGWINCH)
                     read_for()
-                    assert (tool_path in ''.join(output())) == (mode == 'first'), screen
+                    body = ''.join(line.removeprefix('│ ').removesuffix(' │').rstrip() for line in output())
+                    assert (tool_path in body) == (mode == 'first'), screen
                     columns = 80
                     screen.clear()
                     fcntl.ioctl(master, termios.TIOCSWINSZ,
@@ -386,15 +390,16 @@ def main(binary):
                     wait_for(f'Set ui.tools = {display}.')
                     found = set()
                     answer_found = False
-                    for _ in range(8):
-                        visible = '\n'.join(output())
+                    # Include the last output row and overlap pages so
+                    # the pinned Activity header cannot cover a result.
+                    for _ in range(14):
+                        visible = '\n'.join(screen.get(row, '') for row in range(2, rows - 1))
                         found.update(re.findall(r'TOOL_ROW\d', visible))
                         answer_found |= 'TOOL_ANSWER' in visible
-                        previous = output()
-                        send('\x1b[5~')
-                        read_for(.1)
-                        if output() == previous:
+                        if '↑ 0%' in screen[rows - 1]:
                             break
+                        send('\x1b[<64;5;5M' * 10)
+                        read_for(.1)
                     assert found == {f'TOOL_ROW{i}' for i in range(count)}, (display, found, screen)
                     assert answer_found, (display, screen)
                     send('\x0c')
@@ -466,7 +471,8 @@ def main(binary):
                 wait_for('↑ 0%')
                 assert '↑ 0%' in screen[rows - 1], screen
                 assert not scrollbar_spans, scrollbar_spans
-                send('\x1b[62;6u')
+                column = screen[rows - 1].index('%') + 1
+                send(f'\x1b[<0;{column};{rows-1}M\x1b[<0;{column};{rows-1}m')
                 wait_for('ROW69')
                 assert not re.search(r'↑ \d+%', screen[rows - 1]), screen
                 # Keep coverage for users who explicitly enable the scrollbar.

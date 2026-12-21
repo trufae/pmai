@@ -53,6 +53,9 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
   private var voiceConversation: String?
   private var voiceParentConversation: String?
   private var statusText = ""
+  // One-based cells of the visible position labels, excluding clipped hints.
+  private var statusPositionCells: Range<Int>?
+  private var viewPositionCells: Range<Int>?
   private var statusNeedsAttention = false
   /// The rotating tab-completion options for the status row.
   private var completionMenu: CompletionMenu?
@@ -464,7 +467,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
   }
 
   func configureHistory(
-    window: ChatHistoryWindow?, totalCount: Int, loader: @escaping @Sendable (Bool) -> Void
+    window: ChatHistoryWindow?, totalCount: Int, loader: @escaping @Sendable (TerminalHistoryPage) -> Void
   ) {
     lock.withLock {
       let conversation = outputConversation
@@ -860,7 +863,9 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
   }
 
   func handleMouse(_ event: TerminalMouseEvent, allowViewFocus: Bool) -> TerminalMouseSelection? {
-    if case .press = event.action { dismissSelection() }
+    // A routine click on a tab or a disclosure must not repaint the
+    // entire old viewport before navigating to the new one.
+    if case .press = event.action, lock.withLock({ textSelection != nil }) { dismissSelection() }
     if event.row <= 2 {
       let (handled, selection) = handleTabMouse(event)
       if handled { return selection }
@@ -870,7 +875,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       if !horizontal { scrollOutput(wheel: direction, pages: 0, toEnd: nil, mouse: event) }
       return nil
     }
-    var historyRequest: (loader: @Sendable (Bool) -> Void, earlier: Bool)?
+    var historyRequest: (loader: @Sendable (TerminalHistoryPage) -> Void, page: TerminalHistoryPage)?
     var viewSelection: TerminalMouseSelection?
     lock.withLock {
       guard active, ui.mode == .buffer else { return }
@@ -885,7 +890,23 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
         }
       default: break
       }
+      if case .press = event.action, event.row == statusRow,
+        statusPositionCells?.contains(event.column) == true
+      {
+        let conversation = outputConversation
+        conversation.transcript.follow()
+        if conversation.historyWindow?.hasLater == true, let loader = conversation.historyLoader {
+          historyRequest = (loader, .latest)
+        }
+        drawScrollFrame(.main)
+        return
+      }
       if case .press = event.action, viewHeight > 0, isInViewFooter(event) {
+        if viewPositionCells?.contains(event.column) == true {
+          view?.buffer.follow()
+          drawScrollFrame(.view)
+          return
+        }
         let offset = event.column - viewColumn
         if offset < viewPickerButton.count, let view, let tab = chatTabs.selected {
           viewSeparatorDrag = nil
@@ -904,10 +925,10 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
           let window = conversation.historyWindow, let loader = conversation.historyLoader
         {
           if event.row <= outputOrigin, conversation.transcript.isAtBeginning, window.hasEarlier {
-            historyRequest = (loader, true)
+            historyRequest = (loader, .earlier)
           } else if event.row >= regionBottom, conversation.transcript.isFollowing, window.hasLater
           {
-            historyRequest = (loader, false)
+            historyRequest = (loader, .later)
           }
         }
         return
@@ -959,7 +980,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
         return
       }
     }
-    if let historyRequest { historyRequest.loader(historyRequest.earlier) }
+    if let historyRequest { historyRequest.loader(historyRequest.page) }
     return viewSelection
   }
 
@@ -1919,7 +1940,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
   }
 
   private func scrollOutput(wheel: Int, pages: Int, toEnd: Bool?, mouse: TerminalMouseEvent? = nil) {
-    var historyRequest: (loader: @Sendable (Bool) -> Void, earlier: Bool)?
+    var historyRequest: (loader: @Sendable (TerminalHistoryPage) -> Void, page: TerminalHistoryPage)?
     lock.withLock {
       guard active, ui.mode == .buffer else { return }
       refreshSize()
@@ -1952,8 +1973,8 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       let conversation = outputConversation
       if !inView, let window = conversation.historyWindow, let loader = conversation.historyLoader {
         let direction = toEnd.map { $0 ? 1 : -1 } ?? (wheel + pages)
-        if direction < 0, transcript.isAtBeginning, window.hasEarlier { historyRequest = (loader, true) }
-        if direction > 0, transcript.isFollowing, window.hasLater { historyRequest = (loader, false) }
+        if direction < 0, transcript.isAtBeginning, window.hasEarlier { historyRequest = (loader, .earlier) }
+        if direction > 0, transcript.isFollowing, window.hasLater { historyRequest = (loader, .later) }
       }
       if changed {
         let panes: Panes = inView ? .view : .main
@@ -1964,7 +1985,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
         }
       }
     }
-    if let historyRequest { historyRequest.loader(historyRequest.earlier) }
+    if let historyRequest { historyRequest.loader(historyRequest.page) }
   }
 
   func drawSeparator(styled: String?) {
@@ -2586,10 +2607,11 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       ? " · Space layout · Enter fullscreen · / search · j/k scroll · J/K page · g/G top/bottom · v/V resize · q close · Tab prompt"
       : (sessions ? "" : " · Tab on empty prompt")
     let resizeHint = isVerticalView ? "" : " · drag to resize"
-    let position = view!.buffer.isFollowing ? ""
-      : " · \(view!.buffer.scrollPercentage(width: width, height: contentHeight))%"
-    let details = isVerticalView ? " · \(focus)\(position)" : "\(position) · \(focus)"
-    let label = "── view: \(view?.title ?? "")\(details)\(controls)\(resizeHint) ──"
+    let percent = view!.buffer.isFollowing ? ""
+      : "\(view!.buffer.scrollPercentage(width: width, height: contentHeight))%"
+    let position = percent.isEmpty ? "" : " · " + percent
+    let title = "── view: \(view?.title ?? "")" + (isVerticalView ? " · \(focus)" : "")
+    let label = title + position + (isVerticalView ? "" : " · \(focus)") + controls + resizeHint + " ──"
     let separatorWidth = viewColumns
     let layoutButton = viewLayoutButton
     let suffix = layoutButton.isEmpty ? "" : " " + layoutButton
@@ -2597,6 +2619,11 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     let pickerButton = viewPickerButton
     let prefix = !pickerButton.isEmpty && labelWidth > pickerButton.count ? pickerButton + " " : pickerButton
     let text = prefix + Self.truncated(label, width: labelWidth - prefix.count)
+    viewPositionCells = nil
+    if !position.isEmpty, text.hasPrefix(prefix + title + position) {
+      let start = viewColumn + Self.displayWidth(prefix + title + " · ")
+      viewPositionCells = start..<(start + percent.count)
+    }
     let padded = text + String(repeating: " ", count: max(0, labelWidth - Self.displayWidth(text))) + suffix
     let background = TerminalLineEditor.backgroundColorCode(focused ? ui.selectionBackground : ui.backgroundLine)
     let foreground = TerminalLineEditor.foregroundColorCode(focused ? ui.selectionForeground : ui.foreground)
@@ -2731,12 +2758,13 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       timer = ""
       activitySecond = nil
     }
-    let scrollHint = TerminalConversationScope.$id.withValue(nil) {
+    let indicator = TerminalConversationScope.$id.withValue(nil) {
       guard ui.mode == .buffer, !transcript.isFollowing else { return "" }
       let percent = transcript.scrollPercentage(
         width: paneContentWidth(inView: false), height: outputHeight)
-      return " ↑ \(percent)% · "
+      return "↑ \(percent)%"
     }
+    let scrollHint = indicator.isEmpty ? "" : " " + indicator + " · "
     let right = Self.truncated(timer, width: width)
     // Keep the activity indicator in the same cell when the scroll hint appears.
     let leftWidth = max(0, width - Self.displayWidth(right))
@@ -2748,6 +2776,11 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     let labelWidth = max(0, leftWidth - Self.displayWidth(prefix))
     let thinking = menu == nil ? thinkingStatus(width: labelWidth - Self.displayWidth(hints)) : nil
     let label = Self.truncated(hints + (thinking ?? String(statusText.dropFirst())) + " ", width: labelWidth)
+    statusPositionCells = nil
+    if menu == nil, !indicator.isEmpty, label.hasPrefix(selectionHint + " " + indicator) {
+      let start = 1 + Self.displayWidth(prefix + selectionHint + " ")
+      statusPositionCells = start..<(start + Self.displayWidth(indicator))
+    }
     let left = prefix + label
     let content = left + String(repeating: " ", count: max(0,
       width - Self.displayWidth(left) - Self.displayWidth(right))) + right
