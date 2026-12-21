@@ -134,7 +134,7 @@ struct MacChatView: View {
         ScrollView {
           // A bounded eager stack avoids stale height estimates for streaming bubbles.
           VStack(alignment: .leading, spacing: 18) {
-            if conversation.messageRuns.isEmpty, conversation.connecting, conversation.sessionID != nil {
+            if conversation.messageRuns.isEmpty, conversation.openingHistory {
               ProgressView("Opening conversation…").controlSize(.small).padding(.vertical, 28)
             } else if conversation.messageRuns.isEmpty {
               VStack(alignment: .leading, spacing: 12) {

@@ -14,9 +14,27 @@ final class MacBackend {
   var hosts: [ACPRemoteHost] = []
   var boxes: [ProjectBox] = []
   private var boxSessions: [UUID: [ACPSessionInfo]] = [:]
-  var conversations: [MacConversation] = []
+  private(set) var conversations: [MacConversation] = []
+  let workspaces = NSHashTable<MacWorkspace>.weakObjects()
+  @ObservationIgnored var sidebarCache: MacSidebar.PreparedSessions?
+
+  func addConversation(_ chat: MacConversation) {
+    conversations.append(chat)
+  }
+
+  func removeConversations(where matches: (MacConversation) -> Bool) {
+    // A chat may also be selected in another window or a reopenable tab.
+    for workspace in workspaces.allObjects {
+      workspace.clearSelection(where: matches)
+    }
+    conversations.removeAll(where: matches)
+  }
+
   var snapshots: [UUID?: ACPWorkspaceSnapshot] = [:] {
-    didSet { snapshotRevision += 1 }
+    didSet {
+      sidebarCache = nil
+      snapshotRevision += 1
+    }
   }
   private(set) var snapshotRevision = 0
   private var refreshIDs: [UUID?: UUID] = [:]

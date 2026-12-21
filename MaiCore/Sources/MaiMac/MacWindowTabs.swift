@@ -87,8 +87,12 @@ final class MacWindowTabs: NSObject {
       window.toolbarStyle = .unified
       let controller = NSWindowController(window: window)
       attach(window, launch: launch, requestID: nil, controller: controller)
-      window.contentViewController = NSHostingController(rootView:
+      let content = NSHostingController(rootView:
         MacWorkspaceContent(tabs: self, launch: launch, requestID: nil))
+      // The parent supplies the frame and the window already has a minimum.
+      // Avoid measuring the entire workspace for a preferred tab size.
+      content.sizingOptions = []
+      window.contentViewController = content
       parent.addTabbedWindow(window, ordered: .above)
       window.makeKeyAndOrderFront(nil)
       return

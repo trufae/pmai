@@ -23,13 +23,20 @@ final class MacWorkspace {
   var snapshot: ACPWorkspaceSnapshot {
     backend.snapshots[hostID] ?? .init()
   }
-  var conversations: [MacConversation] {
-    get { backend.conversations }
-    set { backend.conversations = newValue }
+  var conversations: [MacConversation] { backend.conversations }
+  // Observing a selection must not subscribe the whole window to new chats.
+  private var currentChat: MacConversation?
+  var selectedID: UUID? { currentChat?.id }
+
+  private func resetSelection() {
+    closeIncognito()
+    currentChat = nil
   }
-  var selectedID: UUID? {
-    didSet { if selectedID != oldValue { closeIncognito() } }
+
+  func clearSelection(where matches: (MacConversation) -> Bool) {
+    if let currentChat, matches(currentChat) { self.currentChat = nil }
   }
+
   private(set) var incognitoConversation: MacConversation?
   var search = ""
   var focusConversationSearch = false
@@ -51,6 +58,7 @@ final class MacWorkspace {
     self.backend = backend
     let source = source ?? backend.activeWorkspace
     inheritedLocation = source != nil
+    backend.workspaces.add(self)
     if let source {
       hostID = source.hostID
       cwd = source.cwd
@@ -60,7 +68,7 @@ final class MacWorkspace {
     }
   }
 
-  var selected: MacConversation? { incognitoConversation ?? conversations.first { $0.id == selectedID } }
+  var selected: MacConversation? { incognitoConversation ?? currentChat }
   var host: ACPRemoteHost? { hosts.first { $0.id == hostID } }
   var hostName: String { host?.name ?? "This Mac" }
   var inspectorLocation: MacWorkspaceLocation? {
@@ -152,7 +160,7 @@ final class MacWorkspace {
       if target != nil, host == nil {
         hostID = nil
         cwd = ""
-        selectedID = nil
+        resetSelection()
         try await backend.refresh(hostID: nil)
         guard refreshRequest?.id == request, revision == navigationRevision else { return }
       }
@@ -176,7 +184,7 @@ final class MacWorkspace {
     navigationRevision += 1
     hostID = id
     cwd = snapshot.folders.first?.cwd ?? host?.cwd ?? ""
-    selectedID = nil
+    resetSelection()
     remember()
     selectionRefresh?.cancel()
     selectionRefresh = Task { [weak self] in await self?.refresh(force: true) }
@@ -190,7 +198,7 @@ final class MacWorkspace {
     if cwd == path { return }
     navigationRevision += 1
     cwd = path
-    selectedID = nil
+    resetSelection()
     remember()
   }
 
@@ -209,7 +217,7 @@ final class MacWorkspace {
       sidebarSection = .conversations
       search = ""
       showArchived = false
-      selectedID = nil
+      resetSelection()
       Task { await refresh() }
     } catch { self.error = error.localizedDescription }
   }
@@ -222,7 +230,7 @@ final class MacWorkspace {
     if let info, let existing = conversations.first(where: {
       $0.hostID == hostID && $0.sessionID == info.sessionID && $0.cwd == info.cwd
     }) {
-      selectedID = existing.id
+      currentChat = existing
       remember()
       return
     }
@@ -238,8 +246,8 @@ final class MacWorkspace {
         catch { self?.error = error.localizedDescription }
       }
     }
-    conversations.append(conversation)
-    selectedID = conversation.id
+    backend.addConversation(conversation)
+    currentChat = conversation
     remember()
     if let forkPrompt {
       conversation.connectFork(prompt: forkPrompt, attachments: attachments, preparing: prepare)
@@ -273,7 +281,7 @@ final class MacWorkspace {
   func select(_ conversation: MacConversation) {
     guard !busy else { return }
     closeIncognito()
-    selectedID = conversation.id
+    currentChat = conversation
     sidebarSection = .conversations
     remember()
   }
@@ -323,8 +331,7 @@ final class MacWorkspace {
           if action == .rename, let title { chat?.title = title }
           if action == .delete || action == .archive || action == .move, let chat {
             await chat.close()
-            conversations.removeAll { $0.id == chat.id }
-            if selectedID == chat.id { selectedID = nil }
+            backend.removeConversations { $0.id == chat.id }
           }
           if action == .fork { fork = result }
         } catch {
@@ -345,8 +352,7 @@ final class MacWorkspace {
     busy = true
     Task {
       await chat.close()
-      conversations.removeAll { $0.id == chat.id }
-      if selectedID == chat.id { selectedID = nil }
+      backend.removeConversations { $0.id == chat.id }
       busy = false
       await refresh()
     }
@@ -370,11 +376,11 @@ final class MacWorkspace {
         for chat in conversations where chat.hostID == host.id { await chat.close() }
         try await backend.withHostStore { try $0.remove(host) }
         backend.snapshots[host.id] = nil
-        conversations.removeAll { $0.hostID == host.id }
+        backend.removeConversations { $0.hostID == host.id }
         if hostID == host.id {
           hostID = nil
           cwd = ""
-          selectedID = nil
+          resetSelection()
         }
         sidebarSection = .hosts
       } catch {
@@ -414,7 +420,7 @@ final class MacWorkspace {
     Task {
       do {
         for chat in affected { await chat.close() }
-        conversations.removeAll { chat in affected.contains(where: { $0.id == chat.id }) }
+        backend.removeConversations { chat in affected.contains(where: { $0.id == chat.id }) }
         let arguments = [action] + (configuration.map { ["--config", $0.path] } ?? [])
         let result = try await BoxCLI.run(arguments, home: home,
           directory: URL(fileURLWithPath: folder.cwd), environment: MacCLI.environment)
@@ -426,7 +432,7 @@ final class MacWorkspace {
       } catch { self.error = error.localizedDescription }
       busy = false
       await refresh()
-      selectedID = nil
+      resetSelection()
       if ["create", "on", "off"].contains(action) { newChat() }
     }
   }
@@ -450,8 +456,8 @@ final class MacWorkspace {
         if let project = try home.loadProject(atWorkingDirectory: URL(fileURLWithPath: folder.cwd)) {
           _ = try home.forgetProject(id: project.id)
         }
-        conversations.removeAll { $0.hostID == nil && $0.cwd == folder.cwd }
-        if cwd == folder.cwd { cwd = ""; selectedID = nil }
+        backend.removeConversations { $0.hostID == nil && $0.cwd == folder.cwd }
+        if cwd == folder.cwd { cwd = ""; resetSelection() }
         sidebarSection = .folders
       } catch { self.error = error.localizedDescription }
       busy = false
@@ -559,7 +565,7 @@ final class MacWorkspace {
     try await backend.readHosts()
     hostID = host.id
     cwd = host.cwd
-    selectedID = nil
+    resetSelection()
     sidebarSection = .folders
     search = ""
     showArchived = false

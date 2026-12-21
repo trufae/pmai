@@ -88,6 +88,7 @@ final class MacConversation: Identifiable {
   }
   var importingAttachments = false
   private(set) var connecting = false
+  private(set) var openingHistory = false
   private(set) var sendOnConnect = false
   private var hasInput: Bool {
     !importingAttachments && (!attachments.isEmpty || draft.contains { !$0.isWhitespace })
@@ -165,7 +166,9 @@ final class MacConversation: Identifiable {
   func connect(preparing prepareClient: @escaping @MainActor () async throws -> any RemoteSessionClient) {
     guard !connected, !busy, !closing else { return }
     connecting = true
+    openingHistory = sessionID != nil
     perform {
+      defer { self.openingHistory = false }
       let client = try await prepareClient()
       guard !self.closing, !Task.isCancelled else {
         await client.disconnect()
@@ -182,16 +185,31 @@ final class MacConversation: Identifiable {
       }
       self.loadingMessages = nil
       if let draftKey = self.draftKey { UserDefaults.standard.set(self.draft, forKey: draftKey) }
-      self.options = try await client.configurationOptions()
-      self.prompts = try await client.promptCatalog()
-      self.canEditMessages = await client.messageEditingSupported()
-      self.canPinMessages = await client.messagePinningSupported()
-      self.canRateMessages = await client.messageRatingSupported()
-      self.canRewind = await client.historyRewindSupported()
-      self.canEditAgentProfiles = await (client as? ACPClient)?.agentProfilesSupported() ?? false
-      try await self.refreshAgentProfiles()
-      self.canManageAgents = await (client as? ACPClient)?.agentManagementSupported() ?? false
-      self.canUseVoiceAgent = await (client as? ACPClient)?.voiceSupported() ?? false
+      // Fetch independent metadata together, then publish it in one UI turn.
+      // Reading profiles can change the options returned by the ACP client.
+      async let catalog = client.promptCatalog()
+      let acp = client as? ACPClient
+      let editable = await acp?.agentProfilesSupported() ?? false
+      let profiles = editable ? try await acp?.agentProfiles() : nil
+      let editing = await client.messageEditingSupported()
+      let pinning = await client.messagePinningSupported()
+      let rating = await client.messageRatingSupported()
+      let rewind = await client.historyRewindSupported()
+      let management = await acp?.agentManagementSupported() ?? false
+      let voice = await acp?.voiceSupported() ?? false
+      let prompts = try await catalog
+      let options = try await client.configurationOptions()
+      try Task.checkCancellation()
+      self.options = options
+      self.prompts = prompts
+      self.canEditMessages = editing
+      self.canPinMessages = pinning
+      self.canRateMessages = rating
+      self.canRewind = rewind
+      self.canEditAgentProfiles = editable
+      self.agentProfiles = profiles
+      self.canManageAgents = management
+      self.canUseVoiceAgent = voice
       self.connected = true
       self.status = "Ready"
     }

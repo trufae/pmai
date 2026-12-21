@@ -9,21 +9,27 @@ struct MacSidebar: View {
   @State private var confirmation: SidebarConfirmation?
   @State private var selectedSessionIDs = Set<String>()
   @FocusState private var searchFocused: Bool
-  @State private var prepared: (request: SessionRequest, results: SessionResults)?
+  typealias PreparedSessions = (request: SessionRequest, results: SessionResults)
+  @State private var prepared: PreparedSessions?
 
-  private struct SessionScope: Equatable, Sendable {
+  init(workspace: MacWorkspace) {
+    self.workspace = workspace
+    _prepared = State(initialValue: workspace.backend.sidebarCache)
+  }
+
+  struct SessionScope: Equatable, Sendable {
     let host: UUID?
     let cwd: String
     let archived: Bool
   }
 
-  private struct SessionRequest: Equatable, Sendable {
+  struct SessionRequest: Equatable, Sendable {
     let scope: SessionScope
     let search: String
     let revision: Int
   }
 
-  private struct SessionResults: Sendable {
+  struct SessionResults: Sendable {
     let listed: Set<String>
     let visible: [ACPSessionInfo]
     let visibleIDs: [String]
@@ -39,7 +45,9 @@ struct MacSidebar: View {
     return .init(scope: scope, search: workspace.search, revision: workspace.backend.snapshotRevision)
   }
 
-  private var results: SessionResults? { prepared?.request.scope == scope ? prepared?.results : nil }
+  private var results: SessionResults? {
+    prepared?.request.scope == scope ? prepared?.results : nil
+  }
   private var sessions: [ACPSessionInfo] { results?.visible ?? [] }
 
   var body: some View {
@@ -115,7 +123,7 @@ struct MacSidebar: View {
   }
 
   private func prepareSessions(for request: SessionRequest?) async {
-    guard let request, self.request == request else { return }
+    guard let request, self.request == request, prepared?.request != request else { return }
     let snapshot = workspace.snapshot
     if !request.search.isEmpty {
       do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
@@ -145,6 +153,8 @@ struct MacSidebar: View {
     } onCancel: { worker.cancel() }
     guard !Task.isCancelled, self.request == request else { return }
     prepared = (request, results)
+    // New tabs usually inherit the same folder. Share only the last unfiltered list.
+    if request.search.isEmpty { workspace.backend.sidebarCache = prepared }
   }
 
   private var selectedSessions: [ACPSessionInfo] {
