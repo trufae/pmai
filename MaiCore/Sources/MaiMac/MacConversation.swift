@@ -61,6 +61,9 @@ final class MacConversation: Identifiable {
   var status = "Connecting…"
   var error: String?
   var permission: JSONValue?
+  var canEditMessages = false
+  var canPinMessages = false
+  var canRateMessages = false
   var canRewind = false
   var canEditAgentProfiles = false
   var agentProfiles: ACPAgentProfiles?
@@ -133,6 +136,9 @@ final class MacConversation: Identifiable {
       if let draftKey = self.draftKey { UserDefaults.standard.set(self.draft, forKey: draftKey) }
       self.options = try await client.configurationOptions()
       self.prompts = try await client.promptCatalog()
+      self.canEditMessages = await client.messageEditingSupported()
+      self.canPinMessages = await client.messagePinningSupported()
+      self.canRateMessages = await client.messageRatingSupported()
       self.canRewind = await client.historyRewindSupported()
       self.canEditAgentProfiles = await (client as? ACPClient)?.agentProfilesSupported() ?? false
       try await self.refreshAgentProfiles()
@@ -365,6 +371,26 @@ final class MacConversation: Identifiable {
     perform {
       self.agentProfiles = try await client.agentProfiles(deleting: id)
       self.options = try await client.configurationOptions()
+    }
+  }
+
+  enum MessageAction {
+    case rate(MessageRating?)
+    case pin(Bool)
+    case edit(String)
+    case delete
+  }
+
+  func apply(_ action: MessageAction, to message: ACPConversationMessage) {
+    guard connected, let client, let id = message.remoteID else { return }
+    perform {
+      switch action {
+      case .rate(let rating): try await client.rateMessage(id, rating: rating)
+      case .pin(let pinned): try await client.setMessagePinned(id, pinned: pinned)
+      case .edit(let text): try await client.editMessage(id, text: text)
+      case .delete: try await client.editMessage(id, text: nil)
+      }
+      self.didChange?()
     }
   }
 

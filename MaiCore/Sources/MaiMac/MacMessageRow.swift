@@ -122,6 +122,9 @@ struct MacMessageRow: View, @MainActor Equatable {
           MacMarkdown(text: message.text, searchQuery: searchQuery, role: message.role).equatable()
             .environment(\.isStreamingResponse,
               message.role == "assistant" && isStreaming && searchQuery.isEmpty)
+          if message.role == "assistant", message.remoteID != nil, !message.hasToolCalls {
+            MacReplyActions(message: message, conversation: conversation)
+          }
         }
       }
     }
@@ -141,6 +144,76 @@ struct MacMessageRow: View, @MainActor Equatable {
       }
     }
     .id("message-\(message.id)")
+  }
+}
+
+private struct MacReplyActions: View {
+  let message: ACPConversationMessage
+  let conversation: MacConversation
+  @State private var confirmingDelete = false
+  @State private var editing = false
+  @State private var draft = ""
+
+  var body: some View {
+    HStack(spacing: 4) {
+      if conversation.canRateMessages {
+        action("Thumbs up", "hand.thumbsup", selected: message.rating == .good) {
+          conversation.apply(.rate(message.rating == .good ? nil : .good), to: message)
+        }
+        action("Thumbs down", "hand.thumbsdown", selected: message.rating == .bad) {
+          conversation.apply(.rate(message.rating == .bad ? nil : .bad), to: message)
+        }
+      }
+      if conversation.canEditMessages {
+        action("Delete reply", "trash") { confirmingDelete = true }
+          .confirmationDialog("Delete this reply?", isPresented: $confirmingDelete, titleVisibility: .visible) {
+            Button("Delete", role: .destructive) { conversation.apply(.delete, to: message) }
+          }
+        action("Edit reply", "pencil") {
+          draft = message.text
+          editing = true
+        }
+        .sheet(isPresented: $editing) {
+          VStack(alignment: .leading, spacing: 12) {
+            Text("Edit reply").font(.headline)
+            TextEditor(text: $draft).font(.body)
+              .frame(minWidth: 420, minHeight: 200)
+            HStack {
+              Spacer()
+              Button("Cancel") { editing = false }.keyboardShortcut(.cancelAction)
+              Button("Save") {
+                conversation.apply(.edit(draft), to: message)
+                editing = false
+              }
+              .keyboardShortcut(.defaultAction)
+              .disabled(draft == message.text || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || conversation.busy || !conversation.connected)
+            }
+          }
+          .padding(20)
+        }
+      }
+      if conversation.canPinMessages {
+        action(message.isPinned ? "Unpin reply" : "Pin reply", "pin", selected: message.isPinned) {
+          conversation.apply(.pin(!message.isPinned), to: message)
+        }
+      }
+    }
+    .disabled(conversation.busy || !conversation.connected)
+  }
+
+  private func action(_ title: String, _ symbol: String, selected: Bool = false,
+    perform: @escaping () -> Void) -> some View {
+    Button(action: perform) {
+      Image(systemName: selected ? symbol + ".fill" : symbol)
+        .frame(width: 24, height: 24)
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.borderless)
+    .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+    .accessibilityLabel(title)
+    .accessibilityAddTraits(selected ? .isSelected : [])
+    .help(title)
   }
 }
 
