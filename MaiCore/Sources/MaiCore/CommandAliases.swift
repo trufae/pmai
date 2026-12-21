@@ -36,7 +36,7 @@ public struct CommandAliasStore: Sendable {
     cwd edit exit export fork help hey highlight history image import job jobs keys
     last longhelp mcp mcps memory model models msg nothink path plugins project projects
     prompt prompts provider providers ps pwd queue quit recover remote reply reset
-    set shell skills stats stop subagents theme then todo tools unthen vdb version
+    set shell skills stats stop subagents theme then thread todo tools unthen vdb version
     view voice
     """.split(whereSeparator: \.isWhitespace).map(String.init))
 

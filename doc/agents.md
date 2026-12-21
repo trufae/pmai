@@ -683,6 +683,13 @@ message there. `/fork` opens the copy ready for your next message.
 `/tab fork TITLE` names the copy, and `/chat fork` opens the copy in the same tab.
 Use `/view forks` to see the conversation tree. See
 [Workspaces](workspaces.md#fork-a-conversation) for forking into another checkout.
+
+Use `/thread` to open a child in the same tab with the focused conversation’s
+pinned messages and last message, in order and without duplicates. It keeps
+system and developer instructions and matching tool calls and results.
+`/thread MESSAGE` also sends the first prompt to the child. Use
+`/subagents parent` to return to the original conversation.
+
 To create an idle child, use `/subagents fork [--empty] [TITLE]`. The `--empty`
 option starts it with just the settings and system instructions. Run this
 command from a child to create a nested session.
@@ -760,6 +767,7 @@ can start a new turn when selected.
 /jobs focus [PID|main]        switch input and the buffer to a conversation
 /sessions [list|pick|off|PID|main]  browse or switch sessions in the current tab
 /subagents fork [--empty] [TITLE]   fork into an idle child and switch to it
+/thread [MESSAGE]             start a child with pins and the last message
 /fork [MESSAGE]               copy the current tab's chat and send a message there
 @PID TEXT                     one message to one process, focus unchanged
 @2,3 TEXT or @2 @3 TEXT       one copy of the same message to each process

@@ -118,6 +118,25 @@ public struct AgentTranscript: Codable, Equatable, Sendable {
     }
   }
 
+  /// Start an independent thread from original messages, even if a previous
+  /// context edit excluded a message that the user later pinned.
+  package func threadMessages() -> [AgentMessage] {
+    var keep = Set<Int>()
+    for index in messages.indices {
+      let message = messages[index]
+      if message.isPinned || index == messages.indices.last {
+        keep.formUnion(linkedRemovalIndexes(for: index))
+      } else if message.context?.excluded != true && AgentPromptContext.isInstruction(message) {
+        keep.insert(index)
+      }
+    }
+    return keep.sorted().map { index in
+      var message = messages[index]
+      message.context = nil
+      return message
+    }
+  }
+
   func linkedRemovalIndexes(for index: Int) -> Set<Int> {
     var indexes: Set<Int> = [index]
     var callIDs = Set(messages[index].toolCalls.map(\.id))

@@ -365,6 +365,7 @@ extension MaiCLI {
       ("/edit [TARGET]", "Edit input, prompts, skills, agents, or settings"),
       ("/exit", "Exit the REPL"),
       ("/export FORMAT [PATH]", "Export this chat or a portable archive"),
+      ("/thread [MESSAGE]", "Start a child with pinned messages and the last message"),
       ("/fork [MESSAGE]", "Copy this chat into a new tab and send MESSAGE there"),
       ("/git", "Manage branches and worktrees and count changed lines"),
       ("/goal TASK", "Work toward a goal through delegation and review"),
@@ -525,7 +526,7 @@ extension MaiCLI {
     case "vdb": return vdbHelp
     case "prompt", "prompts": return promptHelp
     case "agents", "agent": return agentsHelp
-    case "subagents", "sessions", "fork": return conversationsHelp
+    case "subagents", "sessions", "fork", "thread": return conversationsHelp
     case "jobs": return jobsHelp
     case "ps": return psHelp
     case "view": return viewHelp

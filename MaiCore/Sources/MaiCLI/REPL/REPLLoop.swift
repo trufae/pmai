@@ -2957,21 +2957,25 @@ extension MaiCLI {
       }
     }
 
+    func mainForkMessages(_ messages: [AgentMessage]) async -> [AgentMessage] {
+      if let turn = activeTurn, let lastSent = turn.sent.last {
+        let transcript = await runtime.supervisor.transcript(turn.pid)
+        // A prompt can arrive while the supervisor still holds the previous turn's transcript.
+        if AgentConversationContext.messages(from: transcript).contains(where: { $0.id == lastSent.id }) {
+          return mergedTranscript(current: messages, sent: turn.sent,
+            result: turn.redactor?.unredact(transcript) ?? transcript)
+        }
+      }
+      return messages
+    }
+
     func snapshotFork(title: String) async -> AgentChat? {
       guard await loadSessionHistory() else { return nil }
       await recordSubagents()
       let source = session.chat
       var chat = source.forked(title: title)
-      if let turn = activeTurn, let lastSent = turn.sent.last {
-        let transcript = await runtime.supervisor.transcript(turn.pid)
-        // A prompt can arrive while the supervisor still holds the previous turn's transcript.
-        if AgentConversationContext.messages(from: transcript).contains(where: { $0.id == lastSent.id }) {
-          chat.messages = mergedTranscript(current: source.messages, sent: turn.sent,
-            result: turn.redactor?.unredact(transcript) ?? transcript)
-        }
-      }
       chat.messages = AgentTranscriptEditor.answeringUnansweredToolCalls(
-        in: chat.messages, reason: "forked before the tool finished")
+        in: await mainForkMessages(source.messages), reason: "forked before the tool finished")
       workspace.upsert(source)
       return chat
     }
@@ -3456,9 +3460,10 @@ extension MaiCLI {
       }
     }
 
-    func forkSubagent(_ argument: String) async {
-      var title = argument.trimmingCharacters(in: .whitespacesAndNewlines)
-      let empty = title.split(maxSplits: 1, whereSeparator: \.isWhitespace).first == "--empty"
+    func forkSubagent(_ argument: String, thread: Bool = false) async {
+      var title = thread ? (AgentChat.derivedTitle(from: argument) ?? "Thread")
+        : argument.trimmingCharacters(in: .whitespacesAndNewlines)
+      let empty = !thread && title.split(maxSplits: 1, whereSeparator: \.isWhitespace).first == "--empty"
       if empty { title = String(title.dropFirst(7)).trimmingCharacters(in: .whitespacesAndNewlines) }
       let parent: AgentPID
       var request: AgentRequest
@@ -3473,12 +3478,18 @@ extension MaiCLI {
         guard await loadSessionHistory() else { return }
         parent = await mainProcess()
         request = chatRequest()
-        if activeTurn?.chatID == session.id,
+        if thread {
+          request.messages = await mainForkMessages(request.messages)
+        } else if activeTurn?.chatID == session.id,
           let snapshot = await runtime.conversationRequest(for: parent), !snapshot.messages.isEmpty
         {
           request = snapshot
         }
         if activeTurn == nil { await runtime.supervisor.complete(parent) }
+      }
+      if thread {
+        request.messages = AgentTranscript(messages: request.messages).threadMessages()
+        request.goal = nil
       }
       if empty { request.messages = request.messages.filter { $0.role == .system } }
       else {
@@ -3493,6 +3504,7 @@ extension MaiCLI {
       await recordSubagents()
       workspace.upsert(session.chat, selecting: true)
       await saveWorkspace(&workspace, store: store, terminal: terminal, keepingTabs: tabs)
+      if thread, !argument.isEmpty { await deliver(argument, to: .agent(pid), echo: argument) }
     }
 
     func stopVoice() async {
@@ -4068,7 +4080,7 @@ extension MaiCLI {
         let commandFields = text.split(whereSeparator: \Character.isWhitespace).map(String.init)
         let metadataCommands = [
           "/help", "/longhelp", "/history", "/version", "/about", "/then", "/unthen", "/stop", "/hurry", "/view", "/highlight",
-          "/projects", "/project", "/box", "/git", "/remote", "/shell", "/exit", "/quit", "/fork", "/sessions", "/subagents",
+          "/projects", "/project", "/box", "/git", "/remote", "/shell", "/exit", "/quit", "/fork", "/thread", "/sessions", "/subagents",
         ]
         let chatNavigation =
           commandFields.first == "/chat"
@@ -4736,9 +4748,10 @@ extension MaiCLI {
             await releaseIfIdle(workspace: workspace)
             return false
           }
-          if ["/fork", "/subagents", "/sessions"].contains(name) {
+          if ["/fork", "/thread", "/subagents", "/sessions"].contains(name) {
             if name == "/sessions" { await handleSessions(argument) }
             else if name == "/subagents" { await handleSubagents(argument) }
+            else if name == "/thread" { await forkSubagent(argument, thread: true) }
             else if argument.split(maxSplits: 1, whereSeparator: \.isWhitespace).first == "--empty" {
               await forkSubagent(argument)
             } else {
@@ -5718,7 +5731,7 @@ extension MaiCLI {
         let shellInput = remoteShell != nil && modalPrompt(for: session.id) == nil && command != "/remote" && command != "/tab"
         let aliasInput = command == "/alias"
           || (command.map { (try? aliases.load()[String($0.dropFirst())]) != nil } ?? false)
-        if !heredoc, isCommand, command != "/then", command != "/hey", command != "/fork", !aliasInput, !shellInput {
+        if !heredoc, isCommand, command != "/then", command != "/hey", command != "/fork", command != "/thread", !aliasInput, !shellInput {
           do {
             if let syntax = try REPLRedirectSyntax.parse(raw, pasted: pasted) {
               switch syntax.destination {

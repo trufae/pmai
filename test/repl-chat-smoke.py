@@ -100,6 +100,20 @@ path.write_text('Edited in editor: ' + path.read_text())
         assert 'title' not in json.loads(config.read_text())['ui'], 'Legacy title was re-saved'
         assert 'ui.title' not in run(['/set ui.'])[0]
 
+        # Threads keep selected context in a child without trimming the parent.
+        source = [fixture[0], fixture[1] | {'isPinned': True}, fixture[2],
+                  fixture[3], fixture[4] | {'isPinned': True},
+                  message('latest', 'assistant', part('text', 'Latest reply'))]
+        reset(source)
+        run(['/thread', '/msg unpin result', '/thread Follow up'])
+        parent = read_chat(saved)
+        assert parent['messages'] == source, parent
+        child, nested = sorted(parent['subagents'], key=lambda agent: agent['depth'])
+        assert child['messages'] == source[:2] + [fixture[3], fixture[4], source[-1]], child
+        assert nested['parentRunID'] == child['runID'], nested
+        assert nested['messages'][:3] == source[:2] + [source[-1]], nested
+        assert nested['messages'][3]['content'] == [part('text', 'Follow up')], nested
+
         reset()
         output = run(['/clear'])[0]
         assert 'Conversation cleared.' not in output and '\x1b' not in output, output

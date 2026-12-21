@@ -222,6 +222,8 @@ extension MaiCLI {
 
   static let conversationsHelp = """
     /fork [MESSAGE]               Copy this tab's chat into a new tab and send MESSAGE there
+    /thread [MESSAGE]             Open a child of the focused session with pins and the last message
+                                  Optionally send MESSAGE there. /subagents parent returns.
     /tab fork [TITLE]             Copy this tab's chat without sending a message
     /sessions                     Open the session tree sidebar in buffer mode
     /sessions off                 Close the sidebar
