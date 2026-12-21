@@ -1115,7 +1115,7 @@ struct TerminalOutputBuffer {
     }
     let clipsToWidth = clippedPreviewStart.map { index >= $0 } ?? false
     let wrapsWords = wrap == .word && width > 1 && !clipsToWidth
-    if !wrapsWords, highlight.isEmpty, let run = lines[index].glyphs.singleASCIIRun {
+    if highlight.isEmpty, let run = lines[index].glyphs.singleASCIIRun {
       // A single ASCII style run has one cell per byte. Slice entire rows
       // without constructing a String and resolving width for every glyph.
       let styled = run.style.isEmpty ? base : base + Self.reset + base
@@ -1124,7 +1124,20 @@ struct TerminalOutputBuffer {
       let bytes = run.text.utf8
       var start = bytes.startIndex
       while start < bytes.endIndex {
-        let end = bytes.index(start, offsetBy: width, limitedBy: bytes.endIndex) ?? bytes.endIndex
+        var end = bytes.index(start, offsetBy: width, limitedBy: bytes.endIndex) ?? bytes.endIndex
+        if wrapsWords, end < bytes.endIndex {
+          // A split inside a word or its separator moves the entire word.
+          // Preserve leading indentation and hard-wrap overlong words.
+          let trailingSpaces = bytes[bytes.index(before: end)] == 32
+          if (bytes[end] != 32 || (trailingSpaces && bytes[end...].contains(where: { $0 != 32 }))),
+            var separator = bytes[start..<end].lastIndex(of: 32)
+          {
+            while separator > start, bytes[bytes.index(before: separator)] == 32 {
+              bytes.formIndex(before: &separator)
+            }
+            if separator > start { end = separator }
+          }
+        }
         var row = Row(position: Position(line: index, glyph: bytes.distance(from: bytes.startIndex, to: start)),
           text: styled + String(decoding: bytes[start..<end], as: UTF8.self))
         let used = bytes.distance(from: start, to: end)
