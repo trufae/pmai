@@ -196,6 +196,14 @@ extension AgentRuntime {
     return request
   }
 
+  /// The primary model for this run, including automatic routing and provider defaults.
+  package func activeModel(for pid: AgentPID) -> String? {
+    guard let live = liveRequests[pid] else { return nil }
+    let request = currentRequest(live, for: pid)
+    guard let provider = providers[request.provider] else { return nil }
+    return resolvedModel(request.model, for: provider)
+  }
+
   /// Returns the newest settings for one run. Derived workers are rebuilt
   /// from their parent so a `/set`, `/model`, or `/tools` change propagates
   /// through the active tree without flattening named agents' own profiles.

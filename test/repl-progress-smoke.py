@@ -94,6 +94,8 @@ def check(binary, server, *, stream, repl):
                     log.extend(chunk)
                 before = log.decode()
                 assert 'files_read' in before and '✔' in before, before
+                if not repl:
+                    assert before.index('main@local::fixture') < before.index('files_read'), before
                 if stream:
                     assert 'Inspecting the fixture' in before, before
                 server.release.set()
@@ -116,6 +118,12 @@ def check(binary, server, *, stream, repl):
                 if process.stdin:
                     process.stdin.close()
         if not repl:
+            normal = subprocess.run([binary, '-m', 'local::alternate', *args],
+                                    cwd=root, env=env, stdin=subprocess.DEVNULL,
+                                    capture_output=True, text=True, timeout=30)
+            assert normal.returncode == 0, normal.stderr
+            assert normal.stderr.count('main@local::alternate') == 1, normal.stderr
+            assert 'main@local::' not in normal.stdout, normal.stdout
             quiet = subprocess.run([binary, '-q' if stream else '--quiet', *args],
                                    cwd=root, env=env, stdin=subprocess.DEVNULL,
                                    capture_output=True, text=True, timeout=30)

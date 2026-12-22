@@ -101,7 +101,9 @@ extension MaiCLI {
       await terminal.configureRedactor(redactor)
       let turn = Task {
         try await IncognitoChat.$active.withValue(true) {
-          try await runtime.run(submitted) { event in await terminal.consume(event) }
+          try await runtime.run(submitted) { event in
+            await terminal.consume(event, oneShotRuntime: oneShot ? runtime : nil)
+          }
         }
       }
       let registration = interrupts.activate { turn.cancel() }

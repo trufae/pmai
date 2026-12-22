@@ -64,8 +64,9 @@ cat file.c | pmai -i -q "find bugs in this code"
 pmai --vim install
 ```
 
-Use `-q` or `--quiet` for a one-shot prompt to see only the final reply.
-Tools still run and can ask for approval.
+For a one-shot prompt like `pmai commit`, pmai prints the selected
+`agent@provider::model` to stderr before any tool calls. Use `-q` or `--quiet`
+to see only the final reply. Tools still run and can ask for approval.
 
 With a prompt argument, pmai reads piped or redirected input through EOF and
 attaches it to that prompt as `stdin.txt`. Empty input is ignored. Use `-s`

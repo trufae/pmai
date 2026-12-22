@@ -74,7 +74,7 @@ extension MaiCLI {
       let existingProcess = process
       let result = try await FileAccessLog.$current.withValue(session.fileAccessLog) {
         try await runtime.run(submitted, process: existingProcess) { event in
-          await terminal.consume(event)
+          await terminal.consume(event, oneShotRuntime: runtime)
         }
       }
       process = await runtime.supervisor.tree().processes.first { $0.runID == result.runID }?.pid

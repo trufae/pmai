@@ -305,10 +305,19 @@ actor TerminalWriter {
       event, destination: destination, screen: screen, ui: ui, markdown: markdown, redactor: redactor)
   }
 
-  func consume(_ event: AgentEvent, redactor: ContentRedactor? = nil) async {
+  func consume(
+    _ event: AgentEvent, redactor: ContentRedactor? = nil, oneShotRuntime: AgentRuntime? = nil
+  ) async {
     // Streamed text can belong to a turn that ends in a tool call.
     if outputMode == .quiet {
       guard case .finished(let context, _) = event, context.depth == 0 else { return }
+    }
+    if let oneShotRuntime, case .started(let context, let provider) = event,
+      context.depth == 0, let pid = context.pid
+    {
+      let model = await oneShotRuntime.activeModel(for: pid) ?? ""
+      let identity = "\(context.agentID)@\(provider.id)::\(model.isEmpty ? "default" : model)"
+      status(MaiCLI.visibleUITitle(identity), color: .infoForeground)
     }
     let redactor = redactor ?? self.redactor
     let context = event.terminalContext
