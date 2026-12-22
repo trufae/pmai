@@ -177,8 +177,8 @@ jobs:
         with:
           profile: mac-release-native-osize
 
-      # Like the IPA, releases require no private Apple credentials. The app
-      # and DMG use ad hoc signatures, without Developer ID or notarization.
+      # Releases require no private Apple credentials. The app and DMG use ad
+      # hoc signatures, without Developer ID or notarization.
       - name: Build and package release macOS app
         run: make mac-dmg MAC_DMG=build/pmai-macos-${{ matrix.arch }}.dmg
 
@@ -229,100 +229,6 @@ jobs:
           path: pmai-macos-${{ matrix.arch }}.zip
           if-no-files-found: error
 
-  ipa:
-    name: GUI (iOS)
-    runs-on: macos-26
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-
-      - name: Select latest installed Xcode
-        run: |
-          latest=$(ls -d /Applications/Xcode*.app 2>/dev/null \
-            | sort -V | tail -1)
-          if [ -z "$latest" ]; then
-            echo "No Xcode.app found under /Applications" >&2
-            exit 1
-          fi
-          sudo xcode-select -s "$latest/Contents/Developer"
-          xcodebuild -version
-
-      - name: Set up Swift
-        uses: SwiftyLab/setup-swift@d60245579ea3836a3f2fa65ebbe1e8891d577c76 # v1.14.2
-        with:
-          swift-version: swift-${{ env.SWIFT_VERSION }}-RELEASE
-          check-latest: true
-
-      # Standalone toolchains omit ld, which Xcode needs to link manifests.
-      # https://github.com/swiftlang/swift/issues/89035
-      - name: Use Xcode's linker with the Swift toolchain
-        run: |
-          swift_bin="$(dirname "$(xcrun --find swiftc)")"
-          if [ ! -e "$swift_bin/ld" ]; then
-            sudo ln -s "$(xcrun --toolchain XcodeDefault --find ld)" "$swift_bin/ld"
-          fi
-
-      - name: Restore Swift build outputs
-        id: build-cache
-        uses: ./.github/actions/restore-swift-build
-        with:
-          profile: ios-xcode
-          package: aitest
-          rolling: 'true'
-          path: |
-            aitest/.build
-            build/DerivedData/SourcePackages
-            build/DerivedData/CompilationCache.noindex
-
-      # Keep releases independent of private signing credentials. The IPA can
-      # be signed after download with the user's own Apple identity.
-      - name: Build unsigned device app
-        run: |
-          # Keep the SDK's Metal toolchain alongside the selected Swift compiler.
-          swift_toolchain=$TOOLCHAINS
-          unset TOOLCHAINS
-          xcode_clang=$(xcrun --toolchain XcodeDefault --find clang)
-          xcodebuild \
-            -project PocketMai.xcodeproj \
-            -scheme PocketMai \
-            -configuration Release \
-            -destination 'generic/platform=iOS' \
-            -derivedDataPath build/DerivedData \
-            -skipPackagePluginValidation \
-            -skipPackageUpdates \
-            -showBuildTimingSummary \
-            "CC=$xcode_clang" "TOOLCHAINS=$swift_toolchain \$(inherited)" \
-            'OTHER_SWIFT_FLAGS=$(inherited) -Xfrontend -enable-cross-import-overlays' \
-            COMPILATION_CACHE_ENABLE_CACHING=YES \
-            COMPILER_INDEX_STORE_ENABLE=NO ENABLE_CODE_COVERAGE=NO \
-            CODE_SIGNING_ALLOWED=NO \
-            build
-
-      - name: Package IPA
-        run: |
-          set -eu
-          app=build/DerivedData/Build/Products/Release-iphoneos/PocketMai.app
-          test -d "$app"
-
-          package="$RUNNER_TEMP/PocketMai-ipa"
-          mkdir -p "$package/Payload"
-          ditto "$app" "$package/Payload/PocketMai.app"
-
-          safe_tag=$(printf '%s' "$GITHUB_REF_NAME" \
-            | tr -c '[:alnum:]._-' '-')
-          asset="PocketMai-$safe_tag.ipa"
-          ditto -c -k --sequesterRsrc --keepParent "$package/Payload" "$asset"
-          unzip -tqq "$asset"
-
-      - name: Upload IPA artifact
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: pocketmai-ipa
-          path: PocketMai-*.ipa
-          if-no-files-found: error
-
   android-app:
     name: GUI (Android)
     uses: ./.github/workflows/android-app.yml
@@ -336,7 +242,7 @@ jobs:
 
   release:
     name: Publish GitHub release
-    needs: [macos, musl-cli, windows-cli, android-app, ipa]
+    needs: [macos, musl-cli, windows-cli, android-app]
     runs-on: ubuntu-latest
     steps:
       - name: Download release artifacts
@@ -349,7 +255,7 @@ jobs:
       - name: Generate release checksums
         run: |
           cd release-assets
-          sha256sum pmai-*.zip pmai-macos-*.dmg PocketMai-*.ipa PocketMai-Android.apk > SHA256SUMS
+          sha256sum pmai-*.zip pmai-macos-*.dmg PocketMai-Android.apk > SHA256SUMS
 
       - name: Publish GitHub release
         uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
