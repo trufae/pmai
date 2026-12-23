@@ -13,6 +13,11 @@ public struct WebXDCAppInfo: Codable, Identifiable, Sendable, Equatable {
   public var id: UUID
   public var name: String
   public var appDescription: String
+  public enum Origin: String, Codable, Sendable {
+    case created, imported
+  }
+
+  public var origin: Origin?
   public var createdAt: Date
   public var revisions: [WebXDCRevision]
   public var currentRevision: Int
@@ -107,18 +112,21 @@ public struct WebXDCStore: Sendable {
         includingPropertiesForKeys: nil,
         options: [.skipsHiddenFiles])
     else { return [] }
-    return entries.compactMap { entry in
-      guard let data = try? Data(contentsOf: entry.appendingPathComponent(metadataFilename)),
-        let info = try? decoder.decode(WebXDCAppInfo.self, from: data)
-      else { return nil }
-      return info
-    }.sorted { $0.createdAt > $1.createdAt }
+    return entries.compactMap { loadApp(at: $0) }.sorted { $0.createdAt > $1.createdAt }
   }
 
   public func app(id: UUID) -> WebXDCAppInfo? {
-    guard let data = try? Data(contentsOf: appURL(id).appendingPathComponent(metadataFilename)),
-      let info = try? decoder.decode(WebXDCAppInfo.self, from: data)
+    loadApp(at: appURL(id))
+  }
+
+  private func loadApp(at directory: URL) -> WebXDCAppInfo? {
+    guard let data = try? Data(contentsOf: directory.appendingPathComponent(metadataFilename)),
+      var info = try? decoder.decode(WebXDCAppInfo.self, from: data)
     else { return nil }
+    // Older apps only recorded their origin in the initial revision.
+    if info.origin == nil, let first = info.revisions.first, first.number == 1 {
+      info.origin = WebXDCAppInfo.Origin(rawValue: first.note)
+    }
     return info
   }
 
@@ -159,6 +167,7 @@ public struct WebXDCStore: Sendable {
       id: UUID(),
       name: trimmedName,
       appDescription: description.trimmingCharacters(in: .whitespacesAndNewlines),
+      origin: .created,
       createdAt: Date(),
       revisions: [WebXDCRevision(number: 1, date: Date(), note: "created")],
       currentRevision: 1)
@@ -474,6 +483,7 @@ public struct WebXDCStore: Sendable {
       id: UUID(),
       name: name,
       appDescription: description,
+      origin: .imported,
       createdAt: Date(),
       revisions: [WebXDCRevision(number: 1, date: Date(), note: "imported")],
       currentRevision: 1)

@@ -68,6 +68,10 @@ final class WebXDCStoreTests: XCTestCase {
     XCTAssertEqual(store.listApps().map(\.name), ["Game"])
     XCTAssertEqual(try store.readFile(again.app, path: "index.html"), Data("Hello".utf8))
     XCTAssertEqual(try Data(contentsOf: saved), Data("saved move".utf8))
+
+    let edited = try store.writeFile(again.app, path: "style.css", data: Data())
+    try store.deleteOtherRevisions(edited, keeping: edited.currentRevision)
+    XCTAssertEqual(store.app(id: edited.id)?.origin, .imported)
   }
 
   func testInvalidArchiveDoesNotInstallAndPathsCannotEscapeApp() throws {
