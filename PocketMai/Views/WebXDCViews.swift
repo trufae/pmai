@@ -1085,6 +1085,8 @@ struct WebXDCAppsPanel: View {
   @State private var apps: [WebXDCAppInfo] = []
   @State private var showingImporter = false
   @State private var pendingDelete: WebXDCAppInfo?
+  @State private var shareFile: ExportedFile?
+  @State private var shareError: String?
   @State private var errorMessage: String?
 
   var body: some View {
@@ -1098,6 +1100,7 @@ struct WebXDCAppsPanel: View {
             appRow(app)
           }
           .contextMenu {
+            Button("Share", systemImage: "square.and.arrow.up") { shareApp(app) }
             Button(role: .destructive) {
               pendingDelete = app
             } label: {
@@ -1111,7 +1114,8 @@ struct WebXDCAppsPanel: View {
       .navigationDestination(for: UUID.self) { id in
         WebXDCAppDetailView(
           appID: id,
-          importResult: store.pendingWebXDCImports.last { $0.app.id == id }
+          importResult: store.pendingWebXDCImports.last { $0.app.id == id },
+          onShare: shareApp
         ) { reload() }
       }
       .toolbar {
@@ -1159,6 +1163,10 @@ struct WebXDCAppsPanel: View {
         }
       }
     }
+    .sheet(item: $shareFile) { file in
+      ActivityShareSheet(activityItems: [file.url])
+    }
+    .errorAlert("Share failed", message: $shareError)
   }
 
   private var importTypes: [UTType] {
@@ -1200,6 +1208,14 @@ struct WebXDCAppsPanel: View {
 
   private func reload() {
     apps = WebXDCLibrary.listApps()
+  }
+
+  private func shareApp(_ app: WebXDCAppInfo) {
+    do {
+      shareFile = ExportedFile(url: try WebXDCLibrary.exportXDC(app))
+    } catch {
+      shareError = error.localizedDescription
+    }
   }
 
   private func importApp(from url: URL) {
@@ -1361,6 +1377,7 @@ struct WebXDCAppDetailView: View {
 
   let appID: UUID
   let importResult: WebXDCImportResult?
+  let onShare: (WebXDCAppInfo) -> Void
   let onChange: () -> Void
 
   @State private var app: WebXDCAppInfo?
@@ -1369,7 +1386,6 @@ struct WebXDCAppDetailView: View {
   @State private var draftDescription = ""
   @State private var editingFile: WebXDCEditingFile?
   @State private var newFilePath = ""
-  @State private var shareURL: URL?
   @State private var showingImportPrompt: Bool
   @State private var showingPermissions = false
   @State private var showingIconImporter = false
@@ -1378,10 +1394,12 @@ struct WebXDCAppDetailView: View {
   @State private var errorMessage: String?
 
   init(
-    appID: UUID, importResult: WebXDCImportResult? = nil, onChange: @escaping () -> Void = {}
+    appID: UUID, importResult: WebXDCImportResult? = nil,
+    onShare: @escaping (WebXDCAppInfo) -> Void, onChange: @escaping () -> Void = {}
   ) {
     self.appID = appID
     self.importResult = importResult
+    self.onShare = onShare
     self.onChange = onChange
     _showingImportPrompt = State(initialValue: importResult != nil)
   }
@@ -1401,7 +1419,11 @@ struct WebXDCAppDetailView: View {
         WebXDCPermissionsSection(appID: app.id)
         revisionSection(app)
         filesSection(app)
-        actionsSection(app)
+        Section {
+          Button("Delete App", systemImage: "trash", role: .destructive) {
+            showingDeleteConfirmation = true
+          }
+        }
       } else {
         Text("This app is gone.")
           .foregroundStyle(.secondary)
@@ -1409,6 +1431,13 @@ struct WebXDCAppDetailView: View {
     }
     .navigationTitle(app?.name ?? "App")
     .navigationBarTitleDisplayMode(.inline)
+    .toolbar {
+      if let app {
+        ToolbarItem(placement: .topBarTrailing) {
+          Button("Share", systemImage: "square.and.arrow.up") { onShare(app) }
+        }
+      }
+    }
     .onAppear { reload() }
     .alert(importResult?.title ?? "App Imported", isPresented: $showingImportPrompt) {
       Button("Review App", role: .cancel) {}
@@ -1432,11 +1461,6 @@ struct WebXDCAppDetailView: View {
         onSave: { newText in
           saveFile(path: file.path, text: newText)
         })
-    }
-    .sheet(isPresented: shareBinding) {
-      if let shareURL {
-        ActivityShareSheet(activityItems: [shareURL])
-      }
     }
     .fileImporter(
       isPresented: $showingIconImporter,
@@ -1463,12 +1487,6 @@ struct WebXDCAppDetailView: View {
       Text("Only the selected revision will remain, and it will become revision 1.")
     }
     .errorAlert("Something went wrong", message: $errorMessage)
-  }
-
-  private var shareBinding: Binding<Bool> {
-    Binding(
-      get: { shareURL != nil },
-      set: { if !$0 { shareURL = nil } })
   }
 
   @ViewBuilder
@@ -1567,24 +1585,6 @@ struct WebXDCAppDetailView: View {
       Text("Editing a file snapshots the app into a new revision first.")
         .font(.caption2)
         .foregroundStyle(.secondary)
-    }
-  }
-
-  @ViewBuilder
-  private func actionsSection(_ app: WebXDCAppInfo) -> some View {
-    Section {
-      Button {
-        exportApp(app)
-      } label: {
-        Label("Export .xdc", systemImage: "square.and.arrow.up")
-      }
-      Button(role: .destructive) {
-        showingDeleteConfirmation = true
-      } label: {
-        Label("Delete App", systemImage: "trash")
-      }
-    } footer: {
-      Text("Exported .xdc files can be shared and used in Delta Chat or another PocketMai.")
     }
   }
 
@@ -1706,14 +1706,6 @@ struct WebXDCAppDetailView: View {
     do {
       _ = try WebXDCLibrary.deleteOtherRevisions(app, keeping: app.currentRevision)
       reload()
-    } catch {
-      errorMessage = error.localizedDescription
-    }
-  }
-
-  private func exportApp(_ app: WebXDCAppInfo) {
-    do {
-      shareURL = try WebXDCLibrary.exportXDC(app)
     } catch {
       errorMessage = error.localizedDescription
     }
