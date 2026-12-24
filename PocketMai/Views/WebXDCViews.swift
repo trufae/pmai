@@ -1698,7 +1698,7 @@ private struct WebXDCFilesView: View {
     let path = newFilePath.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !path.isEmpty else { return }
     update {
-      let updated = try WebXDCLibrary.writeFile(app, path: path, data: Data())
+      let updated = try WebXDCLibrary.writeFile(app, path: path, data: Data(), overwrite: false)
       newFilePath = ""
       return updated
     }

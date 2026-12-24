@@ -266,34 +266,34 @@ public struct WebXDCStore: Sendable {
       throw WebXDCError.message("Revision \(revision) does not exist.")
     }
 
-    let appRoot = appURL(app.id)
+    let files = FileManager.default
     let keptURL = revisionURL(app, revision: revision)
+    guard files.fileExists(atPath: keptURL.path) else {
+      throw WebXDCError.message("Revision \(revision) is missing.")
+    }
     let canonicalURL = revisionURL(app, revision: 1)
-    let temporaryURL =
-      appRoot
-      .appendingPathComponent(".rev-\(revision)-keep-\(UUID().uuidString)", isDirectory: true)
-
-    if revision != 1 {
-      try FileManager.default.moveItem(at: keptURL, to: temporaryURL)
-    }
-
-    for oldRevision in app.revisions {
-      if oldRevision.number == revision && revision == 1 {
-        continue
-      }
-      let oldURL = revisionURL(app, revision: oldRevision.number)
-      try? FileManager.default.removeItem(at: oldURL)
-    }
-
-    if revision != 1 {
-      try FileManager.default.moveItem(at: temporaryURL, to: canonicalURL)
-    }
-
-    app.revisions = [
-      WebXDCRevision(number: 1, date: keptRevision.date, note: "created")
-    ]
+    let backup = appURL(app.id).appendingPathComponent(".rev-1-\(UUID().uuidString)")
+    let oldRevisions = app.revisions
+    app.revisions = [WebXDCRevision(number: 1, date: keptRevision.date, note: keptRevision.note)]
     app.currentRevision = 1
-    try save(app)
+
+    // Keep the old directories recoverable until app.json commits the change.
+    let replaceFirst = revision != 1 && files.fileExists(atPath: canonicalURL.path)
+    if replaceFirst { try files.moveItem(at: canonicalURL, to: backup) }
+    do {
+      if revision != 1 { try files.moveItem(at: keptURL, to: canonicalURL) }
+      do { try save(app) } catch {
+        if revision != 1 { try files.moveItem(at: canonicalURL, to: keptURL) }
+        throw error
+      }
+    } catch {
+      if replaceFirst { try files.moveItem(at: backup, to: canonicalURL) }
+      throw error
+    }
+    if replaceFirst { try? files.removeItem(at: backup) }
+    for old in oldRevisions where old.number != 1 && old.number != revision {
+      try? files.removeItem(at: revisionURL(app, revision: old.number))
+    }
     return app
   }
 
@@ -342,13 +342,18 @@ public struct WebXDCStore: Sendable {
 
   /// Writes a file into a fresh revision copied from the current one.
   @discardableResult
-  public func writeFile(_ app: WebXDCAppInfo, path: String, data: Data) throws -> WebXDCAppInfo {
+  public func writeFile(_ app: WebXDCAppInfo, path: String, data: Data, overwrite: Bool = true) throws
+    -> WebXDCAppInfo
+  {
     let relative = try validatedRelativePath(path)
     guard data.count <= maxFileBytes else {
       throw WebXDCError.message("Files are limited to \(maxFileBytes) bytes.")
     }
     let isNew = !FileManager.default.fileExists(
       atPath: currentRevisionURL(app).appendingPathComponent(relative).path)
+    guard isNew || overwrite else {
+      throw WebXDCError.message("File '\(relative)' already exists.")
+    }
     if isNew, listFiles(app).count >= maxAppFiles {
       throw WebXDCError.message("An app is limited to \(maxAppFiles) files.")
     }

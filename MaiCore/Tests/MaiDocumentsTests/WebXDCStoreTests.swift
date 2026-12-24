@@ -69,9 +69,29 @@ final class WebXDCStoreTests: XCTestCase {
     XCTAssertEqual(try store.readFile(again.app, path: "index.html"), Data("Hello".utf8))
     XCTAssertEqual(try Data(contentsOf: saved), Data("saved move".utf8))
 
-    let edited = try store.writeFile(again.app, path: "style.css", data: Data())
+    XCTAssertThrowsError(try store.writeFile(again.app, path: " index.html ", data: Data(), overwrite: false))
+    XCTAssertEqual(store.app(id: again.app.id)?.revisions.count, 1)
+    let edited = try store.writeFile(again.app, path: "style.css", data: Data(), overwrite: false)
     try store.deleteOtherRevisions(edited, keeping: edited.currentRevision)
-    XCTAssertEqual(store.app(id: edited.id)?.origin, .imported)
+    let kept = try XCTUnwrap(store.app(id: edited.id))
+    XCTAssertEqual(kept.origin, .imported)
+    XCTAssertEqual(kept.currentRevisionInfo?.note, "add style.css")
+    XCTAssertEqual(try store.readFile(kept, path: "index.html"), Data("Hello".utf8))
+  }
+
+  func testFailedPruneKeepsBothRevisions() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = WebXDCStore(rootURL: root)
+    let app = try store.createApp(name: "Demo", description: "", indexHTML: "Original")
+    let edited = try store.writeFile(app, path: "index.html", data: Data("Edited".utf8))
+    // Force the metadata write to fail even when tests run as root.
+    let metadata = store.appURL(app.id).appendingPathComponent("app.json")
+    try FileManager.default.removeItem(at: metadata)
+    try FileManager.default.createDirectory(at: metadata, withIntermediateDirectories: false)
+    XCTAssertThrowsError(try store.deleteOtherRevisions(edited, keeping: edited.currentRevision))
+    XCTAssertEqual(try store.readFile(app, path: "index.html"), Data("Original".utf8))
+    XCTAssertEqual(try store.readFile(edited, path: "index.html"), Data("Edited".utf8))
   }
 
   func testInvalidArchiveDoesNotInstallAndPathsCannotEscapeApp() throws {
