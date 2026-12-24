@@ -47,10 +47,10 @@ def main():
         parser.error(f'Update suite ownership: unlisted={found-known}, missing={known-found}')
     env = os.environ.copy()
     env.pop('PMAI_TEST_PROFILE', None)
-    build_args = ['--package-path', str(ROOT / 'MaiCore'),
-                  '--disable-index-store', '--disable-prefetching']
+    build_args = ['--package-path', str(ROOT / 'MaiCore'), '--disable-prefetching']
+    # Swift Build needs the index store to discover XCTest cases outside Darwin.
     if sys.platform == 'darwin':
-        build_args += ['--build-system', 'native', '--jobs', '2']
+        build_args += ['--disable-index-store', '--build-system', 'native', '--jobs', '2']
     swift = [env.get('SWIFT', 'swift'), 'test', *build_args]
     if args.profile in ('core', 'chat', 'documents', 'mobile', 'acp', 'http'):
         env['PMAI_TEST_PROFILE'] = args.profile
@@ -69,6 +69,8 @@ def main():
             return
         env['PMAI_TESTS_BUILT'] = '1'
     if not args.skip_build:
+        if sys.platform != 'darwin' and args.profile != 'full':
+            build_args.append('--disable-index-store')
         subprocess.run([env.get('SWIFT', 'swift'), 'build', *build_args, '--product', 'pmai'],
                        cwd=ROOT, env=env, check=True)
     binary = args.binary.resolve()
