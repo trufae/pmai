@@ -1086,7 +1086,7 @@ struct WebXDCAppsPanel: View {
   @State private var showingImporter = false
   @State private var pendingDelete: WebXDCAppInfo?
   @State private var shareFile: ExportedFile?
-  @State private var shareError: String?
+  @State private var isSharing = false
   @State private var errorMessage: String?
 
   var body: some View {
@@ -1145,14 +1145,15 @@ struct WebXDCAppsPanel: View {
       ) { app in
         Button("Cancel", role: .cancel) { pendingDelete = nil }
         Button("Delete", role: .destructive) {
-          try? WebXDCLibrary.deleteApp(id: app.id)
+          do {
+            try store.deleteWebXDCApp(id: app.id)
+            reload()
+          } catch { errorMessage = error.localizedDescription }
           pendingDelete = nil
-          reload()
         }
       } message: { app in
         Text("'\(app.name)' and all of its revisions will be removed. This cannot be undone.")
       }
-      .errorAlert("Import failed", message: $errorMessage)
       .onAppear { reload() }
       .onChange(of: store.pendingWebXDCImports, initial: true) { _, results in
         reload()
@@ -1162,10 +1163,11 @@ struct WebXDCAppsPanel: View {
         }
       }
     }
+    .disabled(isSharing)
     .sheet(item: $shareFile) { file in
       ActivityShareSheet(activityItems: [file.url])
     }
-    .errorAlert("Share failed", message: $shareError)
+    .errorAlert("Something went wrong", message: $errorMessage)
   }
 
   private var importTypes: [UTType] {
@@ -1210,10 +1212,16 @@ struct WebXDCAppsPanel: View {
   }
 
   private func shareApp(_ app: WebXDCAppInfo) {
-    do {
-      shareFile = ExportedFile(url: try WebXDCLibrary.exportXDC(app))
-    } catch {
-      shareError = error.localizedDescription
+    guard !isSharing else { return }
+    isSharing = true
+    Task {
+      defer { isSharing = false }
+      do {
+        let url = try await Task.detached(priority: .userInitiated) { [library = WebXDCLibrary] in
+          try library.exportXDC(app)
+        }.value
+        shareFile = ExportedFile(url: url)
+      } catch { errorMessage = error.localizedDescription }
     }
   }
 
@@ -1236,7 +1244,6 @@ struct WebXDCAppIcon: View {
   @State private var renderedImage: UIImage?
 
   var body: some View {
-    let data = WebXDCLibrary.iconData(app)
     Group {
       if let image = renderedImage {
         Image(uiImage: image)
@@ -1250,9 +1257,9 @@ struct WebXDCAppIcon: View {
     .frame(width: size, height: size)
     .background(Color.secondary.opacity(0.12))
     .clipShape(RoundedRectangle(cornerRadius: size / 5, style: .continuous))
-    .task(id: data) {
+    .task(id: app) {
       renderedImage = nil
-      guard let data else { return }
+      guard let data = WebXDCLibrary.iconData(app) else { return }
       let image = try? await WebXDCIconImage.decode(data)
       guard !Task.isCancelled else { return }
       renderedImage = image
@@ -1285,6 +1292,7 @@ enum WebXDCIconImage {
 }
 
 private struct WebXDCEditingFile: Identifiable {
+  let revision: Int
   let path: String
   let text: String
 
@@ -1500,7 +1508,7 @@ struct WebXDCAppDetailView: View {
   }
 
   private func saveMetadata() {
-    guard var app else { return }
+    guard var app = WebXDCLibrary.app(id: appID) else { return }
     let name = draftName.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !name.isEmpty else { return }
     app.name = name
@@ -1514,7 +1522,6 @@ struct WebXDCAppDetailView: View {
   }
 
   private func importIcon(from url: URL) {
-    guard let app else { return }
     let accessing = url.startAccessingSecurityScopedResource()
     defer { if accessing { url.stopAccessingSecurityScopedResource() } }
     guard let data = try? Data(contentsOf: url) else {
@@ -1527,6 +1534,7 @@ struct WebXDCAppDetailView: View {
         guard let png = image.pngData() else {
           throw WebXDCError.message("Could not read the image.")
         }
+        guard let app = WebXDCLibrary.app(id: appID) else { return }
         let updated = try WebXDCLibrary.writeFile(app, path: "icon.png", data: png)
         for name in ["icon.jpg", "icon.svg"] {
           let url = WebXDCLibrary.currentRevisionURL(updated).appendingPathComponent(name)
@@ -1541,7 +1549,7 @@ struct WebXDCAppDetailView: View {
 
   private func deleteApp() {
     do {
-      try WebXDCLibrary.deleteApp(id: appID)
+      try store.deleteWebXDCApp(id: appID)
       onChange()
       dismiss()
     } catch {
@@ -1575,13 +1583,15 @@ private struct WebXDCFilesView: View {
         fontFamily: .monospaced,
         isEditable: true,
         onSave: { newText in
-          saveFile(path: file.path, text: newText)
+          try applyChange {
+            try WebXDCLibrary.writeFile($0, path: file.path, data: Data(newText.utf8))
+          }
         })
     }
     .alert("Delete other revisions?", isPresented: $showingDeleteOtherRevisionsConfirmation) {
       Button("Cancel", role: .cancel) {}
       Button("Delete Others", role: .destructive) {
-        update { try WebXDCLibrary.deleteOtherRevisions(app, keeping: app.currentRevision) }
+        update { try WebXDCLibrary.deleteOtherRevisions($0, keeping: $0.currentRevision) }
       }
     } message: {
       Text("Only the selected revision will remain, and it will become revision 1.")
@@ -1599,7 +1609,7 @@ private struct WebXDCFilesView: View {
       }
       if app.revisions.count > 1 {
         Button(role: .destructive) {
-          update { try WebXDCLibrary.deleteRevision(app, revision: app.currentRevision) }
+          update { try WebXDCLibrary.deleteRevision($0, revision: $0.currentRevision) }
         } label: {
           Label("Delete Revision \(app.currentRevision)", systemImage: "clock.arrow.circlepath")
         }
@@ -1632,7 +1642,7 @@ private struct WebXDCFilesView: View {
         }
         .swipeActions {
           Button(role: .destructive) {
-            deleteFile(path)
+            update { try WebXDCLibrary.deleteFile($0, path: path) }
           } label: {
             Label("Delete", systemImage: "trash")
           }
@@ -1660,17 +1670,26 @@ private struct WebXDCFilesView: View {
     Binding(
       get: { app.currentRevision },
       set: { revision in
-        update { try WebXDCLibrary.selectRevision(app, revision: revision) }
+        update { try WebXDCLibrary.selectRevision($0, revision: revision) }
       })
   }
 
-  private func update(_ change: () throws -> WebXDCAppInfo) {
-    do {
-      app = try change()
-      files = WebXDCLibrary.listFiles(app)
-    } catch {
-      errorMessage = error.localizedDescription
+  private func update(_ change: (WebXDCAppInfo) throws -> WebXDCAppInfo) {
+    do { try applyChange(change) } catch { errorMessage = error.localizedDescription }
+  }
+
+  private func applyChange(_ change: (WebXDCAppInfo) throws -> WebXDCAppInfo) throws {
+    // A chat tool can publish a revision while the editor is open.
+    guard let latest = WebXDCLibrary.app(id: app.id) else {
+      throw WebXDCError.message("This app is gone.")
     }
+    guard latest.currentRevision == (editingFile?.revision ?? app.currentRevision) else {
+      app = latest
+      files = WebXDCLibrary.listFiles(latest)
+      throw WebXDCError.message("The app changed. Review revision \(latest.currentRevision) before trying again.")
+    }
+    app = try change(latest)
+    files = WebXDCLibrary.listFiles(app)
   }
 
   private func openFile(_ path: String) {
@@ -1684,28 +1703,20 @@ private struct WebXDCFilesView: View {
         errorMessage = "'\(path)' is not valid UTF-8 text."
         return
       }
-      editingFile = WebXDCEditingFile(path: path, text: text)
+      editingFile = WebXDCEditingFile(revision: app.currentRevision, path: path, text: text)
     } catch {
       errorMessage = error.localizedDescription
     }
-  }
-
-  private func saveFile(path: String, text: String) {
-    update { try WebXDCLibrary.writeFile(app, path: path, data: Data(text.utf8)) }
   }
 
   private func addFile() {
     let path = newFilePath.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !path.isEmpty else { return }
     update {
-      let updated = try WebXDCLibrary.writeFile(app, path: path, data: Data(), overwrite: false)
+      let updated = try WebXDCLibrary.writeFile($0, path: path, data: Data(), overwrite: false)
       newFilePath = ""
       return updated
     }
-  }
-
-  private func deleteFile(_ path: String) {
-    update { try WebXDCLibrary.deleteFile(app, path: path) }
   }
 
   private func iconName(for path: String) -> String {

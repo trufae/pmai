@@ -2453,7 +2453,9 @@ final class AppStore: ObservableObject {
   /// already running so reopening the runner keeps the page state.
   @discardableResult
   func startWebXDCSession(app: WebXDCAppInfo) -> WebXDCRunningSession {
-    if let session = activeWebXDCSession, session.app.id == app.id {
+    if let session = activeWebXDCSession, session.app.id == app.id,
+      session.app.currentRevisionInfo == app.currentRevisionInfo
+    {
       session.present(.fullScreen)
       return session
     }
@@ -2462,6 +2464,12 @@ final class AppStore: ObservableObject {
       app: app, conversationID: currentConversation?.id, store: self)
     activeWebXDCSession = session
     return session
+  }
+
+  func deleteWebXDCApp(id: UUID) throws {
+    try WebXDCLibrary.deleteApp(id: id)
+    if activeWebXDCSession?.app.id == id { stopWebXDCSession() }
+    webxdcHub.clear(appID: id)
   }
 
   func stopWebXDCSession() {
