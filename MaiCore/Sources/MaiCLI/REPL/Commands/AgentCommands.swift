@@ -75,6 +75,7 @@ extension MaiCLI {
     }
     lines.append("")
     lines.append("/agents describe ID TEXT sets its purpose; /agents show ID shows full settings.")
+    lines.append("Use /agents pause [PID] or /agents resume [PID] to control a subagent.")
     await terminal.line(lines.joined(separator: "\n"))
   }
 

@@ -1,7 +1,6 @@
 import Foundation
 
-/// The `subagent_*` tool family — start, status, message, result, stop — as any host can
-/// offer it: the definitions a model sees, the parsing of what it passes, the
+/// The shared `subagent_*` tools include definitions, argument parsing,
 /// process bookkeeping around a child run, and the results a parent gets
 /// back. The one thing a host brings is how a child actually runs, as a
 /// closure that produces an `AgentResult`. `AgentRuntime` runs its children
@@ -13,9 +12,11 @@ public enum AgentProcessTools {
   public static let statusToolName = "subagent_status"
   public static let messageToolName = "subagent_message"
   public static let resultToolName = "subagent_result"
+  public static let pauseToolName = "subagent_pause"
+  public static let resumeToolName = "subagent_resume"
   public static let stopToolName = "subagent_stop"
   public static let toolNames: Set<String> = [
-    startToolName, statusToolName, messageToolName, resultToolName, stopToolName,
+    startToolName, statusToolName, messageToolName, resultToolName, pauseToolName, resumeToolName, stopToolName,
   ]
 
   /// Older start calls used different arguments and defaults.
@@ -158,6 +159,25 @@ public enum AgentProcessTools {
     let pid: JSONValue = .object([
       "type": .string("string"), "description": .string("Subagent pid from \(startToolName) or \(statusToolName), e.g. 2 for #2."),
     ])
+    func control(_ name: String, _ description: String) -> ToolDefinition {
+      var properties = ["pid": pid]
+      if name == stopToolName {
+        properties["reason"] = .object([
+          "type": .string("string"), "description": .string("Why, for the log."),
+        ])
+      }
+      return ToolDefinition(
+        name: name, description: description,
+        inputSchema: .object([
+          "type": .string("object"),
+          "properties": .object(properties),
+          "required": .array([.string("pid")]),
+          "additionalProperties": .bool(false),
+        ]),
+        annotations: ToolAnnotations(
+          readOnly: false, destructive: false, idempotent: true, openWorld: false,
+          concurrent: true, approval: .automatic))
+    }
     return [
       ToolDefinition(
         name: startToolName,
@@ -239,29 +259,11 @@ public enum AgentProcessTools {
           openWorld: false,
           concurrent: true,
           approval: .automatic)),
-      ToolDefinition(
-        name: stopToolName,
-        description:
-          "Cancel a subagent and all of its descendants.",
-        inputSchema: .object([
-          "type": .string("object"),
-          "properties": .object([
-            "pid": pid,
-            "reason": .object([
-              "type": .string("string"),
-              "description": .string("Why, for the log."),
-            ]),
-          ]),
-          "required": .array([.string("pid")]),
-          "additionalProperties": .bool(false),
-        ]),
-        annotations: ToolAnnotations(
-          readOnly: false,
-          destructive: false,
-          idempotent: true,
-          openWorld: false,
-          concurrent: true,
-          approval: .automatic)),
+      control(pauseToolName,
+        "Pause a live subagent and its local descendants after their current step. Use \(resumeToolName) before waiting for results or finishing."),
+      control(resumeToolName,
+        "Resume a paused subagent and its local descendants with their existing context and queued messages."),
+      control(stopToolName, "Cancel a subagent and all of its descendants."),
     ]
   }
 
@@ -863,6 +865,7 @@ public enum AgentProcessTools {
       "turns": .integer(info.modelTurns),
       "tools": .integer(info.toolCalls),
     ]
+    if info.pauseRequested { value["pause_requested"] = .bool(true) }
     if let parent = info.parent { value["parent_pid"] = .string(String(parent.rawValue)) }
     if !info.task.isEmpty { value["title"] = .string(info.task) }
     if let tokens = info.usage?.totalTokens { value["tokens"] = .integer(tokens) }
@@ -936,6 +939,10 @@ public enum AgentProcessTools {
     case .failure(let error): return failure(callID: callID, error.message)
     }
     let wait = arguments["wait"]?.coercedBoolValue ?? true
+    // Keep the parent free to resume its own child.
+    if wait, await supervisor.isPaused(pid) {
+      return failure(callID: callID, "agent \(pid) is paused. Call \(resumeToolName) before waiting.")
+    }
 
     if let finished = await supervisor.result(pid) {
       await supervisor.collect(pid)
@@ -976,6 +983,38 @@ public enum AgentProcessTools {
     } catch {
       return failure(callID: callID, "agent \(pid) failed: \(error.localizedDescription)")
     }
+  }
+
+  // MARK: - subagent_pause / subagent_resume
+
+  /// Check ownership and change the subtree in one supervisor operation.
+  public static func setPaused(
+    _ paused: Bool,
+    arguments: [String: JSONValue],
+    callID: String,
+    caller: AgentPID?,
+    supervisor: isolated AgentSupervisor
+  ) -> ToolResult {
+    let rawPID = arguments["pid"]?.coercedStringValue ?? ""
+    let pid: AgentPID
+    switch childPID(rawPID, of: caller, in: supervisor.tree()) {
+    case .success(let found): pid = found
+    case .failure(let error): return failure(callID: callID, error.message)
+    }
+    guard let info = supervisor.info(pid), !info.state.isTerminal else {
+      return failure(callID: callID, "agent \(pid) has finished.")
+    }
+    guard info.externalSessionID == nil else {
+      return failure(callID: callID, "native ACP agent \(pid) does not support pause or resume.")
+    }
+    let changed = paused ? supervisor.pause(pid) : supervisor.resume(pid)
+    let action = paused ? "paused" : "resumed"
+    let text = changed.isEmpty
+      ? "Agent \(pid) is \(paused ? "already paused" : "not paused")."
+      : "\(action.capitalized) \(changed.map(\.description).joined(separator: ", "))."
+    return ToolResult(
+      callID: callID, content: [.text(text)],
+      structuredContent: .object([action: .array(changed.map { .string(String($0.rawValue)) })]))
   }
 
   // MARK: - subagent_stop

@@ -10,6 +10,8 @@ extension AgentRuntime {
   public static let agentStatusToolName = AgentProcessTools.statusToolName
   public static let agentMessageToolName = AgentProcessTools.messageToolName
   public static let agentResultToolName = AgentProcessTools.resultToolName
+  public static let agentPauseToolName = AgentProcessTools.pauseToolName
+  public static let agentResumeToolName = AgentProcessTools.resumeToolName
   public static let agentStopToolName = AgentProcessTools.stopToolName
   public static let agentToolNames: Set<String> = AgentProcessTools.toolNames
   public static let agentToolGroup = ToolGroupDefinition(
@@ -22,6 +24,7 @@ extension AgentRuntime {
       + "\(agentStatusToolName) shows progress in the subagent tree. "
       + "\(agentMessageToolName) sends follow-ups to live jobs. "
       + "\(agentResultToolName) collects a background result. "
+      + "\(agentPauseToolName) and \(agentResumeToolName) hold and release a subtree. "
       + "\(agentStopToolName) cancels a subagent and its descendants.",
     toolNames: agentToolNames)
 
@@ -336,7 +339,7 @@ extension AgentRuntime {
     }
     let names = AgentProcessTools.updatedNames(request.toolNames)
     guard originalAgentTools.isSubset(of: names) else { return [] }
-    return names.contains(agentMessageToolName) ? agentToolNames : originalAgentTools
+    return names.intersection(agentToolNames)
   }
 
   static func canDeriveWorker(for request: AgentRequest) -> Bool {

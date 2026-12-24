@@ -338,6 +338,11 @@ extension AgentRuntime {
       result = await AgentProcessTools.result(
         arguments: approvedCall.arguments.objectValue ?? [:], callID: approvedCall.id,
         caller: context.pid, supervisor: supervisor)
+    case Self.agentPauseToolName, Self.agentResumeToolName:
+      result = await AgentProcessTools.setPaused(
+        definition.name == Self.agentPauseToolName,
+        arguments: approvedCall.arguments.objectValue ?? [:], callID: approvedCall.id,
+        caller: context.pid, supervisor: supervisor)
     case Self.agentStopToolName:
       result = await AgentProcessTools.stop(
         arguments: approvedCall.arguments.objectValue ?? [:], callID: approvedCall.id,

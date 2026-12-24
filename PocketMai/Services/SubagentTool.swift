@@ -69,7 +69,8 @@ enum SubagentTool {
     let caller = await store.agentProcessID(
       for: conversation, agentName: settings.selectedAgent.name)
     let result: ToolResult
-    switch AgentProcessTools.canonicalName(call.name) {
+    let name = AgentProcessTools.canonicalName(call.name)
+    switch name {
     case AgentProcessTools.startToolName:
       result = await start(
         arguments,
@@ -87,6 +88,10 @@ enum SubagentTool {
         arguments: arguments, callID: callID, caller: caller, supervisor: supervisor)
     case AgentProcessTools.resultToolName:
       result = await AgentProcessTools.result(
+        arguments: arguments, callID: callID, caller: caller, supervisor: supervisor)
+    case AgentProcessTools.pauseToolName, AgentProcessTools.resumeToolName:
+      result = await AgentProcessTools.setPaused(
+        name == AgentProcessTools.pauseToolName,
         arguments: arguments, callID: callID, caller: caller, supervisor: supervisor)
     case AgentProcessTools.stopToolName:
       result = await AgentProcessTools.stop(

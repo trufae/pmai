@@ -1402,7 +1402,8 @@ plugin API. Older native plugins without group metadata are grouped by their
 tool-name prefix and described by the first sentence of each tool. MaiCore's
 runtime-native families come with a description of their own that says what
 they are for and how the tools work together: `subagent_start`, `subagent_status`,
-`subagent_message`, `subagent_result`, and `subagent_stop` form the `agents` group, the `chats_*` tools
+`subagent_message`, `subagent_result`, `subagent_pause`, `subagent_resume`,
+and `subagent_stop` form the `agents` group, the `chats_*` tools
 `chats`, the `todo_*` tools `todo`, the `context_*` tools `context`, and the
 `skills_*` tools `skills` (`AgentRuntime.builtInToolGroups`); enable or
 disable each group independently on each agent.
@@ -1865,9 +1866,10 @@ omit TEXT to read it. `/agents enable|disable ID` parks or enables a definition.
 
 A running instance of a definition is a process with a **pid**. `/jobs` (or
 `/jobs tree`) draws them, `/jobs log PID` prints one agent's own transcript,
-`/jobs stop PID` pauses it and everything under it at their next step, and
-`/jobs continue PID` lets them go on; messages queued for a paused agent are
-read when it continues. `/jobs kill PID` cancels it and everything under it.
+`/jobs pause PID` pauses the subtree after its current step, and
+`/jobs resume PID` lets it continue with any queued messages. In buffer mode,
+`/agents pause` and `/agents resume` open a picker when you omit the PID.
+`/jobs kill PID` cancels it and everything under it.
 `/job` aliases `/jobs`, and `/agent` aliases `/agents`. Bare `/agent` and
 `/agents` list definitions only. The former `/agents tree|log|stop|continue|kill|focus|clear`
 commands still work as compatibility aliases; `/help jobs` describes process control.
@@ -1900,7 +1902,8 @@ running in `/jobs` and `subagent_status`; it defaults to a summary of `task` and
 is saved with the job. The title stays visible alongside the current activity.
 `subagent_status` lists children, shows a nested tree with `tree: true`, or searches
 one child's context with `pid` and `recall`. `subagent_message` queues a follow-up
-for a live descendant. [Examples](../doc/agents.md#following-up-on-a-delegated-task)
+for a live descendant. `subagent_pause` and `subagent_resume` control that
+descendant and its local subtree by PID. [Examples](../doc/agents.md#following-up-on-a-delegated-task)
 show how to steer a job and retrieve evidence. `subagent_result`
 collects a background answer, and `subagent_stop` cancels a subtree. A caller
 may address pids inside its subtree. The former `agent_*` names, `spawn_agent`,

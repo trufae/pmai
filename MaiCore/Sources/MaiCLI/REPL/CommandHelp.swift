@@ -1344,6 +1344,8 @@ extension MaiCLI {
       /agents show [ID]          Show one definition in full
       /agents describe ID [TEXT] Show or set its purpose (separate from instructions)
       /agents enable|disable ID  Park a definition without deleting it
+      /agents pause [PID]        Pause a subagent and its descendants after their current step
+      /agents resume [PID]       Resume the subtree. Omit PID in buffer mode to pick a job.
       /agents acp [list]         List external ACP agents and what is installed
       /agents acp add NAME [CMD ARG ...]  Register an ACP agent as a usable agent
 

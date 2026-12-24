@@ -205,12 +205,19 @@ extension MaiCLI {
       let items = servers.map { REPLCommandPicker.Item($0.id, "\($0.id)\($0.enabled ? "" : " · disabled")") }
       return REPLCommandPicker(title: title, action: action, items: items)
 
-    case ("/jobs", "log"), ("/job", "log"), ("/agent", "log"), ("/agents", "log"):
-      let items = await runtime.supervisor.processes().filter { !$0.isArchived }.map { job in
-        REPLCommandPicker.Item(String(job.pid.rawValue),
-          "#\(job.pid.rawValue) \(job.displayName) · \(job.state.shortLabel)")
+    case ("/jobs", _), ("/job", _), ("/agent", _), ("/agents", _):
+      guard ["log", "pause", "resume"].contains(action) else { return nil }
+      let control = AgentProcessAction(rawValue: action)
+      let items = await runtime.supervisor.processes().filter { job in
+        guard let control else { return !job.isArchived }
+        return job.depth > 0 && control.isAvailable(for: job)
+      }.map { job in
+        let label = "\(job.pid) \(job.displayName) · \(job.state.shortLabel)"
+        let task = control != nil && !job.task.isEmpty ? " · \(job.task)" : ""
+        return REPLCommandPicker.Item(String(job.pid.rawValue), label + task)
       }
-      return REPLCommandPicker(title: "Select a job transcript", action: action, items: items)
+      let title = control == nil ? "Select a job transcript" : "Select a subagent to \(action)"
+      return REPLCommandPicker(title: title, action: action, items: items)
 
     default: return nil
     }

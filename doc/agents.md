@@ -158,7 +158,8 @@ instructions still come from `context`, `task`, and `output`.
 The family is not tied to `AgentRuntime`. `AgentProcessTools` holds the tool
 schemas, the parsing of a `subagent_start` call, the registration and
 bookkeeping of a child in the `AgentSupervisor`, and the answers to
-`subagent_status`, `subagent_message`, `subagent_result`, and `subagent_stop`.
+`subagent_status`, `subagent_message`, `subagent_result`, `subagent_pause`,
+`subagent_resume`, and `subagent_stop`.
 The runtime is one caller of it. A host with a tool loop of its own brings the one thing MaiCore cannot
 know — how a child actually runs — as a closure that returns an `AgentResult`,
 and gets the same pids, the same queueing, and the same result wording.
@@ -411,6 +412,8 @@ disable agents` change that permission on the current agent; `/agent tools ID
 | `subagent_status` | `pid?`, `tree?`, `log?`, `recall?` | children or a nested tree with `parent_pid`. With a pid, inspect recent messages or search retained evidence |
 | `subagent_message` | `pid`, `message` | queue a follow-up for a live descendant's next turn |
 | `subagent_result` | `pid`, `wait?` | final answer, usage, stop reason; a child that stopped without answering returns the end of its transcript |
+| `subagent_pause` | `pid` | PIDs newly paused in the selected subtree |
+| `subagent_resume` | `pid` | PIDs released in that subtree |
 | `subagent_stop` | `pid`, `reason?` | what was stopped |
 
 The CLI defaults to `/set subagents.strategy parallel`. Each start returns a
@@ -449,15 +452,19 @@ job #3, the parent can make these calls as needed.
 
 ```text
 subagent_status({"tree":true})
+subagent_pause({"pid":"3"})
 subagent_message({"pid":"3","message":"Also check the empty input case."})
+subagent_resume({"pid":"3"})
 subagent_status({"pid":"3","recall":{"query":"empty input"}})
 subagent_status({"pid":"3","recall":{"id":"<message id>","offset":0,"limit":500}})
 ```
 
-A successful send means the update is queued. A paused or queued worker
-reads it when it gets a turn. Finished jobs and native ACP jobs reject
-messages. An explicit list of the original four tools keeps those permissions.
-Enable the group or add `subagent_message` to allow steering.
+Pause and resume apply to a live descendant and its local subtree. Each
+worker finishes its current step, keeps its context, and reads queued messages
+when it continues. Resume paused workers before waiting for a result or
+finishing the parent task. Finished jobs and native ACP jobs reject these
+controls. Enable the `agents` group or add the desired tools to an existing
+explicit delegation list. Saved lists keep their previous permissions.
 
 `recall` uses the same evidence filters and page sizes as `context_recall`
 on the selected descendant. Use either `log` or `recall` per call. Check
@@ -743,6 +750,9 @@ the task that was running when it was saved.
 The former `/agents` and `/agent` runtime subcommands remain compatibility
 aliases. `/longhelp agents` and `/longhelp jobs` document each command family.
 
+In buffer mode, omit the PID from `/agents pause` or `/agents resume` to
+pick an eligible subagent. The same picker works with `/jobs`.
+
 The tree includes running, queued, paused, finished, and restored records.
 Existing state labels (`run`, `paused`, `queued`, `done`, `failed`, `killed`,
 `stopped`, `approve?`, `input?`, and `blocked`) remain unchanged. Pausing a child
@@ -767,8 +777,8 @@ can start a new turn when selected.
 /agent del ID                 drop a setup; subagent lists and the default follow
 /edit agent [ID]              edit a setup as JSON in $EDITOR
 /jobs log PID                 that process's transcript, saved ones included
-/jobs stop PID                pause a process and everything under it at their next step
-/jobs continue PID            let a paused process go on; queued messages reach it then
+/jobs pause [PID]             pause a subtree after its current step (also /agents pause)
+/jobs resume [PID]            resume that subtree (also /agents resume)
 /jobs kill PID [REASON]       cancel a process and everything under it
 /jobs clear                   forget finished processes, and drop the ones saved with
                               this chat; the tree keeps only running ones

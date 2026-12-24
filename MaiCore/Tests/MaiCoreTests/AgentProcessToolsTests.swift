@@ -43,7 +43,8 @@ private func childResult(_ text: String, agentID: String = "worker") -> AgentRes
 @Test("The agent tools are the same names AgentRuntime offers, and only those")
 func processToolNames() {
   #expect(AgentProcessTools.toolNames == [
-    "subagent_start", "subagent_status", "subagent_message", "subagent_result", "subagent_stop",
+    "subagent_start", "subagent_status", "subagent_message", "subagent_result",
+    "subagent_pause", "subagent_resume", "subagent_stop",
   ])
   #expect(AgentProcessTools.toolNames == AgentRuntime.agentToolNames)
   #expect(AgentRuntime.agentStartToolName == AgentProcessTools.startToolName)
@@ -61,10 +62,7 @@ func processToolDefinitions() throws {
       AgentProcessTools.OfferedAgent(id: "coder"),
     ],
     delegating: false)
-  #expect(named.map(\.name) == [
-    AgentProcessTools.startToolName, AgentProcessTools.statusToolName,
-    AgentProcessTools.messageToolName, AgentProcessTools.resultToolName, AgentProcessTools.stopToolName,
-  ])
+  #expect(Set(named.map(\.name)) == AgentProcessTools.toolNames)
   let start = try #require(named.first)
   let agent = try #require(start.inputSchema.objectValue?["properties"]?.objectValue?["agent"])
   #expect(agent.objectValue?["enum"] == .array([.string("coder"), .string("researcher")]))
@@ -207,13 +205,26 @@ func subagentHandoff() async throws {
   let job = await supervisor.register(runID: UUID(), parent: child, agentID: "worker", depth: 2)
   let other = await supervisor.register(runID: UUID(), parent: nil, agentID: "other", depth: 0)
   let evidence = AgentMessage.assistant("parser failed on line 42")
-  await supervisor.note(job, state: .paused, transcript: [
+  await supervisor.note(job, state: .running, transcript: [
     .system("private parser instructions"), evidence, .assistant("unrelated"),
   ])
+  func hold(_ paused: Bool, from caller: AgentPID, target: AgentPID) async -> ToolResult {
+    await AgentProcessTools.setPaused(
+      paused, arguments: ["pid": .string(target.description)], callID: "control",
+      caller: caller, supervisor: supervisor)
+  }
+  #expect(await hold(true, from: child, target: root).isError)
+  #expect(await hold(true, from: root, target: root).isError)
+  let paused = await hold(true, from: root, target: child)
+  #expect(paused.structuredContent?.objectValue?["paused"] == .array([
+    .string(String(child.rawValue)), .string(String(job.rawValue)),
+  ]))
+  #expect(await hold(false, from: other, target: child).isError)
   let tree = await AgentProcessTools.status(
     arguments: ["tree": .bool(true)], callID: "tree", caller: root, supervisor: supervisor)
   let rows = try #require(tree.structuredContent?.objectValue?["agents"]?.arrayValue)
   #expect(rows.count == 2)
+  #expect(rows.allSatisfy { $0.objectValue?["status"] == .string("paused") })
   #expect(rows.last?.objectValue?["parent_pid"] == .string(String(child.rawValue)))
   #expect(tree.text.contains("    └── \(job) worker"))
 
@@ -226,6 +237,12 @@ func subagentHandoff() async throws {
   #expect(await send(child, to: root).isError)
   #expect(await send(root, to: job, text: "  ").isError)
   #expect(await send(root, to: job).isError == false)
+  #expect(await supervisor.isPaused(job))
+  let blocked = await AgentProcessTools.result(
+    arguments: ["pid": .string(job.description)], callID: "collect", caller: root, supervisor: supervisor)
+  #expect(blocked.isError && blocked.text.contains("subagent_resume"))
+  #expect(await hold(false, from: root, target: child).isError == false)
+  #expect(await supervisor.info(job)?.state == .running)
   let updates = await supervisor.drainInbox(job)
   #expect(updates.map(\.text) == ["Follow-up from agent \(root):\nCheck line 42"])
 
@@ -244,6 +261,7 @@ func subagentHandoff() async throws {
 
   await supervisor.finish(job, result: childResult("done"), announce: false)
   #expect(await send(root, to: job).isError)
+  #expect(await hold(true, from: root, target: job).isError)
   #expect(await supervisor.queuedMessages(for: job).isEmpty)
 }
 

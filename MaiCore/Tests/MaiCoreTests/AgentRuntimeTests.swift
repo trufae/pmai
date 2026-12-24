@@ -1844,6 +1844,8 @@ func agentToolGroup() {
       AgentRuntime.agentStatusToolName,
       AgentRuntime.agentMessageToolName,
       AgentRuntime.agentResultToolName,
+      AgentRuntime.agentPauseToolName,
+      AgentRuntime.agentResumeToolName,
       AgentRuntime.agentStopToolName,
     ])
   #expect(!AgentRuntime.agentToolGroup.toolNames.contains(AgentRuntime.subagentToolName))
@@ -1878,10 +1880,13 @@ func agentToolGroupPermission() async throws {
   #expect(AgentRuntime.agentToolNames.isDisjoint(with: names))
 }
 
-@Test("An explicit legacy list keeps delegation without granting messaging")
-func legacyAgentToolList() async throws {
+@Test("Explicit agent tool lists keep delegation without granting extra controls", arguments: [
+  ["agent_start", "agent_status", "agent_result", "agent_stop"],
+  ["subagent_start", "subagent_status", "subagent_result", "subagent_stop", "subagent_message"],
+])
+func legacyAgentToolList(tools: [String]) async throws {
   let runtime = AgentRuntime()
-  let names: Set<String> = ["agent_start", "agent_status", "agent_result", "agent_stop"]
+  let names = Set(tools)
   let request = AgentRequest(
     provider: "scripted", model: "fixture", messages: [.user("Delegate")],
     toolNames: names, toolGroupNames: [])
@@ -2003,12 +2008,7 @@ func toolDelegationRunsToolsInAChild() async throws {
   #expect(requests.count > 1 && requests.allSatisfy { $0.sessionID == "chat-1" })
   // The orchestrator keeps its own tools and is offered the agent family besides.
   let parentTools = Set(requests[0].tools.map(\.name))
-  #expect(
-    parentTools == [
-      "read_file",
-      AgentRuntime.agentStartToolName, AgentRuntime.agentStatusToolName,
-      AgentRuntime.agentMessageToolName, AgentRuntime.agentResultToolName, AgentRuntime.agentStopToolName,
-    ])
+  #expect(parentTools == AgentRuntime.agentToolNames.union(["read_file"]))
   // The derived worker gets the same tool and, as a peer of its parent, the
   // agent family too: it may hand work down in turn until the depth limit.
   let workerRequest = try #require(
