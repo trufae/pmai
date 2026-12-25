@@ -141,6 +141,15 @@ extension AgentRuntime {
       AgentRollingContext.projectSources(&inference.messages, activeTaskID: state.activeTaskID,
         batchBytes: AgentRollingContext.sourceBudget(window: window))
     }
+    if !hurrying, state.goal?.isActive == true {
+      let reminder = "The goal is still active. Call goal_review with the evidence and decision, or use tools for the next concrete step. A prose answer does not complete the goal."
+      if inference.messages.last?.role == .assistant {
+        // Mistral requires a user or tool turn after a prose reply, including on resume.
+        inference.messages.append(.user(reminder))
+      } else if state.goalNeedsReview {
+        insertSystem(reminder, into: &inference.messages)
+      }
+    }
     let promptContext = AgentPromptContext(
       messages: inference.messages, activeTaskID: state.activeTaskID)
     var providerMessages = promptContext.messages()
@@ -165,9 +174,6 @@ extension AgentRuntime {
       insertSystem(AgentGoalPrompt.coordinator(goal, effort: inference.options.reasoningEffort,
         workerSlots: canDelegate ? state.request.limits.maxSubagents : 0),
         into: &providerMessages)
-      if state.goalNeedsReview {
-        insertSystem("The goal is still active. Call goal_review with the evidence and decision, or use tools for the next concrete step. A prose answer does not complete the goal.", into: &providerMessages)
-      }
     }
     if concreteDefinitions.contains(where: { MaiSkillTools.isSkillTool($0.name) }) {
       insertSystem(MaiSkillTools.promptSection, into: &providerMessages)
