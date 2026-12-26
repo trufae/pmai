@@ -664,6 +664,10 @@ actor TerminalWriter {
     let message = redactor?.unredact(error.localizedDescription) ?? error.localizedDescription
     status("error: \(message)", color: .errorForeground)
     if let error = error as? ProviderPolicyError {
+      if error.isBillingFailure {
+        status("Automatic retries skipped for this billing error.", color: .warningForeground)
+        return
+      }
       status(
         error.code == "acp_prompt_failed"
           ? "Automatic retries skipped because the agent may already have executed tools."

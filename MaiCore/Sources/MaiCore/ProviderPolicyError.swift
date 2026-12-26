@@ -19,6 +19,14 @@ public struct ProviderPolicyError: LocalizedError, Equatable, Sendable {
     self.parameter = parameter
   }
 
+  public static let billingCodes: Set<String> = [
+    "billing_api_budget_exhausted", "insufficient_quota", "billing_hard_limit_reached",
+  ]
+
+  public var isBillingFailure: Bool {
+    statusCode == 402 || Self.billingCodes.contains(code)
+  }
+
   public var errorDescription: String? {
     var details: [String] = []
     if let statusCode { details.append("HTTP \(statusCode)") }

@@ -1162,6 +1162,15 @@ public final class OpenAICompatibleProvider: StoredChatCompletionProvider, @unch
   private func providerError(
     in root: [String: JSONValue], response: HTTPURLResponse?
   ) -> (any Error)? {
+    let envelope = root["error"]?.objectValue ?? root
+    let billingCode = [envelope["type"]?.stringValue, envelope["code"]?.stringValue]
+      .compactMap { $0 }.first { ProviderPolicyError.billingCodes.contains($0) }
+    if response?.statusCode == 402 || billingCode != nil {
+      return ProviderPolicyError(
+        code: billingCode ?? "payment_required",
+        message: envelope["message"]?.stringValue ?? "The provider requires payment.",
+        statusCode: response?.statusCode, requestID: response?.value(forHTTPHeaderField: "x-request-id"))
+    }
     guard let error = root["error"]?.objectValue else { return nil }
     if error["code"]?.stringValue == "cyber_policy" {
       return ProviderPolicyError(
@@ -1290,6 +1299,10 @@ public final class OpenAICompatibleProvider: StoredChatCompletionProvider, @unch
       if error is ProviderPolicyError || error is ProviderContextLimitError { return error }
       return OpenAICompatibleProviderError.httpError(
         statusCode: response.statusCode, message: error.localizedDescription)
+    }
+    if response.statusCode == 402 {
+      return ProviderPolicyError(
+        code: "payment_required", message: "The provider requires payment.", statusCode: 402)
     }
     let body =
       String(data: data, encoding: .utf8)?
