@@ -1591,12 +1591,14 @@ public actor ACPServer {
     let running = sessions[id]?.busy == true
     if !running { sessions[id]?.modelRetry = nil }
     let saved = sessions[id]?.saved
+    let replyError: String? = running ? nil : saved?.replyFailure?.message
+    let retryPromptID: String? = running ? nil : saved?.retryPromptID
     await sendUpdate(session: id, update: .object([
       "sessionUpdate": .string("_pmai/session_state"),
       "running": .bool(running), "retry": sessions[id]?.modelRetry ?? .null,
       "lastTurn": saved?.lastTurn?.json ?? .null,
-      "replyError": running ? .null : saved?.replyFailure.map { .string($0.message) } ?? .null,
-      "retryPromptId": running ? .null : saved?.retryPromptID.map(JSONValue.string) ?? .null,
+      "replyError": replyError.map(JSONValue.string) ?? .null,
+      "retryPromptId": retryPromptID.map(JSONValue.string) ?? .null,
     ]))
   }
 
@@ -1756,7 +1758,8 @@ public actor ACPServer {
     }
     request.messages.append(.system("Voice language: " + settings.languageIdentifier))
     let pid: AgentPID
-    if let existing = sessions[id]?.voicePID {
+    let previousPID = sessions[id]?.voicePID
+    if let existing = previousPID {
       pid = existing
       request.messages += await runtime.supervisor.drainInbox(pid)
     } else {
@@ -1792,7 +1795,11 @@ public actor ACPServer {
       }
     }
     sessions[id]?.children[pid] = task
-    await runtime.supervisor.attach(task, to: pid)
+    if previousPID != nil {
+      await runtime.supervisor.attachForNextTurn(task, to: pid)
+    } else {
+      await runtime.supervisor.attach(task, to: pid)
+    }
     defer { sessions[id]?.children[pid] = nil }
     do {
       let result = try await task.value

@@ -2033,6 +2033,9 @@ func acpVoiceAndKeyboard() async throws {
       "sessionId": .string(id), "turnId": .string(token.uuidString),
     ]))
     await #expect(throws: (any Error).self) { _ = try await cancelled.value }
+    let resumed = try await voice("question after cancellation")
+    #expect(resumed.objectValue?["pid"] == first.objectValue?["pid"])
+    #expect(resumed.objectValue?["text"]?.stringValue == "Reply to question after cancellation.")
     // A successful keyboard result proves voice cancellation did not cancel its sibling.
     await provider.release("keyboard task")
     #expect(try await keyboard.value.objectValue?["stopReason"]?.stringValue == "end_turn")
