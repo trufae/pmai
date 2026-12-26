@@ -122,6 +122,7 @@ public struct ToolDefinition: Codable, Equatable, Identifiable, Sendable {
   }
 
   /// Convenience initializer for hosts that describe tools as a flat parameter list.
+  /// The first declaration of each parameter wins.
   /// A non-empty raw schema takes precedence and preserves nested JSON Schema features.
   public init(
     name: String,
@@ -161,20 +162,19 @@ public struct ToolDefinition: Codable, Equatable, Identifiable, Sendable {
   public var inputSchemaJSON: String { inputSchema.compactJSONString }
 
   private static func schema(for parameters: [ToolParameterDef]) -> JSONValue {
-    .object([
+    var properties: [String: JSONValue] = [:]
+    var required: [JSONValue] = []
+    for parameter in parameters where properties[parameter.name] == nil {
+      properties[parameter.name] = .object([
+        "type": .string(parameter.type),
+        "description": .string(parameter.description),
+      ])
+      if parameter.required { required.append(.string(parameter.name)) }
+    }
+    return .object([
       "type": .string("object"),
-      "properties": .object(
-        Dictionary(
-          uniqueKeysWithValues: parameters.map { parameter in
-            (
-              parameter.name,
-              .object([
-                "type": .string(parameter.type),
-                "description": .string(parameter.description),
-              ])
-            )
-          })),
-      "required": .array(parameters.filter(\.required).map { .string($0.name) }),
+      "properties": .object(properties),
+      "required": .array(required),
     ])
   }
 }

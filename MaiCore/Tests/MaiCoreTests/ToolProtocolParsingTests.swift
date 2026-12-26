@@ -3,6 +3,14 @@ import Testing
 
 @testable import MaiCore
 
+@Test("Duplicate tool parameters keep the first declaration and its required flag")
+func duplicateToolParameters() {
+  let first = ToolParameterDef(name: "id", type: "string", description: "ID", required: false)
+  let second = ToolParameterDef(name: "id", type: "integer", description: "Index", required: true)
+  let tool = ToolDefinition(name: "lookup", description: "Lookup", parameters: [first, second])
+  #expect(tool.parameters == [first])
+}
+
 private let writeDefinition = ToolDefinition(
   name: "files_write", description: "Write a file",
   parameters: [

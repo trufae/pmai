@@ -393,6 +393,13 @@ func reportRanksAndRenders() {
   #expect(ModelUsageReport(ModelUsageLedger()).lines() == [ModelUsageReport.emptyMessage])
 }
 
+@Test("Usage reports rank repeated provider/model rows independently")
+func repeatedUsageRows() {
+  let entry = ModelUsageTotals(providerLabel: "local", modelID: "one")
+  let report = ModelUsageReport(totals: [entry, entry])
+  #expect(report.rows.map(\.rankingScore) == [3, 6])
+}
+
 @Test("Combined ranking sums category positions and gives the lowest score the largest bar")
 func combinedRanking() {
   var ledger = ModelUsageLedger()

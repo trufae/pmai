@@ -364,11 +364,11 @@ public enum MaiTodoTools {
   {
     var queries = arguments["tasks"]?.arrayValue?.compactMap(\.stringValue) ?? []
     if queries.isEmpty {
-      let text =
-        arguments["task"]?.stringValue ?? arguments["title_or_id"]?.stringValue
-        ?? arguments["id"]?.stringValue ?? arguments["title"]?.stringValue
-        ?? arguments["number"].flatMap { $0.intValue.map(String.init) ?? $0.stringValue }
-        ?? ""
+      let task = arguments["task"]?.stringValue ?? arguments["title_or_id"]?.stringValue
+      let title = arguments["id"]?.stringValue ?? arguments["title"]?.stringValue
+      let number = arguments["number"]
+      let numberText = number?.intValue.map { String($0) } ?? number?.stringValue
+      let text = task ?? title ?? numberText ?? ""
       queries = text.split { $0 == "\n" || $0 == "," }.map(String.init)
     }
     queries = queries.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }

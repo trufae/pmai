@@ -733,26 +733,30 @@ public actor AgentSupervisor {
     guard let parent = entry.info.parent else {
       return true
     }
-    // Recursive instances share a definition, but each parent has its own slots.
-    let siblings = entries.values.lazy.map(\.info).filter {
-      $0.externalSessionID == nil && $0.parent == parent && $0.pid != pid && !$0.state.isTerminal
-    }
-    let running = siblings.filter {
-      $0.state != .queued && !self.pausedWhileQueued.contains($0.pid)
-    }.count
-    let olderWaiting = siblings.contains { $0.state == .queued && $0.pid < pid }
     var ancestors = Set<AgentPID>()
     var ancestor: AgentPID? = concurrentLimit == nil ? nil : parent
     while let current = ancestor, ancestors.insert(current).inserted {
       ancestor = entries[current]?.info.parent
     }
-    let sessionFull = concurrentLimit.map { maximum in
-      entries.values.lazy.filter {
-        $0.info.externalSessionID == nil && $0.info.parent != nil && $0.info.pid != pid && !$0.info.state.isTerminal
-          && $0.info.state != .queued && !self.pausedWhileQueued.contains($0.info.pid)
-          && !ancestors.contains($0.info.pid)
-      }.count >= maximum
-    } ?? false
+    // Recursive instances have separate sibling slots. Ancestors do not
+    // consume the session slots needed by their own descendants.
+    var running = 0
+    var sessionRunning = 0
+    var olderWaiting = false
+    for candidate in entries.values {
+      let info = candidate.info
+      guard info.externalSessionID == nil, let owner = info.parent,
+        info.pid != pid, !info.state.isTerminal
+      else { continue }
+      if info.state == .queued {
+        if owner == parent && info.pid < pid { olderWaiting = true }
+        continue
+      }
+      if pausedWhileQueued.contains(info.pid) { continue }
+      if owner == parent { running += 1 }
+      if concurrentLimit != nil && !ancestors.contains(info.pid) { sessionRunning += 1 }
+    }
+    let sessionFull = concurrentLimit.map { sessionRunning >= $0 } ?? false
     if running < limit, !olderWaiting, !sessionFull {
       guard entry.info.state == .queued else { return true }
       entry.info.state = .starting

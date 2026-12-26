@@ -1079,6 +1079,15 @@ public struct ModelUsageReport: Equatable, Sendable {
     }
     public func fraction(_ metric: Metric) -> Double { fractions[metric] ?? 0 }
 
+    fileprivate func precedes(_ other: Row, by metric: Metric) -> Bool {
+      if metric == .ranking {
+        return rankingScore == other.rankingScore ? id < other.id : rankingScore < other.rankingScore
+      }
+      let lhs = number(metric) ?? -1
+      let rhs = other.number(metric) ?? -1
+      return lhs == rhs ? id < other.id : lhs > rhs
+    }
+
     /// The bar's number: `42.1 tok/s`, `12m34s`, or `3.2 tok/s/req`.
     public func value(_ metric: Metric) -> String {
       if metric == .speed, let speed = number(metric) {
@@ -1111,33 +1120,28 @@ public struct ModelUsageReport: Equatable, Sendable {
 
   public init(_ ledger: ModelUsageLedger) {
     self.ledger = ledger
-    let best = Metric.allCases.map { metric in
-      (metric, ledger.totals.compactMap(metric.number(of:)).max() ?? 0)
-    }
-    let entries = ledger.sorted(by: .speed)
-    let positions = Dictionary(uniqueKeysWithValues: Metric.allCases.map { metric in
-      (metric, Dictionary(uniqueKeysWithValues: Self.sorted(entries, by: metric).enumerated().map {
-        ($0.element.id, $0.offset + 1)
-      }))
-    })
-    let scores = Dictionary(uniqueKeysWithValues: entries.map { entry in
-      (entry.id, Metric.allCases.reduce(0) { $0 + (positions[$1]?[entry.id] ?? 0) })
-    })
-    let bestScore = scores.values.min() ?? 0
-    let worstScore = scores.values.max() ?? 0
-    rows = entries.map { entry in
+    rows = ledger.sorted(by: .speed).map { entry in
       Row(
-        totals: entry,
-        color: ModelUsagePalette.color(forModel: entry.id),
-        fractions: Dictionary(
-          uniqueKeysWithValues: best.map { metric, top in
-            (metric, top > 0 ? (metric.number(of: entry) ?? 0) / top : 0)
-          }).merging([.ranking: bestScore == worstScore ? 1 : Double(worstScore - (scores[entry.id] ?? 0)) / Double(worstScore - bestScore)],
-                     uniquingKeysWith: { _, ranking in ranking }),
-        positions: Dictionary(uniqueKeysWithValues: Metric.allCases.map {
-          ($0, positions[$0]?[entry.id] ?? 0)
-        }),
-        rankingScore: scores[entry.id] ?? 0)
+        totals: entry, color: ModelUsagePalette.color(forModel: entry.id),
+        fractions: [:], positions: [:], rankingScore: 0)
+    }
+    guard !rows.isEmpty else { return }
+    for metric in Metric.allCases {
+      let order = rows.indices.sorted { rows[$0].precedes(rows[$1], by: metric) }
+      let top = rows[order[0]].number(metric) ?? 0
+      for (offset, index) in order.enumerated() {
+        let value = rows[index].number(metric) ?? 0
+        rows[index].fractions[metric] = top > 0 ? value / top : 0
+        rows[index].positions[metric] = offset + 1
+        rows[index].rankingScore += offset + 1
+      }
+    }
+    let scores = rows.map(\.rankingScore)
+    let best = scores.min() ?? 0
+    let worst = scores.max() ?? 0
+    for index in rows.indices {
+      rows[index].fractions[.ranking] =
+        best == worst ? 1 : Double(worst - scores[index]) / Double(worst - best)
     }
   }
 
@@ -1147,27 +1151,9 @@ public struct ModelUsageReport: Equatable, Sendable {
 
   public var isEmpty: Bool { rows.isEmpty }
 
-  /// Rows ranked for one metric, best first; rows without it keep their
-  /// speed ranking at the end.
+  /// Rows ranked for one metric, best first, with ties broken by ID.
   public func rows(for metric: Metric) -> [Row] {
-    if metric == .ranking {
-      return rows.sorted { lhs, rhs in
-        lhs.rankingScore == rhs.rankingScore ? lhs.id < rhs.id : lhs.rankingScore < rhs.rankingScore
-      }
-    }
-    return rows.sorted { lhs, rhs in
-      let lhsValue = lhs.number(metric) ?? -1
-      let rhsValue = rhs.number(metric) ?? -1
-      return lhsValue == rhsValue ? lhs.id < rhs.id : lhsValue > rhsValue
-    }
-  }
-
-  private static func sorted(_ entries: [ModelUsageTotals], by metric: Metric) -> [ModelUsageTotals] {
-    entries.sorted { lhs, rhs in
-      let lhsValue = metric.number(of: lhs) ?? -1
-      let rhsValue = metric.number(of: rhs) ?? -1
-      return lhsValue == rhsValue ? lhs.id < rhs.id : lhsValue > rhsValue
-    }
+    rows.sorted { $0.precedes($1, by: metric) }
   }
 
   /// `2 models · 57 requests · 15m36s in use · 150.4k tokens · efficiency 2.8 tok/s/req`
