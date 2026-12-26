@@ -1354,26 +1354,28 @@ private typealias RemoteMessage = ACPConversationMessage
       {
         folders.append(.init(cwd: cwd, name: URL(fileURLWithPath: cwd).lastPathComponent))
       }
-      let permissionObject = permission.flatMap { try? JSONEncoder().encode($0.request) }
-        .flatMap { try? JSONSerialization.jsonObject(with: $0) }
-      let optionsObject = (try? JSONEncoder().encode(options.map(\.json)))
-        .flatMap { try? JSONSerialization.jsonObject(with: $0) } ?? []
-      return state.values.merging([
-        "permission": permissionObject ?? NSNull(), "permissionID": permission?.id.uuidString ?? "", "options": optionsObject,
-        "hosts": bookmarks.sorted { $0.pinned && !$1.pinned }.map {
-          ["id": $0.id, "name": $0.profile.name, "address": $0.profile.url.absoluteString,
-            "pinned": $0.pinned, "connected": $0.id == selectedHostID && connected] as [String: Any]
-        },
-        "folders": folders.map { ["cwd": $0.cwd, "name": $0.name] },
-        "sessions": (selected?.sessions ?? []).sorted { $0.updatedAt > $1.updatedAt }.map {
-          ["id": $0.id, "title": $0.title, "cwd": $0.cwd, "updatedAt": $0.updatedAt.timeIntervalSince1970,
-            "pinned": $0.isPinned == true, "archived": $0.isArchived == true,
-            "canManage": selected?.canManageSessions == true && $0.sessionID != nil,
-            "canOrganize": selected?.canOrganizeSessions == true && $0.sessionID != nil && $0.hasSavedHistory] as [String: Any]
-        },
-        "messages": messages.map { ["id": $0.id.uuidString, "role": $0.role, "text": $0.text, "pinned": $0.isPinned,
-          "status": $0.status ?? "", "remoteID": $0.remoteID ?? ""] },
-      ]) { _, value in value }
+      var result = state.values
+      result["permission"] = permission?.request.jsonObject ?? NSNull()
+      result["permissionID"] = permission?.id.uuidString ?? ""
+      result["options"] = options.map { $0.json.jsonObject }
+      result["hosts"] = bookmarks.sorted { $0.pinned && !$1.pinned }.map { host -> [String: Any] in
+        ["id": host.id, "name": host.profile.name, "address": host.profile.url.absoluteString,
+          "pinned": host.pinned, "connected": host.id == selectedHostID && connected]
+      }
+      result["folders"] = folders.map { ["cwd": $0.cwd, "name": $0.name] }
+      let sessions = (selected?.sessions ?? []).sorted { $0.updatedAt > $1.updatedAt }
+      result["sessions"] = sessions.map { session -> [String: Any] in
+        ["id": session.id, "title": session.title, "cwd": session.cwd,
+          "updatedAt": session.updatedAt.timeIntervalSince1970,
+          "pinned": session.isPinned == true, "archived": session.isArchived == true,
+          "canManage": selected?.canManageSessions == true && session.sessionID != nil,
+          "canOrganize": selected?.canOrganizeSessions == true && session.sessionID != nil && session.hasSavedHistory]
+      }
+      result["messages"] = messages.map { message -> [String: Any] in
+        ["id": message.id.uuidString, "role": message.role, "text": message.text,
+          "pinned": message.isPinned, "status": message.status ?? "", "remoteID": message.remoteID ?? ""]
+      }
+      return result
     }
   }
 }
