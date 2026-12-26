@@ -76,16 +76,19 @@ public struct RemoteSessionOption: Identifiable, Equatable, Sendable {
     if let category { result["category"] = .string(category) }
     if let description { result["description"] = .string(description) }
     if !isBoolean {
-      var options: [JSONValue] = []
-      var groups = Set<String>()
+      func json(_ choice: Choice) -> JSONValue {
+        .object(["value": .string(choice.id), "name": .string(choice.name)])
+      }
+      var groups: [String: [JSONValue]] = [:]
       for choice in choices {
-        func json(_ choice: Choice) -> JSONValue {
-          .object(["value": .string(choice.id), "name": .string(choice.name)])
-        }
+        if let group = choice.group { groups[group, default: []].append(json(choice)) }
+      }
+      var options: [JSONValue] = []
+      for choice in choices {
         if let group = choice.group {
-          guard groups.insert(group).inserted else { continue }
+          guard let members = groups.removeValue(forKey: group) else { continue }
           options.append(.object(["group": .string(group), "name": .string(group),
-            "options": .array(choices.filter { $0.group == group }.map(json))]))
+            "options": .array(members)]))
         } else { options.append(json(choice)) }
       }
       result["options"] = .array(options)
