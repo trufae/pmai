@@ -202,11 +202,18 @@ struct ModelBrowser: View {
   }
 
   private func modelRow(_ model: ModelDescriptor) -> some View {
-    HStack(spacing: 8) {
+    let price = model.pricing?.label ?? "Price unknown"
+    let features = model.featureLabels
+    var labels: [String] = [model.displayName]
+    if model.displayName != model.id { labels.append(model.id) }
+    labels.append(contentsOf: features.isEmpty ? ["Features unknown"] : features)
+    labels.append(price)
+
+    return HStack(spacing: 8) {
       VStack(alignment: .leading, spacing: 2) {
         Text(model.displayName).font(.subheadline.weight(.medium)).foregroundStyle(.primary)
           .lineLimit(1).truncationMode(.middle)
-        Text(model.pricing?.label ?? "Price unknown")
+        Text(price)
           .font(.caption).foregroundStyle(.secondary)
         if model.displayName != model.id {
           Text(model.id).font(.caption).foregroundStyle(.secondary)
@@ -229,11 +236,7 @@ struct ModelBrowser: View {
     }
     .contentShape(Rectangle())
     .accessibilityElement(children: .ignore)
-    .accessibilityLabel(([model.displayName]
-      + (model.displayName != model.id ? [model.id] : [])
-      + (model.featureLabels.isEmpty ? ["Features unknown"] : model.featureLabels)
-      + [model.pricing?.label ?? "Price unknown"])
-      .joined(separator: ", "))
+    .accessibilityLabel(labels.joined(separator: ", "))
   }
 
   private func choose(_ model: ModelDescriptor) {

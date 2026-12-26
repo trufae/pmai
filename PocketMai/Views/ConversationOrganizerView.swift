@@ -50,33 +50,7 @@ struct ConversationOrganizerView: View {
             .id(conversation.id)
             .offset(offset)
             .rotationEffect(.degrees(reduceMotion ? 0 : Double(offset.width / 24)))
-            .gesture(
-              DragGesture(minimumDistance: 10)
-                .onChanged { value in
-                  guard !isBusy else { return }
-                  offset = value.translation
-                }
-                .onEnded { value in
-                  guard !isBusy else { return }
-                  let drag = value.translation
-                  guard max(abs(drag.width), abs(drag.height)) > 80 else {
-                    resetCard()
-                    return
-                  }
-                  if abs(drag.width) > abs(drag.height) {
-                    if drag.width < 0 {
-                      requestDeletion(conversation)
-                    } else {
-                      advance(conversation.id)
-                    }
-                  } else if drag.height < 0 {
-                    resetCard()
-                    showingFolders = true
-                  } else {
-                    dismiss()
-                  }
-                }
-            )
+            .gesture(cardDrag(for: conversation))
             .onTapGesture { showPreview(conversation) }
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isButton)
@@ -141,66 +115,98 @@ struct ConversationOrganizerView: View {
       ConversationOrganizerPreview(conversationID: conversation.id)
     }
     .sheet(isPresented: $showingFolders) {
-      NavigationStack {
-        List {
-          ForEach(store.conversationFolders) { folder in
-            Button {
-              guard let conversation = current, !isBusy else { return }
-              isBusy = true
-              Task {
-                await store.moveConversation(id: conversation.id, to: folder.id)
-                isBusy = false
-                showingFolders = false
-                if store.conversationSummaries.first(where: { $0.id == conversation.id })?.folderID
-                  == folder.id
-                {
-                  advance(conversation.id)
-                } else {
-                  errorMessage = store.errorMessage ?? "The conversation could not be moved."
-                }
+      folderPicker
+    }
+  }
+
+  private func cardDrag(for conversation: ConversationSummary) -> some Gesture {
+    DragGesture(minimumDistance: 10)
+      .onChanged { value in
+        guard !isBusy else { return }
+        offset = value.translation
+      }
+      .onEnded { value in
+        guard !isBusy else { return }
+        let drag = value.translation
+        guard max(abs(drag.width), abs(drag.height)) > 80 else {
+          resetCard()
+          return
+        }
+        if abs(drag.width) > abs(drag.height) {
+          if drag.width < 0 {
+            requestDeletion(conversation)
+          } else {
+            advance(conversation.id)
+          }
+        } else if drag.height < 0 {
+          resetCard()
+          showingFolders = true
+        } else {
+          dismiss()
+        }
+      }
+  }
+
+  private var folderPicker: some View {
+    NavigationStack {
+      List {
+        ForEach(store.conversationFolders) { folder in
+          Button {
+            guard let conversation = current, !isBusy else { return }
+            isBusy = true
+            Task {
+              await store.moveConversation(id: conversation.id, to: folder.id)
+              isBusy = false
+              showingFolders = false
+              if store.conversationSummaries.first(where: { $0.id == conversation.id })?.folderID
+                == folder.id
+              {
+                advance(conversation.id)
+              } else {
+                errorMessage = store.errorMessage ?? "The conversation could not be moved."
               }
-            } label: {
-              Label(folder.displayName,
-                systemImage: folder.id == current?.folderID ? "checkmark" : folder.systemImage)
             }
-            .disabled(isBusy || !store.canUseConversationFolder(folder.id)
-              || folder.id == current?.folderID)
+          } label: {
+            Label(folder.displayName,
+              systemImage: folder.id == current?.folderID ? "checkmark" : folder.systemImage)
           }
-          if let folderErrorMessage {
-            Text(folderErrorMessage)
-              .foregroundStyle(.red)
-          }
+          .disabled(isBusy || !store.canUseConversationFolder(folder.id)
+            || folder.id == current?.folderID)
         }
-        .navigationTitle("Move to Folder")
-        .toolbar {
-          ToolbarItem(placement: .cancellationAction) {
-            Button("Cancel") { showingFolders = false }.disabled(isBusy)
-          }
-          ToolbarItem(placement: .primaryAction) {
-            Button("New Folder", systemImage: "folder.badge.plus") {
-              newFolderName = ""
-              folderErrorMessage = nil
-              showingNewFolder = true
-            }
-            .disabled(isBusy)
-          }
+        if let folderErrorMessage {
+          Text(folderErrorMessage)
+            .foregroundStyle(.red)
         }
       }
-      .interactiveDismissDisabled(isBusy)
-      .onAppear { folderErrorMessage = nil }
-      .alert("New Folder", isPresented: $showingNewFolder) {
-        TextField("Folder name", text: $newFolderName)
-        Button("Cancel", role: .cancel) {}
-        Button("Create") {
-          if store.createConversationFolder(named: newFolderName) == nil {
-            folderErrorMessage = store.errorMessage
-            store.errorMessage = nil
-          }
+      .navigationTitle("Move to Folder")
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button("Cancel") { showingFolders = false }.disabled(isBusy)
         }
-        .disabled(ConversationFolder.normalizedCustomName(newFolderName).isEmpty)
-      } message: {
-        Text("Create a folder, then select it to move this chat.")
+        ToolbarItem(placement: .primaryAction) {
+          Button("New Folder", systemImage: "folder.badge.plus") {
+            newFolderName = ""
+            folderErrorMessage = nil
+            showingNewFolder = true
+          }
+          .disabled(isBusy)
+        }
       }
+    }
+    .interactiveDismissDisabled(isBusy)
+    .onAppear { folderErrorMessage = nil }
+    .alert("New Folder", isPresented: $showingNewFolder) {
+      TextField("Folder name", text: $newFolderName)
+      Button("Cancel", role: .cancel) {}
+      Button("Create") {
+        if store.createConversationFolder(named: newFolderName) == nil {
+          folderErrorMessage = store.errorMessage
+          store.errorMessage = nil
+        }
+      }
+      .disabled(ConversationFolder.normalizedCustomName(newFolderName).isEmpty)
+    } message: {
+      Text("Create a folder, then select it to move this chat.")
     }
   }
 

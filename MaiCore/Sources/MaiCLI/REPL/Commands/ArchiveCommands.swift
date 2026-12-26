@@ -85,35 +85,42 @@ extension MaiCLI {
       let snapshot = try? await diagnosticConfiguration(
         session: session, configuration: configuration, runtime: runtime,
         providerBaseURLs: services.providerBaseURLs, approvalHandler: services.approvalHandler)
-      let settings = snapshot?.objectValue?["settings"]?.objectValue?.compactMapValues(\.stringValue) ?? [:]
+      let exposedTools = profile.proxyExposedTools?.sorted().joined(separator: ", ") ?? "default"
+      let recent = profile.autocompact.preserveRecentTokens.map { String($0) } ?? "auto"
+      let window = profile.options.contextWindowTokens.map { String($0) } ?? "auto"
+      var settings: [String: String] = [
+        "workingDirectory": FileManager.default.currentDirectoryPath,
+        "toolCallingStrategy": profile.toolCallingStrategy.rawValue,
+        "toolDelegation": profile.toolDelegation.rawValue,
+        "useToolProxy": profile.useToolProxy ? "true" : "false",
+        "proxyExposedTools": exposedTools,
+        "subagentNames": profile.subagentNames.sorted().joined(separator: ", "),
+        "limits.maxToolCalls": String(profile.limits.maxToolCalls),
+        "limits.maxModelTurns": String(profile.limits.maxModelTurns),
+        "limits.maxSubagents": String(profile.limits.maxSubagents),
+        "limits.maxSubagentDepth": String(profile.limits.maxSubagentDepth),
+        "limits.maxTotalTokens": limitValue("limits.maxTotalTokens", in: profile.limits),
+        "limits.maxSeconds": limitValue("limits.maxSeconds", in: profile.limits),
+        "limits.runTimeoutSeconds": limitValue("limits.runTimeoutSeconds", in: profile.limits),
+        "retry.attempts": String(profile.retry.attempts),
+        "retry.delay": durationSetting(profile.retry.delaySeconds),
+        "ctx.compact": autocompactSetting(profile.autocompact),
+        "ctx.recent": recent,
+        "ctx.background": profile.autocompact.background ? "on" : "off",
+        "ctx.sources": profile.options.indexedSources == true ? "indexed" : "off",
+        "ctx.window": window,
+        "ctx.strategy": profile.context.rawValue,
+      ]
+      if let overrides = snapshot?.objectValue?["settings"]?.objectValue {
+        for (key, value) in overrides {
+          if let text = value.stringValue { settings[key] = text }
+        }
+      }
       debug = ChatExportDebug(
         provider: profile.provider.rawValue,
         providerDisplayName: provider?.displayName,
         toolDefinitions: tools,
-        settings: [
-          "workingDirectory": FileManager.default.currentDirectoryPath,
-          "toolCallingStrategy": profile.toolCallingStrategy.rawValue,
-          "toolDelegation": profile.toolDelegation.rawValue,
-          "useToolProxy": profile.useToolProxy ? "true" : "false",
-          "proxyExposedTools": profile.proxyExposedTools.map { $0.sorted().joined(separator: ", ") }
-            ?? "default",
-          "subagentNames": profile.subagentNames.sorted().joined(separator: ", "),
-          "limits.maxToolCalls": String(profile.limits.maxToolCalls),
-          "limits.maxModelTurns": String(profile.limits.maxModelTurns),
-          "limits.maxSubagents": String(profile.limits.maxSubagents),
-          "limits.maxSubagentDepth": String(profile.limits.maxSubagentDepth),
-          "limits.maxTotalTokens": limitValue("limits.maxTotalTokens", in: profile.limits),
-          "limits.maxSeconds": limitValue("limits.maxSeconds", in: profile.limits),
-          "limits.runTimeoutSeconds": limitValue("limits.runTimeoutSeconds", in: profile.limits),
-          "retry.attempts": String(profile.retry.attempts),
-          "retry.delay": durationSetting(profile.retry.delaySeconds),
-          "ctx.compact": autocompactSetting(profile.autocompact),
-          "ctx.recent": profile.autocompact.preserveRecentTokens.map(String.init) ?? "auto",
-          "ctx.background": profile.autocompact.background ? "on" : "off",
-          "ctx.sources": profile.options.indexedSources == true ? "indexed" : "off",
-          "ctx.window": profile.options.contextWindowTokens.map(String.init) ?? "auto",
-          "ctx.strategy": profile.context.rawValue,
-        ].merging(settings, uniquingKeysWith: { _, current in current }),
+        settings: settings,
         subagents: chat.subagents,
         configuration: snapshot)
     }

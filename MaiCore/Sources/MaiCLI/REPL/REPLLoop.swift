@@ -3354,25 +3354,26 @@ extension MaiCLI {
         await terminal.line("Split into \(proposal.commits.count) commits. New tip \(tip.prefix(12)).")
       case "branch" where args.count <= 1:
         let branches = repository.branches.filter(\.canSwitch)
-        let available = branches.filter { branch in
-          branch.id == repository.currentWorktree?.branch?.id
-            || !repository.worktrees.contains { $0.canBrowse && $0.branch?.id == branch.id }
-        }
+        let current = repository.currentWorktree?.branch
         let selector: String?
         if let name = args.first { selector = name }
         else if canShowPicker {
+          var occupied = Set<String>()
+          for worktree in repository.worktrees where worktree.canBrowse {
+            if let branch = worktree.branch { occupied.insert(branch.id) }
+          }
+          let available = branches.filter { $0.id == current?.id || !occupied.contains($0.id) }
           selector = await pick("Switch Git branch", items: available.map { ($0.name, $0.name) },
-            current: repository.currentWorktree?.branch?.name)
+            current: current?.name)
         } else {
-          let current = repository.currentWorktree?.branch?.name
-          await terminal.line(branches.map { "\($0.name == current ? "* " : "  ")\($0.name)" }.joined(separator: "\n"))
+          await terminal.line(branches.map { "\($0.name == current?.name ? "* " : "  ")\($0.name)" }.joined(separator: "\n"))
           return
         }
         guard let selector else { return }
         guard let branch = branches.first(where: { $0.name == selector }) else {
           throw JSONRPCError.invalidParams("Unknown local branch '\(selector)'.")
         }
-        if branch.id == repository.currentWorktree?.branch?.id { return }
+        if branch.id == current?.id { return }
         try await requireIdleWorkspace()
         if let remote {
           try await remote.use { try await WorkspaceGitRepository.switchBranch(branch, on: $0) }
@@ -3409,20 +3410,21 @@ extension MaiCLI {
           return (worktree.path, "\(worktree.branchLabel) · \(size) · \(worktree.path)")
         }
         if args == ["list"] || args.isEmpty && !canShowPicker {
-          let chats: [String: [String]]
+          var chats: [String: [String]] = [:]
+          let active: [WorkspaceGitActivity]
           if remote != nil {
-            chats = Dictionary(uniqueKeysWithValues: choices.map { worktree in
-              (worktree.path, context?.conversations(in: worktree).filter { $0.isArchived != true }.map(\.title) ?? [])
-            })
+            if let context {
+              for worktree in choices {
+                let sessions = context.conversations(in: worktree)
+                chats[worktree.path] = sessions.filter { $0.isArchived != true }.map(\.title)
+              }
+            }
+            active = context?.activeAgents ?? []
           } else {
             let source = home
             chats = try await Task.detached(priority: .utility) {
               try Self.worktreeConversations(choices, home: source)
             }.value
-          }
-          let active: [WorkspaceGitActivity]
-          if remote != nil { active = context?.activeAgents ?? [] }
-          else {
             active = await Task.detached(priority: .utility) {
               choices.flatMap { worktree in
                 (try? LocalGitWorkspace(directory: URL(fileURLWithPath: worktree.path)).activeRuns()) ?? []

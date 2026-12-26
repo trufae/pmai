@@ -55,7 +55,7 @@ struct ContentView: View {
       networkPathRevision: store.networkPathRevision)
   }
 
-  var body: some View {
+  private var panelLayout: some View {
     GeometryReader { proxy in
       let layout = AdaptiveChatLayout(
         width: proxy.size.width, isRegularWidth: horizontalSizeClass == .regular,
@@ -343,7 +343,10 @@ struct ContentView: View {
         if pinsSidebar { mountHistoryPanel() }
       }
     }
-    .sheet(isPresented: $showingSettings) {
+  }
+
+  private var contentWithSheets: some View {
+    panelLayout.sheet(isPresented: $showingSettings) {
       SettingsView(store: store, storeObservation: settingsStoreObservation)
         .environmentObject(store)
     }
@@ -390,7 +393,10 @@ struct ContentView: View {
       // main-thread layout/scroll work ~8×/sec and starving the Settings UI.
       store.streamingTextStore.setPublishingSuspended(isShowing)
     }
-    .fullScreenCover(item: approvalBinding) { approval in
+  }
+
+  private var contentWithApprovals: some View {
+    contentWithSheets.fullScreenCover(item: approvalBinding) { approval in
       Group {
         switch approval {
         case .tool(let request): ToolCallApprovalView(request: request)
@@ -411,7 +417,10 @@ struct ContentView: View {
     .onChange(of: store.activeRunLimitRequest?.id) { _, requestID in
       if requestID != nil { showingSettings = false }
     }
-    .alert(
+  }
+
+  private var contentWithRunAlerts: some View {
+    contentWithApprovals.alert(
       store.activeRunLimitRequest?.kind.title ?? "Run limit reached",
       isPresented: runLimitBinding,
       presenting: store.activeRunLimitRequest
@@ -443,7 +452,10 @@ struct ContentView: View {
     } message: { request in
       Text(request.context.promptMessage)
     }
-    .sheet(isPresented: Binding(
+  }
+
+  private var contentWithCommandOutput: some View {
+    contentWithRunAlerts.sheet(isPresented: Binding(
       get: { store.commandOutput != nil },
       set: { if !$0 { store.commandOutput = nil } }
     )) {
@@ -462,7 +474,10 @@ struct ContentView: View {
       isEnabled: store.activeToolCallApprovalRequest == nil
         && store.activeAutocompactionApprovalRequest == nil
         && store.activeRunLimitRequest == nil)
-    .background(ChatScreenshotServiceInstaller(service: screenshotService))
+  }
+
+  var body: some View {
+    contentWithCommandOutput.background(ChatScreenshotServiceInstaller(service: screenshotService))
     .onAppear {
       contentStoreObservation.connect(to: store)
       chatStoreObservation.connect(to: store)

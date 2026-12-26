@@ -287,21 +287,17 @@ struct ChatView: View {
     remoteChat == nil ? store.selectedConversationSummary : nil
   }
 
-  private var chatViewWithAlerts: some View {
+  private func consumePendingLaunchAction() {
+    guard remoteChat == nil, let action = store.pendingLaunchAction else { return }
+    store.pendingLaunchAction = nil
+    Task { await applyLaunchAction(action) }
+  }
+
+  private var chatViewWithObservers: some View {
     chatViewWithSheetsAndToolbar
-      .onChange(of: store.pendingLaunchAction) { _, action in
-        guard remoteChat == nil, let action else { return }
-        store.pendingLaunchAction = nil
-        Task { await applyLaunchAction(action) }
-      }
-      .onAppear {
-        // Catch a command that was already queued during a cold launch, before
-        // onChange started observing.
-        if remoteChat == nil, let action = store.pendingLaunchAction {
-          store.pendingLaunchAction = nil
-          Task { await applyLaunchAction(action) }
-        }
-      }
+      .onChange(of: store.pendingLaunchAction) { consumePendingLaunchAction() }
+      // A cold launch can queue a command before onChange starts observing.
+      .onAppear { consumePendingLaunchAction() }
       .onChange(of: currentConversationID) { _, _ in
         chatHeaderHidden = false
         headerScrollDistance = 0
@@ -336,6 +332,10 @@ struct ChatView: View {
       ) {
         updateKeyboardOverlap(from: $0)
       }
+  }
+
+  private var chatViewWithDeletionAlerts: some View {
+    chatViewWithObservers
       .alert(
         messagePendingDeletion?.throughEnd == true ? "Delete from here?" : "Delete this message?",
         isPresented: confirmationBinding($messagePendingDeletion),
@@ -376,6 +376,10 @@ struct ChatView: View {
       } message: { deletion in
         Text(deletion.message)
       }
+  }
+
+  private var chatViewWithAlerts: some View {
+    chatViewWithDeletionAlerts
       .alert(
         messagePendingTrimAndResubmit?.role == .assistant ? "Retry this response?" : "Rewind?",
         isPresented: confirmationBinding($messagePendingTrimAndResubmit),
@@ -1150,6 +1154,24 @@ struct ChatView: View {
     return actions
   }
 
+  private func followUpCard(after messageID: UUID, in conversationID: UUID) -> some View {
+    FollowUpSuggestionsCard(
+      suggestions: store.followUpSuggestions(in: conversationID, after: messageID),
+      isGenerating: store.isGeneratingFollowUpSuggestions(in: conversationID, after: messageID),
+      autoSuggestEnabled: store.settings.followUps.autoGenerate,
+      onSend: { sendFollowUp($0, in: conversationID) },
+      onEdit: { submitFollowUp($0, in: conversationID) },
+      onRefresh: { store.regenerateFollowUpSuggestions(in: conversationID) },
+      onAutoSuggestChange: { isEnabled in
+        guard store.settings.followUps.autoGenerate != isEnabled else { return }
+        store.settings.followUps.autoGenerate = isEnabled
+        store.saveSettings()
+      }
+    )
+    .messageScrollBounce()
+    .id("follow-ups-\(messageID.uuidString)")
+  }
+
   private var messages: some View {
     GeometryReader { scrollGeometry in
       ScrollViewReader { proxy in
@@ -1278,27 +1300,7 @@ struct ChatView: View {
                       !currentChatIsResponding,
                       let conversationID = conversation?.id
                     {
-                      let suggestions = store.followUpSuggestions(
-                        in: conversationID,
-                        after: message.id)
-                      let isGenerating = store.isGeneratingFollowUpSuggestions(
-                        in: conversationID,
-                        after: message.id)
-                      FollowUpSuggestionsCard(
-                        suggestions: suggestions,
-                        isGenerating: isGenerating,
-                        autoSuggestEnabled: store.settings.followUps.autoGenerate,
-                        onSend: { sendFollowUp($0, in: conversationID) },
-                        onEdit: { submitFollowUp($0, in: conversationID) },
-                        onRefresh: { store.regenerateFollowUpSuggestions(in: conversationID) },
-                        onAutoSuggestChange: { isEnabled in
-                          guard store.settings.followUps.autoGenerate != isEnabled else { return }
-                          store.settings.followUps.autoGenerate = isEnabled
-                          store.saveSettings()
-                        }
-                      )
-                      .messageScrollBounce()
-                      .id("follow-ups-\(message.id.uuidString)")
+                      followUpCard(after: message.id, in: conversationID)
                     }
                   }
                 }
