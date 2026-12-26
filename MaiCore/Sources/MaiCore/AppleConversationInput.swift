@@ -42,15 +42,18 @@ public struct AppleConversationInput: Sendable {
     promptParts += current.map(Self.promptText)
     if current.isEmpty, !turns.isEmpty { promptParts.append("Continue from the last response.") }
     prompt = promptParts.joined(separator: "\n\n")
-    history = turns
     if let messageLimit {
-      var count = history.reduce(Set(current.map(\.id)).count) { $0 + Set($1.map(\.id)).count }
-      while count > max(0, messageLimit), history.count > protectedHistoryTurns,
-        let first = history.first
-      {
-        count -= Set(first.map(\.id)).count
-        history.removeFirst()
+      var remaining = max(0, messageLimit) - Set(current.map(\.id)).count
+      var keep = 0
+      for turn in turns.reversed() {
+        guard remaining > 0 else { break }
+        remaining -= Set(turn.map(\.id)).count
+        guard remaining >= 0 else { break }
+        keep += 1
       }
+      history = Array(turns.suffix(max(keep, protectedHistoryTurns)))
+    } else {
+      history = turns
     }
   }
 

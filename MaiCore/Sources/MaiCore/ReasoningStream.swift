@@ -11,37 +11,40 @@ public struct ReasoningStream: Sendable {
   public init() {}
 
   public mutating func append(_ text: String) -> [ContentPart] {
-    pending += text
+    var input = pending.isEmpty ? text[...] : (pending + text)[...]
     var output: [ContentPart] = []
     var run = ""
     func part(_ value: String, thinking: Bool) -> ContentPart {
       thinking ? .reasoning(value) : .text(value)
     }
-    while !pending.isEmpty {
-      if pending.first != "<" && pending.first != "`" {
-        let end = pending.firstIndex { $0 == "<" || $0 == "`" } ?? pending.endIndex
-        run += pending[..<end]
-        pending.removeSubrange(..<end)
+    while let first = input.first {
+      if first != "<" && first != "`" {
+        let end = input.firstIndex { $0 == "<" || $0 == "`" } ?? input.endIndex
+        run += input[..<end]
+        input = input[end...]
         continue
       }
-      if pending.first == "`" {
-        let ticks = pending.prefix { $0 == "`" }.count
+      if first == "`" {
         // A run can be split between chunks, including the opening fence.
-        if ticks == pending.count { break }
-        run += pending.prefix(ticks)
-        pending.removeFirst(ticks)
+        guard let end = input.firstIndex(where: { $0 != "`" }) else { break }
+        let ticks = input[..<end].count
+        run += input[..<end]
+        input = input[end...]
         if codeTicks == 0 { codeTicks = ticks } else if codeTicks == ticks { codeTicks = 0 }
         continue
       }
-      let lower = String(pending.prefix(18)).lowercased()
-      let markers =
-        codeTicks > 0 ? [] : ["<think>", "</think>", "<|channel>thought\n", "<channel|>"]
+      if codeTicks > 0 {
+        run.append(input.removeFirst())
+        continue
+      }
+      let lower = input.prefix(18).lowercased()
+      let markers = ["<think>", "</think>", "<|channel>thought\n", "<channel|>"]
       if let marker = markers.first(where: { lower.hasPrefix($0) }) {
         if !run.isEmpty {
           output.append(part(run, thinking: thinking))
           run = ""
         }
-        pending.removeFirst(marker.count)
+        input.removeFirst(marker.count)
         if marker == "</think>" && !thinking {
           // Preserve a template-prefilled closing tag for retrospective rendering.
           run = marker
@@ -51,9 +54,10 @@ public struct ReasoningStream: Sendable {
       } else if markers.contains(where: { $0.hasPrefix(lower) }) {
         break
       } else {
-        run.append(pending.removeFirst())
+        run.append(input.removeFirst())
       }
     }
+    pending = String(input)
     if !run.isEmpty { output.append(part(run, thinking: thinking)) }
     for part in output { record(part) }
     return output
