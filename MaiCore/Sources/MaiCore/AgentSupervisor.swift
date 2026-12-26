@@ -688,12 +688,17 @@ public actor AgentSupervisor {
   }
 
   public func attach(_ handle: Task<AgentResult, Error>, to pid: AgentPID) {
-    // A start may have registered a pid before shutdown and only now
-    // finished building its task.
+    // A worker can be cancelled between registration and task creation.
     if entries[pid]?.info.state == .cancelled {
       handle.cancel()
       return
     }
+    attachForNextTurn(handle, to: pid)
+  }
+
+  // A new conversation turn can attach before AgentRuntime.run reopens
+  // the PID. Cancellation of the previous turn does not apply to it.
+  package func attachForNextTurn(_ handle: Task<AgentResult, Error>, to pid: AgentPID) {
     if shuttingDown && entries[pid]?.info.externalSessionID == nil {
       handle.cancel()
       fail(pid, state: .cancelled, message: "Host exiting", announce: false)

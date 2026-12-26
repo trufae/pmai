@@ -1978,7 +1978,7 @@ extension MaiCLI {
         loop.btwTurns[pid] = turn
       } else if kind == .conversation || kind == .voice {
         loop.conversationTurns[pid] = turn
-        await runtime.supervisor.attach(task, to: pid)
+        await runtime.supervisor.attachForNextTurn(task, to: pid)
       } else {
         loop.chatTurns[pid] = turn
       }
