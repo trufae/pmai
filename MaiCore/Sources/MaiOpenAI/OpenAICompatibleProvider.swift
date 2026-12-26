@@ -824,17 +824,11 @@ public final class OpenAICompatibleProvider: StoredChatCompletionProvider, @unch
         } else {
           index = position
         }
-        var accumulator = toolCalls[index] ?? ToolCallAccumulator()
         let name = function["name"]?.stringValue
         let arguments = function["arguments"]?.stringValue ?? ""
-        if let id, !id.isEmpty { accumulator.id = id }
-        if let name, !name.isEmpty { accumulator.name = name }
-        // OpenAI streams arguments as concatenated JSON fragments; some
-        // OpenAI-compatible endpoints (notably MiniMax-M3) re-send the full
-        // tool-call JSON in every chunk. Concatenating those yields an invalid
-        // string, so recognize snapshots without discarding nested fragments.
-        accumulator.append(arguments)
-        toolCalls[index] = accumulator
+        if let id, !id.isEmpty { toolCalls[index, default: .init()].id = id }
+        if let name, !name.isEmpty { toolCalls[index, default: .init()].name = name }
+        toolCalls[index, default: .init()].append(arguments)
         let deltaName = name.flatMap(resolver.canonicalName) ?? name ?? ""
         await emit(
           .toolCallDelta(
@@ -1348,19 +1342,17 @@ extension OpenAICompatibleProviderError: ProviderToolCallError {
     return "Tool call rejected: invalid JSON arguments for \(tool.prefix(100)). "
       + "No tools from that response were executed. Send a corrected call with a JSON object "
       + "matching the tool's schema, or explain the blocker.\n"
-      + "Rejected arguments (up to 1000 characters):\n" + arguments.prefix(1_000)
+      + "Rejected arguments (up to 1000 characters):\n\(arguments.prefix(1_000))"
   }
 }
 
 private struct ToolCallAccumulator {
   var id = ""
   var name = ""
-  var arguments = ""
-  private var snapshotArguments = ""
+  private var fragments: [String] = []
 
   mutating func append(_ fragment: String) {
-    arguments += fragment
-    snapshotArguments = Self.merge(snapshotArguments, with: fragment)
+    if !fragment.isEmpty { fragments.append(fragment) }
   }
 
   /// Merges a freshly arrived `arguments` string into whatever the accumulator
@@ -1392,11 +1384,15 @@ private struct ToolCallAccumulator {
   }
 
   func toolCall(index: Int, resolver: ToolNameResolver) throws -> ToolCall {
-    let raw = arguments.isEmpty ? "{}" : arguments
+    let raw = fragments.isEmpty ? "{}" : fragments.joined()
     // Valid concatenated deltas always win: even a fragment sharing the
     // current prefix can be a nested object rather than a full snapshot.
-    guard let decoded = Self.jsonObject(raw) ?? Self.jsonObject(snapshotArguments)
-    else {
+    let decoded: JSONValue
+    if let object = Self.jsonObject(raw) {
+      decoded = object
+    } else if fragments.count > 1, let snapshot = Self.jsonObject(fragments.reduce("", Self.merge)) {
+      decoded = snapshot
+    } else {
       throw OpenAICompatibleProviderError.invalidToolArguments(tool: name, arguments: raw)
     }
     let canonicalName = resolver.canonicalName(for: name) ?? name
