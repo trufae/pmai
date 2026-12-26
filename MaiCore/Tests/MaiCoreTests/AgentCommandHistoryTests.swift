@@ -181,8 +181,17 @@ func commandHistoryLegacy() throws {
         ]),
     ]
   }
-  let repeated = AgentCommandRecord.recovering(
-    messages: reusedID, sessionID: "chat",
-    run: .init(runID: UUID(), parentRunID: nil, agentID: "main", depth: 0))
-  #expect(repeated.map(\.exitCode) == [1, 2])
+  let earlierRead: [AgentMessage] = [
+    .init(role: .assistant, content: [
+      .toolCall(.init(id: "reused", name: "files_read", arguments: .object([:])))
+    ]),
+    .init(role: .tool, content: [.toolResult(.init(callID: "reused", text: "contents"))]),
+  ]
+  // The earlier tool may have completed or been interrupted without a result.
+  for prefix in [earlierRead, [earlierRead[0]]] {
+    let repeated = AgentCommandRecord.recovering(
+      messages: prefix + reusedID, sessionID: "chat",
+      run: .init(runID: UUID(), parentRunID: nil, agentID: "main", depth: 0))
+    #expect(repeated.map(\.exitCode) == [1, 2])
+  }
 }
