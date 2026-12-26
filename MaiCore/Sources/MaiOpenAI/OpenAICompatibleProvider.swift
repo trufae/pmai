@@ -1390,7 +1390,11 @@ private struct ToolCallAccumulator {
     let decoded: JSONValue
     if let object = Self.jsonObject(raw) {
       decoded = object
-    } else if fragments.count > 1, let snapshot = Self.jsonObject(fragments.reduce("", Self.merge)) {
+    } else if fragments.count > 1,
+      // A truncated stream without a closing brace cannot contain a complete snapshot.
+      raw.utf8.contains(UInt8(ascii: "}")),
+      let snapshot = Self.jsonObject(fragments.reduce("", Self.merge))
+    {
       decoded = snapshot
     } else {
       throw OpenAICompatibleProviderError.invalidToolArguments(tool: name, arguments: raw)
