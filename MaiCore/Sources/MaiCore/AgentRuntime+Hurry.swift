@@ -79,6 +79,7 @@ extension AgentRuntime {
       }
     } catch {
       try Task.checkCancellation()
+      if task.isCancelled, let failure = billingFailure(for: pid) { throw failure }
       if task.isCancelled, shouldInterruptTurn(pid, hurryApplied: false) {
         throw TurnInterrupted()
       }

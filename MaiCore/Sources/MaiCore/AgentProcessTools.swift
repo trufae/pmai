@@ -1069,6 +1069,8 @@ extension AgentSupervisor {
     deliver: Bool
   ) {
     let background = deliversInBackground(pid)
+    // The first billing failure already explains every sibling stopped with it.
+    guard !cancelledAsBatch(pid) else { return }
     fail(pid, state: state, message: message, announce: announce || background)
     guard deliver || background, let info = info(pid), let parent = info.parent else { return }
     post(

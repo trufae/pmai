@@ -14,6 +14,14 @@ public actor AgentRuntime {
   /// stay local to their run; hosts may replace these settings between model
   /// and tool calls without cancelling the work already in flight.
   var liveRequests: [AgentPID: AgentRequest] = [:]
+  // Shared by one turn and its children, even if a background child outlives
+  // the turn. A new user turn gets a fresh chance to use the provider.
+  final class RunFamily {
+    let root: AgentPID
+    var failures: [ProviderID: ProviderPolicyError] = [:]
+    init(root: AgentPID) { self.root = root }
+  }
+  var families: [AgentPID: RunFamily] = [:]
   /// Settings for continuing a finished conversation during this session.
   var conversationRequests: [AgentPID: AgentRequest] = [:]
   var conversationIDs: [AgentPID: UUID] = [:]
@@ -235,6 +243,7 @@ public actor AgentRuntime {
       }
       liveRequests[pid] = installed
     }
+    if families[pid] == nil { families[pid] = RunFamily(root: pid) }
     if let derivedFrom { derivedRuns[pid] = derivedFrom }
     runBudgets[pid] = budget
     defer {
@@ -271,6 +280,7 @@ public actor AgentRuntime {
       try Task.checkCancellation()
       try await holdWhilePaused(pid)
       state.request = currentRequest(state.request, for: pid)
+      if let failure = families[pid]?.failures[state.request.provider] { throw failure }
       await budget.update(limits: state.request.limits)
       do {
         // A forced queue interrupts just the previous iteration. Let the

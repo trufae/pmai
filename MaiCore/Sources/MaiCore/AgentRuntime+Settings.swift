@@ -264,6 +264,7 @@ extension AgentRuntime {
       request.messages = []
       conversationRequests[pid] = request
     }
+    families[pid] = nil
     liveRequests[pid] = nil
     autoModelTargets[pid] = nil
     derivedRuns[pid] = nil

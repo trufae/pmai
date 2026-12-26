@@ -23,6 +23,19 @@ class Provider(JSONProvider):
     def do_POST(self):
         request = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
         requests.append(request)
+        if request['model'] == 'billing':
+            if len(requests) == 1:
+                calls = [{'id': f'worker-{i}', 'type': 'function', 'function': {
+                    'name': 'subagent_start', 'arguments': json.dumps({
+                        'task': f'Check item {i}', 'output': 'One line.', 'wait': True})}}
+                         for i in range(2)]
+                self.respond({'choices': [{'message': {'role': 'assistant', 'content': None,
+                                                       'tool_calls': calls},
+                                           'finish_reason': 'tool_calls'}]})
+            else:
+                self.respond({'object': 'error', 'message': 'Monthly allowance exhausted',
+                              'type': 'billing_api_budget_exhausted', 'code': '2303'}, status=402)
+            return
         error = {'error': {'code': 'cyber_policy', 'message': 'Policy fixture rejection'}}
         streamed = request['model'] == 'stream'
         body = (('data: ' + json.dumps(error) + '\n\n') if streamed else json.dumps(error)).encode()
@@ -40,7 +53,7 @@ def main():
     server = ThreadingHTTPServer(('127.0.0.1', 0), Provider)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
-        for mode in ('http', 'stream'):
+        for mode in ('http', 'stream', 'billing'):
             requests.clear()
             with tempfile.TemporaryDirectory(prefix='pmai-policy-') as directory:
                 root = Path(directory)
@@ -50,8 +63,11 @@ def main():
                     'providers': [{'id': 'fixture', 'kind': 'openAICompatible',
                                    'baseURL': f'http://127.0.0.1:{server.server_port}/v1'}],
                     'agents': [{'id': 'main', 'provider': 'fixture', 'model': mode,
+                                'toolGroupNames': ['agents'], 'useToolProxy': False,
+                                'limits': {'maxSubagents': 1, 'maxSubagentDepth': 1},
                                 'retry': {'attempts': 2, 'delaySeconds': 0},
                                 'autocompact': {'tokens': 0}}],
+                    'approvals': {'mode': 'yolo'},
                     'memory': {'enabled': False},
                 }))
                 master, slave = pty.openpty()
@@ -65,6 +81,13 @@ def main():
                     expect_pty(master, process, output, '> ', 15)
                     os.write(master, b'Review my code\r')
                     diagnostics = expect_pty(master, process, output, 'Automatic retries skipped', 30)
+                    if mode == 'billing':
+                        assert 'Monthly allowance exhausted' in diagnostics and 'HTTP 402' in diagnostics, diagnostics
+                        expect_pty(master, process, output, 'took', 10)
+                        # One parent and one worker. Neither a retry nor the queued sibling may run.
+                        assert len(requests) == 2, requests
+                        assert 'Check item' in json.dumps(requests[1]['messages']), requests
+                        continue
                     assert 'error: Policy fixture rejection' in diagnostics, diagnostics
                     assert 'code: cyber_policy' in diagnostics and 'req-policy-fixture' in diagnostics
                     assert f'HTTP {200 if mode == "stream" else 403}' in diagnostics, diagnostics

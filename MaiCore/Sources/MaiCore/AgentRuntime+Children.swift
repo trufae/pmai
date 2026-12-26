@@ -83,6 +83,10 @@ extension AgentRuntime {
         start.tools.map { $0.intersection(inherited) } ?? inherited
     }
     let childRequest = scopedChildRequest
+    let family = parent.pid.flatMap { families[$0] }
+    if let failure = family?.failures[childRequest.provider] {
+      return await fail(call, failure.localizedDescription, parent: parent, emit: emit)
+    }
     // Limits belong to an agent, not to its whole delegation tree. A child
     // receives a fresh allowance from its own definition while its parent
     // retains control over how many children it may start and how deep they
@@ -122,7 +126,13 @@ extension AgentRuntime {
     if start.agent != nil, let currentDefinition = agents[definition.id] {
       liveChildRequest.applyRuntimeSettings(from: currentDefinition)
     }
+    families[childPID] = family
     liveRequests[childPID] = liveChildRequest
+    if let failure = family?.failures[liveChildRequest.provider] {
+      clearLiveRequest(for: childPID)
+      await supervisor.fail(childPID, state: .cancelled, message: failure.localizedDescription, announce: false)
+      return await fail(call, failure.localizedDescription, parent: parent, emit: emit)
+    }
     if let parentPID = parent.pid, hurriedRuns.contains(parentPID) {
       await hurry(processes: [childPID])
     }

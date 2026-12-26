@@ -65,6 +65,7 @@ public actor AgentSupervisor {
     var result: AgentResult?
     var forceQueue = false
     var deliverInBackground = false
+    var cancelledAsBatch = false
     /// Ephemeral task boundary: queued steering remains in this active run.
     var activeTaskStartID: String?
     var cancelExternal: (@Sendable () async throws -> Void)?
@@ -641,6 +642,7 @@ public actor AgentSupervisor {
   /// that started it. Answers false when the pid is gone.
   public func reopen(_ pid: AgentPID, runID: UUID, task: String) -> Bool {
     guard var entry = entries[pid] else { return false }
+    entry.cancelledAsBatch = false
     entry.info.runID = runID
     entry.info.isArchived = false
     entry.info.task = task
@@ -675,9 +677,23 @@ public actor AgentSupervisor {
     }
   }
 
+  // Stop the whole batch before a freed slot can start another queued request.
+  func cancelWorkers(_ workers: [AgentPID], reason: String) {
+    for pid in workers where entries[pid]?.info.state.isTerminal == false {
+      entries[pid]?.handle?.cancel()
+      entries[pid]?.cancelledAsBatch = true
+      paused.remove(pid)
+      fail(pid, state: .cancelled, message: reason, announce: false)
+    }
+  }
+
   public func attach(_ handle: Task<AgentResult, Error>, to pid: AgentPID) {
     // A start may have registered a pid before shutdown and only now
     // finished building its task.
+    if entries[pid]?.info.state == .cancelled {
+      handle.cancel()
+      return
+    }
     if shuttingDown && entries[pid]?.info.externalSessionID == nil {
       handle.cancel()
       fail(pid, state: .cancelled, message: "Host exiting", announce: false)
@@ -773,6 +789,10 @@ public actor AgentSupervisor {
       try await changes.wait(after: revision)
     }
     return true
+  }
+
+  func cancelledAsBatch(_ pid: AgentPID) -> Bool {
+    entries[pid]?.cancelledAsBatch == true
   }
 
   func deliversInBackground(_ pid: AgentPID) -> Bool {

@@ -181,6 +181,29 @@ extension AgentRuntime {
       ? provider.descriptor.defaultModel ?? model : model
   }
 
+  func billingFailure(for pid: AgentPID) -> ProviderPolicyError? {
+    guard let request = liveRequests[pid] else { return nil }
+    return families[pid]?.failures[currentRequest(request, for: pid).provider]
+  }
+
+  private func stopForBillingFailure(
+    _ failure: ProviderPolicyError, provider: ProviderID, pid: AgentPID
+  ) async {
+    guard let family = families[pid], family.failures[provider] == nil else { return }
+    family.failures[provider] = failure
+    if pid != family.root, families[family.root] === family,
+      let request = liveRequests[family.root], currentRequest(request, for: family.root).provider == provider
+    {
+      for cancel in turnInterrupts[family.root]?.values ?? [:].values { cancel() }
+    }
+    let workers = liveRequests.compactMap { other, request -> AgentPID? in
+      guard families[other] === family, other != family.root, other != pid,
+        currentRequest(request, for: other).provider == provider else { return nil }
+      return other
+    }
+    await supervisor.cancelWorkers(workers, reason: failure.localizedDescription)
+  }
+
   /// One provider call under the run's retry policy and deadline. A failure
   /// that is not a cancellation or policy rejection is repeated after the
   /// policy's delay, up to its attempts, each announced with `retrying`.
@@ -246,6 +269,8 @@ extension AgentRuntime {
             callID: callID, purpose: callPurpose, sessionID: outgoingRequest.sessionID)
         })
       if shouldInterruptTurn(pid, hurryApplied: hurryApplied) { throw TurnInterrupted() }
+      let providerID = provider.descriptor.id
+      if let failure = families[pid]?.failures[providerID] { throw failure }
       do {
         let response = try await withTurnInterrupt(for: pid) {
           try await self.withDeadline(budget) {
@@ -280,6 +305,7 @@ extension AgentRuntime {
             }
           }
         }
+        if let failure = families[pid]?.failures[providerID] { throw failure }
         if let display {
           for event in await display.finish() { await onEvent(event) }
         }
@@ -341,7 +367,12 @@ extension AgentRuntime {
         await debugLog?.record(
           "model.error", context: context, provider: provider.descriptor.id.rawValue,
           attempt: attempt + 1, value: error.localizedDescription)
-        if error is ProviderPolicyError { throw error }
+        if let rejection = error as? ProviderPolicyError {
+          if rejection.isBillingFailure {
+            await stopForBillingFailure(rejection, provider: providerID, pid: pid)
+          }
+          throw rejection
+        }
         if let overflow = ProviderContextLimitError.recognize(error) {
           if let window = overflow.contextWindowTokens {
             let previous = contextWindows[provider.descriptor.id]?[providerRequest.model] ?? window
@@ -581,6 +612,7 @@ extension AgentRuntime {
   ) async throws -> AgentRetryPolicy {
     while true {
       let revision = supervisor.changes.revision
+      if let failure = billingFailure(for: pid) { throw failure }
       if shouldInterruptTurn(pid, hurryApplied: hurryApplied) { throw TurnInterrupted() }
       let policy = liveRequests[pid]?.retry ?? fallback
       if attempt > policy.attempts { return policy }
