@@ -278,44 +278,335 @@ extension MaiCLI {
   /// reserved rows under the output (`TerminalScreen`); piped input keeps the
   /// one-line-at-a-time behaviour, where a turn finishes before the next line
   /// is read.
-  static func runREPL(
-    workspace: inout AgentChatWorkspace,
-    store: AgentChatStore,
-    home: AgentHome,
-    project: AgentProject,
-    historyURL: URL,
-    runtime: AgentRuntime,
-    plugins: PluginRegistry,
-    ocrProvider: any OCRProvider,
-    configuration: MaiConfiguration?,
-    catalogs: [MCPServerCatalog],
-    services: REPLServices,
-    remoteTools: RemoteWorkspaceTools,
-    pmaiBridge: PmaiCommandBridge,
-    promptFileAccess: PromptFileAccess,
-    terminal: TerminalWriter, startup: CLIStartupTiming
-  ) async {
-    startup.mark("REPL entered")
-    do { try await AwakeController.shared.setEnabled(configuration?.awake ?? false) }
-    catch { await terminal.line("awake: \(error.localizedDescription)", to: .standardError) }
-    var configuration = configuration
-    var catalogs = catalogs
-    var project = project
-    var store = store
-    var session = REPLSession(chat: workspace.selectedChat!)
-    await logDiagnosticConfiguration(
-      session: session, configuration: configuration, runtime: runtime, services: services)
-    let localProfile = session.profile
-    var remoteReturnChatID: UUID?
-    var remoteShell: ACPRemoteHost?
-    let executable = (try? LocalExecutable.resolve(platformCommandLineArguments(environment: ProcessInfo.processInfo.environment)[0]))
-      ?? URL(fileURLWithPath: CommandLine.arguments[0]).standardizedFileURL.path
-    let remoteServer = RemoteREPLServer(home: home, executable: executable)
-    let remoteChat = RemoteREPLChat()
+  /// Only the event consumer mutates this state. Background tasks report back via the stream.
+  final class REPLDriver {
+    private var workspace: AgentChatWorkspace
+    private var store: AgentChatStore
+    private let home: AgentHome
+    private var project: AgentProject
+    private let runtime: AgentRuntime
+    private let plugins: PluginRegistry
+    private let ocrProvider: any OCRProvider
+    private var configuration: MaiConfiguration?
+    private var catalogs: [MCPServerCatalog]
+    private let services: REPLServices
+    private let remoteTools: RemoteWorkspaceTools
+    private let pmaiBridge: PmaiCommandBridge
+    private let promptFileAccess: PromptFileAccess
+    private let terminal: TerminalWriter
+    private let startup: CLIStartupTiming
+
+    private var session: REPLSession
+    private let localProfile: SessionProfile
+    private let remoteServer: RemoteREPLServer
+    private let editor: TerminalLineEditor
+    private let aliases: CommandAliasStore
+    private let continuation: AsyncStream<REPLEvent>.Continuation
+    private var eventIterator: AsyncStream<REPLEvent>.Iterator
+    private let quotaMonitor: REPLQuotaMonitor
+    private lazy var interruptHandler = TerminalInterruptHandler { [continuation] in
+      continuation.yield(.interrupt($0, endedInput: $1))
+    }
+    private lazy var reader = REPLInputReader(
+      editor: editor,
+      continuation: continuation,
+      interrupt: { [interruptHandler] in interruptHandler.requestInterrupt(endedInput: true) })
+    private lazy var screen = TerminalScreen()
+    private var supervisorFeed: Task<Void, Never>?
+    private var remoteReturnChatID: UUID?
+    private var remoteShell: ACPRemoteHost?
+    private let remoteChat = RemoteREPLChat()
+    private var agentsMarkdownChoice: (directory: URL, mode: AgentsMDMode, approved: Bool)?
+    private var announcedAttention: Set<UUID> = []
+    // One process per chat, not per turn: a background agent started three
+    // turns ago is still the current run's child, so it stays collectable,
+    // and a message typed while a turn runs has a pid to wait in.
+    private var chatProcessIDs: [UUID: AgentPID] = [:]
+    private var fileAccessLogs: [UUID: FileAccessLog]
+    // Chats whose saved agents were put back in the process table this
+    // session: once is enough, and clearing the table must not bring them
+    // back.
+    private var restoredChatIDs: Set<UUID> = []
+    private var deferredEvents: [REPLEvent] = []
+    private let supervisorUpdates = REPLSupervisorUpdates()
+    private let progressClock = ContinuousClock()
+    private var nextSubagentSave = ContinuousClock.now
+    private var loop = REPLLoop()
+    private var voiceSession: VoiceSession?
+    private var voiceID = UUID()
+    private var voicePID: AgentPID?
+    private var voiceChatID: UUID?
+    private var voiceHistory: [AgentMessage] = []
+    private var voiceContextCount = 0
+    private var voiceResumeAfterCancel = false
+    private var voiceDiscardAfterCancel = false
+    private var activityWasInterrupted = false
+    private var visibleChatID: UUID
+    private var savedForks: (rootID: UUID, projectID: UUID, entries: [REPLForkTree.Entry])?
+    private var checkoutBranch: String?
+    private var remoteGitStatus: (provider: ProviderID, cwd: String, branch: String?, box: String?)?
+    private var tabs: [UUID]
+    private var finishedTabs: Set<UUID> = []
+    private var usesChatTabs = false
+    private var pendingThen: [UUID?: [String]] = [:]
+    private var pendingAliases: [UUID?: [REPLAliasLine]] = [:]
+    private var registeredInterrupt: REPLInterruptID?
+    private var agentPageRevisions: [AgentPID: UInt64] = [:]
+    private var agentHistoryWindows: [AgentPID: ChatHistoryWindow] = [:]
+    private var messageViewHistory: (id: UUID, updatedAt: Date, messages: [AgentMessage])?
+    private var exitDeadline: Task<Void, Never>?
+
+    init(
+      workspace: AgentChatWorkspace,
+      store: AgentChatStore,
+      home: AgentHome,
+      project: AgentProject,
+      historyURL: URL,
+      runtime: AgentRuntime,
+      plugins: PluginRegistry,
+      ocrProvider: any OCRProvider,
+      configuration: MaiConfiguration?,
+      catalogs: [MCPServerCatalog],
+      services: REPLServices,
+      remoteTools: RemoteWorkspaceTools,
+      pmaiBridge: PmaiCommandBridge,
+      promptFileAccess: PromptFileAccess,
+      terminal: TerminalWriter,
+      startup: CLIStartupTiming
+    ) {
+      self.workspace = workspace
+      self.store = store
+      self.home = home
+      self.project = project
+      self.runtime = runtime
+      self.plugins = plugins
+      self.ocrProvider = ocrProvider
+      self.configuration = configuration
+      self.catalogs = catalogs
+      self.services = services
+      self.remoteTools = remoteTools
+      self.pmaiBridge = pmaiBridge
+      self.promptFileAccess = promptFileAccess
+      self.terminal = terminal
+      self.startup = startup
+      let session = REPLSession(chat: workspace.selectedChat!)
+      self.session = session
+      localProfile = session.profile
+      visibleChatID = session.id
+      tabs = [session.id]
+      fileAccessLogs = [session.id: session.fileAccessLog]
+      let executable = (try? LocalExecutable.resolve(platformCommandLineArguments(environment: ProcessInfo.processInfo.environment)[0]))
+        ?? URL(fileURLWithPath: CommandLine.arguments[0]).standardizedFileURL.path
+      remoteServer = RemoteREPLServer(home: home, executable: executable)
+      editor = TerminalLineEditor(historyURL: historyURL)
+      aliases = CommandAliasStore(home: home)
+      let (events, continuation) = AsyncStream<REPLEvent>.makeStream()
+      self.continuation = continuation
+      eventIterator = events.makeAsyncIterator()
+      quotaMonitor = REPLQuotaMonitor(store: services.providerStatus)
+    }
+
+    func run() async {
+      startup.mark("REPL entered")
+      do { try await AwakeController.shared.setEnabled(configuration?.awake ?? false) }
+      catch { await terminal.line("awake: \(error.localizedDescription)", to: .standardError) }
+      await logDiagnosticConfiguration(
+        session: session, configuration: configuration, runtime: runtime, services: services)
+      let reminderAlerts = Task { [home, terminal] in
+        await deliverReminderAlerts(store: ReminderStore(directory: home.rootURL), terminal: terminal)
+      }
+      defer { reminderAlerts.cancel() }
+      if configuration?.providers.isEmpty != false {
+        await terminal.line(aboutMessage)
+      } else {
+        await terminal.line("pmai — MaiCore agent REPL")
+      }
+      await terminal.line(
+        "Project: \(project.displayName) · \(abbreviatedPath(project.workingDirectory)) · /project shows more"
+      )
+      await terminal.line(
+        "Type /help for commands. \(promptIdentity(session)) · \(session.title)")
+      let earlier = workspace.chats.filter { $0.id != session.id && $0.hasConversation }
+      if !earlier.isEmpty {
+        await terminal.line(
+          "\(earlier.count) earlier chat\(earlier.count == 1 ? "" : "s") in this project: /chat list shows them, /chat use N switches."
+        )
+      }
+
+      defer { quotaMonitor.cancel() }
+      let continuation = self.continuation
+      let reader = self.reader
+      if let screen {
+        screen.configure(ui: tintedUI(configuration?.ui ?? .init(), project: project))
+        screen.activate()
+        TerminalScreen.install(screen)
+        editor.install(surface: screen)
+        await terminal.attach(screen: screen, supervisor: runtime.supervisor)
+        await installInteractiveRunHost(screen: screen, inputGate: editor.inputGate)
+        await services.approvalHandler.setPrompter { request in
+          // Stream iteration wakes when the waiting agent's task is cancelled.
+          let (decisions, pending) = AsyncThrowingStream<ApprovalDecision, any Error>.makeStream()
+          let reply = REPLApprovalReply(pending)
+          defer { continuation.yield(.approvalFinished(reply)) }
+          if case .terminated = continuation.yield(.approval(request, reply)) {
+            throw CancellationError()
+          }
+          var iterator = decisions.makeAsyncIterator()
+          guard let decision = try await iterator.next() else { throw CancellationError() }
+          try Task.checkCancellation()
+          return decision
+        }
+      }
+      if isatty(STDIN_FILENO) != 0 {
+        await services.approvalHandler.setCompactionPrompter { request in
+          let (decisions, pending) = AsyncThrowingStream<AutocompactionDecision, any Error>.makeStream()
+          let reply = REPLCompactionReply(pending)
+          defer { continuation.yield(.compactionFinished(reply)) }
+          if case .terminated = continuation.yield(.compaction(request, reply)) {
+            throw CancellationError()
+          }
+          var iterator = decisions.makeAsyncIterator()
+          guard let decision = try await iterator.next() else { throw CancellationError() }
+          try Task.checkCancellation()
+          return decision
+        }
+      }
+      supervisorFeed = Task { [runtime, supervisorUpdates] in
+        for await change in await runtime.supervisor.events() {
+          if supervisorUpdates.insert(change) {
+            Task {
+              try? await Task.sleep(for: .milliseconds(100))
+              continuation.yield(.supervisor)
+            }
+          }
+        }
+      }
+      editor.onVoiceControl = { continuation.yield(.voiceControl($0)) }
+      for tool in VoiceAgentTools.tools(supervisor: runtime.supervisor) {
+        try? await runtime.register(tool: tool, replacingExisting: true)
+      }
+      if screen != nil {
+        let switchTab: @Sendable (REPLTabSelection) -> Void = { selection in
+          let handled = DispatchSemaphore(value: 0)
+          if case .terminated = continuation.yield(.switchTab(selection, reply: { handled.signal() })) {
+            return
+          }
+          handled.wait()
+        }
+        editor.onTabSwitch = switchTab
+        editor.onAgentSwitch = { selection in
+          let handled = DispatchSemaphore(value: 0)
+          if case .terminated = continuation.yield(.switchAgent(selection, reply: { handled.signal() })) {
+            return
+          }
+          handled.wait()
+        }
+        editor.onViewCommand = { argument, tab in
+          let handled = DispatchSemaphore(value: 0)
+          if case .terminated = continuation.yield(.viewCommand(argument, tab: tab, reply: { handled.signal() })) {
+            return
+          }
+          handled.wait()
+        }
+      }
+
+      await restoreSavedSubagents()
+      reader.start()
+      await releaseReader(workspace: workspace)
+      startup.mark("prompt input released")
+
+      while true {
+        let event: REPLEvent
+        if !deferredEvents.isEmpty { event = deferredEvents.removeFirst() }
+        else if let incoming = await eventIterator.next() { event = incoming }
+        else { break }
+        if await dispatchEvent(event) { break }
+        if loop.exiting { continue }
+        await startRestarts()
+        var exits = false
+        // Turns must have settled their transcripts, and background children
+        // must also have finished, before the next line reaches the dispatcher.
+        loop.drainingThen = true
+        while !loop.exiting, deferredEvents.isEmpty, modalPrompt(for: session.id) == nil,
+          (!aliasLines.isEmpty || !thenLines.isEmpty)
+        {
+          // The first alias action behaves like typed input (including /stop
+          // during a turn). Subsequent actions wait for the preceding work.
+          if aliasLines.first?.startsInvocation != true {
+            guard !loop.hasTurns, await runtime.supervisor.liveProcesses().allSatisfy({
+              // Chat roots may have been allocated by /queue before their first
+              // turn. With no REPL turn in flight, these are idle placeholders.
+              $0.depth == 0 && chatProcessIDs.values.contains($0.pid)
+            }) else { break }
+          }
+          let line: String
+          let focus = loop.focus
+          let previousCommand = loop.addressedCommand
+          var restoreTarget = false
+          if !aliasLines.isEmpty {
+            let action = aliasLines.removeFirst()
+            line = action.text
+            do { try aliases.validateExecution(line) }
+            catch {
+              aliasLines.removeAll()
+              await terminal.note("alias: \(error.localizedDescription)", tone: .error)
+              break
+            }
+            if let target = action.target {
+              restoreTarget = true
+              loop.addressedCommand = (target, loop.inputFocus)
+              loop.focus = action.focus
+            }
+            loop.runningAlias = true
+          } else {
+            line = thenLines.removeFirst()
+            await terminal.note("then: \(line)")
+          }
+          let shouldExit = await dispatchEvent(.line(line, heredoc: false, promptID: nil))
+          loop.runningAlias = false
+          if restoreTarget {
+            loop.focus = focus
+            loop.addressedCommand = previousCommand
+          }
+          if shouldExit {
+            exits = true
+            break
+          }
+        }
+        loop.drainingThen = false
+        if exits { break }
+        await publishRemoteChats()
+        await releaseIfIdle(workspace: workspace)
+      }
+
+      exitDeadline?.cancel()
+      loop.beginExit()
+      reader.stop()
+      screen?.deactivate()
+      try? await AwakeController.shared.setEnabled(false)
+      await stopVoice()
+      await runtime.supervisor.shutdownLocalProcesses()
+      await remoteServer.stop()
+      await ForwirohRemote.shared.close()
+      await MaiRunTerminalHost.shared.install(runner: nil)
+      services.modelCatalog.cancel()
+      services.voiceCatalog.cancel()
+      supervisorFeed?.cancel()
+      continuation.finish()
+      await services.approvalHandler.setPrompter(nil)
+      await services.approvalHandler.setCompactionPrompter(nil)
+      await recordSubagents()
+      workspace.upsert(session.chat, selecting: true)
+      await saveWorkspace(&workspace, store: store, terminal: terminal, closing: true)
+      await terminal.attach(screen: nil)
+      editor.install(surface: nil)
+      TerminalScreen.install(nil)
+    }
+
     /// Hands the loop's state to `pmai_run`, so a command the model runs
     /// starts from the same session, configuration and MCP catalogs the next
     /// typed command will see.
-    func shareStateWithPmaiTools(for chatID: UUID? = nil) {
+    private func shareStateWithPmaiTools(for chatID: UUID? = nil) {
       let id = chatID ?? session.id
       guard let owner = id == session.id ? session : workspace.chats.first(where: { $0.id == id }).map(REPLSession.init)
       else { return }
@@ -329,7 +620,7 @@ extension MaiCLI {
     /// instead of writing its own older copy over the saved file. A theme the
     /// tool applied repaints here, since the command's own terminal was a
     /// collector rather than the screen.
-    func adoptPmaiToolChanges(for chatID: UUID? = nil) async {
+    private func adoptPmaiToolChanges(for chatID: UUID? = nil) async {
       let id = chatID ?? session.id
       guard let changes = pmaiBridge.takeChanges(for: id) else { return }
       if id == session.id {
@@ -344,141 +635,23 @@ extension MaiCLI {
       }
       await terminal.configureColors(configuration?.ui ?? .init())
     }
-    let reminderAlerts = Task {
-      await deliverReminderAlerts(store: ReminderStore(directory: home.rootURL), terminal: terminal)
-    }
-    defer { reminderAlerts.cancel() }
-    let editor = TerminalLineEditor(historyURL: historyURL)
-    let aliases = CommandAliasStore(home: home)
-    var agentsMarkdownChoice: (directory: URL, mode: AgentsMDMode, approved: Bool)?
-    var announcedAttention: Set<UUID> = []
-    // One process per chat, not per turn: a background agent started three
-    // turns ago is still the current run's child, so it stays collectable,
-    // and a message typed while a turn runs has a pid to wait in.
-    var chatProcessIDs: [UUID: AgentPID] = [:]
-    var fileAccessLogs: [UUID: FileAccessLog] = [session.id: session.fileAccessLog]
-    // Chats whose saved agents were put back in the process table this
-    // session: once is enough, and clearing the table must not bring them
-    // back.
-    var restoredChatIDs: Set<UUID> = []
-    if configuration?.providers.isEmpty != false {
-      await terminal.line(aboutMessage)
-    } else {
-      await terminal.line("pmai — MaiCore agent REPL")
-    }
-    await terminal.line(
-      "Project: \(project.displayName) · \(abbreviatedPath(project.workingDirectory)) · /project shows more"
-    )
-    await terminal.line(
-      "Type /help for commands. \(promptIdentity(session)) · \(session.title)")
-    let earlier = workspace.chats.filter { $0.id != session.id && $0.hasConversation }
-    if !earlier.isEmpty {
-      await terminal.line(
-        "\(earlier.count) earlier chat\(earlier.count == 1 ? "" : "s") in this project: /chat list shows them, /chat use N switches."
-      )
-    }
 
-    let (events, continuation) = AsyncStream<REPLEvent>.makeStream()
-    var eventIterator = events.makeAsyncIterator()
-    var deferredEvents: [REPLEvent] = []
-    let quotaMonitor = REPLQuotaMonitor(store: services.providerStatus)
-    defer { quotaMonitor.cancel() }
-    let interruptHandler = TerminalInterruptHandler {
-      continuation.yield(.interrupt($0, endedInput: $1))
-    }
-    let reader = REPLInputReader(
-      editor: editor,
-      continuation: continuation,
-      interrupt: { interruptHandler.requestInterrupt(endedInput: true) })
-    let screen = TerminalScreen()
-    if let screen {
-      screen.configure(ui: tintedUI(configuration?.ui ?? .init(), project: project))
-      screen.activate()
-      TerminalScreen.install(screen)
-      editor.install(surface: screen)
-      await terminal.attach(screen: screen, supervisor: runtime.supervisor)
-      await installInteractiveRunHost(screen: screen, inputGate: editor.inputGate)
-      await services.approvalHandler.setPrompter { request in
-        // Stream iteration wakes when the waiting agent's task is cancelled.
-        let (decisions, pending) = AsyncThrowingStream<ApprovalDecision, any Error>.makeStream()
-        let reply = REPLApprovalReply(pending)
-        defer { continuation.yield(.approvalFinished(reply)) }
-        if case .terminated = continuation.yield(.approval(request, reply)) {
-          throw CancellationError()
-        }
-        var iterator = decisions.makeAsyncIterator()
-        guard let decision = try await iterator.next() else { throw CancellationError() }
-        try Task.checkCancellation()
-        return decision
-      }
-    }
-    if isatty(STDIN_FILENO) != 0 {
-      await services.approvalHandler.setCompactionPrompter { request in
-        let (decisions, pending) = AsyncThrowingStream<AutocompactionDecision, any Error>.makeStream()
-        let reply = REPLCompactionReply(pending)
-        defer { continuation.yield(.compactionFinished(reply)) }
-        if case .terminated = continuation.yield(.compaction(request, reply)) {
-          throw CancellationError()
-        }
-        var iterator = decisions.makeAsyncIterator()
-        guard let decision = try await iterator.next() else { throw CancellationError() }
-        try Task.checkCancellation()
-        return decision
-      }
-    }
-    let supervisorUpdates = REPLSupervisorUpdates()
-    let supervisorFeed = Task {
-      for await change in await runtime.supervisor.events() {
-        if supervisorUpdates.insert(change) {
-          Task {
-            try? await Task.sleep(for: .milliseconds(100))
-            continuation.yield(.supervisor)
-          }
-        }
-      }
-    }
-    let progressClock = ContinuousClock()
-    var nextSubagentSave = progressClock.now
-    var loop = REPLLoop()
-    var voiceSession: VoiceSession?
-    var voiceID = UUID()
-    var voicePID: AgentPID?
-    var voiceChatID: UUID?
-    var voiceHistory: [AgentMessage] = []
-    var voiceContextCount = 0
-    var voiceResumeAfterCancel = false
-    var voiceDiscardAfterCancel = false
-    editor.onVoiceControl = { continuation.yield(.voiceControl($0)) }
-    for tool in VoiceAgentTools.tools(supervisor: runtime.supervisor) {
-      try? await runtime.register(tool: tool, replacingExisting: true)
-    }
-    var activityWasInterrupted = false
-    var visibleChatID = session.id
-    var savedForks: (rootID: UUID, projectID: UUID, entries: [REPLForkTree.Entry])?
-    var checkoutBranch: String?
-    var remoteGitStatus: (provider: ProviderID, cwd: String, branch: String?, box: String?)?
-    var tabs = [session.id]
-    var finishedTabs: Set<UUID> = []
-    var usesChatTabs = false
-    var promptChatScope: UUID? { usesChatTabs ? session.id : nil }
-    var pendingThen: [UUID?: [String]] = [:]
-    var pendingAliases: [UUID?: [REPLAliasLine]] = [:]
-    var thenLines: [String] {
+    private var promptChatScope: UUID? { usesChatTabs ? session.id : nil }
+    private var thenLines: [String] {
       get { pendingThen[promptChatScope, default: []] }
       set { pendingThen[promptChatScope] = newValue }
     }
-    var aliasLines: [REPLAliasLine] {
+    private var aliasLines: [REPLAliasLine] {
       get { pendingAliases[promptChatScope, default: []] }
       set { pendingAliases[promptChatScope] = newValue }
     }
-    var registeredInterrupt: REPLInterruptID?
     // A selected tab can have a different live run from the tab we just left.
-    var activeTurn: REPLTurn? { chatProcessIDs[session.id].flatMap { loop.chatTurns[$0] } }
-    var interruptOperation: (id: REPLInterruptID, cancel: @Sendable () -> Void)? {
+    private var activeTurn: REPLTurn? { chatProcessIDs[session.id].flatMap { loop.chatTurns[$0] } }
+    private var interruptOperation: (id: REPLInterruptID, cancel: @Sendable () -> Void)? {
       loop.interruptOperation(for: usesChatTabs ? session.id : nil)
     }
 
-    func restoreInterruptTarget() {
+    private func restoreInterruptTarget() {
       if let registered = registeredInterrupt { interruptHandler.suspend(registered) }
       let operation = interruptOperation
       registeredInterrupt = operation?.id
@@ -486,14 +659,12 @@ extension MaiCLI {
       if let chop = loop.chatChop { interruptHandler.restore(chop.interrupt) {} }
       if let rewind = loop.chatRewind { interruptHandler.restore(rewind.interrupt) {} }
     }
-    var agentPageRevisions: [AgentPID: UInt64] = [:]
-    var agentHistoryWindows: [AgentPID: ChatHistoryWindow] = [:]
 
-    func modalPrompt(for chatID: UUID) -> REPLModalPrompt? {
+    private func modalPrompt(for chatID: UUID) -> REPLModalPrompt? {
       loop.modalPrompt(for: chatID, selected: chatID == session.id, scoped: usesChatTabs)
     }
 
-    func chatOwningProcess(_ pid: AgentPID?) async -> UUID? {
+    private func chatOwningProcess(_ pid: AgentPID?) async -> UUID? {
       guard let pid else { return nil }
       if let owner = loop.turn(for: pid)?.ownerChatID { return owner }
       let tree = await runtime.supervisor.tree()
@@ -504,32 +675,8 @@ extension MaiCLI {
       }
       return chatProcessIDs.first(where: { $0.value == process?.pid })?.key
     }
-    if screen != nil {
-      let switchTab: @Sendable (REPLTabSelection) -> Void = { selection in
-        let handled = DispatchSemaphore(value: 0)
-        if case .terminated = continuation.yield(.switchTab(selection, reply: { handled.signal() })) {
-          return
-        }
-        handled.wait()
-      }
-      editor.onTabSwitch = switchTab
-      editor.onAgentSwitch = { selection in
-        let handled = DispatchSemaphore(value: 0)
-        if case .terminated = continuation.yield(.switchAgent(selection, reply: { handled.signal() })) {
-          return
-        }
-        handled.wait()
-      }
-      editor.onViewCommand = { argument, tab in
-        let handled = DispatchSemaphore(value: 0)
-        if case .terminated = continuation.yield(.viewCommand(argument, tab: tab, reply: { handled.signal() })) {
-          return
-        }
-        handled.wait()
-      }
-    }
 
-    func loadSessionHistory() async -> Bool {
+    private func loadSessionHistory() async -> Bool {
       guard session.historyWindow != nil else { return true }
       let id = session.id
       let currentStore = store
@@ -557,13 +704,12 @@ extension MaiCLI {
       }
     }
 
-    var messageViewHistory: (id: UUID, updatedAt: Date, messages: [AgentMessage])?
 
-    func tabTitleOverride(for id: UUID) -> String? {
+    private func tabTitleOverride(for id: UUID) -> String? {
       loop.tabTitles[id] ?? loop.chatTitles[id]
     }
 
-    func tabBar() -> [TerminalChatTabs.Tab] {
+    private func tabBar() -> [TerminalChatTabs.Tab] {
       var workingTabs = Set(loop.turns.map(\.ownerChatID))
       workingTabs.formUnion(loop.restarts.map(\.turn.ownerChatID))
       if let summary = loop.summary { workingTabs.insert(summary.chatID) }
@@ -582,11 +728,11 @@ extension MaiCLI {
       }
     }
 
-    func markTabFinished(_ id: UUID) {
+    private func markTabFinished(_ id: UUID) {
       if id != session.id, tabs.contains(id) { finishedTabs.insert(id) }
     }
 
-    func refreshConversation(processSnapshot: [AgentProcessInfo]? = nil) async {
+    private func refreshConversation(processSnapshot: [AgentProcessInfo]? = nil) async {
       if voiceSession != nil, await runtime.internetAccessPolicy().isOffline,
         configuration?.voice.input == "openai" || configuration?.voice.output == "openai" {
         await stopVoice()
@@ -679,7 +825,7 @@ extension MaiCLI {
           }
           screen.configureHistory(
             window: page.window, totalCount: page.window?.totalCount ?? page.messages.count
-          ) { direction in
+          ) { [continuation] direction in
             continuation.yield(.historyPage(direction))
           }
         }
@@ -689,7 +835,7 @@ extension MaiCLI {
         screen.configureHistory(
           window: session.historyWindow,
           totalCount: session.historyWindow?.totalCount ?? session.history.count
-        ) { direction in
+        ) { [continuation] direction in
           continuation.yield(.historyPage(direction))
         }
       }
@@ -737,19 +883,19 @@ extension MaiCLI {
       }
     }
 
-    func conversationTabs() async -> [AgentProcessInfo] {
+    private func conversationTabs() async -> [AgentProcessInfo] {
       guard let root = chatProcessIDs[session.id] else { return [] }
       return await runtime.supervisor.tree().subtree(of: root).filter { !$0.isArchived }.sorted { $0.pid < $1.pid }
     }
 
-    func sessionTree(_ processes: [AgentProcessInfo]) -> TerminalSessionTree {
+    private func sessionTree(_ processes: [AgentProcessInfo]) -> TerminalSessionTree {
       let focusedPID: AgentPID? = if case .agent(let pid) = loop.focus { pid } else { nil }
       let title = AgentChat.isPlaceholderTitle(session.title) ? AgentChat.placeholderTitle : session.title
       return TerminalSessionTree(chatID: session.id, title: title,
         processes: processes, focusedPID: focusedPID)
     }
 
-    func forkTree() async -> String {
+    private func forkTree() async -> String {
       let rootID = session.fork?.rootID ?? session.id
       let projectID = project.id
       if savedForks?.rootID != rootID || savedForks?.projectID != projectID {
@@ -772,7 +918,7 @@ extension MaiCLI {
         selected: session.id, root: rootID, cwd: cwd)
     }
 
-    func selectChatTab(_ id: UUID) async {
+    private func selectChatTab(_ id: UUID) async {
       guard id != session.id else { return }
       await recordSubagents()
       workspace.upsert(session.chat, selecting: true)
@@ -785,7 +931,7 @@ extension MaiCLI {
       await restoreSavedSubagents()
     }
 
-    func newChatTab(title: String = "") async {
+    private func newChatTab(title: String = "") async {
       await recordSubagents()
       workspace.upsert(session.chat, selecting: true)
       let chat = workspace.startNewChat(
@@ -794,7 +940,7 @@ extension MaiCLI {
       openChatTab(chat)
     }
 
-    func openChatTab(_ chat: AgentChat) {
+    private func openChatTab(_ chat: AgentChat) {
       let previous = session
       session = REPLSession(chat: chat)
       session.runtimeConfiguration = previous.runtimeConfiguration
@@ -806,16 +952,16 @@ extension MaiCLI {
       usesChatTabs = true
     }
 
-    func canChangeTab() -> Bool {
+    private func canChangeTab() -> Bool {
       loop.chatChop == nil && loop.chatRewind == nil && loop.resetID == nil
         && loop.pendingQueueMessage == nil && loop.editingApproval == nil && remoteShell == nil
     }
 
-    var canShowPicker: Bool {
+    private var canShowPicker: Bool {
       screen?.isBufferMode == true && !loop.drainingThen && REPLRedirection.current == nil
     }
 
-    func presentDialog<Result: Sendable>(
+    private func presentDialog<Result: Sendable>(
       _ read: @escaping @Sendable (TerminalLineEditor, TerminalScreen, @escaping () -> Bool) -> Result?
     ) async -> Result? {
       guard let screen, loop.readerParked, !loop.readerEnded else { return nil }
@@ -827,7 +973,7 @@ extension MaiCLI {
       return result
     }
 
-    func pick<Value: Equatable & Sendable>(
+    private func pick<Value: Equatable & Sendable>(
       _ title: String, items: [(value: Value, label: String)], current: Value? = nil,
       placement: TerminalListPicker.Placement = .centered,
       selectionChanged: (@Sendable (Value?) -> Void)? = nil
@@ -838,7 +984,7 @@ extension MaiCLI {
       return selected.map { items[$0.index].value }
     }
 
-    func pickRow(_ picker: TerminalListPicker, selectionChanged: (@Sendable (Int?) -> Void)? = nil)
+    private func pickRow(_ picker: TerminalListPicker, selectionChanged: (@Sendable (Int?) -> Void)? = nil)
       async -> TerminalListPicker.Choice?
     {
       guard !picker.labels.isEmpty else {
@@ -850,7 +996,7 @@ extension MaiCLI {
       }
     }
 
-    func pickSetting(previous: TerminalListPicker?) async -> String? {
+    private func pickSetting(previous: TerminalListPicker?) async -> String? {
       guard let lines = await settingsForDisplay(
         profile: session.profile, configuration: configuration, runtime: runtime,
         approvalHandler: services.approvalHandler, terminal: terminal
@@ -896,7 +1042,7 @@ extension MaiCLI {
       }
     }
 
-    func pickTheme(on screen: TerminalScreen) async -> String? {
+    private func pickTheme(on screen: TerminalScreen) async -> String? {
       let original = configuration?.ui ?? .init()
       let directory = services.themesDirectory
       let themes = TerminalTheme.names(directory: directory, color: original.color).compactMap { name in
@@ -919,7 +1065,7 @@ extension MaiCLI {
       return "use \(selected)"
     }
 
-    func pickArgument(_ choices: REPLCommandPicker, ignoringCurrent: Bool = false) async -> String? {
+    private func pickArgument(_ choices: REPLCommandPicker, ignoringCurrent: Bool = false) async -> String? {
       let items = choices.items
       let picker = TerminalListPicker(title: choices.title, labels: items.map(\.label),
         selected: items.firstIndex { $0.value == choices.current } ?? 0,
@@ -931,12 +1077,12 @@ extension MaiCLI {
       return choices.argument(for: item.value)
     }
 
-    func resolveMessageArgument(_ argument: String, messages: [AgentMessage]) async -> String? {
+    private func resolveMessageArgument(_ argument: String, messages: [AgentMessage]) async -> String? {
       guard canShowPicker, let choices = messagePicker(argument, messages: messages) else { return argument }
       return await pickArgument(choices)
     }
 
-    func switchChatTab(_ selection: REPLTabSelection, title: String = "") async {
+    private func switchChatTab(_ selection: REPLTabSelection, title: String = "") async {
       guard canChangeTab() else {
         await terminal.note("Finish the current prompt or leave the remote shell before switching tabs.")
         return
@@ -981,7 +1127,7 @@ extension MaiCLI {
       await refreshStatus()
     }
 
-    func startSummary(_ argument: String) async {
+    private func startSummary(_ argument: String) async {
       guard loop.summary == nil else {
         await terminal.note("A summary is already running. Ctrl+C cancels it.")
         return
@@ -992,7 +1138,7 @@ extension MaiCLI {
       let recapPrompt = configuration?.prompts?.recap
       let redirection = REPLRedirection.current
       let destination = usesChatTabs ? "chat:\(source.id)" : nil
-      let task = Task {
+      let task = Task { [runtime, terminal, continuation] in
         var result = source
         await withTaskCancellationHandler {
           await TerminalConversationScope.$id.withValue(destination) {
@@ -1016,7 +1162,7 @@ extension MaiCLI {
       await refreshStatus()
     }
 
-    func showChatTabMenu(_ id: UUID, column: Int) async {
+    private func showChatTabMenu(_ id: UUID, column: Int) async {
       guard let tab = tabBar().first(where: { $0.id == id }), canShowPicker else { return }
       enum Command: String, CaseIterable {
         case compact = "Compact chat"
@@ -1050,7 +1196,7 @@ extension MaiCLI {
       }
     }
 
-    func interruptChatTab(_ id: UUID) async {
+    private func interruptChatTab(_ id: UUID) async {
       let turns = loop.turns.filter { $0.ownerChatID == id }
       let root = chatProcessIDs[id]
       let live = if let root {
@@ -1071,7 +1217,7 @@ extension MaiCLI {
       await refreshStatus()
     }
 
-    func cancelTurns(_ turns: [REPLTurn]) {
+    private func cancelTurns(_ turns: [REPLTurn]) {
       for var turn in turns {
         turn.restartPrompt = nil
         loop.update(turn)
@@ -1079,7 +1225,7 @@ extension MaiCLI {
       }
     }
 
-    func cancelAgentPrompts(for stopped: Set<AgentPID>) {
+    private func cancelAgentPrompts(for stopped: Set<AgentPID>) {
       loop.cancelApprovals { $0.run.pid.map(stopped.contains) ?? false }
       loop.compactions.removeAll { waiting in
         guard waiting.request.run.pid.map(stopped.contains) == true else { return false }
@@ -1088,7 +1234,7 @@ extension MaiCLI {
       }
     }
 
-    func closeAgentTab(chatID: UUID, pid: AgentPID) async {
+    private func closeAgentTab(chatID: UUID, pid: AgentPID) async {
       guard chatID == session.id,
         let process = await conversationTabs().first(where: { $0.pid == pid && $0.depth > 0 })
       else { return }
@@ -1116,7 +1262,7 @@ extension MaiCLI {
       await refreshStatus()
     }
 
-    func confirmCloseChatTab(at index: Int) async {
+    private func confirmCloseChatTab(at index: Int) async {
       if screen?.isBufferMode == true {
         await parkReader()
         let title = tabBar().first { $0.id == tabs[index] }?.title ?? AgentChat.placeholderTitle
@@ -1126,7 +1272,7 @@ extension MaiCLI {
       await closeChatTab(at: index)
     }
 
-    func closeChatTab(at index: Int) async {
+    private func closeChatTab(at index: Int) async {
       let closed = tabs[index]
       if closed == session.id {
         if tabs.count == 1 { await newChatTab() }
@@ -1146,7 +1292,7 @@ extension MaiCLI {
       if modalPrompt(for: closed) != nil { await notifyClosedTab(closed) }
     }
 
-    func handleTabCommand(_ argument: String) async {
+    private func handleTabCommand(_ argument: String) async {
       let fields = argument.split(maxSplits: 1, whereSeparator: \.isWhitespace)
       if fields.isEmpty, canShowPicker, canChangeTab() {
         let items = tabBar().enumerated().map { index, tab in
@@ -1204,7 +1350,7 @@ extension MaiCLI {
       }
     }
 
-    func notifyClosedTab(_ id: UUID) async {
+    private func notifyClosedTab(_ id: UUID) async {
       guard usesChatTabs, !tabs.contains(id),
         let chat = workspace.chats.first(where: { $0.id == id })
       else { return }
@@ -1212,7 +1358,7 @@ extension MaiCLI {
         "'\(chat.displayTitle)' is waiting for input. Open it with /chat use \(id.uuidString.prefix(8)).")
     }
 
-    func handleViewCommand(_ argument: String) async {
+    private func handleViewCommand(_ argument: String) async {
       let action = argument.lowercased()
       if action == "forks" {
         savedForks = nil
@@ -1257,7 +1403,7 @@ extension MaiCLI {
           request.messages = []
           let promptRequest = request
           let redactor = session.redactor
-          screen.runViewPrompt(title: selection.title) { reply in
+          screen.runViewPrompt(title: selection.title) { [runtime] reply in
             let output = try await runtime.summarize(reply, request: promptRequest) { source in
               UserPrompt.message(text: template, arguments: source)
             }
@@ -1266,7 +1412,7 @@ extension MaiCLI {
         } else {
           screen.setView(selection.source, title: selection.title)
           if selection.source == .jobs {
-            screen.watchViewJobs { width in
+            screen.watchViewJobs { [runtime, terminal] width in
               let processes = await runtime.supervisor.processes()
               return await terminal.renderJobs(processes, width: width)
             }
@@ -1277,18 +1423,18 @@ extension MaiCLI {
       }
     }
 
-    func refreshChatIdentity() async {
+    private func refreshChatIdentity() async {
       session.redactor = await runtime.contentRedactor(sessionID: session.sessionID)
       await terminal.configureRedactor(session.redactor)
       await refreshTerminalTitle()
       services.memory.focus(project: project, chatID: session.id)
     }
 
-    func refreshTerminalTitle() async {
+    private func refreshTerminalTitle() async {
       await terminal.configureTerminalTitle(tabTitleOverride(for: session.id) ?? "")
     }
 
-    func refreshTerminalSettings() async {
+    private func refreshTerminalSettings() async {
       await refreshConversation()
       let ui = tintedUI(configuration?.ui ?? .init(), project: project)
       editor.configure(ui: ui)
@@ -1318,7 +1464,7 @@ extension MaiCLI {
         {
           approved = choice.approved
         } else {
-          approved = await Self.askForAgentsMarkdown(
+          approved = await MaiCLI.askForAgentsMarkdown(
             from: directory, editor: editor, terminal: terminal)
           agentsMarkdownChoice = (directory, mode, approved)
         }
@@ -1327,7 +1473,7 @@ extension MaiCLI {
       await runtime.configurePlanning(use.plan, strategy: use.subagentStrategy)
     }
 
-    func statusLine() async -> (text: String, animating: Bool) {
+    private func statusLine() async -> (text: String, animating: Bool) {
       if let modal = modalPrompt(for: session.id) {
         return (modal.status, false)
       }
@@ -1406,7 +1552,7 @@ extension MaiCLI {
       if offline || threshold == 0 { quotaMonitor.cancel() }
       if threshold > 0, !offline,
         let provider = configuration?.providers.first(where: { $0.id == identitySession.profile.provider.rawValue }) {
-        quotaMonitor.refresh(provider: provider, model: identitySession.profile.model) {
+        quotaMonitor.refresh(provider: provider, model: identitySession.profile.model) { [continuation] in
           continuation.yield(.supervisor)
         }
       }
@@ -1424,7 +1570,7 @@ extension MaiCLI {
       )
     }
 
-    func inputPrompt() async -> TerminalPrompt {
+    private func inputPrompt() async -> TerminalPrompt {
       if let modal = modalPrompt(for: session.id) {
         var prompt = modal.input
         prompt.hasMultipleTabs = tabs.count > 1
@@ -1457,14 +1603,14 @@ extension MaiCLI {
         conversationID: conversationID, historyScope: historyScope, hasMultipleTabs: tabs.count > 1)
     }
 
-    func refreshStatus() async {
+    private func refreshStatus() async {
       await refreshConversation()
       guard screen != nil else { return }
       reader.update(await inputPrompt())
       await refreshStatusLine()
     }
 
-    func refreshStatusLine() async {
+    private func refreshStatusLine() async {
       guard let screen else { return }
       services.modelCatalog.select(session.profile.provider)
       let status = await statusLine()
@@ -1474,7 +1620,7 @@ extension MaiCLI {
         waiting: status.animating || activeTurn != nil || loop.foregroundCommand != nil)
     }
 
-    func publishRemoteChat(_ id: UUID, running: Bool? = nil) async {
+    private func publishRemoteChat(_ id: UUID, running: Bool? = nil) async {
       let messages: [AgentMessage]
       let historyWindow: ChatHistoryWindow?
       if id == session.id {
@@ -1497,7 +1643,7 @@ extension MaiCLI {
         modal: modal, historyStore: historyWindow == nil ? nil : store)
     }
 
-    func publishRemoteChats() async {
+    private func publishRemoteChats() async {
       let retained = Set(tabs + [session.id])
         .union(loop.chatTurns.values.compactMap(\.chatID)).union(loop.limitDecisions.keys)
       guard await remoteChat.retainIfEnabled(retained) else { return }
@@ -1506,7 +1652,7 @@ extension MaiCLI {
 
     /// Lets the input thread read the next line. Settings that the editor
     /// reads are refreshed here, while the thread is parked and cannot race.
-    func releaseReader(workspace: AgentChatWorkspace, duringForeground: Bool = false) async {
+    private func releaseReader(workspace: AgentChatWorkspace, duringForeground: Bool = false) async {
       if isatty(STDIN_FILENO) != 0 {
         services.modelCatalog.select(session.profile.provider)
       }
@@ -1553,7 +1699,7 @@ extension MaiCLI {
           // Skill and theme discovery belongs to Tab, not the first prompt
           // or every subsequent input handoff.
           completions: [],
-          additionalCompletions: { line in
+          additionalCompletions: { [aliases, services, runtime, plugins] line in
             if shellMode { return ["exit", "/remote shell off", "/remote ls ", "/remote get ", "/remote put "] }
             if line.hasPrefix("/msg unpin ") {
               // Paged histories may have pins outside the visible window.
@@ -1581,7 +1727,7 @@ extension MaiCLI {
 
     /// On a plain terminal a turn owns the screen, so the next line waits for
     /// it; on the persistent screen the prompt is always open.
-    func releaseIfIdle(workspace: AgentChatWorkspace) async {
+    private func releaseIfIdle(workspace: AgentChatWorkspace) async {
       if screen != nil || !loop.hasTurns || !loop.compactions.isEmpty {
         await releaseReader(workspace: workspace)
       }
@@ -1589,7 +1735,7 @@ extension MaiCLI {
 
     /// Local commands do not change providers, tools, or prompt settings.
     /// Reuse the published prompt instead of waiting on busy agent actors.
-    func releaseLocalInput() async {
+    private func releaseLocalInput() async {
       guard screen != nil else {
         await releaseIfIdle(workspace: workspace)
         return
@@ -1602,7 +1748,7 @@ extension MaiCLI {
       reader.resume()
     }
 
-    func mainProcess() async -> AgentPID {
+    private func mainProcess() async -> AgentPID {
       if let pid = chatProcessIDs[session.id], await runtime.supervisor.info(pid) != nil {
         screen?.bindConversation("chat:\(session.id)", to: pid)
         return pid
@@ -1617,7 +1763,7 @@ extension MaiCLI {
     /// what runs under a chat's process, live or finished, replaces its
     /// saved copy, and what the table has since forgotten stays as saved.
     /// Called wherever the workspace is about to be written.
-    func recordSubagents(only changedChats: Set<UUID>? = nil) async {
+    private func recordSubagents(only changedChats: Set<UUID>? = nil) async {
       let commands = runtime.commandHistory.records(sessionID: session.sessionID, saved: session.commands)
       if commands != session.commands {
         session.commands = commands
@@ -1668,7 +1814,7 @@ extension MaiCLI {
       }
     }
 
-    func restoreChatFileAccess(previous: REPLSession) {
+    private func restoreChatFileAccess(previous: REPLSession) {
       fileAccessLogs[previous.id] = previous.fileAccessLog
       if let log = fileAccessLogs[session.id] { session.fileAccessLog = log }
       else { fileAccessLogs[session.id] = session.fileAccessLog }
@@ -1676,7 +1822,7 @@ extension MaiCLI {
 
     // Provider and task registries are shared by running agents. Build all
     // providers before changing them, and leave a failed switch on its old chat.
-    func restoreChatConfiguration(previous: REPLSession, isNewChat: Bool) async throws {
+    private func restoreChatConfiguration(previous: REPLSession, isNewChat: Bool) async throws {
       guard previous.id != session.id else { return }
       restoreChatFileAccess(previous: previous)
       if isNewChat {
@@ -1719,7 +1865,7 @@ extension MaiCLI {
     /// Puts the agents saved with the chat at the prompt back in the process
     /// table, once per chat and session, so `/jobs tree` and `/jobs log`
     /// show what earlier runs started before the chat's next turn.
-    func restoreSavedSubagents() async {
+    private func restoreSavedSubagents() async {
       runtime.commandHistory.restore(session.commands)
       runtime.diagnosticHistory.restore(session.diagnostics)
       guard restoredChatIDs.insert(session.id).inserted, !session.subagents.isEmpty else {
@@ -1738,7 +1884,7 @@ extension MaiCLI {
 
     /// Drops the agents saved with the chat at the prompt that the process
     /// table no longer holds, after `/jobs clear`. Answers how many went.
-    func dropForgottenSubagents() async -> Int {
+    private func dropForgottenSubagents() async -> Int {
       let known = Set(await runtime.supervisor.processes().map(\.runID))
       var dropped = session.subagents.count
       session.subagents.removeAll { !known.contains($0.runID) }
@@ -1756,7 +1902,7 @@ extension MaiCLI {
       return dropped
     }
 
-    func beginTurn(
+    private func beginTurn(
       _ request: AgentRequest, process pid: AgentPID, kind: REPLTurnKind, chatID: UUID? = nil,
       ownerChatID: UUID? = nil, notifyParent: Bool = false
     ) async {
@@ -1799,7 +1945,7 @@ extension MaiCLI {
       if let chatID { await publishRemoteChat(chatID, running: true) }
       let localGit = request.provider.rawValue.hasPrefix("remote.") ? nil : LocalGitWorkspace(directory: AgentExecutionScope.directory)
       let title = session.chat.displayTitle
-      let task = Task {
+      let task = Task { [runtime, terminal, remoteChat] in
         let activity = try localGit?.registerRun(agent: request.agentID, title: title,
           conversationID: ownerChatID.uuidString.lowercased())
         defer { withExtendedLifetime(activity) {} }
@@ -1837,7 +1983,7 @@ extension MaiCLI {
         loop.chatTurns[pid] = turn
       }
       restoreInterruptTarget()
-      Task {
+      Task { [continuation] in
         let outcome: Result<AgentResult, any Error>
         do {
           outcome = .success(try await task.value)
@@ -1852,7 +1998,7 @@ extension MaiCLI {
     /// Snapshot every recipient before cancelling a parent can stop its children.
     /// Adopt runtime-owned children into the loop so their old completion is
     /// handled before any replacement starts with the same PID.
-    func hey(_ addition: String, recipients: [AgentPID]) async {
+    private func hey(_ addition: String, recipients: [AgentPID]) async {
       var targets: [REPLTurn] = []
       var idle: [AgentPID] = []
       let tree = await runtime.supervisor.tree()
@@ -1871,7 +2017,7 @@ extension MaiCLI {
             sent: request.messages, request: request, redactor: session.redactor,
             output: terminal, redirection: nil, notifyParent: true)
           loop.update(turn)
-          Task { continuation.yield(.turnFinished(pid, await task.result)) }
+          Task { [continuation] in continuation.yield(.turnFinished(pid, await task.result)) }
           targets.append(turn)
         } else if !addition.isEmpty {
           idle.append(pid)
@@ -1893,7 +2039,7 @@ extension MaiCLI {
             chatID: nil, ownerChatID: await chatOwningProcess(pid) ?? session.id,
             sent: request.messages, request: request, redactor: session.redactor,
             output: terminal, redirection: nil, notifyParent: true))
-          Task { continuation.yield(.turnFinished(pid, await task.result)) }
+          Task { [continuation] in continuation.yield(.turnFinished(pid, await task.result)) }
         }
         if loop.turn(for: pid) != nil { loop.restarting.insert(pid) }
       }
@@ -1922,7 +2068,7 @@ extension MaiCLI {
       await refreshStatus()
     }
 
-    func startRestarts() async {
+    private func startRestarts() async {
       guard loop.restarting.isEmpty, !loop.exiting else { return }
       let cancelled = loop.cancelledForRestart
       loop.cancelledForRestart.removeAll()
@@ -1956,7 +2102,7 @@ extension MaiCLI {
     /// Starts one turn with whatever is queued for the chat followed by the
     /// texts just typed. The turn runs in its own task; the loop hears about
     /// its end as an event.
-    func startTurn(_ texts: [String], ignoringQueue: Bool = false) async {
+    private func startTurn(_ texts: [String], ignoringQueue: Bool = false) async {
       guard !session.profile.provider.rawValue.isEmpty else {
         await terminal.line("No provider selected. Type /about for setup commands.")
         return
@@ -1991,7 +2137,7 @@ extension MaiCLI {
 
     /// The chat's whole local history. The runtime redacts every provider
     /// request, including later tool results, at the inference boundary.
-    func chatRequest() -> AgentRequest {
+    private func chatRequest() -> AgentRequest {
       let profile = session.profile
       var request = AgentRequest(
         agentID: profile.agentID,
@@ -2028,7 +2174,7 @@ extension MaiCLI {
     /// its last tool results and carries on. Queued messages go with it, the
     /// way they would with a typed one.
     @discardableResult
-    func continueTurn(limits: AgentRunLimits? = nil, withoutTools: Bool = false) async -> Bool {
+    private func continueTurn(limits: AgentRunLimits? = nil, withoutTools: Bool = false) async -> Bool {
       let pid = await mainProcess()
       if !withoutTools, session.goal?.status == .paused {
         session.goal?.status = .active
@@ -2063,7 +2209,7 @@ extension MaiCLI {
     /// any tool call it never answered marked as such, so the next turn — a
     /// typed one or /continue — starts from there instead of from before the
     /// run. Returns how many messages were kept.
-    func keepPartialTranscript(of turn: REPLTurn, reason: String) async -> Int {
+    private func keepPartialTranscript(of turn: REPLTurn, reason: String) async -> Int {
       guard let chatID = turn.chatID, let current = currentMessages(of: chatID) else { return 0 }
       let partial = await runtime.supervisor.transcript(turn.pid)
       guard !partial.isEmpty, partial != current else { return 0 }
@@ -2075,7 +2221,7 @@ extension MaiCLI {
 
     /// The messages a chat holds right now: the session's for the chat at the
     /// prompt, the workspace copy for any other. Nil once the chat is closed.
-    func currentMessages(of chatID: UUID) -> [AgentMessage]? {
+    private func currentMessages(of chatID: UUID) -> [AgentMessage]? {
       if chatID == session.id { return session.history.messages }
       return workspace.chats.first { $0.id == chatID }?.messages
     }
@@ -2088,12 +2234,12 @@ extension MaiCLI {
     /// the original words.
     /// Answers false when that chat was closed in the meantime.
     @discardableResult
-    func settle(_ transcript: [AgentMessage], from turn: REPLTurn) -> Bool {
+    private func settle(_ transcript: [AgentMessage], from turn: REPLTurn) -> Bool {
       guard let chatID = turn.chatID, let current = currentMessages(of: chatID) else {
         return false
       }
       let unredacted = turn.redactor?.unredact(transcript) ?? transcript
-      let merged = Self.mergedTranscript(current: current, sent: turn.sent, result: unredacted)
+      let merged = MaiCLI.mergedTranscript(current: current, sent: turn.sent, result: unredacted)
       if chatID == session.id {
         session.history.replaceAll(with: merged)
       } else if var chat = workspace.chats.first(where: { $0.id == chatID }) {
@@ -2107,7 +2253,7 @@ extension MaiCLI {
     /// Runs a command with the running turn's Ctrl+C set aside, so a program
     /// the command hands the tty to — an editor, a shell — keeps its own
     /// Ctrl+C instead of ending the run.
-    func withTurnInterruptSetAside(_ body: () async -> Void) async {
+    private func withTurnInterruptSetAside(_ body: () async -> Void) async {
       let operation = interruptOperation
       if let operation { interruptHandler.suspend(operation.id) }
       let shield = interruptHandler.activate(reports: false) {}
@@ -2116,7 +2262,7 @@ extension MaiCLI {
       if let operation { interruptHandler.restore(operation.id, cancellation: operation.cancel) }
     }
 
-    func answerCompaction(_ text: String) async -> Bool {
+    private func answerCompaction(_ text: String) async -> Bool {
       guard let index = loop.compactionIndex(for: promptChatScope) else { return false }
       let waiting = loop.compactions[index]
       var decision: AutocompactionDecision?
@@ -2165,12 +2311,12 @@ extension MaiCLI {
       return false
     }
 
-    func answerAppModal(_ text: String) async -> Bool {
+    private func answerAppModal(_ text: String) async -> Bool {
       if await answerApproval(text) { return true }
       return await answerCompaction(text)
     }
 
-    func receiveApproval(_ request: ApprovalRequest, _ reply: REPLApprovalReply) async {
+    private func receiveApproval(_ request: ApprovalRequest, _ reply: REPLApprovalReply) async {
       if loop.exiting {
         reply.fail(CancellationError())
       } else if await services.approvalHandler.permitsUnattendedApproval(request) {
@@ -2187,7 +2333,7 @@ extension MaiCLI {
       await refreshStatus()
     }
 
-    func removeApproval(_ reply: REPLApprovalReply) async {
+    private func removeApproval(_ reply: REPLApprovalReply) async {
       loop.approvals.removeAll { $0.reply === reply }
       if loop.editingApproval?.reply === reply { loop.editingApproval = nil }
       await refreshStatus()
@@ -2196,7 +2342,7 @@ extension MaiCLI {
     /// Gives Ctrl+C to one non-interactive command. Keep consuming input while
     /// it waits, buffering ordinary submissions until its state is applied.
     /// Commands that own stdin themselves leave resumeInput disabled.
-    func runForeground<Value: Sendable>(
+    private func runForeground<Value: Sendable>(
       _ name: String,
       resumeInput: Bool = true,
       appSession: Bool = false,
@@ -2206,7 +2352,7 @@ extension MaiCLI {
       if let previous { interruptHandler.suspend(previous.id) }
       let readsInput = screen != nil && resumeInput
       let id = UUID()
-      let task = Task {
+      let task = Task { [continuation] in
         let value = await operation()
         if readsInput { continuation.yield(.foregroundFinished(id)) }
         return value
@@ -2303,13 +2449,13 @@ extension MaiCLI {
       return (value, interrupted)
     }
 
-    func runRemoteWorkspace(_ action: String, arguments: [String], host: ACPRemoteHost) async throws {
+    private func runRemoteWorkspace(_ action: String, arguments: [String], host: ACPRemoteHost) async throws {
       guard !(await runtime.internetAccessPolicy().isOffline) else {
         throw JSONRPCError.invalidParams("Turn off Airplane Mode before accessing remote hosts.")
       }
       let connection = try remoteServer.hosts.connection(for: host).workspace()
       let directory = AgentExecutionScope.directory
-      _ = await runForeground("/remote \(action)", resumeInput: false) {
+      _ = await runForeground("/remote \(action)", resumeInput: false) { [terminal] in
         do {
           try await RemoteWorkspaceCommand.run(action, arguments: arguments,
             connection: connection, directory: directory, terminal: terminal)
@@ -2321,7 +2467,7 @@ extension MaiCLI {
       }
     }
 
-    func openRemoteShell(_ host: ACPRemoteHost, mode: String = "auto") async throws {
+    private func openRemoteShell(_ host: ACPRemoteHost, mode: String = "auto") async throws {
       guard !(await runtime.internetAccessPolicy().isOffline) else {
         throw JSONRPCError.invalidParams("Turn off Airplane Mode before accessing remote hosts.")
       }
@@ -2329,7 +2475,7 @@ extension MaiCLI {
         throw JSONRPCError.invalidParams("Live shells require a supported terminal; use /remote shell HOST cmd.")
       }
       let connection = try remoteServer.hosts.connection(for: host).workspace()
-      let result = await runForeground("/remote shell", resumeInput: false) {
+      let result = await runForeground("/remote shell", resumeInput: false) { [terminal] in
         do {
           let live = mode != "cmd" && RemoteTerminalRelay.available
             ? try await connection.supportsInteractiveTerminal() : false
@@ -2357,7 +2503,7 @@ extension MaiCLI {
     /// After a command ran under a turn: says how what it changed meets the
     /// run. Chat edits are merged when its reply lands; operational settings
     /// are pushed into the live request and observed at its next safe boundary.
-    func noteTurnEffects(since before: REPLCommandSnapshot) async {
+    private func noteTurnEffects(since before: REPLCommandSnapshot) async {
       guard let turn = chatProcessIDs[before.chatID].flatMap({ loop.chatTurns[$0] }) else { return }
       if session.id != before.chatID {
         guard turn.chatID == before.chatID else { return }
@@ -2390,7 +2536,7 @@ extension MaiCLI {
     /// Runs a one-off prompt with the active profile and no conversation
     /// messages. Its task runs alongside the chat; its output is collected
     /// until completion so two root streams do not share rendering state.
-    func startBTW(_ text: String) async {
+    private func startBTW(_ text: String) async {
       guard let request = btwRequest(text, profile: session.profile, sessionID: session.sessionID)
       else {
         await terminal.line("Usage: /btw PROMPT")
@@ -2409,7 +2555,7 @@ extension MaiCLI {
 
     /// Sends typed text where it belongs: to the chat as a new turn when it
     /// is idle, or into an inbox the running agent reads at its next turn.
-    func deliver(_ text: String, to target: REPLMessageTarget, echo: String? = nil) async {
+    private func deliver(_ text: String, to target: REPLMessageTarget, echo: String? = nil) async {
       var pendingEcho = echo
       func echoInput() {
         guard let pending = pendingEcho else { return }
@@ -2500,7 +2646,7 @@ extension MaiCLI {
       await refreshStatus()
     }
 
-    func deliver(_ text: String, to addresses: [REPLMessageAddress], echo: String? = nil) async {
+    private func deliver(_ text: String, to addresses: [REPLMessageAddress], echo: String? = nil) async {
       do {
         let main = await mainProcess()
         let recipients = try await messageRecipients(
@@ -2518,7 +2664,7 @@ extension MaiCLI {
       }
     }
 
-    func closeChatChop() async {
+    private func closeChatChop() async {
       guard let chop = loop.chatChop else { return }
       loop.chatChop = nil
       _ = interruptHandler.deactivate(chop.interrupt)
@@ -2528,7 +2674,7 @@ extension MaiCLI {
       await terminal.note("Chat chop closed.")
     }
 
-    func closeChatRewind(cancelled: Bool = true) async {
+    private func closeChatRewind(cancelled: Bool = true) async {
       guard let rewind = loop.chatRewind else { return }
       loop.chatRewind = nil
       _ = interruptHandler.deactivate(rewind.interrupt)
@@ -2538,7 +2684,7 @@ extension MaiCLI {
       if cancelled { await terminal.note("Rewind cancelled.") }
     }
 
-    func showChatChopMessage() async {
+    private func showChatChopMessage() async {
       guard let chop = loop.chatChop,
         let index = session.history.index(ofMessageID: chop.messageID)
       else { return }
@@ -2547,7 +2693,7 @@ extension MaiCLI {
           session.history[index], index: index, count: session.history.count, terminal: terminal))
     }
 
-    func answerChatChop(_ text: String) async {
+    private func answerChatChop(_ text: String) async {
       guard let chop = loop.chatChop else { return }
       if ["q", "quit"].contains(text.lowercased()) {
         await closeChatChop()
@@ -2608,7 +2754,7 @@ extension MaiCLI {
     }
 
     /// A modal owns ordinary input until answered. Slash commands remain available.
-    func answerApproval(_ text: String) async -> Bool {
+    private func answerApproval(_ text: String) async -> Bool {
       if let editing = loop.editingApproval {
         // Settings and inspection remain available while an edit prompt is
         // open; only an ordinary line is interpreted as replacement JSON.
@@ -2691,7 +2837,7 @@ extension MaiCLI {
     /// Choosing yolo approval while calls already wait for approval releases them as
     /// well as future calls. Otherwise the setting is live but the run still
     /// appears blocked on decisions made under the old value.
-    func releasePendingApprovalsIfUnattended() async {
+    private func releasePendingApprovalsIfUnattended() async {
       if let editing = loop.editingApproval,
         await services.approvalHandler.permitsUnattendedApproval(editing.request)
       {
@@ -2716,7 +2862,7 @@ extension MaiCLI {
       }
     }
 
-    func handleFocus(_ argument: String) async {
+    private func handleFocus(_ argument: String) async {
       let trimmed = argument.trimmingCharacters(in: .whitespacesAndNewlines)
       guard !trimmed.isEmpty else {
         if configuration?.ui.broadcast == true {
@@ -2777,7 +2923,7 @@ extension MaiCLI {
       }
     }
 
-    func forceQueue(_ pid: AgentPID, main: AgentPID) async {
+    private func forceQueue(_ pid: AgentPID, main: AgentPID) async {
       guard let info = await runtime.supervisor.info(pid) else {
         await terminal.note("No agent #\(pid.rawValue). /jobs tree lists the running ones.")
         return
@@ -2801,7 +2947,7 @@ extension MaiCLI {
       }
     }
 
-    func continueConversation(_ info: AgentProcessInfo) async {
+    private func continueConversation(_ info: AgentProcessInfo) async {
       let pid = info.pid
       if await runtime.supervisor.isPaused(pid) {
         await runtime.supervisor.resume(pid)
@@ -2828,7 +2974,7 @@ extension MaiCLI {
       }
     }
 
-    func handleConversationCommand(_ name: String, argument: String) async -> Bool {
+    private func handleConversationCommand(_ name: String, argument: String) async -> Bool {
       guard case .agent(let pid) = loop.focus, let info = await runtime.supervisor.info(pid) else { return false }
       let action = argument.split(whereSeparator: \.isWhitespace).first?.lowercased() ?? ""
       let rating = MessageRating(rawValue: String(name.dropFirst()))
@@ -2849,7 +2995,7 @@ extension MaiCLI {
         await continueConversation(info)
       } else if name == "/copy" {
         let copySession = focused
-        let command = await runForeground(name) {
+        let command = await runForeground(name) { [terminal] in
           await copyToClipboard(argument, session: copySession, terminal: terminal)
         }
         if command.interrupted { await terminal.note("cancelled \(name)") }
@@ -2859,7 +3005,7 @@ extension MaiCLI {
           return true
         }
         let source = focused
-        let command = await runForeground(name) {
+        let command = await runForeground(name) { [runtime, terminal] in
           var rated = source
           await handleRatingCommand(
             rating, argument: argument, session: &rated, runtime: runtime, terminal: terminal)
@@ -2898,7 +3044,7 @@ extension MaiCLI {
       return true
     }
 
-    func switchAgent(_ selection: REPLAgentSwitch, reply: () -> Void = {}) async {
+    private func switchAgent(_ selection: REPLAgentSwitch, reply: () -> Void = {}) async {
       // The reader must see the new draft and destination before consuming
       // the next key. Provider status and quota work can follow the handoff.
       func select() async {
@@ -2932,7 +3078,7 @@ extension MaiCLI {
       await refreshStatusLine()
     }
 
-    func handleSubagents(_ argument: String) async {
+    private func handleSubagents(_ argument: String) async {
       let value = argument.trimmingCharacters(in: .whitespacesAndNewlines)
       let fields = value.split(maxSplits: 1, whereSeparator: \.isWhitespace)
       if fields.first?.lowercased() == "fork" {
@@ -2954,7 +3100,7 @@ extension MaiCLI {
       }
     }
 
-    func pickSession() async {
+    private func pickSession() async {
       let tree = sessionTree(await conversationTabs())
       if let row = await pick("Select an agent conversation",
         items: tree.rows.map { ($0, $0.label) }, current: tree.rows.first(where: \.focused)) {
@@ -2962,7 +3108,7 @@ extension MaiCLI {
       }
     }
 
-    func handleSessions(_ argument: String) async {
+    private func handleSessions(_ argument: String) async {
       switch argument.lowercased() {
       case "" where screen?.isBufferMode == true && REPLRedirection.current == nil:
         if screen?.viewShowsSessions != true { screen?.setView(.sessions, title: "sessions") }
@@ -2979,7 +3125,7 @@ extension MaiCLI {
       }
     }
 
-    func mainForkMessages(_ messages: [AgentMessage]) async -> [AgentMessage] {
+    private func mainForkMessages(_ messages: [AgentMessage]) async -> [AgentMessage] {
       if let turn = activeTurn, let lastSent = turn.sent.last {
         let transcript = await runtime.supervisor.transcript(turn.pid)
         // A prompt can arrive while the supervisor still holds the previous turn's transcript.
@@ -2991,7 +3137,7 @@ extension MaiCLI {
       return messages
     }
 
-    func snapshotFork(title: String) async -> AgentChat? {
+    private func snapshotFork(title: String) async -> AgentChat? {
       guard await loadSessionHistory() else { return nil }
       await recordSubagents()
       let source = session.chat
@@ -3002,7 +3148,7 @@ extension MaiCLI {
       return chat
     }
 
-    func forkChat(_ argument: String) async {
+    private func forkChat(_ argument: String) async {
       do {
         let (choice, message) = try gitForkArguments(argument)
         try await forkChat(message, into: choice)
@@ -3011,7 +3157,7 @@ extension MaiCLI {
       }
     }
 
-    func forkChat(_ message: String, into choice: GitWorktreeChoice?) async throws {
+    private func forkChat(_ message: String, into choice: GitWorktreeChoice?) async throws {
       let chatID = session.id
       let title = AgentChat.derivedTitle(from: message) ?? ""
       if let remote = try currentRemoteGit() {
@@ -3057,7 +3203,7 @@ extension MaiCLI {
       if !message.isEmpty { await deliver(message, to: .main, echo: message) }
     }
 
-    func requireIdleWorkspace() async throws {
+    private func requireIdleWorkspace() async throws {
       if !loop.hasTurns, canChangeTab() {
         let processes = await runtime.supervisor.liveProcesses()
         if processes.isEmpty { return }
@@ -3065,7 +3211,7 @@ extension MaiCLI {
       throw JSONRPCError.invalidParams("Stop running agents and finish open prompts before changing the workspace.")
     }
 
-    func currentRemoteGit() throws -> REPLRemoteGit? {
+    private func currentRemoteGit() throws -> REPLRemoteGit? {
       let provider = session.profile.provider.rawValue
       guard provider.hasPrefix("remote.") else { return nil }
       let name = String(provider.dropFirst("remote.".count))
@@ -3075,7 +3221,7 @@ extension MaiCLI {
       return REPLRemoteGit(host: try hosts.connection(for: host), cwd: cwd)
     }
 
-    func refreshRemoteGitStatus() async {
+    private func refreshRemoteGitStatus() async {
       guard !(await runtime.internetAccessPolicy().isOffline),
         let remote = try? currentRemoteGit() else { remoteGitStatus = nil; return }
       let provider = session.profile.provider
@@ -3086,7 +3232,7 @@ extension MaiCLI {
       }
     }
 
-    func remoteCheckout(_ choice: GitWorktreeChoice, remote: REPLRemoteGit) async throws -> String {
+    private func remoteCheckout(_ choice: GitWorktreeChoice, remote: REPLRemoteGit) async throws -> String {
       guard !(await runtime.internetAccessPolicy().isOffline) else { throw InternetAccessError.offline }
       return try await remote.use { connection in
         switch choice {
@@ -3101,7 +3247,7 @@ extension MaiCLI {
       }
     }
 
-    func openRemoteWorktree(_ path: String, remote: REPLRemoteGit) async throws {
+    private func openRemoteWorktree(_ path: String, remote: REPLRemoteGit) async throws {
       guard remote.host.backend != .openCode else {
         throw JSONRPCError.invalidParams("Remote worktree selection requires a pmai host.")
       }
@@ -3112,7 +3258,7 @@ extension MaiCLI {
       await terminal.line("Opened worktree on \(remote.host.name) · \(path).")
     }
 
-    func openWorkspaceDirectory(_ path: String, fork: AgentChat? = nil) async throws {
+    private func openWorkspaceDirectory(_ path: String, fork: AgentChat? = nil) async throws {
       try await requireIdleWorkspace()
       let directory = try startupDirectory(path, option: "workspace", environment: ProcessInfo.processInfo.environment)
       #if os(macOS) || os(Linux)
@@ -3179,7 +3325,7 @@ extension MaiCLI {
       await terminal.line("Opened project '\(target.displayName)' · \(target.workingDirectory) · chat '\(session.title)'.")
     }
 
-    func handleGit(_ argument: String) async throws {
+    private func handleGit(_ argument: String) async throws {
       let action = argument.split(maxSplits: 1, whereSeparator: \.isWhitespace).first
       let fields = try shellWords(argument, stopAtDoubleDash: action == "split")
       if fields == ["help"] {
@@ -3193,7 +3339,7 @@ extension MaiCLI {
         }
         guard !(await runtime.internetAccessPolicy().isOffline) else { throw InternetAccessError.offline }
         try await requireIdleWorkspace()
-        _ = await runForeground("/git pr create") {
+        _ = await runForeground("/git pr create") { [terminal] in
           do {
             let url = try await git.createGitHubPullRequest()
             await terminal.line("Opened pull request \(TerminalListPicker.singleLine(url))")
@@ -3280,7 +3426,7 @@ extension MaiCLI {
         let target = LocalGitWorkspace(directory: URL(fileURLWithPath: root, isDirectory: true))
         let profile = session.profile
         let redaction = configuration?.redact ?? .off
-        _ = await runForeground("/git pull") {
+        _ = await runForeground("/git pull") { [runtime, terminal] in
           do {
             try await pullGitChanges(in: target, target: source, profile: profile, runtime: runtime,
               redaction: redaction, terminal: terminal)
@@ -3298,7 +3444,7 @@ extension MaiCLI {
         try await requireIdleWorkspace()
         let target = LocalGitWorkspace(directory: URL(fileURLWithPath: root, isDirectory: true))
         let profile = session.profile
-        _ = await runForeground("/git commit") {
+        _ = await runForeground("/git commit") { [runtime, terminal] in
           do { try await commitGitChanges(in: target, profile: profile, runtime: runtime, terminal: terminal) }
           catch is CancellationError { await terminal.note("Commit cancelled.") }
           catch { await terminal.line("error: \(error.localizedDescription)", to: .standardError) }
@@ -3309,7 +3455,7 @@ extension MaiCLI {
         }
         try await requireIdleWorkspace()
         let target = LocalGitWorkspace(directory: URL(fileURLWithPath: root, isDirectory: true))
-        _ = await runForeground("/git squash") {
+        _ = await runForeground("/git squash") { [terminal] in
           do {
             let result = try await target.squashUnpushedCommits()
             await terminal.line("Squashed \(result.count) unpushed commits into \(result.commit.prefix(12)).")
@@ -3328,7 +3474,7 @@ extension MaiCLI {
         let options = try GitSplitOptions(args)
         let profile = session.profile
         let confirm = canShowPicker && !options.yes
-        let planned = await runForeground("/git split", resumeInput: !confirm) { () -> Result<PreparedGitSplit, any Error> in
+        let planned = await runForeground("/git split", resumeInput: !confirm) { [runtime, terminal] () -> Result<PreparedGitSplit, any Error> in
           do {
             return .success(try await planGitSplit(in: target, options: options, profile: profile,
               runtime: runtime, terminal: terminal))
@@ -3423,7 +3569,7 @@ extension MaiCLI {
           } else {
             let source = home
             chats = try await Task.detached(priority: .utility) {
-              try Self.worktreeConversations(choices, home: source)
+              try MaiCLI.worktreeConversations(choices, home: source)
             }.value
             active = await Task.detached(priority: .utility) {
               choices.flatMap { worktree in
@@ -3484,7 +3630,7 @@ extension MaiCLI {
       }
     }
 
-    func forkSubagent(_ argument: String, thread: Bool = false) async {
+    private func forkSubagent(_ argument: String, thread: Bool = false) async {
       var title = thread ? (AgentChat.derivedTitle(from: argument) ?? "Thread")
         : argument.trimmingCharacters(in: .whitespacesAndNewlines)
       let empty = !thread && title.split(maxSplits: 1, whereSeparator: \.isWhitespace).first == "--empty"
@@ -3531,7 +3677,7 @@ extension MaiCLI {
       if thread, !argument.isEmpty { await deliver(argument, to: .agent(pid), echo: argument) }
     }
 
-    func stopVoice() async {
+    private func stopVoice() async {
       voiceID = UUID()
       await voiceSession?.stop()
       voiceSession = nil
@@ -3544,7 +3690,7 @@ extension MaiCLI {
       screen?.setVoiceStatus(nil)
     }
 
-    func startVoiceTurn(_ text: String) async {
+    private func startVoiceTurn(_ text: String) async {
       guard voiceSession != nil, voiceChatID == session.id, let pid = voicePID else { return }
       guard loop.conversationTurns[pid] == nil else {
         await terminal.queueUserMessage(
@@ -3586,7 +3732,7 @@ extension MaiCLI {
       await beginTurn(request, process: pid, kind: .voice)
     }
 
-    func handleVoice(_ argument: String) async {
+    private func handleVoice(_ argument: String) async {
       let command = argument.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
       if ["voices", "languages"].contains(command.split(whereSeparator: \.isWhitespace).first.map(String.init) ?? "") {
         await showVoiceCatalog(argument, configuration: configuration, plugins: plugins, terminal: terminal,
@@ -3689,26 +3835,20 @@ extension MaiCLI {
         await terminal.setVoiceProcess(pid, parent: "chat:\(session.id)")
         let id = voiceID
         voiceSession = await VoiceSession(settings: settings, input: input, output: output,
-          changed: { continuation.yield(.voiceStatus(id, $0)) },
-          submit: { continuation.yield(.voiceTranscript(id, $0, $1)) })
+          changed: { [continuation] in continuation.yield(.voiceStatus(id, $0)) },
+          submit: { [continuation] in continuation.yield(.voiceTranscript(id, $0, $1)) })
         await terminal.note("Voice agent#\(pid.rawValue) · \(settings.mode.rawValue). Ctrl+Space records/sends · Ctrl+G discards. /voice off stops voice; /subagents \(pid.rawValue) opens its text conversation.")
         await voiceSession?.start()
       } catch { await terminal.line("voice: \(error.localizedDescription)", to: .standardError) }
     }
 
-    await restoreSavedSubagents()
-    reader.start()
-    await releaseReader(workspace: workspace)
-    startup.mark("prompt input released")
-
-    var exitDeadline: Task<Void, Never>?
-    func requestExit() async -> Bool {
+    private func requestExit() async -> Bool {
       loop.beginExit()
-      supervisorFeed.cancel()
+      supervisorFeed?.cancel()
       // The input reader has stopped. Give cancelled turns a chance to
       // settle, but a provider ignoring cancellation cannot own the tty.
       if loop.hasTurns {
-        exitDeadline = Task {
+        exitDeadline = Task { [continuation] in
           do { try await Task.sleep(for: .seconds(3)) } catch { return }
           continuation.yield(.exitDeadline)
         }
@@ -3717,7 +3857,7 @@ extension MaiCLI {
       return !loop.hasTurns
     }
 
-    func handleEvent(_ event: REPLEvent) async -> Bool {
+    private func handleEvent(_ event: REPLEvent) async -> Bool {
       switch event {
       case .remotePairing(let request):
         guard !loop.exiting, !loop.readerEnded else { return false }
@@ -3743,63 +3883,7 @@ extension MaiCLI {
         }
 
       case .remoteInput(let input):
-        let cwd = URL(fileURLWithPath: project.workingDirectory).resolvingSymlinksInPath().standardizedFileURL.path
-        guard !loop.exiting, ContinuousClock.now < input.deadline, input.cwd == cwd,
-          await remoteChat.owns(input.chatID, cwd: cwd), currentMessages(of: input.chatID) != nil
-        else {
-          input.answer.finish(throwing: JSONRPCError.invalidParams("The live REPL chat is unavailable"))
-          return false
-        }
-        let text = input.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, text == "/stop" || input.promptID == modalPrompt(for: input.chatID)?.input.id,
-          !text.hasPrefix("/") || ["/stop", "/continue"].contains(text)
-        else {
-          input.answer.finish(throwing: JSONRPCError.invalidParams("The terminal prompt changed or this input requires the terminal"))
-          return false
-        }
-        if input.chatID != session.id {
-          guard canChangeTab() else {
-            input.answer.finish(throwing: JSONRPCError.invalidParams("Finish the current terminal prompt before switching chats"))
-            return false
-          }
-          if tabs.contains(input.chatID) {
-            await switchChatTab(.chat(input.chatID))
-          } else if let chat = workspace.chats.first(where: { $0.id == input.chatID }) {
-            openChatTab(chat)
-            await switchChatTab(.chat(input.chatID))
-          }
-        }
-        let question = modalPrompt(for: session.id)
-        guard input.chatID == session.id, remoteShell == nil,
-          text == "/stop" || input.promptID == question?.input.id
-        else {
-          input.answer.finish(throwing: JSONRPCError.invalidParams("The terminal prompt changed or this input requires the terminal"))
-          return false
-        }
-        if let promptID = input.promptID, case .limit? = question, text != "/stop" {
-          let words = text.split(whereSeparator: \.isWhitespace)
-          guard promptID == question?.input.id, let choice = words.first,
-            ACP.RunLimitChoice(input: String(choice)) != nil,
-            words.count == 1 || (choice == "extend" && words.count == 2 && (Int(words[1]) ?? 0) > 0)
-          else {
-            input.answer.finish(throwing: JSONRPCError.invalidParams("Choose continue or stop"))
-            return false
-          }
-        }
-        if question == nil, !text.hasPrefix("/"), !(await loadSessionHistory()) {
-          input.answer.finish(throwing: JSONRPCError.internalError("Could not load the complete REPL chat"))
-          return false
-        }
-        guard ContinuousClock.now < input.deadline else {
-          input.answer.finish(throwing: JSONRPCError.invalidParams("The local REPL is busy"))
-          return false
-        }
-        input.answer.yield(())
-        input.answer.finish()
-        if question != nil || text.hasPrefix("/") {
-          return await handleEvent(.line(text, heredoc: false, promptID: question?.input.id, inputReleased: true))
-        }
-        await deliver(text, to: .main, echo: text)
+        return await handleRemoteInput(input)
       case .voiceControl(let control):
         if let voiceSession {
           switch control {
@@ -3820,42 +3904,7 @@ extension MaiCLI {
         if voiceChatID != session.id { await stopVoice() }
         else { await startVoiceTurn(text) }
       case .historyPage(let direction):
-        if case .agent(let pid) = loop.focus,
-          let window = screen?.historyWindow ?? agentHistoryWindows[pid]
-        {
-          let before = direction.before(window)
-          do {
-            let page = try await runtime.supervisor.transcriptPage(pid, before: before)
-            agentHistoryWindows[pid] = page.window
-            screen?.replaceHistory(
-              messages: session.redactor?.unredact(page.messages) ?? page.messages, window: page.window)
-            screen?.configureHistory(
-              window: page.window, totalCount: page.window?.totalCount ?? page.messages.count
-            ) { direction in
-              continuation.yield(.historyPage(direction))
-            }
-          } catch { await terminal.line(error.localizedDescription, to: .standardError) }
-          return false
-        }
-        guard case .main = loop.focus, let window = screen?.historyWindow ?? session.historyWindow,
-          direction == .earlier ? window.hasEarlier : window.hasLater
-        else { return false }
-        let currentStore = store
-        let id = session.id
-        let before = direction.before(window)
-        do {
-          if let page = try await Task.detached(
-            priority: .userInitiated,
-            operation: {
-              try currentStore.loadChatPage(id: id, before: before)
-            }
-          ).value, session.id == id, (screen?.historyWindow ?? session.historyWindow) == window {
-            session.history = AgentTranscript(messages: page.messages)
-            session.historyWindow = page.historyWindow
-            screen?.replaceHistory(messages: page.messages, window: page.historyWindow)
-            await refreshConversation()
-          }
-        } catch { await terminal.line(error.localizedDescription, to: .standardError) }
+        await handleHistoryPage(direction)
       case .switchTab(let selection, let reply):
         guard !loop.exiting else { reply(); return false }
         if case .menu = selection {
@@ -3913,1468 +3962,10 @@ extension MaiCLI {
         await releaseIfIdle(workspace: workspace)
         return false
       case .line(let raw, let isHeredoc, let promptID, _, let inputReleased, let deferredEcho):
-        var echo = deferredEcho ? raw : nil
-        func takeEcho() -> String? {
-          defer { echo = nil }
-          return echo
-        }
-        func echoInput() {
-          if let echo = takeEcho() { screen?.writeUserMessage(echo, prompt: "") }
-        }
-        defer { echoInput() }
-        var heredoc = isHeredoc
-        if !loop.drainingThen && !inputReleased { loop.readerParked = true }
-        var typed = heredoc ? raw : raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !heredoc, typed.hasPrefix("@") {
-          do {
-            if let addressed = try addressedMessage(typed), addressed.body.hasPrefix("/") {
-              let pushesQueue = isQueuePush(addressed.body)
-              if !pushesQueue { echoInput() }
-              let main = await mainProcess()
-              let recipients = try await messageRecipients(
-                addressed.targets, main: main, supervisor: runtime.supervisor, allowFinished: true)
-              if pushesQueue { _ = takeEcho() }
-              let fields = addressed.body.split(maxSplits: 1, whereSeparator: \.isWhitespace)
-              if fields.first == "/hey" {
-                let addition = fields.count > 1
-                  ? fields[1].trimmingCharacters(in: .whitespacesAndNewlines) : ""
-                await hey(addition, recipients: recipients.map(\.pid))
-              } else {
-                let focus = loop.focus
-                let previousCommand = loop.addressedCommand
-                let draining = loop.drainingThen
-                loop.drainingThen = true
-                var exits = false
-                for recipient in recipients {
-                  loop.addressedCommand = (recipient.pid, loop.inputFocus)
-                  loop.focus = recipient.pid == main ? .main : .agent(recipient.pid)
-                  await terminal.note("agent#\(recipient.pid.rawValue): \(fields[0])")
-                  if await handleEvent(.line(addressed.body, heredoc: false, promptID: nil)) {
-                    exits = true
-                    break
-                  }
-                }
-                loop.focus = focus
-                loop.addressedCommand = previousCommand
-                loop.drainingThen = draining
-                await refreshStatus()
-                if exits { return true }
-              }
-              await releaseIfIdle(workspace: workspace)
-              return false
-            }
-          } catch {
-            await terminal.note(error.localizedDescription)
-            await releaseIfIdle(workspace: workspace)
-            return false
-          }
-        }
-        if !typed.hasPrefix("/"), promptID != modalPrompt(for: session.id)?.input.id {
-          loop.recoveredInputs.keep(raw, promptID: promptID)
-          await terminal.note("The prompt changed before submission. Input kept as recovery item \(loop.recoveredInputs.entries.count); /recover lists it for review.", tone: .warning)
-          await releaseIfIdle(workspace: workspace)
-          return false
-        }
-        let tabCommand = typed.split(maxSplits: 1, whereSeparator: \.isWhitespace)
-        if !heredoc, tabCommand.first == "/tab" {
-          echoInput()
-          await handleTabCommand(tabCommand.count == 2 ? String(tabCommand[1]) : "")
-          await releaseIfIdle(workspace: workspace)
-          return false
-        }
-        if let host = remoteShell, modalPrompt(for: session.id) == nil, typed != "/quit",
-          !typed.hasPrefix("/remote ") || typed == "/remote shell off" {
-          echoInput()
-          if ["exit", "/exit", "/remote shell off"].contains(typed) {
-            remoteShell = nil
-            await terminal.line("Left remote shell \(host.name).")
-          } else {
-            if !typed.isEmpty {
-              do { try await runRemoteWorkspace("run", arguments: [raw], host: host) }
-              catch { await terminal.line("error: \(error.localizedDescription)", to: .standardError) }
-            }
-          }
-          await refreshStatus()
-          await releaseIfIdle(workspace: workspace)
-          return false
-        }
-        if typed == "/recover" || typed.hasPrefix("/recover ") {
-          let argument = typed.dropFirst("/recover".count).trimmingCharacters(in: .whitespaces)
-          if argument == "clear" {
-            loop.recoveredInputs.clear()
-            await terminal.note("Recovered inputs cleared.")
-          } else if let number = Int(argument) {
-            if modalPrompt(for: session.id) != nil {
-              await terminal.note("Finish or cancel the current prompt before restoring a draft. Your input is still kept.")
-            } else if let text = loop.recoveredInputs.take(number) {
-              editor.recoverInput(text)
-              await terminal.note("Recovered input restored as an editable draft.")
-            } else { await terminal.note("No recovered input \(number). /recover lists the available items.") }
-          } else {
-            let entries = loop.recoveredInputs.entries
-            await terminal.line(entries.isEmpty ? "No recovered input." : entries.enumerated().map {
-              "\($0.offset + 1). [\($0.element.promptID ?? "message")] \($0.element.text)"
-            }.joined(separator: "\n"))
-            if !entries.isEmpty { await terminal.note("/recover N restores a draft for review; /recover clear discards kept inputs.") }
-          }
-          await releaseIfIdle(workspace: workspace)
-          return false
-        }
-        if !heredoc, typed.hasPrefix("/") {
-          do {
-            if loop.runningAlias { try aliases.validateExecution(typed) }
-            if let output = try aliases.handle(typed) {
-              await terminal.line(output)
-              await releaseIfIdle(workspace: workspace)
-              return false
-            }
-            if let lines = try aliases.expand(typed) {
-              aliasLines.append(contentsOf: lines.enumerated().map {
-                REPLAliasLine(text: $0.element, focus: loop.focus, target: loop.commandTarget,
-                  startsInvocation: $0.offset == 0)
-              })
-              if modalPrompt(for: session.id) != nil {
-                await terminal.note("Alias queued until the current prompt is resolved.")
-              }
-              await releaseIfIdle(workspace: workspace)
-              return false
-            }
-          } catch {
-            await terminal.note("alias: \(error.localizedDescription)", tone: .error)
-            await releaseIfIdle(workspace: workspace)
-            return false
-          }
-        }
-        if let rewind = loop.chatRewind {
-          let choice = typed.lowercased()
-          if !heredoc, typed.hasPrefix("/") {
-            await closeChatRewind()
-          } else if !heredoc, ["c", "cancel"].contains(choice) || rewind.chatID != session.id {
-            await closeChatRewind()
-            await refreshStatus()
-            await releaseIfIdle(workspace: workspace)
-            return false
-          } else if !heredoc, ["m", "lastmsg", "f", "firstmsg"].contains(choice)
-            || (rewind.hasPins && ["p", "lastpin"].contains(choice)) {
-            await closeChatRewind(cancelled: false)
-            let action = ["m", "lastmsg"].contains(choice) ? "lastmsg"
-              : ["f", "firstmsg"].contains(choice) ? "firstmsg" : "lastpin"
-            typed = "/chat rewind " + action
-          } else {
-            await terminal.line(REPLModalPrompt.rewind(id: rewind.id, hasPins: rewind.hasPins).status)
-            await releaseIfIdle(workspace: workspace)
-            return false
-          }
-        }
-        if loop.resetID != nil {
-          if !heredoc, typed.lowercased() == "reset" {
-            loop.resetID = nil
-            let before = REPLCommandSnapshot(session: session)
-            await adoptPmaiToolChanges()
-            if await resetSettings(
-              session: &session, runtime: runtime, plugins: plugins,
-              configuration: &configuration, configurationPath: services.configurationPath,
-              approvalHandler: services.approvalHandler, catalogs: &catalogs, terminal: terminal,
-              remoteTerminalSettingsURL: services.remoteTerminalSettingsURL)
-            {
-              await stopVoice()
-              await recordSubagents()
-              workspace.upsert(session.chat, selecting: true)
-              await saveWorkspace(&workspace, store: store, terminal: terminal, keepingTabs: tabs)
-              await noteTurnEffects(since: before)
-              shareStateWithPmaiTools()
-            }
-            await refreshStatus()
-            await releaseIfIdle(workspace: workspace)
-            return false
-          } else if !heredoc, typed.lowercased() == "cancel" || typed.hasPrefix("/") {
-            loop.resetID = nil
-            await terminal.note("Reset cancelled.")
-            if !typed.hasPrefix("/") {
-              await refreshStatus()
-              await releaseIfIdle(workspace: workspace)
-              return false
-            }
-          } else {
-            await terminal.line("Choose reset or cancel. Ctrl+C cancels.")
-            await releaseIfIdle(workspace: workspace)
-            return false
-          }
-        }
-        let promptShortcut = !heredoc && loop.chatChop == nil && typed.hasPrefix("$")
-        var text = typed
-        if promptShortcut { text = typed == "$" ? "/prompts catalog" : "/prompts " + typed.dropFirst() }
-        if !heredoc, loop.chatChop == nil {
-          if text == "👍" { text = "/good" }
-          if text == "👎" { text = "/bad" }
-        }
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-          await releaseIfIdle(workspace: workspace)
-          return false
-        }
-        let commandFields = text.split(whereSeparator: \Character.isWhitespace).map(String.init)
-        let metadataCommands = [
-          "/help", "/longhelp", "/history", "/version", "/about", "/then", "/unthen", "/stop", "/hurry", "/view", "/highlight",
-          "/projects", "/project", "/box", "/git", "/remote", "/shell", "/exit", "/quit", "/fork", "/thread", "/sessions", "/subagents",
-        ]
-        let chatNavigation =
-          commandFields.first == "/chat"
-          && (commandFields.count == 1 && canShowPicker || [
-            "list", "chats", "ls", "use", "switch", "open", "next", "previous", "prev", "info", "resume",
-            "new", "del", "delete", "rm",
-          ].contains(commandFields.dropFirst().first ?? ""))
-        if session.historyWindow != nil, !metadataCommands.contains(commandFields.first ?? ""),
-          !chatNavigation
-        {
-          guard await loadSessionHistory() else {
-            await releaseIfIdle(workspace: workspace)
-            return false
-          }
-        }
-        if !heredoc, commandFields.first == "/hurry" {
-          if commandFields.count != 1 {
-            await terminal.line("Usage: /hurry")
-          } else {
-            let affected = Set(await runtime.hurry(processes: loop.commandTarget.map { [$0] }))
-            loop.interruptDecisions(for: affected, reason: "Finishing with /hurry.")
-            await terminal.note(affected.isEmpty ? "No running task to hurry."
-              : "Hurrying \(affected.count) agent(s): interrupted running work, disabled further tools, and lowered reasoning for this task.")
-          }
-          await refreshStatus()
-          await releaseIfIdle(workspace: workspace)
-          return false
-        }
-        if !heredoc, text == "/stop" {
-          aliasLines.removeAll()
-          if let pid = loop.commandTarget {
-            if var turn = loop.turn(for: pid) {
-              turn.restartPrompt = nil
-              loop.update(turn)
-              turn.task.cancel()
-            }
-            loop.restarts.removeAll { $0.turn.pid == pid }
-            let stopped = Set(await runtime.supervisor.stop(pid, reason: "Cancelled"))
-            loop.cancelApprovals { $0.run.pid.map(stopped.contains) ?? false }
-            await refreshStatus()
-            await releaseIfIdle(workspace: workspace)
-            return false
-          }
-          // Use the same event as Ctrl+C, including pending queue decisions.
-          interruptHandler.requestInterrupt()
-          return false
-        }
-        if !heredoc {
-          let fields = text.split(maxSplits: 1, whereSeparator: \Character.isWhitespace)
-          if fields.first == "/then" {
-            if fields.count > 1 {
-              if loop.runningAlias {
-                aliasLines.append(REPLAliasLine(text: String(fields[1]), focus: loop.focus, target: loop.commandTarget))
-              } else {
-                thenLines.append(String(fields[1]))
-                await terminal.note("then: queued (\(thenLines.count) waiting)")
-              }
-            } else {
-              await terminal.line(thenLines.isEmpty ? "No /then actions queued."
-                : thenLines.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n"))
-            }
-            await releaseIfIdle(workspace: workspace)
-            return false
-          }
-          if fields.first == "/unthen" {
-            thenLines.removeAll()
-            await terminal.note("Cleared /then queue.")
-            await releaseIfIdle(workspace: workspace)
-            return false
-          }
-        }
-        if loop.chatChop != nil {
-          if !heredoc, text.hasPrefix("/") {
-            await closeChatChop()
-          } else {
-            await answerChatChop(text)
-            await releaseIfIdle(workspace: workspace)
-            return false
-          }
-        }
-        if !heredoc, commandFields.first == "/hey" {
-          let main = await mainProcess()
-          let pid = loop.commandTarget ?? loop.focus.pid(main: main)
-          let addition = text.dropFirst(4).trimmingCharacters(in: .whitespacesAndNewlines)
-          await hey(addition, recipients: [pid])
-          await releaseIfIdle(workspace: workspace)
-          return false
-        }
-        if !heredoc, case .limit(let reason, _)? = modalPrompt(for: session.id) {
-          let fields = text.lowercased().split(whereSeparator: \.isWhitespace)
-          switch fields.first {
-          case "extend", "e", "continue", "/continue", "yolo":
-            let value: Int
-            if fields.first == "continue" || fields.first == "yolo" {
-              guard fields.count == 1 else {
-                await terminal.line("Choose continue or stop.")
-                await releaseIfIdle(workspace: workspace)
-                return false
-              }
-              value = 0
-            } else if fields.count > 1 {
-              guard fields.count == 2, let explicit = Int(fields[1]), explicit > 0 else {
-                await terminal.line("Use extend or extend N, with a positive limit.")
-                await releaseIfIdle(workspace: workspace)
-                return false
-              }
-              value = explicit
-            } else {
-              value = reason.doubledLimit
-            }
-            await setLimit(
-              reason.settingKey, parts: [reason.settingKey, String(value)], session: &session,
-              configuration: &configuration, configurationPath: services.configurationPath,
-              terminal: terminal)
-            await continueTurn(limits: session.profile.limits)
-          case "answer", "a":
-            await continueTurn(withoutTools: true)
-          case "stop", "s":
-            loop.limitDecisions.removeValue(forKey: session.id)
-            await terminal.note("Stopped here. The work is saved; /continue resumes it.")
-          default:
-            if text.hasPrefix("/") { break }
-            await terminal.line("Choose continue or stop. Slash commands remain available.")
-            await releaseIfIdle(workspace: workspace)
-            return false
-          }
-          if ["extend", "e", "continue", "/continue", "yolo", "answer", "a", "stop", "s"].contains(fields.first ?? "") {
-            await refreshStatus()
-            await releaseIfIdle(workspace: workspace)
-            return false
-          }
-        }
-        if let pending = loop.pendingQueueMessage {
-          switch text.lowercased() {
-          case "submit", "s":
-            loop.pendingQueueMessage = nil
-            loop.pendingQueueRedirection = nil
-            await startTurn([pending])
-          case "ignore", "i":
-            loop.pendingQueueMessage = nil
-            loop.pendingQueueRedirection = nil
-            await startTurn([pending], ignoringQueue: true)
-          case "clear", "c":
-            loop.pendingQueueMessage = nil
-            loop.pendingQueueRedirection = nil
-            let pid = await mainProcess()
-            await runtime.supervisor.clearQueuedMessages(for: pid)
-            await startTurn([pending])
-          default:
-            await terminal.line(
-              "Choose submit, ignore, or clear. Ctrl+C or /stop cancels this new message and keeps the queue."
-            )
-          }
-          await releaseIfIdle(workspace: workspace)
-          return false
-        }
-        if !heredoc, await answerApproval(text) {
-          await refreshStatus()
-          await releaseIfIdle(workspace: workspace)
-          return false
-        }
-        if !heredoc, await answerCompaction(text) {
-          await releaseIfIdle(workspace: workspace)
-          return false
-        }
-        if !heredoc, text.split(whereSeparator: \.isWhitespace).first == "." {
-          do {
-            let paths = try shellWords(String(text.dropFirst()))
-            guard paths.count == 1, let path = paths.first, !path.isEmpty else {
-              throw JSONRPCError.invalidParams("Usage: . FILE (quote paths containing spaces)")
-            }
-            let expanded = NSString(string: path).expandingTildeInPath
-            let url = URL(fileURLWithPath: expanded, relativeTo: AgentExecutionScope.directory)
-            text = try String(contentsOf: url, encoding: .utf8)
-            // File contents form one literal prompt, like a heredoc message.
-            heredoc = true
-          } catch {
-            await terminal.line("source: \(error.localizedDescription)", to: .standardError)
-            await releaseIfIdle(workspace: workspace)
-            return false
-          }
-          guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            await releaseIfIdle(workspace: workspace)
-            return false
-          }
-        }
-        if !heredoc, text == "@" {
-          await terminal.line("Usage: @TEXT or @@ TEXT or @PID TEXT or @2,3 TEXT")
-          await releaseIfIdle(workspace: workspace)
-          return false
-        }
-        if !heredoc {
-          do {
-            if let addressed = try addressedMessage(text) {
-              await deliver(addressed.body, to: addressed.targets, echo: takeEcho())
-              await releaseIfIdle(workspace: workspace)
-              return false
-            }
-          } catch {
-            await terminal.note(error.localizedDescription)
-            await releaseIfIdle(workspace: workspace)
-            return false
-          }
-        }
-        if !heredoc, text.hasPrefix("!") {
-          echoInput()
-          if loop.hasTurns {
-            await terminal.note("A turn is running; what it prints waits until the command ends.")
-          }
-          await withTurnInterruptSetAside {
-            await runShellCommand(String(text.dropFirst()), terminal: terminal)
-          }
-          await releaseIfIdle(workspace: workspace)
-          return false
-        }
-        func handleSlashCommand() async -> Bool {
-          let command = text.split(maxSplits: 1, whereSeparator: \Character.isWhitespace)
-          let name = String(command[0])
-          let submittedArgument =
-            command.count > 1
-            ? command[1].trimmingCharacters(in: .whitespacesAndNewlines) : ""
-          var argument = submittedArgument
-          if canShowPicker, name == "/theme", ["", "use"].contains(argument.lowercased()), let screen {
-            guard let selected = await pickTheme(on: screen) else {
-              await releaseIfIdle(workspace: workspace)
-              return false
-            }
-            argument = selected
-          } else if canShowPicker, name == "/model", argument.isEmpty {
-            let provider = session.profile.provider
-            let config = configuration
-            let discovery = await runForeground("/model") {
-              do {
-                let models = try await runtime.availableModels(provider: provider)
-                guard !Task.isCancelled else { return nil as [ModelDescriptor]? }
-                services.modelCatalog.store(models, for: provider)
-                if models.isEmpty { await terminal.note("Provider '\(provider)' returned no models.") }
-                return models
-              } catch {
-                if !Task.isCancelled {
-                  await terminal.line("error: \(error.localizedDescription)", to: .standardError)
-                  if let hint = providerScanHint(error: error, providerID: provider,
-                    configuration: config, services: services) {
-                    await terminal.line(hint, to: .standardError)
-                  }
-                }
-                return nil
-              }
-            }
-            if discovery.interrupted { return false }
-            await parkReader()
-            let auto = AutoModelMode.modelID
-            let items = [(auto, "Auto · route by task")] + (discovery.value ?? []).map { model in
-              let label = model.displayName == model.id ? model.id : "\(model.id) · \(model.displayName)"
-              return ("\(provider)::\(model.id)", label)
-            }
-            let current = (session.profile.autoModelMode ?? .off) == .off
-              ? "\(provider)::\(session.profile.model)" : auto
-            guard let model = await pick("Select a model · \(provider)", items: items, current: current) else {
-              await releaseIfIdle(workspace: workspace)
-              return false
-            }
-            argument = shellQuote(model)
-          } else if canShowPicker, name == "/edit", argument.isEmpty {
-            let choices = editPicker(configuration: configuration, skills: services.skills.catalog)
-            guard let target = await pickArgument(choices) else {
-              await releaseIfIdle(workspace: workspace)
-              return false
-            }
-            if target == editMessagePickerTarget {
-              guard let messages = messagePicker("edit", messages: session.history.messages, editingChat: true),
-                let selected = await pickArgument(messages)
-              else {
-                await releaseIfIdle(workspace: workspace)
-                return false
-              }
-              argument = selected
-            } else {
-              argument = target
-            }
-          } else if canShowPicker, name == "/prompt", argument.isEmpty {
-            let items = systemPromptActions(session: session, configuration: configuration)
-            guard let action = await pick("System prompt for \(session.profile.agentID)", items: items) else {
-              await releaseIfIdle(workspace: workspace)
-              return false
-            }
-            switch action {
-            case .showCurrent: argument = "show"
-            case .editCurrent: argument = "edit"
-            default:
-              let choices = systemPromptPicker(action, session: session, configuration: configuration,
-                writable: services.configurationPath != nil)
-              guard let selected = await pickArgument(choices) else {
-                await releaseIfIdle(workspace: workspace)
-                return false
-              }
-              argument = selected
-            }
-          } else if canShowPicker, !promptShortcut, let choices = await commandArgumentPicker(
-            name, argument: argument, session: session, workspace: workspace,
-            configuration: configuration, runtime: runtime, services: services
-          ) {
-            let ignoreCurrent = choices.action == "use" && ["/agent", "/agents"].contains(name)
-            guard let selected = await pickArgument(choices, ignoringCurrent: ignoreCurrent) else {
-              await releaseIfIdle(workspace: workspace)
-              return false
-            }
-            argument = selected
-            if name == "/prompts", argument.hasPrefix("send ") {
-              editor.recoverInput("/prompts " + argument + " ")
-              await releaseIfIdle(workspace: workspace)
-              return false
-            }
-          }
-          let commandText = argument == submittedArgument ? text : "\(name) \(argument)"
-          if name == "/app" {
-            do {
-              let fields = try shellWords(argument)
-              guard fields.starts(with: ["run", "--allow-exec", "--chat"]), fields.count >= 4 else {
-                throw CLIApp.Failure(message: "Usage: /app run --allow-exec --chat DIRECTORY [ARGS...]")
-              }
-              guard !loop.hasTurns else {
-                throw CLIApp.Failure(message: "Wait for the chat turn to finish before starting an app.")
-              }
-              let scope = AgentExecutionScope(sessionID: session.sessionID, workingDirectory: AgentExecutionScope.directory)
-              let canAsk = screen != nil
-              let bridge = CLIAppSession(runtime: runtime, request: chatRequest(), scope: scope,
-                fileAccessLog: session.fileAccessLog, terminal: terminal) { text in
-                guard canAsk else { throw JSONRPCError.internalError("A terminal is required to ask the user") }
-                let (answers, reply) = AsyncThrowingStream<String, any Error>.makeStream()
-                if case .terminated = continuation.yield(.appQuestion(text, reply)) {
-                  throw CancellationError()
-                }
-                var iterator = answers.makeAsyncIterator()
-                guard let answer = try await iterator.next() else { throw CancellationError() }
-                return answer
-              }
-              let directory = fields[3]
-              let arguments = Array(fields.dropFirst(4))
-              shareStateWithPmaiTools()
-              _ = await runForeground("/app", appSession: true) {
-                await CLIAppSession.launch(directory: directory, arguments: arguments,
-                  bridge: bridge, terminal: terminal)
-              }
-            } catch { await terminal.line("error: \(error.localizedDescription)", to: .standardError) }
-            await releaseIfIdle(workspace: workspace)
-            return false
-          }
-          if name == "/shell" {
-            let mode = argument.isEmpty ? "auto" : argument
-            if !["local", "auto", "live", "cmd"].contains(mode) {
-              await terminal.line("Usage: /shell [local|auto|live|cmd]; /remote shell HOST [auto|live|cmd]", to: .standardError)
-            } else if mode != "local", session.profile.provider.rawValue.hasPrefix("remote.") {
-              do {
-                guard let host = try remoteServer.hosts.hosts().first(where: { $0.providerID == session.profile.provider.rawValue }) else {
-                  throw JSONRPCError.invalidParams("The current remote host is no longer paired. Use /remote pair to reconnect, or /shell local.")
-                }
-                try await openRemoteShell(host, mode: mode)
-              } catch { await terminal.line("error: \(error.localizedDescription)", to: .standardError) }
-            } else if mode == "cmd" {
-              await terminal.line("Use !COMMAND for local command/result execution.")
-            } else if isatty(STDIN_FILENO) == 0 || isatty(STDOUT_FILENO) == 0 {
-              await terminal.line("A local shell requires a terminal. Use !COMMAND for command/result execution.", to: .standardError)
-            } else {
-              await terminal.line("Local shell. Type exit to return to pmai.")
-              await withTurnInterruptSetAside {
-                #if os(Windows)
-                await runShellCommand("cmd", terminal: terminal)
-                #else
-                #if canImport(Android)
-                let fallback = "/system/bin/sh"
-                #else
-                let fallback = "/bin/sh"
-                #endif
-                let shellEnvironment = ProcessInfo.processInfo.environment
-                let configured = shellEnvironment["SHELL"] ?? fallback
-                let shell = (try? LocalExecutable.resolve(configured, environment: shellEnvironment)) ?? fallback
-                do { _ = try TerminalCommand.run("exec \(shellQuote(shell)) -i") }
-                catch { await terminal.line("error: \(error.localizedDescription)", to: .standardError) }
-                #endif
-              }
-              await terminal.line("Left local shell.")
-            }
-            await releaseIfIdle(workspace: workspace)
-            return false
-          }
-          if name == "/reset", argument.isEmpty {
-            if configuration == nil || services.configurationPath == nil {
-              await terminal.line("error: No writable configuration is active.", to: .standardError)
-            } else {
-              let id = UUID()
-              loop.resetID = id
-              await terminal.line(REPLModalPrompt.reset(id: id).question ?? "")
-            }
-            await refreshStatus()
-            await releaseIfIdle(workspace: workspace)
-            return false
-          }
-          if name == "/view" {
-            await handleViewCommand(argument)
-            await releaseIfIdle(workspace: workspace)
-            return false
-          }
-          if name == "/history" {
-            do {
-              await terminal.line(try REPLHistoryCommand.run(argument, editor: editor))
-            } catch {
-              await terminal.line("error: \(error.localizedDescription)", to: .standardError)
-            }
-            await releaseLocalInput()
-            return false
-          }
-          if name == "/remote" {
-            do {
-              let isRun = argument.split(whereSeparator: \.isWhitespace).first?.lowercased() == "run"
-              let fields = try shellWords(argument, remainderAfter: isRun ? 2 : .max)
-              let action = fields.first?.lowercased() ?? "list"
-              let arguments = Array(fields.dropFirst())
-              let hosts = remoteServer.hosts
-              switch action {
-              case "serve":
-                guard !(await runtime.internetAccessPolicy().isOffline) else {
-                  throw JSONRPCError.invalidParams("Turn off Airplane Mode before serving remote clients.")
-                }
-                let draft = configuration ?? MaiConfiguration()
-                let agent = session.profile.agentDefinition
-                let cwd = AgentExecutionScope.directory
-                _ = await runForeground("/remote serve", resumeInput: false) {
-                  do { try await remoteServer.start(arguments, configuration: draft, agent: agent, runtime: runtime,
-                    cwd: cwd, terminal: terminal, repl: (remoteChat, continuation)) }
-                  catch { await terminal.line("error: \(error.localizedDescription)", to: .standardError) }
-                }
-              case "stop":
-                await remoteServer.stop()
-                await terminal.line("Remote server stopped.")
-              case "qr":
-                await remoteServer.showPairing(terminal: terminal)
-              case "list":
-                await terminal.line(remoteServer.status())
-                for host in try hosts.hosts() {
-                  await terminal.line("\(host.name) · \(host.url.absoluteString) · /remote connect \(shellQuote(host.name))")
-                }
-              case "pair":
-                guard (1...3).contains(arguments.count) else {
-                  throw JSONRPCError.invalidParams("Usage: /remote pair URI_OR_QR_FILE [NAME] [CWD]")
-                }
-                let invitationText = try RemotePairingInput.read(arguments[0])
-                if let link = try? OpenCodePairingLink.parse(invitationText) {
-                  guard !(await runtime.internetAccessPolicy().isOffline) else {
-                    throw JSONRPCError.invalidParams("Turn off Airplane Mode before pairing.")
-                  }
-                  guard arguments.count == 3, RemoteWorkspacePath.isAbsolute(arguments[2]) else {
-                    throw JSONRPCError.invalidParams("Use /remote pair OPENCODE_LINK NAME /absolute/project")
-                  }
-                  let directory = arguments[2], hostName = arguments[1]
-                  _ = await runForeground("/remote pair", resumeInput: false) {
-                    do {
-                      var profile = RemoteHostConnection(try await link.redeem())
-                      profile.cwd = directory
-                      let host = try hosts.pair(profile, name: hostName)
-                      await terminal.line("Paired \(host.name). /remote connect \(shellQuote(host.name)) opens a chat; /remote ls \(shellQuote(host.name)) lists its files.")
-                    } catch { await terminal.line("error: \(error.localizedDescription)", to: .standardError) }
-                  }
-                  break
-                }
-                var profile = try ACPRemoteConnection.parse(invitationText)
-                if arguments.count == 3 { profile.cwd = arguments[2] }
-                if profile.requiresApproval == true {
-                  guard !(await runtime.internetAccessPolicy().isOffline) else {
-                    throw JSONRPCError.invalidParams("Turn off Airplane Mode before pairing.")
-                  }
-                  let idFile = home.rootURL.appendingPathComponent("client-id.json")
-                  let clientID: String
-                  if FileManager.default.fileExists(atPath: idFile.path) {
-                    clientID = try JSONDecoder().decode(String.self, from: Data(contentsOf: idFile))
-                  } else {
-                    clientID = UUID().uuidString.lowercased()
-                    try ACPStateFiles.write(clientID, to: idFile)
-                  }
-                  let invitation = profile
-                  let pairing = await runForeground("/remote pair", resumeInput: false) {
-                    let client = ACPClient(configuration: .init(command: invitation.name,
-                      webSocketURL: invitation.url, bearerToken: invitation.token,
-                      forwirohInvitation: invitation.forwirohInvitation))
-                    await terminal.line("Waiting for \(invitation.name) to accept this client with /remote accept…")
-                    do { return Optional(try await client.requestPairing(clientID: clientID, name: ProcessInfo.processInfo.hostName)) }
-                    catch { await client.disconnect(); await terminal.line("error: \(error.localizedDescription)", to: .standardError); return String?.none }
-                  }
-                  guard let token = pairing.value, !pairing.interrupted else {
-                    await releaseIfIdle(workspace: workspace)
-                    return false
-                  }
-                  profile.token = token
-                  profile.requiresApproval = false
-                }
-                let host = try hosts.pair(profile, name: arguments.count >= 2 ? arguments[1] : nil)
-                await terminal.line("Paired \(host.name). /remote connect \(shellQuote(host.name)) opens a chat.")
-              case "tools":
-                guard arguments.count == 2, ["on", "off"].contains(arguments[1]) else {
-                  throw JSONRPCError.invalidParams("Usage: /remote tools HOST on|off")
-                }
-                let host = try hosts.host(arguments[0])
-                let enabled = arguments[1] == "on"
-                try hosts.setAgentAccess(enabled, for: host)
-                if !enabled { await remoteTools.revoke(host: host.id.uuidString.lowercased()) }
-                await terminal.line("Agent access to \(host.name): \(enabled ? "on" : "off"). Enable the remote tools for your agent with /tools.")
-              case "ls", "get", "put", "run":
-                guard let hostName = arguments.first else {
-                  throw JSONRPCError.invalidParams("Usage: /remote \(action) HOST. /longhelp remote lists arguments.")
-                }
-                try await runRemoteWorkspace(action, arguments: Array(arguments.dropFirst()), host: hosts.host(hostName))
-              case "shell":
-                guard (1...2).contains(arguments.count), arguments.count == 1 || ["auto", "live", "cmd"].contains(arguments[1]),
-                  arguments[0] != "off" || arguments.count == 1
-                else { throw JSONRPCError.invalidParams("Usage: /remote shell HOST [auto|live|cmd] | off") }
-                if arguments[0] == "off" {
-                  remoteShell = nil
-                  await terminal.line("Returned to pmai.")
-                } else {
-                  guard !(await runtime.internetAccessPolicy().isOffline) else {
-                    throw JSONRPCError.invalidParams("Turn off Airplane Mode before accessing remote hosts.")
-                  }
-                  let host = try hosts.host(arguments[0])
-                  try await openRemoteShell(host, mode: arguments.count == 2 ? arguments[1] : "auto")
-                }
-              case "pending":
-                let waiting = try await remoteServer.pendingRequests().map { request in
-                  let transport = request.id.hasPrefix("fw-") ? "Forwiroh" : "ACP"
-                  return "\(request.id) · \(request.name) (\(transport))"
-                }
-                await terminal.line(waiting.isEmpty ? "No pairing requests are waiting." : waiting.joined(separator: "\n"))
-              case "accept", "reject":
-                guard arguments.count <= 1 else { throw JSONRPCError.invalidParams("Usage: /remote \(action) [CODE]") }
-                let allow = action == "accept"
-                var code = arguments.first
-                if code == nil, canShowPicker {
-                  let requests = try await remoteServer.pendingRequests()
-                  guard !requests.isEmpty else {
-                    await terminal.line("No pairing requests are waiting.")
-                    break
-                  }
-                  let title = allow ? "Accept a pairing request" : "Reject a pairing request"
-                  let items = requests.map { (value: $0.id, label: "\($0.label) · \($0.id)") }
-                  code = await pick(title, items: items)
-                  guard code != nil else { break }
-                }
-                await terminal.line(try remoteServer.resolvePairing(code, allow: allow))
-              case "clients":
-                for client in try await remoteServer.forwirohClients() { await terminal.line(client) }
-                for client in try await remoteServer.pairingStore.clients() {
-                  await terminal.line("\(client.id) · \(client.name)")
-                }
-              case "del":
-                guard arguments.count == 1 else { throw JSONRPCError.invalidParams("Usage: /remote del CLIENT_ID") }
-                try await remoteServer.revokeClient(arguments[0])
-                await terminal.line("Revoked client \(arguments[0]).")
-              case "connect":
-                guard arguments.count == 1 else {
-                  throw JSONRPCError.invalidParams("Usage: /remote connect NAME")
-                }
-                guard !loop.hasTurns else {
-                  throw JSONRPCError.invalidParams("Finish or stop the current turn before connecting.")
-                }
-                guard !(await runtime.internetAccessPolicy().isOffline) else {
-                  throw JSONRPCError.invalidParams("Turn off Airplane Mode before connecting.")
-                }
-                let host = try hosts.host(arguments[0])
-                let provider = hosts.provider(for: host)
-                let probe = try hosts.connection(for: host).makeSession()
-                let checked = await runForeground("/remote connect", resumeInput: false) {
-                  do { _ = try await probe.workspace(); await probe.disconnect(); return true }
-                  catch { await probe.disconnect(); await terminal.line("error: \(error.localizedDescription)", to: .standardError); return false }
-                }
-                if checked.value && !checked.interrupted {
-                  guard let configPath = services.configurationPath else {
-                    throw JSONRPCError.invalidParams("No writable configuration is active")
-                  }
-                  var draft = configuration ?? MaiConfiguration()
-                  draft.providers.removeAll { $0.id == provider.id }
-                  draft.providers.append(provider)
-                  let agent = AgentDefinition(id: host.providerID, displayName: host.name,
-                    description: "Remote agent on \(host.name)", instructions: "", systemContext: false,
-                    provider: .init(host.providerID), model: host.providerID)
-                  draft.upsertAgent(agent)
-                  let built = try await plugins.makeProvider(from: provider, environment: ProcessInfo.processInfo.environment)
-                  try draft.save(to: URL(fileURLWithPath: configPath))
-                  try await runtime.register(built, replacingExisting: true)
-                  try await runtime.register(agent: agent, replacingExisting: true)
-                  configuration = draft
-                  services.modelCatalog.invalidate()
-                  await recordSubagents()
-                  workspace.upsert(session.chat, selecting: true)
-                  if !session.profile.provider.rawValue.hasPrefix("remote.") { remoteReturnChatID = session.id }
-                  session = REPLSession(chat: workspace.startNewChat(primaryAgent: agent, keeping: Set(tabs)))
-                  await saveWorkspace(&workspace, store: store, terminal: terminal, keepingTabs: tabs)
-                  await terminal.line("Connected to \(host.name). Messages run on that host; /remote disconnect returns to your local chat.")
-                }
-              case "disconnect":
-                guard !loop.hasTurns else {
-                  throw JSONRPCError.invalidParams("Finish or stop the current turn before disconnecting.")
-                }
-                workspace.upsert(session.chat, selecting: true)
-                let chat = workspace.chats.first { $0.id == remoteReturnChatID }
-                  ?? workspace.orderedChats.first { !$0.primaryAgent.provider.rawValue.hasPrefix("remote.") }
-                if let chat {
-                  try await switchSession(
-                    to: chat, store: store, session: &session, workspace: &workspace, terminal: terminal)
-                } else {
-                  let agent = configuration?.agents.first { $0.id == configuration?.defaultAgent }
-                    ?? localProfile.agentDefinition
-                  session = REPLSession(chat: workspace.startNewChat(primaryAgent: agent, keeping: Set(tabs)))
-                }
-                remoteReturnChatID = nil
-                await saveWorkspace(&workspace, store: store, terminal: terminal, keepingTabs: tabs)
-                await terminal.line("Using your local chat.")
-              case "help": await terminal.line(remoteHelp)
-              default: throw JSONRPCError.invalidParams("Unknown /remote command. /longhelp remote lists commands.")
-              }
-            } catch {
-              await terminal.line("error: \(error.localizedDescription)", to: .standardError)
-            }
-            await refreshStatus()
-            await releaseIfIdle(workspace: workspace)
-            return false
-          }
-          let editFields = argument.split(maxSplits: 1, whereSeparator: \.isWhitespace)
-          let editsQueue = name == "/edit" && editFields.first?.lowercased() == "queue"
-          if name == "/queue" || editsQueue {
-            _ = takeEcho()
-            let main = await mainProcess()
-            let queueArgument = editsQueue ? (["edit"] + editFields.dropFirst().map(String.init)).joined(separator: " ")
-              : argument
-            let queuePicker: QueuePicker? = canShowPicker ? { title, items in
-              let picker = TerminalListPicker(title: title, labels: items.map(\.label), selected: 0,
-                editable: Set(items.indices.filter { items[$0].value.isUserInput }))
-              return await pickRow(picker).map { (items[$0.index].value, $0.action) }
-            } : nil
-            await handleQueueCommand(
-              queueArgument,
-              defaultAddress: configuration?.ui.broadcast == true ? .active : .target(loop.focus),
-              main: main, focusedPID: loop.focus.pid(main: main), addressedPID: loop.commandTarget,
-              heldMessages: { loop.chatTurns[$0]?.request.ignoredQueuedMessageIDs ?? [] },
-              supervisor: runtime.supervisor, terminal: terminal,
-              forceQueue: { await forceQueue($0, main: main) }, pickMessage: queuePicker,
-              editText: { body in
-                var edited: String?
-                await withTurnInterruptSetAside {
-                  edited = await editTemporaryText(body, suffix: "queued-message.md", terminal: terminal)
-                }
-                return edited
-              })
-            await refreshStatus()
-            await releaseIfIdle(workspace: workspace)
-            return false
-          }
-          if await handleConversationCommand(name, argument: argument) {
-            await refreshStatus()
-            await releaseIfIdle(workspace: workspace)
-            return false
-          }
-          if name == "/git" {
-            do { try await handleGit(argument) }
-            catch { await terminal.line("error: \(error.localizedDescription)", to: .standardError) }
-            await refreshStatus()
-            await releaseIfIdle(workspace: workspace)
-            return false
-          }
-          if ["/fork", "/thread", "/subagents", "/sessions"].contains(name) {
-            if name == "/sessions" { await handleSessions(argument) }
-            else if name == "/subagents" { await handleSubagents(argument) }
-            else if name == "/thread" { await forkSubagent(argument, thread: true) }
-            else if argument.split(maxSplits: 1, whereSeparator: \.isWhitespace).first == "--empty" {
-              await forkSubagent(argument)
-            } else {
-              await forkChat(argument)
-            }
-            await refreshStatus()
-            await releaseIfIdle(workspace: workspace)
-            return false
-          }
-          let jobArgument = jobsArgument(for: name, argument: argument)
-          let jobFields =
-            jobArgument?.split(maxSplits: 1, whereSeparator: \Character.isWhitespace) ?? []
-          if jobFields.first?.lowercased() == "focus" {
-            await handleFocus(jobFields.count > 1 ? String(jobFields[1]) : "")
-            await refreshStatus()
-            await releaseIfIdle(workspace: workspace)
-            return false
-          }
-          if jobFields.count == 1, jobFields.first?.lowercased() == "clear" {
-            let cleared = Set(await runtime.supervisor.clearFinished())
-            // A chat whose idle process went with them gets a fresh one at
-            // its next turn; nothing it said is lost, the session has it.
-            chatProcessIDs = chatProcessIDs.filter { !cleared.contains($0.value) }
-            // Clearing is also how the agents saved with this chat are
-            // purged: what stays in its file is what the table still holds.
-            let dropped = await dropForgottenSubagents()
-            if dropped > 0 {
-              workspace.upsert(session.chat, selecting: true)
-              await saveWorkspace(&workspace, store: store, terminal: terminal, keepingTabs: tabs)
-            }
-            let summary =
-              switch (cleared.count, dropped) {
-              case (0, 0): "No finished agents to clear."
-              case (let count, 0):
-                "Cleared \(count) finished agent\(count == 1 ? "" : "s"); /jobs tree lists what still runs."
-              case (0, let dropped):
-                "Dropped \(dropped) agent\(dropped == 1 ? "" : "s") saved with this chat."
-              case (let count, let dropped):
-                "Cleared \(count) finished agent\(count == 1 ? "" : "s") and dropped \(dropped) saved with this chat; /jobs tree lists what still runs."
-              }
-            await terminal.line(summary)
-            await refreshStatus()
-            await releaseIfIdle(workspace: workspace)
-            return false
-          }
-          if name == "/exit" || name == "/quit" {
-            await stopVoice()
-            return await requestExit()
-          }
-          if name == "/continue" {
-            if activeTurn != nil {
-              await terminal.note("A turn is already running; Ctrl+C cancels it.")
-            } else {
-              await continueTurn()
-            }
-            await releaseIfIdle(workspace: workspace)
-            return false
-          }
-          if name == "/goal" {
-            do {
-              let command = try GoalCommand(argument)
-              let pid = await mainProcess()
-              switch command {
-              case .status:
-                let goal = loop.turn(for: pid)?.request.goal != nil
-                  ? await runtime.conversationSettings(for: pid)?.goal ?? session.goal : session.goal
-                await terminal.line(goal?.report ?? "No goal saved. Use /goal TASK to start one.")
-              case .clear, .resume, .start:
-                guard loop.focus == .main else {
-                  await terminal.note("Switch to /subagents main to manage this chat's goal.")
-                  return false
-                }
-                guard activeTurn == nil, loop.turn(for: pid) == nil else {
-                  await terminal.note("A turn is running. Use /stop before replacing, resuming or clearing its goal.")
-                  return false
-                }
-                switch command {
-                case .clear:
-                  session.goal = nil
-                  session.touch()
-                  workspace.upsert(session.chat, selecting: true)
-                  await saveWorkspace(&workspace, store: store, terminal: terminal, keepingTabs: tabs)
-                  await terminal.line("Goal cleared.")
-                case .start(let goal):
-                  var request = chatRequest()
-                  request.goal = goal
-                  try await runtime.validateGoal(request)
-                  session.goal = goal
-                  await startTurn([goal.objective])
-                case .resume:
-                  guard var goal = session.goal else {
-                    await terminal.line("No goal saved. Use /goal TASK to start one.")
-                    return false
-                  }
-                  guard goal.status != .complete else {
-                    await terminal.line("This goal is complete. Use /goal TASK to start another.")
-                    return false
-                  }
-                  goal.status = .active
-                  goal.pauseReason = nil
-                  var request = chatRequest()
-                  request.goal = goal
-                  try await runtime.validateGoal(request)
-                  session.goal = goal
-                  await continueTurn()
-                case .status: break
-                }
-              }
-            } catch {
-              await terminal.line("error: \(error.localizedDescription)", to: .standardError)
-            }
-            await refreshStatus()
-            await releaseIfIdle(workspace: workspace)
-            return false
-          }
-          if name == "/last" {
-            if let lastMessage = session.history.messages.last {
-              if lastMessage.role == .assistant {
-                await terminal.line("\n--- Last Response ---")
-                await terminal.line(lastMessage.text)
-                if let rating = lastMessage.rating { await terminal.line(rating.emoji) }
-                await terminal.line("---------------------\n")
-              } else {
-                await terminal.line("The last message was not a response from the assistant.")
-              }
-            } else {
-              await terminal.line("No messages in the chat history.")
-            }
-            await releaseIfIdle(workspace: workspace)
-            return false
-          }
-          if name == "/version" {
-            await terminal.line(MaiCLI.version)
-            await releaseLocalInput()
-            return false
-          }
-          if name == "/prompts" {
-            let before = REPLCommandSnapshot(session: session)
-            var outcome = PromptsCommandOutcome.handled
-            await withTurnInterruptSetAside {
-              outcome = await handlePromptsCommand(
-                argument,
-                session: session,
-                configuration: &configuration,
-                configurationPath: services.configurationPath,
-                skills: services.skills.catalog,
-                terminal: terminal,
-                shortcut: promptShortcut && typed != "$")
-            }
-            switch outcome {
-            case .handled:
-              break
-            case .send(let message, let title):
-              session.refreshTitle(from: title)
-              await deliver(message, to: loop.focus)
-            case .selectSystemPrompt(let promptName, let message):
-              guard await selectSystemPrompt(
-                promptName,
-                session: &session,
-                runtime: runtime,
-                configuration: &configuration,
-                configurationPath: services.configurationPath,
-                terminal: terminal) else { break }
-              session.touch()
-              workspace.upsert(session.chat, selecting: true)
-              await saveWorkspace(&workspace, store: store, terminal: terminal, keepingTabs: tabs)
-              await noteTurnEffects(since: before)
-              if let message { await deliver(message, to: loop.focus) }
-            }
-            await releaseIfIdle(workspace: workspace)
-            return false
-          }
-          if name == "/skills", let request = skillPromptRequest(argument) {
-            if request.name.isEmpty {
-              await terminal.line("Usage: /skills prompt NAME [TEXT]   (/skills lists the names)")
-            } else if let skill = services.skills.catalog.skill(named: request.name) {
-              if isSkillEnabled(skill, profile: session.profile) {
-                session.refreshTitle(from: "\(skill.name) \(request.arguments)")
-                await deliver(skill.prompt(arguments: request.arguments), to: loop.focus)
-              } else {
-                await terminal.line(
-                  "Skill '\(skill.name)' has no enabled tool for this agent. /skills lists availability.")
-              }
-            } else {
-              await terminal.line("Unknown skill '\(request.name)'. /skills lists them.")
-            }
-            await releaseIfIdle(workspace: workspace)
-            return false
-          }
-          if name == "/edit", argument.lowercased() == "input" {
-            // The editor takes the terminal, as it does for /reply.
-            var message: String?
-            await withTurnInterruptSetAside {
-              message = await composeInput(editor: editor, terminal: terminal)
-            }
-            if let message { await deliver(message, to: loop.focus) }
-            await releaseIfIdle(workspace: workspace)
-            return false
-          }
-          if name == "/reply" {
-            // The editor takes the terminal, so a running turn keeps its
-            // Ctrl+C rather than ending on the one meant for the editor.
-            var message: String?
-            await withTurnInterruptSetAside {
-              message = await composeReply(argument, session: session, terminal: terminal)
-            }
-            if let message { await deliver(message, to: loop.focus) }
-            await releaseIfIdle(workspace: workspace)
-            return false
-          }
-          if name == "/voice" {
-            await handleVoice(argument)
-            await releaseIfIdle(workspace: workspace)
-            return false
-          }
-          if name == "/btw" {
-            await startBTW(argument)
-            await releaseIfIdle(workspace: workspace)
-            return false
-          }
-          // Every other command runs now. What it changes and the running
-          // turn meet as noteTurnEffects describes, with a note, not a wait.
-          let before = REPLCommandSnapshot(session: session)
-          #if os(macOS) || os(Linux)
-          if name == "/box" {
-            do {
-              guard activeTurn == nil, await runtime.supervisor.liveProcesses().isEmpty else {
-                throw ProjectBoxes.Failure("Stop running agents before managing boxes.")
-              }
-              let fields = try shellWords(argument)
-              let directory = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
-              let result = try await BoxCLI.run(fields, home: home, directory: directory,
-                environment: ProcessInfo.processInfo.environment)
-              await terminal.line(result)
-              if ["create", "on"].contains(fields.first ?? "") { return true }
-            } catch { await terminal.line("error: \(error.localizedDescription)", to: .standardError) }
-            // Failed provisioning may already have persisted enabled policy.
-            // Do not leave an unboxed REPL available for subsequent prompts.
-            do {
-              if try ProjectBoxes(home: home).find(at: URL(fileURLWithPath: FileManager.default.currentDirectoryPath))?.enabled == true {
-                await terminal.line("Restart pmai to enter this project's box.")
-                return true
-              }
-            } catch { return true }
-            return false
-          }
-          #endif
-          if name == "/projects" {
-            do {
-              let fields = try shellWords(argument)
-              let action = fields.first?.lowercased() ?? "list"
-              let arguments = Array(fields.dropFirst())
-              let index = try home.loadProjectIndex()
-              switch action {
-              case "list":
-                await terminal.line(projectListing(index, home: home, currentID: project.id, now: Date()))
-              case "open":
-                guard arguments.count == 1 else { throw JSONRPCError.invalidParams("Usage: /projects open INDEX|NAME|PATH") }
-                let selector = arguments[0]
-                let directory = resolveProject(selector, in: index)?.workingDirectory
-                  ?? AgentProject.standardizedPath(AgentHome.expandUserPath(selector))
-                try await openWorkspaceDirectory(directory)
-              case "rename", "name", "tint", "color", "colour":
-                guard arguments.count >= 2, var target = resolveProject(arguments[0], in: index) else {
-                  throw JSONRPCError.invalidParams("Usage: /projects \(action) INDEX|NAME|PATH VALUE")
-                }
-                let value = arguments.dropFirst().joined(separator: " ")
-                if action == "rename" || action == "name" { target.rename(to: value) }
-                else if ["none", "off", "default", "-"].contains(value.lowercased()) { target.tint = nil }
-                else {
-                  guard let tint = AgentProjectTint(rawValue: value) else { throw JSONRPCError.invalidParams("Use a preset color, #RRGGBB, or none.") }
-                  target.tint = tint
-                }
-                try home.saveProject(target)
-                if target.id == project.id { project = target }
-                await terminal.line("Updated project '\(target.displayName)'.")
-              case "del":
-                guard arguments.count == 1 else { throw JSONRPCError.invalidParams("Usage: /projects del INDEX|NAME|PATH") }
-                await handleProjectCommand("del " + arguments[0], project: &project, home: home, store: store, terminal: terminal)
-              case "info", "show":
-                guard arguments.count == 1, let target = resolveProject(arguments[0], in: index) else {
-                  throw JSONRPCError.invalidParams("Usage: /projects info INDEX|NAME|PATH")
-                }
-                await terminal.line(projectInfo(target, home: home, store: home.chatStore(for: target)))
-              case "help": await terminal.line(projectsHelp)
-              default: throw JSONRPCError.invalidParams("Unknown /projects command. /longhelp projects lists commands.")
-              }
-            } catch { await terminal.line("error: \(error.localizedDescription)", to: .standardError) }
-            await refreshStatus()
-            await releaseIfIdle(workspace: workspace)
-            return false
-          }
-          if name == "/project" {
-            await handleProjectCommand(
-              argument,
-              project: &project,
-              home: home,
-              store: store,
-              terminal: terminal)
-            await releaseIfIdle(workspace: workspace)
-            return false
-          }
-          // Summaries finish through the event loop, so submitted commands
-          // and keyboard cancellation remain usable during model inference.
-          if screen != nil, name == "/chat", ["compact", "recap"].contains(
-            argument.split(whereSeparator: \.isWhitespace).first?.lowercased() ?? "")
-          {
-            await startSummary(argument)
-            await releaseIfIdle(workspace: workspace)
-            return false
-          }
-          if name == "/msg" || name == "/chat",
-            name == "/msg" || !["compact", "recap"].contains(
-              argument.split(whereSeparator: \.isWhitespace).first?.lowercased() ?? "")
-          {
-            let fields = argument.split(whereSeparator: \.isWhitespace)
-            if name == "/chat", fields.count == 1, fields.first?.lowercased() == "rewind" {
-              let hasPins = session.history.messages.contains(where: \.isPinned)
-              if hasPins || session.history.messages.contains(where: { $0.role != .system && $0.role != .developer }) {
-                loop.chatRewind = REPLChatRewind(
-                  chatID: session.id, hasPins: hasPins, interrupt: interruptHandler.activate {})
-              } else {
-                await terminal.line("No conversation messages to rewind.")
-              }
-              await refreshStatus()
-              await releaseIfIdle(workspace: workspace)
-              return false
-            }
-            if name == "/msg", fields.first?.lowercased() == "chop" {
-              if fields.count != 1 {
-                await terminal.line("Usage: /msg chop")
-              } else if let message = session.history.messages.last(where: { $0.role != .system }) {
-                let interrupt = interruptHandler.activate {}
-                loop.chatChop = REPLChatChop(
-                  chatID: session.id, messageID: message.id, interrupt: interrupt)
-                await terminal.line(
-                  "n next · b previous · p pin/unpin · e edit · d delete · x chop everything after this message · q quit\nChanges are saved immediately. /msg pins shows pinned messages. Slash commands leave chop.")
-                await showChatChopMessage()
-              } else {
-                await terminal.line("No conversation messages to chop.")
-              }
-              await releaseIfIdle(workspace: workspace)
-              return false
-            }
-            if name == "/msg" {
-              guard let selected = await resolveMessageArgument(argument, messages: session.history.messages) else {
-                await releaseIfIdle(workspace: workspace)
-                return false
-              }
-              argument = selected
-            }
-            await recordSubagents()
-            workspace.upsert(session.chat, selecting: true)
-            let previousSession = session
-            let previousWorkspace = workspace
-            do {
-              if name == "/msg" {
-                await handleMessageCommand(
-                  argument, session: &session, runtime: runtime, terminal: terminal)
-              } else {
-                try await handleWorkspaceChatCommand(
-                  argument,
-                  store: store,
-                  home: home,
-                  project: project,
-                  configurationPath: services.configurationPath,
-                  session: &session,
-                  workspace: &workspace,
-                  chatTitles: &loop.chatTitles,
-                  openTabs: Set(tabs),
-                  runtime: runtime,
-                  configuration: configuration,
-                  chatProcess: chatProcessIDs[session.id],
-                  terminal: terminal)
-                await refreshTerminalTitle()
-              }
-              try await restoreChatConfiguration(
-                previous: previousSession,
-                isNewChat: !previousWorkspace.chats.contains { $0.id == session.id })
-            } catch {
-              session = previousSession
-              workspace = previousWorkspace
-              await terminal.line("error: \(error.localizedDescription)", to: .standardError)
-            }
-            await recordSubagents()
-            await restoreSavedSubagents()
-            workspace.upsert(session.chat, selecting: true)
-            await saveWorkspace(&workspace, store: store, terminal: terminal, keepingTabs: tabs)
-            await noteTurnEffects(since: before)
-            await releaseIfIdle(workspace: workspace)
-            return false
-          }
-          if name == "/import" {
-            await recordSubagents()
-            workspace.upsert(session.chat, selecting: true)
-            await withTurnInterruptSetAside {
-              await handleImportCommand(
-                argument,
-                session: &session,
-                workspace: &workspace,
-                runtime: runtime,
-                plugins: plugins,
-                configuration: &configuration,
-                catalogs: &catalogs,
-                services: services,
-                selectImportedChat: activeTurn == nil,
-                terminal: terminal)
-            }
-            await restoreSavedSubagents()
-            workspace.upsert(session.chat, selecting: true)
-            await saveWorkspace(&workspace, store: store, terminal: terminal, keepingTabs: tabs)
-            await noteTurnEffects(since: before)
-            await releaseIfIdle(workspace: workspace)
-            return false
-          }
-          func executeCommand(
-            _ commandText: String, argument: String, resumeInput: Bool
-          ) async -> (exits: Bool, interrupted: Bool) {
-            let before = REPLCommandSnapshot(session: session)
-            await recordSubagents()
-            var exits = false
-            var commandWasInterrupted = false
-            let editsInTerminal =
-              ["/edit", "/attach"].contains(name)
-              || argument.split(whereSeparator: \Character.isWhitespace).first?.lowercased() == "edit"
-            if editsInTerminal {
-              await withTurnInterruptSetAside {
-                exits = await handleCommand(
-                  commandText,
-                  session: &session,
-                  runtime: runtime,
-                  plugins: plugins,
-                  ocrProvider: ocrProvider,
-                  configuration: &configuration,
-                  catalogs: &catalogs,
-                  services: services,
-                  chatProcess: chatProcessIDs[session.id],
-                  editor: editor,
-                  terminal: terminal)
-              }
-            } else {
-              let commandSession = session
-              let commandConfiguration = configuration
-              let commandCatalogs = catalogs
-              let commandChatProcess = chatProcessIDs[session.id]
-              let changesProviders = name == "/provider"
-                && ["add", "del", "delete", "remove", "rename", "use"].contains(
-                  (try? shellWords(argument).first?.lowercased()) ?? "")
-              let changesInput =
-                changesProviders || name == "/vdb" || name == "/theme" || name == "/reset" || name == "/highlight" || name == "/set"
-                && argument.split(whereSeparator: \.isWhitespace).first?.lowercased()
-                  .hasPrefix("ui.") == true
-              let command = await runForeground(name, resumeInput: resumeInput && !changesInput) {
-                await runCommand(
-                  commandText,
-                  session: commandSession,
-                  runtime: runtime,
-                  plugins: plugins,
-                  ocrProvider: ocrProvider,
-                  configuration: commandConfiguration,
-                  catalogs: commandCatalogs,
-                  services: services,
-                  chatProcess: commandChatProcess,
-                  pmaiBridge: pmaiBridge,
-                  terminal: terminal)
-              }
-              commandWasInterrupted = command.interrupted
-              session = command.value.session
-              configuration = command.value.configuration
-              catalogs = command.value.catalogs
-              exits = command.value.exits
-              if commandWasInterrupted { await terminal.note("cancelled \(name)") }
-            }
-            if await runtime.internetAccessPolicy().isOffline {
-              await remoteServer.stop()
-              await ForwirohRemote.shared.close()
-            }
-            if exits {
-              loop.exiting = true
-              return (true, commandWasInterrupted)
-            }
-            await recordSubagents()
-            await releasePendingApprovalsIfUnattended()
-            session.touch()
-            workspace.upsert(session.chat, selecting: true)
-            await saveWorkspace(&workspace, store: store, terminal: terminal, keepingTabs: tabs)
-            await restoreSavedSubagents()
-            await noteTurnEffects(since: before)
-            await refreshStatus()
-            if name == "/highlight" || (name == "/set" || name == "/reset")
-              && argument.lowercased().hasPrefix("ui.highlight")
-            {
-              screen?.configure(ui: tintedUI(configuration?.ui ?? .init(), project: project))
-              screen?.scrollToHighlight()
-            }
-            return (false, commandWasInterrupted)
-          }
-
-          if canShowPicker, name == "/set", argument.isEmpty, let screen {
-            var picker: TerminalListPicker?
-            var interrupted = false
-            while canShowPicker, let edit = await pickSetting(previous: picker) {
-              let result = await TerminalWriter.$dialogFeedback.withValue(screen.showPickerFeedback) {
-                await executeCommand("/set " + edit, argument: edit, resumeInput: false)
-              }
-              interrupted = result.interrupted
-              if interrupted { break }
-              screen.configure(ui: tintedUI(configuration?.ui ?? .init(), project: project))
-              picker = screen.activePicker
-            }
-            screen.closeDialog()
-            if !interrupted { await releaseIfIdle(workspace: workspace) }
-            return false
-          }
-
-          let result = await executeCommand(commandText, argument: argument, resumeInput: true)
-          // A cancellation has an ordered interrupt event waiting behind this
-          // command. It releases the prompt when the command unwinds.
-          if !result.exits, !result.interrupted { await releaseIfIdle(workspace: workspace) }
-          return result.exits
-        }
-        if !heredoc, text.hasPrefix("/") {
-          if !isQueuePush(text) { echoInput() }
-          return await handleSlashCommand()
-        }
-        if configuration?.ui.broadcast == true {
-          await deliver(text, to: [.active], echo: takeEcho())
-        } else {
-          await deliver(text, to: loop.focus, echo: takeEcho())
-        }
-        await releaseIfIdle(workspace: workspace)
-
+        return await handleLine(raw, isHeredoc: isHeredoc, promptID: promptID,
+          inputReleased: inputReleased, deferredEcho: deferredEcho)
       case .interrupt(let cancelledOperation, let endedInput):
-        aliasLines.removeAll()
-        if endedInput { loop.readerParked = true }
-        if let rewind = loop.chatRewind, cancelledOperation == rewind.interrupt {
-          await closeChatRewind()
-          await refreshStatus()
-          await releaseIfIdle(workspace: workspace)
-          return false
-        }
-        if let cancelledOperation,
-          var turn = loop.turns.first(where: { $0.interrupt == cancelledOperation })
-        {
-          turn.restartPrompt = nil
-          loop.update(turn)
-        }
-        if loop.resetID != nil {
-          loop.resetID = nil
-          await terminal.note("Reset cancelled.")
-          await refreshStatus()
-          await releaseIfIdle(workspace: workspace)
-          return false
-        }
-        if let chop = loop.chatChop, cancelledOperation == chop.interrupt {
-          await closeChatChop()
-          await refreshStatus()
-          await releaseIfIdle(workspace: workspace)
-          return false
-        }
-        // Reflect Ctrl+C immediately, rather than waiting for a provider or
-        // tool cancellation to make its way through the supervisor.
-        activityWasInterrupted = !loop.btwTurns.isEmpty ? false
-          : cancelledOperation == activeTurn?.interrupt
-        if loop.pendingQueueMessage != nil {
-          loop.pendingQueueMessage = nil
-          loop.pendingQueueRedirection = nil
-          await terminal.note("New message cancelled; the queue is unchanged.")
-        } else if case .limit? = modalPrompt(for: session.id) {
-          loop.limitDecisions.removeValue(forKey: session.id)
-          await terminal.note("Stopped here. The work is saved; /continue resumes it.")
-        } else if cancelledOperation != nil {
-          // The input or signal path already cancelled exactly the operation
-          // that was active when Ctrl+C arrived. Do not let a delayed event
-          // cancel whatever became active afterwards.
-        } else if loop.editingApproval != nil {
-          loop.editingApproval?.reply.resume(with: .deny(reason: "Edit cancelled."))
-          loop.editingApproval = nil
-        } else if let index = loop.approvalIndex(for: promptChatScope) {
-          loop.approvals.remove(at: index).reply.fail(CancellationError())
-        } else if let index = loop.compactionIndex(for: promptChatScope) {
-          loop.compactions.remove(at: index).reply.resume(with: .cancelRun)
-        } else if screen != nil {
-          await terminal.note("Nothing to cancel. /exit quits. Ctrl+D closes the current tab.")
-        }
-        await refreshStatus()
-        await releaseIfIdle(workspace: workspace)
-
+        await handleInterrupt(cancelledOperation, endedInput: endedInput)
       case .endOfFile:
         await stopVoice()
         loop.readerEnded = true
@@ -5424,224 +4015,7 @@ extension MaiCLI {
         await releaseIfIdle(workspace: workspace)
 
       case .turnFinished(let pid, let outcome):
-        // A pmai_run call may have changed the session's profile, the
-        // configuration or the MCP servers while the turn was running.
-        let turn = loop.chatTurns.removeValue(forKey: pid)
-          ?? loop.btwTurns.removeValue(forKey: pid)
-          ?? loop.conversationTurns.removeValue(forKey: pid)
-        if turn?.chatID == session.id, remoteGitStatus?.branch != nil { remoteGitStatus = nil }
-        await adoptPmaiToolChanges(for: turn?.ownerChatID)
-        if pid == voicePID {
-          switch outcome {
-          case .success(let result):
-            voiceHistory = Array(result.transcript.dropFirst(voiceContextCount))
-            await voiceSession?.finishReply()
-          case .failure(let error):
-            voiceHistory = AgentTranscriptEditor.answeringUnansweredToolCalls(
-              in: Array(await runtime.supervisor.transcript(pid).dropFirst(voiceContextCount)),
-              reason: "the voice reply was cancelled")
-            if voiceResumeAfterCancel || voiceDiscardAfterCancel { await voiceSession?.finishReply() }
-            else { await voiceSession?.finishReply(error: error.localizedDescription) }
-          }
-          voiceDiscardAfterCancel = false
-          if voiceResumeAfterCancel {
-            voiceResumeAfterCancel = false
-            await voiceSession?.record()
-          }
-        }
-        let wasInterrupted = turn.map { interruptHandler.deactivate($0.interrupt) } ?? false
-        loop.restarting.remove(pid)
-        restoreInterruptTarget()
-        var succeeded = false
-        var modelStats: ModelCallStats?
-        var paused: AgentRunInterruption?
-        var kept = 0
-        var settled = true
-        switch outcome {
-        case .success(let result):
-          if let turn, turn.chatID != nil, turn.restartPrompt == nil {
-            settled = settle(result.transcript, from: turn)
-            if turn.chatID == session.id, session.profile.provider == turn.request.provider,
-              session.profile.model == turn.request.model, session.profile.options == turn.request.options,
-              session.history.messages == (turn.redactor?.unredact(result.transcript) ?? result.transcript) {
-              session.historyContextSize = await runtime.supervisor.info(pid)?.contextSize
-            }
-          }
-          succeeded = true
-          modelStats = result.modelStats
-          // A goal's fallback checkpoint has its own /goal resume action.
-          let goalCheckpoint = turn?.request.goal?.isActive == true
-            && turn?.request.limits.maxModelTurns == 0
-            && result.interruption == .modelTurns(limit: AgentRuntime.unlimitedGoalTurnCheckpoint)
-          paused = goalCheckpoint ? nil : result.interruption
-        case .failure(let error):
-          let cancelled = error is CancellationError || wasInterrupted || turn?.restartPrompt != nil
-          if cancelled && !loop.exiting {
-            if let turn {
-              let stopped = Set(await runtime.supervisor.stop(turn.pid, reason: "Cancelled"))
-              loop.cancelApprovals { $0.run.pid.map(stopped.contains) ?? false }
-            }
-          }
-          if let turn, turn.kind == .conversation {
-            await terminal.recoverConversation(turn.pid, error: cancelled ? nil : error)
-          } else {
-            await TerminalConversationScope.$id.withValue(turn?.chatID.map { "chat:\($0)" }) {
-              if cancelled { await (turn?.output ?? terminal).recoverAfterCancellation() }
-              else { await (turn?.output ?? terminal).recoverAfterError(error) }
-            }
-          }
-          if !cancelled, let turn,
-            let hint = providerScanHint(error: error, providerID: turn.request.provider,
-              configuration: configuration, services: services) {
-            let destination = usesChatTabs ? "chat:\(turn.ownerChatID)" : nil
-            await TerminalConversationScope.$id.withValue(destination) { await terminal.note(hint) }
-          }
-          // What the run did before it broke off is not thrown away: the
-          // supervisor has its transcript, and /continue picks it up.
-          if let turn, turn.chatID != nil, turn.restartPrompt == nil {
-            kept = await keepPartialTranscript(
-              of: turn, reason: cancelled ? "the run was cancelled" : "the run failed")
-          }
-        }
-        if let turn, let chatID = turn.chatID, let original = turn.request.goal {
-          var goal: AgentGoal?
-          if case .success(let result) = outcome { goal = result.goal }
-          else {
-            goal = await runtime.conversationSettings(for: pid)?.goal ?? original
-            goal?.status = .paused
-          }
-          if chatID == session.id, session.goal?.objective == original.objective {
-            session.goal = goal ?? session.goal
-          } else if var chat = workspace.chats.first(where: { $0.id == chatID }),
-            chat.goal?.objective == original.objective {
-            chat.goal = goal ?? chat.goal
-            chat.touch()
-            workspace.upsert(chat)
-          }
-        }
-        // The run's own chat is usually the one at the prompt; `elsewhere`
-        // names it when the person moved to another chat during the run.
-        let atPrompt = turn?.chatID == session.id
-        if let turn, let prompt = turn.restartPrompt, let chatID = turn.chatID {
-          // Keep earlier exchanges and the original message ID/attachments;
-          // the interrupted attempt's replies and tool calls are superseded.
-          if let current = currentMessages(of: chatID),
-            let index = current.firstIndex(where: { $0.id == prompt.id })
-          {
-            let messages = Array(current.prefix(index)) + [prompt]
-            if atPrompt {
-              session.history.replaceAll(with: messages)
-            } else if var chat = workspace.chats.first(where: { $0.id == chatID }) {
-              chat.messages = messages
-              chat.touch()
-              workspace.upsert(chat)
-            }
-          } else {
-            settled = false
-          }
-          paused = nil
-        }
-        var elsewhere: String?
-        if let turn, let chatID = turn.chatID, !atPrompt {
-          elsewhere = workspace.chats.first { $0.id == chatID }?.displayTitle
-        }
-        if let turn {
-          if turn.kind == .btw, turn.redirection == nil {
-            let destination = usesChatTabs ? "chat:\(turn.ownerChatID)" : nil
-            await TerminalConversationScope.$id.withValue(destination) {
-              await terminal.btwResponse(await turn.output.drainCaptured(), pid: turn.pid,
-                question: turn.request.messages.last?.text ?? "")
-            }
-          }
-          let prefix = turn.kind == .btw ? "btw " : ""
-          var took = "\(prefix)took \(elapsedDescription(since: turn.started))"
-          let tree = await runtime.supervisor.tree()
-          let subtree = tree.subtree(of: turn.pid)
-          let tokens = subtree.reduce(0) { $0 + ($1.usage?.totalTokens ?? 0) }
-          let estimated = subtree.contains { $0.usage?.isEstimated == true }
-          took += " and \(ModelUsageFormat.tokens(tokens, estimated: estimated))"
-          if let speed = modelStats?.formattedSpeed { took += " · avg \(speed)" }
-          if let elsewhere {
-            took += " · saved in '\(elsewhere)'"
-          } else if !settled {
-            took += " · its chat was closed; /jobs log \(turn.pid.rawValue) shows the reply"
-          }
-          let destination = turn.kind == .conversation ? "agent:\(turn.pid.rawValue)"
-            : (turn.kind == .chat || usesChatTabs ? "chat:\(turn.ownerChatID)" : nil)
-          await TerminalConversationScope.$id.withValue(destination) {
-            if let paused {
-              await terminal.note("⏸ \(took) · \(paused.summary)", tone: .warning)
-            } else {
-              await terminal.note(
-                succeeded ? "✓ \(took)" : "✗ \(took)", tone: succeeded ? .success : .error)
-            }
-          }
-        }
-        if !loop.exiting, let turn, turn.chatID != nil || turn.kind == .conversation {
-          // The agents the run started, and earlier ones still going, are
-          // saved with their chat as they stand now.
-          await recordSubagents()
-          if atPrompt {
-            session.touch()
-            workspace.upsert(session.chat, selecting: true)
-          }
-          await saveWorkspace(&workspace, store: store, terminal: terminal, keepingTabs: tabs)
-        }
-        if loop.exiting {
-          if loop.hasTurns { return false }
-          return true
-        }
-        if let turn, let prompt = turn.restartPrompt, settled {
-          var request = await runtime.conversationSettings(for: pid) ?? turn.request
-          if let chatID = turn.chatID {
-            request.messages = currentMessages(of: chatID) ?? []
-          } else if let index = turn.sent.firstIndex(where: { $0.id == prompt.id }) {
-            request.messages = Array(turn.sent.prefix(index)) + [prompt]
-          }
-          await runtime.supervisor.note(pid, transcript: request.messages)
-          loop.restarts.append(REPLRestart(turn: turn, request: request))
-          await refreshStatus()
-          await releaseIfIdle(workspace: workspace)
-          return false
-        }
-        if let turn { markTabFinished(turn.ownerChatID) }
-        if let turn, turn.kind == .chat {
-          let waiting = await runtime.supervisor.queuedMessages(for: turn.pid).count
-          // Entries deliberately ignored, or arriving after the last model
-          // turn, stay queued until the person chooses to submit them.
-          if let paused, settled, let chatID = turn.chatID {
-            let decision = REPLLimitDecision(reason: paused)
-            loop.limitDecisions[chatID] = decision
-            if atPrompt {
-              if screen?.isBufferMode != true {
-                await terminal.line(REPLModalPrompt.limit(paused, id: decision.id).question ?? "")
-              }
-            } else {
-              await notifyClosedTab(chatID)
-            }
-          }
-          if atPrompt, waiting > 0 {
-            await terminal.note(
-              "\(waiting) queued message\(waiting == 1 ? "" : "s") still waiting: /queue shows them; /continue submits them; a new message asks what to do."
-            )
-          } else if kept > 0, atPrompt {
-            await terminal.note(
-              "kept \(kept) message\(kept == 1 ? "" : "s") from the interrupted run · /continue resumes it"
-            )
-          }
-          if let elsewhere {
-            if waiting > 0 {
-              await terminal.note(
-                "\(waiting) queued message\(waiting == 1 ? "" : "s") wait in '\(elsewhere)'; /continue there submits them; a new message asks what to do."
-              )
-            } else if paused != nil || kept > 0 {
-              await terminal.note(
-                "/continue in '\(elsewhere)' picks that task up where it stopped.")
-            }
-          }
-        }
-        await refreshStatus()
-        await releaseIfIdle(workspace: workspace)
+        return await handleTurnFinished(pid, outcome: outcome)
 
       case .approval(let request, let reply):
         await receiveApproval(request, reply)
@@ -5714,9 +4088,1867 @@ extension MaiCLI {
       return false
     }
 
+    private func handleRemoteInput(_ input: RemoteREPLInput) async -> Bool {
+      let cwd = URL(fileURLWithPath: project.workingDirectory).resolvingSymlinksInPath().standardizedFileURL.path
+      guard !loop.exiting, ContinuousClock.now < input.deadline, input.cwd == cwd,
+        await remoteChat.owns(input.chatID, cwd: cwd), currentMessages(of: input.chatID) != nil
+      else {
+        input.answer.finish(throwing: JSONRPCError.invalidParams("The live REPL chat is unavailable"))
+        return false
+      }
+      let text = input.text.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !text.isEmpty, text == "/stop" || input.promptID == modalPrompt(for: input.chatID)?.input.id,
+        !text.hasPrefix("/") || ["/stop", "/continue"].contains(text)
+      else {
+        input.answer.finish(throwing: JSONRPCError.invalidParams("The terminal prompt changed or this input requires the terminal"))
+        return false
+      }
+      if input.chatID != session.id {
+        guard canChangeTab() else {
+          input.answer.finish(throwing: JSONRPCError.invalidParams("Finish the current terminal prompt before switching chats"))
+          return false
+        }
+        if tabs.contains(input.chatID) {
+          await switchChatTab(.chat(input.chatID))
+        } else if let chat = workspace.chats.first(where: { $0.id == input.chatID }) {
+          openChatTab(chat)
+          await switchChatTab(.chat(input.chatID))
+        }
+      }
+      let question = modalPrompt(for: session.id)
+      guard input.chatID == session.id, remoteShell == nil,
+        text == "/stop" || input.promptID == question?.input.id
+      else {
+        input.answer.finish(throwing: JSONRPCError.invalidParams("The terminal prompt changed or this input requires the terminal"))
+        return false
+      }
+      if let promptID = input.promptID, case .limit? = question, text != "/stop" {
+        let words = text.split(whereSeparator: \.isWhitespace)
+        guard promptID == question?.input.id, let choice = words.first,
+          ACP.RunLimitChoice(input: String(choice)) != nil,
+          words.count == 1 || (choice == "extend" && words.count == 2 && (Int(words[1]) ?? 0) > 0)
+        else {
+          input.answer.finish(throwing: JSONRPCError.invalidParams("Choose continue or stop"))
+          return false
+        }
+      }
+      if question == nil, !text.hasPrefix("/"), !(await loadSessionHistory()) {
+        input.answer.finish(throwing: JSONRPCError.internalError("Could not load the complete REPL chat"))
+        return false
+      }
+      guard ContinuousClock.now < input.deadline else {
+        input.answer.finish(throwing: JSONRPCError.invalidParams("The local REPL is busy"))
+        return false
+      }
+      input.answer.yield(())
+      input.answer.finish()
+      if question != nil || text.hasPrefix("/") {
+        return await handleEvent(.line(text, heredoc: false, promptID: question?.input.id, inputReleased: true))
+      }
+      await deliver(text, to: .main, echo: text)
+      return false
+    }
+
+    private func handleHistoryPage(_ direction: TerminalHistoryPage) async {
+      if case .agent(let pid) = loop.focus,
+        let window = screen?.historyWindow ?? agentHistoryWindows[pid]
+      {
+        let before = direction.before(window)
+        do {
+          let page = try await runtime.supervisor.transcriptPage(pid, before: before)
+          agentHistoryWindows[pid] = page.window
+          screen?.replaceHistory(
+            messages: session.redactor?.unredact(page.messages) ?? page.messages, window: page.window)
+          screen?.configureHistory(
+            window: page.window, totalCount: page.window?.totalCount ?? page.messages.count
+          ) { [continuation] direction in
+            continuation.yield(.historyPage(direction))
+          }
+        } catch { await terminal.line(error.localizedDescription, to: .standardError) }
+        return
+      }
+      guard case .main = loop.focus, let window = screen?.historyWindow ?? session.historyWindow,
+        direction == .earlier ? window.hasEarlier : window.hasLater
+      else { return }
+      let currentStore = store
+      let id = session.id
+      let before = direction.before(window)
+      do {
+        if let page = try await Task.detached(
+          priority: .userInitiated,
+          operation: {
+            try currentStore.loadChatPage(id: id, before: before)
+          }
+        ).value, session.id == id, (screen?.historyWindow ?? session.historyWindow) == window {
+          session.history = AgentTranscript(messages: page.messages)
+          session.historyWindow = page.historyWindow
+          screen?.replaceHistory(messages: page.messages, window: page.historyWindow)
+          await refreshConversation()
+        }
+      } catch { await terminal.line(error.localizedDescription, to: .standardError) }
+    }
+
+    private func handleInterrupt(_ cancelledOperation: REPLInterruptID?, endedInput: Bool) async {
+      aliasLines.removeAll()
+      if endedInput { loop.readerParked = true }
+      if let rewind = loop.chatRewind, cancelledOperation == rewind.interrupt {
+        await closeChatRewind()
+        await refreshStatus()
+        await releaseIfIdle(workspace: workspace)
+        return
+      }
+      if let cancelledOperation,
+        var turn = loop.turns.first(where: { $0.interrupt == cancelledOperation })
+      {
+        turn.restartPrompt = nil
+        loop.update(turn)
+      }
+      if loop.resetID != nil {
+        loop.resetID = nil
+        await terminal.note("Reset cancelled.")
+        await refreshStatus()
+        await releaseIfIdle(workspace: workspace)
+        return
+      }
+      if let chop = loop.chatChop, cancelledOperation == chop.interrupt {
+        await closeChatChop()
+        await refreshStatus()
+        await releaseIfIdle(workspace: workspace)
+        return
+      }
+      // Reflect Ctrl+C immediately, rather than waiting for a provider or
+      // tool cancellation to make its way through the supervisor.
+      activityWasInterrupted = !loop.btwTurns.isEmpty ? false
+        : cancelledOperation == activeTurn?.interrupt
+      if loop.pendingQueueMessage != nil {
+        loop.pendingQueueMessage = nil
+        loop.pendingQueueRedirection = nil
+        await terminal.note("New message cancelled; the queue is unchanged.")
+      } else if case .limit? = modalPrompt(for: session.id) {
+        loop.limitDecisions.removeValue(forKey: session.id)
+        await terminal.note("Stopped here. The work is saved; /continue resumes it.")
+      } else if cancelledOperation != nil {
+        // The input or signal path already cancelled exactly the operation
+        // that was active when Ctrl+C arrived. Do not let a delayed event
+        // cancel whatever became active afterwards.
+      } else if loop.editingApproval != nil {
+        loop.editingApproval?.reply.resume(with: .deny(reason: "Edit cancelled."))
+        loop.editingApproval = nil
+      } else if let index = loop.approvalIndex(for: promptChatScope) {
+        loop.approvals.remove(at: index).reply.fail(CancellationError())
+      } else if let index = loop.compactionIndex(for: promptChatScope) {
+        loop.compactions.remove(at: index).reply.resume(with: .cancelRun)
+      } else if screen != nil {
+        await terminal.note("Nothing to cancel. /exit quits. Ctrl+D closes the current tab.")
+      }
+      await refreshStatus()
+      await releaseIfIdle(workspace: workspace)
+    }
+
+    private func handleTurnFinished(_ pid: AgentPID, outcome: Result<AgentResult, any Error>) async -> Bool {
+      // A pmai_run call may have changed the session's profile, the
+      // configuration or the MCP servers while the turn was running.
+      let turn = loop.chatTurns.removeValue(forKey: pid)
+        ?? loop.btwTurns.removeValue(forKey: pid)
+        ?? loop.conversationTurns.removeValue(forKey: pid)
+      if turn?.chatID == session.id, remoteGitStatus?.branch != nil { remoteGitStatus = nil }
+      await adoptPmaiToolChanges(for: turn?.ownerChatID)
+      if pid == voicePID {
+        switch outcome {
+        case .success(let result):
+          voiceHistory = Array(result.transcript.dropFirst(voiceContextCount))
+          await voiceSession?.finishReply()
+        case .failure(let error):
+          voiceHistory = AgentTranscriptEditor.answeringUnansweredToolCalls(
+            in: Array(await runtime.supervisor.transcript(pid).dropFirst(voiceContextCount)),
+            reason: "the voice reply was cancelled")
+          if voiceResumeAfterCancel || voiceDiscardAfterCancel { await voiceSession?.finishReply() }
+          else { await voiceSession?.finishReply(error: error.localizedDescription) }
+        }
+        voiceDiscardAfterCancel = false
+        if voiceResumeAfterCancel {
+          voiceResumeAfterCancel = false
+          await voiceSession?.record()
+        }
+      }
+      let wasInterrupted = turn.map { interruptHandler.deactivate($0.interrupt) } ?? false
+      loop.restarting.remove(pid)
+      restoreInterruptTarget()
+      var succeeded = false
+      var modelStats: ModelCallStats?
+      var paused: AgentRunInterruption?
+      var kept = 0
+      var settled = true
+      switch outcome {
+      case .success(let result):
+        if let turn, turn.chatID != nil, turn.restartPrompt == nil {
+          settled = settle(result.transcript, from: turn)
+          if turn.chatID == session.id, session.profile.provider == turn.request.provider,
+            session.profile.model == turn.request.model, session.profile.options == turn.request.options,
+            session.history.messages == (turn.redactor?.unredact(result.transcript) ?? result.transcript) {
+            session.historyContextSize = await runtime.supervisor.info(pid)?.contextSize
+          }
+        }
+        succeeded = true
+        modelStats = result.modelStats
+        // A goal's fallback checkpoint has its own /goal resume action.
+        let goalCheckpoint = turn?.request.goal?.isActive == true
+          && turn?.request.limits.maxModelTurns == 0
+          && result.interruption == .modelTurns(limit: AgentRuntime.unlimitedGoalTurnCheckpoint)
+        paused = goalCheckpoint ? nil : result.interruption
+      case .failure(let error):
+        let cancelled = error is CancellationError || wasInterrupted || turn?.restartPrompt != nil
+        if cancelled && !loop.exiting {
+          if let turn {
+            let stopped = Set(await runtime.supervisor.stop(turn.pid, reason: "Cancelled"))
+            loop.cancelApprovals { $0.run.pid.map(stopped.contains) ?? false }
+          }
+        }
+        if let turn, turn.kind == .conversation {
+          await terminal.recoverConversation(turn.pid, error: cancelled ? nil : error)
+        } else {
+          await TerminalConversationScope.$id.withValue(turn?.chatID.map { "chat:\($0)" }) {
+            if cancelled { await (turn?.output ?? terminal).recoverAfterCancellation() }
+            else { await (turn?.output ?? terminal).recoverAfterError(error) }
+          }
+        }
+        if !cancelled, let turn,
+          let hint = providerScanHint(error: error, providerID: turn.request.provider,
+            configuration: configuration, services: services) {
+          let destination = usesChatTabs ? "chat:\(turn.ownerChatID)" : nil
+          await TerminalConversationScope.$id.withValue(destination) { await terminal.note(hint) }
+        }
+        // What the run did before it broke off is not thrown away: the
+        // supervisor has its transcript, and /continue picks it up.
+        if let turn, turn.chatID != nil, turn.restartPrompt == nil {
+          kept = await keepPartialTranscript(
+            of: turn, reason: cancelled ? "the run was cancelled" : "the run failed")
+        }
+      }
+      if let turn, let chatID = turn.chatID, let original = turn.request.goal {
+        var goal: AgentGoal?
+        if case .success(let result) = outcome { goal = result.goal }
+        else {
+          goal = await runtime.conversationSettings(for: pid)?.goal ?? original
+          goal?.status = .paused
+        }
+        if chatID == session.id, session.goal?.objective == original.objective {
+          session.goal = goal ?? session.goal
+        } else if var chat = workspace.chats.first(where: { $0.id == chatID }),
+          chat.goal?.objective == original.objective {
+          chat.goal = goal ?? chat.goal
+          chat.touch()
+          workspace.upsert(chat)
+        }
+      }
+      // The run's own chat is usually the one at the prompt; `elsewhere`
+      // names it when the person moved to another chat during the run.
+      let atPrompt = turn?.chatID == session.id
+      if let turn, let prompt = turn.restartPrompt, let chatID = turn.chatID {
+        // Keep earlier exchanges and the original message ID/attachments;
+        // the interrupted attempt's replies and tool calls are superseded.
+        if let current = currentMessages(of: chatID),
+          let index = current.firstIndex(where: { $0.id == prompt.id })
+        {
+          let messages = Array(current.prefix(index)) + [prompt]
+          if atPrompt {
+            session.history.replaceAll(with: messages)
+          } else if var chat = workspace.chats.first(where: { $0.id == chatID }) {
+            chat.messages = messages
+            chat.touch()
+            workspace.upsert(chat)
+          }
+        } else {
+          settled = false
+        }
+        paused = nil
+      }
+      var elsewhere: String?
+      if let turn, let chatID = turn.chatID, !atPrompt {
+        elsewhere = workspace.chats.first { $0.id == chatID }?.displayTitle
+      }
+      if let turn {
+        if turn.kind == .btw, turn.redirection == nil {
+          let destination = usesChatTabs ? "chat:\(turn.ownerChatID)" : nil
+          await TerminalConversationScope.$id.withValue(destination) {
+            await terminal.btwResponse(await turn.output.drainCaptured(), pid: turn.pid,
+              question: turn.request.messages.last?.text ?? "")
+          }
+        }
+        let prefix = turn.kind == .btw ? "btw " : ""
+        var took = "\(prefix)took \(elapsedDescription(since: turn.started))"
+        let tree = await runtime.supervisor.tree()
+        let subtree = tree.subtree(of: turn.pid)
+        let tokens = subtree.reduce(0) { $0 + ($1.usage?.totalTokens ?? 0) }
+        let estimated = subtree.contains { $0.usage?.isEstimated == true }
+        took += " and \(ModelUsageFormat.tokens(tokens, estimated: estimated))"
+        if let speed = modelStats?.formattedSpeed { took += " · avg \(speed)" }
+        if let elsewhere {
+          took += " · saved in '\(elsewhere)'"
+        } else if !settled {
+          took += " · its chat was closed; /jobs log \(turn.pid.rawValue) shows the reply"
+        }
+        let destination = turn.kind == .conversation ? "agent:\(turn.pid.rawValue)"
+          : (turn.kind == .chat || usesChatTabs ? "chat:\(turn.ownerChatID)" : nil)
+        await TerminalConversationScope.$id.withValue(destination) {
+          if let paused {
+            await terminal.note("⏸ \(took) · \(paused.summary)", tone: .warning)
+          } else {
+            await terminal.note(
+              succeeded ? "✓ \(took)" : "✗ \(took)", tone: succeeded ? .success : .error)
+          }
+        }
+      }
+      if !loop.exiting, let turn, turn.chatID != nil || turn.kind == .conversation {
+        // The agents the run started, and earlier ones still going, are
+        // saved with their chat as they stand now.
+        await recordSubagents()
+        if atPrompt {
+          session.touch()
+          workspace.upsert(session.chat, selecting: true)
+        }
+        await saveWorkspace(&workspace, store: store, terminal: terminal, keepingTabs: tabs)
+      }
+      if loop.exiting {
+        if loop.hasTurns { return false }
+        return true
+      }
+      if let turn, let prompt = turn.restartPrompt, settled {
+        var request = await runtime.conversationSettings(for: pid) ?? turn.request
+        if let chatID = turn.chatID {
+          request.messages = currentMessages(of: chatID) ?? []
+        } else if let index = turn.sent.firstIndex(where: { $0.id == prompt.id }) {
+          request.messages = Array(turn.sent.prefix(index)) + [prompt]
+        }
+        await runtime.supervisor.note(pid, transcript: request.messages)
+        loop.restarts.append(REPLRestart(turn: turn, request: request))
+        await refreshStatus()
+        await releaseIfIdle(workspace: workspace)
+        return false
+      }
+      if let turn { markTabFinished(turn.ownerChatID) }
+      if let turn, turn.kind == .chat {
+        let waiting = await runtime.supervisor.queuedMessages(for: turn.pid).count
+        // Entries deliberately ignored, or arriving after the last model
+        // turn, stay queued until the person chooses to submit them.
+        if let paused, settled, let chatID = turn.chatID {
+          let decision = REPLLimitDecision(reason: paused)
+          loop.limitDecisions[chatID] = decision
+          if atPrompt {
+            if screen?.isBufferMode != true {
+              await terminal.line(REPLModalPrompt.limit(paused, id: decision.id).question ?? "")
+            }
+          } else {
+            await notifyClosedTab(chatID)
+          }
+        }
+        if atPrompt, waiting > 0 {
+          await terminal.note(
+            "\(waiting) queued message\(waiting == 1 ? "" : "s") still waiting: /queue shows them; /continue submits them; a new message asks what to do."
+          )
+        } else if kept > 0, atPrompt {
+          await terminal.note(
+            "kept \(kept) message\(kept == 1 ? "" : "s") from the interrupted run · /continue resumes it"
+          )
+        }
+        if let elsewhere {
+          if waiting > 0 {
+            await terminal.note(
+              "\(waiting) queued message\(waiting == 1 ? "" : "s") wait in '\(elsewhere)'; /continue there submits them; a new message asks what to do."
+            )
+          } else if paused != nil || kept > 0 {
+            await terminal.note(
+              "/continue in '\(elsewhere)' picks that task up where it stopped.")
+          }
+        }
+      }
+      await refreshStatus()
+      await releaseIfIdle(workspace: workspace)
+      return false
+    }
+
+    private func handleLine(
+      _ raw: String, isHeredoc: Bool, promptID: String?, inputReleased: Bool, deferredEcho: Bool
+    ) async -> Bool {
+      var echo = deferredEcho ? raw : nil
+      func takeEcho() -> String? {
+        defer { echo = nil }
+        return echo
+      }
+      func echoInput() {
+        if let echo = takeEcho() { screen?.writeUserMessage(echo, prompt: "") }
+      }
+      defer { echoInput() }
+      var heredoc = isHeredoc
+      if !loop.drainingThen && !inputReleased { loop.readerParked = true }
+      var typed = heredoc ? raw : raw.trimmingCharacters(in: .whitespacesAndNewlines)
+      if !heredoc, typed.hasPrefix("@") {
+        do {
+          if let addressed = try addressedMessage(typed), addressed.body.hasPrefix("/") {
+            let pushesQueue = isQueuePush(addressed.body)
+            if !pushesQueue { echoInput() }
+            let main = await mainProcess()
+            let recipients = try await messageRecipients(
+              addressed.targets, main: main, supervisor: runtime.supervisor, allowFinished: true)
+            if pushesQueue { _ = takeEcho() }
+            let fields = addressed.body.split(maxSplits: 1, whereSeparator: \.isWhitespace)
+            if fields.first == "/hey" {
+              let addition = fields.count > 1
+                ? fields[1].trimmingCharacters(in: .whitespacesAndNewlines) : ""
+              await hey(addition, recipients: recipients.map(\.pid))
+            } else {
+              let focus = loop.focus
+              let previousCommand = loop.addressedCommand
+              let draining = loop.drainingThen
+              loop.drainingThen = true
+              var exits = false
+              for recipient in recipients {
+                loop.addressedCommand = (recipient.pid, loop.inputFocus)
+                loop.focus = recipient.pid == main ? .main : .agent(recipient.pid)
+                await terminal.note("agent#\(recipient.pid.rawValue): \(fields[0])")
+                if await handleEvent(.line(addressed.body, heredoc: false, promptID: nil)) {
+                  exits = true
+                  break
+                }
+              }
+              loop.focus = focus
+              loop.addressedCommand = previousCommand
+              loop.drainingThen = draining
+              await refreshStatus()
+              if exits { return true }
+            }
+            await releaseIfIdle(workspace: workspace)
+            return false
+          }
+        } catch {
+          await terminal.note(error.localizedDescription)
+          await releaseIfIdle(workspace: workspace)
+          return false
+        }
+      }
+      if !typed.hasPrefix("/"), promptID != modalPrompt(for: session.id)?.input.id {
+        loop.recoveredInputs.keep(raw, promptID: promptID)
+        await terminal.note("The prompt changed before submission. Input kept as recovery item \(loop.recoveredInputs.entries.count); /recover lists it for review.", tone: .warning)
+        await releaseIfIdle(workspace: workspace)
+        return false
+      }
+      let tabCommand = typed.split(maxSplits: 1, whereSeparator: \.isWhitespace)
+      if !heredoc, tabCommand.first == "/tab" {
+        echoInput()
+        await handleTabCommand(tabCommand.count == 2 ? String(tabCommand[1]) : "")
+        await releaseIfIdle(workspace: workspace)
+        return false
+      }
+      if let host = remoteShell, modalPrompt(for: session.id) == nil, typed != "/quit",
+        !typed.hasPrefix("/remote ") || typed == "/remote shell off" {
+        echoInput()
+        if ["exit", "/exit", "/remote shell off"].contains(typed) {
+          remoteShell = nil
+          await terminal.line("Left remote shell \(host.name).")
+        } else {
+          if !typed.isEmpty {
+            do { try await runRemoteWorkspace("run", arguments: [raw], host: host) }
+            catch { await terminal.line("error: \(error.localizedDescription)", to: .standardError) }
+          }
+        }
+        await refreshStatus()
+        await releaseIfIdle(workspace: workspace)
+        return false
+      }
+      if typed == "/recover" || typed.hasPrefix("/recover ") {
+        let argument = typed.dropFirst("/recover".count).trimmingCharacters(in: .whitespaces)
+        if argument == "clear" {
+          loop.recoveredInputs.clear()
+          await terminal.note("Recovered inputs cleared.")
+        } else if let number = Int(argument) {
+          if modalPrompt(for: session.id) != nil {
+            await terminal.note("Finish or cancel the current prompt before restoring a draft. Your input is still kept.")
+          } else if let text = loop.recoveredInputs.take(number) {
+            editor.recoverInput(text)
+            await terminal.note("Recovered input restored as an editable draft.")
+          } else { await terminal.note("No recovered input \(number). /recover lists the available items.") }
+        } else {
+          let entries = loop.recoveredInputs.entries
+          await terminal.line(entries.isEmpty ? "No recovered input." : entries.enumerated().map {
+            "\($0.offset + 1). [\($0.element.promptID ?? "message")] \($0.element.text)"
+          }.joined(separator: "\n"))
+          if !entries.isEmpty { await terminal.note("/recover N restores a draft for review; /recover clear discards kept inputs.") }
+        }
+        await releaseIfIdle(workspace: workspace)
+        return false
+      }
+      if !heredoc, typed.hasPrefix("/") {
+        do {
+          if loop.runningAlias { try aliases.validateExecution(typed) }
+          if let output = try aliases.handle(typed) {
+            await terminal.line(output)
+            await releaseIfIdle(workspace: workspace)
+            return false
+          }
+          if let lines = try aliases.expand(typed) {
+            aliasLines.append(contentsOf: lines.enumerated().map {
+              REPLAliasLine(text: $0.element, focus: loop.focus, target: loop.commandTarget,
+                startsInvocation: $0.offset == 0)
+            })
+            if modalPrompt(for: session.id) != nil {
+              await terminal.note("Alias queued until the current prompt is resolved.")
+            }
+            await releaseIfIdle(workspace: workspace)
+            return false
+          }
+        } catch {
+          await terminal.note("alias: \(error.localizedDescription)", tone: .error)
+          await releaseIfIdle(workspace: workspace)
+          return false
+        }
+      }
+      if let rewind = loop.chatRewind {
+        let choice = typed.lowercased()
+        if !heredoc, typed.hasPrefix("/") {
+          await closeChatRewind()
+        } else if !heredoc, ["c", "cancel"].contains(choice) || rewind.chatID != session.id {
+          await closeChatRewind()
+          await refreshStatus()
+          await releaseIfIdle(workspace: workspace)
+          return false
+        } else if !heredoc, ["m", "lastmsg", "f", "firstmsg"].contains(choice)
+          || (rewind.hasPins && ["p", "lastpin"].contains(choice)) {
+          await closeChatRewind(cancelled: false)
+          let action = ["m", "lastmsg"].contains(choice) ? "lastmsg"
+            : ["f", "firstmsg"].contains(choice) ? "firstmsg" : "lastpin"
+          typed = "/chat rewind " + action
+        } else {
+          await terminal.line(REPLModalPrompt.rewind(id: rewind.id, hasPins: rewind.hasPins).status)
+          await releaseIfIdle(workspace: workspace)
+          return false
+        }
+      }
+      if loop.resetID != nil {
+        if !heredoc, typed.lowercased() == "reset" {
+          loop.resetID = nil
+          let before = REPLCommandSnapshot(session: session)
+          await adoptPmaiToolChanges()
+          if await resetSettings(
+            session: &session, runtime: runtime, plugins: plugins,
+            configuration: &configuration, configurationPath: services.configurationPath,
+            approvalHandler: services.approvalHandler, catalogs: &catalogs, terminal: terminal,
+            remoteTerminalSettingsURL: services.remoteTerminalSettingsURL)
+          {
+            await stopVoice()
+            await recordSubagents()
+            workspace.upsert(session.chat, selecting: true)
+            await saveWorkspace(&workspace, store: store, terminal: terminal, keepingTabs: tabs)
+            await noteTurnEffects(since: before)
+            shareStateWithPmaiTools()
+          }
+          await refreshStatus()
+          await releaseIfIdle(workspace: workspace)
+          return false
+        } else if !heredoc, typed.lowercased() == "cancel" || typed.hasPrefix("/") {
+          loop.resetID = nil
+          await terminal.note("Reset cancelled.")
+          if !typed.hasPrefix("/") {
+            await refreshStatus()
+            await releaseIfIdle(workspace: workspace)
+            return false
+          }
+        } else {
+          await terminal.line("Choose reset or cancel. Ctrl+C cancels.")
+          await releaseIfIdle(workspace: workspace)
+          return false
+        }
+      }
+      let promptShortcut = !heredoc && loop.chatChop == nil && typed.hasPrefix("$")
+      var text = typed
+      if promptShortcut { text = typed == "$" ? "/prompts catalog" : "/prompts " + typed.dropFirst() }
+      if !heredoc, loop.chatChop == nil {
+        if text == "👍" { text = "/good" }
+        if text == "👎" { text = "/bad" }
+      }
+      guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        await releaseIfIdle(workspace: workspace)
+        return false
+      }
+      if await handleTurnInput(text, heredoc: heredoc) { return false }
+      if !heredoc, text.split(whereSeparator: \.isWhitespace).first == "." {
+        do {
+          let paths = try shellWords(String(text.dropFirst()))
+          guard paths.count == 1, let path = paths.first, !path.isEmpty else {
+            throw JSONRPCError.invalidParams("Usage: . FILE (quote paths containing spaces)")
+          }
+          let expanded = NSString(string: path).expandingTildeInPath
+          let url = URL(fileURLWithPath: expanded, relativeTo: AgentExecutionScope.directory)
+          text = try String(contentsOf: url, encoding: .utf8)
+          // File contents form one literal prompt, like a heredoc message.
+          heredoc = true
+        } catch {
+          await terminal.line("source: \(error.localizedDescription)", to: .standardError)
+          await releaseIfIdle(workspace: workspace)
+          return false
+        }
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+          await releaseIfIdle(workspace: workspace)
+          return false
+        }
+      }
+      if !heredoc, text == "@" {
+        await terminal.line("Usage: @TEXT or @@ TEXT or @PID TEXT or @2,3 TEXT")
+        await releaseIfIdle(workspace: workspace)
+        return false
+      }
+      if !heredoc {
+        do {
+          if let addressed = try addressedMessage(text) {
+            await deliver(addressed.body, to: addressed.targets, echo: takeEcho())
+            await releaseIfIdle(workspace: workspace)
+            return false
+          }
+        } catch {
+          await terminal.note(error.localizedDescription)
+          await releaseIfIdle(workspace: workspace)
+          return false
+        }
+      }
+      if !heredoc, text.hasPrefix("!") {
+        echoInput()
+        if loop.hasTurns {
+          await terminal.note("A turn is running; what it prints waits until the command ends.")
+        }
+        await withTurnInterruptSetAside {
+          await runShellCommand(String(text.dropFirst()), terminal: terminal)
+        }
+        await releaseIfIdle(workspace: workspace)
+        return false
+      }
+      if !heredoc, text.hasPrefix("/") {
+        if !isQueuePush(text) { echoInput() }
+        return await handleSlashCommand(text, promptShortcut: promptShortcut, bareShortcut: typed == "$", echo: &echo)
+      }
+      if configuration?.ui.broadcast == true {
+        await deliver(text, to: [.active], echo: takeEcho())
+      } else {
+        await deliver(text, to: loop.focus, echo: takeEcho())
+      }
+      await releaseIfIdle(workspace: workspace)
+      return false
+    }
+
+    /// Returns true when the input was consumed before regular command or message dispatch.
+    private func handleTurnInput(_ text: String, heredoc: Bool) async -> Bool {
+      let commandFields = text.split(whereSeparator: \Character.isWhitespace).map(String.init)
+      let metadataCommands = [
+        "/help", "/longhelp", "/history", "/version", "/about", "/then", "/unthen", "/stop", "/hurry", "/view", "/highlight",
+        "/projects", "/project", "/box", "/git", "/remote", "/shell", "/exit", "/quit", "/fork", "/thread", "/sessions", "/subagents",
+      ]
+      let chatNavigation =
+        commandFields.first == "/chat"
+        && (commandFields.count == 1 && canShowPicker || [
+          "list", "chats", "ls", "use", "switch", "open", "next", "previous", "prev", "info", "resume",
+          "new", "del", "delete", "rm",
+        ].contains(commandFields.dropFirst().first ?? ""))
+      if session.historyWindow != nil, !metadataCommands.contains(commandFields.first ?? ""),
+        !chatNavigation
+      {
+        guard await loadSessionHistory() else {
+          await releaseIfIdle(workspace: workspace)
+          return true
+        }
+      }
+      if !heredoc, commandFields.first == "/hurry" {
+        if commandFields.count != 1 {
+          await terminal.line("Usage: /hurry")
+        } else {
+          let affected = Set(await runtime.hurry(processes: loop.commandTarget.map { [$0] }))
+          loop.interruptDecisions(for: affected, reason: "Finishing with /hurry.")
+          await terminal.note(affected.isEmpty ? "No running task to hurry."
+            : "Hurrying \(affected.count) agent(s): interrupted running work, disabled further tools, and lowered reasoning for this task.")
+        }
+        await refreshStatus()
+        await releaseIfIdle(workspace: workspace)
+        return true
+      }
+      if !heredoc, text == "/stop" {
+        aliasLines.removeAll()
+        if let pid = loop.commandTarget {
+          if var turn = loop.turn(for: pid) {
+            turn.restartPrompt = nil
+            loop.update(turn)
+            turn.task.cancel()
+          }
+          loop.restarts.removeAll { $0.turn.pid == pid }
+          let stopped = Set(await runtime.supervisor.stop(pid, reason: "Cancelled"))
+          loop.cancelApprovals { $0.run.pid.map(stopped.contains) ?? false }
+          await refreshStatus()
+          await releaseIfIdle(workspace: workspace)
+          return true
+        }
+        // Use the same event as Ctrl+C, including pending queue decisions.
+        interruptHandler.requestInterrupt()
+        return true
+      }
+      if !heredoc {
+        let fields = text.split(maxSplits: 1, whereSeparator: \Character.isWhitespace)
+        if fields.first == "/then" {
+          if fields.count > 1 {
+            if loop.runningAlias {
+              aliasLines.append(REPLAliasLine(text: String(fields[1]), focus: loop.focus, target: loop.commandTarget))
+            } else {
+              thenLines.append(String(fields[1]))
+              await terminal.note("then: queued (\(thenLines.count) waiting)")
+            }
+          } else {
+            await terminal.line(thenLines.isEmpty ? "No /then actions queued."
+              : thenLines.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n"))
+          }
+          await releaseIfIdle(workspace: workspace)
+          return true
+        }
+        if fields.first == "/unthen" {
+          thenLines.removeAll()
+          await terminal.note("Cleared /then queue.")
+          await releaseIfIdle(workspace: workspace)
+          return true
+        }
+      }
+      if loop.chatChop != nil {
+        if !heredoc, text.hasPrefix("/") {
+          await closeChatChop()
+        } else {
+          await answerChatChop(text)
+          await releaseIfIdle(workspace: workspace)
+          return true
+        }
+      }
+      if !heredoc, commandFields.first == "/hey" {
+        let main = await mainProcess()
+        let pid = loop.commandTarget ?? loop.focus.pid(main: main)
+        let addition = text.dropFirst(4).trimmingCharacters(in: .whitespacesAndNewlines)
+        await hey(addition, recipients: [pid])
+        await releaseIfIdle(workspace: workspace)
+        return true
+      }
+      if !heredoc, case .limit(let reason, _)? = modalPrompt(for: session.id) {
+        let fields = text.lowercased().split(whereSeparator: \.isWhitespace)
+        switch fields.first {
+        case "extend", "e", "continue", "/continue", "yolo":
+          let value: Int
+          if fields.first == "continue" || fields.first == "yolo" {
+            guard fields.count == 1 else {
+              await terminal.line("Choose continue or stop.")
+              await releaseIfIdle(workspace: workspace)
+              return true
+            }
+            value = 0
+          } else if fields.count > 1 {
+            guard fields.count == 2, let explicit = Int(fields[1]), explicit > 0 else {
+              await terminal.line("Use extend or extend N, with a positive limit.")
+              await releaseIfIdle(workspace: workspace)
+              return true
+            }
+            value = explicit
+          } else {
+            value = reason.doubledLimit
+          }
+          await setLimit(
+            reason.settingKey, parts: [reason.settingKey, String(value)], session: &session,
+            configuration: &configuration, configurationPath: services.configurationPath,
+            terminal: terminal)
+          await continueTurn(limits: session.profile.limits)
+        case "answer", "a":
+          await continueTurn(withoutTools: true)
+        case "stop", "s":
+          loop.limitDecisions.removeValue(forKey: session.id)
+          await terminal.note("Stopped here. The work is saved; /continue resumes it.")
+        default:
+          if text.hasPrefix("/") { break }
+          await terminal.line("Choose continue or stop. Slash commands remain available.")
+          await releaseIfIdle(workspace: workspace)
+          return true
+        }
+        if ["extend", "e", "continue", "/continue", "yolo", "answer", "a", "stop", "s"].contains(fields.first ?? "") {
+          await refreshStatus()
+          await releaseIfIdle(workspace: workspace)
+          return true
+        }
+      }
+      if let pending = loop.pendingQueueMessage {
+        switch text.lowercased() {
+        case "submit", "s":
+          loop.pendingQueueMessage = nil
+          loop.pendingQueueRedirection = nil
+          await startTurn([pending])
+        case "ignore", "i":
+          loop.pendingQueueMessage = nil
+          loop.pendingQueueRedirection = nil
+          await startTurn([pending], ignoringQueue: true)
+        case "clear", "c":
+          loop.pendingQueueMessage = nil
+          loop.pendingQueueRedirection = nil
+          let pid = await mainProcess()
+          await runtime.supervisor.clearQueuedMessages(for: pid)
+          await startTurn([pending])
+        default:
+          await terminal.line(
+            "Choose submit, ignore, or clear. Ctrl+C or /stop cancels this new message and keeps the queue."
+          )
+        }
+        await releaseIfIdle(workspace: workspace)
+        return true
+      }
+      if !heredoc, await answerApproval(text) {
+        await refreshStatus()
+        await releaseIfIdle(workspace: workspace)
+        return true
+      }
+      if !heredoc, await answerCompaction(text) {
+        await releaseIfIdle(workspace: workspace)
+        return true
+      }
+      return false
+    }
+
+    private func resolveCommandArgument(
+      _ name: String, submittedArgument: String, promptShortcut: Bool
+    ) async -> String? {
+      var argument = submittedArgument
+      if canShowPicker, name == "/theme", ["", "use"].contains(argument.lowercased()), let screen {
+        guard let selected = await pickTheme(on: screen) else {
+          await releaseIfIdle(workspace: workspace)
+          return nil
+        }
+        argument = selected
+      } else if canShowPicker, name == "/model", argument.isEmpty {
+        let provider = session.profile.provider
+        let config = configuration
+        let discovery = await runForeground("/model") { [runtime, services, terminal] in
+          do {
+            let models = try await runtime.availableModels(provider: provider)
+            guard !Task.isCancelled else { return nil as [ModelDescriptor]? }
+            services.modelCatalog.store(models, for: provider)
+            if models.isEmpty { await terminal.note("Provider '\(provider)' returned no models.") }
+            return models
+          } catch {
+            if !Task.isCancelled {
+              await terminal.line("error: \(error.localizedDescription)", to: .standardError)
+              if let hint = providerScanHint(error: error, providerID: provider,
+                configuration: config, services: services) {
+                await terminal.line(hint, to: .standardError)
+              }
+            }
+            return nil
+          }
+        }
+        if discovery.interrupted { return nil }
+        await parkReader()
+        let auto = AutoModelMode.modelID
+        let items = [(auto, "Auto · route by task")] + (discovery.value ?? []).map { model in
+          let label = model.displayName == model.id ? model.id : "\(model.id) · \(model.displayName)"
+          return ("\(provider)::\(model.id)", label)
+        }
+        let current = (session.profile.autoModelMode ?? .off) == .off
+          ? "\(provider)::\(session.profile.model)" : auto
+        guard let model = await pick("Select a model · \(provider)", items: items, current: current) else {
+          await releaseIfIdle(workspace: workspace)
+          return nil
+        }
+        argument = shellQuote(model)
+      } else if canShowPicker, name == "/edit", argument.isEmpty {
+        let choices = editPicker(configuration: configuration, skills: services.skills.catalog)
+        guard let target = await pickArgument(choices) else {
+          await releaseIfIdle(workspace: workspace)
+          return nil
+        }
+        if target == editMessagePickerTarget {
+          guard let messages = messagePicker("edit", messages: session.history.messages, editingChat: true),
+            let selected = await pickArgument(messages)
+          else {
+            await releaseIfIdle(workspace: workspace)
+            return nil
+          }
+          argument = selected
+        } else {
+          argument = target
+        }
+      } else if canShowPicker, name == "/prompt", argument.isEmpty {
+        let items = systemPromptActions(session: session, configuration: configuration)
+        guard let action = await pick("System prompt for \(session.profile.agentID)", items: items) else {
+          await releaseIfIdle(workspace: workspace)
+          return nil
+        }
+        switch action {
+        case .showCurrent: argument = "show"
+        case .editCurrent: argument = "edit"
+        default:
+          let choices = systemPromptPicker(action, session: session, configuration: configuration,
+            writable: services.configurationPath != nil)
+          guard let selected = await pickArgument(choices) else {
+            await releaseIfIdle(workspace: workspace)
+            return nil
+          }
+          argument = selected
+        }
+      } else if canShowPicker, !promptShortcut, let choices = await commandArgumentPicker(
+        name, argument: argument, session: session, workspace: workspace,
+        configuration: configuration, runtime: runtime, services: services
+      ) {
+        let ignoreCurrent = choices.action == "use" && ["/agent", "/agents"].contains(name)
+        guard let selected = await pickArgument(choices, ignoringCurrent: ignoreCurrent) else {
+          await releaseIfIdle(workspace: workspace)
+          return nil
+        }
+        argument = selected
+        if name == "/prompts", argument.hasPrefix("send ") {
+          editor.recoverInput("/prompts " + argument + " ")
+          await releaseIfIdle(workspace: workspace)
+          return nil
+        }
+      }
+      return argument
+    }
+
+    private func handleSlashCommand(
+      _ text: String, promptShortcut: Bool, bareShortcut: Bool, echo: inout String?
+    ) async -> Bool {
+      let command = text.split(maxSplits: 1, whereSeparator: \Character.isWhitespace)
+      let name = String(command[0])
+      let submittedArgument =
+        command.count > 1
+        ? command[1].trimmingCharacters(in: .whitespacesAndNewlines) : ""
+      guard let argument = await resolveCommandArgument(
+        name, submittedArgument: submittedArgument, promptShortcut: promptShortcut)
+      else { return false }
+      let commandText = argument == submittedArgument ? text : "\(name) \(argument)"
+      if name == "/app" {
+        await launchChatApp(argument)
+        return false
+      }
+      if name == "/shell" {
+        await openShell(argument)
+        return false
+      }
+      if name == "/reset", argument.isEmpty {
+        if configuration == nil || services.configurationPath == nil {
+          await terminal.line("error: No writable configuration is active.", to: .standardError)
+        } else {
+          let id = UUID()
+          loop.resetID = id
+          await terminal.line(REPLModalPrompt.reset(id: id).question ?? "")
+        }
+        await refreshStatus()
+        await releaseIfIdle(workspace: workspace)
+        return false
+      }
+      if name == "/view" {
+        await handleViewCommand(argument)
+        await releaseIfIdle(workspace: workspace)
+        return false
+      }
+      if name == "/history" {
+        do {
+          await terminal.line(try REPLHistoryCommand.run(argument, editor: editor))
+        } catch {
+          await terminal.line("error: \(error.localizedDescription)", to: .standardError)
+        }
+        await releaseLocalInput()
+        return false
+      }
+      if name == "/remote" {
+        await handleRemote(argument)
+        return false
+      }
+      let editFields = argument.split(maxSplits: 1, whereSeparator: \.isWhitespace)
+      let editsQueue = name == "/edit" && editFields.first?.lowercased() == "queue"
+      if name == "/queue" || editsQueue {
+        echo = nil
+        let main = await mainProcess()
+        let queueArgument = editsQueue ? (["edit"] + editFields.dropFirst().map(String.init)).joined(separator: " ")
+          : argument
+        await handleQueue(queueArgument, main: main)
+        return false
+      }
+      if await handleConversationCommand(name, argument: argument) {
+        await refreshStatus()
+        await releaseIfIdle(workspace: workspace)
+        return false
+      }
+      if name == "/git" {
+        do { try await handleGit(argument) }
+        catch { await terminal.line("error: \(error.localizedDescription)", to: .standardError) }
+        await refreshStatus()
+        await releaseIfIdle(workspace: workspace)
+        return false
+      }
+      if ["/fork", "/thread", "/subagents", "/sessions"].contains(name) {
+        if name == "/sessions" { await handleSessions(argument) }
+        else if name == "/subagents" { await handleSubagents(argument) }
+        else if name == "/thread" { await forkSubagent(argument, thread: true) }
+        else if argument.split(maxSplits: 1, whereSeparator: \.isWhitespace).first == "--empty" {
+          await forkSubagent(argument)
+        } else {
+          await forkChat(argument)
+        }
+        await refreshStatus()
+        await releaseIfIdle(workspace: workspace)
+        return false
+      }
+      let jobArgument = jobsArgument(for: name, argument: argument)
+      let jobFields =
+        jobArgument?.split(maxSplits: 1, whereSeparator: \Character.isWhitespace) ?? []
+      if jobFields.first?.lowercased() == "focus" {
+        await handleFocus(jobFields.count > 1 ? String(jobFields[1]) : "")
+        await refreshStatus()
+        await releaseIfIdle(workspace: workspace)
+        return false
+      }
+      if jobFields.count == 1, jobFields.first?.lowercased() == "clear" {
+        await clearFinishedJobs()
+        return false
+      }
+      if name == "/exit" || name == "/quit" {
+        await stopVoice()
+        return await requestExit()
+      }
+      if name == "/continue" {
+        if activeTurn != nil {
+          await terminal.note("A turn is already running; Ctrl+C cancels it.")
+        } else {
+          await continueTurn()
+        }
+        await releaseIfIdle(workspace: workspace)
+        return false
+      }
+      if name == "/goal" {
+        await handleGoal(argument)
+        return false
+      }
+      if name == "/last" {
+        if let lastMessage = session.history.messages.last {
+          if lastMessage.role == .assistant {
+            await terminal.line("\n--- Last Response ---")
+            await terminal.line(lastMessage.text)
+            if let rating = lastMessage.rating { await terminal.line(rating.emoji) }
+            await terminal.line("---------------------\n")
+          } else {
+            await terminal.line("The last message was not a response from the assistant.")
+          }
+        } else {
+          await terminal.line("No messages in the chat history.")
+        }
+        await releaseIfIdle(workspace: workspace)
+        return false
+      }
+      if name == "/version" {
+        await terminal.line(MaiCLI.version)
+        await releaseLocalInput()
+        return false
+      }
+      if name == "/prompts" {
+        await handlePrompts(argument, shortcut: promptShortcut && !bareShortcut)
+        return false
+      }
+      if name == "/skills", let request = skillPromptRequest(argument) {
+        if request.name.isEmpty {
+          await terminal.line("Usage: /skills prompt NAME [TEXT]   (/skills lists the names)")
+        } else if let skill = services.skills.catalog.skill(named: request.name) {
+          if isSkillEnabled(skill, profile: session.profile) {
+            session.refreshTitle(from: "\(skill.name) \(request.arguments)")
+            await deliver(skill.prompt(arguments: request.arguments), to: loop.focus)
+          } else {
+            await terminal.line(
+              "Skill '\(skill.name)' has no enabled tool for this agent. /skills lists availability.")
+          }
+        } else {
+          await terminal.line("Unknown skill '\(request.name)'. /skills lists them.")
+        }
+        await releaseIfIdle(workspace: workspace)
+        return false
+      }
+      if name == "/edit", argument.lowercased() == "input" {
+        // The editor takes the terminal, as it does for /reply.
+        var message: String?
+        await withTurnInterruptSetAside {
+          message = await composeInput(editor: editor, terminal: terminal)
+        }
+        if let message { await deliver(message, to: loop.focus) }
+        await releaseIfIdle(workspace: workspace)
+        return false
+      }
+      if name == "/reply" {
+        // The editor takes the terminal, so a running turn keeps its
+        // Ctrl+C rather than ending on the one meant for the editor.
+        var message: String?
+        await withTurnInterruptSetAside {
+          message = await composeReply(argument, session: session, terminal: terminal)
+        }
+        if let message { await deliver(message, to: loop.focus) }
+        await releaseIfIdle(workspace: workspace)
+        return false
+      }
+      if name == "/voice" {
+        await handleVoice(argument)
+        await releaseIfIdle(workspace: workspace)
+        return false
+      }
+      if name == "/btw" {
+        await startBTW(argument)
+        await releaseIfIdle(workspace: workspace)
+        return false
+      }
+      // Every other command runs now. What it changes and the running
+      // turn meet as noteTurnEffects describes, with a note, not a wait.
+      #if os(macOS) || os(Linux)
+      if name == "/box" {
+        return await handleBox(argument)
+      }
+      #endif
+      if name == "/projects" {
+        await handleProjects(argument)
+        return false
+      }
+      if name == "/project" {
+        await handleProjectCommand(
+          argument,
+          project: &project,
+          home: home,
+          store: store,
+          terminal: terminal)
+        await releaseIfIdle(workspace: workspace)
+        return false
+      }
+      // Summaries finish through the event loop, so submitted commands
+      // and keyboard cancellation remain usable during model inference.
+      if screen != nil, name == "/chat", ["compact", "recap"].contains(
+        argument.split(whereSeparator: \.isWhitespace).first?.lowercased() ?? "")
+      {
+        await startSummary(argument)
+        await releaseIfIdle(workspace: workspace)
+        return false
+      }
+      if name == "/msg" || name == "/chat",
+        name == "/msg" || !["compact", "recap"].contains(
+          argument.split(whereSeparator: \.isWhitespace).first?.lowercased() ?? "")
+      {
+        await handleChatEdit(name, argument: argument)
+        return false
+      }
+      if name == "/import" {
+        await importChat(argument)
+        return false
+      }
+
+      if canShowPicker, name == "/set", argument.isEmpty, let screen {
+        var picker: TerminalListPicker?
+        var interrupted = false
+        while canShowPicker, let edit = await pickSetting(previous: picker) {
+          let result = await TerminalWriter.$dialogFeedback.withValue(screen.showPickerFeedback) {
+            await executeCommand("/set " + edit, name: name, argument: edit, resumeInput: false)
+          }
+          interrupted = result.interrupted
+          if interrupted { break }
+          screen.configure(ui: tintedUI(configuration?.ui ?? .init(), project: project))
+          picker = screen.activePicker
+        }
+        screen.closeDialog()
+        if !interrupted { await releaseIfIdle(workspace: workspace) }
+        return false
+      }
+
+      let result = await executeCommand(commandText, name: name, argument: argument, resumeInput: true)
+      // A cancellation has an ordered interrupt event waiting behind this
+      // command. It releases the prompt when the command unwinds.
+      if !result.exits, !result.interrupted { await releaseIfIdle(workspace: workspace) }
+      return result.exits
+    }
+
+    private func launchChatApp(_ argument: String) async {
+      do {
+        let fields = try shellWords(argument)
+        guard fields.starts(with: ["run", "--allow-exec", "--chat"]), fields.count >= 4 else {
+          throw CLIApp.Failure(message: "Usage: /app run --allow-exec --chat DIRECTORY [ARGS...]")
+        }
+        guard !loop.hasTurns else {
+          throw CLIApp.Failure(message: "Wait for the chat turn to finish before starting an app.")
+        }
+        let scope = AgentExecutionScope(sessionID: session.sessionID, workingDirectory: AgentExecutionScope.directory)
+        let canAsk = screen != nil
+        let bridge = CLIAppSession(runtime: runtime, request: chatRequest(), scope: scope,
+          fileAccessLog: session.fileAccessLog, terminal: terminal) { [continuation] text in
+          guard canAsk else { throw JSONRPCError.internalError("A terminal is required to ask the user") }
+          let (answers, reply) = AsyncThrowingStream<String, any Error>.makeStream()
+          if case .terminated = continuation.yield(.appQuestion(text, reply)) {
+            throw CancellationError()
+          }
+          var iterator = answers.makeAsyncIterator()
+          guard let answer = try await iterator.next() else { throw CancellationError() }
+          return answer
+        }
+        let directory = fields[3]
+        let arguments = Array(fields.dropFirst(4))
+        shareStateWithPmaiTools()
+        _ = await runForeground("/app", appSession: true) { [terminal] in
+          await CLIAppSession.launch(directory: directory, arguments: arguments,
+            bridge: bridge, terminal: terminal)
+        }
+      } catch { await terminal.line("error: \(error.localizedDescription)", to: .standardError) }
+      await releaseIfIdle(workspace: workspace)
+    }
+
+    private func openShell(_ argument: String) async {
+      let mode = argument.isEmpty ? "auto" : argument
+      if !["local", "auto", "live", "cmd"].contains(mode) {
+        await terminal.line("Usage: /shell [local|auto|live|cmd]; /remote shell HOST [auto|live|cmd]", to: .standardError)
+      } else if mode != "local", session.profile.provider.rawValue.hasPrefix("remote.") {
+        do {
+          guard let host = try remoteServer.hosts.hosts().first(where: { $0.providerID == session.profile.provider.rawValue }) else {
+            throw JSONRPCError.invalidParams("The current remote host is no longer paired. Use /remote pair to reconnect, or /shell local.")
+          }
+          try await openRemoteShell(host, mode: mode)
+        } catch { await terminal.line("error: \(error.localizedDescription)", to: .standardError) }
+      } else if mode == "cmd" {
+        await terminal.line("Use !COMMAND for local command/result execution.")
+      } else if isatty(STDIN_FILENO) == 0 || isatty(STDOUT_FILENO) == 0 {
+        await terminal.line("A local shell requires a terminal. Use !COMMAND for command/result execution.", to: .standardError)
+      } else {
+        await terminal.line("Local shell. Type exit to return to pmai.")
+        await withTurnInterruptSetAside {
+          #if os(Windows)
+          await runShellCommand("cmd", terminal: terminal)
+          #else
+          #if canImport(Android)
+          let fallback = "/system/bin/sh"
+          #else
+          let fallback = "/bin/sh"
+          #endif
+          let shellEnvironment = ProcessInfo.processInfo.environment
+          let configured = shellEnvironment["SHELL"] ?? fallback
+          let shell = (try? LocalExecutable.resolve(configured, environment: shellEnvironment)) ?? fallback
+          do { _ = try TerminalCommand.run("exec \(shellQuote(shell)) -i") }
+          catch { await terminal.line("error: \(error.localizedDescription)", to: .standardError) }
+          #endif
+        }
+        await terminal.line("Left local shell.")
+      }
+      await releaseIfIdle(workspace: workspace)
+    }
+
+    private func handleRemote(_ argument: String) async {
+      do {
+        let isRun = argument.split(whereSeparator: \.isWhitespace).first?.lowercased() == "run"
+        let fields = try shellWords(argument, remainderAfter: isRun ? 2 : .max)
+        let action = fields.first?.lowercased() ?? "list"
+        let arguments = Array(fields.dropFirst())
+        let hosts = remoteServer.hosts
+        switch action {
+        case "serve":
+          guard !(await runtime.internetAccessPolicy().isOffline) else {
+            throw JSONRPCError.invalidParams("Turn off Airplane Mode before serving remote clients.")
+          }
+          let draft = configuration ?? MaiConfiguration()
+          let agent = session.profile.agentDefinition
+          let cwd = AgentExecutionScope.directory
+          _ = await runForeground("/remote serve", resumeInput: false) { [remoteServer, runtime, terminal, remoteChat, continuation] in
+            do { try await remoteServer.start(arguments, configuration: draft, agent: agent, runtime: runtime,
+              cwd: cwd, terminal: terminal, repl: (remoteChat, continuation)) }
+            catch { await terminal.line("error: \(error.localizedDescription)", to: .standardError) }
+          }
+        case "stop":
+          await remoteServer.stop()
+          await terminal.line("Remote server stopped.")
+        case "qr":
+          await remoteServer.showPairing(terminal: terminal)
+        case "list":
+          await terminal.line(remoteServer.status())
+          for host in try hosts.hosts() {
+            await terminal.line("\(host.name) · \(host.url.absoluteString) · /remote connect \(shellQuote(host.name))")
+          }
+        case "pair":
+          guard (1...3).contains(arguments.count) else {
+            throw JSONRPCError.invalidParams("Usage: /remote pair URI_OR_QR_FILE [NAME] [CWD]")
+          }
+          let invitationText = try RemotePairingInput.read(arguments[0])
+          if let link = try? OpenCodePairingLink.parse(invitationText) {
+            guard !(await runtime.internetAccessPolicy().isOffline) else {
+              throw JSONRPCError.invalidParams("Turn off Airplane Mode before pairing.")
+            }
+            guard arguments.count == 3, RemoteWorkspacePath.isAbsolute(arguments[2]) else {
+              throw JSONRPCError.invalidParams("Use /remote pair OPENCODE_LINK NAME /absolute/project")
+            }
+            let directory = arguments[2], hostName = arguments[1]
+            _ = await runForeground("/remote pair", resumeInput: false) { [terminal] in
+              do {
+                var profile = RemoteHostConnection(try await link.redeem())
+                profile.cwd = directory
+                let host = try hosts.pair(profile, name: hostName)
+                await terminal.line("Paired \(host.name). /remote connect \(shellQuote(host.name)) opens a chat; /remote ls \(shellQuote(host.name)) lists its files.")
+              } catch { await terminal.line("error: \(error.localizedDescription)", to: .standardError) }
+            }
+            break
+          }
+          var profile = try ACPRemoteConnection.parse(invitationText)
+          if arguments.count == 3 { profile.cwd = arguments[2] }
+          if profile.requiresApproval == true {
+            guard !(await runtime.internetAccessPolicy().isOffline) else {
+              throw JSONRPCError.invalidParams("Turn off Airplane Mode before pairing.")
+            }
+            let idFile = home.rootURL.appendingPathComponent("client-id.json")
+            let clientID: String
+            if FileManager.default.fileExists(atPath: idFile.path) {
+              clientID = try JSONDecoder().decode(String.self, from: Data(contentsOf: idFile))
+            } else {
+              clientID = UUID().uuidString.lowercased()
+              try ACPStateFiles.write(clientID, to: idFile)
+            }
+            let invitation = profile
+            let pairing = await runForeground("/remote pair", resumeInput: false) { [terminal] in
+              let client = ACPClient(configuration: .init(command: invitation.name,
+                webSocketURL: invitation.url, bearerToken: invitation.token,
+                forwirohInvitation: invitation.forwirohInvitation))
+              await terminal.line("Waiting for \(invitation.name) to accept this client with /remote accept…")
+              do { return Optional(try await client.requestPairing(clientID: clientID, name: ProcessInfo.processInfo.hostName)) }
+              catch { await client.disconnect(); await terminal.line("error: \(error.localizedDescription)", to: .standardError); return String?.none }
+            }
+            guard let token = pairing.value, !pairing.interrupted else {
+              await releaseIfIdle(workspace: workspace)
+              return
+            }
+            profile.token = token
+            profile.requiresApproval = false
+          }
+          let host = try hosts.pair(profile, name: arguments.count >= 2 ? arguments[1] : nil)
+          await terminal.line("Paired \(host.name). /remote connect \(shellQuote(host.name)) opens a chat.")
+        case "tools":
+          guard arguments.count == 2, ["on", "off"].contains(arguments[1]) else {
+            throw JSONRPCError.invalidParams("Usage: /remote tools HOST on|off")
+          }
+          let host = try hosts.host(arguments[0])
+          let enabled = arguments[1] == "on"
+          try hosts.setAgentAccess(enabled, for: host)
+          if !enabled { await remoteTools.revoke(host: host.id.uuidString.lowercased()) }
+          await terminal.line("Agent access to \(host.name): \(enabled ? "on" : "off"). Enable the remote tools for your agent with /tools.")
+        case "ls", "get", "put", "run":
+          guard let hostName = arguments.first else {
+            throw JSONRPCError.invalidParams("Usage: /remote \(action) HOST. /longhelp remote lists arguments.")
+          }
+          try await runRemoteWorkspace(action, arguments: Array(arguments.dropFirst()), host: hosts.host(hostName))
+        case "shell":
+          guard (1...2).contains(arguments.count), arguments.count == 1 || ["auto", "live", "cmd"].contains(arguments[1]),
+            arguments[0] != "off" || arguments.count == 1
+          else { throw JSONRPCError.invalidParams("Usage: /remote shell HOST [auto|live|cmd] | off") }
+          if arguments[0] == "off" {
+            remoteShell = nil
+            await terminal.line("Returned to pmai.")
+          } else {
+            guard !(await runtime.internetAccessPolicy().isOffline) else {
+              throw JSONRPCError.invalidParams("Turn off Airplane Mode before accessing remote hosts.")
+            }
+            let host = try hosts.host(arguments[0])
+            try await openRemoteShell(host, mode: arguments.count == 2 ? arguments[1] : "auto")
+          }
+        case "pending":
+          let waiting = try await remoteServer.pendingRequests().map { request in
+            let transport = request.id.hasPrefix("fw-") ? "Forwiroh" : "ACP"
+            return "\(request.id) · \(request.name) (\(transport))"
+          }
+          await terminal.line(waiting.isEmpty ? "No pairing requests are waiting." : waiting.joined(separator: "\n"))
+        case "accept", "reject":
+          guard arguments.count <= 1 else { throw JSONRPCError.invalidParams("Usage: /remote \(action) [CODE]") }
+          let allow = action == "accept"
+          var code = arguments.first
+          if code == nil, canShowPicker {
+            let requests = try await remoteServer.pendingRequests()
+            guard !requests.isEmpty else {
+              await terminal.line("No pairing requests are waiting.")
+              break
+            }
+            let title = allow ? "Accept a pairing request" : "Reject a pairing request"
+            let items = requests.map { (value: $0.id, label: "\($0.label) · \($0.id)") }
+            code = await pick(title, items: items)
+            guard code != nil else { break }
+          }
+          await terminal.line(try remoteServer.resolvePairing(code, allow: allow))
+        case "clients":
+          for client in try await remoteServer.forwirohClients() { await terminal.line(client) }
+          for client in try await remoteServer.pairingStore.clients() {
+            await terminal.line("\(client.id) · \(client.name)")
+          }
+        case "del":
+          guard arguments.count == 1 else { throw JSONRPCError.invalidParams("Usage: /remote del CLIENT_ID") }
+          try await remoteServer.revokeClient(arguments[0])
+          await terminal.line("Revoked client \(arguments[0]).")
+        case "connect":
+          guard arguments.count == 1 else {
+            throw JSONRPCError.invalidParams("Usage: /remote connect NAME")
+          }
+          guard !loop.hasTurns else {
+            throw JSONRPCError.invalidParams("Finish or stop the current turn before connecting.")
+          }
+          guard !(await runtime.internetAccessPolicy().isOffline) else {
+            throw JSONRPCError.invalidParams("Turn off Airplane Mode before connecting.")
+          }
+          let host = try hosts.host(arguments[0])
+          let provider = hosts.provider(for: host)
+          let probe = try hosts.connection(for: host).makeSession()
+          let checked = await runForeground("/remote connect", resumeInput: false) { [terminal] in
+            do { _ = try await probe.workspace(); await probe.disconnect(); return true }
+            catch { await probe.disconnect(); await terminal.line("error: \(error.localizedDescription)", to: .standardError); return false }
+          }
+          if checked.value && !checked.interrupted {
+            guard let configPath = services.configurationPath else {
+              throw JSONRPCError.invalidParams("No writable configuration is active")
+            }
+            var draft = configuration ?? MaiConfiguration()
+            draft.providers.removeAll { $0.id == provider.id }
+            draft.providers.append(provider)
+            let agent = AgentDefinition(id: host.providerID, displayName: host.name,
+              description: "Remote agent on \(host.name)", instructions: "", systemContext: false,
+              provider: .init(host.providerID), model: host.providerID)
+            draft.upsertAgent(agent)
+            let built = try await plugins.makeProvider(from: provider, environment: ProcessInfo.processInfo.environment)
+            try draft.save(to: URL(fileURLWithPath: configPath))
+            try await runtime.register(built, replacingExisting: true)
+            try await runtime.register(agent: agent, replacingExisting: true)
+            configuration = draft
+            services.modelCatalog.invalidate()
+            await recordSubagents()
+            workspace.upsert(session.chat, selecting: true)
+            if !session.profile.provider.rawValue.hasPrefix("remote.") { remoteReturnChatID = session.id }
+            session = REPLSession(chat: workspace.startNewChat(primaryAgent: agent, keeping: Set(tabs)))
+            await saveWorkspace(&workspace, store: store, terminal: terminal, keepingTabs: tabs)
+            await terminal.line("Connected to \(host.name). Messages run on that host; /remote disconnect returns to your local chat.")
+          }
+        case "disconnect":
+          guard !loop.hasTurns else {
+            throw JSONRPCError.invalidParams("Finish or stop the current turn before disconnecting.")
+          }
+          workspace.upsert(session.chat, selecting: true)
+          let chat = workspace.chats.first { $0.id == remoteReturnChatID }
+            ?? workspace.orderedChats.first { !$0.primaryAgent.provider.rawValue.hasPrefix("remote.") }
+          if let chat {
+            try await switchSession(
+              to: chat, store: store, session: &session, workspace: &workspace, terminal: terminal)
+          } else {
+            let agent = configuration?.agents.first { $0.id == configuration?.defaultAgent }
+              ?? localProfile.agentDefinition
+            session = REPLSession(chat: workspace.startNewChat(primaryAgent: agent, keeping: Set(tabs)))
+          }
+          remoteReturnChatID = nil
+          await saveWorkspace(&workspace, store: store, terminal: terminal, keepingTabs: tabs)
+          await terminal.line("Using your local chat.")
+        case "help": await terminal.line(remoteHelp)
+        default: throw JSONRPCError.invalidParams("Unknown /remote command. /longhelp remote lists commands.")
+        }
+      } catch {
+        await terminal.line("error: \(error.localizedDescription)", to: .standardError)
+      }
+      await refreshStatus()
+      await releaseIfIdle(workspace: workspace)
+    }
+
+    private func handleQueue(_ queueArgument: String, main: AgentPID) async {
+      let queuePicker: QueuePicker? = canShowPicker ? { title, items in
+        let picker = TerminalListPicker(title: title, labels: items.map(\.label), selected: 0,
+          editable: Set(items.indices.filter { items[$0].value.isUserInput }))
+        return await self.pickRow(picker).map { (items[$0.index].value, $0.action) }
+      } : nil
+      await handleQueueCommand(
+        queueArgument,
+        defaultAddress: configuration?.ui.broadcast == true ? .active : .target(loop.focus),
+        main: main, focusedPID: loop.focus.pid(main: main), addressedPID: loop.commandTarget,
+        heldMessages: { loop.chatTurns[$0]?.request.ignoredQueuedMessageIDs ?? [] },
+        supervisor: runtime.supervisor, terminal: terminal,
+        forceQueue: { await forceQueue($0, main: main) }, pickMessage: queuePicker,
+        editText: { body in
+          var edited: String?
+          await withTurnInterruptSetAside {
+            edited = await editTemporaryText(body, suffix: "queued-message.md", terminal: terminal)
+          }
+          return edited
+        })
+      await refreshStatus()
+      await releaseIfIdle(workspace: workspace)
+    }
+
+    private func clearFinishedJobs() async {
+      let cleared = Set(await runtime.supervisor.clearFinished())
+      // A chat whose idle process went with them gets a fresh one at
+      // its next turn; nothing it said is lost, the session has it.
+      chatProcessIDs = chatProcessIDs.filter { !cleared.contains($0.value) }
+      // Clearing is also how the agents saved with this chat are
+      // purged: what stays in its file is what the table still holds.
+      let dropped = await dropForgottenSubagents()
+      if dropped > 0 {
+        workspace.upsert(session.chat, selecting: true)
+        await saveWorkspace(&workspace, store: store, terminal: terminal, keepingTabs: tabs)
+      }
+      let summary =
+        switch (cleared.count, dropped) {
+        case (0, 0): "No finished agents to clear."
+        case (let count, 0):
+          "Cleared \(count) finished agent\(count == 1 ? "" : "s"); /jobs tree lists what still runs."
+        case (0, let dropped):
+          "Dropped \(dropped) agent\(dropped == 1 ? "" : "s") saved with this chat."
+        case (let count, let dropped):
+          "Cleared \(count) finished agent\(count == 1 ? "" : "s") and dropped \(dropped) saved with this chat; /jobs tree lists what still runs."
+        }
+      await terminal.line(summary)
+      await refreshStatus()
+      await releaseIfIdle(workspace: workspace)
+    }
+
+    private func handleGoal(_ argument: String) async {
+      do {
+        let command = try GoalCommand(argument)
+        let pid = await mainProcess()
+        switch command {
+        case .status:
+          let goal = loop.turn(for: pid)?.request.goal != nil
+            ? await runtime.conversationSettings(for: pid)?.goal ?? session.goal : session.goal
+          await terminal.line(goal?.report ?? "No goal saved. Use /goal TASK to start one.")
+        case .clear, .resume, .start:
+          guard loop.focus == .main else {
+            await terminal.note("Switch to /subagents main to manage this chat's goal.")
+            return
+          }
+          guard activeTurn == nil, loop.turn(for: pid) == nil else {
+            await terminal.note("A turn is running. Use /stop before replacing, resuming or clearing its goal.")
+            return
+          }
+          switch command {
+          case .clear:
+            session.goal = nil
+            session.touch()
+            workspace.upsert(session.chat, selecting: true)
+            await saveWorkspace(&workspace, store: store, terminal: terminal, keepingTabs: tabs)
+            await terminal.line("Goal cleared.")
+          case .start(let goal):
+            var request = chatRequest()
+            request.goal = goal
+            try await runtime.validateGoal(request)
+            session.goal = goal
+            await startTurn([goal.objective])
+          case .resume:
+            guard var goal = session.goal else {
+              await terminal.line("No goal saved. Use /goal TASK to start one.")
+              return
+            }
+            guard goal.status != .complete else {
+              await terminal.line("This goal is complete. Use /goal TASK to start another.")
+              return
+            }
+            goal.status = .active
+            goal.pauseReason = nil
+            var request = chatRequest()
+            request.goal = goal
+            try await runtime.validateGoal(request)
+            session.goal = goal
+            await continueTurn()
+          case .status: break
+          }
+        }
+      } catch {
+        await terminal.line("error: \(error.localizedDescription)", to: .standardError)
+      }
+      await refreshStatus()
+      await releaseIfIdle(workspace: workspace)
+    }
+
+    private func handlePrompts(_ argument: String, shortcut: Bool) async {
+      let before = REPLCommandSnapshot(session: session)
+      var outcome = PromptsCommandOutcome.handled
+      await withTurnInterruptSetAside {
+        outcome = await handlePromptsCommand(
+          argument,
+          session: session,
+          configuration: &configuration,
+          configurationPath: services.configurationPath,
+          skills: services.skills.catalog,
+          terminal: terminal,
+          shortcut: shortcut)
+      }
+      switch outcome {
+      case .handled:
+        break
+      case .send(let message, let title):
+        session.refreshTitle(from: title)
+        await deliver(message, to: loop.focus)
+      case .selectSystemPrompt(let promptName, let message):
+        guard await selectSystemPrompt(
+          promptName,
+          session: &session,
+          runtime: runtime,
+          configuration: &configuration,
+          configurationPath: services.configurationPath,
+          terminal: terminal) else { break }
+        session.touch()
+        workspace.upsert(session.chat, selecting: true)
+        await saveWorkspace(&workspace, store: store, terminal: terminal, keepingTabs: tabs)
+        await noteTurnEffects(since: before)
+        if let message { await deliver(message, to: loop.focus) }
+      }
+      await releaseIfIdle(workspace: workspace)
+    }
+
+    #if os(macOS) || os(Linux)
+    private func handleBox(_ argument: String) async -> Bool {
+      do {
+        guard activeTurn == nil, await runtime.supervisor.liveProcesses().isEmpty else {
+          throw ProjectBoxes.Failure("Stop running agents before managing boxes.")
+        }
+        let fields = try shellWords(argument)
+        let directory = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+        let result = try await BoxCLI.run(fields, home: home, directory: directory,
+          environment: ProcessInfo.processInfo.environment)
+        await terminal.line(result)
+        if ["create", "on"].contains(fields.first ?? "") { return true }
+      } catch { await terminal.line("error: \(error.localizedDescription)", to: .standardError) }
+      // Failed provisioning may already have persisted enabled policy.
+      // Do not leave an unboxed REPL available for subsequent prompts.
+      do {
+        if try ProjectBoxes(home: home).find(at: URL(fileURLWithPath: FileManager.default.currentDirectoryPath))?.enabled == true {
+          await terminal.line("Restart pmai to enter this project's box.")
+          return true
+        }
+      } catch { return true }
+      return false
+    }
+
+    #endif
+
+    private func handleProjects(_ argument: String) async {
+      do {
+        let fields = try shellWords(argument)
+        let action = fields.first?.lowercased() ?? "list"
+        let arguments = Array(fields.dropFirst())
+        let index = try home.loadProjectIndex()
+        switch action {
+        case "list":
+          await terminal.line(projectListing(index, home: home, currentID: project.id, now: Date()))
+        case "open":
+          guard arguments.count == 1 else { throw JSONRPCError.invalidParams("Usage: /projects open INDEX|NAME|PATH") }
+          let selector = arguments[0]
+          let directory = resolveProject(selector, in: index)?.workingDirectory
+            ?? AgentProject.standardizedPath(AgentHome.expandUserPath(selector))
+          try await openWorkspaceDirectory(directory)
+        case "rename", "name", "tint", "color", "colour":
+          guard arguments.count >= 2, var target = resolveProject(arguments[0], in: index) else {
+            throw JSONRPCError.invalidParams("Usage: /projects \(action) INDEX|NAME|PATH VALUE")
+          }
+          let value = arguments.dropFirst().joined(separator: " ")
+          if action == "rename" || action == "name" { target.rename(to: value) }
+          else if ["none", "off", "default", "-"].contains(value.lowercased()) { target.tint = nil }
+          else {
+            guard let tint = AgentProjectTint(rawValue: value) else { throw JSONRPCError.invalidParams("Use a preset color, #RRGGBB, or none.") }
+            target.tint = tint
+          }
+          try home.saveProject(target)
+          if target.id == project.id { project = target }
+          await terminal.line("Updated project '\(target.displayName)'.")
+        case "del":
+          guard arguments.count == 1 else { throw JSONRPCError.invalidParams("Usage: /projects del INDEX|NAME|PATH") }
+          await handleProjectCommand("del " + arguments[0], project: &project, home: home, store: store, terminal: terminal)
+        case "info", "show":
+          guard arguments.count == 1, let target = resolveProject(arguments[0], in: index) else {
+            throw JSONRPCError.invalidParams("Usage: /projects info INDEX|NAME|PATH")
+          }
+          await terminal.line(projectInfo(target, home: home, store: home.chatStore(for: target)))
+        case "help": await terminal.line(projectsHelp)
+        default: throw JSONRPCError.invalidParams("Unknown /projects command. /longhelp projects lists commands.")
+        }
+      } catch { await terminal.line("error: \(error.localizedDescription)", to: .standardError) }
+      await refreshStatus()
+      await releaseIfIdle(workspace: workspace)
+    }
+
+    private func importChat(_ argument: String) async {
+      let before = REPLCommandSnapshot(session: session)
+      await recordSubagents()
+      workspace.upsert(session.chat, selecting: true)
+      await withTurnInterruptSetAside {
+        await handleImportCommand(
+          argument,
+          session: &session,
+          workspace: &workspace,
+          runtime: runtime,
+          plugins: plugins,
+          configuration: &configuration,
+          catalogs: &catalogs,
+          services: services,
+          selectImportedChat: activeTurn == nil,
+          terminal: terminal)
+      }
+      await restoreSavedSubagents()
+      workspace.upsert(session.chat, selecting: true)
+      await saveWorkspace(&workspace, store: store, terminal: terminal, keepingTabs: tabs)
+      await noteTurnEffects(since: before)
+      await releaseIfIdle(workspace: workspace)
+    }
+
+    private func handleChatEdit(_ name: String, argument: String) async {
+      let before = REPLCommandSnapshot(session: session)
+      var argument = argument
+      let fields = argument.split(whereSeparator: \.isWhitespace)
+      if name == "/chat", fields.count == 1, fields.first?.lowercased() == "rewind" {
+        let hasPins = session.history.messages.contains(where: \.isPinned)
+        if hasPins || session.history.messages.contains(where: { $0.role != .system && $0.role != .developer }) {
+          loop.chatRewind = REPLChatRewind(
+            chatID: session.id, hasPins: hasPins, interrupt: interruptHandler.activate {})
+        } else {
+          await terminal.line("No conversation messages to rewind.")
+        }
+        await refreshStatus()
+        await releaseIfIdle(workspace: workspace)
+        return
+      }
+      if name == "/msg", fields.first?.lowercased() == "chop" {
+        if fields.count != 1 {
+          await terminal.line("Usage: /msg chop")
+        } else if let message = session.history.messages.last(where: { $0.role != .system }) {
+          let interrupt = interruptHandler.activate {}
+          loop.chatChop = REPLChatChop(
+            chatID: session.id, messageID: message.id, interrupt: interrupt)
+          await terminal.line(
+            "n next · b previous · p pin/unpin · e edit · d delete · x chop everything after this message · q quit\nChanges are saved immediately. /msg pins shows pinned messages. Slash commands leave chop.")
+          await showChatChopMessage()
+        } else {
+          await terminal.line("No conversation messages to chop.")
+        }
+        await releaseIfIdle(workspace: workspace)
+        return
+      }
+      if name == "/msg" {
+        guard let selected = await resolveMessageArgument(argument, messages: session.history.messages) else {
+          await releaseIfIdle(workspace: workspace)
+          return
+        }
+        argument = selected
+      }
+      await recordSubagents()
+      workspace.upsert(session.chat, selecting: true)
+      let previousSession = session
+      let previousWorkspace = workspace
+      do {
+        if name == "/msg" {
+          await handleMessageCommand(
+            argument, session: &session, runtime: runtime, terminal: terminal)
+        } else {
+          try await handleWorkspaceChatCommand(
+            argument,
+            store: store,
+            home: home,
+            project: project,
+            configurationPath: services.configurationPath,
+            session: &session,
+            workspace: &workspace,
+            chatTitles: &loop.chatTitles,
+            openTabs: Set(tabs),
+            runtime: runtime,
+            configuration: configuration,
+            chatProcess: chatProcessIDs[session.id],
+            terminal: terminal)
+          await refreshTerminalTitle()
+        }
+        try await restoreChatConfiguration(
+          previous: previousSession,
+          isNewChat: !previousWorkspace.chats.contains { $0.id == session.id })
+      } catch {
+        session = previousSession
+        workspace = previousWorkspace
+        await terminal.line("error: \(error.localizedDescription)", to: .standardError)
+      }
+      await recordSubagents()
+      await restoreSavedSubagents()
+      workspace.upsert(session.chat, selecting: true)
+      await saveWorkspace(&workspace, store: store, terminal: terminal, keepingTabs: tabs)
+      await noteTurnEffects(since: before)
+      await releaseIfIdle(workspace: workspace)
+    }
+
+    private func executeCommand(
+      _ commandText: String, name: String, argument: String, resumeInput: Bool
+    ) async -> (exits: Bool, interrupted: Bool) {
+      let before = REPLCommandSnapshot(session: session)
+      await recordSubagents()
+      var exits = false
+      var commandWasInterrupted = false
+      let editsInTerminal =
+        ["/edit", "/attach"].contains(name)
+        || argument.split(whereSeparator: \Character.isWhitespace).first?.lowercased() == "edit"
+      if editsInTerminal {
+        await withTurnInterruptSetAside {
+          exits = await handleCommand(
+            commandText,
+            session: &session,
+            runtime: runtime,
+            plugins: plugins,
+            ocrProvider: ocrProvider,
+            configuration: &configuration,
+            catalogs: &catalogs,
+            services: services,
+            chatProcess: chatProcessIDs[session.id],
+            editor: editor,
+            terminal: terminal)
+        }
+      } else {
+        let commandSession = session
+        let commandConfiguration = configuration
+        let commandCatalogs = catalogs
+        let commandChatProcess = chatProcessIDs[session.id]
+        let changesProviders = name == "/provider"
+          && ["add", "del", "delete", "remove", "rename", "use"].contains(
+            (try? shellWords(argument).first?.lowercased()) ?? "")
+        let changesInput =
+          changesProviders || name == "/vdb" || name == "/theme" || name == "/reset" || name == "/highlight" || name == "/set"
+          && argument.split(whereSeparator: \.isWhitespace).first?.lowercased()
+            .hasPrefix("ui.") == true
+        let command = await runForeground(name, resumeInput: resumeInput && !changesInput) { [runtime, plugins, ocrProvider, services, pmaiBridge, terminal] in
+          await runCommand(
+            commandText,
+            session: commandSession,
+            runtime: runtime,
+            plugins: plugins,
+            ocrProvider: ocrProvider,
+            configuration: commandConfiguration,
+            catalogs: commandCatalogs,
+            services: services,
+            chatProcess: commandChatProcess,
+            pmaiBridge: pmaiBridge,
+            terminal: terminal)
+        }
+        commandWasInterrupted = command.interrupted
+        session = command.value.session
+        configuration = command.value.configuration
+        catalogs = command.value.catalogs
+        exits = command.value.exits
+        if commandWasInterrupted { await terminal.note("cancelled \(name)") }
+      }
+      if await runtime.internetAccessPolicy().isOffline {
+        await remoteServer.stop()
+        await ForwirohRemote.shared.close()
+      }
+      if exits {
+        loop.exiting = true
+        return (true, commandWasInterrupted)
+      }
+      await recordSubagents()
+      await releasePendingApprovalsIfUnattended()
+      session.touch()
+      workspace.upsert(session.chat, selecting: true)
+      await saveWorkspace(&workspace, store: store, terminal: terminal, keepingTabs: tabs)
+      await restoreSavedSubagents()
+      await noteTurnEffects(since: before)
+      await refreshStatus()
+      if name == "/highlight" || (name == "/set" || name == "/reset")
+        && argument.lowercased().hasPrefix("ui.highlight")
+      {
+        screen?.configure(ui: tintedUI(configuration?.ui ?? .init(), project: project))
+        screen?.scrollToHighlight()
+      }
+      return (false, commandWasInterrupted)
+    }
+
     /// A buffered line may run an editor, switch terminal modes, or lend stdin
     /// to a shell. Park the current draft first, just like a fresh submission.
-    func parkReader(releasing reply: () -> Void = {}) async {
+    private func parkReader(releasing reply: () -> Void = {}) async {
       guard screen != nil, !loop.readerParked, !loop.readerEnded else { reply(); return }
       editor.requestPark(true)
       reply()
@@ -5755,7 +5987,7 @@ extension MaiCLI {
       }
     }
 
-    func dispatchEvent(_ input: REPLEvent) async -> Bool {
+    private func dispatchEvent(_ input: REPLEvent) async -> Bool {
       switch input {
       case .line(_, _, _, _, inputReleased: true, _), .editInput(_, _, inputReleased: true): await parkReader()
       default: break
@@ -5809,99 +6041,13 @@ extension MaiCLI {
         !loop.turns.contains(where: { $0.redirection === redirection }),
         loop.pendingQueueRedirection !== redirection || exits
       {
-        _ = await runForeground("redirection", resumeInput: false) { [inputGate = editor.inputGate] in
+        _ = await runForeground("redirection", resumeInput: false) { [terminal, inputGate = editor.inputGate] in
           await redirection.finish(terminal: terminal, inputGate: inputGate)
         }
       }
       return exits
     }
 
-    while true {
-      let event: REPLEvent
-      if !deferredEvents.isEmpty { event = deferredEvents.removeFirst() }
-      else if let incoming = await eventIterator.next() { event = incoming }
-      else { break }
-      if await dispatchEvent(event) { break }
-      if loop.exiting { continue }
-      await startRestarts()
-      var exits = false
-      // Turns must have settled their transcripts, and background children
-      // must also have finished, before the next line reaches the dispatcher.
-      loop.drainingThen = true
-      while !loop.exiting, deferredEvents.isEmpty, modalPrompt(for: session.id) == nil,
-        (!aliasLines.isEmpty || !thenLines.isEmpty)
-      {
-        // The first alias action behaves like typed input (including /stop
-        // during a turn). Subsequent actions wait for the preceding work.
-        if aliasLines.first?.startsInvocation != true {
-          guard !loop.hasTurns, await runtime.supervisor.liveProcesses().allSatisfy({
-            // Chat roots may have been allocated by /queue before their first
-            // turn. With no REPL turn in flight, these are idle placeholders.
-            $0.depth == 0 && chatProcessIDs.values.contains($0.pid)
-          }) else { break }
-        }
-        let line: String
-        let focus = loop.focus
-        let previousCommand = loop.addressedCommand
-        var restoreTarget = false
-        if !aliasLines.isEmpty {
-          let action = aliasLines.removeFirst()
-          line = action.text
-          do { try aliases.validateExecution(line) }
-          catch {
-            aliasLines.removeAll()
-            await terminal.note("alias: \(error.localizedDescription)", tone: .error)
-            break
-          }
-          if let target = action.target {
-            restoreTarget = true
-            loop.addressedCommand = (target, loop.inputFocus)
-            loop.focus = action.focus
-          }
-          loop.runningAlias = true
-        } else {
-          line = thenLines.removeFirst()
-          await terminal.note("then: \(line)")
-        }
-        let shouldExit = await dispatchEvent(.line(line, heredoc: false, promptID: nil))
-        loop.runningAlias = false
-        if restoreTarget {
-          loop.focus = focus
-          loop.addressedCommand = previousCommand
-        }
-        if shouldExit {
-          exits = true
-          break
-        }
-      }
-      loop.drainingThen = false
-      if exits { break }
-      await publishRemoteChats()
-      await releaseIfIdle(workspace: workspace)
-    }
-
-    exitDeadline?.cancel()
-    loop.beginExit()
-    reader.stop()
-    screen?.deactivate()
-    try? await AwakeController.shared.setEnabled(false)
-    await stopVoice()
-    await runtime.supervisor.shutdownLocalProcesses()
-    await remoteServer.stop()
-    await ForwirohRemote.shared.close()
-    await MaiRunTerminalHost.shared.install(runner: nil)
-    services.modelCatalog.cancel()
-    services.voiceCatalog.cancel()
-    supervisorFeed.cancel()
-    continuation.finish()
-    await services.approvalHandler.setPrompter(nil)
-    await services.approvalHandler.setCompactionPrompter(nil)
-    await recordSubagents()
-    workspace.upsert(session.chat, selecting: true)
-    await saveWorkspace(&workspace, store: store, terminal: terminal, closing: true)
-    await terminal.attach(screen: nil)
-    editor.install(surface: nil)
-    TerminalScreen.install(nil)
   }
 
   /// Reports background agents that are waiting on somebody, once each. A

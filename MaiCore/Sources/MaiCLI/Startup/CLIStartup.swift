@@ -586,8 +586,8 @@ extension MaiCLI {
         if !submission.succeeded { exit(1) }
         return
       }
-      await runREPL(
-        workspace: &workspace,
+      await REPLDriver(
+        workspace: workspace,
         store: store,
         home: home,
         project: project,
@@ -601,7 +601,7 @@ extension MaiCLI {
         remoteTools: remoteTools,
         pmaiBridge: pmaiBridge,
         promptFileAccess: promptFileAccess,
-        terminal: terminal, startup: startup)
+        terminal: terminal, startup: startup).run()
       await runtime.flushToolUsage()
     } catch {
       FileHandle.standardError.write(Data("error: \(error.localizedDescription)\n".utf8))
