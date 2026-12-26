@@ -251,8 +251,10 @@ def main():
                 assert f"Saved system prompt '{name}'" in run([f'/edit prompt {name}'])
                 saved = json.loads(config.read_text())
                 assert saved['prompts']['system'][name] == f'CUSTOM {name} SYSTEM'
-            assert any(message['content'] == 'CUSTOM compact SYSTEM'
-                       for message in recap()[1]['messages'])
+            # The provider combines the task prompt and summary budget into one system message.
+            messages = recap()[1]['messages']
+            assert any(message['role'] == 'system' and 'CUSTOM compact SYSTEM' in message['content']
+                       for message in messages), messages
 
             for mode in ('empty', 'error'):
                 reply_mode = mode
@@ -272,7 +274,10 @@ def main():
             compacted = json.loads(chat_file.read_text())
             output = run(['/chat recap'], resume=chat['id'])
             assert '✅ Done: tests passed.' in output, output
-            assert 'COMPACTED GOAL' in requests[-1][1]['messages'][-1]['content']
+            # Recaps rebuild the original transcript from retained history.
+            prompt = requests[-1][1]['messages'][-1]['content']
+            assert 'Fix the parser' in prompt and 'TEST EVIDENCE' in prompt, prompt
+            assert 'COMPACTED GOAL' not in prompt, prompt
             assert_unchanged(compacted)
             print('PASS recap: model routing, tool evidence, compacted context, unchanged history, prompt edits/reset, failures, cancellation, preserved draft')
     finally:
