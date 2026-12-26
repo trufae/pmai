@@ -97,15 +97,20 @@ private struct MacPromptCompletionRow: View {
   let choose: () -> Void
 
   var body: some View {
+    let command: String = prefix + entry.commandName
+    let kind: String = isAlias ? "alias" : entry.kind.label
+    let isCommand = !isAlias && ["alias", "unalias", "fork"].contains(entry.commandName)
+    let label: String = isCommand ? "command" : kind
+    let accessibility: String = "\(command), \(kind)"
     Button(action: choose) {
       HStack(spacing: 10) {
         Image(systemName: entry.kind == .skill ? "sparkles" : "text.bubble")
           .foregroundStyle(.secondary).frame(width: 18)
         VStack(alignment: .leading, spacing: 3) {
           HStack {
-            Text(prefix + entry.commandName).font(.callout.weight(.medium))
+            Text(command).font(.callout.weight(.medium))
             Spacer(minLength: 8)
-            Text(isAlias ? "alias" : (["alias", "unalias", "fork"].contains(entry.commandName) ? "command" : entry.kind.label))
+            Text(label)
               .font(.caption).foregroundStyle(.secondary)
           }
           Text(entry.summary).font(.caption).foregroundStyle(.secondary)
@@ -119,7 +124,7 @@ private struct MacPromptCompletionRow: View {
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain).focusable(false)
-    .accessibilityLabel(prefix + entry.commandName + ", " + (isAlias ? "alias" : entry.kind.label))
+    .accessibilityLabel(accessibility)
     .accessibilityAddTraits(selected ? .isSelected : [])
   }
 }
