@@ -125,21 +125,19 @@ public struct MaiFileWorkspaceTool: AgentTool {
     let root =
       configuration.followsProcessWorkingDirectory
       ? AgentExecutionScope.directory : configuration.rootURL
-    return .init(
-      workingDirectory: root.path,
-      allowedPaths: [root.path] + configuration.additionalAllowedURLs.map(\.path)
-        + (configuration.pathAccessPolicy?.defaultAllowedURLs.map(\.path) ?? [])
-        + (configuration.pathAccessPolicy?.snapshot().rules.filter { $0.access == .allow }.map {
-          $0.url.path
-        } ?? []),
-      sandbox:
-        "File paths are checked by the Files tool against its workspace and approved paths, including symlinks. Write enabled: \(configuration.writeEnabled). Approval never bypasses those checks."
-        + (configuration.pathAccessPolicy.map { policy in
-          let state = policy.snapshot()
-          return " Outside paths: \(state.outside.rawValue). Hidden paths: \(state.hidden.rawValue). Workspace symlinks: \(state.symlinks.rawValue). Path rules: "
-            + state.rules.map { "\($0.access.rawValue) \($0.url.path)" }.joined(separator: ", ")
-        } ?? "")
-    )
+    var allowedPaths = [root.path]
+    allowedPaths.append(contentsOf: configuration.additionalAllowedURLs.map(\.path))
+    var sandbox = "File paths are checked by the Files tool against its workspace and approved paths, including symlinks. Write enabled: \(configuration.writeEnabled). Approval never bypasses those checks."
+    if let policy = configuration.pathAccessPolicy {
+      let state = policy.snapshot()
+      allowedPaths.append(contentsOf: policy.defaultAllowedURLs.map(\.path))
+      for rule in state.rules where rule.access == .allow {
+        allowedPaths.append(rule.url.path)
+      }
+      sandbox += " Outside paths: \(state.outside.rawValue). Hidden paths: \(state.hidden.rawValue). Workspace symlinks: \(state.symlinks.rawValue). Path rules: "
+      sandbox += state.rules.map { "\($0.access.rawValue) \($0.url.path)" }.joined(separator: ", ")
+    }
+    return .init(workingDirectory: root.path, allowedPaths: allowedPaths, sandbox: sandbox)
   }
 
   public func call(arguments: JSONValue, context: ToolExecutionContext) async throws -> ToolOutput {
