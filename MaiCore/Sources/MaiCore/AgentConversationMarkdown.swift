@@ -115,14 +115,12 @@ public enum AgentConversationMarkdown {
 
   private static func validateToolExchanges(_ messages: [AgentMessage]) throws {
     var pending: Set<String> = []
-    var calls: Set<String> = []
     for message in messages {
       if !pending.isEmpty && message.role != .tool {
         throw EditError.invalid("Keep tool calls and their results together in context.")
       }
       for call in message.toolCalls {
-        guard calls.insert(call.id).inserted else { throw EditError.invalid("Duplicate tool call: \(call.id).") }
-        pending.insert(call.id)
+        guard pending.insert(call.id).inserted else { throw EditError.invalid("Duplicate tool call: \(call.id).") }
       }
       for result in message.toolResults {
         guard pending.remove(result.callID) != nil else {

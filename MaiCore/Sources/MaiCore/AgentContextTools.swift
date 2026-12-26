@@ -217,19 +217,26 @@ public enum AgentTranscriptEditor {
     in messages: [AgentMessage],
     reason: String
   ) -> [AgentMessage] {
-    let answered = Set(messages.flatMap(\.toolResults).map(\.callID))
-    var repaired = messages
-    for (index, message) in messages.enumerated().reversed() where message.role == .assistant {
-      let pending = message.toolCalls.filter { !answered.contains($0.id) }
+    for index in messages.indices.reversed() where messages[index].role == .assistant {
+      let calls = messages[index].toolCalls
+      guard !calls.isEmpty else { continue }
+      // Call IDs can repeat, so only this batch's results count.
+      var answered = Set<String>()
+      for message in messages[(index + 1)...] {
+        guard message.role == .tool else { break }
+        for result in message.toolResults { answered.insert(result.callID) }
+      }
+      let pending = calls.filter { !answered.contains($0.id) }
       guard !pending.isEmpty else { continue }
       let results = pending.map {
         ContentPart.toolResult(
           ToolResult(callID: $0.id, text: "Error: not executed; \(reason).", isError: true))
       }
+      var repaired = messages
       repaired.insert(AgentMessage(role: .tool, content: results), at: index + 1)
-      break
+      return repaired
     }
-    return repaired
+    return messages
   }
 
   /// A summary reads as something the conversation already covered, in the

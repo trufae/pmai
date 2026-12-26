@@ -24,7 +24,9 @@ func conversationMarkdownEditing() throws {
 
 @Test("Whole-conversation editing rejects broken tool exchanges before applying changes")
 func conversationMarkdownToolValidation() throws {
-  let original = Array(contextFixture().dropLast())
+  // A second completed exchange may reuse the first call ID.
+  var original = Array(contextFixture().dropLast())
+  original.append(contentsOf: contextFixture()[2...3])
   let document = AgentConversationMarkdown.text(for: original)
   #expect(try AgentConversationMarkdown.applying(document, to: original) == original)
   // Exclude only the call, leaving its result: the whole edit must fail.
@@ -70,6 +72,24 @@ func completedRunAfterClearingChat() {
 // The context tools let an agent shrink its own conversation: drop what no
 // longer matters, rewrite a message, or fold a stretch into a summary. Edits
 // are queued while the turn runs and applied before the next model call.
+
+@Test("Removing a tool result preserves an earlier exchange with the same call ID")
+func transcriptReusedToolCallID() throws {
+  let first = Array(contextFixture()[1...3])
+  let second = Array(contextFixture()[1...3])
+  var transcript = AgentTranscript(messages: first + second)
+  try transcript.removeMessage(id: second[2].id)
+  #expect(transcript.messages == first + [second[0]])
+}
+
+@Test("An earlier result cannot answer an interrupted call with a reused ID")
+func transcriptInterruptedReusedToolCallID() {
+  let first = Array(contextFixture()[1...3])
+  let interrupted = first + Array(contextFixture()[1...2])
+  let repaired = AgentTranscriptEditor.answeringUnansweredToolCalls(in: interrupted, reason: "cancelled")
+  #expect(repaired.last?.toolResults.first?.callID == "call-1")
+  #expect(repaired.last?.toolResults.first?.isError == true)
+}
 
 @Test("Removing either side of a tool exchange removes both, and the report counts characters")
 func editorRemovesLinkedToolMessages() {

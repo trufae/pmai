@@ -149,25 +149,21 @@ public struct AgentTranscript: Codable, Equatable, Sendable {
   }
 
   func linkedRemovalIndexes(for index: Int) -> Set<Int> {
-    var indexes: Set<Int> = [index]
-    var callIDs = Set(messages[index].toolCalls.map(\.id))
-    let resultIDs = Set(messages[index].toolResults.map(\.callID))
+    // Providers can reuse call IDs. Results belong to the call message
+    // immediately preceding this run of tool messages.
+    var start = index
+    while start > 0 && messages[start].role == .tool { start -= 1 }
+    let callIDs = Set(messages[start].toolCalls.map(\.id))
+    guard !callIDs.isEmpty else { return [index] }
 
-    if !resultIDs.isEmpty {
-      for (offset, message) in messages.enumerated() {
-        let candidateIDs = Set(message.toolCalls.map(\.id))
-        guard !candidateIDs.isDisjoint(with: resultIDs) else { continue }
+    var indexes: Set<Int> = [start]
+    for offset in (start + 1)..<messages.count {
+      guard messages[offset].role == .tool else { break }
+      if messages[offset].toolResults.contains(where: { callIDs.contains($0.callID) }) {
         indexes.insert(offset)
-        callIDs.formUnion(candidateIDs)
       }
     }
-    if !callIDs.isEmpty {
-      for (offset, message) in messages.enumerated() {
-        let candidateIDs = Set(message.toolResults.map(\.callID))
-        if !candidateIDs.isDisjoint(with: callIDs) { indexes.insert(offset) }
-      }
-    }
-    return indexes
+    return indexes.contains(index) ? indexes : [index]
   }
 
   private func danglingToolTransactionStart(through index: Int) -> Int? {
