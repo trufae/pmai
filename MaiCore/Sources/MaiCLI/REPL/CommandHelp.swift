@@ -1460,7 +1460,6 @@ extension MaiCLI {
         --model [ID::]MODEL  override model, optionally on provider ID
         --compact-agent NAME  compaction agent or [PROVIDER::]MODEL; - inherits
         --tool-agent NAME   tool-decision agent or [PROVIDER::]MODEL; - inherits
-        --thinking-budget N  token limit, 0 for off, default to clear
         --effort LEVEL      override reasoning effort (auto adapts to the task)
         --save-defaults     save explicit model/provider/URL/agent/task choices
         --no-markdown       print replies verbatim

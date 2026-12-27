@@ -1314,7 +1314,7 @@ same MaiCore enum and request mapping, including `xhigh` and `max`.
 
 #### Thinking budget
 
-Use `--thinking-budget 3000` for one run or `/set thinking_budget 3000` to save
+Use `/set thinking_budget 3000` to save
 a limit for the active agent. Run `/set thinking_budget` to inspect it. Use
 `default` (or `-1`) to clear it. Zero requests thinking off without changing
 the saved effort. An explicit off setting wins over a positive budget.
