@@ -10,12 +10,12 @@ public enum IncognitoChat {
 
   public static func agent(
     provider: ProviderID, model: String, instructions: String = IncognitoChat.instructions,
-    stream: Bool = true, reasoningEffort: String? = nil
+    stream: Bool = true, reasoningEffort: String? = nil, thinkingBudget: Int? = nil
   ) -> AgentDefinition {
     AgentDefinition(
       id: "incognito", displayName: "Incognito Chat", instructions: instructions,
       systemContext: false, provider: provider, model: model, stream: stream,
-      toolChoice: .none, options: .init(reasoningEffort: reasoningEffort),
+      toolChoice: .none, options: .init(reasoningEffort: reasoningEffort, thinkingBudget: thinkingBudget),
       toolCallingStrategy: .off, useToolProxy: false, context: .cache)
   }
 }

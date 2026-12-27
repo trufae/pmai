@@ -92,7 +92,7 @@ public enum ReasoningEffort: String, Codable, CaseIterable, Identifiable, Sendab
   /// no section) and `reasoningGuidance`.
   public static func promptSection(for options: GenerationOptions) -> String? {
     promptSection(
-      effort: options.reasoningEffort.flatMap(ReasoningEffort.init(name:)),
+      effort: options.effectiveReasoningEffort.flatMap(ReasoningEffort.init(name:)),
       guidance: options.reasoningGuidance)
   }
 
@@ -107,13 +107,18 @@ public enum ReasoningEffort: String, Codable, CaseIterable, Identifiable, Sendab
     case qwen
     case ollama
     case kimi, kimiLocal, minimax, gemma, gemini
-    case generic
+    case generic, vllm
 
     public static func detect(model: String, provider: String = "", baseURL: String = "")
       -> APIFamily
     {
       let text = "\(model) \(provider) \(baseURL)".lowercased()
-      if text.contains("openrouter.ai") { return .openRouter }
+      switch ThinkingBudgetSupport(provider: provider, baseURL: baseURL) {
+      case .openRouter: return .openRouter
+      case .vllm: return .vllm
+      case .dashScope: return .qwen
+      case .unavailable: break
+      }
       if text.contains("ollama") || text.contains(":11434") { return .ollama }
       if text.contains("api.moonshot.") || text.contains("api.kimi.") { return .kimi }
       if text.contains("minimax") { return .minimax }
@@ -203,12 +208,10 @@ public enum ReasoningEffort: String, Codable, CaseIterable, Identifiable, Sendab
       }
       return fields
     case .qwen:
-      var fields: [String: JSONValue] = [
+      return [
         "enable_thinking": .bool(enabled),
         "chat_template_kwargs": .object(["enable_thinking": .bool(enabled)]),
       ]
-      if enabled { fields["thinking_budget"] = .integer(thinkingBudget) }
-      return fields
     case .ollama:
       if model.lowercased().contains("deepseek") && Self.isDeepSeekFlash(model) {
         return [
@@ -243,7 +246,7 @@ public enum ReasoningEffort: String, Codable, CaseIterable, Identifiable, Sendab
         name = effortName(allowingXHigh: Self.supportsOpenAIXHigh(model))
       }
       return ["reasoning_effort": .string(name)]
-    case .generic:
+    case .generic, .vllm:
       return ["reasoning_effort": .string(effortName(allowingXHigh: false))]
     }
   }
@@ -261,19 +264,6 @@ public enum ReasoningEffort: String, Codable, CaseIterable, Identifiable, Sendab
     case .disabled: "none"
     case .xhigh, .max: allowingXHigh ? "xhigh" : "high"
     default: rawValue
-    }
-  }
-
-  /// Qwen's `thinking_budget`, in tokens.
-  public var thinkingBudget: Int {
-    switch self {
-    case .automatic, .disabled: 0
-    case .minimal: 256
-    case .low: 1024
-    case .medium: 4096
-    case .high: 8192
-    case .xhigh: 32768
-    case .max: 65536
     }
   }
 
@@ -343,7 +333,7 @@ public enum ReasoningEffort: String, Codable, CaseIterable, Identifiable, Sendab
     {
       result.insert(.system(section), at: result.first?.role == .system ? 1 : 0)
     }
-    if options.reasoningEffort.flatMap(Self.init(name:)) == .disabled,
+    if options.effectiveReasoningEffort.flatMap(Self.init(name:)) == .disabled,
       model.lowercased().contains("qwen3"),
       let index = result.lastIndex(where: { $0.role == .user })
     {
@@ -403,5 +393,79 @@ public enum ReasoningEffort: String, Codable, CaseIterable, Identifiable, Sendab
     guard let major = parts.first else { return false }
     if major > 5 { return true }
     return major == 5 && (parts.count > 1 ? parts[1] : 0) >= 2
+  }
+}
+
+/// The serving endpoint determines budget support, independently of the model name.
+public enum ThinkingBudgetSupport: Sendable, Equatable {
+  case unavailable, dashScope, openRouter, vllm
+
+  public init(provider: String, baseURL: String) {
+    let endpoint = "\(provider) \(baseURL)".lowercased()
+    if endpoint.contains("openrouter.ai") { self = .openRouter }
+    else if endpoint.contains("dashscope") || endpoint.contains("aliyuncs.com") { self = .dashScope }
+    else if endpoint.contains("vllm") { self = .vllm }
+    else { self = .unavailable }
+  }
+
+  public var hint: String {
+    switch self {
+    case .unavailable: "No thinking budget is available for this endpoint."
+    case .openRouter: "A token budget takes priority over effort on OpenRouter."
+    case .vllm: "The server needs a compatible reasoning parser to enforce this limit."
+    case .dashScope: "A token budget enables thinking on supported Qwen models."
+    }
+  }
+
+  /// Parse text controls and CLI flags identically. -1 clears a saved override.
+  public static func parse(_ input: String) -> Int? {
+    let value = input.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    switch value {
+    case "default", "clear", "-1": return -1
+    case "off", "none": return 0
+    default:
+      guard value.utf8.allSatisfy({ (48...57).contains($0) }), let tokens = Int(value),
+        tokens <= Int32.max else { return nil }
+      return tokens
+    }
+  }
+}
+
+extension GenerationOptions {
+  public var effectiveReasoningEffort: String? {
+    thinkingBudget == 0 ? ReasoningEffort.disabled.rawValue : reasoningEffort
+  }
+
+  /// Resolve only the outgoing request. Explicit provider fields win.
+  public func reasoningFields(model: String, family: ReasoningEffort.APIFamily,
+    budgetSupport: ThinkingBudgetSupport, explicit: [String: JSONValue]) -> [String: JSONValue]
+  {
+    let raw = effectiveReasoningEffort?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    let effort = ReasoningEffort(name: raw.isEmpty ? "automatic" : raw)
+    var fields: [String: JSONValue] = [:]
+    let hasOverride = ["think", "thinking", "reasoning_effort", "reasoning",
+      "enable_thinking", "chat_template_kwargs", "thinking_budget", "thinking_token_budget"]
+      .contains { explicit[$0] != nil }
+    if let effort {
+      if effort != .automatic || !hasOverride {
+        fields = effort.requestFields(family: family, model: model)
+      }
+    } else {
+      fields["reasoning_effort"] = .string(raw)
+    }
+    if let tokens = thinkingBudget, tokens > 0, effort != .disabled {
+      switch budgetSupport {
+      case .openRouter:
+        fields["reasoning"] = .object(["max_tokens": .integer(tokens)])
+      case .dashScope:
+        if explicit["enable_thinking"] != .bool(false) {
+          fields["enable_thinking"] = .bool(true)
+          fields["thinking_budget"] = .integer(tokens)
+        }
+      case .vllm: fields["thinking_token_budget"] = .integer(tokens)
+      case .unavailable: break
+      }
+    }
+    return fields.filter { explicit[$0.key] == nil }
   }
 }

@@ -820,6 +820,8 @@ public struct GenerationOptions: Codable, Equatable, Sendable {
   /// understands; or a provider's own value, sent as `reasoning_effort` as it
   /// is.
   public var reasoningEffort: String?
+  /// Optional reasoning token limit. Zero requests thinking off.
+  public var thinkingBudget: Int?
   /// Extra guidance for the system prompt that goes with the effort, as
   /// `/set effort LEVEL TEXT` sets it.
   public var reasoningGuidance: String?
@@ -832,6 +834,7 @@ public struct GenerationOptions: Codable, Equatable, Sendable {
     contextWindowTokens: Int? = nil,
     indexedSources: Bool? = nil,
     reasoningEffort: String? = nil,
+    thinkingBudget: Int? = nil,
     reasoningGuidance: String? = nil,
     includeStreamUsage: Bool = true,
     additional: [String: JSONValue] = [:]
@@ -841,13 +844,14 @@ public struct GenerationOptions: Codable, Equatable, Sendable {
     self.indexedSources = indexedSources
     self.contextWindowTokens = contextWindowTokens.flatMap { $0 > 0 ? $0 : nil }
     self.reasoningEffort = reasoningEffort
+    self.thinkingBudget = thinkingBudget.flatMap { $0 >= 0 ? $0 : nil }
     self.reasoningGuidance = reasoningGuidance
     self.includeStreamUsage = includeStreamUsage
     self.additional = additional
   }
 
   private enum CodingKeys: String, CodingKey {
-    case temperature, maxOutputTokens, contextWindowTokens, indexedSources, reasoningEffort, reasoningGuidance,
+    case temperature, maxOutputTokens, contextWindowTokens, indexedSources, reasoningEffort, thinkingBudget, reasoningGuidance,
       includeStreamUsage
     case additional
   }
@@ -860,6 +864,7 @@ public struct GenerationOptions: Codable, Equatable, Sendable {
       contextWindowTokens: try container.decodeIfPresent(Int.self, forKey: .contextWindowTokens),
       indexedSources: try container.decodeIfPresent(Bool.self, forKey: .indexedSources),
       reasoningEffort: try container.decodeIfPresent(String.self, forKey: .reasoningEffort),
+      thinkingBudget: try container.decodeIfPresent(Int.self, forKey: .thinkingBudget),
       reasoningGuidance: try container.decodeIfPresent(String.self, forKey: .reasoningGuidance),
       includeStreamUsage: try container.decodeIfPresent(Bool.self, forKey: .includeStreamUsage)
         ?? true,

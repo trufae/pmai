@@ -438,10 +438,9 @@ public final class OpenAICompatibleProvider: StoredChatCompletionProvider, @unch
     model: String,
     resolver: ToolNameResolver
   ) throws -> URLRequest {
-    let family = ReasoningEffort.APIFamily.detect(
-      model: model,
-      provider: "\(descriptor.id.rawValue) \(descriptor.displayName)",
-      baseURL: configuration.baseURL.absoluteString)
+    let provider = "\(descriptor.id.rawValue) \(descriptor.displayName)"
+    let baseURL = configuration.baseURL.absoluteString
+    let family = ReasoningEffort.APIFamily.detect(model: model, provider: provider, baseURL: baseURL)
     let additional = IncognitoChat.active ? ["store": JSONValue.bool(false)] : request.options.additional
     var body = additional
     body["model"] = .string(model)
@@ -468,22 +467,11 @@ public final class OpenAICompatibleProvider: StoredChatCompletionProvider, @unch
     if let maxOutputTokens = request.options.maxOutputTokens {
       body["max_tokens"] = .integer(maxOutputTokens)
     }
-    let reasoningEffort = request.options.reasoningEffort?.trimmingCharacters(
-      in: .whitespacesAndNewlines) ?? ""
-    if let effort = ReasoningEffort(name: reasoningEffort.isEmpty ? "automatic" : reasoningEffort) {
-      // One of our levels becomes whatever this endpoint's API family takes;
-      // anything else is a value meant for the endpoint and goes as it is.
-      // Fields set through `additional` are the person's own and stay.
-      let explicitThinking = ["think", "thinking", "reasoning_effort", "reasoning",
-        "enable_thinking", "chat_template_kwargs"].contains { additional[$0] != nil }
-      if effort != .automatic || !explicitThinking {
-        let fields = effort.requestFields(family: family, model: model)
-        for (key, value) in fields where additional[key] == nil {
-          body[key] = value
-        }
-      }
-    } else if additional["reasoning_effort"] == nil {
-      body["reasoning_effort"] = .string(reasoningEffort)
+    for (key, value) in request.options.reasoningFields(
+      model: model, family: family, budgetSupport: .init(provider: provider, baseURL: baseURL),
+      explicit: additional)
+    {
+      body[key] = value
     }
     if let responseFormat = openAIResponseFormat(request.responseFormat) {
       body["response_format"] = responseFormat

@@ -49,7 +49,7 @@ func effortMapsToProviderFields() {
   let dashscope = ReasoningEffort.medium.requestFields(
     model: "qwen3-max", baseURL: "https://dashscope.aliyuncs.com/compatible-mode/v1")
   #expect(dashscope["enable_thinking"] == .bool(true))
-  #expect(dashscope["thinking_budget"] == .integer(4096))
+  #expect(dashscope["thinking_budget"] == nil)
 
   let deepSeek = ReasoningEffort.high.requestFields(
     model: "deepseek-reasoner", baseURL: "https://api.deepseek.com/v1")
@@ -473,4 +473,30 @@ func reasoningContinuationBodies() throws {
       #expect(sent["reasoning_content"] == .string(message.reasoning))
     }
   }
+}
+
+@Test("Budgets follow the serving endpoint and never become effort presets")
+func independentThinkingBudgets() throws {
+  var options = GenerationOptions(reasoningEffort: "medium", thinkingBudget: 3001)
+  func body(_ id: String, _ url: String) throws -> [String: JSONValue] {
+    let provider = OpenAICompatibleProvider(configuration: .init(
+      id: ProviderID(id), displayName: id, baseURL: URL(string: url)!))
+    let request = try provider.makeURLRequest(ProviderRequest(
+      model: "qwen3", messages: [.user("hello")], options: options, stream: false), model: "qwen3")
+    let data = try #require(request.httpBody)
+    return try #require(JSONDecoder().decode(JSONValue.self, from: data).objectValue)
+  }
+  let local = try body("vllm", "http://localhost:8000/v1")
+  #expect(local["thinking_token_budget"] == .integer(3001))
+  #expect(local["reasoning_effort"] == .string("medium"))
+  #expect(local["thinking_budget"] == nil)
+  #expect(try body("qwen", "https://dashscope.aliyuncs.com/v1")["thinking_budget"] == .integer(3001))
+  #expect(try body("router", "https://openrouter.ai/api/v1")["reasoning"] == .object(["max_tokens": .integer(3001)]))
+  let ollama = try body("ollama", "http://localhost:11434/v1")
+  #expect(ollama["thinking_token_budget"] == nil && ollama["thinking_budget"] == nil)
+  options.additional["thinking_token_budget"] = .integer(512)
+  #expect(try body("vllm", "http://localhost:8000/v1")["thinking_token_budget"] == .integer(512))
+  options.additional = [:]
+  options.thinkingBudget = 0
+  #expect(try body("ollama", "http://localhost:11434/v1")["think"] == .bool(false))
 }

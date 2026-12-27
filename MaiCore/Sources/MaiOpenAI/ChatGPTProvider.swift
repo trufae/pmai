@@ -316,7 +316,7 @@ public final class ChatGPTProvider: ChatProvider, @unchecked Sendable {
         body["parallel_tool_calls"] = .bool(false)
       }
     }
-    if let effort = request.options.reasoningEffort, !effort.isEmpty, effort != "automatic" {
+    if let effort = request.options.effectiveReasoningEffort, !effort.isEmpty, effort != "automatic" {
       let value =
         ReasoningEffort(name: effort)?.requestFields(family: .openAI, model: request.model)[
           "reasoning_effort"]?.stringValue ?? effort

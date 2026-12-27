@@ -128,6 +128,7 @@ extension AgentRuntime {
         availableTools: Set(concreteDefinitions.map(\.name)))
     }
     // Resolve only the outgoing copy. A fixed specialist effort and /hurry take precedence.
+    if inference.options.thinkingBudget == 0 { inference.options.reasoningEffort = "disabled" }
     if !deciding, let effort = inference.options.reasoningEffort?.lowercased(),
       effort == "auto" || effort == ReasoningEffort.automatic.rawValue
     {

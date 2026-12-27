@@ -207,7 +207,7 @@ public actor MLXProvider: ChatProvider {
       let (stream, generationTask) = try await container.perform(
         nonSendable: UserInput(
           chat: messages, tools: Self.toolSpecs(request.tools),
-          additionalContext: request.options.reasoningEffort.flatMap(ReasoningEffort.init(name:))?
+          additionalContext: request.options.effectiveReasoningEffort.flatMap(ReasoningEffort.init(name:))?
             .templateContext(model: model))
       ) { context, userInput in
         let input = try await context.processor.prepare(input: userInput)

@@ -69,6 +69,7 @@ public enum AgentTask: String, CaseIterable, Codable, Sendable {
     -> GenerationOptions
   {
     var options = configured ?? caller
+    if self == .tool, options.thinkingBudget == nil { options.thinkingBudget = caller.thinkingBudget }
     if self == .tool, options.reasoningEffort == nil {
       options.reasoningEffort = caller.reasoningEffort
       options.reasoningGuidance = options.reasoningGuidance ?? caller.reasoningGuidance
