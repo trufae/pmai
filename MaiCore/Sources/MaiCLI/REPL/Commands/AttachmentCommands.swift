@@ -178,6 +178,44 @@ extension MaiCLI {
     return target
   }
 
+  private static func documentPath(_ argument: String) -> String {
+    var path = argument
+    if path.count >= 2, let first = path.first, first == "\"" || first == "'", path.last == first {
+      path = String(path.dropFirst().dropLast())
+    }
+    return NSString(string: path).expandingTildeInPath
+  }
+
+  static func catDocument(_ argument: String, session: REPLSession, terminal: TerminalWriter) async {
+    let path = documentPath(argument)
+    guard !path.isEmpty else {
+      await terminal.line("Usage: /cat PATH")
+      return
+    }
+    let url = URL(fileURLWithPath: path)
+    do {
+      let data = try DocumentAttachmentImporter.data(at: url)
+      session.fileAccessLog.record(url)
+      let document = try DocumentAttachmentImporter.attachment(
+        data: data, filename: url.lastPathComponent, htmlMode: .markdown)
+      guard case .file(let file) = document.content, let text = file.text else {
+        throw DocumentImportError.emptyText(url.lastPathComponent)
+      }
+      // Keep file contents from issuing terminal commands.
+      var output = String(text.unicodeScalars.filter {
+        $0 == "\n" || $0 == "\t" || !CharacterSet.controlCharacters.contains($0)
+      })
+      if output.hasSuffix("\n") { output.removeLast() }
+      if file.mimeType == "text/markdown" {
+        await terminal.markdown(output)
+      } else {
+        await terminal.line(output)
+      }
+    } catch {
+      await terminal.line("error: \(error.localizedDescription)", to: .standardError)
+    }
+  }
+
   /// `/attach PATH` converts a document to text the model can read and queues it
   /// for the next message; `/attach clear` drops everything queued so far.
   static func attachDocument(
@@ -215,12 +253,7 @@ extension MaiCLI {
         trimmed = fields[1]
       }
     }
-    if trimmed.count >= 2, let first = trimmed.first, first == "\"" || first == "'",
-      trimmed.last == first
-    {
-      trimmed = String(trimmed.dropFirst().dropLast())
-    }
-    let path = NSString(string: trimmed).expandingTildeInPath
+    let path = documentPath(trimmed)
     let url = URL(fileURLWithPath: path)
     do {
       let data = try DocumentAttachmentImporter.data(at: url)

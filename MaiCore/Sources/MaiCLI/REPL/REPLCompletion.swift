@@ -197,7 +197,7 @@ extension MaiCLI {
       "/chat compact ", "/chat recap", "/chat context", "/chat context reset",
       "/chat context rebuild", "/chat edit", "/export --context ",
       "/image tiny ", "/image small ", "/image medium ", "/image big ", "/image full ",
-      "/image ocr ", "/attach ", "/attach source ", "/attach markdown ", "/attach copy ",
+      "/image ocr ", "/cat ", "/attach ", "/attach source ", "/attach markdown ", "/attach copy ",
       "/attach clear", "/copy", "/help copy", "/reply", "/help reply",
       "/clear", "/chat list",
       "/chat list active", "/chat list archived", "/chat list all", "/chat new ", "/chat fork",

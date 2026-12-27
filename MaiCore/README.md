@@ -482,6 +482,11 @@ had been typed at the prompt. `/reply WIDTH` wraps the quote at another column
 instead, and leaving the quote untouched sends nothing. It is the same quoting
 the reply action in the iOS app uses.
 
+`/cat PATH` displays a local file without attaching it to a message. Markdown
+uses the terminal renderer. HTML, Word (.docx), EPUB and PDF convert to Markdown,
+JSON displays as an outline, and other text and source files display as written.
+Quote paths containing spaces, for example `/cat "project notes.html"`.
+
 `/attach PATH` queues a document for the next message. Word files, EPUB books
 and PDFs are converted to Markdown (scanned PDF pages go through on-device OCR
 on Apple platforms), JSON files become an indented outline, and other text files are

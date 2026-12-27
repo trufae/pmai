@@ -41,10 +41,12 @@ def main():
         noisy_filter = shlex.join([sys.executable, '-c',
             'import sys; sys.stderr.write("E"*150000); sys.stdout.write("O"*150000); sys.stdin.read()'])
         (root / 'version.txt').write_text('REPLACE THIS CONTENT')
+        (root / 'local notes.html').write_text('<html><body><h1>Notes</h1></body></html>')
         result = subprocess.run(command, cwd=root, env=env, capture_output=True, text=True,
                                 input='\n'.join([
                                     'banana café',
                                     '/msg last > "last response.txt"',
+                                    '/cat "local notes.html" > notes.md',
                                     '/version > version.txt',
                                     '/version >> version.txt',
                                     '/msg log > history.txt',
@@ -65,6 +67,7 @@ def main():
         assert result.returncode == 0, result.stdout + result.stderr
         response = 'Hello from MaiCore: banana café\n'
         assert (root / 'last response.txt').read_text() == response
+        assert (root / 'notes.md').read_text().strip() == '# Notes'
         assert (root / 'pipe.txt').read_text() == response
         version = (root / 'recovered.txt').read_text()
         assert version.strip() and (root / 'version.txt').read_text() == version * 2

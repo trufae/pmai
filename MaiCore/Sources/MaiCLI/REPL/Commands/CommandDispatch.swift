@@ -83,6 +83,9 @@ extension MaiCLI {
     if command.first == "/projects" {
       return "Only the person at the REPL can switch or manage projects. /longhelp projects describes the commands."
     }
+    if command.first == "/cat" {
+      return "Use the Files tool group to read files from an agent."
+    }
     if command.first == "/cd" {
       return
         "Only the person at the REPL can change the working directory and implicit Files workspace."
@@ -464,6 +467,8 @@ extension MaiCLI {
       } catch {
         await terminal.line("error: \(error.localizedDescription)", to: .standardError)
       }
+    case "/cat":
+      await catDocument(argument, session: session, terminal: terminal)
     case "/attach":
       await attachDocument(
         argument,
