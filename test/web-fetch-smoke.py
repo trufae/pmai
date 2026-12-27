@@ -21,6 +21,13 @@ class Server(BaseHTTPRequestHandler):
     def do_GET(self):
         self.protocol_version = "HTTP/1.1"
         self.send_response(200)
+        if self.path == "/page":
+            body = b"<html><body><nav>Skip</nav><h1>Web notes</h1></body></html>"
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         self.send_header("Content-Type", "text/plain; charset=utf-8")
         self.send_header("Connection", "close")
         if self.path == "/oversize":
@@ -119,6 +126,11 @@ def main():
             assert result.returncode == 0 and "web fetch smoke passed" in output, output
             assert not server.errors, server.errors
             assert server.fetches == 1, server.fetches
+            subprocess.run([executable, "--config", str(config), "--home", str(root / "home"),
+                            "--no-markdown"], cwd=root, env=environment, text=True, check=True,
+                           input=f"/cat http://127.0.0.1:{server.server_port}/page > page.md\n/exit\n",
+                           timeout=30)
+            assert (root / "page.md").read_text().strip() == "# Web notes"
             print("PASS metadata-only fetch, chunked >2 MB source, cached UTF-8 search, download limit")
     finally:
         server.shutdown()

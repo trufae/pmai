@@ -1,6 +1,10 @@
 import Foundation
 import MaiCore
 import MaiDocuments
+import MaiStandardTools
+#if canImport(FoundationNetworking)
+  import FoundationNetworking
+#endif
 
 #if canImport(Android)
   import Android
@@ -183,36 +187,67 @@ extension MaiCLI {
     if path.count >= 2, let first = path.first, first == "\"" || first == "'", path.last == first {
       path = String(path.dropFirst().dropLast())
     }
-    return NSString(string: path).expandingTildeInPath
+    // Foundation's path normalization can collapse the double slash in a URL.
+    return path.hasPrefix("~") ? NSString(string: path).expandingTildeInPath : path
   }
 
   static func catDocument(_ argument: String, session: REPLSession, terminal: TerminalWriter) async {
     let path = documentPath(argument)
     guard !path.isEmpty else {
-      await terminal.line("Usage: /cat PATH")
+      await terminal.line("Usage: /cat PATH|URL")
       return
     }
-    let url = URL(fileURLWithPath: path)
     do {
-      let data = try DocumentAttachmentImporter.data(at: url)
-      session.fileAccessLog.record(url)
-      let document = try DocumentAttachmentImporter.attachment(
-        data: data, filename: url.lastPathComponent, htmlMode: .markdown)
-      guard case .file(let file) = document.content, let text = file.text else {
-        throw DocumentImportError.emptyText(url.lastPathComponent)
-      }
-      // Keep file contents from issuing terminal commands.
-      var output = String(text.unicodeScalars.filter {
-        $0 == "\n" || $0 == "\t" || !CharacterSet.controlCharacters.contains($0)
-      })
-      if output.hasSuffix("\n") { output.removeLast() }
-      if file.mimeType == "text/markdown" {
-        await terminal.markdown(output)
+      let data: Data
+      let filename: String
+      var mimeType: String?
+      if path.contains("://"), let url = URL(string: path), url.scheme != nil {
+        let (body, http) = try await MaiWebFetchService.shared.download(url)
+        guard (200..<300).contains(http.statusCode) else {
+          await terminal.line("error: fetch returned HTTP \(http.statusCode).", to: .standardError)
+          return
+        }
+        data = body
+        filename = (http.url ?? url).lastPathComponent
+        mimeType = http.mimeType?.lowercased()
+        if DocumentAttachmentImporter.kind(for: data, filename: filename, mimeType: mimeType) == .html {
+          let raw = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1)
+          guard let raw else { throw DocumentImportError.notUTF8(filename) }
+          let page = WebFetchContentCleaner.clean(raw, contentType: "text/html", html2md: true)
+          guard !page.text.isEmpty else { throw HTMLImporter.ImportError.emptyDocument }
+          await displayDocument(page.text, mimeType: page.mimeType, terminal: terminal)
+          return
+        }
+        // Raw Markdown downloads often arrive as text/plain.
+        if mimeType == "text/plain" { mimeType = nil }
       } else {
-        await terminal.line(output)
+        let url = URL(fileURLWithPath: path)
+        data = try DocumentAttachmentImporter.data(at: url)
+        session.fileAccessLog.record(url)
+        filename = url.lastPathComponent
       }
+      let document = try DocumentAttachmentImporter.attachment(
+        data: data, filename: filename, mimeType: mimeType, htmlMode: .markdown)
+      guard case .file(let file) = document.content, let text = file.text else {
+        throw DocumentImportError.emptyText(filename)
+      }
+      await displayDocument(text, mimeType: file.mimeType, terminal: terminal)
     } catch {
+      guard !Task.isCancelled else { return }
       await terminal.line("error: \(error.localizedDescription)", to: .standardError)
+    }
+  }
+
+  private static func displayDocument(_ text: String, mimeType: String, terminal: TerminalWriter) async {
+    // Keep file contents from issuing terminal commands.
+    var output = String(text.unicodeScalars.filter {
+      $0 == "\n" || $0 == "\t" || !CharacterSet.controlCharacters.contains($0)
+    })
+    if output.hasSuffix("\n") { output.removeLast() }
+    if mimeType == "text/markdown" {
+      await terminal.markdown(output)
+    } else {
+      await terminal.line(output)
     }
   }
 

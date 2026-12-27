@@ -482,7 +482,9 @@ had been typed at the prompt. `/reply WIDTH` wraps the quote at another column
 instead, and leaving the quote untouched sends nothing. It is the same quoting
 the reply action in the iOS app uses.
 
-`/cat PATH` displays a local file without attaching it to a message. Markdown
+`/cat PATH|URL` displays a local file or fetches an HTTP or HTTPS URL without
+attaching it to a message. For example, `/cat https://example.org/` reads the
+page as Markdown. Redirect with `> page.md` to save the converted text. Markdown
 uses the terminal renderer. HTML, Word (.docx), EPUB and PDF convert to Markdown,
 JSON displays as an outline, and other text and source files display as written.
 Quote paths containing spaces, for example `/cat "project notes.html"`.

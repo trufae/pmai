@@ -208,6 +208,19 @@ public actor MaiWebFetchService {
     self.maximumCacheEntries = max(1, maximumCacheEntries)
   }
 
+  /// Fetch the full response without creating a paginated tool result or cache entry.
+  package func download(_ url: URL) async throws -> (Data, HTTPURLResponse) {
+    guard let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
+      url.host?.isEmpty == false, url.user == nil, url.password == nil
+    else { throw URLError(.badURL) }
+    var request = URLRequest(url: url)
+    request.timeoutInterval = 30
+    request.setValue("pmai/1.0 (+https://github.com/trufae/pmai)", forHTTPHeaderField: "User-Agent")
+    request.setValue("text/html, text/plain;q=0.9, application/json;q=0.9, */*;q=0.1", forHTTPHeaderField: "Accept")
+    return try await WebFetchDownload(limit: maximumDownloadedBytes)
+      .fetch(request, configuration: configuration)
+  }
+
   /// Compatibility entry point for hosts which only consume rendered text.
   public static func fetchContext(urlString: String) async -> String {
     do {
@@ -244,13 +257,8 @@ public actor MaiWebFetchService {
       guard url.user == nil, url.password == nil else {
         return ToolOutput(text: "Error: URLs with embedded credentials are not supported.", isError: true)
       }
-      var request = URLRequest(url: url)
-      request.timeoutInterval = 30
-      request.setValue("pmai/1.0 (+https://github.com/trufae/pmai)", forHTTPHeaderField: "User-Agent")
-      request.setValue("text/html, text/plain;q=0.9, application/json;q=0.9, */*;q=0.1", forHTTPHeaderField: "Accept")
       do {
-        let (data, http) = try await WebFetchDownload(limit: maximumDownloadedBytes)
-          .fetch(request, configuration: configuration)
+        let (data, http) = try await download(url)
         guard (200..<300).contains(http.statusCode) else {
           return ToolOutput(text: "Error: fetch returned HTTP \(http.statusCode).", isError: true)
         }

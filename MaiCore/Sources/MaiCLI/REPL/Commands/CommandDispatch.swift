@@ -84,7 +84,7 @@ extension MaiCLI {
       return "Only the person at the REPL can switch or manage projects. /longhelp projects describes the commands."
     }
     if command.first == "/cat" {
-      return "Use the Files tool group to read files from an agent."
+      return "Use the Files tools for local files or web_fetch for URLs."
     }
     if command.first == "/cd" {
       return
