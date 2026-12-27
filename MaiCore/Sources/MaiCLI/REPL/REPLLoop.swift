@@ -174,12 +174,12 @@ extension MaiCLI {
       return nil
     }
 
-    var turns: [REPLTurn] {
-      Array(chatTurns.values) + Array(btwTurns.values) + Array(conversationTurns.values)
+    var turns: some Sequence<REPLTurn> {
+      [chatTurns.values, btwTurns.values, conversationTurns.values].joined()
     }
 
     func interruptOperation(for chatID: UUID?) -> (id: REPLInterruptID, cancel: @Sendable () -> Void)? {
-      let turn = turns.filter { chatID == nil || $0.ownerChatID == chatID }
+      let turn = turns.lazy.filter { chatID == nil || $0.ownerChatID == chatID }
         .max { $0.interrupt.rawValue < $1.interrupt.rawValue }
       if let summary, chatID == nil || summary.chatID == chatID,
         summary.interrupt.rawValue > (turn?.interrupt.rawValue ?? 0)
@@ -639,11 +639,11 @@ extension MaiCLI {
     private var promptChatScope: UUID? { usesChatTabs ? session.id : nil }
     private var thenLines: [String] {
       get { pendingThen[promptChatScope, default: []] }
-      set { pendingThen[promptChatScope] = newValue }
+      _modify { yield &pendingThen[promptChatScope, default: []] }
     }
     private var aliasLines: [REPLAliasLine] {
       get { pendingAliases[promptChatScope, default: []] }
-      set { pendingAliases[promptChatScope] = newValue }
+      _modify { yield &pendingAliases[promptChatScope, default: []] }
     }
     // A selected tab can have a different live run from the tab we just left.
     private var activeTurn: REPLTurn? { chatProcessIDs[session.id].flatMap { loop.chatTurns[$0] } }
@@ -710,7 +710,7 @@ extension MaiCLI {
     }
 
     private func tabBar() -> [TerminalChatTabs.Tab] {
-      var workingTabs = Set(loop.turns.map(\.ownerChatID))
+      var workingTabs = Set(loop.turns.lazy.map(\.ownerChatID))
       workingTabs.formUnion(loop.restarts.map(\.turn.ownerChatID))
       if let summary = loop.summary { workingTabs.insert(summary.chatID) }
       return tabs.compactMap { id in
@@ -2975,13 +2975,14 @@ extension MaiCLI {
     }
 
     private func handleConversationCommand(_ name: String, argument: String) async -> Bool {
-      guard case .agent(let pid) = loop.focus, let info = await runtime.supervisor.info(pid) else { return false }
-      let action = argument.split(whereSeparator: \.isWhitespace).first?.lowercased() ?? ""
+      guard case .agent(let pid) = loop.focus else { return false }
+      let action = argument.split(maxSplits: 1, whereSeparator: \.isWhitespace).first?.lowercased() ?? ""
       let rating = MessageRating(rawValue: String(name.dropFirst()))
       let messageActions: Set<String> = ["list", "log", "last", "edit", "del", "delete", "rm", "undo", "trim", "rewind", "pin", "pins", "pinlist", "unpin"]
       guard rating != nil || name == "/copy" || name == "/last" || name == "/continue"
         || (name == "/msg" && messageActions.contains(action))
-        || (name == "/chat" && action == "clear") else { return false }
+        || (name == "/chat" && action == "clear"),
+        let info = await runtime.supervisor.info(pid) else { return false }
       if info.externalSessionID != nil, rating != nil || name == "/continue"
         || (name != "/copy" && name != "/last" && !["list", "log", "last", "pins", "pinlist"].contains(action)) {
         await terminal.note("ACP subagent conversations are read-only. Their parent controls new work.")
@@ -5017,16 +5018,29 @@ extension MaiCLI {
       guard let argument = await resolveCommandArgument(
         name, submittedArgument: submittedArgument, promptShortcut: promptShortcut)
       else { return false }
-      let commandText = argument == submittedArgument ? text : "\(name) \(argument)"
-      if name == "/app" {
+      switch name {
+      case "/app":
         await launchChatApp(argument)
         return false
-      }
-      if name == "/shell" {
+      case "/shell":
         await openShell(argument)
         return false
-      }
-      if name == "/reset", argument.isEmpty {
+      case "/remote":
+        await handleRemote(argument)
+        return false
+      case "/view":
+        await handleViewCommand(argument)
+        await releaseIfIdle(workspace: workspace)
+        return false
+      case "/voice":
+        await handleVoice(argument)
+        await releaseIfIdle(workspace: workspace)
+        return false
+      case "/btw":
+        await startBTW(argument)
+        await releaseIfIdle(workspace: workspace)
+        return false
+      case "/reset" where argument.isEmpty:
         if configuration == nil || services.configurationPath == nil {
           await terminal.line("error: No writable configuration is active.", to: .standardError)
         } else {
@@ -5037,13 +5051,7 @@ extension MaiCLI {
         await refreshStatus()
         await releaseIfIdle(workspace: workspace)
         return false
-      }
-      if name == "/view" {
-        await handleViewCommand(argument)
-        await releaseIfIdle(workspace: workspace)
-        return false
-      }
-      if name == "/history" {
+      case "/history":
         do {
           await terminal.line(try REPLHistoryCommand.run(argument, editor: editor))
         } catch {
@@ -5051,18 +5059,16 @@ extension MaiCLI {
         }
         await releaseLocalInput()
         return false
+      default:
+        break
       }
-      if name == "/remote" {
-        await handleRemote(argument)
-        return false
-      }
-      let editFields = argument.split(maxSplits: 1, whereSeparator: \.isWhitespace)
-      let editsQueue = name == "/edit" && editFields.first?.lowercased() == "queue"
+
+      let editFields = name == "/edit" ? argument.split(maxSplits: 1, whereSeparator: \.isWhitespace) : []
+      let editsQueue = editFields.first?.lowercased() == "queue"
       if name == "/queue" || editsQueue {
         echo = nil
         let main = await mainProcess()
-        let queueArgument = editsQueue ? (["edit"] + editFields.dropFirst().map(String.init)).joined(separator: " ")
-          : argument
+        let queueArgument = editsQueue ? (editFields.count == 2 ? "edit \(editFields[1])" : "edit") : argument
         await handleQueue(queueArgument, main: main)
         return false
       }
@@ -5184,16 +5190,6 @@ extension MaiCLI {
         await releaseIfIdle(workspace: workspace)
         return false
       }
-      if name == "/voice" {
-        await handleVoice(argument)
-        await releaseIfIdle(workspace: workspace)
-        return false
-      }
-      if name == "/btw" {
-        await startBTW(argument)
-        await releaseIfIdle(workspace: workspace)
-        return false
-      }
       // Every other command runs now. What it changes and the running
       // turn meet as noteTurnEffects describes, with a note, not a wait.
       #if os(macOS) || os(Linux)
@@ -5253,6 +5249,7 @@ extension MaiCLI {
         return false
       }
 
+      let commandText = argument == submittedArgument ? text : "\(name) \(argument)"
       let result = await executeCommand(commandText, name: name, argument: argument, resumeInput: true)
       // A cancellation has an ordered interrupt event waiting behind this
       // command. It releases the prompt when the command unwinds.
