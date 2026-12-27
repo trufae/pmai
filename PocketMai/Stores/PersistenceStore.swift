@@ -706,79 +706,36 @@ final class PersistenceStore: @unchecked Sendable {
     _ conversations: [Conversation], retaining retained: Set<UUID> = [],
     completion: (@Sendable () -> Void)? = nil
   ) {
-    if conversations.contains(where: { $0.historyWindow != nil }) {
-      saveLoadedConversations(
-        conversations, summaries: conversations.map(ConversationSummary.init),
-        retaining: retained, completion: completion)
-      return
-    }
-    let snapshot = conversations
-    let delay = debounce
-    writeQueue.async { [weak self] in
-      guard let self else { return }
-      self.prepareForAccess()
-      let localStorage = self.localStorageURLs
-      let iCloudStorage = self.iCloudStorageURLs()
-      let localConversations = snapshot.filter { $0.folderID != ConversationFolder.iCloudID }
-      let iCloudConversations = snapshot.filter { $0.folderID == ConversationFolder.iCloudID }
-      self.pendingConversations?.cancel()
-      let item = DispatchWorkItem { [weak self] in
-        defer { completion?() }
-        guard let self else { return }
-        defer { self.pendingConversations = nil }
-        let localChanged = localConversations
-        let iCloudChanged = iCloudConversations
-        let persistedLocal = self.persistConversations(
-          localChanged,
-          summaries: localConversations.map(ConversationSummary.init),
-          storage: localStorage,
-          writeIndex: true,
-          retaining: retained
-        )
-        let persistedICloud = self.persistConversations(
-          iCloudChanged,
-          summaries: iCloudConversations.map(ConversationSummary.init),
-          storage: iCloudStorage,
-          writeIndex: true,
-          retaining: retained
-        )
-        if persistedLocal && persistedICloud {
-          Self.persistLaunchConversationCache(
-            snapshot.map(ConversationSummary.init),
-            to: self.launchConversationCacheURL)
-        }
-      }
-      self.pendingConversations = item
-      self.writeQueue.asyncAfter(deadline: .now() + delay, execute: item)
-    }
+    saveLoadedConversations(conversations, summaries: nil, retaining: retained, completion: completion)
   }
 
   func saveLoadedConversations(
     _ conversations: [Conversation],
-    summaries: [ConversationSummary],
+    summaries: [ConversationSummary]?,
     retaining retained: Set<UUID> = [],
     completion: (@Sendable () -> Void)? = nil
   ) {
-    let conversationSnapshot = conversations.filter { $0.historyWindow == nil }
-    let summarySnapshot = summaries
-    let delay = debounce
     writeQueue.async { [weak self] in
       guard let self else { return }
-      self.prepareForAccess()
-      let localStorage = self.localStorageURLs
-      let iCloudStorage = self.iCloudStorageURLs()
-      let localConversations = conversationSnapshot.filter {
-        $0.folderID != ConversationFolder.iCloudID
-      }
-      let iCloudConversations = conversationSnapshot.filter {
-        $0.folderID == ConversationFolder.iCloudID
-      }
-
       self.pendingConversations?.cancel()
       let item = DispatchWorkItem { [weak self] in
         defer { completion?() }
         guard let self else { return }
         defer { self.pendingConversations = nil }
+        // Only the winning save builds previews and partitions the snapshot.
+        self.prepareForAccess()
+        let localStorage = self.localStorageURLs
+        let iCloudStorage = self.iCloudStorageURLs()
+        let summarySnapshot = summaries ?? conversations.map(ConversationSummary.init)
+        var localConversations: [Conversation] = []
+        var iCloudConversations: [Conversation] = []
+        for conversation in conversations where conversation.historyWindow == nil {
+          if conversation.folderID == ConversationFolder.iCloudID {
+            iCloudConversations.append(conversation)
+          } else {
+            localConversations.append(conversation)
+          }
+        }
         let persistedLocal = self.persistConversations(
           localConversations,
           summaries: summarySnapshot.filter { $0.folderID != ConversationFolder.iCloudID },
@@ -800,7 +757,7 @@ final class PersistenceStore: @unchecked Sendable {
         }
       }
       self.pendingConversations = item
-      self.writeQueue.asyncAfter(deadline: .now() + delay, execute: item)
+      self.writeQueue.asyncAfter(deadline: .now() + self.debounce, execute: item)
     }
   }
 
