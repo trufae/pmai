@@ -177,6 +177,11 @@ def main():
                 def wait_for(text):
                     return expect_pty(master, process, output, text, 20)
 
+                def wait_approval(tool):
+                    request = wait_for(f"wants to run confirm tool '{tool}'")
+                    wait_for('approve [y/a/s/t/n/e/c]> ')
+                    return request
+
                 def visible_output():
                     text = output.decode(errors='replace')
                     moves = list(CURSOR_MOVE.finditer(text))
@@ -260,7 +265,7 @@ def main():
                         wait_for('1 waiting')
                         send('/queue force main\n')
                         assert user_texts() == ['approval']
-                        wait_for("wants to run confirm tool 'files_write'")
+                        wait_approval('files_write')
                         send('/queue force\n')
                         wait_for('No queued prompts')
                         send('/queue push slow\n')
@@ -302,7 +307,7 @@ def main():
                             if choice == 'hurry-child':
                                 assert next_request(requests)['model'] == 'worker'
                         elif choice == 'hurry-approval':
-                            wait_for("wants to run confirm tool 'files_write'")
+                            wait_approval('files_write')
                         send('/hurry\n')
                         finals = [next_request(requests) for _ in range(2 if choice == 'hurry-child' else 1)]
                         for request in finals:
@@ -476,11 +481,11 @@ def main():
                         prompt = 'background' if choice == 'hey-background' else 'subagent'
                         send(prompt + '\n')
                         assert user_texts() == [prompt]
-                        wait_for("wants to run confirm tool 'subagent_start'")
+                        wait_approval('subagent_start')
                         send('y\n')
                         started = [next_request(requests) for _ in range(2 if prompt == 'background' else 1)]
                         assert any(r['model'] == 'worker' for r in started), started
-                        wait_for("wants to run confirm tool 'files_write'")
+                        wait_approval('files_write')
                         send('@* /hey use x > y | z\n')
                         replacements = [next_request(requests) for _ in range(2)]
                         assert sorted(r['model'] for r in replacements) == ['smoke', 'worker'], replacements
@@ -523,7 +528,7 @@ def main():
                         send(prompt + '\n')
                         assert user_texts() == ['earlier exchange', prompt]
                         if choice == 'hey-approval':
-                            wait_for("wants to run confirm tool 'files_write'")
+                            wait_approval('files_write')
                         if choice == 'hey-shell':
                             child_pid = shell_pid()
                         chat_path, = (project_storage(root / 'home', root) / 'chats').glob('*.json')
@@ -580,12 +585,12 @@ def main():
                         send(prompt + '\n')
                         assert user_texts() == [prompt]
                         if prompt != 'approval':
-                            wait_for("wants to run confirm tool 'subagent_start'")
+                            wait_approval('subagent_start')
                             send('y\n')
                             models = sorted(next_request(requests)['model']
                                             for _ in range(2 if prompt == 'background' else 1))
                             assert models == (['smoke', 'worker'] if prompt == 'background' else ['worker']), models
-                        approval = wait_for("wants to run confirm tool 'files_write'")
+                        approval = wait_approval('files_write')
                         if prompt == 'background':
                             pid = re.search(r'agent#(\d+) wants', approval)[1]
                             send(f'/jobs focus {pid}\n')

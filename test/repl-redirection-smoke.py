@@ -170,11 +170,13 @@ def main():
             wait('pipe exited with status')
             submit(b'/version > after-cancel.txt')
             assert (root / 'after-cancel.txt').read_text() == version
-            submit(b'. "nes\tso\t')
+            os.write(master, b'. "nes\tso\t\r')
+            wait('✓ took')
             submit(b'/copy completion\t')
             assert (root / 'completion reply.txt').read_text() == 'Hello from MaiCore: TAB COMPLETED PROMPT\n'
             submit(b'/cd nes\t')
-            submit(b'. so\t')
+            os.write(master, b'. so\t\r')
+            wait('✓ took')
             submit(b'/cd ..')
             os.write(master, b'/exit\r')
             read_pty(master, pending, .5)

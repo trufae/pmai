@@ -270,6 +270,10 @@ def main():
                 os.write(master, (text + '\r').encode())
             def expect(text):
                 return expect_pty(master, process, pending, canonical(text), 20)
+            def finished(text):
+                expect(text)
+                expect('✓ took')
+
             try:
                 expect('> ')
                 # /vdb must keep the REPL reader parked while asking for access.
@@ -286,7 +290,7 @@ def main():
                     expect('follow symlink from')
                     expect('approve [y/a/s/n/c]> ')
                     send(answer)
-                    expect(final)
+                    finished(final)
                     if answer == 'y':
                         assert 'EXTERNAL SECRET' in json.dumps(requests[-1]), requests[-1]
                     else:
@@ -306,21 +310,21 @@ def main():
                 expect('yolo')
                 assert len(requests) == 1, requests
                 send('y')
-                expect('FIRST FINISHED')
+                finished('FIRST FINISHED')
                 enqueue(call('files_read', path='private/secret.txt'), 'SECOND FINISHED')
                 send('Read again')
-                expect('answer y (yes, this access)')
+                expect('approve [y/a/s/n/c]> ')
                 send('n')
-                expect('SECOND FINISHED')
+                finished('SECOND FINISHED')
                 assert 'was not approved' in json.dumps(requests[-1]), requests[-1]
 
                 # The default hidden rule also asks on every access.
                 for answer, final in [('y', 'HIDDEN FIRST'), ('n', 'HIDDEN SECOND')]:
                     enqueue(call('files_read', path='.env'), final)
                     send('Read hidden')
-                    expect('answer y (yes, this access)')
+                    expect('approve [y/a/s/n/c]> ')
                     send(answer)
-                    expect(final)
+                    finished(final)
                 assert 'was not approved' in json.dumps(requests[-1]), requests[-1]
 
                 # Prompt-named external paths get a grant and teach /path.
@@ -329,9 +333,10 @@ def main():
                 answers.put({'role': 'assistant', 'content': 'GRANT FINISHED'})
                 send('Inspect ' + str(base / 'outside.txt'))
                 expect("tool 'files_path_access'")
+                expect('approve [y/a/s/n/c]> ')
                 send('y')
                 expect('Use /path to review, deny, or require prompts')
-                expect('GRANT FINISHED')
+                finished('GRANT FINISHED')
                 send('/path')
                 expect(f'allow {base / "outside.txt"} [session grant]')
                 send('/path del ' + str(base / 'outside.txt'))
@@ -345,10 +350,10 @@ def main():
                 send('Read private')
                 expect('approve [y/a/s/n/c]> ')
                 send('s')
-                expect('SESSION PATH YOLO')
+                finished('SESSION PATH YOLO')
                 enqueue(call('files_read', path='.env'), 'SESSION HIDDEN YOLO')
                 send('Read hidden')
-                expect('SESSION HIDDEN YOLO')
+                finished('SESSION HIDDEN YOLO')
                 assert 'HIDDEN SECRET' in json.dumps(requests[-1]), requests[-1]
                 assert settings.read_bytes() == saved_settings
                 assert config.read_bytes() == saved_config
@@ -360,7 +365,7 @@ def main():
                 send('Read private')
                 expect('approve [y/a/s/t/n/e/c]> ')
                 send('s')
-                expect('SESSION TOOL YOLO')
+                finished('SESSION TOOL YOLO')
                 assert settings.read_bytes() == saved_settings
                 assert config.read_bytes() == saved_config
 
@@ -369,7 +374,7 @@ def main():
                 expect(f'Files policy: deny {root / "private"}')
                 enqueue(call('files_read', path='private/secret.txt'), 'SESSION DENIED')
                 send('Read private')
-                expect('SESSION DENIED')
+                finished('SESSION DENIED')
                 assert 'Files access denied' in json.dumps(requests[-1]), requests[-1]
                 send('/path ask private')
                 expect(f'Files policy: ask {root / "private"}')
