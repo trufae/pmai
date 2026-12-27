@@ -339,7 +339,7 @@ extension MaiCLI {
     private var voicePID: AgentPID?
     private var voiceChatID: UUID?
     private var voiceHistory: [AgentMessage] = []
-    private var voiceContextCount = 0
+    private var voiceContextCount: Int?
     private var voiceDiscardAfterCancel = false
     private var activityWasInterrupted = false
     private var visibleChatID: UUID
@@ -4385,13 +4385,17 @@ extension MaiCLI {
       if pid == voicePID {
         switch outcome {
         case .success(let result):
-          voiceHistory = Array(result.transcript.dropFirst(voiceContextCount))
-          await voiceSession?.updateContext(result.transcript)
+          if let voiceContextCount {
+            voiceHistory = Array(result.transcript.dropFirst(voiceContextCount))
+            await voiceSession?.updateContext(result.transcript)
+          }
           await voiceSession?.finishReply()
         case .failure(let error):
-          voiceHistory = AgentTranscriptEditor.answeringUnansweredToolCalls(
-            in: Array(await runtime.supervisor.transcript(pid).dropFirst(voiceContextCount)),
-            reason: "the voice reply was cancelled")
+          if let voiceContextCount {
+            voiceHistory = AgentTranscriptEditor.answeringUnansweredToolCalls(
+              in: Array(await runtime.supervisor.transcript(pid).dropFirst(voiceContextCount)),
+              reason: "the voice reply was cancelled")
+          }
           if voiceDiscardAfterCancel { await voiceSession?.finishReply() }
           else { await voiceSession?.finishReply(error: error.localizedDescription) }
         }
@@ -6019,6 +6023,13 @@ extension MaiCLI {
         try await restoreChatConfiguration(
           previous: previousSession,
           isNewChat: !previousWorkspace.chats.contains { $0.id == session.id })
+        if name == "/chat", fields.count == 2, fields.first?.lowercased() == "context",
+          fields.last == "reset", voiceChatID == session.id, session.sessionID != previousSession.sessionID {
+          voiceHistory = []
+          // A reply already in flight must not restore the old context on completion.
+          voiceContextCount = nil
+          await voiceSession?.updateContext([])
+        }
       } catch {
         session = previousSession
         workspace = previousWorkspace

@@ -228,6 +228,19 @@ def main():
                 wait('Set voice.language')
                 send('/view off\n')
                 wait('> ')
+                send('/chat context reset\n')
+                wait('Context reset to instructions')
+                send('/voice record\n')
+                wait('walkie-talkie · listening')
+                read_pty(master, output, .25)
+                send('/voice send\n')
+                reset = request('voice-two', voice=True)
+                assert [m['content'] for m in reset['messages'] if m['role'] == 'user'] == ['voice-two'], reset
+                wait('Reply to voice-two.')
+                wait('walkie-talkie · paused')
+                send('remember jade\n')
+                request('remember jade')
+                wait('Reply to remember jade.')
                 send('/voice off\n/voice realtime\n')
                 wait('realtime · listening')
                 request('voice-two', voice=True)  # Energy followed by silence commits without a key.
@@ -244,7 +257,8 @@ def main():
                 # Clearing idle jobs must preserve the voice agent and its parent.
                 send('/jobs clear\n/voice send\n')
                 background = request('voice-two', voice=True)
-                assert any(m['content'] == 'remember sapphire' for m in background['messages']), background
+                assert any(m['role'] == 'system' and 'OWNER_RULES' in str(m['content']) for m in background['messages']), background
+                assert not any('remember jade' in str(m['content']) for m in background['messages']), background
                 wait('voice_agents')
                 wait('test.voice [')
                 wait('Reply to voice-two.')

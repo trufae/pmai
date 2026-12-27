@@ -2443,7 +2443,8 @@ no chat vocabulary. Restart voice after changing settings.
 The voice process appears in `/subagents` and `/jobs`; `/subagents PID` opens its
 text conversation. Voice inherits the starting chat's instructions and tools,
 but keeps its own exchanges separate from text history and active text goals.
-Its `voice_agents` tool can inspect complete transcripts of the
+`/chat context reset` in the starting chat also resets the active voice agent’s
+working context without stopping capture. Its `voice_agents` tool can inspect complete transcripts of the
 text agent and sibling workers in the same conversation; `voice_message` queues
 user-requested tasks/corrections for them. Messages to idle agents stay queued
 until their next turn. Voice exchanges are saved with the conversation's subagents.
