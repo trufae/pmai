@@ -200,7 +200,10 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
   private var viewTextPane: TerminalTextSelection.Pane?
   private var paintedViewRows: [String] = []
   private var active = false
-  private var resizeSource: (any DispatchSourceProtocol)?
+  private var resizeTimer: DispatchSourceTimer?
+  #if !os(Windows)
+  private var resizeSource: DispatchSourceSignal?
+  #endif
   private var activitySource: DispatchSourceTimer?
   private var activityInterval: DispatchTimeInterval = .seconds(1)
   private var animatingStatus = false
@@ -1281,8 +1284,12 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     refreshSize()
     setCursorHidden(false)
     if view?.source == .diffs || view?.source == .jobs { stopViewTask() }
+    resizeTimer?.cancel()
+    resizeTimer = nil
+    #if !os(Windows)
     resizeSource?.cancel()
     resizeSource = nil
+    #endif
     activitySource?.cancel()
     activitySource = nil
     if ui.mode == .buffer {
@@ -3160,18 +3167,24 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
   }
 
   private func watchResizes() {
-    #if os(Windows)
-      // The console sends no resize signal, so a timer looks for size changes.
-      let source = DispatchSource.makeTimerSource(queue: .global())
-      source.schedule(deadline: .now() + .seconds(1), repeating: .seconds(1))
-      source.setEventHandler { [weak self] in self?.resizedIfNeeded() }
-    #else
+    // The input thread can be parked between prompts. Check geometry even
+    // then, including when a PTY changes size without delivering SIGWINCH.
+    let queue = DispatchQueue(label: "pmai.resize", qos: .userInteractive)
+    let timer = DispatchSource.makeTimerSource(queue: queue)
+    timer.schedule(deadline: .now() + .seconds(1), repeating: .seconds(1))
+    timer.setEventHandler { [weak self] in self?.resizedIfNeeded() }
+    resizeTimer = timer
+    timer.resume()
+    #if !os(Windows)
       signal(SIGWINCH, SIG_IGN)
-      let source = DispatchSource.makeSignalSource(signal: SIGWINCH, queue: .global())
-      source.setEventHandler { [weak self] in self?.resizedIfNeeded() }
+      let source = DispatchSource.makeSignalSource(signal: SIGWINCH, queue: queue)
+      source.setEventHandler { [weak self] in
+        guard let self else { return }
+        self.lock.withLock { self.refreshSize(invalidated: true) }
+      }
+      resizeSource = source
+      source.resume()
     #endif
-    source.resume()
-    resizeSource = source
   }
 
   func resizedIfNeeded() {
@@ -3180,16 +3193,30 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
 
   /// Called under `lock` before drawing: SIGWINCH delivery can lag behind a
   /// keystroke, streamed output, or an animation tick during a window drag.
-  private func refreshSize() {
-    TerminalConversationScope.$id.withValue(nil) { refreshVisibleSize() }
+  private func refreshSize(invalidated: Bool = false) {
+    TerminalConversationScope.$id.withValue(nil) { refreshVisibleSize(invalidated: invalidated) }
   }
 
-  private func refreshVisibleSize() {
+  private func refreshVisibleSize(invalidated: Bool) {
     guard active else { return }
     let previousRows = rows
     let previousColumns = columns
     measure()
-    guard rows != previousRows || columns != previousColumns else { return }
+    guard rows != previousRows || columns != previousColumns else {
+      // A shrink and restore can coalesce into one signal. The emulator
+      // may have discarded rows even though the dimensions match again.
+      guard invalidated else { return }
+      if ui.mode == .buffer {
+        redrawBuffer()
+      } else {
+        // Leave the saved transcript cursor alone on a late signal.
+        paintedPanelRows = []
+        drawStatusRow()
+        drawInputRows()
+        placeCaret()
+      }
+      return
+    }
     scrollbarDrag = nil
     clampInputRows()
     if ui.mode == .buffer {

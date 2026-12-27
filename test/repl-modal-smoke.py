@@ -152,8 +152,21 @@ def main():
                         send('<<END\rfirst line\r')
                         wait('...> ')
                     # An unfinished message (including caret position) must survive the modal.
-                    send('draftXZ\x1b[D')
+                    send('draftZ\x1b[DX')
                     wait('draftXZ')
+                    if action == 'deny':
+                        # A shrink can erase the draft even when the terminal is
+                        # back at its original size by the time SIGWINCH arrives.
+                        # The provider is still waiting for release.
+                        output.clear()
+                        for height in (12, 24):
+                            fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack('HHHH', height, 64, 0, 0))
+                        os.kill(process.pid, signal.SIGWINCH)
+                        deadline = time.monotonic() + 10
+                        while True:
+                            frame = expect_pty(master, process, output, 'draftXZ', deadline - time.monotonic())
+                            if re.findall(r'\x1b\[(\d+);\d+H', frame)[-1:] == ['24']:
+                                break
                     if action == 'search':
                         send('\x12')
                         wait('reverse-i-search')
