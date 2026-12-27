@@ -331,6 +331,8 @@ extension MaiCLI {
     private let supervisorUpdates = REPLSupervisorUpdates()
     private let progressClock = ContinuousClock()
     private var nextSubagentSave = ContinuousClock.now
+    private var pendingChildUpdates = Set<AgentPID>()
+    private var delayedSave: Task<Void, Never>?
     private var loop = REPLLoop()
     private var voiceSession: VoiceSession?
     private var voiceID = UUID()
@@ -592,6 +594,7 @@ extension MaiCLI {
       services.modelCatalog.cancel()
       services.voiceCatalog.cancel()
       supervisorFeed?.cancel()
+      delayedSave?.cancel()
       continuation.finish()
       await services.approvalHandler.setPrompter(nil)
       await services.approvalHandler.setCompactionPrompter(nil)
@@ -1897,6 +1900,13 @@ extension MaiCLI {
       dropped -= session.subagents.count
       for var chat in workspace.chats
       where chat.id != session.id && restoredChatIDs.contains(chat.id) {
+        guard chat.subagents.contains(where: { !known.contains($0.runID) }) else { continue }
+        // A page cannot be committed. Only hydrate affected, inactive chats.
+        do { chat = try MaiCLI.loadWorkspaceChat(chat, from: store, complete: true) }
+        catch {
+          await terminal.line("Could not clear jobs in \(chat.title): \(error.localizedDescription)", to: .standardError)
+          continue
+        }
         let before = chat.subagents.count
         chat.subagents.removeAll { !known.contains($0.runID) }
         if before != chat.subagents.count {
@@ -3852,6 +3862,7 @@ extension MaiCLI {
     private func requestExit() async -> Bool {
       loop.beginExit()
       supervisorFeed?.cancel()
+      delayedSave?.cancel()
       // The input reader has stopped. Give cancelled turns a chance to
       // settle, but a provider ignoring cancellation cannot own the tty.
       if loop.hasTurns {
@@ -4074,21 +4085,30 @@ extension MaiCLI {
         // Background children may finish after the main turn. Save their
         // progress at most once a second, and always flush completions and
         // attention. Saving every change makes 80 agents starve typed input.
+        if batch.hasChildren { pendingChildUpdates.formUnion(batch.changedPIDs) }
         let saveDue = progressClock.now >= nextSubagentSave
-        if batch.hasChildren, batch.needsAttention || !batch.finished.isEmpty || saveDue
-        {
+        if !pendingChildUpdates.isEmpty, batch.needsAttention || !batch.finished.isEmpty || saveDue {
+          delayedSave?.cancel()
+          delayedSave = nil
           nextSubagentSave = progressClock.now.advanced(by: .seconds(1))
           let tree = await runtime.supervisor.tree()
           var roots = Set<AgentPID>()
-          for pid in batch.changedPIDs {
+          for pid in pendingChildUpdates {
             var current = tree.info(pid)
             while let parent = current?.parent { current = tree.info(parent) }
             if let root = current?.pid { roots.insert(root) }
           }
+          pendingChildUpdates.removeAll(keepingCapacity: true)
           let changedChats = Set(chatProcessIDs.compactMap { roots.contains($0.value) ? $0.key : nil })
           await recordSubagents(only: changedChats)
           workspace.upsert(session.chat, selecting: true)
           await saveWorkspace(&workspace, store: store, terminal: terminal, background: true, keepingTabs: tabs)
+        } else if !pendingChildUpdates.isEmpty, delayedSave == nil {
+          // A blocked child may send no further events to flush this batch.
+          delayedSave = Task { [continuation, nextSubagentSave] in
+            try? await Task.sleep(until: nextSubagentSave, clock: .continuous)
+            if !Task.isCancelled { continuation.yield(.supervisor) }
+          }
         }
         await refreshStatus()
       }
