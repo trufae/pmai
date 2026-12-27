@@ -56,13 +56,16 @@ public final class OpenAICompatibleProvider: StoredChatCompletionProvider, @unch
     self.configuration = configuration
     hasSessionOverride = session != nil
     regularSession = session ?? configuration.httpTransport.makeSession()
+    var capabilities: ProviderCapabilities = [
+      .streaming, .nativeToolCalling, .imageInput, .audioInput, .reasoning,
+      .structuredOutput, .backgroundCompaction,
+    ]
+    if ThinkingBudgetSupport(provider: "\(configuration.id.rawValue) \(configuration.displayName)",
+      baseURL: configuration.baseURL.absoluteString) != .unavailable {
+      capabilities.insert(.thinkingBudget)
+    }
     descriptor = ProviderDescriptor(
-      id: configuration.id,
-      displayName: configuration.displayName,
-      capabilities: [
-        .streaming, .nativeToolCalling, .imageInput, .audioInput, .reasoning,
-        .structuredOutput, .backgroundCompaction,
-      ])
+      id: configuration.id, displayName: configuration.displayName, capabilities: capabilities)
   }
 
   public func complete(

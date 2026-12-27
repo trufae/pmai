@@ -36,6 +36,8 @@ public struct ProviderCapabilities: OptionSet, Codable, Hashable, Sendable {
   public static let managedToolLoop = ProviderCapabilities(rawValue: 1 << 10)
   /// Can summarize on a separate provider connection while a turn is active.
   public static let backgroundCompaction = ProviderCapabilities(rawValue: 1 << 11)
+  /// Accepts an independent token budget for reasoning.
+  public static let thinkingBudget = ProviderCapabilities(rawValue: 1 << 12)
 }
 
 public struct ProviderDescriptor: Codable, Equatable, Sendable {
