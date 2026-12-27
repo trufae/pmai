@@ -386,7 +386,6 @@ extension MaiCLI {
       ("/last", "Show the latest assistant reply"),
       ("/longhelp [COMMAND]", "Show detailed usage and examples"),
       ("/mcp", "Manage MCP servers"),
-      ("/mcps", "List MCP servers"),
       ("/memory", "Show, edit, learn, or scope project memory"),
       ("/model [FLAG] [MODEL]", "Select chat or task models"),
       ("/models [PROVIDER] [FILTERS]", "Browse available models"),
@@ -535,7 +534,7 @@ extension MaiCLI {
     case "ps": return psHelp
     case "view": return viewHelp
     case "git": return gitHelp
-    case "mcp", "mcps": return mcpCommandHelp
+    case "mcp": return mcpCommandHelp
     #if os(macOS) || os(Linux)
     case "box": return BoxCLI.help
     #endif
@@ -1122,7 +1121,8 @@ extension MaiCLI {
 
   static let mcpCommandHelp: String = """
     MCP commands:
-      /mcp list                Show configured servers and connection state (default)
+      /mcp                     In buffer mode, Space toggles a server globally, Enter opens its tools
+      /mcp list                Show configured servers and connection state
       /mcp info [ID]           Show server details, tool help and call counts; all servers if omitted
       /mcp enable ID           Connect a saved server and enable it at startup
       /mcp disable ID          Disconnect a server and keep its saved configuration disabled
@@ -1170,7 +1170,7 @@ extension MaiCLI {
     /edit delegation         Edit the brief template child agents receive
     /edit worker             Edit the instructions of the derived worker agent
     /edit config             Edit the active configuration file
-    /edit mcps               Edit the MCP server list as JSON (alias: /mcp edit or /mcps edit)
+    /edit mcps               Edit the MCP server list as JSON (alias: /mcp edit)
     /edit chat              Edit the whole conversation context; preserve originals
     /edit chat N|MESSAGE_ID  Edit a conversation message (same as /msg edit N)
     /edit queue [last|INDEX] Edit a queued message (same as /queue edit)

@@ -169,7 +169,7 @@ extension MaiCLI {
     let editTargets = [
       "/provider": "provider",
       "/agent": "agent", "/agents": "agent",
-      "/mcp": "mcp", "/mcps": "mcps",
+      "/mcp": "mcp",
     ]
     let editArguments = argument.split(maxSplits: 1, whereSeparator: \.isWhitespace)
     if let target = editTargets[parts[0]], editArguments.first?.lowercased() == "edit" {
@@ -433,16 +433,6 @@ extension MaiCLI {
     case "/mcp":
       await handleMCPCommand(
         argument,
-        session: &session,
-        runtime: runtime,
-        plugins: plugins,
-        configuration: &configuration,
-        configurationPath: services.configurationPath,
-        catalogs: &catalogs,
-        terminal: terminal)
-    case "/mcps":
-      await handleMCPCommand(
-        "list",
         session: &session,
         runtime: runtime,
         plugins: plugins,

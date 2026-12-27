@@ -331,7 +331,7 @@ else:
     assert value == []
 path.write_text(json.dumps(value))
 ''')
-            output = run(['/agent edit', '/agents edit summary', '/mcp edit', '/mcps edit'],
+            output = run(['/agent edit', '/agents edit summary', '/mcp edit', '/edit mcps'],
                          env={'EDITOR': f'python3 {catalog_editor}'})
             assert output.count('MCP configuration saved.') == 2, output
             saved = json.loads(config.read_text())

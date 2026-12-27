@@ -998,59 +998,35 @@ extension MaiCLI {
       }
     }
 
-    private func showToolPicker(skills: [AgentSkill]?, on screen: TerminalScreen) async -> Bool {
+    private func showToolPicker(_ root: REPLToolPicker, on screen: TerminalScreen) async -> Bool {
       defer { screen.closeDialog() }
-      let groups: [ToolGroupDefinition]
-      do {
-        groups = try await toolGroupCatalog(runtime: runtime, plugins: plugins, configuration: configuration)
-          .filter { !$0.toolNames.isEmpty }
-      } catch {
-        await terminal.line("error: \(error.localizedDescription)", to: .standardError)
-        return false
+      if case .groups = root {
+        do { _ = try await toolGroupCatalog(runtime: runtime, plugins: plugins, configuration: configuration) }
+        catch {
+          await terminal.line("error: \(error.localizedDescription)", to: .standardError)
+          return false
+        }
       }
       let restriction = await runtime.toolsAreEnabled()
         ? (await runtime.internetAccessPolicy().isOffline ? " · offline" : "") : " · tools globally off"
-      let tools = await runtime.availableTools()
-      let descriptions = Dictionary(uniqueKeysWithValues: tools.map { ($0.name, $0.description) })
       let usage = await runtime.toolUsageSnapshot()
       var parent: TerminalListPicker?
       var previous: TerminalListPicker?
-      var group: ToolGroupDefinition?
+      var page = root
       while canShowPicker {
-        let agent = session.profile.agentDefinition
-        let modes = agent.toolModes(in: groups, usage: usage)
-        let title: String
-        let rows: [(label: String, edit: String)]
-        let browsingGroups = skills == nil && group == nil
-        if browsingGroups {
-          title = "Tool groups for \(session.profile.agentID)"
-          rows = groups.map { group in
-            let summary = AgentToolModeSummary(names: group.toolNames, modes: modes)
-            let policy = agent.toolPolicy.groupMode(for: group)
-              ?? (group.sourceID == "mcp" ? agent.toolPolicy.groups["mcp"] : nil)
-            let enabled = policy.map { $0 != .disabled } ?? (group.sourceID == "mcp"
-              || agent.toolGroupNames.contains(group.id) || agent.toolGroupNames.contains(group.catalogID))
-            let status = enabled ? "on" : "off"
-            let action = enabled ? "disable" : "enable"
-            let label = "\(group.catalogID) · default \(status) · \(summary.enabled)/\(summary.total) enabled · \(group.displayName)"
-            return (label, "\(action) group:\(group.catalogID)")
-          }
-        } else {
-          title = group?.catalogID ?? "Skills for \(session.profile.agentID)"
-          let items = skills?.map { ($0.toolName, $0.name, $0.description) }
-            ?? group?.toolNames.sorted().map { ($0, $0, descriptions[$0] ?? "") } ?? []
-          rows = items.map { tool, name, description in
-            let mode = modes[tool] ?? .disabled
-            let mark = mode == .disabled ? "[ ]" : "[x]"
-            let action = mode == .disabled ? "enable" : "disable"
-            return ("\(mark) \(name) · \(mode.rawValue) · \(description)", "\(action) tool:\(tool)")
-          }
+        let title = page.title(agent: session.profile.agentID)
+        let rows = await page.rows(
+          agent: session.profile.agentDefinition, groups: runtime.availableToolGroups(), usage: usage,
+          tools: runtime.availableTools(), servers: configuration?.mcpServers ?? [])
+        guard !rows.isEmpty else {
+          await terminal.line(page.toggle == .server ? "No configured MCP servers." : "No tools available.")
+          break
         }
         let labels = rows.map(\.label)
         var list = previous ?? TerminalListPicker(title: title + restriction, labels: labels, selected: 0,
           returnsOnEscape: parent != nil)
         list.updateLabels(labels)
-        list.toggle = browsingGroups ? .group : .item
+        list.toggle = page.toggle
         let picker = list
         let result: TerminalDialogResult<TerminalListPicker.Choice>? = await presentDialog { editor, screen, cancelled in
           editor.readListDialog(picker, on: screen, keepsOpen: true, cancelled: cancelled) { .submit($0) }
@@ -1060,18 +1036,29 @@ extension MaiCLI {
           guard parent != nil else { break }
           previous = parent
           parent = nil
-          group = nil
+          page = root
           continue
         }
-        if browsingGroups, choice.action == .select {
+        let row = rows[choice.index]
+        if page.toggle != .item, choice.action == .select {
+          guard let group = row.group, !group.toolNames.isEmpty else {
+            screen.showPickerFeedback(row.group == nil ? "Connect the server with Space to see its tools." : "This server has no tools.")
+            previous = screen.activePicker
+            continue
+          }
           parent = screen.activePicker
-          group = groups[choice.index]
+          page = .members(group)
           previous = nil
           continue
         }
-        let edit = rows[choice.index].edit
+        guard let edit = row.edit else {
+          screen.showPickerFeedback("This server is managed outside the configuration.")
+          previous = screen.activePicker
+          continue
+        }
+        let command = page.toggle == .server ? "/mcp" : "/tools"
         let outcome = await TerminalWriter.$dialogFeedback.withValue(screen.showPickerFeedback) {
-          await executeCommand("/tools " + edit, name: "/tools", argument: edit, resumeInput: false)
+          await executeCommand(command + " " + edit, name: command, argument: edit, resumeInput: false)
         }
         if outcome.interrupted { return true }
         previous = screen.activePicker
@@ -5365,10 +5352,16 @@ extension MaiCLI {
         return false
       }
 
-      if canShowPicker, argument.isEmpty, name == "/skills" || name == "/tools", let screen {
-        let skills = await synchronizeSkillTools(runtime: runtime, state: services.skills).catalog.modelInvocable
-        if name == "/tools" || !skills.isEmpty {
-          let interrupted = await showToolPicker(skills: name == "/skills" ? skills : nil, on: screen)
+      if canShowPicker, argument.isEmpty, let screen, ["/skills", "/tools", "/mcp"].contains(name) {
+        let picker: REPLToolPicker?
+        if name == "/mcp" {
+          picker = .servers
+        } else {
+          let skills = await synchronizeSkillTools(runtime: runtime, state: services.skills).catalog.modelInvocable
+          picker = name == "/tools" ? .groups : skills.isEmpty ? nil : .skills(skills)
+        }
+        if let picker {
+          let interrupted = await showToolPicker(picker, on: screen)
           if !interrupted { await releaseIfIdle(workspace: workspace) }
           return false
         }

@@ -18,7 +18,7 @@ struct TerminalListPicker: Sendable {
   private(set) var labels: [String]
   let returnsOnEscape: Bool
   let spaceToggles: Bool
-  enum Toggle: Sendable { case item, group }
+  enum Toggle: Sendable { case item, group, server }
   var toggle: Toggle?
   var editable: Set<Int>
   let deletable: Set<Int>

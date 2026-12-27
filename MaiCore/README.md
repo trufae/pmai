@@ -719,8 +719,8 @@ connection move to the current chat's provider and model, preserving their promp
 task assignments, and other settings. If other saved agents still use it, reassign
 them with `/agent provider ID OTHER` or remove them with `/agent del ID` first.
 Other saved chats keep their connection snapshots; external logins are retained.
-`/provider edit [ID]` and `/agent edit [ID]` also accept the noun first, as do
-`/mcp edit` and `/mcps edit` for `/edit mcps`. `/agents edit` also works.
+`/provider edit [ID]` and `/agent edit [ID]` also accept the noun first, as does
+`/mcp edit` for `/edit mcps`. `/agents edit` also works.
 See `doc/edit.md` for everything `/edit` reaches.
 
 `/help` lists commands and the `$NAME [TEXT]` prompt/skill syntax. Use
@@ -1955,7 +1955,12 @@ PocketMai runs its children this way — each one an isolated run of its own
 tool loop in a Swift task — and `AgentRuntime` uses the same code for the
 children it starts, so an agent behaves the same wherever it is started.
 
-In the `pmai` REPL, `/mcp list` shows configured servers and their live state.
+In buffer mode, `/mcp` opens the server list. Space connects or disconnects
+a configured server for all agents and saves its startup state. Enter or a
+click opens a connected server’s tools. Space, Enter or a click toggles one
+tool for the current agent. Esc returns to the server list.
+
+`/mcp list` shows configured servers and their live state.
 `/mcp info [ID]` shows connection settings, protocol and resource details, and
 the same tool help, exposure modes, and call counts as `/tools show mcp/ID`.
 Omit ID to inspect every server. Disabled servers include saved settings and
@@ -1967,8 +1972,7 @@ Add and connect a stdio server without editing JSON using
 options are needed. `/mcp enable ID` and `/mcp disable ID` reconnect or
 disconnect the complete server tool set and persist the state. `/mcp del ID`
 disconnects the server and deletes its saved configuration and per-agent tool
-references. Run `/help mcp` for the full option list. The legacy `/mcps` spelling
-remains a list alias.
+references. Run `/help mcp` for the full option list.
 
 MCP requests default to 180 seconds for both stdio and Streamable HTTP. Set
 `timeout` on an entry in `mcpServers`, or pass `--timeout SECONDS` when adding

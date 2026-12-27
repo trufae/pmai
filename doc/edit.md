@@ -85,7 +85,7 @@ uses `fgcolor`. Built-in themes include matching bubble colors, and
 | `/edit delegation` | The brief a child agent receives when started. | Immediately. |
 | `/edit worker` | The instructions of the derived worker agent. | Immediately. |
 | `/edit config` | The whole configuration file. | Agent limits and tool-calling strategy immediately; providers, plugins, tools, and MCP servers after a restart. |
-| `/edit mcps`, `/mcp edit`, or `/mcps edit` | The configured MCP server list as JSON. | After a restart. |
+| `/edit mcps` or `/mcp edit` | The configured MCP server list as JSON. | After a restart. |
 | `/edit input` | An empty file for the next message, so a long one is written with the editor's keys instead of at the prompt. | Previewed after the editor closes; choose send, edit, back, or cancel. An empty file sends nothing. |
 | `/edit queue [last\|INDEX]` or `/queue edit [last\|INDEX]` | A pending user message. Buffer mode opens a picker with the newest selected. Use `last` to open it directly or pass an index from `/queue`. | While the message is still queued. |
 | `/edit N` | Message N of this chat as Markdown. | Immediately; attachments are kept. |

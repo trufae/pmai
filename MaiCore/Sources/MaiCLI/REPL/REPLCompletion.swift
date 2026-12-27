@@ -187,7 +187,7 @@ extension MaiCLI {
       "/skills reload", "/skills add ", "/skills edit ", "/skills del ",
       "/skills import ", "/edit skill ", "/help skills",
       "/mcp list", "/mcp info",
-      "/mcp edit", "/mcps edit",
+      "/mcp edit",
       "/mcp add ", "/mcp enable ", "/mcp disable ",
       "/mcp del ",
       "/edit", "/edit prompt", "/edit compact", "/edit config", "/edit mcps",

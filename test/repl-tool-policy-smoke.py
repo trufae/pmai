@@ -54,28 +54,7 @@ def main():
                 folder.mkdir(parents=True)
                 (folder / 'SKILL.md').write_text(
                     f'---\nname: {name}\ndescription: Review {name}\n---\nRead the code.\n')
-            mcp = root / 'mcp.py'
-            mcp.write_text('''import json, sys
-for line in sys.stdin:
-    request = json.loads(line)
-    if "id" not in request:
-        continue
-    method = request["method"]
-    if method == "initialize":
-        result = {"protocolVersion": "2025-11-25", "capabilities": {"tools": {}},
-                  "serverInfo": {"name": "fixture", "version": "1"}}
-    elif method == "tools/list":
-        result = {"tools": [{"name": name, "description": "Test " + name,
-                            "inputSchema": {"type": "object", "properties": {}}}
-                           for name in ("search", "read")]}
-    elif method == "resources/list":
-        result = {"resources": []}
-    elif method == "tools/call":
-        result = {"content": [{"type": "text", "text": "MCP ran"}]}
-    else:
-        result = {}
-    print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": result}), flush=True)
-''')
+            mcp = Path(__file__).resolve().parent / 'fixtures/mcp-tools.py'
             config = root / 'config.json'
             config.write_text(json.dumps({
                 'providers': [{'id': 'local', 'kind': 'openAICompatible',

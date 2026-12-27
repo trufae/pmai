@@ -85,9 +85,12 @@ def main(binary):
     try:
         with tempfile.TemporaryDirectory(prefix='pmai-buffer-') as directory:
             root = Path(directory)
+            mcp = Path(__file__).resolve().parent / 'fixtures/mcp-tools.py'
             config = root / 'config.json'
             config.write_text(json.dumps({
                 'defaultAgent': 'main',
+                'mcpServers': [{'id': 'fixture', 'enabled': False, 'command': sys.executable,
+                                'args': [str(mcp)], 'toolNamePrefix': 'external'}],
                 'providers': [
                     {'id': 'mock', 'kind': 'openAICompatible',
                      'baseURL': f'http://127.0.0.1:{server.server_port}/v1'},
@@ -896,6 +899,24 @@ def main(binary):
                 wait_for('[x] skills_beta')
                 send('\x1b')
                 wait_for('default on · 2/2 enabled')
+                send('\x1b')
+                wait_for('> ')
+                # Server connections are global, member overrides belong to this agent.
+                send('/mcp\r')
+                wait_for('fixture · disabled')
+                send(' ')
+                wait_for('fixture · connected · 2/2 tools enabled')
+                send('\r')
+                wait_for('[x] external::read')
+                send('/search ')
+                wait_for('[ ] external::search')
+                send('\x1b')
+                wait_for('fixture · connected · 1/2 tools enabled')
+                send(' ')
+                wait_for('fixture · disabled')
+                saved = json.loads(config.read_text())
+                assert not saved['mcpServers'][0]['enabled']
+                assert saved['agents'][0]['toolPolicy']['tools']['external::search'] == 'disabled'
                 send('\x1b')
                 wait_for('> ')
                 send('/set\r')
