@@ -193,12 +193,16 @@ def main(binary):
                         screen[row] = CSI.sub('', content).replace('\x1b7', '').replace('\x1b8', '')
                 return bytes(data)
 
-            def wait_for(text):
+            def wait_until(ready, description):
                 deadline = time.monotonic() + 12
-                while text.encode() not in captured:
+                while not ready():
                     assert process.poll() is None, captured.decode(errors='replace')
-                    assert time.monotonic() < deadline, (text, captured.decode(errors='replace'))
+                    assert time.monotonic() < deadline, (description, screen)
                     read_for(.05)
+
+            def wait_for(text):
+                marker = text.encode()
+                wait_until(lambda: marker in captured, text)
                 read_for(.1)
 
             def send(text):
@@ -219,10 +223,11 @@ def main(binary):
                 wait_for('_WRAP_END')
                 assert 'WRAP_START_' in screen[rows - 1] and '_WRAP_END' in screen[rows], screen
                 send('\x1b[A!\x1b[B?')
-                wait_for('?')
+                wait_for('_WRAP_END?')
                 assert '!' in screen[rows - 1] and '?' in screen[rows], screen
                 send('\x03')
                 wait_for('^C')
+                wait_for(root.name + '> ')
                 # Multiline input keeps words together.
                 prompt_width = screen[rows].index('> ') + 2
                 first_word = 'x' * (columns - prompt_width - 6)
@@ -357,7 +362,7 @@ def main(binary):
                     fcntl.ioctl(master, termios.TIOCSWINSZ,
                                 struct.pack('HHHH', rows, columns, 0, 0))
                     os.kill(process.pid, signal.SIGWINCH)
-                    read_for()
+                    wait_until(lambda: any('✔ files_read ' in line for line in output()), 'tool row')
                     compact = [line for line in output() if '✔ files_read ' in line]
                     assert len(compact) == 1, screen
                     # The Activity border reserves two cells on each side.
@@ -496,7 +501,7 @@ def main(binary):
                     ('\x1b[27;5;60~', '\x1b[27;6;62~'),
                 ):
                     send(start)
-                    read_for()
+                    wait_until(lambda: '↑ 0%' in screen[rows - 2], 'scroll to top')
                     assert scrollbar[2] == '44', scrollbar
                     assert 'ROW69' not in '\n'.join(output()), screen
                     assert '↑ 0%' in screen[rows - 2], screen
@@ -506,7 +511,7 @@ def main(binary):
                     read_for()
                     assert output() == top, (top, output())
                     send(end)
-                    read_for()
+                    wait_until(lambda: 'ROW69' in '\n'.join(output()), 'last row')
                     assert 'ROW69' in '\n'.join(output()), screen
                     assert not re.search(r'↑ \d+%', screen[rows - 2]), screen
                     assert 'draft first' in screen[rows - 1] and 'draft last' in screen[rows], screen
@@ -698,11 +703,9 @@ def main(binary):
                                    for row in range(2, rows - 1)), scrollbar_spans
                         # Both edges of a wider scrollbar respond to clicks.
                         send(f'\x1b[<0;{start};2M\x1b[<0;{start};2m')
-                        read_for()
-                        assert scrollbar[2] == '44', scrollbar
+                        wait_until(lambda: scrollbar.get(2) == '44', 'scrollbar at top')
                         send(f'\x1b[<0;{end};{rows-2}M\x1b[<0;{end};{rows-2}m')
-                        read_for()
-                        assert f'Set ui.scrollbar = {width}.' in '\n'.join(output()), screen
+                        wait_until(lambda: f'Set ui.scrollbar = {width}.' in '\n'.join(output()), 'bottom')
                     else:
                         assert not scrollbar_spans, scrollbar_spans
                         previous = output()
@@ -721,11 +724,9 @@ def main(binary):
                         ('\x1b[M' + chr(96) + chr(42) + chr(37),
                          '\x1b[M' + chr(97) + chr(42) + chr(37))):
                     send(up)
-                    read_for()
-                    assert output()[3:] == previous[:-3], (previous, output())
+                    wait_until(lambda: output()[3:] == previous[:-3], 'three rows up')
                     send(down)
-                    read_for()
-                    assert output() == previous, (previous, output())
+                    wait_until(lambda: output() == previous, 'return to previous rows')
                 send('\x0c')
                 read_for()
                 send('\x03')
