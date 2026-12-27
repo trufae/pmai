@@ -153,7 +153,8 @@ public actor ACPServer {
     if incognito {
       var inference = IncognitoChat.agent(provider: agent.provider, model: agent.model,
         instructions: agent.instructions,
-        stream: agent.stream, reasoningEffort: agent.options.reasoningEffort)
+        stream: agent.stream, reasoningEffort: agent.options.reasoningEffort,
+        thinkingBudget: agent.options.thinkingBudget)
       inference.limits = agent.limits
       self.agent = inference
     } else {
@@ -1405,12 +1406,12 @@ public actor ACPServer {
     where !models.contains(where: { $0.id == model }) {
       models.append(.init(model, model.isEmpty ? "Provider default" : model))
     }
-    let effort = definition.options.reasoningEffort ?? ReasoningEffort.automatic.rawValue
-    var efforts = ReasoningEffort.allCases.map {
+    let effort = definition.options.reasoningEffort ?? "default"
+    var efforts = [RemoteSessionOption.Choice("default", "Provider default")] + ReasoningEffort.allCases.map {
       RemoteSessionOption.Choice($0.rawValue, $0.displayName)
     }
     if !efforts.contains(where: { $0.id == effort }) { efforts.append(.init(effort, effort)) }
-    let inferenceOptions: [RemoteSessionOption] = [
+    var inferenceOptions: [RemoteSessionOption] = [
       .init(
         id: "provider", name: "Provider", category: "_provider",
         currentValue: .string(definition.provider.rawValue), choices: providerChoices),
@@ -1421,6 +1422,21 @@ public actor ACPServer {
         id: "reasoning", name: "Reasoning", category: "thought_level",
         currentValue: .string(effort), choices: efforts)
     ]
+    let supportsBudget = providers.first { $0.id == definition.provider }?.capabilities.contains(.thinkingBudget) == true
+    if supportsBudget || definition.options.thinkingBudget != nil {
+      let current = definition.options.thinkingBudget.map(String.init) ?? "default"
+      var choices = [RemoteSessionOption.Choice("default", "Provider default"), .init("0", "Off")]
+      var counts = [1024, 4096, 8192, 16384]
+      if let count = definition.options.thinkingBudget, count > 0, !counts.contains(count) {
+        counts.append(count)
+      }
+      choices += counts.sorted().map { .init(String($0), "\($0) tokens") }
+      inferenceOptions.append(.init(
+        id: "thinking_budget", name: "Thinking budget", category: "_thinking_budget",
+        description: supportsBudget ? "Zero requests thinking off. Clear to use the provider default."
+          : "This provider ignores positive budgets. Reset to clear the saved value.",
+        currentValue: .string(current), choices: choices))
+    }
     if incognito { return inferenceOptions }
     let definitions = await runtime.availableTools()
     let groups = await runtime.availableToolGroups()
@@ -1476,7 +1492,7 @@ public actor ACPServer {
       let key = fields["configId"]?.stringValue, let value = fields["value"],
       var saved = sessions[id]?.saved
     else { throw JSONRPCError.invalidParams("Unknown session or setting") }
-    if incognito, !["provider", "model", "reasoning"].contains(key) {
+    if incognito, !["provider", "model", "reasoning", "thinking_budget"].contains(key) {
       throw JSONRPCError.invalidParams("Only inference settings are available in incognito chat")
     }
     if key == "tools.review" {
@@ -1534,7 +1550,12 @@ public actor ACPServer {
       guard let value = value.stringValue else {
         throw JSONRPCError.invalidParams("Choose an available setting")
       }
-      definition.options.reasoningEffort = value == "automatic" ? nil : value
+      definition.options.reasoningEffort = value == "default" ? nil : value
+    case "thinking_budget":
+      guard let text = value.stringValue, let tokens = ThinkingBudgetSupport.parse(text) else {
+        throw JSONRPCError.invalidParams("Enter a token count or default")
+      }
+      definition.options.thinkingBudget = tokens < 0 ? nil : tokens
     case Self.toolsEnabledOptionID:
       guard let enabled = value.boolValue else {
         throw JSONRPCError.invalidParams("Choose an available setting")

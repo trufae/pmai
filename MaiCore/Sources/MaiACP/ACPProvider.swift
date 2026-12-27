@@ -117,7 +117,8 @@ public actor ACPProvider: ChatProvider {
       if !request.model.isEmpty, request.model != descriptor.id.rawValue {
         try await client.selectModel(request.model)
       }
-      try await client.selectReasoningEffort(request.options.reasoningEffort)
+      try await client.selectReasoningEffort(request.options.effectiveReasoningEffort)
+      try await client.selectThinkingBudget(request.options.thinkingBudget)
       if sessionFile != nil && !configuration.replaceContext && !configuration.replacePrompt {
         let remoteID = try await client.connect()
         try saveSession(remoteID, key: key)

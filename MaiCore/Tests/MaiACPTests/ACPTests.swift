@@ -1859,6 +1859,9 @@ func acpSessionConfiguration() async throws {
   #expect(switched.first(where: { $0.id == "model" })?.choices.map(\.id) == ["a", "b"])
   _ = try await set("model", .string("b"))
   _ = try await set("reasoning", .string("high"))
+  let changed = try await set("thinking_budget", .string("3210"))
+  #expect(changed.first(where: { $0.isThinkingBudget })?.currentValue == .string("3210"))
+  await #expect(throws: JSONRPCError.self) { _ = try await set("thinking_budget", .string("-2")) }
   let toolDisabled = try await set("tools.tool.fixture_tool", .bool(false))
   #expect(
     toolDisabled.first(where: { $0.id == "tools.tool.fixture_tool" })?.currentValue == .bool(false))
@@ -1885,6 +1888,7 @@ func acpSessionConfiguration() async throws {
     ]), timeout: 5)
   #expect(await second.requests.last?.model == "b")
   #expect(await second.requests.last?.options.reasoningEffort == "high")
+  #expect(await second.requests.last?.options.thinkingBudget == 3210)
   #expect(await first.requests.isEmpty)
   let another = try await client.request(
     ACP.Method.sessionNew, params: .object(["cwd": .string(workspaceRoot.path)]), timeout: 5)
@@ -1937,7 +1941,7 @@ private actor ACPSettingsProvider: ChatProvider {
   private(set) var requests: [ProviderRequest] = []
   init(id: String) {
     descriptor = .init(id: ProviderID(id), displayName: "OpenAI-compatible",
-      capabilities: [.streaming, .nativeToolCalling], defaultModel: "a")
+      capabilities: [.streaming, .nativeToolCalling, .thinkingBudget], defaultModel: "a")
   }
   func availableModels() -> [ModelDescriptor] { [.init(id: "a"), .init(id: "b")] }
   func complete(_ request: ProviderRequest, emit: @escaping ProviderEventHandler) async throws

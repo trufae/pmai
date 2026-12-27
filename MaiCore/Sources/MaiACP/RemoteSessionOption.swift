@@ -36,8 +36,12 @@ public struct RemoteSessionOption: Identifiable, Equatable, Sendable {
     self.choices = choices
   }
 
+  /// pmai hosts advertise presets for standard clients and also accept a custom decimal count.
+  public var isThinkingBudget: Bool { id == "thinking_budget" && category == "_thinking_budget" }
+
   public func accepts(_ value: JSONValue) -> Bool {
-    isBoolean ? value.boolValue != nil : choices.contains { value == .string($0.id) }
+    if isThinkingBudget, let text = value.stringValue { return ThinkingBudgetSupport.parse(text) != nil }
+    return isBoolean ? value.boolValue != nil : choices.contains { value == .string($0.id) }
   }
 
   public static func parse(_ value: JSONValue?) -> [Self] {

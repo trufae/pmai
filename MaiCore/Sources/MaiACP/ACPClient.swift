@@ -94,6 +94,7 @@ public actor ACPClient {
   private var currentModel: String?
   private var toolCalls: [String: ToolCall] = [:]
   private var toolNames: [String: String] = [:]
+  private var originalBudget: JSONValue?
   private var effortDefaults: [String: JSONValue] = [:]
   private var supportsLoad = false
   private var supportsList = false
@@ -309,9 +310,19 @@ public actor ACPClient {
     }
   }
 
-  /// Use the agent's advertised controls, whose IDs and supported levels differ
-  /// between adapters and models. Keep the original value so auto undoes a
-  /// previous explicit selection in a reused session.
+  /// Restore the original limit when the caller clears its override.
+  public func selectThinkingBudget(_ tokens: Int?) async throws {
+    guard tokens != nil || originalBudget != nil,
+      let option = try await configurationOptions().first(where: { $0.isThinkingBudget }) else { return }
+    if originalBudget == nil { originalBudget = option.currentValue }
+    let value = tokens.map { JSONValue.string(String($0)) } ?? originalBudget ?? .string("default")
+    if option.currentValue != value {
+      _ = try await setConfigurationOption(id: option.id, value: value)
+    }
+    if tokens == nil { originalBudget = nil }
+  }
+
+  /// Select a supported effort and remember the initial value for reused sessions.
   public func selectReasoningEffort(_ value: String?) async throws {
     let options = try await configurationOptions()
     guard let option = options.first(where: {
@@ -325,7 +336,8 @@ public actor ACPClient {
     let effort = value.flatMap(ReasoningEffort.init(name:))
     let selected: String?
     if value == nil || effort == .automatic {
-      selected = choices.first { ["auto", "automatic", "default"].contains($0) }
+      selected = (value == nil && choices.contains("default") ? "default" : nil)
+        ?? choices.first { ["auto", "automatic", "default"].contains($0) }
         ?? effortDefaults[key]?.stringValue.flatMap { choices.contains($0) ? $0 : nil }
     } else if let value, choices.contains(value) {
       selected = value
@@ -842,6 +854,7 @@ public actor ACPClient {
     reader = nil
     sessionLoaded = false
     await subagentJobs?.disconnected()
+    originalBudget = nil
     effortDefaults.removeAll()
     supportsPermissionEditing = false
     supportsYolo = false
