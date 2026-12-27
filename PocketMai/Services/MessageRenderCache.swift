@@ -162,12 +162,10 @@ enum MessageRenderCache {
   fileprivate struct MarkdownEntry: Sendable {
     let text: String
     let blocks: [MarkdownBlock]
-  }
-
-  private struct StreamingMarkdownEntry {
-    let text: String
-    let stableEndOffset: Int
-    let stableBlocks: [MarkdownBlock]
+    // A completed message uses the document parser. A stream can reuse the
+    // blocks up to the last blank line outside a fence.
+    var stablePrefix: (bytes: Int, blocks: Int)?
+    var cost: Int { text.utf8.count * 2 + blocks.count * 128 }
   }
 
   private static let maxEntries = 160
@@ -175,9 +173,6 @@ enum MessageRenderCache {
     maximumCount: maxEntries, maximumCost: 8 * 1_024 * 1_024)
   @MainActor private static var markdownEntries = RenderCache<MarkdownCacheKey, MarkdownEntry>(
     maximumCount: maxEntries, maximumCost: 8 * 1_024 * 1_024)
-  @MainActor private static var streamingMarkdownEntries:
-    RenderCache<MarkdownCacheKey, StreamingMarkdownEntry> = .init(
-      maximumCount: maxEntries, maximumCost: 8 * 1_024 * 1_024)
 
   struct RemoteWindow: Sendable {
     fileprivate struct Entry: Sendable {
@@ -196,7 +191,7 @@ enum MessageRenderCache {
       if Task.isCancelled { break }
       let text = message.presentationText
       guard text.utf8.count <= remaining / 4 else { break }
-      if let entry = previous?.entries[message.id], entry.prepared.text == text {
+      if let entry = previous?.entries[message.id], entry.prepared.text.utf8.elementsEqual(text.utf8) {
         guard entry.cost <= remaining else { break }
         remaining -= entry.cost
         window.entries[message.id] = entry
@@ -214,7 +209,7 @@ enum MessageRenderCache {
         }
       }
       let cost = text.utf8.count * 4 + content.parts.count * 128
-        + markdown.values.reduce(0) { $0 + $1.text.utf8.count * 2 + $1.blocks.count * 128 }
+        + markdown.values.reduce(0) { $0 + $1.cost }
       guard cost <= remaining else { break }
       remaining -= cost
       window.entries[message.id] = .init(prepared: prepared, markdown: markdown, cost: cost)
@@ -226,15 +221,15 @@ enum MessageRenderCache {
   static func install(_ window: RemoteWindow) {
     for (id, entry) in window.entries {
       let prepared = entry.prepared
-      if preparedEntries.value(for: id)?.text != prepared.text {
+      if preparedEntries.value(for: id)?.text.utf8.elementsEqual(prepared.text.utf8) != true {
         preparedEntries.insert(prepared, for: id,
           cost: prepared.text.utf8.count * 4 + prepared.content.parts.count * 128)
       }
       for (partID, markdown) in entry.markdown {
         let key = MarkdownCacheKey(messageID: id, partID: partID)
-        if markdownEntries.value(for: key)?.text != markdown.text {
-          markdownEntries.insert(markdown, for: key,
-            cost: markdown.text.utf8.count * 2 + markdown.blocks.count * 128)
+        let cached = markdownEntries.value(for: key)
+        if cached?.text.utf8.elementsEqual(markdown.text.utf8) != true {
+          markdownEntries.insert(markdown, for: key, cost: markdown.cost)
         }
       }
     }
@@ -323,34 +318,27 @@ enum MessageRenderCache {
     isStreaming: Bool = false
   ) -> [MarkdownBlock] {
     let key = MarkdownCacheKey(messageID: messageID, partID: partID)
-    if isStreaming {
-      markdownEntries.removeValue(for: key)
-      return streamingMarkdownBlocks(for: key, text: text)
+    let cached = markdownEntries.value(for: key)
+    if let cached, (cached.stablePrefix != nil) == isStreaming,
+      cached.text.utf8.elementsEqual(text.utf8)
+    {
+      return cached.blocks
     }
-
-    streamingMarkdownEntries.removeValue(for: key)
-    if let entry = markdownEntries.value(for: key), entry.text == text {
-      return entry.blocks
-    }
-
-    let blocks = MarkdownParser.blocks(from: text)
-    markdownEntries.insert(MarkdownEntry(text: text, blocks: blocks), for: key,
-      cost: text.utf8.count * 2 + blocks.count * 128)
-    return blocks
+    let entry = isStreaming
+      ? streamingMarkdown(text, reusing: cached)
+      : MarkdownEntry(text: text, blocks: MarkdownParser.blocks(from: text))
+    markdownEntries.insert(entry, for: key, cost: entry.cost)
+    return entry.blocks
   }
 
-  @MainActor
-  private static func streamingMarkdownBlocks(
-    for key: MarkdownCacheKey,
-    text: String
-  ) -> [MarkdownBlock] {
+  private static func streamingMarkdown(_ text: String, reusing entry: MarkdownEntry?) -> MarkdownEntry {
     var stableBlocks: [MarkdownBlock] = []
     var start = text.startIndex
-    if let entry = streamingMarkdownEntries.value(for: key),
+    if let entry, let prefix = entry.stablePrefix,
       text.utf8.starts(with: entry.text.utf8),
-      let boundary = String.Index(text.utf8.index(text.utf8.startIndex, offsetBy: entry.stableEndOffset), within: text)
+      let boundary = String.Index(text.utf8.index(text.utf8.startIndex, offsetBy: prefix.bytes), within: text)
     {
-      stableBlocks = entry.stableBlocks
+      stableBlocks = Array(entry.blocks.prefix(prefix.blocks))
       start = boundary
     }
 
@@ -358,11 +346,9 @@ enum MessageRenderCache {
     if end > start {
       stableBlocks += visibleMarkdownBlocks(from: String(text[start..<end]), idOffset: stableBlocks.count)
     }
-    let entry = StreamingMarkdownEntry(
-      text: text, stableEndOffset: text[..<end].utf8.count, stableBlocks: stableBlocks)
-    streamingMarkdownEntries.insert(entry, for: key,
-      cost: text.utf8.count * 2 + stableBlocks.count * 128)
-    return stableBlocks + visibleMarkdownBlocks(from: String(text[end...]), idOffset: stableBlocks.count)
+    let count = stableBlocks.count
+    stableBlocks += visibleMarkdownBlocks(from: String(text[end...]), idOffset: count)
+    return MarkdownEntry(text: text, blocks: stableBlocks, stablePrefix: (text[..<end].utf8.count, count))
   }
 
   private static func mergedPreparedContent(
