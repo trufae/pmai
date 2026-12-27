@@ -169,21 +169,32 @@ repl:
 themeeditor:
 	$(SWIFT) run --package-path sys/theme-editor $(SWIFT_BUILD_FLAGS) ThemeEditor $(ARGS)
 
+# Only native Apple silicon builds with MLX need to locate or install shaders.
+ifeq ($(shell uname -sm),Darwin arm64)
+ifeq ($(origin PMAI_NO_MLX),undefined)
+REPL_METAL = 1
+endif
+endif
+
 repl-metal-toolchain:
+ifdef REPL_METAL
 	@python3 sys/build-mlx-metal.py --ensure-toolchain
+endif
 
 repl-build: repl-metal-toolchain
 	$(SWIFT) build --package-path MaiCore $(SWIFT_BUILD_FLAGS) --product pmai
+ifdef REPL_METAL
 	python3 sys/build-mlx-metal.py --bin-dir "$$($(SWIFT) build --package-path MaiCore $(SWIFT_BUILD_FLAGS) --show-bin-path)"
+endif
 
 repl-install: repl-metal-toolchain
 	$(SWIFT) build --package-path MaiCore $(REPL_INSTALL_FLAGS) --product pmai
 	@set -e; \
 		bin_dir="$$($(SWIFT) build --package-path MaiCore $(REPL_INSTALL_FLAGS) --show-bin-path)"; \
-		python3 sys/build-mlx-metal.py --bin-dir "$$bin_dir"; \
+		$(if $(REPL_METAL),python3 sys/build-mlx-metal.py --bin-dir "$$bin_dir";) \
 		mkdir -p "$(BINDIR)"; \
 		cp -f "$$bin_dir/pmai" "$(BINDIR)/pmai"; \
-		if [ -f "$$bin_dir/mlx.metallib" ]; then cp -f "$$bin_dir/mlx.metallib" "$(BINDIR)/mlx.metallib"; fi; \
+		$(if $(REPL_METAL),cp -f "$$bin_dir/mlx.metallib" "$(BINDIR)/mlx.metallib";) \
 		chmod 755 "$(BINDIR)/pmai"; \
 		$(STRIP) "$(BINDIR)/pmai"
 
