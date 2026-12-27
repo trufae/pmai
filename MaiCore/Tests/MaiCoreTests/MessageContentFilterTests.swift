@@ -26,3 +26,16 @@ func removesOneHiddenSectionOccurrence() throws {
   #expect(edited == "<think>same thought</think>\n\nVisible answer.")
   #expect(MessageContentFilter.render(edited).hiddenSections.count == 1)
 }
+
+@Test("Previews hide reasoning and tool calls while preserving literal tags in code")
+func previewFiltersHiddenContent() {
+  let text = """
+    <think>private</think>
+    Answer with `<think>literal</think>`.
+    tool_call
+    hidden arguments
+    end_tool_call
+    """
+  #expect(MessageContentFilter.previewText(from: text) == "Answer with `<think>literal</think>`.")
+  #expect(MessageContentFilter.conversationContextText(from: text).hasPrefix("Answer with `<think>literal</think>`."))
+}

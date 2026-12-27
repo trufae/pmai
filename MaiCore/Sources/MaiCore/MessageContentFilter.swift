@@ -25,24 +25,53 @@ public struct RenderedMessagePart: Identifiable, Sendable {
 }
 
 public enum MessageContentFilter {
-  private static let hiddenTags = [
+  private static let hiddenTagSet: Set<String> = [
     "context", "tool_context", "tool_run", "tool_call", "think", "conversation", "speech",
   ]
-  private static let hiddenTagSet = Set(hiddenTags)
   private static let promptStripTags: Set<String> = [
     "context", "tool_context", "conversation", "think", "tool_call",
   ]
 
   public static func render(_ text: String) -> RenderedMessageContent {
     guard text.contains("<") else {
+      let visible = normalizedVisibleText(text)
       return RenderedMessageContent(
-        visibleText: normalizedVisibleText(text),
+        visibleText: visible,
         hiddenSections: [],
-        parts: visibleParts(from: text)
+        parts: visible.isEmpty ? [] : [RenderedMessagePart(id: 0, kind: .visible(visible))]
       )
     }
 
-    return scan(text, hiding: hiddenTagSet)
+    var cursor = text.startIndex
+    var visible = ""
+    var hiddenSections: [HiddenMessageSection] = []
+    var parts: [RenderedMessagePart] = []
+
+    while let block = nextHiddenBlock(in: text, from: cursor, hiding: hiddenTagSet) {
+      appendVisibleSegment(
+        text[cursor..<block.range.lowerBound],
+        visible: &visible,
+        parts: &parts)
+      if let content = block.content {
+        let opening = text[block.range.lowerBound..<content.lowerBound]
+        if let section = appendHiddenSection(
+          tag: block.tag, content: String(text[content]),
+          toolTiming: block.tag == "tool_run" ? ToolRunTiming(openingTag: opening) : nil,
+          toolActivity: block.tag == "tool_run" ? toolActivity(opening) : nil,
+          hiddenSections: &hiddenSections)
+        {
+          parts.append(RenderedMessagePart(id: parts.count, kind: .hidden(section)))
+        }
+      }
+      cursor = block.range.upperBound
+    }
+
+    appendVisibleSegment(text[cursor..<text.endIndex], visible: &visible, parts: &parts)
+    return RenderedMessageContent(
+      visibleText: normalizedVisibleText(visible),
+      hiddenSections: hiddenSections,
+      parts: parts
+    )
   }
 
   public static func promptSafeText(from text: String) -> String {
@@ -52,8 +81,7 @@ public enum MessageContentFilter {
   /// Removes model reasoning while preserving every other response byte, including tool-call
   /// envelopes that downstream parsers still need to inspect.
   public static func removingReasoningSections(from text: String) -> String {
-    guard text.contains("<") else { return text }
-    return scan(text, hiding: ["think"], normalizeVisibleText: false).visibleText
+    strippingHiddenBlocks(in: text, hiding: ["think"])
   }
 
   /// Reasoning-free text for the long-press actions: drops the think blocks and
@@ -74,14 +102,14 @@ public enum MessageContentFilter {
         with: "$1", options: .regularExpression)
       : text
     let tags = includeReasoning ? promptStripTags.subtracting(["think"]) : promptStripTags
-    guard text.contains("<"), !tags.isEmpty else {
-      return normalizedVisibleText(text)
-    }
-    return scan(text, hiding: tags).visibleText
+    return normalizedVisibleText(strippingHiddenBlocks(in: text, hiding: tags))
   }
 
   public static func previewText(from text: String, maxLength: Int = 160) -> String {
-    var result = render(text).visibleText
+    var result = normalizedVisibleText(strippingHiddenBlocks(in: text, hiding: hiddenTagSet))
+    guard result.utf8.contains(0x5F) else {  // A plain TOOL_CALL always contains an underscore.
+      return String(result.prefix(maxLength))
+    }
     let plainToolCallPattern = "(?im)^\\s*TOOL_CALL\\s*$[\\s\\S]*?(?:^\\s*END_TOOL_CALL\\s*$|\\z)"
     result = result.replacingOccurrences(
       of: plainToolCallPattern, with: "", options: [.regularExpression, .caseInsensitive])
@@ -201,41 +229,18 @@ public enum MessageContentFilter {
     return result
   }
 
-  private static func scan(
-    _ text: String,
-    hiding tags: Set<String>,
-    normalizeVisibleText shouldNormalizeVisibleText: Bool = true
-  ) -> RenderedMessageContent {
+  // Text-only callers need neither render parts nor decoded tool metadata.
+  private static func strippingHiddenBlocks(in text: String, hiding tags: Set<String>) -> String {
+    guard text.contains("<") else { return text }
     var cursor = text.startIndex
     var visible = ""
-    var hiddenSections: [HiddenMessageSection] = []
-    var parts: [RenderedMessagePart] = []
-
     while let block = nextHiddenBlock(in: text, from: cursor, hiding: tags) {
-      appendVisibleSegment(
-        text[cursor..<block.range.lowerBound],
-        visible: &visible,
-        parts: &parts)
-      if let content = block.content {
-        let opening = text[block.range.lowerBound..<content.lowerBound]
-        if let section = appendHiddenSection(
-          tag: block.tag, content: String(text[content]),
-          toolTiming: block.tag == "tool_run" ? ToolRunTiming(openingTag: opening) : nil,
-          toolActivity: block.tag == "tool_run" ? toolActivity(opening) : nil,
-          hiddenSections: &hiddenSections)
-        {
-          appendHiddenPart(section, parts: &parts)
-        }
-      }
+      visible += text[cursor..<block.range.lowerBound]
       cursor = block.range.upperBound
     }
-
-    appendVisibleSegment(text[cursor..<text.endIndex], visible: &visible, parts: &parts)
-    return RenderedMessageContent(
-      visibleText: shouldNormalizeVisibleText ? normalizedVisibleText(visible) : visible,
-      hiddenSections: hiddenSections,
-      parts: parts
-    )
+    guard cursor != text.startIndex else { return text }
+    visible += text[cursor...]
+    return visible
   }
 
   private struct TagToken {
@@ -495,8 +500,8 @@ public enum MessageContentFilter {
     in text: String,
     at index: String.Index
   ) -> (marker: Character, length: Int, end: String.Index)? {
-    guard isLinePrefixWhitespace(in: text, before: index),
-      text[index] == "`" || text[index] == "~"
+    guard text[index] == "`" || text[index] == "~",
+      isLinePrefixWhitespace(in: text, before: index)
     else {
       return nil
     }
@@ -606,19 +611,6 @@ public enum MessageContentFilter {
     let normalized = normalizedVisibleText(String(segment))
     guard !normalized.isEmpty else { return }
     parts.append(RenderedMessagePart(id: parts.count, kind: .visible(normalized)))
-  }
-
-  private static func appendHiddenPart(
-    _ section: HiddenMessageSection,
-    parts: inout [RenderedMessagePart]
-  ) {
-    parts.append(RenderedMessagePart(id: parts.count, kind: .hidden(section)))
-  }
-
-  private static func visibleParts(from text: String) -> [RenderedMessagePart] {
-    let visible = normalizedVisibleText(text)
-    guard !visible.isEmpty else { return [] }
-    return [RenderedMessagePart(id: 0, kind: .visible(visible))]
   }
 
   private static func normalizedVisibleText(_ text: String) -> String {
