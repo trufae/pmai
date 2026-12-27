@@ -3838,12 +3838,12 @@ extension MaiCLI {
         request.messages.append(.system(instructions))
       }
       request.messages.append(.system("Voice language: " + settings.languageIdentifier))
+      voiceContextCount = request.messages.count
       request.messages += voiceHistory
       let queued = await runtime.supervisor.drainInbox(pid)
       await terminal.showQueuedMessages(queued, destination: "agent:\(pid.rawValue)")
       request.messages.append(contentsOf: queued)
       request.messages.append(.user(text))
-      voiceContextCount = request.messages.count - voiceHistory.count - 1
       await terminal.voiceInput(text, pid: pid)
       await beginTurn(request, process: pid, kind: .voice, ownerChatID: voiceChatID)
     }
