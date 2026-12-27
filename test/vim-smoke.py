@@ -7,10 +7,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import threading
 from http.server import ThreadingHTTPServer
 
-from smoke import clean_environment, JSONProvider
+from smoke import start_server, clean_environment, JSONProvider
 
 
 class Provider(JSONProvider):
@@ -86,7 +85,7 @@ def main():
         if vim:
             server = ThreadingHTTPServer(('127.0.0.1', 0), Provider)
             server.requests, server.fail = [], False
-            threading.Thread(target=server.serve_forever, daemon=True).start()
+            start_server(server)
             try:
                 config = root / 'config.json'
                 config.write_text(json.dumps({

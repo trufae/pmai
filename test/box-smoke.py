@@ -11,6 +11,7 @@ if os.name == 'nt':
     print('SKIP: project boxes require a macOS or Linux host')
     sys.exit(0)
 
+from smoke import read_pty
 import fcntl
 import select
 import signal
@@ -128,7 +129,13 @@ if sys.argv[1] == "exec":
             wait_for(b'BOX_READY')
             os.write(master, b'box input works\n')
             wait_for(b'BOX_INPUT box input works')
-            assert process.wait(timeout=20) == 0, output
+            # Drain the terminal until the engine and CLI relinquish the slave.
+            # Poll also reaps a child that exited before the wait was registered.
+            deadline = time.monotonic() + 20
+            while process.poll() is None:
+                assert time.monotonic() < deadline, output
+                read_pty(master, output, .1)
+            assert process.returncode == 0, output
             assert termios.tcgetattr(master) == cooked
         finally:
             if process.poll() is None:

@@ -21,7 +21,7 @@ import time
 import uuid
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from smoke import project_storage, clean_environment, expect_pty, read_pty
+from smoke import start_server, project_storage, clean_environment, expect_pty, read_pty
 
 PMAI = str(Path(sys.argv[1]).resolve())
 spec = importlib.util.spec_from_file_location("gateway_smoke", Path(__file__).with_name("acp-gateway-smoke.py"))
@@ -168,7 +168,7 @@ def live_repl_chat():
             ThreadingHTTPServer(("127.0.0.1", 0), Provider) as provider:
         root = Path(directory).resolve()
         home, config = root / "home", root / "settings.json"
-        threading.Thread(target=provider.serve_forever, daemon=True).start()
+        start_server(provider)
         config.write_text(json.dumps({
             "defaultAgent": "main", "providers": [{"id": "mock", "kind": "openAICompatible",
                 "baseURL": f"http://127.0.0.1:{provider.server_port}/v1", "apiKey": "test"}],
@@ -1021,8 +1021,7 @@ def run_opencode():
         do_GET = do_POST = do_DELETE = handle_request
 
     with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
+        thread = start_server(server)
         try:
             with tempfile.TemporaryDirectory(prefix="pmai-opencode-repl-") as directory:
                 root = Path(directory)

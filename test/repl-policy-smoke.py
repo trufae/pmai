@@ -7,10 +7,9 @@ import pty
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 from http.server import ThreadingHTTPServer
-from smoke import JSONProvider, clean_environment, expect_pty, read_pty
+from smoke import start_server, JSONProvider, clean_environment, expect_pty, read_pty
 
 
 requests = []
@@ -51,7 +50,7 @@ def main():
     binary = str(Path(sys.argv[1]).resolve())
     env = clean_environment() | {'NO_COLOR': '1', 'NO_PROXY': '127.0.0.1,localhost'}
     server = ThreadingHTTPServer(('127.0.0.1', 0), Provider)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    start_server(server)
     try:
         for mode in ('http', 'stream', 'billing'):
             requests.clear()

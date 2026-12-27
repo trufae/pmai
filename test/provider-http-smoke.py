@@ -11,7 +11,7 @@ import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from smoke import clean_environment
+from smoke import start_server, clean_environment
 
 
 FIRST = threading.Event()
@@ -128,13 +128,13 @@ def main():
     environment = clean_environment()
     environment['NO_PROXY'] = '127.0.0.1,localhost'
     server = ThreadingHTTPServer(('127.0.0.1', 0), Provider)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    start_server(server)
     tls = ThreadingHTTPServer(('127.0.0.1', 0), Provider)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     # Deliberately untrusted local certificate/key, used only by this fixture.
     context.load_cert_chain(Path(__file__).parent / 'fixtures/provider-http-tls.pem')
     tls.socket = context.wrap_socket(tls.socket, server_side=True)
-    threading.Thread(target=tls.serve_forever, daemon=True).start()
+    start_server(tls)
     try:
         with tempfile.TemporaryDirectory(prefix='pmai-provider-http-') as directory:
             root = Path(directory)

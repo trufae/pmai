@@ -15,7 +15,7 @@ import threading
 import time
 from http.server import ThreadingHTTPServer
 
-from smoke import project_storage, clean_environment, JSONProvider, read_chat, read_pty
+from smoke import start_server, project_storage, clean_environment, JSONProvider, read_chat, read_pty
 
 CSI = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]')
 MOVE = re.compile(r'\x1b\[(\d+);(\d+)H')
@@ -63,7 +63,7 @@ class Provider(JSONProvider):
 
 def main(binary):
     server = ThreadingHTTPServer(('127.0.0.1', 0), Provider)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    start_server(server)
     try:
         with tempfile.TemporaryDirectory(prefix='pmai-conversations-') as directory:
             root = Path(directory)

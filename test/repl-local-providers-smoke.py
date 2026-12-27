@@ -7,11 +7,10 @@ import re
 import subprocess
 import sys
 import tempfile
-import threading
 from http.server import ThreadingHTTPServer
 from queue import SimpleQueue
 
-from smoke import JSONProvider, clean_environment, run_repl
+from smoke import start_server, JSONProvider, clean_environment, run_repl
 
 
 def check_provider_repair(binary, root):
@@ -26,8 +25,7 @@ def check_provider_repair(binary, root):
                 self.respond({'error': 'Unknown route'}, 404)
 
     with ThreadingHTTPServer(('127.0.0.1', 0), Provider) as server:
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
+        thread = start_server(server)
         try:
             port = server.server_port
             old_url = f'http://127.0.0.2:{port}/proxy/v1/'
@@ -81,8 +79,7 @@ def check_incognito(binary, root):
     config = home / 'config' / 'config.json'
     config.parent.mkdir(parents=True)
     with ThreadingHTTPServer(('127.0.0.1', 0), Provider) as server:
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
+        thread = start_server(server)
         try:
             config.write_text(json.dumps({
                 'providers': [{'id': 'agent-connection', 'kind': 'acp'},

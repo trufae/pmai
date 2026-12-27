@@ -17,7 +17,7 @@ import ssl
 import subprocess
 import sys
 import tempfile
-import threading
+from smoke import start_server
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from xml.sax.saxutils import escape
 
@@ -147,7 +147,7 @@ def main():
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(Path(__file__).parent / "fixtures/provider-http-tls.pem")
         server.socket = context.wrap_socket(server.socket, server_side=True)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    start_server(server)
     try:
         for stream in (False, True):
             for case in cases:

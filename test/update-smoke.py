@@ -9,7 +9,7 @@ import subprocess
 import struct
 import sys
 import tempfile
-import threading
+from smoke import start_server
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import zipfile
 
@@ -155,7 +155,7 @@ def main():
         server.requests = []
         server.latest = 'v99.0.0'
         server.failures = []
-        threading.Thread(target=server.serve_forever, daemon=True).start()
+        start_server(server)
         environment.update({
             'PATH': str(shims) + os.pathsep + environment['PATH'],
             'NO_PROXY': '127.0.0.1,localhost',

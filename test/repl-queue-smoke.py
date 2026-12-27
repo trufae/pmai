@@ -2,7 +2,7 @@
 """Exercise queue choices, cancellation and approval shutdown in a real REPL PTY."""
 import fcntl
 import json
-from smoke import project_storage, expect_pty, read_chat, read_pty, run_repl
+from smoke import start_server, project_storage, expect_pty, read_chat, read_pty, run_repl
 import os
 from pathlib import Path
 import pty
@@ -112,7 +112,7 @@ class Provider(BaseHTTPRequestHandler):
 def main():
     binary = str(Path(sys.argv[1]).resolve())
     server = ThreadingHTTPServer(('127.0.0.1', 0), Provider)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    start_server(server)
     try:
         for choice in sys.argv[2:] or ('buffer', 'continue', 'submit', 'ignore', 'clear', 'stop', 'force',
                        'limit-extend', 'limit-continue-tools', 'limit-continue-turns',

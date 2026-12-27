@@ -9,9 +9,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import threading
 
-from smoke import project_storage, JSONProvider, clean_environment
+from smoke import start_server, project_storage, JSONProvider, clean_environment
 
 
 requests = []
@@ -108,7 +107,7 @@ def check_windows(binary):
     env = clean_environment()
     env.update(NO_PROXY='127.0.0.1,localhost', NO_COLOR='1')
     server = ThreadingHTTPServer(('127.0.0.1', 0), Provider)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    start_server(server)
     try:
         with tempfile.TemporaryDirectory(prefix='pmai run ü ') as directory:
             root = Path(directory)
@@ -208,7 +207,7 @@ def main():
     env = clean_environment()
     env.update(NO_PROXY='127.0.0.1,localhost', NO_COLOR='1')
     server = ThreadingHTTPServer(('127.0.0.1', 0), Provider)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    start_server(server)
     try:
         for proxy in (False, True):
             for key in ('script', 'command', 'commands', 'args'):

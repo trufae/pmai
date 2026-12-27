@@ -2,7 +2,7 @@
 """Check recap routing, prompt editing, and unchanged chat state over local HTTP."""
 import fcntl
 import json
-from smoke import project_storage, expect_pty, JSONProvider
+from smoke import start_server, project_storage, expect_pty, JSONProvider
 import os
 from pathlib import Path
 import pty
@@ -129,7 +129,7 @@ def main():
     global reply_mode
     binary = str(Path(sys.argv[1]).resolve())
     server = ThreadingHTTPServer(('127.0.0.1', 0), Provider)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    start_server(server)
     environment = {key: value for key, value in os.environ.items()
                    if not key.startswith(('PMAI_', 'MAI_', 'OPENAI_'))
                    and key.lower() not in ('http_proxy', 'https_proxy', 'all_proxy')}

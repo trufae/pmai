@@ -15,7 +15,7 @@ import termios
 import threading
 import time
 from http.server import ThreadingHTTPServer
-from smoke import project_storage, JSONProvider, clean_environment, expect_pty, read_pty, run_repl
+from smoke import start_server, project_storage, JSONProvider, clean_environment, expect_pty, read_pty, run_repl
 
 
 requests = queue.Queue()
@@ -60,7 +60,7 @@ class Provider(JSONProvider):
 def main():
     binary = str(Path(sys.argv[1]).resolve())
     server = ThreadingHTTPServer(('127.0.0.1', 0), Provider)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    start_server(server)
     env = clean_environment()
     env.update(TERM='xterm-256color', NO_COLOR='1', NO_PROXY='127.0.0.1,localhost')
     try:

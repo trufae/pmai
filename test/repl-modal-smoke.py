@@ -17,7 +17,7 @@ import threading
 import time
 from http.server import ThreadingHTTPServer
 
-from smoke import project_storage, JSONProvider, clean_environment, expect_pty, read_input_history, read_pty
+from smoke import start_server, project_storage, JSONProvider, clean_environment, expect_pty, read_input_history, read_pty
 
 
 requests = queue.Queue()
@@ -55,7 +55,7 @@ class Provider(JSONProvider):
 def main():
     binary = str(Path(sys.argv[1]).resolve())
     server = ThreadingHTTPServer(('127.0.0.1', 0), Provider)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    start_server(server)
     try:
         for action in ('edit', 'deny', 'cancel', 'search', 'heredoc', 'tool-yolo'):
             release.clear()

@@ -4,10 +4,9 @@ import json
 from pathlib import Path
 import sys
 import tempfile
-import threading
 from http.server import ThreadingHTTPServer
 
-from smoke import project_storage, JSONProvider, clean_environment, read_chat, run_repl
+from smoke import start_server, project_storage, JSONProvider, clean_environment, read_chat, run_repl
 
 
 preparations = []
@@ -44,7 +43,7 @@ def main():
     environment = clean_environment()
     environment['NO_PROXY'] = '127.0.0.1,localhost'
     server = ThreadingHTTPServer(('127.0.0.1', 0), Provider)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    start_server(server)
     try:
         for mode in ('cache', 'tools'):
             preparations.clear()

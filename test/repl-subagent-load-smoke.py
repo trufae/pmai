@@ -14,7 +14,7 @@ import threading
 import time
 from http.server import ThreadingHTTPServer
 
-from smoke import clean_environment, expect_pty, JSONProvider, read_pty
+from smoke import start_server, clean_environment, expect_pty, JSONProvider, read_pty
 
 
 def main(binary, mode, *, workers=80, reads=8, fixture_lines=1, measure_tabs=None):
@@ -68,7 +68,7 @@ def main(binary, mode, *, workers=80, reads=8, fixture_lines=1, measure_tabs=Non
 
     server = ThreadingHTTPServer(('127.0.0.1', 0), Provider)
     server.request_queue_size = 128
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    start_server(server)
     try:
         with tempfile.TemporaryDirectory(prefix='pmai-subagent-load-') as directory:
             root = Path(directory)

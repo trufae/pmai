@@ -14,6 +14,7 @@ import tempfile
 import termios
 import threading
 import time
+from smoke import start_server
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
@@ -60,7 +61,7 @@ def main():
     global arguments
     binary = str(Path(sys.argv[1]).resolve())
     server = ThreadingHTTPServer(('127.0.0.1', 0), Provider)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    start_server(server)
     try:
         for case in sys.argv[2:] or ('captured', 'vim', 'read', 'interrupt', 'cancel', 'timeout', 'exit', 'oneshot', 'piped'):
             release.clear()

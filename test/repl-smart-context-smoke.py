@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
 """Check smart context routing, prompt editing, and retained history over local HTTP."""
 import json
-from smoke import project_storage, JSONProvider, clean_environment, read_chat, run_repl
+from smoke import start_server, project_storage, JSONProvider, clean_environment, read_chat, run_repl
 from pathlib import Path
 import sys
 import tempfile
-import threading
 from http.server import ThreadingHTTPServer
 
 
@@ -34,7 +33,7 @@ def main():
     environment = clean_environment()
     environment['NO_PROXY'] = '127.0.0.1,localhost'
     server = ThreadingHTTPServer(('127.0.0.1', 0), Provider)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    start_server(server)
     try:
         with tempfile.TemporaryDirectory(prefix='pmai-smart-') as directory:
             root = Path(directory)

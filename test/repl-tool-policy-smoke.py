@@ -2,12 +2,11 @@
 """Exercise mixed native/MCP/skill policy and learned exposure through the CLI."""
 import json
 import re
-from smoke import JSONProvider, clean_environment, run_repl
+from smoke import start_server, JSONProvider, clean_environment, run_repl
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
-import threading
 from http.server import ThreadingHTTPServer
 
 
@@ -46,7 +45,7 @@ def main():
     env = clean_environment()
     env.update(NO_PROXY='127.0.0.1,localhost', NO_COLOR='1')
     server = ThreadingHTTPServer(('127.0.0.1', 0), Provider)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    start_server(server)
     try:
         with tempfile.TemporaryDirectory(prefix='pmai-tool-policy-') as directory:
             root = Path(directory)

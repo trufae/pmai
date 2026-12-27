@@ -7,7 +7,7 @@ import re
 import subprocess
 import sys
 import tempfile
-import threading
+from smoke import start_server
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
@@ -96,7 +96,7 @@ def main():
     environment["NO_PROXY"] = "127.0.0.1,localhost"
     server = ThreadingHTTPServer(("127.0.0.1", 0), Server)
     server.fetches, server.errors = 0, []
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    start_server(server)
     try:
         with tempfile.TemporaryDirectory(prefix="pmai-web-fetch-") as directory:
             root = Path(directory)

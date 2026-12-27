@@ -2,7 +2,7 @@
 """Check recursive agents, trees and addressed queues against a local provider."""
 import fcntl
 import json
-from smoke import expect_pty
+from smoke import start_server, expect_pty
 import os
 from pathlib import Path
 import pty
@@ -68,7 +68,7 @@ class Provider(BaseHTTPRequestHandler):
 def main():
     binary = str(Path(sys.argv[1]).resolve())
     server = ThreadingHTTPServer(('127.0.0.1', 0), Provider)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    start_server(server)
     try:
         # Exercise both CLI delivery paths. Core tests cover worker selection and recursion.
         for mode in ('derived-blocking', 'named-background'):

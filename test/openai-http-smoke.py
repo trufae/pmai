@@ -9,8 +9,8 @@ import shlex
 import subprocess
 import sys
 import tempfile
-import threading
 import time
+from smoke import start_server
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
@@ -57,7 +57,7 @@ class Provider(BaseHTTPRequestHandler):
 def main():
     binary = Path(sys.argv[1] if len(sys.argv) > 1 else "MaiCore/.build/debug/pmai").resolve()
     backend = ThreadingHTTPServer(("127.0.0.1", 0), Provider)
-    threading.Thread(target=backend.serve_forever, daemon=True).start()
+    start_server(backend)
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]

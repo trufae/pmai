@@ -6,10 +6,9 @@ import re
 import subprocess
 import sys
 import tempfile
-import threading
 from http.server import ThreadingHTTPServer
 
-from smoke import project_storage, clean_environment, JSONProvider, read_chat
+from smoke import start_server, project_storage, clean_environment, JSONProvider, read_chat
 
 
 requests = []
@@ -53,7 +52,7 @@ def main():
     global fail_after
     binary = str(Path(sys.argv[1]).resolve())
     server = ThreadingHTTPServer(('127.0.0.1', 0), Provider)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    start_server(server)
     environment = clean_environment()
     environment['NO_PROXY'] = '127.0.0.1,localhost'
     try:

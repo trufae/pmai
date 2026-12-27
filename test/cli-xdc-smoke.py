@@ -7,9 +7,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import threading
 
-from smoke import clean_environment, JSONProvider, run_repl
+from smoke import start_server, clean_environment, JSONProvider, run_repl
 
 
 class Provider(JSONProvider):
@@ -83,8 +82,7 @@ def main():
             assert result.returncode == 0 and result.stdout.strip() == 'argument with spaces', result
 
         server = ThreadingHTTPServer(('127.0.0.1', 0), Provider)
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
+        thread = start_server(server)
         try:
             config = root / 'config.json'
             config.write_text(json.dumps({

@@ -4,10 +4,9 @@ import json
 from pathlib import Path
 import sys
 import tempfile
-import threading
 from http.server import ThreadingHTTPServer
 
-from smoke import JSONProvider, clean_environment, project_storage, read_chat, run_repl
+from smoke import start_server, JSONProvider, clean_environment, project_storage, read_chat, run_repl
 
 
 class Provider(JSONProvider):
@@ -34,7 +33,7 @@ class Provider(JSONProvider):
 def main():
     binary = str(Path(sys.argv[1]).resolve())
     server = ThreadingHTTPServer(('127.0.0.1', 0), Provider)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    start_server(server)
     try:
         with tempfile.TemporaryDirectory(prefix='pmai-goal-') as directory:
             root = Path(directory).resolve()

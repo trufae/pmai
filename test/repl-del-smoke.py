@@ -7,9 +7,8 @@ import shlex
 import subprocess
 import sys
 import tempfile
-import threading
 from http.server import ThreadingHTTPServer
-from smoke import JSONProvider, clean_environment, run_repl
+from smoke import start_server, JSONProvider, clean_environment, run_repl
 
 
 class HTTPMCP(JSONProvider):
@@ -157,8 +156,7 @@ for line in sys.stdin:
 
         # URL additions must connect over HTTP, save that transport, and reconnect after restart.
         with ThreadingHTTPServer(('127.0.0.1', 0), HTTPMCP) as server:
-            thread = threading.Thread(target=server.serve_forever, daemon=True)
-            thread.start()
+            thread = start_server(server)
             try:
                 url = f'http://127.0.0.1:{server.server_port}'
                 output = run([f'/mcp add --name wordcraft -- {url}',

@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
 """Deterministic CLI skill checks, including deliberately lossy smart briefs."""
 import json
-from smoke import JSONProvider, clean_environment, run_repl
+from smoke import start_server, JSONProvider, clean_environment, run_repl
 from html import escape
 from pathlib import Path
 import sys
 import tempfile
-import threading
 import zipfile
 from http.server import ThreadingHTTPServer
 
@@ -47,7 +46,7 @@ def main():
     env = clean_environment()
     env['NO_PROXY'] = '127.0.0.1,localhost'
     server = ThreadingHTTPServer(('127.0.0.1', 0), Provider)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    start_server(server)
     try:
         with tempfile.TemporaryDirectory(prefix='pmai-skills-') as directory:
             root = Path(directory)

@@ -9,9 +9,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import threading
 import uuid
-from smoke import JSONProvider, project_storage, clean_environment, read_chat, run_repl
+from smoke import start_server, JSONProvider, project_storage, clean_environment, read_chat, run_repl
 
 
 def verify_worktrees(command, home, root):
@@ -91,8 +90,7 @@ def verify_git_commit(binary, root):
                 {"files": ids, "message": message})}, "finish_reason": "stop"}]})
 
     with ThreadingHTTPServer(("127.0.0.1", 0), Provider) as server:
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
+        thread = start_server(server)
         try:
             config = root / "commit-config.json"
             config.write_text(json.dumps({
@@ -189,8 +187,7 @@ def verify_git_pull(binary, root):
             self.respond({"choices": [{"message": message, "finish_reason": finish}]})
 
     with ThreadingHTTPServer(("127.0.0.1", 0), Provider) as server:
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
+        thread = start_server(server)
         try:
             config.write_text(json.dumps({
                 "defaultAgent": "main", "providers": [{"id": "local", "kind": "openAICompatible",
@@ -399,8 +396,7 @@ def verify_git_split(binary, root):
                                         "finish_reason": "stop"}]})
 
     with ThreadingHTTPServer(("127.0.0.1", 0), Provider) as server:
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
+        thread = start_server(server)
         try:
             config = root / "split-config.json"
             config.write_text(json.dumps({

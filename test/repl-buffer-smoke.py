@@ -16,11 +16,10 @@ import subprocess
 import sys
 import tempfile
 import termios
-import threading
 import time
 from http.server import ThreadingHTTPServer
 
-from smoke import clean_environment, JSONProvider, read_pty
+from smoke import start_server, clean_environment, JSONProvider, read_pty
 
 CSI = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]')
 MOVE = re.compile(r'\x1b\[(\d+);(\d+)H')
@@ -82,7 +81,7 @@ def main(binary):
                 self.wfile.flush()
 
     server = ThreadingHTTPServer(('127.0.0.1', 0), Provider)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    start_server(server)
     try:
         with tempfile.TemporaryDirectory(prefix='pmai-buffer-') as directory:
             root = Path(directory)

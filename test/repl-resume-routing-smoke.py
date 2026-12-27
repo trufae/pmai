@@ -7,7 +7,7 @@ import subprocess
 import sys
 import tempfile
 
-from smoke import project_storage
+from smoke import start_server, project_storage
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -61,7 +61,7 @@ def main():
            and k.lower() not in ('http_proxy', 'https_proxy', 'all_proxy')}
     env['NO_PROXY'] = '127.0.0.1,localhost'
     server = ThreadingHTTPServer(('127.0.0.1', 0), Provider)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    start_server(server)
     try:
         with tempfile.TemporaryDirectory(prefix='pmai-resume-routing-') as directory:
             root = Path(directory)

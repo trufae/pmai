@@ -7,9 +7,8 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
-import threading
 
-from smoke import project_storage, JSONProvider, clean_environment, read_chat, run_repl
+from smoke import start_server, project_storage, JSONProvider, clean_environment, read_chat, run_repl
 
 
 requests = []
@@ -42,7 +41,7 @@ def main():
     env = clean_environment()
     env.update(NO_PROXY='127.0.0.1,localhost', NO_COLOR='1')
     server = ThreadingHTTPServer(('127.0.0.1', 0), Provider)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    start_server(server)
     try:
         with tempfile.TemporaryDirectory(prefix='pmai-cd-') as directory:
             base = Path(directory).resolve()

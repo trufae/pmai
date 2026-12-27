@@ -2,7 +2,7 @@
 """Check model completion and cancellable compaction over real HTTP."""
 import fcntl
 import json
-from smoke import project_storage, JSONProvider, read_pty, expect_pty, read_chat
+from smoke import start_server, project_storage, JSONProvider, read_pty, expect_pty, read_chat
 import os
 from pathlib import Path
 import pty
@@ -84,7 +84,7 @@ class Provider(JSONProvider):
 def main():
     binary = str(Path(sys.argv[1]).resolve())
     server = ThreadingHTTPServer(('127.0.0.1', 0), Provider)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    start_server(server)
     environment = {k: v for k, v in os.environ.items()
                    if not k.startswith(('PMAI_', 'MAI_', 'OPENAI_'))
                    and k.lower() not in ('http_proxy', 'https_proxy', 'all_proxy')}
