@@ -29,7 +29,8 @@ extension MaiCLI {
     var agent = IncognitoChat.agent(
       provider: profile.provider, model: profile.model,
       instructions: options.systemOverride ?? IncognitoChat.instructions,
-      stream: profile.stream, reasoningEffort: profile.options.reasoningEffort)
+      stream: profile.stream, reasoningEffort: profile.options.reasoningEffort,
+      thinkingBudget: profile.options.thinkingBudget)
     options.applyLimitOverrides(to: &agent.limits)
     let runtime = AgentRuntime()
     let plugins = PluginRegistry()

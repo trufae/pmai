@@ -652,6 +652,7 @@ extension MaiCLI {
 
   static let effortHelp: String = """
     Reasoning effort:
+      /set thinking_budget N     Limit thinking tokens where supported. 0 turns thinking off. default clears the limit.
       /set effort                Show the current agent's reasoning effort and guidance
       /set effort LEVEL          Set it: off, minimal, low, medium, high, xhigh, or max. The provider gets the
                                  field its API takes (reasoning_effort, think, enable_thinking,
@@ -865,6 +866,7 @@ extension MaiCLI {
                                    Space toggles a switch. + and - adjust numeric values.
       /set list                    List current settings and their values
       /reset [SETTING]             Restore one default, or all after reset/cancel confirmation
+      /set thinking_budget [N]   Show or set a token limit, 0 for off, default to clear
       /set effort [LEVEL] [TEXT]   Show or set reasoning effort and optional guidance
       /set effort auto             Adapt effort to the task. Use default for the provider's setting.
       /edit effortprompt           Edit shared criteria for auto effort. Clear the file to restore defaults.
@@ -1458,6 +1460,7 @@ extension MaiCLI {
         --model [ID::]MODEL  override model, optionally on provider ID
         --compact-agent NAME  compaction agent or [PROVIDER::]MODEL; - inherits
         --tool-agent NAME   tool-decision agent or [PROVIDER::]MODEL; - inherits
+        --thinking-budget N  token limit, 0 for off, default to clear
         --effort LEVEL      override reasoning effort (auto adapts to the task)
         --save-defaults     save explicit model/provider/URL/agent/task choices
         --no-markdown       print replies verbatim

@@ -499,6 +499,35 @@ extension MaiCLI {
       }
       return
     }
+    if ["thinking_budget", "thinking-budget", "thinkingbudget"].contains(key) {
+      if parts.count > 1 {
+        guard parts.count == 2, let tokens = ThinkingBudgetSupport.parse(parts[1]) else {
+          await terminal.line("Use /set thinking_budget default, 0, or a positive token count.", to: .standardError)
+          return
+        }
+        let previous = session.profile.options.thinkingBudget
+        session.profile.options.thinkingBudget = tokens < 0 ? nil : tokens
+        if configuration != nil, configurationPath != nil,
+          !(await persistAgentProfile(session: session, configuration: &configuration,
+            configurationPath: configurationPath, runtime: runtime, terminal: terminal))
+        {
+          session.profile.options.thinkingBudget = previous
+          return
+        }
+        session.touch()
+      }
+      let endpoint = configuration?.providers.first { $0.id == session.profile.provider.rawValue }
+      let support = ThinkingBudgetSupport(
+        provider: "\(session.profile.provider.rawValue) \(endpoint?.displayName ?? "")",
+        baseURL: endpoint?.baseURL?.absoluteString ?? "")
+      let budget = session.profile.options.thinkingBudget
+      await terminal.line("thinking_budget = \(budget.map(String.init) ?? "default")")
+      if budget == 0 { await terminal.line("Thinking is off where supported. Use default to restore effort.") }
+      else if session.profile.options.effectiveReasoningEffort.flatMap(ReasoningEffort.init(name:)) == .disabled {
+        await terminal.line("Effort is off. Choose an effort level to use a budget.")
+      } else { await terminal.line(support.hint) }
+      return
+    }
     if key == "effort" {
       await handleEffortCommand(
         parts.dropFirst().joined(separator: " "),
@@ -669,7 +698,7 @@ extension MaiCLI {
         || levelKeys.contains(key) || textKeys.contains(key)
     else {
       await terminal.line(
-        "Unknown setting '\(parts[0])'. Available settings: debug, debugfile, airplane, effort, http.transport, acp.timeout, acp.context, acp.prompt, tool.approval, delegation, tool.calling, tool.proxy, tool.systemone, limits.maxToolCalls, limits.maxModelTurns, limits.maxSubagents, limits.maxSubagentDepth, limits.maxTotalTokens, limits.maxSeconds, limits.runTimeoutSeconds, retry.attempts, retry.delay, ctx.compact, ctx.background, ctx.recent, ctx.sources, ctx.window, ctx.strategy, \((textKeys + booleanKeys + countKeys + levelKeys).joined(separator: ", ")), export.tools, export.thinking, redact, use.agentsmd, use.plan, subagents.strategy"
+        "Unknown setting '\(parts[0])'. Available settings: debug, debugfile, airplane, effort, thinking_budget, http.transport, acp.timeout, acp.context, acp.prompt, tool.approval, delegation, tool.calling, tool.proxy, tool.systemone, limits.maxToolCalls, limits.maxModelTurns, limits.maxSubagents, limits.maxSubagentDepth, limits.maxTotalTokens, limits.maxSeconds, limits.runTimeoutSeconds, retry.attempts, retry.delay, ctx.compact, ctx.background, ctx.recent, ctx.sources, ctx.window, ctx.strategy, \((textKeys + booleanKeys + countKeys + levelKeys).joined(separator: ", ")), export.tools, export.thinking, redact, use.agentsmd, use.plan, subagents.strategy"
       )
       return
     }

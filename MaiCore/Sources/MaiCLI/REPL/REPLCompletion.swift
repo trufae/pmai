@@ -47,7 +47,7 @@ extension MaiCLI {
       "/set debug true", "/set debug false",
       "/set debugfile ", "/set debugfile default",
       "/set ui.", "/set effort", "/set effort off", "/set effort auto", "/nothink",
-      "/set effort default",
+      "/set effort default", "/set thinking_budget", "/set thinking_budget default", "/set thinking_budget 0",
       "/set export.", "/set export.tools on", "/set export.tools off",
       "/set export.thinking on", "/set export.thinking off",
       "/fork", "/fork --worktree", "/fork --reuse ", "/thread", "/sessions", "/sessions list", "/sessions pick", "/sessions off", "/sessions main",

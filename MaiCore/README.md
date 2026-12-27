@@ -1298,8 +1298,7 @@ The level is stored as the agent's `options.reasoningEffort` and
 `ReasoningEffort` (in `MaiCore`) turns it into whatever the endpoint's API
 family takes — `reasoning_effort` for OpenAI (only on models that reason, with
 `xhigh` where it exists) and generic endpoints, `think` for Ollama (`low`,
-`medium`, `high` on gpt-oss, `true` elsewhere), `enable_thinking` and a
-`thinking_budget` for Qwen, `thinking: enabled` for DeepSeek, and the
+`medium`, `high` on gpt-oss, `true` elsewhere), `enable_thinking` for Qwen, `thinking: enabled` for DeepSeek, and the
 `reasoning` object for OpenRouter; a field set in `options.additional` is never
 overridden, and a value that is not one of the levels (`custom`, say) is sent
 as `reasoning_effort` unchanged. The runtime also adds a system prompt section
@@ -1312,6 +1311,20 @@ for DeepSeek Flash because that provider otherwise defaults to high effort.
 `/nothink`) explicitly disables thinking where supported; models such as GPT-OSS
 only allow lowering effort. These settings persist on the agent. iOS uses the
 same MaiCore enum and request mapping, including `xhigh` and `max`.
+
+#### Thinking budget
+
+Use `--thinking-budget 3000` for one run or `/set thinking_budget 3000` to save
+a limit for the active agent. Run `/set thinking_budget` to inspect it. Use
+`default` (or `-1`) to clear it. Zero requests thinking off without changing
+the saved effort. An explicit off setting wins over a positive budget.
+
+The optional `options.thinkingBudget` count is independent of effort and the
+total output limit. OpenRouter gives a budget priority over named effort.
+DashScope uses `thinking_budget`. For vLLM, include `vllm` in the provider ID,
+name or URL and configure a compatible reasoning parser. It receives
+`thinking_token_budget` alongside effort. Other endpoints omit positive
+budgets. Switching endpoints keeps the saved count.
 
 #### Automatic reasoning effort
 
