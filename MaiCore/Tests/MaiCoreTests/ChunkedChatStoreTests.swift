@@ -121,7 +121,7 @@ func chunkedReformattedManifest() throws {
   let manifest = try #require(try ChatChunkManifest.read(at: url))
   let encoder = JSONEncoder()
   encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-  var data = try encoder.encode(manifest)
+  var data = Data(repeating: 32, count: 300) + (try encoder.encode(manifest))
   try data.write(to: url)
   try store.migrateChat(id: chat.id)
   #expect(try Data(contentsOf: url) == data)

@@ -257,12 +257,29 @@ struct ChatChunkManifest: Codable {
     let handle = try FileHandle(forReadingFrom: url)
     defer { try? handle.close() }
     let prefix = try handle.read(upToCount: 256) ?? Data()
-    // Whitespace and key order can change when a JSON file is reformatted.
-    // Check just the first key so we don't parse an entire legacy transcript.
-    let fields = prefix.split(separator: UInt8(ascii: "\""), maxSplits: 2)
-    guard fields.count == 3,
-      CodingKeys(stringValue: String(decoding: fields[1], as: UTF8.self)) != nil
-    else { return nil }
+    // Skip arbitrary whitespace before the first key without buffering a
+    // legacy transcript. A key can also straddle the end of the first read.
+    var block = prefix
+    var key = Data()
+    var opened = false
+    var quoted = false
+    probe: while !block.isEmpty {
+      for byte in block {
+        if quoted {
+          if byte == UInt8(ascii: "\"") { break probe }
+          guard key.count < 64 else { return nil }
+          key.append(byte)
+        } else if byte == UInt8(ascii: "{") && !opened {
+          opened = true
+        } else if byte == UInt8(ascii: "\"") && opened {
+          quoted = true
+        } else if ![9, 10, 13, 32].contains(byte) {
+          return nil
+        }
+      }
+      block = try handle.read(upToCount: 256) ?? Data()
+    }
+    guard CodingKeys(stringValue: String(decoding: key, as: UTF8.self)) != nil else { return nil }
     let decoder = JSONDecoder()
     let data = try Data(contentsOf: url)
     if !prefix.starts(with: Data("{\"format\":\"pmai-chunks\",".utf8)) {
