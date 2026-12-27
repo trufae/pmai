@@ -1339,7 +1339,7 @@ enum AssistantToolLoop {
           let request = SmartToolApproval.request(
             review: review,
             model: selected.modelID.isEmpty ? endpoint.defaultModel : selected.modelID,
-            options: .init(reasoningEffort: selected.reasoningLevel.optionValue),
+            options: .init(reasoningEffort: selected.reasoningLevel.optionValue, thinkingBudget: selected.thinkingBudget),
             sessionID: conversation.sessionID)
           let timing = StreamTimingObservation()
           let response = try await InteractiveOperationTimeout.run(

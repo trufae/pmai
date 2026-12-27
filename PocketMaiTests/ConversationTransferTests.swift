@@ -318,7 +318,9 @@ final class ConversationTransferTests: XCTestCase {
     for level in ReasoningLevel.allCases {
       var original = conversation("Reasoning", createdAt: 1_700_000_400)
       original.reasoningLevel = level
+      original.thinkingBudget = 3012
       let portable = AgentChat(pocketMai: original, settings: settings)
+      XCTAssertEqual(Conversation(archive: portable, settings: settings).thinkingBudget, 3012)
       XCTAssertEqual(portable.primaryAgent.options.reasoningEffort, level.optionValue)
       XCTAssertEqual(Conversation(archive: portable, settings: settings).reasoningLevel, level)
     }

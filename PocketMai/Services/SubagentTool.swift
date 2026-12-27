@@ -167,6 +167,7 @@ enum SubagentTool {
       child.toolsEnabled = conversation.toolsEnabled
       child.toolSelection = conversation.toolSelection
       child.reasoningLevel = conversation.reasoningLevel
+      child.thinkingBudget = conversation.thinkingBudget
       child.usesStreaming = conversation.usesStreaming
       child.toolCallingMode = conversation.toolCallingMode
       child.contextWindowMode = conversation.contextWindowMode
@@ -186,6 +187,7 @@ enum SubagentTool {
       child.toolsEnabled = true
       child.toolSelection = selected.toolSelection
       child.reasoningLevel = selected.defaultReasoningLevel
+      child.thinkingBudget = selected.defaultThinkingBudget
       child.usesStreaming = selected.streamByDefault
     }
     child.folderID = conversation.folderID

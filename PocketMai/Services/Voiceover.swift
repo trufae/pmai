@@ -25,6 +25,7 @@ enum VoiceoverPromptBuilder {
       modelID: inference.modelID,
       endpointID: inference.endpointID,
       reasoningLevel: inference.reasoningLevel,
+      thinkingBudget: inference.thinkingBudget,
       systemInstructions: systemPrompt(settings: settings).text)
   }
 }

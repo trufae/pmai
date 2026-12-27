@@ -57,6 +57,7 @@ final class UsageStatsStore: ObservableObject {
         && source.mlxMaxKVSize == conversation.mlxMaxKVSize
         && source.systemPromptID == conversation.systemPromptID
         && source.reasoningLevel == conversation.reasoningLevel
+        && source.thinkingBudget == conversation.thinkingBudget
         && source.toolSelection == conversation.toolSelection
         && source.toolsEnabled == conversation.toolsEnabled
         && source.toolCallingMode == conversation.toolCallingMode

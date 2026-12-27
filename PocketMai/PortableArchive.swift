@@ -14,6 +14,7 @@ extension ConfiguredProvider {
       "pocketmai.reasoning": .string(endpoint.defaultReasoningLevel.rawValue),
       "pocketmai.authMethod": .string(endpoint.authMethod.rawValue),
     ]
+    if let budget = endpoint.defaultThinkingBudget { options["pocketmai.thinkingBudget"] = .integer(budget) }
     let strings = [
       "oauthIssuer": endpoint.oauthIssuer,
       "oauthClientID": endpoint.oauthClientID,
@@ -59,6 +60,7 @@ extension OpenAIEndpoint {
       speechModel: options["pocketmai.speechModel"]?.stringValue,
       defaultReasoningLevel: options["pocketmai.reasoning"]?.stringValue
         .flatMap(ReasoningLevel.init(rawValue:)) ?? .automatic,
+      defaultThinkingBudget: options["pocketmai.thinkingBudget"]?.intValue,
       isEnabled: options["pocketmai.enabled"]?.boolValue ?? true,
       authMethod: options["pocketmai.authMethod"]?.stringValue
         .flatMap(EndpointAuthMethod.init(rawValue:)) ?? .apiKey,
@@ -173,7 +175,8 @@ extension AgentChat {
       model: conversation.modelID,
       toolNames: conversation.toolsEnabled ? Set(conversation.enabledTools.map(\.rawValue)) : [],
       stream: conversation.usesStreaming,
-      options: GenerationOptions(reasoningEffort: conversation.reasoningLevel.optionValue),
+      options: GenerationOptions(reasoningEffort: conversation.reasoningLevel.optionValue,
+        thinkingBudget: conversation.thinkingBudget),
       toolCallingStrategy: strategy)
     var messages = conversation.messages.map { AgentMessage(pocketMai: $0) }
     if let prompt, !prompt.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -255,6 +258,7 @@ extension Conversation {
     subagents = chat.subagents
     enabledTools = BuiltInToolID.knownTools(from: Array(chat.primaryAgent.toolNames))
     toolsEnabled = !enabledTools.isEmpty
+    thinkingBudget = chat.primaryAgent.options.thinkingBudget
     reasoningLevel = ReasoningLevel(
       name: chat.primaryAgent.options.reasoningEffort ?? "") ?? .automatic
 

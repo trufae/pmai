@@ -123,6 +123,7 @@ actor LocalMLXProvider {
             temperature: request.hasToolCalling ? 0.2 : 0.7, maxOutputTokens: 1_200,
             contextWindowTokens: request.conversation.contextWindowTokens,
             reasoningEffort: request.conversation.reasoningLevel.rawValue,
+            thinkingBudget: request.conversation.thinkingBudget,
             additional: ["mlxMaxKVSize": .integer(maxKVSize)]),
           stream: request.conversation.usesStreaming), settings: request.settings),
       emit: { await accumulator.consume($0) },

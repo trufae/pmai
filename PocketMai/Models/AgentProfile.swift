@@ -13,6 +13,7 @@ struct AgentSettings: Codable, Equatable, Sendable {
   var selectedEndpointID: UUID? = nil
   var openAIModelID: String = ""
   var defaultReasoningLevel: ReasoningLevel = .automatic
+  var defaultThinkingBudget: Int?
   var streamByDefault: Bool = true
   var showThinkingByDefault: Bool = false
   var defaultSystemPromptID: UUID = AppSettings.defaultSystemPrompt.id
@@ -39,7 +40,7 @@ struct AgentSettings: Codable, Equatable, Sendable {
 
   enum CodingKeys: String, CodingKey {
     case defaultProvider, appleModelID, localMLXModelID, selectedEndpointID, openAIModelID
-    case defaultReasoningLevel, streamByDefault, showThinkingByDefault
+    case defaultReasoningLevel, defaultThinkingBudget, streamByDefault, showThinkingByDefault
     case defaultSystemPromptID, defaultEnabledTools
     case defaultEnabledMCPServers, defaultEnabledMCPTools
     case mcpRequestTimeoutSeconds, llmRequestTimeoutSeconds
@@ -61,6 +62,7 @@ struct AgentSettings: Codable, Equatable, Sendable {
       (try? c.decode(String.self, forKey: .localMLXModelID)) ?? defaults.localMLXModelID
     selectedEndpointID = try? c.decode(UUID.self, forKey: .selectedEndpointID)
     openAIModelID = (try? c.decode(String.self, forKey: .openAIModelID)) ?? ""
+    defaultThinkingBudget = try? c.decode(Int.self, forKey: .defaultThinkingBudget)
     defaultReasoningLevel =
       (try? c.decode(ReasoningLevel.self, forKey: .defaultReasoningLevel))
       ?? defaults.defaultReasoningLevel
@@ -172,6 +174,7 @@ extension AppSettings {
       agent.selectedEndpointID = selectedEndpointID
       agent.openAIModelID = openAIModelID
       agent.defaultReasoningLevel = defaultReasoningLevel
+      agent.defaultThinkingBudget = defaultThinkingBudget
       agent.streamByDefault = streamByDefault
       agent.showThinkingByDefault = showThinkingByDefault
       agent.defaultSystemPromptID = defaultSystemPromptID
@@ -202,6 +205,7 @@ extension AppSettings {
       selectedEndpointID = newValue.selectedEndpointID
       openAIModelID = newValue.openAIModelID
       defaultReasoningLevel = newValue.defaultReasoningLevel
+      defaultThinkingBudget = newValue.defaultThinkingBudget
       streamByDefault = newValue.streamByDefault
       showThinkingByDefault = newValue.showThinkingByDefault
       defaultSystemPromptID = newValue.defaultSystemPromptID
@@ -275,6 +279,10 @@ extension AppSettings {
     }
   }
 
+  func thinkingBudget(for endpointID: UUID?) -> Int? {
+    defaultThinkingBudget ?? openAIEndpoints.first { $0.id == endpointID }?.defaultThinkingBudget
+  }
+
   func applyAgentDefaults(to conversation: inout Conversation) {
     let provider = defaultProviderConfiguration
     conversation.provider = provider.provider
@@ -282,6 +290,7 @@ extension AppSettings {
     conversation.modelID = provider.modelID
     conversation.systemPromptID = defaultSystemPromptID
     conversation.reasoningLevel = defaultReasoningLevel
+    conversation.thinkingBudget = thinkingBudget(for: provider.endpointID)
     conversation.usesStreaming = streamByDefault
     conversation.showThinking = showThinkingByDefault
     conversation.toolCallingMode = toolCallingMode
@@ -308,6 +317,7 @@ extension AppSettings {
     }
     profile.defaultSystemPromptID = conversation.systemPromptID ?? defaultSystemPromptID
     profile.defaultReasoningLevel = conversation.reasoningLevel
+    profile.defaultThinkingBudget = conversation.thinkingBudget
     profile.streamByDefault = conversation.usesStreaming
     profile.showThinkingByDefault = conversation.showThinking
     profile.toolCallingMode = conversation.toolCallingMode ?? toolCallingMode
@@ -402,6 +412,7 @@ extension AppSettings {
     }
     result.systemPromptID = profile.defaultSystemPromptID
     result.reasoningLevel = profile.defaultReasoningLevel
+    result.thinkingBudget = profile.defaultThinkingBudget
     result.usesStreaming = profile.streamByDefault
     result.toolCallingMode = profile.toolCallingMode
     result.mlxMaxKVSize = profile.mlxMaxKVSize

@@ -1568,6 +1568,7 @@ struct Conversation: Identifiable, Codable, Equatable, Sendable {
   var enabledMCPTools: Set<String> = AppSettings.defaultMCPTools
   var disabledMCPTools: Set<String> = []
   var reasoningLevel: ReasoningLevel = .automatic
+  var thinkingBudget: Int?
   var showThinking: Bool = false
   // nil inherits the app-wide tool calling mode.
   var toolCallingMode: ToolCallingMode? = nil
@@ -1615,7 +1616,7 @@ struct Conversation: Identifiable, Codable, Equatable, Sendable {
     case enabledMCPServers
     case enabledMCPTools
     case disabledMCPTools
-    case reasoningLevel
+    case reasoningLevel, thinkingBudget
     case showThinking
     case toolCallingMode
     case contextWindowMode
@@ -1657,6 +1658,7 @@ struct Conversation: Identifiable, Codable, Equatable, Sendable {
       (try? container.decode(Set<String>.self, forKey: .enabledMCPTools)) ?? []
     disabledMCPTools =
       (try? container.decode(Set<String>.self, forKey: .disabledMCPTools)) ?? []
+    thinkingBudget = try? container.decode(Int.self, forKey: .thinkingBudget)
     reasoningLevel =
       (try? container.decode(ReasoningLevel.self, forKey: .reasoningLevel)) ?? .automatic
     showThinking = (try? container.decode(Bool.self, forKey: .showThinking)) ?? false
@@ -1703,6 +1705,7 @@ struct Conversation: Identifiable, Codable, Equatable, Sendable {
     try container.encode(enabledMCPServers, forKey: .enabledMCPServers)
     try container.encode(enabledMCPTools, forKey: .enabledMCPTools)
     try container.encode(disabledMCPTools, forKey: .disabledMCPTools)
+    try container.encodeIfPresent(thinkingBudget, forKey: .thinkingBudget)
     try container.encode(reasoningLevel, forKey: .reasoningLevel)
     try container.encode(showThinking, forKey: .showThinking)
     try container.encodeIfPresent(toolCallingMode, forKey: .toolCallingMode)
@@ -1851,6 +1854,7 @@ struct OpenAIEndpoint: Identifiable, Codable, Equatable, Sendable {
   var defaultModel: String
   var speechModel: String
   var defaultReasoningLevel: ReasoningLevel
+  var defaultThinkingBudget: Int?
   var isEnabled: Bool
   var authMethod: EndpointAuthMethod
   var oauthIssuer: String
@@ -1875,6 +1879,7 @@ struct OpenAIEndpoint: Identifiable, Codable, Equatable, Sendable {
     defaultModel: String = "",
     speechModel: String? = nil,
     defaultReasoningLevel: ReasoningLevel = .automatic,
+    defaultThinkingBudget: Int? = nil,
     isEnabled: Bool = true,
     authMethod: EndpointAuthMethod = .apiKey,
     oauthIssuer: String = "",
@@ -1899,6 +1904,7 @@ struct OpenAIEndpoint: Identifiable, Codable, Equatable, Sendable {
     self.defaultModel = defaultModel
     self.speechModel = speechModel ?? ""
     self.defaultReasoningLevel = defaultReasoningLevel
+    self.defaultThinkingBudget = defaultThinkingBudget
     self.isEnabled = isEnabled
     self.authMethod = authMethod
     self.oauthIssuer = oauthIssuer
@@ -1915,7 +1921,7 @@ struct OpenAIEndpoint: Identifiable, Codable, Equatable, Sendable {
 
   enum CodingKeys: String, CodingKey {
     case id, kind, portableID, name, baseURL, apiKey, defaultModel, speechModel,
-      defaultReasoningLevel, isEnabled
+      defaultReasoningLevel, defaultThinkingBudget, isEnabled
     case authMethod, oauthIssuer, oauthClientID, oauthAudience, oauthScope, oauthRedirectURI
     case oauthRefreshToken, oauthAccessTokenExpiresAt
     case oauthAuthorizeURL, oauthTokenURL
@@ -1939,6 +1945,7 @@ struct OpenAIEndpoint: Identifiable, Codable, Equatable, Sendable {
     speechModel =
       (try? c.decode(String.self, forKey: .speechModel))
       ?? (directOpenAI ? "" : defaultModel)
+    defaultThinkingBudget = try? c.decode(Int.self, forKey: .defaultThinkingBudget)
     defaultReasoningLevel =
       (try? c.decode(ReasoningLevel.self, forKey: .defaultReasoningLevel)) ?? .automatic
     isEnabled = try c.decode(Bool.self, forKey: .isEnabled)
@@ -1968,6 +1975,7 @@ struct OpenAIEndpoint: Identifiable, Codable, Equatable, Sendable {
     try c.encode(apiKey, forKey: .apiKey)
     try c.encode(defaultModel, forKey: .defaultModel)
     try c.encode(speechModel, forKey: .speechModel)
+    try c.encodeIfPresent(defaultThinkingBudget, forKey: .defaultThinkingBudget)
     try c.encode(defaultReasoningLevel, forKey: .defaultReasoningLevel)
     try c.encode(isEnabled, forKey: .isEnabled)
     try c.encode(authMethod, forKey: .authMethod)
@@ -3383,6 +3391,7 @@ struct AppSettings: Codable, Equatable, Sendable {
   var selectedEndpointID: UUID? = nil
   var openAIModelID: String = ""
   var defaultReasoningLevel: ReasoningLevel = .automatic
+  var defaultThinkingBudget: Int?
   var streamByDefault: Bool = true
   var showThinkingByDefault: Bool = false
   var openAIEndpoints: [OpenAIEndpoint] = []
@@ -3608,7 +3617,7 @@ struct AppSettings: Codable, Equatable, Sendable {
   enum CodingKeys: String, CodingKey {
     case settingsVersion, stockPromptsVersion
     case defaultProvider, appleProviderEnabled, appleModelID, localMLXModelID, selectedEndpointID,
-      defaultReasoningLevel, streamByDefault, showThinkingByDefault
+      defaultReasoningLevel, defaultThinkingBudget, streamByDefault, showThinkingByDefault
     case openAIEndpoints, systemPrompts, userPrompts, defaultSystemPromptID, compactPrompt
     case defaultEnabledTools
     case defaultEnabledMCPServers, defaultEnabledMCPTools
@@ -3649,6 +3658,7 @@ struct AppSettings: Codable, Equatable, Sendable {
     selectedEndpointID = try? c.decode(UUID.self, forKey: .selectedEndpointID)
     openAIModelID = (try? c.decode(String.self, forKey: .openAIModelID)) ?? ""
     taskAgents = (try? c.decode(TaskAgentAssignments.self, forKey: .taskAgents)) ?? .init()
+    defaultThinkingBudget = try? c.decode(Int.self, forKey: .defaultThinkingBudget)
     defaultReasoningLevel =
       (try? c.decode(ReasoningLevel.self, forKey: .defaultReasoningLevel)) ?? .automatic
     streamByDefault = (try? c.decode(Bool.self, forKey: .streamByDefault)) ?? true

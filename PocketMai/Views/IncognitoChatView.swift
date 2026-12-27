@@ -20,6 +20,7 @@ struct IncognitoChatView: View {
     conversation.endpointID = provider.endpointID
     conversation.modelID = provider.modelID
     conversation.reasoningLevel = settings.defaultReasoningLevel
+    conversation.thinkingBudget = settings.thinkingBudget(for: conversation.endpointID)
     conversation.usesStreaming = settings.streamByDefault
     conversation.folderID = ""
     conversation.toolsEnabled = false

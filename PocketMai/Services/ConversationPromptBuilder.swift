@@ -25,6 +25,7 @@ struct OneShotPromptRequest: Sendable {
   let endpointID: UUID?
   var responseFormat: OneShotPromptResponseFormat = .text
   var reasoningLevel: ReasoningLevel = .automatic
+  var thinkingBudget: Int?
   var systemPromptID: UUID?
   var systemInstructions: String?
 }
@@ -87,6 +88,7 @@ enum ConversationPromptBuilder {
           endpointID: inference.endpointID,
           responseFormat: .summary,
           reasoningLevel: inference.reasoningLevel,
+          thinkingBudget: inference.thinkingBudget,
           systemPromptID: inference.systemPromptID
         )
       )
@@ -150,6 +152,7 @@ enum OneShotPromptRunner {
     oneShot.modelID = prompt.modelID
     oneShot.endpointID = prompt.endpointID
     oneShot.reasoningLevel = prompt.reasoningLevel
+    oneShot.thinkingBudget = prompt.thinkingBudget
     oneShot.systemPromptID = prompt.systemPromptID
     if let instructions = prompt.systemInstructions {
       let systemPrompt = SystemPrompt(name: prompt.title, text: instructions)

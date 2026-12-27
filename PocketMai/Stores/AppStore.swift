@@ -1451,6 +1451,7 @@ final class AppStore: ObservableObject {
       conversation.toolCallingMode = .native
     }
     conversation.reasoningLevel = settings.defaultReasoningLevel
+    conversation.thinkingBudget = settings.thinkingBudget(for: conversation.endpointID)
     conversation.systemPromptID = effectiveSystemPromptID(forFolderID: folderID)
     conversation.toolSelection = settings.toolSelection
     conversation.usesStreaming = settings.streamByDefault
@@ -1497,6 +1498,7 @@ final class AppStore: ObservableObject {
       && conversation.voiceoverEnabled == defaults.voiceoverEnabled
       && conversation.showThinking == defaults.showThinking
       && conversation.reasoningLevel == defaults.reasoningLevel
+      && conversation.thinkingBudget == defaults.thinkingBudget
       && conversation.disabledMCPTools == defaults.disabledMCPTools
       && conversation.effectiveLanguageOverrideIdentifier
         == defaults.effectiveLanguageOverrideIdentifier
@@ -2235,6 +2237,7 @@ final class AppStore: ObservableObject {
       conversation.voiceoverEnabled = source.voiceoverEnabled
       conversation.disabledMCPTools = source.disabledMCPTools
       conversation.reasoningLevel = source.reasoningLevel
+      conversation.thinkingBudget = source.thinkingBudget
       conversation.showThinking = source.showThinking
       conversation.languageOverrideIdentifier = source.effectiveLanguageOverrideIdentifier
     }
@@ -5435,6 +5438,7 @@ final class AppStore: ObservableObject {
     let enabledMCPTools: Set<String>
     let disabledMCPTools: Set<String>
     let reasoningLevel: ReasoningLevel
+    let thinkingBudget: Int?
     let showThinking: Bool
     let folderID: String
     let languageOverrideIdentifier: String?
@@ -5459,6 +5463,7 @@ final class AppStore: ObservableObject {
       enabledMCPTools = conversation.enabledMCPTools
       disabledMCPTools = conversation.disabledMCPTools
       reasoningLevel = conversation.reasoningLevel
+      thinkingBudget = conversation.thinkingBudget
       showThinking = conversation.showThinking
       folderID = conversation.folderID
       languageOverrideIdentifier = conversation.languageOverrideIdentifier
@@ -5849,6 +5854,7 @@ final class AppStore: ObservableObject {
       && lhs.voiceoverEnabled == rhs.voiceoverEnabled
       && lhs.disabledMCPTools == rhs.disabledMCPTools
       && lhs.reasoningLevel == rhs.reasoningLevel
+      && lhs.thinkingBudget == rhs.thinkingBudget
       && lhs.showThinking == rhs.showThinking
       && lhs.toolCallingMode == rhs.toolCallingMode
       && lhs.lastContextSignature == rhs.lastContextSignature

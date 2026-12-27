@@ -498,7 +498,7 @@ enum PromptComposer {
     var parts = [base]
     if let instructions = soul.instructions { parts.append(instructions) }
     if let effort = ReasoningEffort.promptSection(
-      effort: conversation.reasoningLevel, guidance: nil)
+      effort: conversation.thinkingBudget == 0 ? .disabled : conversation.reasoningLevel, guidance: nil)
     {
       parts.append(effort)
     }
@@ -1144,6 +1144,7 @@ enum OpenAICompatibleProvider {
       let coreOptions = MaiCore.GenerationOptions(
         contextWindowTokens: request.conversation.contextWindowTokens,
         reasoningEffort: request.conversation.reasoningLevel.optionValue,
+        thinkingBudget: request.conversation.thinkingBudget,
         includeStreamUsage: includeStreamUsage)
       let provider = try await PocketMaiPluginHost.shared.makeProvider(
         endpoint: endpoint,
