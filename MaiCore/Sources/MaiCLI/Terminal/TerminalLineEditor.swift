@@ -396,7 +396,7 @@ final class TerminalLineEditor {
       surface = previousSurface
       if previousCancellation == nil && !keepsOpen { screen.closeDialog() }
     }
-    drawnSize = (Self.terminalColumns(), Self.terminalRows())
+    drawnSize = Self.terminalSize()
     return read()
   }
 
@@ -449,7 +449,7 @@ final class TerminalLineEditor {
       case .byte(3), .refreshPrompt, .exitREPL: return nil
       case .byte(26): screen.suspendProcess()
       case .resize:
-        drawnSize = (Self.terminalColumns(), Self.terminalRows())
+        drawnSize = Self.terminalSize()
         screen.resizedIfNeeded()
       default:
         guard var query = filter else { continue }
@@ -528,7 +528,7 @@ final class TerminalLineEditor {
         case .paste(let text): insert(normalizedPaste(text))
         case .byte(26): screen.suspendProcess()
         case .resize:
-          drawnSize = (Self.terminalColumns(), Self.terminalRows())
+          drawnSize = Self.terminalSize()
           screen.resizedIfNeeded()
           continue
         default: continue
@@ -1099,11 +1099,10 @@ final class TerminalLineEditor {
       if hasPromptUpdate { return .refreshPrompt }
       self.pendingKey = nil
       key = pendingKey
-    } else if let byte = readByte(interruptForPrompt: true) {
-      key = byte == 27 ? readEscapeSequence() : .byte(byte)
     } else {
-      if hasPromptUpdate { return .refreshPrompt }
-      return hasSizeChange ? .resize : nil
+      guard let event = readInput(interruptForPrompt: true) else { return nil }
+      guard case .byte(let byte) = event else { return event }
+      key = byte == 27 ? readEscapeSequence() : event
     }
     guard tracksPromptUpdates, continuationPrompt == nil else { return key }
     if case .byte(24) = key {  // Ctrl+X
@@ -1583,7 +1582,7 @@ final class TerminalLineEditor {
 
   /// Continuations use the available width, independent of the first prompt.
   /// Single-row mode keeps a compact indicator of the current logical line.
-  private func inputLayout(prompt: String, bytes: [UInt8], cursor: Int)
+  private func inputLayout(prompt: String, bytes: [UInt8], cursor: Int, columns: Int)
     -> (rows: [InputRow], cursorLine: Int)
   {
     let logicalLines = lineRanges(in: bytes)
@@ -1594,7 +1593,7 @@ final class TerminalLineEditor {
       if activePrompt.isModal { label = prompt + label }
     }
     // Keep the last terminal column free to avoid implicit terminal wrapping.
-    let lineWidth = max(1, Self.terminalColumns() - 1)
+    let lineWidth = max(1, columns - 1)
     let minimumInputWidth = min(12, max(1, lineWidth / 2))
     let visiblePrompt = truncatedPrompt(label, maximumWidth: lineWidth - minimumInputWidth)
     let continuation = truncatedPrompt("> ", maximumWidth: lineWidth - minimumInputWidth)
@@ -1648,8 +1647,8 @@ final class TerminalLineEditor {
   }
 
   private func redraw(prompt: String, bytes: [UInt8], cursor: Int) {
-    drawnSize = (Self.terminalColumns(), Self.terminalRows())
-    let layout = inputLayout(prompt: prompt, bytes: bytes, cursor: cursor)
+    drawnSize = Self.terminalSize()
+    let layout = inputLayout(prompt: prompt, bytes: bytes, cursor: cursor, columns: drawnSize.columns)
     let lines = layout.rows
     let cursorLine = layout.cursorLine
     let maximumRows = ui.line == .single ? 1 : max(1, surface?.maximumInputRows() ?? 1)
@@ -1795,17 +1794,14 @@ final class TerminalLineEditor {
     colorCode(value, background: true)
   }
 
-  static func terminalColumns() -> Int {
+  private static func terminalSize() -> (columns: Int, rows: Int) {
     var size = winsize()
-    guard ioctl(STDOUT_FILENO, UInt(TIOCGWINSZ), &size) == 0, size.ws_col > 0 else { return 80 }
-    return Int(size.ws_col)
+    guard ioctl(STDOUT_FILENO, UInt(TIOCGWINSZ), &size) == 0 else { return (80, 24) }
+    return (size.ws_col > 0 ? Int(size.ws_col) : 80, size.ws_row > 0 ? Int(size.ws_row) : 24)
   }
 
-  static func terminalRows() -> Int {
-    var size = winsize()
-    guard ioctl(STDOUT_FILENO, UInt(TIOCGWINSZ), &size) == 0, size.ws_row > 0 else { return 24 }
-    return Int(size.ws_row)
-  }
+  static func terminalColumns() -> Int { terminalSize().columns }
+  static func terminalRows() -> Int { terminalSize().rows }
 
   private func truncatedPrompt(_ prompt: String, maximumWidth: Int) -> String {
     guard maximumWidth > 0 else { return "" }
@@ -1910,24 +1906,29 @@ final class TerminalLineEditor {
     return result
   }
 
-  /// The next byte of input, from what the surface read ahead first; with a
-  /// timeout, nil when nothing arrives in time.
   private var hasPromptUpdate: Bool {
     tracksPromptUpdates && promptLock.withLock { pendingPrompt != nil || parkRequested }
   }
 
-  private var hasSizeChange: Bool {
-    drawnSize.columns != Self.terminalColumns() || drawnSize.rows != Self.terminalRows()
+  private func readByte(timeoutMilliseconds: Int32? = nil) -> UInt8? {
+    guard case .byte(let byte) = readInput(timeoutMilliseconds: timeoutMilliseconds) else { return nil }
+    return byte
   }
 
-  private func readByte(timeoutMilliseconds: Int32? = nil, interruptForPrompt: Bool = false) -> UInt8? {
+  private func readInput(timeoutMilliseconds: Int32? = nil, interruptForPrompt: Bool = false) -> Key? {
+    // Preserve the event that interrupted the read. A second size check
+    // can see the original geometry again and turn a resize into EOF.
+    func interruption() -> Key? {
+      guard interruptForPrompt else { return nil }
+      if hasPromptUpdate { return .refreshPrompt }
+      return drawnSize != Self.terminalSize() ? .resize : nil
+    }
     let deadline = timeoutMilliseconds.map { Date().addingTimeInterval(Double($0) / 1000) }
     while dialogCancelled?() != true {
-      if interruptForPrompt && (hasPromptUpdate || hasSizeChange) { return nil }
-      let result: (byte: UInt8?, done: Bool) = inputGate.read {
-        if interruptForPrompt && (hasPromptUpdate || hasSizeChange) { return (nil, true) }
+      let result: (event: Key?, done: Bool) = inputGate.read {
+        if let event = interruption() { return (event, true) }
         if typeahead.isEmpty, let surface { typeahead = surface.pendingInput() }
-        if !typeahead.isEmpty { return (typeahead.removeFirst(), true) }
+        if !typeahead.isEmpty { return (.byte(typeahead.removeFirst()), true) }
         let remaining = deadline.map { max(0, Int32($0.timeIntervalSinceNow * 1000)) } ?? 50
         var descriptor = pollfd(fd: STDIN_FILENO, events: Int16(POLLIN), revents: 0)
         let ready = poll(&descriptor, 1, min(50, remaining))
@@ -1935,13 +1936,13 @@ final class TerminalLineEditor {
         if ready == 0 { return (nil, deadline.map { Date() >= $0 } ?? false) }
         // An update may have arrived during poll. Apply it before consuming
         // the first byte of the answer, leaving that byte in the terminal.
-        if interruptForPrompt && (hasPromptUpdate || hasSizeChange) { return (nil, true) }
+        if let event = interruption() { return (event, true) }
         var byte: UInt8 = 0
         let count = read(STDIN_FILENO, &byte, 1)
         if count < 0, errno == EINTR { return (nil, false) }
-        return (count == 1 ? byte : nil, true)
+        return (count == 1 ? .byte(byte) : nil, true)
       }
-      if result.done { return result.byte }
+      if result.done { return result.event }
     }
     return nil
   }
@@ -1976,7 +1977,7 @@ final class TerminalLineEditor {
 
   /// Move through visual rows in multi mode and logical lines in single mode.
   private func moveVertically(in bytes: [UInt8], cursor: inout Int, prompt: String, direction: Int) -> Bool {
-    let layout = inputLayout(prompt: prompt, bytes: bytes, cursor: cursor)
+    let layout = inputLayout(prompt: prompt, bytes: bytes, cursor: cursor, columns: Self.terminalColumns())
     let target = layout.cursorLine + direction
     guard layout.rows.indices.contains(target) else { return false }
     let column = displayWidth(bytes[layout.rows[layout.cursorLine].bytes.lowerBound..<cursor])
