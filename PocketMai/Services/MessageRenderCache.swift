@@ -248,7 +248,7 @@ enum MessageRenderCache {
   @MainActor
   static func preparedContent(messageID: UUID, text: String) -> PreparedMessageContent {
     let entry = preparedEntries.value(for: messageID)
-    if let entry, entry.text == text {
+    if let entry, entry.text.utf8.elementsEqual(text.utf8) {
       return entry.content
     }
 
@@ -257,11 +257,8 @@ enum MessageRenderCache {
     if let entry,
       let baseContent = entry.incrementalBaseContent,
       !entry.incrementalBaseText.isEmpty,
-      text.hasPrefix(entry.incrementalBaseText),
-      case let suffix = substring(
-        text,
-        fromUTF16Offset: entry.incrementalBaseText.utf16.count,
-        toUTF16Offset: text.utf16.count),
+      text.utf8.starts(with: entry.incrementalBaseText.utf8),
+      case let suffix = String(decoding: text.utf8.dropFirst(entry.incrementalBaseText.utf8.count), as: UTF8.self),
       !MessageContentFilter.beginsWithUnopenedReasoning(suffix)
     {
       let suffixContent = buildPreparedContent(
@@ -347,51 +344,25 @@ enum MessageRenderCache {
     for key: MarkdownCacheKey,
     text: String
   ) -> [MarkdownBlock] {
-    if let entry = streamingMarkdownEntries.value(for: key), text.utf8.starts(with: entry.text.utf8) {
-      let newStableEndOffset = streamingStableEndOffset(in: text, fromUTF16Offset: entry.stableEndOffset)
-      if newStableEndOffset >= entry.stableEndOffset {
-        var stableBlocks = entry.stableBlocks
-        if newStableEndOffset > entry.stableEndOffset {
-          let delta = substring(
-            text,
-            fromUTF16Offset: entry.stableEndOffset,
-            toUTF16Offset: newStableEndOffset)
-          stableBlocks.append(
-            contentsOf: visibleMarkdownBlocks(from: delta, idOffset: stableBlocks.count))
-        }
-        let tail = substring(
-          text,
-          fromUTF16Offset: newStableEndOffset,
-          toUTF16Offset: text.utf16.count)
-        let blocks =
-          stableBlocks + visibleMarkdownBlocks(from: tail, idOffset: stableBlocks.count)
-        streamingMarkdownEntries.insert(StreamingMarkdownEntry(
-          text: text,
-          stableEndOffset: newStableEndOffset,
-          stableBlocks: stableBlocks), for: key,
-          cost: text.utf8.count * 2 + stableBlocks.count * 128)
-        return blocks
-      }
+    var stableBlocks: [MarkdownBlock] = []
+    var start = text.startIndex
+    if let entry = streamingMarkdownEntries.value(for: key),
+      text.utf8.starts(with: entry.text.utf8),
+      let boundary = String.Index(text.utf8.index(text.utf8.startIndex, offsetBy: entry.stableEndOffset), within: text)
+    {
+      stableBlocks = entry.stableBlocks
+      start = boundary
     }
 
-    let stableEndOffset = streamingStableEndOffset(in: text)
-    let stableText = substring(
-      text,
-      fromUTF16Offset: 0,
-      toUTF16Offset: stableEndOffset)
-    let tailText = substring(
-      text,
-      fromUTF16Offset: stableEndOffset,
-      toUTF16Offset: text.utf16.count)
-    let stableBlocks = visibleMarkdownBlocks(from: stableText, idOffset: 0)
-    let blocks =
-      stableBlocks + visibleMarkdownBlocks(from: tailText, idOffset: stableBlocks.count)
-    streamingMarkdownEntries.insert(StreamingMarkdownEntry(
-      text: text,
-      stableEndOffset: stableEndOffset,
-      stableBlocks: stableBlocks), for: key,
+    let end = streamingStableEnd(in: text[start...])
+    if end > start {
+      stableBlocks += visibleMarkdownBlocks(from: String(text[start..<end]), idOffset: stableBlocks.count)
+    }
+    let entry = StreamingMarkdownEntry(
+      text: text, stableEndOffset: text[..<end].utf8.count, stableBlocks: stableBlocks)
+    streamingMarkdownEntries.insert(entry, for: key,
       cost: text.utf8.count * 2 + stableBlocks.count * 128)
-    return blocks
+    return stableBlocks + visibleMarkdownBlocks(from: String(text[end...]), idOffset: stableBlocks.count)
   }
 
   private static func mergedPreparedContent(
@@ -416,50 +387,21 @@ enum MessageRenderCache {
     return MarkdownParser.blocks(from: text, idOffset: idOffset).filter { !$0.isVisiblyEmpty }
   }
 
-  private static func streamingStableEndOffset(in text: String, fromUTF16Offset offset: Int = 0) -> Int {
-    guard !text.isEmpty else { return 0 }
-
-    // Stable blocks end at a blank line outside a fence. Their parser state
-    // is already known, so streaming only needs to scan the unfinished tail.
-    var lineStart = String.Index(utf16Offset: offset, in: text)
-    var cursor = lineStart
+  // Only a terminated blank line outside a fence settles a Markdown prefix.
+  // Swift treats CRLF as a single Character, even when received in two chunks.
+  private static func streamingStableEnd(in tail: Substring) -> String.Index {
+    var stableEnd = tail.startIndex
+    var lineStart = tail.startIndex
     var inCode = false
-    var stableEnd = lineStart
-
-    while cursor < text.endIndex {
-      var lineEnd = cursor
-      while lineEnd < text.endIndex, text[lineEnd] != "\n", text[lineEnd] != "\r", text[lineEnd] != "\r\n" {
-        text.formIndex(after: &lineEnd)
-      }
-
-      let line = text[lineStart..<lineEnd]
-      let trimmed = line.trimmingCharacters(in: .whitespaces)
-      if trimmed.hasPrefix("```") {
-        inCode.toggle()
-      }
-
-      var nextLineStart = lineEnd
-      if nextLineStart < text.endIndex {
-        if text[nextLineStart] == "\r" {
-          text.formIndex(after: &nextLineStart)
-          if nextLineStart < text.endIndex, text[nextLineStart] == "\n" {
-            text.formIndex(after: &nextLineStart)
-          }
-        } else if text[nextLineStart] == "\n" || text[nextLineStart] == "\r\n" {
-          text.formIndex(after: &nextLineStart)
-        }
-      }
-
-      if !inCode, trimmed.isEmpty, lineEnd < text.endIndex {
-        stableEnd = nextLineStart
-      }
-
-      guard nextLineStart > lineStart else { break }
-      lineStart = nextLineStart
-      cursor = nextLineStart
+    for index in tail.indices {
+      let character = tail[index]
+      guard character == "\n" || character == "\r" || character == "\r\n" else { continue }
+      let line = tail[lineStart..<index].trimmingCharacters(in: .whitespaces)
+      lineStart = tail.index(after: index)
+      if line.hasPrefix("```") { inCode.toggle() }
+      if !inCode && line.isEmpty { stableEnd = lineStart }
     }
-
-    return stableEnd.utf16Offset(in: text)
+    return stableEnd
   }
 
   private static func isPreparedIncrementalBoundary(_ text: String) -> Bool {
@@ -475,6 +417,7 @@ enum MessageRenderCache {
   }
 
   private static func hasUnclosedHiddenTag(in text: String) -> Bool {
+    guard text.utf8.contains(0x3C) else { return false }
     let lowercased = text.lowercased()
     for tag in hiddenTagNames {
       guard let opening = lowercased.range(of: "<\(tag)", options: .backwards) else {
@@ -486,16 +429,6 @@ enum MessageRenderCache {
       }
     }
     return false
-  }
-
-  private static func substring(
-    _ text: String,
-    fromUTF16Offset lowerOffset: Int,
-    toUTF16Offset upperOffset: Int
-  ) -> String {
-    let lowerBound = String.Index(utf16Offset: lowerOffset, in: text)
-    let upperBound = String.Index(utf16Offset: upperOffset, in: text)
-    return String(text[lowerBound..<upperBound])
   }
 
   private static let hiddenTagNames = [

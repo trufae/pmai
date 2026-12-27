@@ -320,6 +320,7 @@ final class ConversationMessageRenderingTests: XCTestCase {
     for chunks in [
       ["Intro 👩‍💻\n\n", "```swift\nlet café = 1\n", "\nlet y = 2\n```\n\n", "Last paragraph"],
       ["Intro\n\n    ", "continued\n\n", "Last paragraph"],
+      ["Intro\r\n\r", "\nMore text", "\n\nLast paragraph"],
       ["Intro\r\n\r\n", "```swift\r\nlet x = 1\r\n", "\r\n```\r\n\r\n", "Last paragraph"],
     ] {
       let id = UUID()
