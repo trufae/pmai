@@ -328,7 +328,8 @@ extension AgentRuntime {
           "toolCalls": .integer(response.message.toolCalls.count),
         ]
         if AgentDiagnosticScope.current != nil {
-          details["summary"] = .string(MessageContentFilter.textWithoutReasoning(from: response.message.text))
+          let summary = MessageContentFilter.textWithoutReasoning(from: response.message.text)
+          details["summary"] = .string(ContentRedactor.current?.unredact(summary) ?? summary)
         }
         noteDiagnostic("model.response", context: context, sessionID: outgoingRequest.sessionID,
           purpose: callPurpose, callID: callID, value: .object(details))
