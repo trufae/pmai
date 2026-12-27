@@ -41,6 +41,7 @@ the checkout path at startup.
 | Pick a branch in the current checkout | `/git branch` |
 | Switch to a local branch by name | `/git branch BRANCH` |
 | Show the branch, upstream, and pending changes | `/git status` |
+| Review local branches, worktrees and pull requests for cleanup | `/git cleanup` |
 | Count unstaged lines added and removed | `/git locdiff` |
 | Count lines added and removed for a GitHub change | `/git locdiff GITHUB_URL` |
 | Pull commits with rebase and resolve conflicts with the model | `/git pull [URL]` or `/git pull REMOTE BRANCH` |
@@ -64,6 +65,13 @@ where that database is stored.
 Press `Ctrl+D` to open the worktree deletion dialog while filtering the list.
 The dialog starts on Cancel. Git can refuse deletion when the worktree has
 local edits or untracked files.
+
+`/git cleanup` starts a turn in the current chat from a local checkout. It
+asks the agent to check merged branches, unused worktrees, stale worktree
+registrations and related PRs (using `gh` when available). Review the proposed
+names, paths and PR numbers and reply with the actions you approve. The agent
+is instructed to recheck those items, avoid force deletion, leave remote
+branches alone and report the result. Approval is conversational.
 
 In a local checkout, `/git commit` asks the configured compaction model, or
 the current model, to select files and write a commit message from the Git

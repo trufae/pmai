@@ -54,6 +54,11 @@ def verify_worktrees(command, home, root):
     (worktree / ".disk-usage-fixture").write_bytes(b"x" * (2 * 1024 * 1024))
     output = run_repl(command, ["/git worktree list"], cwd=repo, env=clean_environment())
     assert re.search(rf"pmai/comparison · 2(?:[.,]0)? MB · {re.escape(str(worktree))}", output), output
+    # Cleanup should start a review in chat and leave even merged branches intact.
+    before = git("branch", "--list"), git("worktree", "list", "--porcelain")
+    review = run_repl(command, ["/git cleanup"], cwd=repo, env=clean_environment())
+    assert "Hello from MaiCore" in review and "pull requests" in review and "approve" in review, review
+    assert before == (git("branch", "--list"), git("worktree", "list", "--porcelain"))
     print("Worktree forks retain conversation history and run in the chosen checkout; branches switch independently.")
 
 

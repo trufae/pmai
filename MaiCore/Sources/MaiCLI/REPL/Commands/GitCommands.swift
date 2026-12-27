@@ -56,10 +56,28 @@ extension MaiCLI {
     return chats
   }
 
+  static let gitCleanupPrompt = """
+    Help me clean up this Git repository. Start with a read-only inventory of local branches, linked
+    worktrees (including stale registrations), and related pull requests. Use gh if available and
+    online. Report any gaps in PR or upstream information.
+    Identify the default branch and verify which tips are merged into it. Check worktree locks,
+    activity, staged, unstaged, untracked and ignored files, and preview stale metadata with git
+    worktree prune --dry-run --verbose. A missing path may be an unmounted volume. Age, a gone
+    upstream or a closed PR alone does not prove a branch is safe to delete.
+    Propose a short list of exact branches, worktree paths and obsolete PR numbers with evidence for
+    each action. Preserve the main and current checkouts, active or dirty worktrees, protected,
+    default and checked-out branches, unique commits and anything uncertain.
+    Stop and ask me to approve specific actions before changing anything. After approval, recheck
+    each target, skip anything changed or unsafe, and execute only approved actions. Never force
+    deletion or delete remote branches. Prune only if every affected entry was approved. Close a PR
+    only with explicit approval for that number. Verify and report what changed and what remains.
+    """
+
   static let gitHelp = """
     /git                          Show the current checkout and Git branch
     /git help                     Show this reference
     /git status                   Show upstream, ahead/behind counts, and pending changes
+    /git cleanup                  Ask the agent to review branches, worktrees and PRs before cleanup
     /git locdiff [GITHUB_URL]      Count lines added and removed
     /git pull [URL]                Pull with rebase and use the model to resolve conflicts
     /git pull REMOTE BRANCH       Pull a specific branch, for example /git pull origin master

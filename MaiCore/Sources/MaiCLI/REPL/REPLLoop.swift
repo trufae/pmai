@@ -3433,6 +3433,12 @@ extension MaiCLI {
         if let checkout = repository.currentWorktree {
           await terminal.line("\(checkout.branchLabel) · \(checkout.path)")
         } else { await terminal.line("No checkout is active.") }
+      case "cleanup" where args.isEmpty:
+        guard remote == nil, repository.root != nil else {
+          throw WorkspaceFileError("Run /git cleanup from a local Git checkout.")
+        }
+        try await requireIdleWorkspace()
+        await startTurn([gitCleanupPrompt])
       case "pull" where args.count <= 2:
         guard remote == nil, let root = repository.root else {
           throw WorkspaceFileError("Run /git pull from a local Git checkout.")
