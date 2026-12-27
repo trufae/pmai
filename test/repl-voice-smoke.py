@@ -206,11 +206,14 @@ def main():
                 wait('walkie-talkie · paused')
                 send('/prompt set voice UPDATED_VOICE_INSTRUCTIONS\n')
                 wait("Saved system prompt 'voice'")
+                send('/set voice.language en-US\n')
+                wait('Set voice.language')
                 os.write(master, b'\x00')
                 wait('walkie-talkie · listening')
                 read_pty(master, output, .25)
                 os.write(master, b'\x1b[32;5u')  # Extended-keyboard Ctrl+Space.
                 second = request('voice-two', voice=True)
+                assert any('Voice language: ca-ES' in str(m['content']) for m in second['messages']), second
                 assert any(m['role'] == 'system' and 'UPDATED_VOICE_INSTRUCTIONS' in str(m['content']) for m in second['messages']), second
                 assert not any('CUSTOM_VOICE_INSTRUCTIONS' in str(m['content']) for m in second['messages']), second
                 assert any(m['role'] == 'system' and 'OWNER_RULES' in str(m['content']) for m in second['messages']), second
@@ -221,6 +224,8 @@ def main():
                 wait('test.voice [')  # The tool result is visible in the voice frame too.
                 wait_spoken('Reply to voice-two.')
                 wait('walkie-talkie · paused')
+                send('/set voice.language ca-ES\n')
+                wait('Set voice.language')
                 send('/view off\n')
                 wait('> ')
                 send('/voice off\n/voice realtime\n')

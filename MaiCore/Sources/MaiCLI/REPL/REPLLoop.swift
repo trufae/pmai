@@ -3825,7 +3825,7 @@ extension MaiCLI {
         await voiceSession.finishReply(error: error.localizedDescription)
         return
       }
-      let settings = configuration?.voice ?? .init()
+      let settings = await voiceSession.settings
       request.stream = true; request.context = .cache; request.responseFormat = .text
       request.toolNames.formUnion(VoiceAgentTools.names)
       for name in VoiceAgentTools.names { request.toolPolicy.tools[name] = .direct }
