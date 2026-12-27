@@ -3783,6 +3783,15 @@ extension MaiCLI {
       screen?.setVoiceStatus(nil)
     }
 
+    private func voiceRequest(for owner: REPLSession) async throws -> AgentRequest {
+      var request = chatRequest(for: owner)
+      request.messages = AgentConversationContext.instructions(from: request.messages)
+      request.goal = nil
+      request = try await runtime.taskRequest(.voice, from: request)
+      request.agentID = owner.profile.agentID + ".voice"
+      return request
+    }
+
     private func startVoiceTurn(_ text: String) async {
       guard let voiceSession, let voiceChatID, let pid = voicePID else { return }
       guard loop.conversationTurns[pid] == nil else {
@@ -3810,18 +3819,13 @@ extension MaiCLI {
           return
         }
       }
-      var request = chatRequest(for: owner)
-      if let parent = chatProcessIDs[voiceChatID], loop.chatTurns[parent] != nil,
-        let snapshot = await runtime.conversationRequest(for: parent) { request.messages = snapshot.messages }
-      request.messages = AgentTranscriptEditor.answeringUnansweredToolCalls(
-        in: request.messages, reason: "voice snapshot while the text conversation continues")
-      do { request = try await runtime.taskRequest(.voice, from: request) }
+      var request: AgentRequest
+      do { request = try await voiceRequest(for: owner) }
       catch {
         await voiceSession.finishReply(error: error.localizedDescription)
         return
       }
       let settings = configuration?.voice ?? .init()
-      request.agentID = owner.profile.agentID + ".voice"
       request.stream = true; request.context = .cache; request.responseFormat = .text
       request.toolNames.formUnion(VoiceAgentTools.names)
       for name in VoiceAgentTools.names { request.toolPolicy.tools[name] = .direct }
@@ -3935,8 +3939,7 @@ extension MaiCLI {
         let environment = ProcessInfo.processInfo.environment
         let input = try await inputFactory.makeInput(settings: settings, configuration: config, environment: environment)
         let output = try await outputFactory.makeOutput(settings: settings, configuration: config, environment: environment)
-        var request = try await runtime.taskRequest(.voice, from: chatRequest())
-        request.agentID = session.profile.agentID + ".voice"
+        let request = try await voiceRequest(for: session)
         let parent = await mainProcess()
         guard let pid = await runtime.forkConversation(request, parent: parent, title: "Voice agent") else { return }
         voicePID = pid; voiceChatID = session.id

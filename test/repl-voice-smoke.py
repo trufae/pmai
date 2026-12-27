@@ -83,7 +83,8 @@ def main():
                 'approvals': {'mode': 'yolo'},
                 'providers': [{'id': 'test', 'kind': 'openai', 'baseURL': f'http://127.0.0.1:{server.server_port}/v1'},
                               {'id': 'spoken', 'kind': 'openai', 'baseURL': f'http://127.0.0.1:{server.server_port}/spoken/v1'}],
-                'agents': [{'id': 'test', 'provider': 'test', 'model': 'test', 'toolNames': [], 'toolGroupNames': [], 'retry': {'attempts': 0}},
+                'agents': [{'id': 'test', 'provider': 'test', 'model': 'test',
+                            'instructions': 'OWNER_RULES', 'toolNames': [], 'toolGroupNames': [], 'retry': {'attempts': 0}},
                            {'id': 'voice-model', 'provider': 'spoken', 'model': 'voice-test',
                             'instructions': 'VOICE_TASK_RULES', 'toolNames': [], 'retry': {'attempts': 0}}],
                 'taskAgents': {'voice': 'voice-model'},
@@ -186,7 +187,8 @@ def main():
                 first = request('voice-one', voice=True)
                 assert sum(str(m['content']).count('CUSTOM_VOICE_INSTRUCTIONS') for m in first['messages']) == 1, first
                 assert any(m['role'] == 'system' and 'VOICE_TASK_RULES' in str(m['content']) for m in first['messages']), first
-                assert any(m['content'] == 'remember sapphire' for m in first['messages']), first
+                assert any(m['role'] == 'system' and 'OWNER_RULES' in str(m['content']) for m in first['messages']), first
+                assert not any('remember sapphire' in str(m['content']) for m in first['messages']), first
                 assert any('Voice language: ca-ES' in str(m['content']) for m in first['messages']), first
                 assert {'voice_agents', 'voice_message'} <= {t['function']['name'] for t in first['tools']}, first
                 wait_spoken('First spoken sentence.')
@@ -211,7 +213,8 @@ def main():
                 second = request('voice-two', voice=True)
                 assert any(m['role'] == 'system' and 'UPDATED_VOICE_INSTRUCTIONS' in str(m['content']) for m in second['messages']), second
                 assert not any('CUSTOM_VOICE_INSTRUCTIONS' in str(m['content']) for m in second['messages']), second
-                assert any(m['content'] == 'draft stays here' for m in second['messages']), second
+                assert any(m['role'] == 'system' and 'OWNER_RULES' in str(m['content']) for m in second['messages']), second
+                assert not any('draft stays here' in str(m['content']) for m in second['messages']), second
                 assert sum(m['content'] == 'voice-one' for m in second['messages']) == 1, second
                 assert any(m['role'] == 'assistant' and 'First spoken sentence.' in str(m['content']) for m in second['messages']), second
                 wait('voice_agents')

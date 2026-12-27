@@ -102,9 +102,14 @@ public enum AgentConversationContext {
     }
   }
 
+  /// Inherit active instructions without copying conversation evidence into a new agent.
+  package static func instructions(from history: [AgentMessage]) -> [AgentMessage] {
+    messages(from: history).filter(AgentPromptContext.isInstruction)
+  }
+
   /// A fresh working context retains instructions, without deleting history.
   public static func reset(_ history: [AgentMessage]) -> [AgentMessage] {
-    replacing(history, with: messages(from: history).filter(AgentPromptContext.isInstruction)).map {
+    replacing(history, with: instructions(from: history)).map {
       var message = $0
       message.context?.toolLoopArchived = nil
       message.context?.threadArchived = nil
