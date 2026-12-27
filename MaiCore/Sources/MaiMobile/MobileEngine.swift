@@ -603,6 +603,13 @@ import Observation
         if let providerUpdateID { providerUpdateReceipt = (providerUpdateID, "") }
       case "removeProvider": try chat.removeProvider(value("id"))
       case "models": chat.discoverModels()
+      case "reasoning":
+        providerUpdateID = UUID(uuidString: value("providerUpdateID"))
+        guard value("chatID") == chat.chat.id.uuidString, value("providerID") == chat.selectedProviderID else {
+          throw JSONRPCError.invalidParams("The selected conversation changed. Reopen its settings.")
+        }
+        try chat.setReasoning(effort: value("effort"), budget: value("budget"))
+        if let providerUpdateID { providerUpdateReceipt = (providerUpdateID, "") }
       case "model":
         providerUpdateID = UUID(uuidString: value("providerUpdateID"))
         if let provider = command["providerID"], provider != chat.selectedProviderID {
@@ -828,6 +835,11 @@ import Observation
         "pairing": pebble.pairing, "code": pebble.pairingCode ?? "", "error": pebble.error,
         "prompts": pebblePrompts.map { ["id": $0.id.uuidString, "name": $0.name, "text": $0.text] }],
       "shells": shells.values.map(\.snapshot),
+      "reasoningEffort": chat.chat.primaryAgent.options.reasoningEffort ?? "automatic",
+      "reasoningLevels": ReasoningEffort.allCases.map { ["id": $0.rawValue, "name": $0.displayName] },
+      "thinkingBudget": chat.chat.primaryAgent.options.thinkingBudget.map(String.init) ?? "",
+      "supportsBudget": chat.thinkingBudgetSupport != .unavailable,
+      "budgetHint": chat.thinkingBudgetSupport.hint,
       "baseURL": chat.baseURL, "apiKey": chat.apiKey, "model": chat.model,
       "chatID": chat.chat.id.uuidString, "title": chat.chat.displayTitle,
       "incognito": chat.isIncognito,

@@ -209,6 +209,25 @@ public final class PortableChat {
     try saveSettings()
   }
 
+  public var thinkingBudgetSupport: ThinkingBudgetSupport {
+    let name = providers.first { $0.id == selectedProviderID }?.displayName ?? ""
+    return .init(provider: "\(selectedProviderID) \(name)", baseURL: baseURL)
+  }
+
+  /// Update only the current chat, including the in-memory incognito chat.
+  public func setReasoning(effort: String, budget: String) throws {
+    guard !isGenerating else { throw PortableChatError.busy }
+    guard let level = ReasoningEffort(name: effort),
+      let tokens = ThinkingBudgetSupport.parse(budget.isEmpty ? "default" : budget)
+    else { throw CocoaError(.coderInvalidValue) }
+    var updated = chat
+    updated.primaryAgent.options.reasoningEffort = level.optionValue
+    updated.primaryAgent.options.thinkingBudget = tokens < 0 ? nil : tokens
+    updated.updatedAt = Date()
+    if !isIncognito { try saveChat(updated) }
+    chat = updated
+  }
+
   public func chooseModel(_ id: String) throws {
     guard !isGenerating else { throw PortableChatError.busy }
     guard !hasUnavailableProvider else { throw PortableChatError.providerUnavailable }
@@ -595,7 +614,8 @@ public final class PortableChat {
       streamedReasoning = ""
       status = "Replying…"
       let request = ProviderRequest(
-        model: model, messages: chat.messages, toolChoice: .none, sessionID: chat.sessionID)
+        model: model, messages: chat.messages, toolChoice: .none, options: chat.primaryAgent.options,
+        sessionID: chat.sessionID)
       let receive: ProviderEventHandler = { [weak self] event in
         await self?.receive(event, run: id)
       }
@@ -760,7 +780,11 @@ public final class PortableChat {
   }
 
   private func currentAgent(preserveProfile: Bool = true) -> AgentDefinition {
-    if isIncognito { return IncognitoChat.agent(provider: ProviderID(selectedProviderID), model: model) }
+    let saved = preserveProfile ? chat.primaryAgent.options : GenerationOptions()
+    if isIncognito {
+      return IncognitoChat.agent(provider: ProviderID(selectedProviderID), model: model,
+        reasoningEffort: saved.reasoningEffort, thinkingBudget: saved.thinkingBudget)
+    }
     if preserveProfile, PortableAgentProfile.owns(chat.primaryAgent) {
       var agent = chat.primaryAgent
       agent.provider = ProviderID(selectedProviderID)
@@ -771,7 +795,8 @@ public final class PortableChat {
     }
     return AgentDefinition(
       id: "chat", instructions: selectedPrompt?.text ?? "", provider: ProviderID(selectedProviderID),
-      model: model, toolChoice: .none)
+      model: model, toolChoice: .none,
+      options: .init(reasoningEffort: saved.reasoningEffort, thinkingBudget: saved.thinkingBudget))
   }
 
   private func providerConfiguration(baseURL: String? = nil, apiKey: String? = nil, model: String? = nil,

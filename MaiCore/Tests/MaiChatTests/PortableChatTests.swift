@@ -93,6 +93,7 @@ func portableModelDiscoveryAndStreamingHistory() async throws {
   await store.refreshModels()
   #expect(store.models.map(\.id) == ["fixture-model", "other-model"])
   try store.chooseModel("fixture-model")
+  try store.setReasoning(effort: "high", budget: "3012")
   let prompt = try store.savePrompt(name: "Brief", text: "Answer briefly.")
   await store.send("Hello")
   #expect(store.errorMessage == nil)
@@ -101,6 +102,8 @@ func portableModelDiscoveryAndStreamingHistory() async throws {
   let requests = await provider.requests
   #expect(requests.count == 1)
   #expect(requests[0].model == "fixture-model")
+  #expect(requests[0].options.reasoningEffort == "high")
+  #expect(requests[0].options.thinkingBudget == 3012)
   #expect(requests[0].messages.first?.role == .system)
   #expect(requests[0].messages.first?.text == prompt.text)
   #expect(requests[0].tools.isEmpty)
