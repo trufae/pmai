@@ -339,7 +339,8 @@ extension MaiCLI {
     private var voicePID: AgentPID?
     private var voiceChatID: UUID?
     private var voiceHistory: [AgentMessage] = []
-    private var voiceContextCount: Int?
+    private var voiceContextCount = 0
+    private var voiceContextResetDuringTurn = false
     private var voiceDiscardAfterCancel = false
     private var activityWasInterrupted = false
     private var visibleChatID: UUID
@@ -2024,7 +2025,7 @@ extension MaiCLI {
       if kind != .conversation && kind != .voice { await output.resetResponse() }
       let fileAccessLog = fileAccessLogs[ownerChatID] ?? session.fileAccessLog
       let voiceSink = pid == voicePID ? voiceSession : nil
-      await voiceSink?.updateContext(request.messages)
+      await voiceSink?.updateContext(AgentConversationContext.messages(from: request.messages))
       await voiceSink?.beginReply()
       if let chatID { await publishRemoteChat(chatID, running: true) }
       let localGit = request.provider.rawValue.hasPrefix("remote.") ? nil : LocalGitWorkspace(directory: AgentExecutionScope.directory)
@@ -3839,6 +3840,7 @@ extension MaiCLI {
         request.messages.append(.system(instructions))
       }
       request.messages.append(.system("Voice language: " + settings.languageIdentifier))
+      voiceContextResetDuringTurn = false
       voiceContextCount = request.messages.count
       request.messages += voiceHistory
       let queued = await runtime.supervisor.drainInbox(pid)
@@ -4383,22 +4385,20 @@ extension MaiCLI {
       if turn?.chatID == session.id, remoteGitStatus?.branch != nil { remoteGitStatus = nil }
       await adoptPmaiToolChanges(for: turn?.ownerChatID)
       if pid == voicePID {
+        let replyError: String?
         switch outcome {
         case .success(let result):
-          if let voiceContextCount {
-            voiceHistory = Array(result.transcript.dropFirst(voiceContextCount))
-            await voiceSession?.updateContext(result.transcript)
-          }
-          await voiceSession?.finishReply()
+          voiceHistory = Array(result.transcript.dropFirst(voiceContextCount))
+          replyError = nil
         case .failure(let error):
-          if let voiceContextCount {
-            voiceHistory = AgentTranscriptEditor.answeringUnansweredToolCalls(
-              in: Array(await runtime.supervisor.transcript(pid).dropFirst(voiceContextCount)),
-              reason: "the voice reply was cancelled")
-          }
-          if voiceDiscardAfterCancel { await voiceSession?.finishReply() }
-          else { await voiceSession?.finishReply(error: error.localizedDescription) }
+          voiceHistory = AgentTranscriptEditor.answeringUnansweredToolCalls(
+            in: Array(await runtime.supervisor.transcript(pid).dropFirst(voiceContextCount)),
+            reason: "the voice reply was cancelled")
+          replyError = voiceDiscardAfterCancel ? nil : error.localizedDescription
         }
+        if voiceContextResetDuringTurn { voiceHistory = AgentConversationContext.reset(voiceHistory) }
+        await voiceSession?.updateContext(AgentConversationContext.messages(from: voiceHistory))
+        await voiceSession?.finishReply(error: replyError)
         voiceDiscardAfterCancel = false
       }
       let wasInterrupted = turn.map { interruptHandler.deactivate($0.interrupt) } ?? false
@@ -6025,9 +6025,9 @@ extension MaiCLI {
           isNewChat: !previousWorkspace.chats.contains { $0.id == session.id })
         if name == "/chat", fields.count == 2, fields.first?.lowercased() == "context",
           fields.last == "reset", voiceChatID == session.id, session.sessionID != previousSession.sessionID {
-          voiceHistory = []
+          voiceHistory = AgentConversationContext.reset(voiceHistory)
           // A reply already in flight must not restore the old context on completion.
-          voiceContextCount = nil
+          voiceContextResetDuringTurn = true
           await voiceSession?.updateContext([])
         }
       } catch {
