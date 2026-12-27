@@ -111,6 +111,12 @@ private enum class ProviderPreset(val label: String, val baseURL: String) {
                     }
                 }
                 if (selected != null) {
+                    if (state.reasoningLevels.isNotEmpty()) item {
+                        ChatReasoning(state, enabled) { effort, budget ->
+                            update("reasoning", "providerID" to selected.id, "chatID" to state.chatID,
+                                "effort" to effort, "budget" to budget)
+                        }
+                    }
                     item {
                         HorizontalDivider(Modifier.padding(vertical = 8.dp))
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -267,4 +273,53 @@ private enum class ProviderPreset(val label: String, val baseURL: String) {
         text = { Text("Saved conversations are kept. You’ll need to choose another provider before using its old chats.") },
         confirmButton = { TextButton(onClick = { model.command("removeProvider", "id" to provider.id); removing = null }) { Text("Remove") } },
         dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancel") } }) }
+}
+
+@Composable
+private fun ChatReasoning(state: AppState, enabled: Boolean, save: (String, String) -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    var budget by rememberSaveable(state.chatID, state.selectedProviderID, state.thinkingBudget) {
+        mutableStateOf(state.thinkingBudget)
+    }
+    val valid = budget.isEmpty() || budget.toIntOrNull()?.let { it >= 0 } == true
+    val level = state.reasoningLevels.firstOrNull { it.first == state.reasoningEffort }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        HorizontalDivider(Modifier.padding(vertical = 8.dp))
+        Text("Reasoning for this chat", style = MaterialTheme.typography.titleMedium)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Effort", Modifier.weight(1f))
+            Box {
+                OutlinedButton(onClick = { menu = true }, enabled = enabled) {
+                    Text(level?.second ?: state.reasoningEffort)
+                    Icon(Icons.Outlined.ArrowDropDown, null)
+                }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    state.reasoningLevels.forEach { (id, name) ->
+                        DropdownMenuItem(text = { Text(name) }, onClick = {
+                            menu = false
+                            save(id, state.thinkingBudget)
+                        })
+                    }
+                }
+            }
+        }
+        if (state.supportsBudget || state.thinkingBudget.isNotEmpty()) {
+            OutlinedTextField(budget, { budget = it }, Modifier.fillMaxWidth(), enabled = enabled,
+                label = { Text("Thinking budget (tokens)") }, placeholder = { Text("No limit set") },
+                singleLine = true, isError = !valid, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                supportingText = { Text(if (valid) "Leave blank for default. Zero requests thinking off."
+                    else "Enter a whole number from 0 to 2147483647.") })
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = { budget = ""; save(state.reasoningEffort, "") },
+                    enabled = enabled && (budget.isNotEmpty() || state.thinkingBudget.isNotEmpty())) { Text("Reset budget") }
+                Button(onClick = { save(state.reasoningEffort, budget) },
+                    enabled = enabled && valid && budget != state.thinkingBudget) { Text("Apply budget") }
+            }
+            Text(when {
+                state.thinkingBudget == "0" -> "Reset the budget to use the selected effort."
+                state.reasoningEffort == "disabled" -> "Turn on effort to use the budget."
+                else -> state.budgetHint
+            }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
 }
