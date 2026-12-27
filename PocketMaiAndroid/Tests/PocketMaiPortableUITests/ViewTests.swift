@@ -61,6 +61,17 @@ func portableScreensRenderAndCallbacksEditState() throws {
   nodes = flatten(host.evaluate())
   #expect(nodes.contains { $0.props["text"] == .string("http://10.0.2.2:8080/v1") })
 
+  // The same local URL can run servers with different budget controls.
+  let budgetField = PropValue.string("Thinking budget in tokens")
+  #expect(!nodes.contains { $0.props["placeholder"] == budgetField })
+  try store.saveProvider(name: "Local vLLM")
+  nodes = flatten(host.evaluate())
+  let budget = try #require(nodes.first { $0.props["placeholder"] == budgetField })
+  if case .int(let change)? = budget.props["onChange"] {
+    host.callbacks.invokeString(Int64(change), "3001")
+  }
+  #expect(store.chat.primaryAgent.options.thinkingBudget == 3001)
+
   try open(2)
   #expect(nodes.contains { $0.props["text"] == .string("System prompts") })
   try open(3)

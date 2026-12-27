@@ -20,6 +20,7 @@ public struct PocketMaiView: @preconcurrency View {
   @Bindable private var store: PortableChat
   private let remote: PortableRemoteChat?
   @State private var tab = Tab.chat
+  @State private var providerNames: [String: String] = [:]
   @State private var promptName = ""
   @State private var promptText = ""
   @State private var editingPromptID: UUID?
@@ -277,6 +278,13 @@ public struct PocketMaiView: @preconcurrency View {
         }
         Divider()
         sectionHeader("OpenAI-compatible provider")
+        TextField("Provider name", text: Binding(
+          get: {
+            providerNames[store.selectedProviderID]
+              ?? store.providers.first { $0.id == store.selectedProviderID }?.displayName ?? ""
+          },
+          set: { providerNames[store.selectedProviderID] = $0 }))
+        footnote("For a local vLLM server, include vLLM in the name and save to enable token budgets.")
         TextField("Base URL (including /v1)", text: $store.baseURL).keyboardType(.URL)
         SecureField("API key (optional for local servers)", text: $store.apiKey)
         footnote(
@@ -307,7 +315,12 @@ public struct PocketMaiView: @preconcurrency View {
           store.models.isEmpty
             ? "List the server's models, or enter a model ID manually."
             : "\(store.models.count) models available.")
-        Button("Save provider") { perform { try store.saveProvider() } }
+        Button("Save provider") {
+          perform {
+            try store.saveProvider(name: providerNames[store.selectedProviderID])
+            providerNames[store.selectedProviderID] = nil
+          }
+        }
           .frame(maxWidth: .infinity)
         if !store.status.isEmpty { footnote(store.status) }
         Divider()
