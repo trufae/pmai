@@ -241,7 +241,8 @@ def main():
                 send('/tab new elsewhere\n/tab use 1\n/tab use 2\n')
                 wait('Tab 1:')
                 wait('Tab 2: elsewhere')
-                send('/voice send\n')
+                # Clearing idle jobs must preserve the voice agent and its parent.
+                send('/jobs clear\n/voice send\n')
                 background = request('voice-two', voice=True)
                 assert any(m['content'] == 'remember sapphire' for m in background['messages']), background
                 wait('voice_agents')

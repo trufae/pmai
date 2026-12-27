@@ -63,6 +63,7 @@ public actor AgentSupervisor {
     var historyReference: StoredAgentTranscript?
     var transcript: [AgentMessage] = []
     var result: AgentResult?
+    var retainedByHost = false
     var forceQueue = false
     var deliverInBackground = false
     var cancelledAsBatch = false
@@ -304,8 +305,12 @@ public actor AgentSupervisor {
     pruneFinished()
   }
 
-  /// Forgets every finished process whose whole subtree has finished and
-  /// that nothing is queued for, so a listing shows only what is running.
+  /// Keep an ongoing host session and its parents addressable between turns.
+  package func setRetainedByHost(_ pid: AgentPID, _ retained: Bool) {
+    entries[pid]?.retainedByHost = retained
+  }
+
+  /// Forgets finished subtrees with no queued messages or host sessions.
   /// Returns the pids dropped, lowest first. A host that kept one of them
   /// for a chat gets a fresh process at that chat's next turn, the way it
   /// does for any stale pid.
@@ -1049,22 +1054,19 @@ public actor AgentSupervisor {
     }
   }
 
-  /// Finished processes that can be dropped: nothing under them still runs,
-  /// and nobody has queued a message they would read at their next turn.
+  /// Live, queued and host-retained processes protect their whole parent chain.
   private func removableFinished() -> [AgentProcessInfo] {
     let snapshot = tree()
     var protected = Set<AgentPID>()
     for process in snapshot.processes
-    where !process.state.isTerminal || !(inboxes[process.pid]?.isEmpty ?? true) {
-      var parent = process.parent
-      while let pid = parent, protected.insert(pid).inserted {
-        parent = snapshot.info(pid)?.parent
+    where !process.state.isTerminal || !(inboxes[process.pid]?.isEmpty ?? true)
+      || entries[process.pid]?.retainedByHost == true {
+      var current: AgentPID? = process.pid
+      while let pid = current, protected.insert(pid).inserted {
+        current = snapshot.info(pid)?.parent
       }
     }
-    return snapshot.processes.filter { process in
-      process.state.isTerminal && !protected.contains(process.pid)
-        && (inboxes[process.pid]?.isEmpty ?? true)
-    }
+    return snapshot.processes.filter { !protected.contains($0.pid) }
   }
 
 }

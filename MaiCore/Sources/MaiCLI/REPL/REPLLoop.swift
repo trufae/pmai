@@ -3778,6 +3778,7 @@ extension MaiCLI {
       if let pid = voicePID {
         loop.conversationTurns[pid]?.task.cancel()
         _ = await runtime.supervisor.stop(pid, reason: "Voice disabled")
+        await runtime.supervisor.setRetainedByHost(pid, false)
       }
       voicePID = nil; voiceChatID = nil; voiceHistory = []; voiceDiscardAfterCancel = false
       screen?.setVoiceStatus(nil)
@@ -3942,6 +3943,7 @@ extension MaiCLI {
         let request = try await voiceRequest(for: session)
         let parent = await mainProcess()
         guard let pid = await runtime.forkConversation(request, parent: parent, title: "Voice agent") else { return }
+        await runtime.supervisor.setRetainedByHost(pid, true)
         voicePID = pid; voiceChatID = session.id
         await terminal.setVoiceProcess(pid, parent: "chat:\(session.id)")
         let id = voiceID
