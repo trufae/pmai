@@ -29,6 +29,12 @@ Swift suite, smoke and terminal scripts, and benchmark-accounting unit tests;
 it excludes stress tests and external fixtures. PTY suites run serially by
 default. The runner rejects unassigned smoke scripts.
 
+To run just the affected scripts after a CLI build, use
+`python3 test/run-tests.py smoke --skip-build --only repl-chat repl-history`.
+Use script names without the `-smoke.py` suffix. The runner checks membership
+in the selected profile and prints individual and total script times. For
+independent, non-terminal fixtures use `--jobs 2` to overlap their work.
+
 Choose tests by the user-visible failure they prevent. Idle CPU sampling,
 terminal silence, redraw counts, and measured throughput ranges are not
 correctness gates. Timing calculations use fixed timestamps in unit tests;

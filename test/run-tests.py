@@ -30,6 +30,8 @@ def main():
     parser.add_argument('--binary', type=Path, default=ROOT / 'MaiCore/.build/debug/pmai')
     parser.add_argument('--skip-build', action='store_true', help='Reuse prepared tests and CLI binary')
     parser.add_argument('--jobs', type=int, default=1, help='Maximum concurrent smoke scripts (default: 1)')
+    parser.add_argument('--only', nargs='+', metavar='SCRIPT',
+                        help='Run named scripts from smoke, platform or terminal in the given order')
     parser.add_argument('--tailcat', type=Path, help='Tailcat binary for the external profile')
     parser.add_argument('--ghostty', type=Path, help='Ghostty web engine checkout for the external profile')
     args = parser.parse_args()
@@ -45,11 +47,23 @@ def main():
     found = {p.name.removesuffix('-smoke.py') for p in (ROOT / 'test').glob('*-smoke.py')}
     if found != known:
         parser.error(f'Update suite ownership: unlisted={found-known}, missing={known-found}')
+    suites = dict(smoke=SMOKE, terminal=TERMINAL, platform=PLATFORM, stress=STRESS, external=EXTERNAL,
+                  full=SMOKE + TERMINAL + ['linux-network', 'acp-gateway'])
+
+    scripts = suites.get(args.profile)
+    if args.only:
+        if args.profile not in ('smoke', 'platform', 'terminal'):
+            parser.error('--only requires smoke, platform or terminal')
+        unknown = set(args.only).difference(scripts)
+        if unknown:
+            parser.error(f'Not in {args.profile}: {sorted(unknown)}')
+        scripts = list(dict.fromkeys(args.only))
     env = os.environ.copy()
     env.pop('PMAI_TEST_PROFILE', None)
     build_args = ['--package-path', str(ROOT / 'MaiCore'),
                   '--disable-index-store', '--disable-prefetching']
-    if sys.platform == 'darwin':
+    # CLI-only runs reuse make repl-build. Swift tests use the native test graph.
+    if sys.platform == 'darwin' and (not scripts or args.profile == 'full'):
         build_args += ['--build-system', 'native', '--jobs', '2']
     swift = [env.get('SWIFT', 'swift'), 'test', *build_args]
     if args.profile in ('core', 'chat', 'documents', 'mobile', 'acp', 'http'):
@@ -74,9 +88,6 @@ def main():
     binary = args.binary.resolve()
     if not binary.is_file():
         parser.error(f'CLI binary missing: {binary}')
-    suites = dict(smoke=SMOKE, terminal=TERMINAL, platform=PLATFORM, stress=STRESS, external=EXTERNAL,
-                  full=SMOKE + TERMINAL + ['linux-network', 'acp-gateway'])
-
     def run(name):
         command = [sys.executable, str(ROOT / 'test' / (name + '-smoke.py')), str(binary)]
         if name in EXTERNAL:
@@ -89,8 +100,10 @@ def main():
             print(result.stdout, flush=True)
         return result.returncode == 0
 
+    started = time.monotonic()
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        passed = list(pool.map(run, suites[args.profile]))
+        passed = list(pool.map(run, scripts))
+    print(f'{sum(passed)}/{len(scripts)} scripts passed in {time.monotonic()-started:.2f}s', flush=True)
     if args.profile == 'full':
         subprocess.run([sys.executable, '-m', 'unittest', 'discover', '-s', 'test/bench',
                         '-p', 'test_*.py'], cwd=ROOT, check=True)

@@ -66,6 +66,15 @@ jobs:
           swift build "${args[@]}" --product pmai
           cp "$(swift build "${args[@]}" --show-bin-path)/pmai" pmai
 
+      # Cache the tested CLI graph before the lean macOS app switches
+      # MLX off and resolves a different version of swift-crypto.
+      - name: Save Swift build outputs
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' && steps.build-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: MaiCore/.build
+          key: ${{ steps.build-cache.outputs.cache-primary-key }}
+
       - name: Build and package macOS app
         if: runner.os == 'macOS'
         run: make mac-dmg CONFIG=Debug
@@ -78,19 +87,11 @@ jobs:
           path: build/pmai.dmg
           if-no-files-found: error
 
-      - name: Save Swift build outputs
-        if: ${{ !cancelled() && github.ref == 'refs/heads/main' && steps.build-cache.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: MaiCore/.build
-          key: ${{ steps.build-cache.outputs.cache-primary-key }}
-
       - name: Test macOS update and HTTP integration
         if: runner.os == 'macOS'
-        run: |
-          python3 test/update-smoke.py ./pmai
-          python3 test/openai-http-smoke.py ./pmai
-          python3 test/web-fetch-smoke.py ./pmai
+        run: >-
+          python3 test/run-tests.py smoke --skip-build --binary ./pmai --jobs 2
+          --only update openai-http web-fetch
 
       # Keep one native Linux build for the glibc source-build path.
       - name: Test native Linux networking
@@ -139,6 +140,10 @@ jobs:
           swift build "${args[@]}" --disable-index-store --product pmai
           cp "$(swift build "${args[@]}" --show-bin-path)/pmai" pmai
 
+      - name: Test document import and Linux XML handling
+        if: matrix.arch == 'x86_64'
+        run: python3 test/run-tests.py documents
+
       - name: Save Swift build outputs
         if: ${{ !cancelled() && github.ref == 'refs/heads/main' && steps.build-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -157,33 +162,23 @@ jobs:
         if: matrix.arch == 'x86_64'
         run: python3 test/run-tests.py platform --skip-build --binary ./pmai --jobs 2
 
-      - name: Test document import and Linux XML handling
-        if: matrix.arch == 'x86_64'
-        run: python3 test/run-tests.py documents
-
       - name: Test arm64 HTTP and updater compatibility
         if: matrix.arch == 'aarch64'
-        run: |
-          python3 test/web-fetch-smoke.py ./pmai
-          python3 test/update-smoke.py ./pmai
+        run: >-
+          python3 test/run-tests.py smoke --skip-build --binary ./pmai --jobs 2
+          --only update web-fetch
 
       - name: Test CLI skills, tool policy, context, XDC and progress output
         if: matrix.arch == 'x86_64'
-        run: |
-          python3 test/repl-skills-smoke.py ./pmai
-          python3 test/repl-tool-policy-smoke.py ./pmai
-          python3 test/repl-tool-context-smoke.py ./pmai
-          python3 test/cli-xdc-smoke.py ./pmai
-          python3 test/repl-progress-smoke.py ./pmai
+        run: >-
+          python3 test/run-tests.py smoke --skip-build --binary ./pmai --jobs 2
+          --only repl-tool-policy repl-skills repl-tool-context cli-xdc repl-progress
 
       - name: Test REPL suspend, model discovery, queues and agents
         if: matrix.arch == 'x86_64'
-        run: |
-          python3 test/repl-suspend-smoke.py ./pmai
-          python3 test/repl-models-smoke.py ./pmai
-          python3 test/repl-queue-smoke.py ./pmai
-          python3 test/repl-then-smoke.py ./pmai
-          python3 test/repl-agents-smoke.py ./pmai
+        run: >-
+          python3 test/run-tests.py terminal --skip-build --binary ./pmai --jobs 1
+          --only repl-suspend repl-models repl-queue repl-then repl-agents
 
       - name: Stress test concurrent agents in the terminal
         if: matrix.arch == 'x86_64' && inputs.terminal-stress
