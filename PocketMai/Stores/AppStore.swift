@@ -299,8 +299,7 @@ final class AppStore: ObservableObject {
   /// The process a conversation runs as — the root its children hang off —
   /// and, while a child runs, the process its own conversation is.
   var agentProcessIDs: [UUID: AgentPID] = [:]
-  private var followUpTasks: [UUID: Task<Void, Never>] = [:]
-  private var followUpTaskTokens: [UUID: UUID] = [:]
+  private var followUpTasks: [UUID: (token: UUID, task: Task<Void, Never>)] = [:]
   let voiceover: VoiceoverController
   var responseBackgroundTasks: [UUID: ResponseBackgroundTask] = [:]
   let assistantActivity = AssistantActivityController()
@@ -572,19 +571,20 @@ final class AppStore: ObservableObject {
   }
 
   private func clearFollowUpSuggestions(in conversationID: UUID) {
-    followUpTasks[conversationID]?.cancel()
-    followUpTasks[conversationID] = nil
-    followUpTaskTokens[conversationID] = nil
-    followUpSuggestionsByConversationID[conversationID] = nil
-    generatingFollowUpSourceMessageIDsByConversationID[conversationID] = nil
+    followUpTasks.removeValue(forKey: conversationID)?.task.cancel()
+    if followUpSuggestionsByConversationID[conversationID] != nil {
+      followUpSuggestionsByConversationID[conversationID] = nil
+    }
+    if generatingFollowUpSourceMessageIDsByConversationID[conversationID] != nil {
+      generatingFollowUpSourceMessageIDsByConversationID[conversationID] = nil
+    }
   }
 
   private func clearAllFollowUpSuggestions() {
-    for task in followUpTasks.values {
+    for (_, task) in followUpTasks.values {
       task.cancel()
     }
     followUpTasks.removeAll()
-    followUpTaskTokens.removeAll()
     followUpSuggestionsByConversationID.removeAll()
     generatingFollowUpSourceMessageIDsByConversationID.removeAll()
   }
@@ -3447,48 +3447,28 @@ final class AppStore: ObservableObject {
     let settingsSnapshot = settings
     let sourceMessageID = sourceMessage.id
     let taskToken = UUID()
-    followUpTaskTokens[conversationID] = taskToken
     generatingFollowUpSourceMessageIDsByConversationID[conversationID] = sourceMessageID
     let task = Task { @MainActor [weak self] in
-      guard
-        let request = FollowUpPromptBuilder.request(
-          conversation: conversation,
-          settings: settingsSnapshot)
-      else {
-        self?.finishFollowUpGeneration(in: conversationID, token: taskToken)
-        return
-      }
-
-      do {
-        let response = try await OneShotPromptRunner.run(request, settings: settingsSnapshot)
-        try Task.checkCancellation()
-        let options = FollowUpSuggestionParser.parse(
-          response,
-          limit: settingsSnapshot.followUps.suggestionCount)
-        guard let self,
-          followUpTaskTokens[conversationID] == taskToken,
-          settings.followUps.isEnabled,
-          self.conversation(withID: conversationID)?.messages.last?.id == sourceMessageID,
-          !options.isEmpty
-        else {
-          self?.finishFollowUpGeneration(in: conversationID, token: taskToken)
-          return
-        }
-        followUpSuggestionsByConversationID[conversationID] = FollowUpSuggestionState(
-          sourceMessageID: sourceMessageID,
-          options: options)
-      } catch {
-        // Follow-up suggestions are optional and should never turn a completed reply into an error.
-      }
-      self?.finishFollowUpGeneration(in: conversationID, token: taskToken)
+      defer { self?.finishFollowUpGeneration(in: conversationID, token: taskToken) }
+      guard !Task.isCancelled,
+        let request = FollowUpPromptBuilder.request(conversation: conversation, settings: settingsSnapshot),
+        let response = try? await OneShotPromptRunner.run(request, settings: settingsSnapshot),
+        !Task.isCancelled, let self,
+        followUpTasks[conversationID]?.token == taskToken,
+        settings.followUps.isEnabled,
+        self.conversation(withID: conversationID)?.messages.last?.id == sourceMessageID
+      else { return }
+      let options = FollowUpSuggestionParser.parse(response, limit: settingsSnapshot.followUps.suggestionCount)
+      guard !options.isEmpty else { return }
+      followUpSuggestionsByConversationID[conversationID] = FollowUpSuggestionState(
+        sourceMessageID: sourceMessageID, options: options)
     }
-    followUpTasks[conversationID] = task
+    followUpTasks[conversationID] = (taskToken, task)
   }
 
   private func finishFollowUpGeneration(in conversationID: UUID, token: UUID) {
-    guard followUpTaskTokens[conversationID] == token else { return }
+    guard followUpTasks[conversationID]?.token == token else { return }
     followUpTasks[conversationID] = nil
-    followUpTaskTokens[conversationID] = nil
     generatingFollowUpSourceMessageIDsByConversationID[conversationID] = nil
     drainThenQueue()
   }
@@ -3523,7 +3503,7 @@ final class AppStore: ObservableObject {
       assistantActivity.finish(id: conversationID, phase: .stopped, detail: "Background time expired")
     }
     for task in btwTasks.values { task.cancel() }
-    for task in followUpTasks.values { task.cancel() }
+    for (_, task) in followUpTasks.values { task.cancel() }
     stopAllAgentProcesses(reason: "Background time expired")
     checkpointBackgroundResponses()
     endAllResponseBackgroundTasks()

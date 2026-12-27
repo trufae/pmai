@@ -10,16 +10,16 @@ enum FollowUpPromptBuilder {
 
     let contextCount = FollowUpSettings.clampedContextMessageCount(
       followUps.contextMessageCount)
-    let transcriptEntries = conversation.messages.compactMap { message -> String? in
-      guard message.role != .error else { return nil }
+    var entries: [String] = []
+    for message in conversation.messages.reversed() where message.role != .error {
       let text = MessageContentFilter.promptSafeText(from: message.text)
-        .trimmingCharacters(in: .whitespacesAndNewlines)
-      guard !text.isEmpty else { return nil }
-      return "\(message.role.displayName):\n\(text)"
+      guard !text.isEmpty else { continue }
+      entries.append("\(message.role.displayName):\n\(text)")
+      if entries.count == contextCount { break }
     }
-    guard !transcriptEntries.isEmpty else { return nil }
+    guard !entries.isEmpty else { return nil }
 
-    let transcript = transcriptEntries.suffix(contextCount).joined(separator: "\n\n---\n\n")
+    let transcript = entries.reversed().joined(separator: "\n\n---\n\n")
     let count = FollowUpSettings.clampedSuggestionCount(followUps.suggestionCount)
     let customPrompt = settings.followUpPromptText.trimmingCharacters(in: .whitespacesAndNewlines)
     let instruction = customPrompt.isEmpty ? FollowUpSettings.defaultPrompt : customPrompt
@@ -49,26 +49,9 @@ enum FollowUpPromptBuilder {
       title: "Follow-ups",
       prompt: prompt,
       provider: conversation.provider,
-      modelID: effectiveModelID(for: conversation, settings: settings),
+      modelID: ConversationPromptBuilder.effectiveModelID(for: conversation, settings: settings),
       endpointID: conversation.endpointID,
       responseFormat: .followUpSuggestions(count: count))
-  }
-
-  private static func effectiveModelID(
-    for conversation: Conversation,
-    settings: AppSettings
-  ) -> String {
-    let configured = conversation.modelID.trimmingCharacters(in: .whitespacesAndNewlines)
-    if !configured.isEmpty { return configured }
-    switch conversation.provider {
-    case .apple:
-      return settings.appleModelID
-    case .mlx:
-      return LocalMLXProvider.effectiveModelID(conversation: conversation, settings: settings)
-    case .openAICompatible:
-      return OpenAICompatibleProvider.selectedEndpoint(for: conversation, settings: settings)?
-        .defaultModel ?? ""
-    }
   }
 }
 

@@ -63,28 +63,13 @@ enum ConversationPromptBuilder {
         promptText = generated
       }
       let inference = settings.taskConversation(.compact, from: conversation)
-      let model: String = {
-        let m = inference.modelID.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !m.isEmpty { return m }
-        if inference.provider == .apple { return settings.appleModelID }
-        if inference.provider == .mlx {
-          return LocalMLXProvider.effectiveModelID(conversation: inference, settings: settings)
-        }
-        if let endpoint = OpenAICompatibleProvider.selectedEndpoint(
-          for: inference, settings: settings)
-        {
-          return endpoint.defaultModel
-        }
-        return ""
-      }()
-
       return CompactConversationRequest(
         conversationID: conversation.id,
         oneShot: OneShotPromptRequest(
           title: "Compact",
           prompt: promptText,
           provider: inference.provider,
-          modelID: model,
+          modelID: effectiveModelID(for: inference, settings: settings),
           endpointID: inference.endpointID,
           responseFormat: .summary,
           reasoningLevel: inference.reasoningLevel,
@@ -95,16 +80,30 @@ enum ConversationPromptBuilder {
     }.value
   }
 
-  private static func compactPromptText(conversation: Conversation, template: String) -> String? {
-    let transcriptEntries = conversation.messages.compactMap(\.contextVersion).compactMap { msg -> String? in
-      guard msg.role != .error else { return nil }
-      let text = MessageContentFilter.promptSafeText(from: msg.text)
-      guard !text.isEmpty else { return nil }
-      return "\(msg.role.displayName):\n\(text)"
+  static func effectiveModelID(for conversation: Conversation, settings: AppSettings) -> String {
+    let model = conversation.modelID.trimmingCharacters(in: .whitespacesAndNewlines)
+    if !model.isEmpty { return model }
+    switch conversation.provider {
+    case .apple: return settings.appleModelID
+    case .mlx: return LocalMLXProvider.effectiveModelID(conversation: conversation, settings: settings)
+    case .openAICompatible:
+      return OpenAICompatibleProvider.selectedEndpoint(for: conversation, settings: settings)?.defaultModel ?? ""
     }
-    guard transcriptEntries.count >= 2 else { return nil }
+  }
 
-    let transcript = transcriptEntries.joined(separator: "\n\n---\n\n")
+  private static func compactPromptText(conversation: Conversation, template: String) -> String? {
+    var transcript = ""
+    var count = 0
+    for message in conversation.messages {
+      guard let msg = message.contextVersion, msg.role != .error else { continue }
+      let text = MessageContentFilter.promptSafeText(from: msg.text)
+      guard !text.isEmpty else { continue }
+      if count > 0 { transcript += "\n\n---\n\n" }
+      transcript += "\(msg.role.displayName):\n\(text)"
+      count += 1
+    }
+    guard count >= 2 else { return nil }
+
     let promptTemplate =
       template.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
       ? AppSettings.defaultCompactPrompt
