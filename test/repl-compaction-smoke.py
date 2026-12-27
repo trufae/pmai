@@ -27,7 +27,8 @@ def main(clear_action):
             'defaultAgent': 'main', 'providers': [{'id': 'hello', 'kind': 'hello'}],
             'agents': [{'id': 'main', 'provider': 'hello', 'model': 'original',
                         'autocompact': {'tokens': 1}, 'toolNames': [], 'toolGroupNames': []}],
-            'memory': {'enabled': False}, 'use': {'plan': False},
+            # Use the linear transcript so a redraw cannot replay an earlier question.
+            'ui': {'mode': 'classic'}, 'memory': {'enabled': False}, 'use': {'plan': False},
         }))
         command = [binary, '--config', str(config), '--home', str(root / 'home'),
                    '--no-stream', '--no-markdown', '--tool-approval', 'yolo']
@@ -49,9 +50,10 @@ def main(clear_action):
             os.write(master, (text + '\r').encode())
 
         try:
-            wait_for('> ')
+            wait_for(root.name + '> ')
             send('second')
             wait_for('[y] summarize')
+            wait_for('compact [y/a/n/m/x/c]> ')
             send('m')
             wait_for('Use /model NAME')
             send('/model hello::replacement')
@@ -60,17 +62,22 @@ def main(clear_action):
             wait_for('compact: task-compact (saved)')
             send('n')
             wait_for('Hello from MaiCore: second')
+            wait_for('✓ took')
             send('third')
             wait_for('[y] summarize')
+            wait_for('compact [y/a/n/m/x/c]> ')
             send('c')
             wait_for('cancelled')
             send('/continue')
             wait_for('[y] summarize')
+            wait_for('compact [y/a/n/m/x/c]> ')
             send('y')
             wait_for('compacting')
             wait_for('Hello from MaiCore: third')
+            wait_for('✓ took')
             send('fourth')
             wait_for('[y] summarize')
+            wait_for('compact [y/a/n/m/x/c]> ')
             send(clear_action)
             wait_for('Conversation cleared.')
             wait_for('Hello from MaiCore: fourth')
