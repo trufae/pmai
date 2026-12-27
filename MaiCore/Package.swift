@@ -2,17 +2,20 @@
 import PackageDescription
 import Foundation
 
-// The core profile omits executable and platform dependency graphs entirely;
-// --filter only selects tests after SwiftPM has built every test target.
-let testProfile = Context.environment["PMAI_TEST_PROFILE"]
-let focusedTests = ["core", "chat", "documents", "voice", "mobile", "acp", "http"].contains(testProfile ?? "")
+// --filter runs after SwiftPM builds every test target. Select roots before resolution.
+let testProfile = Context.environment["PMAI_TEST_PROFILE"] ?? ""
+let testRoots = [
+  "core": ["MaiCoreTests"], "chat": ["MaiChatTests"],
+  "documents": ["MaiDocumentsTests", "MaiMarkdownTests"],
+  "voice": ["MaiVoiceTests"], "mobile": ["MaiMobileTests"],
+  "acp": ["MaiACPTests"], "http": ["MaiCLIHTTPTests"],
+][testProfile]
+let focusedTests = testRoots != nil
 #if os(macOS)
   let includeMLX = !focusedTests && Context.environment["PMAI_NO_MLX"] == nil
 #else
   let includeMLX = false
 #endif
-let xmlPackage = Package.Dependency.package(
-  url: "https://github.com/compnerd/xylem", revision: "9881c95ce3a139f4ccfa584676201516c2a5751d")
 let cliDependencies: [Target.Dependency] = [
   "MaiCore", "MaiMCP", "MaiOpenAI", "MaiPluginHost", "MaiStandardTools", "MaiVisionOCR",
   "CMaiTerminal", "MaiVoice",
@@ -30,14 +33,15 @@ if Context.environment["PMAI_NO_MLX"] != nil || focusedTests {
 var localProviderLinkerSettings: [LinkerSetting] = []
 // The MLX Hub client still requires Crypto 4.x.
 let cryptoMinimumVersion: Version = includeMLX ? "4.5.2" : "5.2.0"
-var packageDependencies: [Package.Dependency] = [
-  .package(url: "https://github.com/apple/swift-crypto", cryptoMinimumVersion ..< "6.0.0"),
-  .package(url: "https://github.com/apple/swift-nio", from: "2.81.0"),
-  xmlPackage,
-  .package(url: "https://github.com/fwcd/swift-qrcode-generator", from: "2.0.2"),
-  .package(
+let packages: [String: Package.Dependency] = [
+  "swift-crypto": .package(url: "https://github.com/apple/swift-crypto", cryptoMinimumVersion ..< "6.0.0"),
+  "swift-nio": .package(url: "https://github.com/apple/swift-nio", from: "2.81.0"),
+  "xylem": .package(url: "https://github.com/compnerd/xylem", revision: "9881c95ce3a139f4ccfa584676201516c2a5751d"),
+  "swift-qrcode-generator": .package(url: "https://github.com/fwcd/swift-qrcode-generator", from: "2.0.2"),
+  "Forwiroh": .package(
     name: "Forwiroh", path: Context.environment["PMAI_FORWIROH_PATH"] ?? "../Vendor/Forwiroh"),
 ]
+var packageDependencies = packages.sorted { $0.key < $1.key }.map(\.value)
 #if os(macOS)
   // Optional Foundation Models APIs follow the SDK, including when using a newer Swift toolchain.
   let sdkVersionProcess = Process()
@@ -46,7 +50,7 @@ var packageDependencies: [Package.Dependency] = [
   sdkVersionProcess.arguments = ["--sdk", Context.environment["SDKROOT"] ?? "macosx", "--show-sdk-version"]
   sdkVersionProcess.standardOutput = sdkVersionOutput
   sdkVersionProcess.standardError = FileHandle.nullDevice
-  if (try? sdkVersionProcess.run()) != nil {
+  if (!focusedTests || testProfile == "http"), (try? sdkVersionProcess.run()) != nil {
     let version = String(decoding: sdkVersionOutput.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
       .trimmingCharacters(in: .whitespacesAndNewlines).split(separator: ".").compactMap { Int($0) }
     sdkVersionProcess.waitUntilExit()
@@ -215,18 +219,24 @@ if !focusedTests {
 }
 #endif
 
-if focusedTests {
-  let names = testProfile == "http" ? package.targets.filter {
-    $0.type != .executable && ($0.type != .test || $0.name == "MaiCLIHTTPTests")
-  }.map(\.name)
-    : testProfile == "core" ? ["MaiCore", "MaiCoreTests", "MaiTestSupport"]
-    : testProfile == "acp" ? ["MaiCore", "MaiVoice", "MaiOpenAI", "MaiACP", "CMaiTerminal", "MaiStandardTools", "MaiDocuments", "MaiMarkdown", "MaiVisionOCR", "MaiACPTests", "MaiTestSupport"]
-    : testProfile == "mobile" ? ["MaiCore", "MaiVoice", "MaiChat", "MaiOpenAI", "MaiMCP", "MaiACP", "CMaiTerminal", "MaiStandardTools", "MaiDocuments", "MaiMarkdown", "MaiVisionOCR", "MaiMobile", "MaiMobileTests"]
-    : testProfile == "voice" ? ["MaiCore", "MaiVoice", "MaiOpenAI", "MaiVoiceTests"]
-    : testProfile == "documents" ? ["MaiCore", "MaiMarkdown", "MaiDocuments", "MaiDocumentsTests"]
-    : ["MaiCore", "MaiOpenAI", "MaiChat", "MaiChatTests"]
-  package.products = package.products.filter { names.contains($0.name) }
-  package.dependencies = ["mobile", "acp", "http"].contains(testProfile ?? "") ? packageDependencies : testProfile == "core" ? []
-    : testProfile == "documents" ? [xmlPackage] : Array(packageDependencies.prefix(1))
-  package.targets = package.targets.filter { names.contains($0.name) || $0.name == "CMaiWinHTTP" }
+if var pending = testRoots {
+  let targets = Dictionary(uniqueKeysWithValues: package.targets.map { ($0.name, $0) })
+  var names = Set<String>()
+  var dependencies = Set<String>()
+  while let name = pending.popLast() {
+    guard names.insert(name).inserted, let target = targets[name] else { continue }
+    for dependency in target.dependencies {
+      switch dependency {
+      case .byNameItem(let name, _), .targetItem(let name, _):
+        pending.append(name)
+      case .productItem(_, let package?, _, _):
+        dependencies.insert(package)
+      default:
+        fatalError("Specify the package for external products in focused builds")
+      }
+    }
+  }
+  package.targets.removeAll { !names.contains($0.name) }
+  package.products.removeAll { !names.contains($0.name) }
+  package.dependencies = dependencies.sorted().compactMap { packages[$0] }
 }
