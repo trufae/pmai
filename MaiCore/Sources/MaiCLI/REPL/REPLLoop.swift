@@ -739,7 +739,6 @@ extension MaiCLI {
         configuration?.voice.input == "openai" || configuration?.voice.output == "openai" {
         await stopVoice()
       }
-      if voiceChatID != nil, voiceChatID != session.id { await stopVoice() }
       if visibleChatID != session.id {
         if !tabs.contains(session.id) {
           loop.tabTitles[visibleChatID] = nil
@@ -753,6 +752,7 @@ extension MaiCLI {
       }
       let availableChats = Set(workspace.chats.map(\.id))
       tabs.removeAll { $0 != session.id && !availableChats.contains($0) }
+      if let voiceChatID, !tabs.contains(voiceChatID) { await stopVoice() }
       if !finishedTabs.isEmpty {
         finishedTabs.remove(session.id)
         finishedTabs.formIntersection(tabs)
@@ -2153,7 +2153,9 @@ extension MaiCLI {
 
     /// The chat's whole local history. The runtime redacts every provider
     /// request, including later tool results, at the inference boundary.
-    private func chatRequest() -> AgentRequest {
+    private func chatRequest() -> AgentRequest { chatRequest(for: session) }
+
+    private func chatRequest(for session: REPLSession) -> AgentRequest {
       let profile = session.profile
       var request = AgentRequest(
         agentID: profile.agentID,
@@ -3714,25 +3716,44 @@ extension MaiCLI {
     }
 
     private func startVoiceTurn(_ text: String) async {
-      guard voiceSession != nil, voiceChatID == session.id, let pid = voicePID else { return }
+      guard let voiceSession, let voiceChatID, let pid = voicePID else { return }
       guard loop.conversationTurns[pid] == nil else {
         await terminal.queueUserMessage(
           text, to: pid, supervisor: runtime.supervisor, label: "queued for voice#\(pid.rawValue)")
         return
       }
-      guard await loadSessionHistory() else { return }
-      var request = chatRequest()
-      if let parent = chatProcessIDs[session.id], activeTurn?.pid == parent,
+      // Capture can finish while another tab is selected. Keep the voice agent
+      // and its tools in the conversation that started it.
+      let owner: REPLSession
+      if voiceChatID == session.id {
+        guard await loadSessionHistory() else {
+          await voiceSession.finishReply(error: "Could not load voice chat history.")
+          return
+        }
+        owner = session
+      } else {
+        guard let chat = workspace.chats.first(where: { $0.id == voiceChatID }) else {
+          await stopVoice()
+          return
+        }
+        do { owner = REPLSession(chat: try MaiCLI.loadWorkspaceChat(chat, from: store, complete: true)) }
+        catch {
+          await voiceSession.finishReply(error: error.localizedDescription)
+          return
+        }
+      }
+      var request = chatRequest(for: owner)
+      if let parent = chatProcessIDs[voiceChatID], loop.chatTurns[parent] != nil,
         let snapshot = await runtime.conversationRequest(for: parent) { request.messages = snapshot.messages }
       request.messages = AgentTranscriptEditor.answeringUnansweredToolCalls(
         in: request.messages, reason: "voice snapshot while the text conversation continues")
       do { request = try await runtime.taskRequest(.voice, from: request) }
       catch {
-        await voiceSession?.finishReply(error: error.localizedDescription)
+        await voiceSession.finishReply(error: error.localizedDescription)
         return
       }
       let settings = configuration?.voice ?? .init()
-      request.agentID = session.profile.agentID + ".voice"
+      request.agentID = owner.profile.agentID + ".voice"
       request.stream = true; request.context = .cache; request.responseFormat = .text
       request.toolNames.formUnion(VoiceAgentTools.names)
       for name in VoiceAgentTools.names { request.toolPolicy.tools[name] = .direct }
@@ -3752,7 +3773,7 @@ extension MaiCLI {
       request.messages.append(.user(text))
       voiceContextCount = request.messages.count - voiceHistory.count - 1
       await terminal.voiceInput(text, pid: pid)
-      await beginTurn(request, process: pid, kind: .voice)
+      await beginTurn(request, process: pid, kind: .voice, ownerChatID: voiceChatID)
     }
 
     private func handleVoice(_ argument: String) async {
@@ -3928,8 +3949,7 @@ extension MaiCLI {
         } else if screen == nil, let status, !status.contains("listening") { await terminal.note(status) }
       case .voiceTranscript(let id, let token, let text):
         guard id == voiceID, await voiceSession?.acceptsSubmission(token) == true else { return false }
-        if voiceChatID != session.id { await stopVoice() }
-        else { await startVoiceTurn(text) }
+        await startVoiceTurn(text)
       case .historyPage(let direction):
         await handleHistoryPage(direction)
       case .switchTab(let selection, let reply):

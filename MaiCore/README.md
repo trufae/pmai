@@ -2421,13 +2421,14 @@ Only the final transcription is submitted. The OpenAI audio backend receives
 no chat vocabulary. Restart voice after changing settings.
 
 The voice process appears in `/subagents` and `/jobs`; `/subagents PID` opens its
-text conversation. Each voice turn sees the current text conversation plus its own
-prior exchanges. Its `voice_agents` tool can inspect complete transcripts of the
+text conversation. Each voice turn sees the text conversation where voice started
+plus its own prior exchanges. Its `voice_agents` tool can inspect complete transcripts of the
 text agent and sibling workers in the same conversation; `voice_message` queues
 user-requested tasks/corrections for them. Messages to idle agents stay queued
 until their next turn. Voice exchanges are saved with the conversation's subagents.
-Changing chats stops microphone capture. Normal tool approval and global tool
-settings apply to voice too.
+Opening or switching tabs keeps recording and playback running. Closing the tab
+where voice started stops voice. Normal tool approval and global tool settings
+apply to voice too.
 
 `/model -voice AGENT|PROVIDER::MODEL` selects conversational inference using
 `taskAgents.voice`; it inherits the current agent's tools and policy. The separate

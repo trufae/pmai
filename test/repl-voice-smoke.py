@@ -229,8 +229,13 @@ def main():
                 send('/voice off\n/set ui.mode classic\n/voice walkie-talkie\n')
                 wait('walkie-talkie · listening')
                 read_pty(master, output, .25)
+                # Keep recording across tab changes and submit to the original chat.
+                send('/tab new elsewhere\n/tab use 1\n/tab use 2\n')
+                wait('Tab 1:')
+                wait('Tab 2: elsewhere')
                 send('/voice send\n')
-                request('voice-two', voice=True)
+                background = request('voice-two', voice=True)
+                assert any(m['content'] == 'remember sapphire' for m in background['messages']), background
                 wait('voice_agents')
                 wait('test.voice [')
                 wait('Reply to voice-two.')

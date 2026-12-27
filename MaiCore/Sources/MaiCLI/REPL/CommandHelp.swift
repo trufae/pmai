@@ -42,6 +42,7 @@ extension MaiCLI {
     arecord for PCM capture and festival for system output. Command transcription
     takes a WAV {audio} and {language}, printing text on stdout; speech programs
     receive text on stdin, or in {text}. See MaiCore/README.md for configuration.
+    Voice stays with its original chat across tab switches. Closing that tab stops voice.
     Voice replies and tool activity are shown as text as well as spoken.
     /view voice puts the animation, input, replies and tools in a dedicated frame.
     Text input remains available; /subagents PID opens the voice conversation.
