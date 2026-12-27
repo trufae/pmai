@@ -1,4 +1,5 @@
 import MaiCore
+import struct MaiMarkdown.MarkdownTable
 import MaiUI
 import Photos
 import ImageIO
@@ -6726,32 +6727,19 @@ enum MarkdownParser {
         continue
       }
 
-      if Self.containsTablePipe(trimmed),
-        index + 1 < lines.count,
-        let alignments = tableAlignments(
-          lines[index + 1].trimmingCharacters(in: .whitespaces)
-        )
-      {
-        let headers = splitTableRow(trimmed)
-        if headers.count == alignments.count, !headers.isEmpty {
-          flushText()
-          var rows: [[String]] = []
-          var cursor = index + 2
-          while cursor < lines.count {
-            let rowTrimmed = lines[cursor].trimmingCharacters(in: .whitespaces)
-            guard Self.containsTablePipe(rowTrimmed), tableAlignments(rowTrimmed) == nil else {
-              break
-            }
-            var cells = splitTableRow(rowTrimmed)
-            while cells.count < headers.count { cells.append("") }
-            if cells.count > headers.count { cells = Array(cells.prefix(headers.count)) }
-            rows.append(cells)
-            cursor += 1
+      if let table = MarkdownTable.parse(lines, startingAt: index, chat: true) {
+        flushText()
+        let alignments: [TextAlignment] = table.alignments.map {
+          switch $0 {
+          case .leading: .leading
+          case .center: .center
+          case .trailing: .trailing
+          @unknown default: .leading
           }
-          appendBlock(.table(headers: headers, rows: rows, alignments: alignments))
-          index = cursor
-          continue
         }
+        appendBlock(.table(headers: table.headers, rows: table.rows, alignments: alignments))
+        index += 2 + table.rows.count
+        continue
       }
 
       textBuffer.append(line)
@@ -6871,55 +6859,5 @@ enum MarkdownParser {
     let text = trimmed[cursor...].drop(while: \.isWhitespace)
     guard !text.isEmpty, let number = Int(digits) else { return nil }
     return OrderedListItem(number: number, delimiter: String(delimiter), text: String(text))
-  }
-
-  private static func normalizeTablePipes(_ line: String) -> String {
-    var result = line
-    for ch in ["\u{2502}", "\u{2503}", "\u{FF5C}"] {
-      if result.contains(ch) {
-        result = result.replacingOccurrences(of: ch, with: "|")
-      }
-    }
-    return result
-  }
-
-  static func containsTablePipe(_ line: String) -> Bool {
-    line.contains("|") || line.contains("\u{2502}") || line.contains("\u{2503}")
-      || line.contains("\u{FF5C}")
-  }
-
-  private static func splitTableRow(_ line: String) -> [String] {
-    var s = normalizeTablePipes(line)
-    if s.hasPrefix("|") { s.removeFirst() }
-    if s.hasSuffix("|") { s.removeLast() }
-    let placeholder = "\u{1}"
-    s = s.replacingOccurrences(of: "\\|", with: placeholder)
-    return s.components(separatedBy: "|").map {
-      $0.replacingOccurrences(of: placeholder, with: "|")
-        .trimmingCharacters(in: .whitespaces)
-    }
-  }
-
-  private static func tableAlignments(_ line: String) -> [TextAlignment]? {
-    let normalized = normalizeTablePipes(line)
-    guard normalized.contains("|"), normalized.contains("-") else { return nil }
-    let cells = splitTableRow(normalized)
-    guard !cells.isEmpty else { return nil }
-    var alignments: [TextAlignment] = []
-    for cell in cells {
-      let trimmed = cell.trimmingCharacters(in: .whitespaces)
-      let leading = trimmed.hasPrefix(":")
-      let trailing = trimmed.hasSuffix(":")
-      let core = trimmed.trimmingCharacters(in: CharacterSet(charactersIn: ":"))
-      guard !core.isEmpty, core.allSatisfy({ $0 == "-" }) else { return nil }
-      if leading && trailing {
-        alignments.append(.center)
-      } else if trailing {
-        alignments.append(.trailing)
-      } else {
-        alignments.append(.leading)
-      }
-    }
-    return alignments
   }
 }

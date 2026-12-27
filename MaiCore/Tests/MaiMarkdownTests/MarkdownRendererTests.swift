@@ -353,6 +353,15 @@ func framelessTableRendering() throws {
   #expect(compact.map { $0.map(\.text).joined() }.joined().contains("end"))
 }
 
+@Test("Chat tables preserve escaped trailing pipes and leave following prose outside the table")
+func chatTableRows() throws {
+  let lines = ["Before", "Name │ Value", "--- | ---:", #"A | B\|"#, "After"]
+  let table = try #require(MarkdownTable.parse(lines, startingAt: 1, chat: true))
+  #expect(table.headers == ["Name", "Value"])
+  #expect(table.alignments == [.leading, .trailing])
+  #expect(table.rows == [["A", "B|"]])
+}
+
 @Test("Generated Markdown tables preserve pipes, line breaks and inline styles")
 func generatedTableMarkdown() {
   let table = MarkdownTable(

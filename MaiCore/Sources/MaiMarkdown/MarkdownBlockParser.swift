@@ -65,21 +65,11 @@ public enum MarkdownBlockParser {
         index += 1
         continue
       }
-      if MarkdownTable.isCandidateLine(line), index + 1 < lines.count,
-        MarkdownTable.isSeparatorLine(lines[index + 1])
-      {
-        var tableLines = [line, lines[index + 1]]
-        var cursor = index + 2
-        while cursor < lines.count, MarkdownTable.isCandidateLine(lines[cursor]) {
-          tableLines.append(lines[cursor])
-          cursor += 1
-        }
-        if let table = MarkdownTable.parse(tableLines) {
-          state.flush()
-          state.blocks.append(.table(table))
-          index = cursor
-          continue
-        }
+      if let table = MarkdownTable.parse(lines, startingAt: index) {
+        state.flush()
+        state.blocks.append(.table(table))
+        index += 2 + table.rows.count
+        continue
       }
       switch MarkdownLineClassifier.classify(line) {
       case .blank:

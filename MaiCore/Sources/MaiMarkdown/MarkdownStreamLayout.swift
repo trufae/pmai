@@ -145,19 +145,11 @@ public struct MarkdownStreamLayout: Equatable, Sendable {
       return contentEvents(line, base: lineBase, started: started) + [.lineBreak]
     }
 
-    var events: [MarkdownLayoutEvent] = []
-    if !table.isEmpty {
-      if MarkdownTable.isCandidateLine(line) {
-        table.append(line)
-        return []
-      }
-      events += flushTable()
-    }
     if MarkdownTable.isCandidateLine(line) {
-      table = [line]
-      return events
+      table.append(line)
+      return []
     }
-    return events + finishLine(line, terminated: true)
+    return flushTable() + finishLine(line, terminated: true)
   }
 
   private mutating func finishLine(_ line: String, terminated: Bool) -> [MarkdownLayoutEvent] {

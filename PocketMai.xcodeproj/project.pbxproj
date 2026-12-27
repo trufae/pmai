@@ -18,6 +18,7 @@
 		A20000000000000000000003 /* MaiMCP in Frameworks */ = {isa = PBXBuildFile; productRef = A20000000000000000000013 /* MaiMCP */; };
 		A20000000000000000000004 /* MaiStandardTools in Frameworks */ = {isa = PBXBuildFile; productRef = A20000000000000000000014 /* MaiStandardTools */; };
 		A20000000000000000000005 /* MaiDocuments in Frameworks */ = {isa = PBXBuildFile; productRef = A20000000000000000000015 /* MaiDocuments */; };
+		A20000000000000000000009 /* MaiMarkdown in Frameworks */ = {isa = PBXBuildFile; productRef = A20000000000000000000019 /* MaiMarkdown */; };
 		A20000000000000000000006 /* MaiACP in Frameworks */ = {isa = PBXBuildFile; productRef = A20000000000000000000016 /* MaiACP */; };
 		A20000000000000000000007 /* MaiLocalProviders in Frameworks */ = {isa = PBXBuildFile; productRef = A20000000000000000000017 /* MaiLocalProviders */; };
 		A30000000000000000000001 /* MaiUI in Frameworks */ = {isa = PBXBuildFile; productRef = A30000000000000000000002 /* MaiUI */; };
@@ -159,6 +160,7 @@
 				A20000000000000000000003 /* MaiMCP in Frameworks */,
 				A20000000000000000000004 /* MaiStandardTools in Frameworks */,
 				A20000000000000000000005 /* MaiDocuments in Frameworks */,
+				A20000000000000000000009 /* MaiMarkdown in Frameworks */,
 				A20000000000000000000006 /* MaiACP in Frameworks */,
 				E10000000000000000000001 /* SwiftTerm in Frameworks */,
 				A10000000000000000000001 /* MLX in Frameworks */,
@@ -262,6 +264,7 @@
 				A20000000000000000000013 /* MaiMCP */,
 				A20000000000000000000014 /* MaiStandardTools */,
 				A20000000000000000000015 /* MaiDocuments */,
+				A20000000000000000000019 /* MaiMarkdown */,
 				A20000000000000000000016 /* MaiACP */,
 				E10000000000000000000002 /* SwiftTerm */,
 				A10000000000000000000011 /* MLX */,
@@ -1091,6 +1094,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = A20000000000000000000021 /* XCLocalSwiftPackageReference "MaiCore" */;
 			productName = MaiDocuments;
+		};
+		A20000000000000000000019 /* MaiMarkdown */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A20000000000000000000021 /* XCLocalSwiftPackageReference "MaiCore" */;
+			productName = MaiMarkdown;
 		};
 		A20000000000000000000016 /* MaiACP */ = {
 			isa = XCSwiftPackageProductDependency;

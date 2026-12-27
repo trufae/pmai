@@ -42,10 +42,21 @@ public struct MarkdownTable: Equatable, Sendable {
   /// Whether a line could belong to a table: it has pipes at its edges or at
   /// least two of them, and is not a code fence.
   public static func isCandidateLine(_ line: String) -> Bool {
-    let trimmed = normalizePipes(line).trimmingCharacters(in: .whitespaces)
-    guard !trimmed.isEmpty, trimmed.contains("|"), !trimmed.hasPrefix("```") else { return false }
-    return trimmed.hasPrefix("|") || trimmed.hasSuffix("|")
-      || trimmed.filter({ $0 == "|" }).count > 1
+    guard containsPipe(line) else { return false }
+    let trimmed = line.trimmingCharacters(in: .whitespaces)
+    guard !trimmed.hasPrefix("```") else { return false }
+    if let first = trimmed.first, isPipe(first) { return true }
+    if let last = trimmed.last, isPipe(last) { return true }
+    guard let pipe = trimmed.firstIndex(where: isPipe) else { return false }
+    return trimmed[trimmed.index(after: pipe)...].contains(where: isPipe)
+  }
+
+  private static func isPipe(_ char: Character) -> Bool {
+    char == "|" || char == "│" || char == "┃" || char == "｜"
+  }
+
+  private static func containsPipe(_ line: String) -> Bool {
+    line.utf8.contains(0x7C) || line.contains("│") || line.contains("┃") || line.contains("｜")
   }
 
   public static func isSeparatorLine(_ line: String) -> Bool {
@@ -53,11 +64,28 @@ public struct MarkdownTable: Equatable, Sendable {
   }
 
   public static func parse(_ lines: [String]) -> MarkdownTable? {
-    guard lines.count >= 2, let alignments = alignments(of: lines[1]) else { return nil }
-    let headers = splitRow(lines[0])
+    parse(lines, startingAt: 0, acceptingRow: { _ in true })
+  }
+
+  /// Parse directly from document lines. Chat also accepts two columns without outer bars.
+  public static func parse(_ lines: [String], startingAt index: Int, chat: Bool = false) -> MarkdownTable? {
+    guard lines.indices.contains(index),
+      chat ? containsPipe(lines[index]) : isCandidateLine(lines[index])
+    else { return nil }
+    return parse(lines, startingAt: index) { line in
+      chat ? containsPipe(line) && !isSeparatorLine(line) : isCandidateLine(line)
+    }
+  }
+
+  private static func parse(
+    _ lines: [String], startingAt index: Int, acceptingRow: (String) -> Bool
+  ) -> MarkdownTable? {
+    guard index + 1 < lines.count, let alignments = alignments(of: lines[index + 1]) else { return nil }
+    let headers = splitRow(lines[index])
     guard !headers.isEmpty, headers.count == alignments.count else { return nil }
     var rows: [[String]] = []
-    for line in lines.dropFirst(2) {
+    for line in lines.dropFirst(index + 2) {
+      guard acceptingRow(line) else { break }
       var cells = splitRow(line)
       while cells.count < headers.count { cells.append("") }
       if cells.count > headers.count { cells = Array(cells.prefix(headers.count)) }
@@ -67,13 +95,14 @@ public struct MarkdownTable: Equatable, Sendable {
   }
 
   static func splitRow(_ line: String) -> [String] {
-    var text = normalizePipes(line).trimmingCharacters(in: .whitespaces)
-    if text.hasPrefix("|") { text.removeFirst() }
-    if text.hasSuffix("|"), !text.hasSuffix("\\|") { text.removeLast() }
+    var text = line.trimmingCharacters(in: .whitespaces)[...]
+    if let first = text.first, isPipe(first) { text.removeFirst() }
+    if let last = text.last, isPipe(last), text.dropLast().last != "\\" { text.removeLast() }
     var cells: [String] = []
     var cell = ""
     var escaped = false
-    for char in text {
+    for raw in text {
+      let char: Character = isPipe(raw) ? "|" : raw
       if escaped {
         if char != "|" { cell.append("\\") }
         cell.append(char)
@@ -96,9 +125,8 @@ public struct MarkdownTable: Equatable, Sendable {
   }
 
   static func alignments(of line: String) -> [MarkdownTableAlignment]? {
-    let normalized = normalizePipes(line)
-    guard normalized.contains("|"), normalized.contains("-") else { return nil }
-    let cells = splitRow(normalized)
+    guard line.contains("-"), containsPipe(line) else { return nil }
+    let cells = splitRow(line)
     guard !cells.isEmpty else { return nil }
     var alignments: [MarkdownTableAlignment] = []
     for cell in cells {
@@ -115,15 +143,6 @@ public struct MarkdownTable: Equatable, Sendable {
       }
     }
     return alignments
-  }
-
-  /// Models sometimes draw tables with box-drawing or full-width bars.
-  private static func normalizePipes(_ line: String) -> String {
-    var result = line
-    for bar in ["\u{2502}", "\u{2503}", "\u{FF5C}"] where result.contains(bar) {
-      result = result.replacingOccurrences(of: bar, with: "|")
-    }
-    return result
   }
 }
 
