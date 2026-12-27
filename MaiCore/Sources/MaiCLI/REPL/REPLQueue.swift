@@ -155,6 +155,32 @@ extension MaiCLI {
       await terminal.line("Edited queued message for agent#\(edited.pid.rawValue).")
     }
 
+    func drop(_ entry: AgentQueuedMessage) async {
+      guard await supervisor.discardQueuedMessage(id: entry.id) != nil else {
+        await terminal.line("The selected message is no longer queued.")
+        return
+      }
+      await terminal.line("Dropped 1 queued message from agent#\(entry.pid.rawValue).")
+    }
+
+    if action.isEmpty, let pickMessage {
+      while true {
+        let queued = if let addressedPID { await supervisor.queuedMessages(for: addressedPID) }
+          else { await supervisor.queuedMessages() }
+        guard !queued.isEmpty else {
+          await terminal.line("Nothing is queued.")
+          return
+        }
+        let items = await queuePickerItems(queued, supervisor: supervisor)
+        guard let selected = await pickMessage("Queued messages (\(queued.count))", items) else { return }
+        if selected.action == .delete {
+          await drop(selected.entry)
+        } else {
+          await edit(selected.entry)
+        }
+      }
+    }
+
     switch action {
     case "", "list", "ls":
       let queued = await supervisor.queuedMessages()
@@ -270,11 +296,7 @@ extension MaiCLI {
           await edit(selected.entry)
           return
         }
-        guard await supervisor.discardQueuedMessage(id: selected.entry.id) != nil else {
-          await terminal.line("The selected message is no longer queued.")
-          return
-        }
-        await terminal.line("Dropped 1 queued message from agent#\(selected.entry.pid.rawValue).")
+        await drop(selected.entry)
         return
       }
       let dropped = await supervisor.clearQueuedMessages(for: pid)
@@ -309,7 +331,8 @@ extension MaiCLI {
     conversation at the agent's next model turn — in the middle of its tool
     loop — instead of waiting for the turn to end.
 
-      /queue                 List every queued message and the agent it is for
+      /queue                 Manage queued messages in buffer mode, otherwise list them
+      /queue list            List every queued message and the agent it is for
       /queue push TEXT       Queue TEXT using the current focus or broadcast default
       /queue push @PID TEXT  Queue TEXT for one agent
       /queue push @2,3 TEXT  Queue the same TEXT for several agents (also @2 @3)
@@ -321,7 +344,9 @@ extension MaiCLI {
       /queue clear [PID]     Drop every queued message (of one agent)
       /queue squash [PID]    Merge the focused agent's queued user messages in order
 
-    Buffer mode opens a picker for /queue edit with the newest message selected.
+    In buffer mode, /queue shows the newest message first. Enter or e edits a
+    user message, d asks before deleting, / filters, and Esc closes the list.
+    /queue edit opens a picker with the newest user message selected.
     Use last to edit it directly or INDEX from /queue to edit another. Outside
     the picker, bare /queue edit edits the newest message, and /queue del
     clears the matching queue.

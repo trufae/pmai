@@ -734,7 +734,10 @@ tokens/messages (`2.8k/7`), and `provider::model`, followed by activity and queu
 details when needed. A message typed while a turn runs is queued and joins the
 conversation at the agent's next model turn —
 after the tool results it is about to read — so a running agent can be steered
-without stopping it. `/queue` lists what is waiting, `/queue push TEXT` adds
+without stopping it. In buffer mode, `/queue` opens the pending messages,
+newest first. Press Enter or `e` to edit a user message, `d` to confirm removal,
+`/` to filter, and Esc to close. The list refreshes after each change.
+`/queue list` prints what is waiting, `/queue push TEXT` adds
 without sending, and `/queue pop` drops the newest. In buffer mode, `/queue edit`
 (also `/edit queue`) and `/queue del` open a message picker. `/queue edit last`
 opens the newest message in the editor directly, `/queue clear` empties the

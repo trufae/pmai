@@ -657,9 +657,20 @@ def main():
                         wait_for('Select a queued message to delete')
                         send('/discarded note\x05')
                         wait_visible(': edited discarded note')
-                        send('/queue del\n')
-                        wait_for('Select a queued message to delete')
-                        send('/edited discarded note\n')
+                        send('/queue\n')
+                        wait_for('Queued messages (3)')
+                        send('/discarded note\n')
+                        wait_for('edited edited discarded note')
+                        wait_for('Filter / discarded note')
+                        send('\x04')  # Ctrl+D deletes the filtered selection.
+                        wait_for('Delete queued message?')
+                        send('\n')  # Cancel is the default.
+                        wait_for('Filter / discarded note')
+                        send('\x04')
+                        wait_for('Delete queued message?')
+                        send('j\n')
+                        wait_for('Queued messages (2)')
+                        send('\x1b')
                         pending = wait_visible('Dropped 1 queued message')
                         assert 'discarded note' not in pending, pending
                         assert ': edited keep first' in pending and 'queued: edited queued note' in pending, pending

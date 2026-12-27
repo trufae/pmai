@@ -5677,10 +5677,42 @@ extension MaiCLI {
     }
 
     private func handleQueue(_ queueArgument: String, main: AgentPID) async {
+      var selectedID: UUID?
+      var filter: String?
       let queuePicker: QueuePicker? = canShowPicker ? { title, items in
-        let picker = TerminalListPicker(title: title, labels: items.map(\.label), selected: 0,
-          editable: Set(items.indices.filter { items[$0].value.isUserInput }))
-        return await self.pickRow(picker).map { (items[$0.index].value, $0.action) }
+        let manage = queueArgument.isEmpty
+        var list = TerminalListPicker(title: title, labels: items.map(\.label),
+          selected: items.firstIndex { $0.value.id == selectedID } ?? 0,
+          editable: Set(items.indices.filter { items[$0].value.isUserInput }),
+          deletable: manage ? Set(items.indices) : [])
+        if let filter, items.contains(where: { $0.value.id == selectedID }) { list.setFilter(filter) }
+        let picker = list
+        guard manage else {
+          return await self.pickRow(picker).map { (items[$0.index].value, $0.action) }
+        }
+        let selection: (TerminalListPicker.Choice, String?)? = await self.presentDialog { editor, screen, cancelled in
+          editor.readListDialog(picker, on: screen, cancelled: cancelled) { choice in
+            let query = screen.activePicker?.filter
+            let item = items[choice.index]
+            if choice.action != .delete && item.value.isUserInput {
+              return .submit((choice, query))
+            }
+            var confirm = TerminalListPicker(title: "Delete queued message?",
+              labels: ["Cancel", "Delete message"], selected: 0, returnsOnEscape: true)
+            confirm.feedback = TerminalListPicker.singleLine(item.label)
+            let answer = editor.readListDialog(confirm, on: screen, cancelled: cancelled) {
+              .submit($0.index == 1)
+            }
+            guard let answer else { return nil }
+            guard answer.value == true else { return .back }
+            return .submit((TerminalListPicker.Choice(index: choice.index, action: .delete), query))
+          }?.value
+        }
+        guard let (choice, query) = selection else { return nil }
+        let entry = items[choice.index].value
+        selectedID = entry.id
+        filter = query
+        return (entry, choice.action)
       } : nil
       await handleQueueCommand(
         queueArgument,
