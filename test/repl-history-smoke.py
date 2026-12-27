@@ -121,10 +121,10 @@ def main():
                 output.clear()
                 os.write(master, (text + '\r').encode())
                 wait(expected)
-                wait('> ')
+                wait(root.name + '> ')
 
             try:
-                wait('> ')
+                wait(root.name + '> ')
                 line('/history del 2', 'Deleted input history entry 2.')
                 # Legacy entries have no chat attribution and remain accessible globally.
                 line('\x1b[1;2A', 'Welcome to PocketMai!')
