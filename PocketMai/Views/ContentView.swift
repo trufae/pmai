@@ -55,6 +55,54 @@ struct ContentView: View {
       networkPathRevision: store.networkPathRevision)
   }
 
+  private func chatNavigation(in layout: AdaptiveChatLayout, height: CGFloat) -> some View {
+    NavigationStack {
+      ChatViewContent(
+        key: ChatView.RenderInvalidationKey(
+          isLandscape: layout.chatWidth > height,
+          selectedConversationID: store.selectedConversationID,
+          selectedConversationIsLoading: store.selectedConversationIsLoading,
+          appearance: store.settings.appearance,
+          renderMarkdownInChat: store.settings.renderMarkdownInChat,
+          renderMarkdownImagesInChat: store.settings.renderMarkdownImagesInChat,
+          sidebarIsPinned: layout.pinsSidebar,
+          canPinSidebar: layout.canPinSidebar)
+      ) {
+        ChatView(
+          storeObservation: chatStoreObservation,
+          remoteChat: hosts.selectedHost.flatMap { host in
+            hosts.selectedConversation.map {
+              RemoteAgentChat(
+                bookmark: host, conversation: $0, isOffline: { store.settings.isOffline })
+            }
+          },
+          store: store,
+          remoteHosts: hosts.selectedHost == nil ? nil : hosts,
+          onShowHistory: { toggleHistoryPanel(in: layout) },
+          onNewChat: {
+            if hosts.selectedHost == nil {
+              newLocalConversation()
+            } else {
+              newRemoteConversation()
+            }
+          },
+          onNewIncognitoChat: newIncognitoChat,
+          onRemoteChatReady: { hosts.activeChat = $0 },
+          onShowRemoteFolders: { setDrawerDepth(2, animation: historyPanelAnimation) },
+          onShowWorkspace: { showWorkspace($0) }
+        )
+      }
+      .equatable()
+      .environment(\.chatKeyboardActive, keyboardShortcutsEnabled && !keyboardNavigation
+        && !showingWorkspace && (layout.pinsSidebar || !showingHistory))
+      .id(
+        hosts.selectedHost.map {
+          "\($0.id):\($0.url):\($0.revision?.uuidString ?? ""):\(hosts.selectedConversationID?.uuidString ?? "")"
+        } ?? "local")
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+  }
+
   private var panelLayout: some View {
     GeometryReader { proxy in
       let layout = AdaptiveChatLayout(
@@ -201,51 +249,7 @@ struct ContentView: View {
         ZStack {
           ChatScreenBackground()
 
-          NavigationStack {
-            ChatViewContent(
-              key: ChatView.RenderInvalidationKey(
-                isLandscape: layout.chatWidth > proxy.size.height,
-                selectedConversationID: store.selectedConversationID,
-                selectedConversationIsLoading: store.selectedConversationIsLoading,
-                appearance: store.settings.appearance,
-                renderMarkdownInChat: store.settings.renderMarkdownInChat,
-                renderMarkdownImagesInChat: store.settings.renderMarkdownImagesInChat,
-                sidebarIsPinned: layout.pinsSidebar,
-                canPinSidebar: layout.canPinSidebar)
-            ) {
-              ChatView(
-                storeObservation: chatStoreObservation,
-                remoteChat: hosts.selectedHost.flatMap { host in
-                  hosts.selectedConversation.map {
-                    RemoteAgentChat(
-                      bookmark: host, conversation: $0, isOffline: { store.settings.isOffline })
-                  }
-                },
-                store: store,
-                remoteHosts: hosts.selectedHost == nil ? nil : hosts,
-                onShowHistory: { toggleHistoryPanel(in: layout) },
-                onNewChat: {
-                  if hosts.selectedHost == nil {
-                    newLocalConversation()
-                  } else {
-                    newRemoteConversation()
-                  }
-                },
-                onNewIncognitoChat: newIncognitoChat,
-                onRemoteChatReady: { hosts.activeChat = $0 },
-                onShowRemoteFolders: { setDrawerDepth(2, animation: historyPanelAnimation) },
-                onShowWorkspace: { showWorkspace($0) }
-              )
-            }
-            .equatable()
-            .environment(\.chatKeyboardActive, keyboardShortcutsEnabled && !keyboardNavigation
-              && !showingWorkspace && (layout.pinsSidebar || !showingHistory))
-            .id(
-              hosts.selectedHost.map {
-                "\($0.id):\($0.url):\($0.revision?.uuidString ?? ""):\(hosts.selectedConversationID?.uuidString ?? "")"
-              } ?? "local")
-          }
-          .frame(maxWidth: .infinity, maxHeight: .infinity)
+          chatNavigation(in: layout, height: proxy.size.height)
         }
         .ignoresSafeArea(.container, edges: .horizontal)
         .frame(width: layout.chatWidth)
