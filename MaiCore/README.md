@@ -1827,7 +1827,8 @@ Project paths such as `AGENTS.md`, source files, and output files remain
 relative to the workspace.
 
 ```
-/skills                    list skills with colored enabled/disabled status
+/skills                    Toggle skills in buffer mode (Space, Enter or click, Esc closes)
+/skills list               List skills with status and call counts
 /skills show NAME          print a skill's file, tool state, and instructions
 /skills add NAME           create a skill in your editor, including its folder and SKILL.md
 /skills add NAME "DESCRIPTION" "PROMPT"  create a skill directly

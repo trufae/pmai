@@ -998,6 +998,31 @@ extension MaiCLI {
       }
     }
 
+    private func pickSkillToggle(_ skills: [AgentSkill], previous: TerminalListPicker?) async -> String? {
+      let groups = await runtime.availableToolGroups()
+      let usage = await runtime.toolUsageSnapshot()
+      let modes = session.profile.agentDefinition.toolModes(in: groups, usage: usage)
+      let labels = skills.map { skill in
+        let mode = modes[skill.toolName] ?? .disabled
+        let mark = mode == .disabled ? "[ ]" : "[x]"
+        return "\(mark) \(skill.name) · \(mode.rawValue) · \(skill.description)"
+      }
+      var list = previous ?? TerminalListPicker(
+        title: "Skills for \(session.profile.agentID)", labels: labels, selected: 0)
+      list.updateLabels(labels)
+      list.togglesRows = true
+      let picker = list
+      let index: Int? = await presentDialog { editor, screen, cancelled in
+        editor.readListDialog(picker, on: screen, keepsOpen: true, cancelled: cancelled) {
+          .submit($0.index)
+        }?.value
+      }
+      guard let index else { return nil }
+      let tool = skills[index].toolName
+      let action = (modes[tool] ?? .disabled) == .disabled ? "enable" : "disable"
+      return "\(action) tool:\(tool)"
+    }
+
     private func pickSetting(previous: TerminalListPicker?) async -> String? {
       guard let lines = await settingsForDisplay(
         profile: session.profile, configuration: configuration, runtime: runtime,
@@ -5284,16 +5309,22 @@ extension MaiCLI {
         return false
       }
 
-      if canShowPicker, name == "/set", argument.isEmpty, let screen {
+      let skills = canShowPicker && argument.isEmpty && name == "/skills"
+        ? await synchronizeSkillTools(runtime: runtime, state: services.skills).catalog.modelInvocable : []
+      if canShowPicker, argument.isEmpty, name == "/set" || !skills.isEmpty, let screen {
+        let command = name == "/skills" ? "/tools" : "/set"
         var picker: TerminalListPicker?
         var interrupted = false
-        while canShowPicker, let edit = await pickSetting(previous: picker) {
+        while canShowPicker {
+          let edit = name == "/skills"
+            ? await pickSkillToggle(skills, previous: picker) : await pickSetting(previous: picker)
+          guard let edit else { break }
           let result = await TerminalWriter.$dialogFeedback.withValue(screen.showPickerFeedback) {
-            await executeCommand("/set " + edit, name: name, argument: edit, resumeInput: false)
+            await executeCommand(command + " " + edit, name: command, argument: edit, resumeInput: false)
           }
           interrupted = result.interrupted
           if interrupted { break }
-          screen.configure(ui: tintedUI(configuration?.ui ?? .init(), project: project))
+          if name == "/set" { screen.configure(ui: tintedUI(configuration?.ui ?? .init(), project: project)) }
           picker = screen.activePicker
         }
         screen.closeDialog()

@@ -18,6 +18,7 @@ struct TerminalListPicker: Sendable {
   private(set) var labels: [String]
   let returnsOnEscape: Bool
   let spaceToggles: Bool
+  var togglesRows = false
   var editable: Set<Int>
   let deletable: Set<Int>
   var feedback: String?

@@ -2169,6 +2169,9 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       let escape = picker.returnsOnEscape ? "Esc back" : "Esc cancel"
       if case .top = picker.placement {
         footer = "↑/↓ · Enter · Esc\(position)"
+      } else if picker.togglesRows {
+        let filter = picker.filter == nil ? "/ filter" : "Ctrl+U clear"
+        footer = "Space/Enter toggle · Esc close · ↑/↓ · \(filter)\(position)"
       } else if picker.spaceToggles {
         footer = "Space toggle · Enter save · \(escape)"
       } else {

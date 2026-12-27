@@ -865,6 +865,23 @@ def main(binary):
                 wait_for("Applied theme 'sand'.")
                 send('/theme color bgcolor\r')
                 wait_for('bgcolor = #f6eedb')
+                # Toggle a filtered skill twice without leaving the dialog.
+                for name in ('alpha', 'beta'):
+                    folder = root / 'home/skills' / name
+                    folder.mkdir(parents=True)
+                    (folder / 'SKILL.md').write_text(f'---\nname: {name}\ndescription: Do {name}\n---\nHello\n')
+                send('/skills\r')
+                wait_for('Skills for main')
+                send('/beta')
+                wait_for('› [ ] beta')
+                send(' ')
+                wait_for('› [x] beta')
+                assert 'skills_beta' in json.loads(config.read_text())['agents'][0]['toolNames']
+                send('\r')
+                wait_for('› [ ] beta')
+                assert json.loads(config.read_text())['agents'][0]['toolPolicy']['tools']['skills_beta'] == 'disabled'
+                send('\x1b')
+                wait_for('> ')
                 send('/set\r')
                 wait_for('Select a setting')
                 send('/export.tools\r')

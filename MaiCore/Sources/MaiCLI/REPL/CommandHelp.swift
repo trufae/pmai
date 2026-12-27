@@ -1259,7 +1259,8 @@ extension MaiCLI {
     skills_NAME tool the model may call to get the instructions, once it is
     enabled for the agent.
 
-      /skills                    List skills with enabled/proxied/hidden/disabled status and calls
+      /skills                    Toggle skills in buffer mode (Space, Enter or click, Esc closes)
+      /skills list               List skills with status and call counts
       /skills show NAME          Print a skill's file, tool state, and instructions
       /skills add [--user] NAME   Create a skill in the editor, including its folder and SKILL.md
       /skills add NAME "DESCRIPTION" "PROMPT"  Create without opening the editor
