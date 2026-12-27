@@ -95,6 +95,12 @@ struct ConversationModelSettingsView: View {
               level: reasoningBinding,
               model: store.currentConversation?.modelID ?? "",
               endpointName: selectedEndpoint?.name ?? "", baseURL: selectedEndpoint?.baseURL ?? "")
+            ThinkingBudgetControl(
+              budget: Binding(
+                get: { store.currentConversation?.thinkingBudget },
+                set: { value in store.updateCurrentConversationSettings { $0.thinkingBudget = value } }),
+              level: reasoningBinding.wrappedValue,
+              support: .init(provider: selectedEndpoint?.name ?? "", baseURL: selectedEndpoint?.baseURL ?? ""))
           }
 
           Section("Context") {

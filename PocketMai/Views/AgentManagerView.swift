@@ -313,6 +313,10 @@ struct AgentEditorView: View {
           Text(level.displayName).tag(level)
         }
       }
+      let endpoint = store.settings.openAIEndpoints.first { $0.id == agent.settings.selectedEndpointID }
+      ThinkingBudgetControl(budget: agentBinding(agent.id, \.defaultThinkingBudget),
+        level: agent.settings.defaultReasoningLevel,
+        support: .init(provider: endpoint?.name ?? "", baseURL: endpoint?.baseURL ?? ""))
       Picker("System prompt", selection: agentBinding(agent.id, \.defaultSystemPromptID)) {
         ForEach(store.settings.systemPrompts) { prompt in
           Text(prompt.displayName).tag(prompt.id)

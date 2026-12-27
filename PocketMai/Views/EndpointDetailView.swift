@@ -169,6 +169,9 @@ struct EndpointDetailView: View {
       Section {
         modelField
         reasoningLevelField
+        ThinkingBudgetControl(budget: $endpoint.defaultThinkingBudget,
+          level: endpoint.defaultReasoningLevel,
+          support: .init(provider: endpoint.name, baseURL: endpoint.baseURL))
       } header: {
         Text("Default Model")
       } footer: {

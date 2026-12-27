@@ -146,3 +146,40 @@ struct ReasoningLevelControl: View {
     level = cases[nextIndex]
   }
 }
+
+struct ThinkingBudgetControl: View {
+  @Binding var budget: Int?
+  let level: ReasoningLevel
+  let support: ThinkingBudgetSupport
+
+  var body: some View {
+    if support != .unavailable || budget != nil {
+      VStack(alignment: .leading, spacing: 6) {
+        HStack {
+          Text("Thinking budget")
+          Spacer()
+          TextField("Default", text: Binding(
+            get: { budget.map(String.init) ?? "" },
+            set: { value in
+              if value.isEmpty { budget = nil }
+              else if let parsed = ThinkingBudgetSupport.parse(value) { budget = parsed < 0 ? nil : parsed }
+            }))
+            .keyboardType(.numberPad)
+            .multilineTextAlignment(.trailing)
+            .frame(width: 105)
+            .accessibilityLabel("Thinking budget in tokens")
+          if budget != nil {
+            Button("Reset") { budget = nil }.buttonStyle(.borderless)
+          }
+        }
+        Text(hint).font(.caption).foregroundStyle(.secondary)
+      }
+    }
+  }
+
+  private var hint: String {
+    if budget == 0 { return "Thinking is off where supported. Reset to use the selected effort." }
+    if level == .disabled { return "Choose an effort level to use a token budget." }
+    return "Enter a token count or 0 to turn thinking off. " + support.hint
+  }
+}
