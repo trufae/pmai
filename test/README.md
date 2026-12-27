@@ -4,7 +4,8 @@
 
 `make test-core` builds only MaiCore and its tests, without resolving UI, server,
 or inference dependencies. `python3 test/run-tests.py chat` does the same for
-the portable chat layer. Both use separate build directories. `make test-unit`
+the portable chat layer. Use `python3 test/run-tests.py voice` for offline voice
+tests. Each focused suite uses a separate build directory. `make test-unit`
 runs all module-owned Swift targets; shared parsing and document-indexing cases
 run here instead of booting the iOS app. `make test` runs the iOS-specific suite.
 Real speech playback tests require a working audio service and explicit opt-in:

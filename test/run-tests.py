@@ -9,6 +9,7 @@ import sys
 import time
 
 ROOT = Path(__file__).resolve().parent.parent
+FOCUSED = ('core', 'chat', 'documents', 'mobile', 'acp', 'http', 'voice')
 SMOKE = '''box cli-xdc openai-http project-approval project-debug projects-repl provider-routing remote-repl repl-defaults
 repl-cd repl-chat repl-del repl-export repl-fork repl-goal repl-history repl-indexes repl-local-providers repl-outcome repl-progress repl-redact repl-resume repl-resume-routing
 repl-resume-state repl-reset repl-skills repl-small-context repl-smart-context repl-tool-context repl-tool-policy run-shell task-agents
@@ -26,7 +27,7 @@ if sys.platform.startswith('linux'):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('profile', choices=['core', 'chat', 'documents', 'mobile', 'acp', 'http', 'unit', 'smoke', 'terminal', 'platform', 'full', 'stress', 'external'])
+    parser.add_argument('profile', choices=[*FOCUSED, 'unit', 'smoke', 'terminal', 'platform', 'full', 'stress', 'external'])
     parser.add_argument('--binary', type=Path, default=ROOT / 'MaiCore/.build/debug/pmai')
     parser.add_argument('--skip-build', action='store_true', help='Reuse prepared tests and CLI binary')
     parser.add_argument('--jobs', type=int, default=1, help='Maximum concurrent smoke scripts (default: 1)')
@@ -63,21 +64,22 @@ def main():
     build_args = ['--package-path', str(ROOT / 'MaiCore'),
                   '--disable-index-store', '--disable-prefetching']
     # CLI-only runs reuse make repl-build. Swift tests use the native test graph.
-    if sys.platform == 'darwin' and (not scripts or args.profile == 'full'):
+    swift_tests = args.profile in (*FOCUSED, 'unit', 'full')
+    if sys.platform == 'darwin' and swift_tests:
         build_args += ['--build-system', 'native', '--jobs', '2']
     swift = [env.get('SWIFT', 'swift'), 'test', *build_args]
-    if args.profile in ('core', 'chat', 'documents', 'mobile', 'acp', 'http'):
+    if args.profile in FOCUSED:
         env['PMAI_TEST_PROFILE'] = args.profile
         swift += ['--scratch-path', str(ROOT / 'MaiCore/.build' / (args.profile + '-tests'))]
-    if args.profile in ('core', 'chat', 'documents', 'mobile', 'acp', 'http', 'unit', 'full'):
+    if swift_tests:
         # SwiftPM removes the package lockfile when the focused graph has no
         # external dependencies. Keep the full graph's pins for the next build.
         lockfile = ROOT / 'MaiCore/Package.resolved'
-        pins = lockfile.read_bytes() if lockfile.exists() else None
+        pins = lockfile.read_bytes() if args.profile in FOCUSED and lockfile.exists() else None
         try:
             subprocess.run(swift + (['--skip-build'] if args.skip_build else []), cwd=ROOT, env=env, check=True)
         finally:
-            if args.profile in ('core', 'chat', 'documents', 'mobile', 'acp', 'http') and pins is not None:
+            if pins is not None and (not lockfile.exists() or lockfile.read_bytes() != pins):
                 lockfile.write_bytes(pins)
         if args.profile != 'full':
             return
@@ -88,6 +90,7 @@ def main():
     binary = args.binary.resolve()
     if not binary.is_file():
         parser.error(f'CLI binary missing: {binary}')
+
     def run(name):
         command = [sys.executable, str(ROOT / 'test' / (name + '-smoke.py')), str(binary)]
         if name in EXTERNAL:
