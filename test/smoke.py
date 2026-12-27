@@ -5,8 +5,16 @@ import os
 import select
 import subprocess
 import time
+import threading
 import uuid
 from http.server import BaseHTTPRequestHandler
+
+
+def start_server(server):
+    # BaseServer.shutdown waits for serve_forever's next poll (default 500 ms).
+    thread = threading.Thread(target=server.serve_forever, kwargs={'poll_interval': .025}, daemon=True)
+    thread.start()
+    return thread
 
 
 def project_storage(home, directory):
@@ -83,7 +91,7 @@ def run_repl(command, commands=(), *, cwd, env, timeout=30, split=False, allow_e
     return responses
 
 
-def read_pty(master, output, seconds):
+def read_pty(master, output, seconds, *, until=None):
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         if not select.select([master], [], [], max(0, deadline - time.monotonic()))[0]:
@@ -95,6 +103,8 @@ def read_pty(master, output, seconds):
         if not chunk:
             break
         output.extend(chunk)
+        if until is not None and until in output:
+            break
 
 
 def expect_pty(master, process, output, text, timeout):
@@ -103,7 +113,7 @@ def expect_pty(master, process, output, text, timeout):
     while needle not in output:
         assert process.poll() is None, (text, process.returncode, output.decode(errors='replace'))
         assert time.monotonic() < deadline, (text, output.decode(errors='replace'))
-        read_pty(master, output, min(.05, max(0, deadline - time.monotonic())))
+        read_pty(master, output, deadline - time.monotonic(), until=needle)
     end = output.index(needle) + len(needle)
     captured = bytes(output[:end]).decode(errors='replace')
     del output[:end]
