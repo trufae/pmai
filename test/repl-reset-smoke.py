@@ -75,12 +75,15 @@ def main():
         assert modified['subagents.strategy'] == 'balanced', modified
         # Reset each exposed setting individually, preserving every other one.
         expected = modified.copy()
-        for key in stock:
-            output = run(['/reset ' + key, '/set'])
+        commands = [command for key in stock for command in ('/reset ' + key, '/set')]
+        responses = run_repl(args, commands, cwd=root, env=env, split=True)
+        for key, reset, listing in zip(stock, responses[::2], responses[1::2]):
+            output = reset + listing
             assert 'reset · cancel' not in output, (key, output)
             expected[key] = stock[key]
             current = settings(output)
             assert current == expected, (key, expected, current, output)
+        assert settings(run(['/set'])) == stock, 'Individual resets did not survive restart'
         # Theme colors use their UI keys and reset independently too.
         run(['/theme color bgcolor #123456', '/theme color fgprompt cyan'])
         themed = json.loads(config.read_text())['ui']

@@ -141,9 +141,9 @@ def main():
         reset()
         output = run(['/chat rename Title with spaces', '/chat del Title with spaces'])
         assert "Deleted 'Title with spaces'" in output[1], output
-        for selector in ('0', '-5', '5', '-9223372036854775808', '9223372036854775807'):
-            reset()
-            output = run(['/chat use ' + selector])[0]
+        reset()
+        invalid = ('0', '-5', '5', '-9223372036854775808', '9223372036854775807')
+        for selector, output in zip(invalid, run(['/chat use ' + value for value in invalid])):
             assert 'Usage: /chat use' in output, (selector, output)
             result = subprocess.run(command + ['-r', selector], cwd=current, env=env,
                                     input='/exit\n', capture_output=True, text=True, timeout=30)
@@ -163,10 +163,10 @@ def main():
         reset()
         run(['/msg edit -2 Replacement'])
         assert messages()[1]['content'] == [{'text': {'_0': 'Replacement'}}]
-        for selector in ('0', '-4', '-9223372036854775808'):
-            reset()
-            assert 'Usage: /msg pin' in run(['/msg pin ' + selector])[0]
-            assert messages() == fixture
+        reset()
+        for output in run(['/msg pin ' + value for value in ('0', '-4', '-9223372036854775808')]):
+            assert 'Usage: /msg pin' in output, output
+        assert messages() == fixture
 
         # Startup opens the current project first, so the remaining projects keep
         # this fixed order. Every command sees its current displayed list order.
@@ -186,10 +186,10 @@ def main():
             reset_projects()
             opened = run(['/projects open ' + selector])[0]
             assert (f"Opened project '{name}'" if name != 'current' else "Already in 'current'") in opened, opened
-        for selector in ('-4', '-9223372036854775808', '9223372036854775807'):
-            reset_projects()
-            output = run(['/projects info ' + selector], allow_errors=True, split=False)
-            assert 'Usage: /projects info' in output, output
+        reset_projects()
+        invalid = ('-4', '-9223372036854775808', '9223372036854775807')
+        output = run(['/projects info ' + value for value in invalid], allow_errors=True, split=False)
+        assert output.count('Usage: /projects info') == len(invalid), output
         reset_projects()
         run(['/projects rename -1 Renamed', '/projects tint -1 mint'])
         updated = json.loads(index_path.read_text())['projects']

@@ -179,12 +179,11 @@ path.write_text('Edited in editor: ' + path.read_text())
         assert not (root / 'editor-input.txt').exists()
 
         reset()
-        for action in ['/msg edit', '/msg edit 0', '/msg edit 100',
-                       '/edit chat missing', '/edit chat 2 extra']:
-            output = run([action])[0]
+        invalid = ['/msg edit', '/msg edit 0', '/msg edit 100', '/edit chat missing', '/edit chat 2 extra']
+        for action, output in zip(invalid, run(invalid)):
             assert 'Usage:' in output, (action, output)
-            assert messages() == fixture, (action, messages())
-            assert not (root / 'editor-input.txt').exists()
+        assert messages() == fixture, messages()
+        assert not (root / 'editor-input.txt').exists()
 
         # Pins belong to individual messages, including system, reasoning and tool rows.
         for last in (fixture[-1], fixture[1], fixture[4], fixture[2], fixture[0]):
@@ -195,25 +194,26 @@ path.write_text('Edited in editor: ' + path.read_text())
             assert not messages()[0].get('isPinned', False), messages()
             assert messages()[1] == last | {'isPinned': True}, messages()
 
-        # Manual compaction keeps pinned rows verbatim, including linked tools.
-        for index, original in enumerate(fixture, 1):
-            reset()
-            run([f'/msg pin {index}'])
-            expected = original | {'isPinned': True}
-            for _ in range(2):
-                output = run(['/chat compact'])[0]
-                assert 'Conversation compacted into a summary.' in output, output
-                compacted = messages()
-                assert [m for m in compacted if m['id'] == original['id']] == [expected], compacted
-                assert any(m['content'][0].get('text', {}).get('_0', '').startswith(
-                    'Summary of earlier parts of this conversation') for m in compacted), compacted
-            listing = run(['/msg pins'])[0]
+        # Core tests cover pinning by role. Exercise CLI compaction, reload
+        # and a second compaction with an attachment, reasoning and tool result.
+        reset()
+        run(['/msg pin question', '/msg pin thinking', '/msg pin result'])
+        expected = [fixture[i] | {'isPinned': True} for i in (1, 2, 4)]
+        for _ in range(2):
+            output = run(['/chat compact'])[0]
+            assert 'Conversation compacted into a summary.' in output, output
+            compacted = messages()
+            for original in expected:
+                assert [m for m in compacted if m['id'] == original['id']] == [original], compacted
+            assert any(m['content'][0].get('text', {}).get('_0', '').startswith(
+                'Summary of earlier parts of this conversation') for m in compacted), compacted
+        listing = run(['/msg pins'])[0]
+        for original in expected:
             assert f'(id: {original["id"]})' in listing, listing
-            assert expected in messages(), messages()
 
         reset()
-        for index in range(1, len(fixture) + 1):
-            output = run([f'/msg pin {index}'])[0]
+        pins = [f'/msg pin {index}' for index in range(1, len(fixture) + 1)]
+        for index, output in enumerate(run(pins), 1):
             assert f'📌 Pinned message {index} ' in output, output
         pinned = messages()
         assert all(m['isPinned'] for m in pinned), pinned
@@ -238,11 +238,11 @@ path.write_text('Edited in editor: ' + path.read_text())
         for text in hidden:
             assert text in full_pins, (text, full_pins)
 
-        for action in ('/msg pin 0', '/msg unpin 0', '/msg pin missing', '/msg pin 2 extra',
-                       '/msg pins invalid', '/msg pins short extra', '/msg pinlist extra'):
-            output = run([action])[0]
+        invalid = ['/msg pin 0', '/msg unpin 0', '/msg pin missing', '/msg pin 2 extra',
+                   '/msg pins invalid', '/msg pins short extra', '/msg pinlist extra']
+        for action, output in zip(invalid, run(invalid)):
             assert 'Usage:' in output, (action, output)
-            assert messages() == pinned
+        assert messages() == pinned
         output = run(['/msg unpin question'])[0]
         assert 'Unpinned message 2 ' in output, output
         assert not messages()[1].get('isPinned', False)

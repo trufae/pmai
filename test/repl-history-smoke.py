@@ -62,13 +62,12 @@ def main():
             output = run(['/history del ' + number])
             assert f'Deleted input history entry {index + 1}.' in output, output
             assert read_input_history(history) == seed[:index] + seed[index + 1:] + ['/exit']
-        for invalid in ('del 0', 'del -5', 'del -9223372036854775808', 'del 999', 'del', 'del 1 extra',
-                        '0', '-1', 'list 0', 'list extra', 'search', 'clear extra',
-                        'path extra', 'unknown'):
-            history.write_text(json.dumps(seed))
-            output = run(['/history ' + invalid])
-            assert 'Usage: /history' in output, (invalid, output)
-            assert read_input_history(history) == seed + ['/exit'], invalid
+        invalid = ('del 0', 'del -5', 'del -9223372036854775808', 'del 999', 'del', 'del 1 extra',
+                   '0', '-1', 'list 0', 'list extra', 'search', 'clear extra', 'path extra', 'unknown')
+        history.write_text(json.dumps(seed))
+        output = run(['/history ' + value for value in invalid])
+        assert output.count('Usage: /history') == len(invalid), output
+        assert read_input_history(history) == seed + ['/exit']
 
         # Clearing persists immediately; later commands cannot resurrect old entries.
         output = run(['/history clear', '/history', '/version', '/version', '/history'])

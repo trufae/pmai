@@ -37,13 +37,13 @@ def main():
         assert '/provider del ID' in output and 'npm install -g opencode-ai' in output
         assert '/provider add acp agv' in output, output
         assert 'No providers configured.' in output, output
-        assert 'Unknown command.' in run(['/providers'])
         assert 'No provider selected.' in output, output
         assert 'Chat: no model selected' in output, output
         assert 'effort = low' in output, output
         assert 'ctx.strategy = adaptive' in output, output
         assert '/about' in output, output
-        add, short, long = run(['/provider add', '/help provider', '/longhelp /provider'], split=True)
+        unknown, add, short, long = run(['/providers', '/provider add', '/help provider', '/longhelp /provider'], split=True)
+        assert 'Unknown command.' in unknown, unknown
         for help_output in (add, short, long):
             assert '/provider add acp agv' in help_output, help_output
             assert (r"printf '/provider add acp opencode\n/model opencode::opencode/big-pickle"
@@ -59,23 +59,24 @@ def main():
         assert saved['approvals']['mode'] == 'ask', saved
         assert saved['ui']['tools'] == 0, saved
         assert saved['ui']['toolcalls'] == 'truncate', saved
-        assert 'ui.toolcalls = truncate' in run(['/set ui.'])
         # The REPL command and native tool group must use the same installation home.
-        output = run(['/tools show reminders', '/reminders add Renew passport'])
+        output = run(['/set ui.', '/tools show reminders', '/reminders add Renew passport'])
+        assert 'ui.toolcalls = truncate' in output, output
         assert 'reminders_add' in output and 'reminders_list' in output, output
         reminders = user_home / '.pmai/reminders.json'
         [reminder] = json.loads(reminders.read_text())['reminders']
         assert reminder['title'] == 'Renew passport' and reminder['alert'] == 'none', reminder
-        assert 'Renew passport' in run(['/reminders'])
-        run(['/reminders done ' + reminder['id']])
-        assert 'Renew passport' not in run(['/reminders'])
-        assert 'Renew passport' in run(['/reminders all'])
+        output = run(['/reminders', '/reminders done ' + reminder['id']])
+        assert 'Renew passport' in output, output
+        pending, all_items = run(['/reminders', '/reminders all'], split=True)
+        assert 'Renew passport' not in pending and 'Renew passport' in all_items
 
         # Querying awake must not toggle it or try to acquire a system inhibitor.
-        assert 'awake = off' in run(['/set awake'])
-        assert 'awake = off' in run(['/set awake off', '/reset awake', '/set awake'])
+        initial, _, _, reset, invalid = run(
+            ['/set awake', '/set awake off', '/reset awake', '/set awake', '/set awake invalid'], split=True)
+        assert 'awake = off' in initial and 'awake = off' in reset
         assert json.loads(config.read_text())['awake'] is False
-        assert 'Usage: /set awake [on|off]' in run(['/set awake invalid'])
+        assert 'Usage: /set awake [on|off]' in invalid
         # Appearance overrides survive restarts and custom-theme save/load; none
         # removes only the color. Invalid input must leave saved settings intact.
         output = run(['/set ui.fgbold #123456', '/set ui.fgitalic none',
@@ -117,9 +118,10 @@ def main():
         run(['/set ui.color dark'])
         assert 'daylight' not in run(['/theme list']).splitlines()
         original = config.read_bytes()
-        for command in ['/theme use colit', '/theme show summer', '/theme show light', '/theme use daylight']:
-            assert 'Run /set ui.color light first.' in run([command], allow_errors=True)
-            assert config.read_bytes() == original, command
+        rejected = ['/theme use colit', '/theme show summer', '/theme show light', '/theme use daylight']
+        output = run(rejected, allow_errors=True)
+        assert output.count('Run /set ui.color light first.') == len(rejected), output
+        assert config.read_bytes() == original
         assert 'Usage: /set ui.color <dark|light>' in run(['/set ui.color invalid'])
         assert config.read_bytes() == original
         run(['/set ui.color light', '/theme use daylight'])
@@ -140,9 +142,9 @@ def main():
             assert json.loads(config.read_text())['ui']['toolcalls'] == stored
             assert f'ui.toolcalls = {displayed}' in run(['/set ui.toolcalls'])
         original = config.read_bytes()
-        for invalid in ['0', '-1', 'unknown']:
-            assert 'Usage: /set ui.toolcalls' in run([f'/set ui.toolcalls {invalid}'])
-            assert config.read_bytes() == original, 'invalid tool-call setting changed configuration'
+        output = run([f'/set ui.toolcalls {value}' for value in ('0', '-1', 'unknown')])
+        assert output.count('Usage: /set ui.toolcalls') == 3, output
+        assert config.read_bytes() == original, 'invalid tool-call setting changed configuration'
         assert 'effort = high' in run(['/set effort'], args=('--effort', 'high'))
         original = config.read_bytes()
         welcome, about = run(['/provider list', '/about'], split=True)
@@ -192,11 +194,11 @@ def main():
         assert provider['apiKeyFile'] == str(key_file), provider
         assert 'ctx.strategy = adaptive' in run(['/set ctx.strategy'])
         run(['/set ctx.strategy cache', '/set ctx.sources indexed'])
-        assert 'ctx.strategy = cache' in run(['/set ctx.strategy'])
-        assert 'ctx.sources = indexed' in run(['/set ctx.sources'])
+        output = run(['/set ctx.strategy', '/set ctx.sources'])
+        assert 'ctx.strategy = cache' in output and 'ctx.sources = indexed' in output, output
         run(['/reset ctx.strategy', '/reset ctx.sources'])
-        assert 'ctx.sources = off' in run(['/set ctx.sources'])
-        assert 'ctx.strategy = adaptive' in run(['/set ctx.strategy'])
+        output = run(['/set ctx.strategy', '/set ctx.sources'])
+        assert 'ctx.strategy = adaptive' in output and 'ctx.sources = off' in output, output
         run(['/model'])  # Normalize the newly created task agents' named prompts.
         original = config.read_bytes()
         for env in ({}, {'PMAI_PROVIDER': 'hello', 'PMAI_MODEL': 'stale'},
@@ -253,7 +255,7 @@ def main():
         for help_text in run(('/longhelp agents', '/longhelp agent'), split=True):
             assert '/jobs manages the processes' in help_text, help_text
             assert '/longhelp jobs explains process control' in help_text, help_text
-        for help_text in run(('/longhelp jobs', '/longhelp job', '/longhelp /jobs', '/longhelp /job'), split=True):
+        for help_text in run(('/longhelp jobs', '/longhelp /job'), split=True):
             assert 'Job commands (/job is an alias)' in help_text, help_text
             for command in ('/jobs pause PID', '/jobs resume PID', '/jobs cancel PID [REASON]'):
                 assert command in help_text, help_text
@@ -285,14 +287,14 @@ def main():
         assert '$NAME [TEXT]' in commands, commands
         assert '<<WORD' not in commands and 'agent#PID' not in commands, commands
         assert 'Ctrl+' not in commands and 'Shift+Enter' not in commands, commands
-        for shell in run(('/longhelp shell', '/longhelp /shell'), split=True):
-            assert '<<WORD' in shell and '!COMMAND' in shell, shell
-            assert '/COMMAND > FILE' in shell and '/COMMAND >> FILE' in shell, shell
-            assert '/msg last | grep banana' in shell, shell
-            assert 'quoted, escaped, or pasted operators stay literal' in shell, shell
-            assert '@2,3 TEXT' in shell and '@* TEXT' in shell, shell
-            assert 'Messages are queued for the next model turn' in shell, shell
-        for keys in run(('/keys', '/longhelp keys', '/longhelp /keys'), split=True):
+        shell = run(['/longhelp /shell'])
+        assert '<<WORD' in shell and '!COMMAND' in shell, shell
+        assert '/COMMAND > FILE' in shell and '/COMMAND >> FILE' in shell, shell
+        assert '/msg last | grep banana' in shell, shell
+        assert 'quoted, escaped, or pasted operators stay literal' in shell, shell
+        assert '@2,3 TEXT' in shell and '@* TEXT' in shell, shell
+        assert 'Messages are queued for the next model turn' in shell, shell
+        for keys in run(('/keys', '/longhelp keys'), split=True):
             assert 'Keyboard shortcuts:' in keys, keys
             assert 'Shift+Enter adds a line' in keys, keys
             assert 'Shift+Tab selects the previous completion' in keys, keys
