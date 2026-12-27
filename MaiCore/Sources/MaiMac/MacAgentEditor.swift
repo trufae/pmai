@@ -32,6 +32,8 @@ struct MacAgentEditor: View {
         TextField("Name", text: $agent.displayName)
         TextField("Description", text: $agent.description, axis: .vertical).lineLimit(2...3)
         LabeledContent("Model", value: agent.model)
+        MacAgentReasoning(options: $agent.options,
+          supportsBudget: conversation.options.contains { $0.isThinkingBudget })
         VStack(alignment: .leading, spacing: 6) {
           Text("System prompt").font(.headline)
           TextEditor(text: $agent.instructions)
@@ -154,6 +156,10 @@ struct MacSavedAgentEditor: View {
         }
         if store.configuration.providers.isEmpty { Text("Configure a provider before adding an agent.") }
         TextField("Model", text: $agent.model)
+        let endpoint = store.configuration.providers.first { $0.id == agent.provider.rawValue }
+        MacAgentReasoning(options: $agent.options, supportsBudget: ThinkingBudgetSupport(
+          provider: "\(agent.provider.rawValue) \(endpoint?.displayName ?? "")",
+          baseURL: endpoint?.baseURL?.absoluteString ?? "") != .unavailable)
         Toggle("Enabled", isOn: $agent.isEnabled)
           .disabled(creating || agent.id == store.configuration.defaultAgent)
         Toggle("Include workspace context", isOn: Binding(
@@ -175,6 +181,40 @@ struct MacSavedAgentEditor: View {
         }
         MacSettingsText(title: "Instructions", text: $agent.instructions, height: 180)
       }.formStyle(.grouped)
+    }
+  }
+}
+
+private struct MacAgentReasoning: View {
+  @Binding var options: GenerationOptions
+  let supportsBudget: Bool
+
+  var body: some View {
+    Picker("Reasoning effort", selection: Binding(
+      get: { options.reasoningEffort ?? "default" },
+      set: { options.reasoningEffort = $0 == "default" ? nil : $0 }
+    )) {
+      Text("Provider default").tag("default")
+      ForEach(ReasoningEffort.allCases) { level in
+        Text(level == .automatic ? "Auto (adapt to task)" : level.displayName).tag(level.rawValue)
+      }
+      if let custom = options.reasoningEffort, !ReasoningEffort.names.contains(custom) {
+        Text(custom).tag(custom)
+      }
+    }
+    if supportsBudget || options.thinkingBudget != nil {
+      HStack {
+        TextField("Thinking budget (tokens)", text: Binding(
+          get: { options.thinkingBudget.map(String.init) ?? "" },
+          set: { value in
+            if value.isEmpty { options.thinkingBudget = nil }
+            else if let parsed = ThinkingBudgetSupport.parse(value) { options.thinkingBudget = parsed < 0 ? nil : parsed }
+          }), prompt: Text("Provider default"))
+        Button("Reset") { options.thinkingBudget = nil }.disabled(options.thinkingBudget == nil)
+      }
+      Text(supportsBudget ? "Zero requests thinking off. Clear the field to remove the limit."
+        : "This provider ignores positive budgets.")
+        .font(.caption).foregroundStyle(.secondary)
     }
   }
 }

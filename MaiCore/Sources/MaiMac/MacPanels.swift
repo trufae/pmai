@@ -95,7 +95,12 @@ struct MacConversationDetails: View {
   }
 
   @ViewBuilder private func optionControl(_ option: RemoteSessionOption) -> some View {
-    if option.isBoolean {
+    if option.isThinkingBudget {
+      MacBudgetField(current: option.currentValue.stringValue ?? "default", hint: option.description) {
+        conversation.setOption(option, value: .string($0))
+      }
+      .id(option.currentValue.stringValue)
+    } else if option.isBoolean {
       Toggle(option.name, isOn: Binding(get: { option.currentValue.boolValue ?? false },
         set: { conversation.setOption(option, value: .bool($0)) }))
     } else {
@@ -114,6 +119,44 @@ struct MacConversationDetails: View {
           }
         }.pickerStyle(.menu).labelsHidden().frame(maxWidth: .infinity)
       }
+    }
+  }
+}
+
+/// Keep partial edits local. A remote session update is sent only on Apply or Return.
+struct MacBudgetField: View {
+  let current: String
+  let hint: String?
+  let submit: (String) -> Void
+  @State private var draft: String
+
+  init(current: String, hint: String?, submit: @escaping (String) -> Void) {
+    self.current = current
+    self.hint = hint
+    self.submit = submit
+    _draft = State(initialValue: current == "default" ? "" : current)
+  }
+
+  private var value: String? {
+    guard !draft.isEmpty else { return "default" }
+    return ThinkingBudgetSupport.parse(draft).map { $0 < 0 ? "default" : String($0) }
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 5) {
+      Text("Thinking budget (tokens)").font(.caption).foregroundStyle(.secondary)
+      HStack {
+        TextField("Provider default", text: $draft)
+          .textFieldStyle(.roundedBorder)
+          .accessibilityLabel("Thinking budget in tokens")
+          .onSubmit { if let value, value != current { submit(value) } }
+        Button("Apply") { if let value { submit(value) } }
+          .disabled(value == nil || value == current)
+        Button("Reset") { draft = ""; if current != "default" { submit("default") } }
+          .disabled(current == "default" && draft.isEmpty)
+      }
+      if value == nil { Text("Enter a nonnegative whole number.").font(.caption).foregroundStyle(.red) }
+      else if let hint { Text(hint).font(.caption).foregroundStyle(.secondary) }
     }
   }
 }
