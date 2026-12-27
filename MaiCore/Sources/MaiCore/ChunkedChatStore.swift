@@ -556,19 +556,19 @@ extension PagedStoredChat {
     if subagents.count > 8 || subagents.contains(where: { $0.historyReference != nil }) {
       return true
     }
+    let count = subagents.reduce(historyMessageCount) { $0 + $1.messages.count }
+    if count > 64 { return true }
     var bytes = 0
-    var count = 0
     do {
       try visitHistory(coding: coding, startingAt: 0) { data in
         bytes += data.count
-        count += 1
-        if bytes > 256 * 1024 || count > 64 { throw ChatChunkLimit.reached }
+        if bytes > 256 * 1024 { throw ChatChunkLimit.reached }
       }
+      guard !subagents.isEmpty else { return false }
+      let encoder = coding.makeEncoder()
       for child in subagents {
         for message in child.messages {
-          count += 1
-          if count > 64 { return true }
-          bytes += try coding.makeEncoder().encode(message).count
+          bytes += try encoder.encode(message).count
           if bytes > 256 * 1024 { return true }
         }
       }
@@ -602,10 +602,12 @@ extension PagedStoredChat {
       try writer.flush()
       manifest.chunks = writer.chunks
       var previousChildren: [UUID: ChatChunkManifest] = [:]
+      lazy var decoder = coding.makeDecoder()
       for child in old?.children ?? [] {
-        let record = try coding.makeDecoder().decode(AgentProcessRecord.self, from: child.metadata)
+        let record = try decoder.decode(AgentProcessRecord.self, from: child.metadata)
         previousChildren[record.id] = child
       }
+      lazy var encoder = coding.makeEncoder()
       manifest.children = try subagents.map { saved in
         if let reference = saved.historyReference,
           reference.directory.standardizedFileURL.path == directory.standardizedFileURL.path
@@ -623,11 +625,11 @@ extension PagedStoredChat {
           directory: directory,
           previous: previousChildren[child.id]?.chunks ?? [])
         for message in child.messages {
-          try childWriter.append(coding.makeEncoder().encode(message))
+          try childWriter.append(encoder.encode(message))
         }
         try childWriter.flush()
         var result = ChatChunkManifest(
-          metadata: try ChatChunkManifest.canonicalMetadata(coding.makeEncoder().encode(header)))
+          metadata: try ChatChunkManifest.canonicalMetadata(encoder.encode(header)))
         result.chunks = childWriter.chunks
         if let previous = previousChildren[child.id], previous.sameContents(as: result) {
           return previous

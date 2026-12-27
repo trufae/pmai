@@ -224,8 +224,9 @@ public struct AgentChat: PagedStoredChat, Equatable {
   public func visitHistory(coding: MaiJSONCoding, startingAt: Int, _ visit: (Data) throws -> Void)
     throws
   {
+    let encoder = coding.makeEncoder()
     for message in messages.dropFirst(startingAt) {
-      try visit(coding.makeEncoder().encode(message))
+      try visit(encoder.encode(message))
     }
   }
 
