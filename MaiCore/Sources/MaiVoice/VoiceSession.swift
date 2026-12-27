@@ -25,6 +25,11 @@ import MaiCore
   private var captureGeneration = UUID()
   private var sentences = VoiceSentenceBuffer()
   private var queue: [String] = []
+  public private(set) var interrupting = false
+  private var pendingSubmission = false
+  private var monitoring = false
+  private var spoken = ""
+  private let interruptReply: (@Sendable () -> Void)?
   private var modelFinished = true
   private var modelHasText = false
   private var enabled = false
@@ -40,6 +45,7 @@ import MaiCore
     settings: ConfiguredVoice, input: any VoiceInputProvider,
     output: any VoiceOutputProvider, changed: @escaping @Sendable (String?) -> Void,
     submit: @escaping @Sendable (UUID, String) -> Void,
+    interruptReply: (@Sendable () -> Void)? = nil,
     submitEmptyCaptures: Bool = false
   ) {
     self.settings = settings
@@ -48,6 +54,7 @@ import MaiCore
     self.output = output
     self.changed = changed
     self.submit = submit
+    self.interruptReply = interruptReply
     self.submitEmptyCaptures = submitEmptyCaptures
   }
 
@@ -68,64 +75,140 @@ import MaiCore
     }
   }
 
-  public func record() {
-    guard enabled, modelFinished else { return }
-    paused = false
+  public func updateContext(_ messages: [AgentMessage]) {
+    var words: [String] = []
+    var seen = Set<String>()
+    for message in messages.suffix(16).reversed() where message.role == .user || message.role == .assistant {
+      for token in message.text.suffix(1500).split(whereSeparator: { !$0.isLetter && !$0.isNumber }).reversed() {
+        guard (4...32).contains(token.count), token.contains(where: \.isLetter),
+          seen.insert(token.lowercased()).inserted else { continue }
+        words.append(String(token))
+        if words.count == 64 { break }
+      }
+      if words.count == 64 { break }
+    }
+    input.setVocabulary(words)
+  }
+
+  public func interrupt() { interrupt(keepCapture: false) }
+
+  private func interrupt(keepCapture: Bool) {
+    guard enabled, state != .listening, state != .starting else { return }
+    interrupting = interrupting || !modelFinished
+    modelFinished = true
+    if keepCapture {
+      monitoring = false
+      stopPlayback()
+      paused = false
+      listen()
+    } else {
+      record()
+    }
+    if interrupting { interruptReply?() }
+  }
+
+  private func stopPlayback() {
+    generation = UUID()
     playback?.cancel()
     playback = nil
     output.stop()
     queue = []
+    sentences = VoiceSentenceBuffer()
+  }
+
+  public func record() {
+    guard enabled, modelFinished else { return }
+    paused = false
+    pendingSubmission = false
+    stopPlayback()
+    startCapture(monitor: false)
+  }
+
+  private func startCapture(monitor: Bool) {
     captureTask?.cancel()
+    monitoring = false
     timer?.cancel()
     input.stop()
+    monitoring = monitor
     transcript = ""
     error = nil
     heardSpeech = false
     endedDuringStart = false
     level = 0
-    generation = UUID()
     captureGeneration = UUID()
-    let generation = generation
     let capture = captureGeneration
-    state = .starting
-    notify()
+    if !monitor {
+      state = .starting
+      notify()
+    }
     captureTask = Task { [self] in
       do {
         try await input.start { [weak self] event in
           Task { @MainActor in self?.receive(event, generation: capture) }
         }
-        guard generation == self.generation, !Task.isCancelled else { return }
-        recordingStarted = .now
-        lastSound = .now
-        state = .listening
-        notify()
-        if endedDuringStart {
-          send()
-          return
-        }
-        timer = Task { [weak self] in
-          while !Task.isCancelled {
-            do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
-            guard let self, self.state == .listening, generation == self.generation else { return }
-            if self.recordingStarted.duration(to: .now)
-              >= .seconds(self.settings.maximumRecordingSeconds)
-              || (self.mode == .realtime && self.heardSpeech
-                && self.lastSound.duration(to: .now) >= .seconds(self.settings.silenceSeconds))
-            {
-              self.send()
-              return
-            }
-          }
-        }
+        guard capture == captureGeneration, !Task.isCancelled, !monitor else { return }
+        listen()
+        if endedDuringStart { send() }
       } catch {
-        guard generation == self.generation, !Task.isCancelled else { return }
-        fail(error)
+        guard capture == captureGeneration, !Task.isCancelled else { return }
+        if monitor { stopMonitor() } else { fail(error) }
       }
     }
   }
 
+  private func stopMonitor() {
+    guard monitoring else { return }
+    monitoring = false
+    captureGeneration = UUID()
+    captureTask?.cancel()
+    input.stop()
+  }
+
+  private func listen() {
+    let generation = generation
+    recordingStarted = .now
+    lastSound = .now
+    state = .listening
+    notify()
+    timer = Task { [weak self] in
+      while !Task.isCancelled {
+        do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+        guard let self, self.state == .listening, generation == self.generation else { return }
+        if self.recordingStarted.duration(to: .now)
+          >= .seconds(self.settings.maximumRecordingSeconds)
+          || (self.mode == .realtime && self.heardSpeech
+            && self.lastSound.duration(to: .now) >= .seconds(self.settings.silenceSeconds))
+        {
+          self.send()
+          return
+        }
+      }
+    }
+  }
+
+  private func isEcho(_ text: String) -> Bool {
+    func normalized(_ value: String) -> String {
+      value.lowercased().split { !$0.isLetter && !$0.isNumber }.joined(separator: " ")
+    }
+    let phrase = normalized(text)
+    return phrase.isEmpty || normalized(spoken).contains(phrase)
+  }
+
   private func receive(_ event: VoiceInputEvent, generation: UUID) {
-    guard generation == captureGeneration, state == .listening || state == .starting else { return }
+    guard generation == captureGeneration else { return }
+    if monitoring {
+      switch event {
+      case .level: return
+      case .ended, .failure: stopMonitor()
+      case .transcript(let text), .preview(let text):
+        guard !isEcho(text) else { return }
+        heardSpeech = true
+        transcript = text
+        interrupt(keepCapture: true)
+      }
+      return
+    }
+    guard state == .listening || state == .starting else { return }
     switch event {
     case .level(let level):
       guard level.isFinite else { return }
@@ -134,6 +217,9 @@ import MaiCore
         heardSpeech = true
         lastSound = .now
       }
+    case .preview(let text):
+      // Batch results arrive late and must never extend the silence deadline.
+      transcript = text
     case .transcript(let text):
       if text != transcript {
         heardSpeech = true
@@ -156,6 +242,7 @@ import MaiCore
     let generation = generation
     captureTask = Task {
       do {
+        try Task.checkCancellation()
         let text = try await input.finish().trimmingCharacters(in: .whitespacesAndNewlines)
         try Task.checkCancellation()
         guard generation == self.generation else { return }
@@ -172,7 +259,8 @@ import MaiCore
         modelFinished = false
         sentences = VoiceSentenceBuffer()
         notify()
-        submit(generation, text)
+        if interrupting { pendingSubmission = true }
+        else { submit(generation, text) }
       } catch {
         guard generation == self.generation, !Task.isCancelled else { return }
         fail(error)
@@ -188,18 +276,20 @@ import MaiCore
   /// Includes replies to typed turns in the voice agent's tab.
   public func beginReply() {
     guard enabled else { return }
+    monitoring = false
     timer?.cancel()
     input.stop()
     captureTask?.cancel()
     captureGeneration = UUID()
     modelFinished = false
+    spoken = ""
     modelHasText = false
     sentences = VoiceSentenceBuffer()
     state = .thinking
     notify()
   }
   public func consume(_ event: AgentEvent) {
-    guard enabled, !paused else { return }
+    guard enabled, !paused, !interrupting else { return }
     switch event {
     case .modelStarted: modelHasText = false
     case .provider(_, .textDelta(let delta)):
@@ -213,11 +303,19 @@ import MaiCore
   }
   /// Hosts using a remote chat protocol can supply the completed assistant text.
   public func appendReply(_ text: String) {
-    guard enabled, !paused else { return }
+    guard enabled, !paused, !interrupting else { return }
     enqueue(sentences.append(text))
   }
   public func finishReply(error: String? = nil) {
     guard enabled else { return }
+    if interrupting {
+      interrupting = false
+      if pendingSubmission {
+        pendingSubmission = false
+        submit(generation, transcript)
+      }
+      return
+    }
     if let error {
       modelFinished = true
       fail(VoiceError.unavailable(error))
@@ -241,6 +339,11 @@ import MaiCore
           state = .speaking
           notify()
           let text = queue.removeFirst()
+          spoken = String((spoken + " " + text).suffix(2000))
+          if !monitoring, interruptReply != nil, settings.bargeIn, mode == .realtime,
+            ["system", "command"].contains(settings.input) {
+            startCapture(monitor: true)
+          }
           try await output.speak(text)
         }
         guard generation == self.generation else { return }
@@ -269,15 +372,14 @@ import MaiCore
   }
   public func pause() {
     paused = true
-    generation = UUID()
+    monitoring = false
+    if pendingSubmission { modelFinished = true }
+    pendingSubmission = false
+    stopPlayback()
     captureGeneration = UUID()
     captureTask?.cancel()
     timer?.cancel()
-    playback?.cancel()
-    playback = nil
     input.stop()
-    output.stop()
-    queue = []
     state = .paused
     notify()
   }
@@ -318,13 +420,25 @@ import MaiCore
       case .error: "⊗"
       case .off: "○"
       }
-    let detail = state == .error ? error ?? "" : state == .listening ? "\(meter) \(transcript)" : ""
-    let controls =
-      state == .listening
-      ? "^T send · ^G discard · ^Space toggle" : "^Space record · ^G cancel"
+    let action = switch state {
+    case .speaking, .thinking: "interrupt"
+    case .listening: "send"
+    default: "record"
+    }
     let label = state == .starting ? "requesting access" : state.rawValue
-    changed(
-      "\(icon) voice · \(mode.rawValue) · \(label) · \(controls) · \(settings.languageIdentifier)  \(detail)"
-    )
+    let mic = monitoring ? " · mic on" : ""
+    let header = "\(icon) Ctrl+Space \(action)\(mic) · voice · \(mode.rawValue) · \(label)"
+    let detail: String
+    if state == .error {
+      detail = error ?? ""
+    } else if (state == .listening || state == .transcribing), !transcript.isEmpty {
+      detail = String(transcript.suffix(512).map { character in
+        character.isWhitespace || character.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
+          ? " " : character
+      })
+    } else {
+      detail = "\(meter) Ctrl+G discard · \(settings.languageIdentifier)"
+    }
+    changed("\(header)  \(detail)")
   }
 }

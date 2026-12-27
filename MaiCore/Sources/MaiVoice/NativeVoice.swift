@@ -86,6 +86,8 @@
 
   @MainActor final class NativeVoiceInput: VoiceInputProvider {
     let settings: ConfiguredVoice
+    private var vocabulary: [String] = []
+    func setVocabulary(_ words: [String]) { vocabulary = words }
     private var engine: AVAudioEngine?
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var recognizer: SFSpeechRecognizer?
@@ -140,6 +142,7 @@
       let request = SFSpeechAudioBufferRecognitionRequest()
       request.requiresOnDeviceRecognition = true
       request.shouldReportPartialResults = true
+      request.contextualStrings = vocabulary
       request.addsPunctuation = true
       self.request = request
       latest = ""

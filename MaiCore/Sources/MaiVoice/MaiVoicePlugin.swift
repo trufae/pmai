@@ -63,7 +63,7 @@ private struct VoiceFactory: ConfiguredVoiceProviderFactory {
       }
       if kind == "openai" {
         let client = try client(configuration, environment: environment, settings: settings)
-        return ProgramVoiceInput(settings: settings, environment: environment) { audio in
+        return ProgramVoiceInput(settings: settings, environment: environment) { audio, _ in
           try await client.transcribeAudio(
             audio: audio, filename: "voice.wav",
             model: settings.transcriptionModel,
@@ -78,14 +78,15 @@ private struct VoiceFactory: ConfiguredVoiceProviderFactory {
           "Set voice.transcriptionCommand. It receives {audio} (WAV) and {language}; print only the transcript to stdout."
         )
       }
-      return ProgramVoiceInput(settings: settings, environment: environment) { audio in
+      return ProgramVoiceInput(settings: settings, environment: environment) { audio, vocabulary in
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(
           "pmai-voice-\(UUID()).wav")
         try audio.write(to: file, options: .atomic)
         defer { try? FileManager.default.removeItem(at: file) }
         let process = VoiceProcess(
           command, environment: environment,
-          values: ["audio": file.path, "language": settings.languageIdentifier])
+          values: ["audio": file.path, "language": settings.languageIdentifier,
+            "context": vocabulary.joined(separator: ", ")])
         return String(decoding: try await process.run(), as: UTF8.self).trimmingCharacters(
           in: .whitespacesAndNewlines)
       }

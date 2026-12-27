@@ -2585,7 +2585,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     view?.buffer.configureHighlight(ui.highlight)
     let width = paneContentWidth(inView: true)
     let voiceHeader = view?.source == .voice
-      ? Self.truncated(voiceStatus ?? "Voice is off. Use /voice on to start.", width: width) : nil
+      ? Self.voiceRow(voiceStatus ?? "Voice is off. Use /voice on to start.", width: width) : nil
     let headerRows = voiceHeader == nil ? 0 : 1
     let contentHeight = max(1, height - headerRows)
     var lines = height > headerRows
@@ -3135,7 +3135,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       if let voiceStatus, rows >= 4,
         !(ui.mode == .buffer && view?.source == .voice
           && TerminalView.height(availableRows: rows - 1 - inputRows.count) > 0) {
-        panelRows.append(Self.truncated(voiceStatus, width: max(1, columns - 1)))
+        panelRows.append(Self.voiceRow(voiceStatus, width: max(1, columns - 1)))
       }
     }
     if let questionText {
@@ -3244,6 +3244,28 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
   /// unexpected bytes land on stdin while we are waiting for the reply.
   private func currentOutputRow(fallback: Int) -> Int {
     fallback
+  }
+
+  // Keep the shortcut visible while following the newest words of a long utterance.
+  private static func voiceRow(_ text: String, width: Int) -> String {
+    guard displayWidth(text) > width, let divider = text.range(of: "  "),
+      text[..<divider.lowerBound].hasSuffix("listening") || text[..<divider.lowerBound].hasSuffix("transcribing")
+    else { return truncated(text, width: width) }
+    var header = String(text[..<divider.upperBound])
+    if displayWidth(header) + 12 > width, let separator = header.range(of: " · ") {
+      header = String(header[..<separator.lowerBound]) + "  "
+    }
+    var remaining = width - displayWidth(header)
+    guard remaining > 1 else { return truncated(header, width: width) }
+    let body = text[divider.upperBound...]
+    if displayWidth(String(body)) <= remaining { return header + body }
+    var start = body.endIndex
+    for character in body.reversed() {
+      remaining -= displayWidth(String(character))
+      guard remaining >= 1 else { break }
+      start = body.index(before: start)
+    }
+    return header + "…" + body[start...]
   }
 
   private static func truncated(_ text: String, width: Int) -> String {

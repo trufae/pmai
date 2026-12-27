@@ -28,6 +28,8 @@ public struct ConfiguredVoice: Codable, Equatable, Sendable {
   public var input: String = "system"
   public var output: String = "system"
   public var voice: String = "default"
+  public var bargeIn = false
+  public var liveTranscription = false
   public var speed: Double = 1
   public var silenceSeconds: Double = 1.2
   public var speechThreshold: Double = 0.015
@@ -49,7 +51,7 @@ public struct ConfiguredVoice: Codable, Equatable, Sendable {
   public init() {}
   public static let settingNames = CodingKeys.allCases.map(\.rawValue)
   private enum CodingKeys: String, CodingKey, CaseIterable {
-    case language, mode, input, output, voice, speed, silenceSeconds, speechThreshold,
+    case language, mode, input, output, voice, bargeIn, liveTranscription, speed, silenceSeconds, speechThreshold,
       maximumRecordingSeconds, captureCommand, transcriptionCommand, speechCommand,
       playbackCommand, provider, transcriptionModel, speechModel
   }
@@ -61,6 +63,8 @@ public struct ConfiguredVoice: Codable, Equatable, Sendable {
     input = try c.decodeIfPresent(String.self, forKey: .input) ?? input
     output = try c.decodeIfPresent(String.self, forKey: .output) ?? output
     voice = try c.decodeIfPresent(String.self, forKey: .voice) ?? voice
+    bargeIn = try c.decodeIfPresent(Bool.self, forKey: .bargeIn) ?? false
+    liveTranscription = try c.decodeIfPresent(Bool.self, forKey: .liveTranscription) ?? false
     speed = try c.decodeIfPresent(Double.self, forKey: .speed) ?? speed
     silenceSeconds = try c.decodeIfPresent(Double.self, forKey: .silenceSeconds) ?? silenceSeconds
     speechThreshold =
@@ -124,14 +128,20 @@ public enum VoicePrompt {
 public enum VoiceInputEvent: Sendable {
   case level(Double)
   case transcript(String)
+  case preview(String)
   case ended
   case failure(String)
 }
 
 @MainActor public protocol VoiceInputProvider: AnyObject, Sendable {
+  func setVocabulary(_ words: [String])
   func start(receive: @escaping @Sendable (VoiceInputEvent) -> Void) async throws
   func finish() async throws -> String
   func stop()
+}
+
+extension VoiceInputProvider {
+  public func setVocabulary(_ words: [String]) {}
 }
 
 @MainActor public protocol VoiceOutputProvider: AnyObject, Sendable {

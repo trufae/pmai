@@ -22,6 +22,11 @@ extension MaiCLI {
             "voice.\(key) expects a JSON object with executable (string) and arguments (array of strings), or null to reset. Example: {\"executable\":\"say\",\"arguments\":[\"{text}\"]}")
         }
       }
+    } else if key == "bargeIn" || key == "liveTranscription" {
+      guard case .bool(let flag) = parsed else {
+        throw VoiceError.unavailable("voice.\(key) expects true or false.")
+      }
+      object[key] = .bool(flag)
     } else if ["speed", "silenceSeconds", "speechThreshold", "maximumRecordingSeconds"].contains(key) {
       guard let number = Double(value), number.isFinite else {
         throw VoiceError.unavailable("voice.\(key) expects a finite number. \(voiceSettingHelp(key, settings: settings))")
@@ -55,6 +60,8 @@ extension MaiCLI {
     case "mode": return "realtime sends after silence; walkie-talkie waits for /voice send."
     case "language": return "Language tag, e.g. ca-ES or en-US. /voice languages shows input availability separately from speech."
     case "voice": return "Speech voice ID for output=\(settings.output), or default. Use /voice voices. An explicit voice overrides language selection for speech."
+    case "bargeIn": return "true listens during realtime replies for system or command input. Use headphones to prevent echo. Default false."
+    case "liveTranscription": return "true previews command or openai transcription while recording. Repeated audio requests may incur charges. Default false."
     case "speed": return "Range: 0.25–4; 1 is normal speech speed."
     case "silenceSeconds": return "Range: 0.2–10 seconds; silence before sending in realtime mode."
     case "speechThreshold": return "Range: 0.0001–1; microphone level that counts as speech."
@@ -63,7 +70,7 @@ extension MaiCLI {
     case "transcriptionModel": return "Audio transcription model used only by input=openai."
     case "speechModel": return "Speech synthesis model used only by output=openai."
     case "captureCommand": return "JSON command for command/openai input; outputs raw 16 kHz mono signed 16-bit little-endian PCM. null restores sox (macOS) or arecord (Linux). Ignored by native system input."
-    case "transcriptionCommand": return "JSON command for input=command. Receives {audio} (WAV) and {language}; prints transcript. null clears it."
+    case "transcriptionCommand": return "JSON command for input=command. Receives {audio} (WAV) and {language}; optional {context} supplies recent vocabulary. Prints transcript. null clears it."
     case "speechCommand": return "JSON command for output=command (also Linux system output). Text goes to stdin unless arguments use {text}; supports {language}, {voice}, {speed}. null clears it."
     case "playbackCommand": return "JSON command for output=openai. Receives {audio} (WAV); null restores afplay (macOS) or aplay (Linux)."
     default: return "Use /set voice. to list settings."

@@ -63,7 +63,12 @@ final class VoiceTests: XCTestCase {
 @MainActor private final class TestOutput: VoiceOutputProvider {
   var spoken: [String] = []
   var stopped = false
-  func speak(_ text: String) async throws { spoken.append(text) }
+  var holdPlayback = false
+  func speak(_ text: String) async throws {
+    stopped = false
+    spoken.append(text)
+    if holdPlayback { try await Task.sleep(for: .seconds(60)) }
+  }
   func stop() { stopped = true }
 }
 
@@ -139,6 +144,38 @@ extension VoiceTests {
     session.finishReply()
     try await waitFor { input.starts == 2 }
     XCTAssertEqual(output.spoken, ["First sentence.", "More follows."])
+  }
+
+  @MainActor func testSpokenInterruptionKeepsFirstWordsWhileOldReplyCancels() async throws {
+    let input = TestInput()
+    let output = TestOutput()
+    output.holdPlayback = true
+    let submitted = TestSubmissions()
+    let cancelled = expectation(description: "Cancel the speaking agent")
+    var settings = ConfiguredVoice()
+    settings.bargeIn = true
+    let session = VoiceSession(settings: settings, input: input, output: output,
+      changed: { _ in }, submit: { _, text in submitted.append(text) },
+      interruptReply: { cancelled.fulfill() })
+    defer { session.stop() }
+    session.start()
+    try await waitFor { session.state == .listening }
+    session.beginReply()
+    session.appendReply("The next step. More to say. ")
+    try await waitFor { session.state == .speaking && input.receive != nil }
+    input.receive?(.transcript("Wait a second"))
+    await fulfillment(of: [cancelled], timeout: 10)
+    XCTAssertTrue(output.stopped)
+    XCTAssertEqual(session.state, .listening)
+    XCTAssertEqual(session.transcript, "Wait a second")
+    input.text = "Wait a second, change that."
+    session.send()
+    try await waitFor { session.state == .thinking }
+    session.appendReply("Stale reply. ")
+    session.finishReply(error: "Cancelled")
+    XCTAssertEqual(submitted.texts, [input.text])
+    XCTAssertEqual(output.spoken, ["The next step."])
+    XCTAssertEqual(session.state, .thinking)
   }
 
   @MainActor func testWalkieTalkieNeedsSendAndPauseDiscardsOldCaptureCallbacks() async throws {
@@ -346,7 +383,7 @@ extension VoiceTests {
       var settings = ConfiguredVoice()
       settings.captureCommand = .init("/bin/sh", arguments: ["-c", "printf 'fixture device missing' >&2; exit 9"])
       let input = ProgramVoiceInput(settings: settings, environment: ProcessInfo.processInfo.environment,
-        transcribe: { _ in XCTFail("Failed capture transcribed"); return "" })
+        transcribe: { _, _ in XCTFail("Failed capture transcribed"); return "" })
       let session = VoiceSession(settings: settings, input: input, output: TestOutput(),
         changed: { _ in }, submit: { _, _ in XCTFail("Failed capture submitted") })
       defer { session.stop() }

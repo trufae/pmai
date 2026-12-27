@@ -910,6 +910,8 @@ final class TerminalLineEditor {
         redraw(prompt: prompt, bytes: bytes, cursor: cursor)
       case .byte(let byte):
         switch byte {
+        case 29:  // Ctrl+] interrupts speech without sending an active recording.
+          if tracksPromptUpdates, !activePrompt.isModal { onVoiceControl?(.interrupt) }
         case 0:  // Ctrl+Space toggles voice capture without submitting the text draft.
           if tracksPromptUpdates, !activePrompt.isModal { onVoiceControl?(.toggleCapture) }
         case 1:  // Ctrl+A: start of the line

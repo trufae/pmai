@@ -2399,11 +2399,26 @@ and Ctrl+G preserve your typed draft. Ctrl+Space also starts another recording
 or interrupts the voice reply to let you speak. `/voice mute` (or `/voice pause`)
 stops capture and playback. `/voice unmute` (or `/voice resume`) starts recording
 again. `/voice off` stops the voice agent. A dedicated status
-row shows recording, level, partial native transcription, thinking, speech, pause,
-and errors. Capture pauses during playback to avoid transcribing the speakers.
-This supports parallel text and voice conversations, with alternating microphone
-and speaker turns; acoustic echo cancellation and automatic spoken barge-in are
-not implemented.
+row shows what Ctrl+Space does now and follows the newest words as you talk.
+Ctrl+] also interrupts a reply and never sends an existing recording. Recording
+can start while the previous voice turn is still cancelling.
+
+For hands-free interruption in the REPL, use headphones, set
+`/set voice.bargeIn true`, then start `/voice realtime`. This opens the mic during
+speech with system or command input. When a partial transcript differs from the
+spoken reply, playback stops and the same recording continues, keeping your first
+words. This is a text comparison, without acoustic echo cancellation. Speaker
+leakage or nearby conversation can trigger a turn. Command input runs previews
+automatically in this mode. OpenAI input and walkie-talkie use the keyboard.
+
+Native macOS recognition revises partial text on device using vocabulary from
+recent conversation turns. A local command can opt into the same vocabulary
+with a `{context}` argument (for example, a Whisper prompt). For command and
+OpenAI input, `/set voice.liveTranscription true` retranscribes the growing
+recording roughly every second of speech. Slow previews skip intermediate
+snapshots. This can add local load or repeated uploads and provider charges.
+Only the final transcription is submitted. The OpenAI audio backend receives
+no chat vocabulary. Restart voice after changing settings.
 
 The voice process appears in `/subagents` and `/jobs`; `/subagents PID` opens its
 text conversation. Each voice turn sees the current text conversation plus its own

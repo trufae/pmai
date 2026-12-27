@@ -340,7 +340,6 @@ extension MaiCLI {
     private var voiceChatID: UUID?
     private var voiceHistory: [AgentMessage] = []
     private var voiceContextCount = 0
-    private var voiceResumeAfterCancel = false
     private var voiceDiscardAfterCancel = false
     private var activityWasInterrupted = false
     private var visibleChatID: UUID
@@ -1957,6 +1956,7 @@ extension MaiCLI {
       if kind != .conversation && kind != .voice { await output.resetResponse() }
       let fileAccessLog = fileAccessLogs[ownerChatID] ?? session.fileAccessLog
       let voiceSink = pid == voicePID ? voiceSession : nil
+      await voiceSink?.updateContext(request.messages)
       await voiceSink?.beginReply()
       if let chatID { await publishRemoteChat(chatID, running: true) }
       let localGit = request.provider.rawValue.hasPrefix("remote.") ? nil : LocalGitWorkspace(directory: AgentExecutionScope.directory)
@@ -3703,7 +3703,7 @@ extension MaiCLI {
         loop.conversationTurns[pid]?.task.cancel()
         _ = await runtime.supervisor.stop(pid, reason: "Voice disabled")
       }
-      voicePID = nil; voiceChatID = nil; voiceHistory = []; voiceResumeAfterCancel = false; voiceDiscardAfterCancel = false
+      voicePID = nil; voiceChatID = nil; voiceHistory = []; voiceDiscardAfterCancel = false
       screen?.setVoiceStatus(nil)
     }
 
@@ -3783,7 +3783,6 @@ extension MaiCLI {
         return
       }
       if command == "discard" || command == "cancel" {
-        voiceResumeAfterCancel = false
         await voiceSession?.discard()
         if let pid = voicePID, let turn = loop.conversationTurns[pid] {
           voiceDiscardAfterCancel = true
@@ -3792,7 +3791,6 @@ extension MaiCLI {
         return
       }
       if command == "pause" || command == "mute" {
-        voiceResumeAfterCancel = false
         await voiceSession?.pause()
         return
       }
@@ -3808,10 +3806,8 @@ extension MaiCLI {
           await terminal.line("Voice is already recording. Use /voice send or /voice discard.")
           return
         }
-        if let pid = voicePID, let turn = loop.conversationTurns[pid] {
-          voiceResumeAfterCancel = true
-          await voiceSession.pause()
-          turn.task.cancel()
+        if let pid = voicePID, loop.conversationTurns[pid] != nil {
+          await voiceSession.interrupt()
         } else if await voiceSession.canRecord { await voiceSession.record() }
         else {
           await terminal.line("voice: Cannot record while \(await voiceSession.state.rawValue). Wait for the current turn or use /voice discard.", to: .standardError)
@@ -3853,8 +3849,10 @@ extension MaiCLI {
         let id = voiceID
         voiceSession = await VoiceSession(settings: settings, input: input, output: output,
           changed: { [continuation] in continuation.yield(.voiceStatus(id, $0)) },
-          submit: { [continuation] in continuation.yield(.voiceTranscript(id, $0, $1)) })
-        await terminal.note("Voice agent#\(pid.rawValue) · \(settings.mode.rawValue). Ctrl+Space records/sends · Ctrl+G discards. /voice off stops voice; /subagents \(pid.rawValue) opens its text conversation.")
+          submit: { [continuation] in continuation.yield(.voiceTranscript(id, $0, $1)) },
+          interruptReply: { [continuation] in continuation.yield(.voiceInterrupt(id)) })
+        await voiceSession?.updateContext(request.messages)
+        await terminal.note("Voice agent#\(pid.rawValue) · \(settings.mode.rawValue). Ctrl+Space interrupts, records or sends · Ctrl+G discards. /voice off stops voice; /subagents \(pid.rawValue) opens its text conversation.")
         await voiceSession?.start()
       } catch { await terminal.line("voice: \(error.localizedDescription)", to: .standardError) }
     }
@@ -3905,16 +3903,21 @@ extension MaiCLI {
       case .voiceControl(let control):
         if let voiceSession {
           switch control {
+          case .interrupt:
+            if await voiceSession.state != .listening { await handleVoice("record") }
           case .discard: await handleVoice("discard")
           case .toggleCapture:
             if await voiceSession.state == .listening { await voiceSession.send() }
             else { await handleVoice("record") }
           }
         }
+      case .voiceInterrupt(let id):
+        guard id == voiceID, await voiceSession?.interrupting == true, let pid = voicePID else { return false }
+        loop.conversationTurns[pid]?.task.cancel()
       case .voiceStatus(let id, let status):
         guard id == voiceID else { return false }
         screen?.setVoiceStatus(status)
-        if let status, status.contains(" · error · ") {
+        if let status, status.contains(" · error  ") {
           await terminal.line("voice: \(await voiceSession?.error ?? status)", to: .standardError)
         } else if screen == nil, let status, !status.contains("listening") { await terminal.note(status) }
       case .voiceTranscript(let id, let token, let text):
@@ -4284,19 +4287,16 @@ extension MaiCLI {
         switch outcome {
         case .success(let result):
           voiceHistory = Array(result.transcript.dropFirst(voiceContextCount))
+          await voiceSession?.updateContext(result.transcript)
           await voiceSession?.finishReply()
         case .failure(let error):
           voiceHistory = AgentTranscriptEditor.answeringUnansweredToolCalls(
             in: Array(await runtime.supervisor.transcript(pid).dropFirst(voiceContextCount)),
             reason: "the voice reply was cancelled")
-          if voiceResumeAfterCancel || voiceDiscardAfterCancel { await voiceSession?.finishReply() }
+          if voiceDiscardAfterCancel { await voiceSession?.finishReply() }
           else { await voiceSession?.finishReply(error: error.localizedDescription) }
         }
         voiceDiscardAfterCancel = false
-        if voiceResumeAfterCancel {
-          voiceResumeAfterCancel = false
-          await voiceSession?.record()
-        }
       }
       let wasInterrupted = turn.map { interruptHandler.deactivate($0.interrupt) } ?? false
       loop.restarting.remove(pid)

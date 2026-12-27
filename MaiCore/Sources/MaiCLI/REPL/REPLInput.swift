@@ -3,7 +3,7 @@ import MaiCore
 
 /// What the REPL loop reacts to. Lines come from the input thread; the rest
 /// from turns ending, tools asking for approval, and the process table.
-enum REPLVoiceControl: Sendable { case toggleCapture, discard }
+enum REPLVoiceControl: Sendable { case toggleCapture, interrupt, discard }
 
 enum REPLEvent: Sendable {
   case remoteInput(RemoteREPLInput)
@@ -30,6 +30,7 @@ enum REPLEvent: Sendable {
   case supervisor
   case voiceControl(REPLVoiceControl)
   case voiceTranscript(UUID, UUID, String)
+  case voiceInterrupt(UUID)
   case voiceStatus(UUID, String?)
   case historyPage(TerminalHistoryPage)
   case switchAgent(REPLAgentSwitch, reply: @Sendable () -> Void)

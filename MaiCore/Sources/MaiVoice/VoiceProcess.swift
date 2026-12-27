@@ -146,13 +146,16 @@ import MaiCore
   @MainActor final class ProgramVoiceInput: VoiceInputProvider {
     let settings: ConfiguredVoice
     let environment: [String: String]
-    let transcribe: @Sendable (Data) async throws -> String
+    let transcribe: @Sendable (Data, [String]) async throws -> String
+    private var vocabulary: [String] = []
+    private var preview: Task<Void, Never>?
+    func setVocabulary(_ words: [String]) { vocabulary = words }
     private var recorder: VoiceProcess?
     private var reading: Task<Data, Error>?
 
     init(
       settings: ConfiguredVoice, environment: [String: String],
-      transcribe: @escaping @Sendable (Data) async throws -> String
+      transcribe: @escaping @Sendable (Data, [String]) async throws -> String
     ) {
       self.settings = settings
       self.environment = environment
@@ -176,7 +179,26 @@ import MaiCore
       try recorder.start()
       self.recorder = recorder
       let limit = Int(settings.maximumRecordingSeconds * 32000)
+      // Keep at most one pending snapshot while a local model is busy.
+      let snapshots = AsyncStream<Data>.makeStream(bufferingPolicy: .bufferingNewest(1))
+      let live = settings.liveTranscription || (settings.input == "command" && settings.bargeIn
+        && settings.mode == .realtime)
+      if live {
+        preview = Task { [transcribe, vocabulary] in
+          for await pcm in snapshots.stream {
+            guard !Task.isCancelled else { return }
+            if let text = try? await transcribe(pcmWave(pcm), vocabulary),
+              !Task.isCancelled, !text.isEmpty {
+              receive(.preview(text))
+            }
+          }
+        }
+      }
+      let threshold = settings.speechThreshold
       reading = Task.detached {
+        defer { snapshots.continuation.finish() }
+        var nextPreview = 32000
+        var hasSpeech = false
         var data = Data()
         do {
           while let bytes = try recorder.output.fileHandleForReading.read(upToCount: 3200),
@@ -191,6 +213,14 @@ import MaiCore
               peak = max(peak, abs(Double(sample)) / 32768)
             }
             receive(.level(peak))
+            if live {
+              if peak >= threshold { hasSpeech = true }
+              if hasSpeech && data.count >= nextPreview {
+                snapshots.continuation.yield(data)
+                nextPreview = data.count + 32000
+                hasSpeech = false
+              }
+            }
             if data.count >= limit {
               recorder.stop()
               break
@@ -209,6 +239,8 @@ import MaiCore
       }
     }
     func finish() async throws -> String {
+      preview?.cancel()
+      preview = nil
       let recorder = self.recorder
       self.recorder = nil
       recorder?.stop()
@@ -220,9 +252,11 @@ import MaiCore
         throw VoiceError.unavailable(
           "No microphone audio was captured. Check your capture program and device.")
       }
-      return try await transcribe(pcmWave(bytes))
+      return try await transcribe(pcmWave(bytes), vocabulary)
     }
     func stop() {
+      preview?.cancel()
+      preview = nil
       reading?.cancel()
       reading = nil
       recorder?.stop()

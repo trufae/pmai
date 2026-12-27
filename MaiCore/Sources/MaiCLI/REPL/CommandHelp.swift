@@ -10,7 +10,8 @@ extension MaiCLI {
     /voice record|resume    Begin recording the next turn
     /voice send             Finish transcription and send
     /voice discard          Discard capture/transcript and pause (Ctrl+G)
-    Ctrl+Space              Start recording, or send the current recording
+    Ctrl+Space              Interrupt and listen, start recording, or send
+    Ctrl+]                  Interrupt and listen without sending an active recording
     /voice pause|mute       Mute capture and stop speech
     /voice unmute           Resume recording
     /voice off              Stop voice and its agent
@@ -22,6 +23,8 @@ extension MaiCLI {
     /set voice.KEY          Show a value, accepted format and when it applies
     /set voice.voice ID     Choose a voice from /voice voices
     /set voice.language TAG Choose a language from /voice languages
+    /set voice.bargeIn true Listen during realtime replies (system/command, use headphones)
+    /set voice.liveTranscription true  Preview command/openai audio repeatedly (may cost extra)
     /set voice.speed N      Speech rate multiplier (0.25–4; default 1)
 
     /set saves settings; apply changes to active voice with /voice off then /voice on.
@@ -640,7 +643,7 @@ extension MaiCLI {
       Ctrl+< / Ctrl+Shift+> jump to the beginning/end of the focused frame (extended keyboards)
       Ctrl+L clear the screen, keeping the input
       Ctrl+W delete word · Ctrl+C or /stop interrupt the run · Ctrl+Z suspend
-      Voice: Ctrl+Space records/sends · Ctrl+G discards
+      Voice: Ctrl+Space interrupts/records/sends · Ctrl+G discards
       Ctrl+T opens a chat tab · Ctrl+X closes the focused chat or subagent tab
       Ctrl+D closes the current chat tab or exits on the last tab
       In buffer mode, click either pane to focus it. The mouse wheel scrolls the pane under the pointer.
