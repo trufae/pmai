@@ -34,8 +34,21 @@ public struct LocalGitWorkspace: Sendable {
   }
 
   public func branchLabel() throws -> String? {
+    // The prompt asks after every command, including outside a checkout.
+    // Let Git interpret worktree files, bare repositories and explicit GIT_DIR.
+    if environment["GIT_DIR"] == nil {
+      var current = directory.resolvingSymlinksInPath().standardizedFileURL
+      while !FileManager.default.fileExists(atPath: current.appendingPathComponent(".git").path),
+        !FileManager.default.fileExists(atPath: current.appendingPathComponent("HEAD").path)
+      {
+        let parent = current.deletingLastPathComponent()
+        guard parent.pathComponents.count < current.pathComponents.count else { return nil }
+        current = parent
+      }
+    }
     let branch = try git(["symbolic-ref", "--quiet", "--short", "HEAD"], diagnostics: false)
     if branch.status == 0 { return branch.text }
+    guard branch.status == 1 else { return nil }  // Only a detached HEAD needs a second lookup.
     let head = try git(["rev-parse", "--verify", "-q", "--short", "HEAD"], diagnostics: false)
     return head.status == 0 ? "detached @\(head.text)" : nil
   }

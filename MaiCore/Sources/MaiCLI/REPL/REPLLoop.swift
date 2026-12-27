@@ -1653,9 +1653,8 @@ extension MaiCLI {
     /// Lets the input thread read the next line. Settings that the editor
     /// reads are refreshed here, while the thread is parked and cannot race.
     private func releaseReader(workspace: AgentChatWorkspace, duringForeground: Bool = false) async {
-      if isatty(STDIN_FILENO) != 0 {
-        services.modelCatalog.select(session.profile.provider)
-      }
+      let interactive = screen != nil || (isatty(STDIN_FILENO) != 0 && isatty(STDOUT_FILENO) != 0)
+      if interactive { services.modelCatalog.select(session.profile.provider) }
       guard loop.readerParked, !loop.readerEnded, !loop.exiting,
         !loop.drainingThen || duringForeground else { return }
       let git = LocalGitWorkspace(directory: AgentExecutionScope.directory)
@@ -1667,6 +1666,13 @@ extension MaiCLI {
         // so on a plain terminal this happens between prompts.
         await announceAgentAttention(
           runtime: runtime, announced: &announcedAttention, terminal: terminal)
+      }
+      // Piped input still records history and modal IDs, but has no status row
+      // or Tab completion. Avoid collecting either snapshot for every line.
+      guard interactive else {
+        loop.readerParked = false
+        reader.resume(with: .init(presentation: await inputPrompt(), completions: []))
+        return
       }
       let status = await statusLine()
       screen?.setStatus(
