@@ -310,6 +310,26 @@ public struct PocketMaiView: @preconcurrency View {
         Button("Save provider") { perform { try store.saveProvider() } }
           .frame(maxWidth: .infinity)
         if !store.status.isEmpty { footnote(store.status) }
+        Divider()
+        sectionHeader("Reasoning for this chat")
+        Picker("Effort", selection: Binding(
+          get: { store.chat.primaryAgent.options.reasoningEffort ?? "automatic" },
+          set: { level in perform {
+            try store.setReasoning(effort: level, budget: store.chat.primaryAgent.options.thinkingBudget.map(String.init) ?? "")
+          } }
+        )) {
+          ForEach(ReasoningEffort.allCases) { level in Text(level.displayName).tag(level.rawValue) }
+        }
+        if store.thinkingBudgetSupport != .unavailable || store.chat.primaryAgent.options.thinkingBudget != nil {
+          TextField("Thinking budget in tokens", text: Binding(
+            get: { store.chat.primaryAgent.options.thinkingBudget.map(String.init) ?? "" },
+            set: { value in
+              guard value.isEmpty || ThinkingBudgetSupport.parse(value) != nil else { return }
+              perform { try store.setReasoning(
+                effort: store.chat.primaryAgent.options.reasoningEffort ?? "automatic", budget: value) }
+            }))
+          footnote("Clear for default. Zero requests thinking off. " + store.thinkingBudgetSupport.hint)
+        }
       }
       .padding(16)
       .disabled(store.isGenerating || store.isLoadingModels)
