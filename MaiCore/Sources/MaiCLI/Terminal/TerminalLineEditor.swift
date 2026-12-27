@@ -443,9 +443,9 @@ final class TerminalLineEditor {
         case .scroll(let direction, horizontal: false): screen.movePicker(by: direction)
         default: break
         }
-      case .byte(13), .byte(10),
-           .byte(32) where picker.togglesRows,
-           .text([32]) where picker.togglesRows:
+      case .byte(32) where picker.toggle != nil, .text([32]) where picker.toggle != nil:
+        if let selected = screen.pickerSelection { return .submit(.init(index: selected, action: .toggle)) }
+      case .byte(13), .byte(10):
         if let selected = screen.pickerSelection { return .submit(.init(index: selected, action: .select)) }
       case .escape: return .back
       case .byte(3), .refreshPrompt, .exitREPL: return nil

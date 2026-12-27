@@ -1400,8 +1400,13 @@ choice. Gemma's `<|channel>thought` / `<channel|>` delimiters are
 normalized alongside `<think>` by the same stream parser. Unknown providers can
 still use explicit `options.additional` fields without frontend changes.
 
-Tools have three states: **direct** (their schema is listed), **proxy**
-(available through discovery), and **disabled** (unavailable). `/tools` lists
+In buffer mode, `/tools` opens the current agent’s tool groups. Space toggles
+the group default. Enter or a click opens the group, where Space, Enter or a
+click toggles one tool. Changes save immediately. Individual overrides take
+priority over group defaults. Esc returns to the groups, then closes the dialog.
+
+Tools can be **direct** (schema listed), **proxy** (available through discovery),
+**hidden** (callable by name), or **disabled** (unavailable). `/tools list` lists
 plugin-defined groups with state totals and call counters; `/tools full` also
 lists each group's tools with emoji icons. `/tools show GROUP|TOOL` says
 what the group is for and prints every tool with its description, how it is

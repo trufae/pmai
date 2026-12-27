@@ -418,7 +418,7 @@ extension MaiCLI {
       ("/theme", "List, apply, or customize terminal themes"),
       ("/then [LINE]", "Queue a prompt or command until all tasks finish; no args lists it"),
       ("/todo", "Show or edit the project's todo list"),
-      ("/tools", "List tool groups for this agent; /tools full includes tools"),
+      ("/tools", "Manage tool groups and individual tools"),
       ("/unalias NAME", "Unregister a global alias"),
       ("/unthen", "Clear all pending /then actions"),
       ("/usage", "Show provider limits and local token usage"),
@@ -1390,7 +1390,8 @@ extension MaiCLI {
   static let toolHelp: String = """
     Tool selection commands:
       /tools on|off                  Switch all tools globally; keep individual settings
-      /tools [list]                  List groups with exposure states and call counters
+      /tools                         In buffer mode, Space toggles a group default, Enter opens its tools
+      /tools list                    List groups with exposure states and call counters
       /tools full                    List all groups and their tools with icons and counters
       /tools show GROUP|TOOL         Show effective states, counters, schemas, and settings
       /tools enable GROUP|TOOL       Enable using the current exposure default

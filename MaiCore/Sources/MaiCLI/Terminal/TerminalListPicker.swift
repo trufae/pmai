@@ -7,7 +7,7 @@ struct TerminalListPicker: Sendable {
     case top(row: Int, column: Int, maxItems: Int)
   }
 
-  enum Action: Sendable { case select, edit, delete }
+  enum Action: Sendable { case select, edit, delete, toggle }
   struct Choice: Sendable {
     let index: Int
     let action: Action
@@ -18,7 +18,8 @@ struct TerminalListPicker: Sendable {
   private(set) var labels: [String]
   let returnsOnEscape: Bool
   let spaceToggles: Bool
-  var togglesRows = false
+  enum Toggle: Sendable { case item, group }
+  var toggle: Toggle?
   var editable: Set<Int>
   let deletable: Set<Int>
   var feedback: String?
@@ -105,3 +106,5 @@ enum TerminalDialog {
   case list(TerminalListPicker)
   case value(title: String, beforeCaret: String, afterCaret: String, detail: String?, adjusts: Bool)
 }
+
+extension TerminalDialogResult: Sendable where Value: Sendable {}

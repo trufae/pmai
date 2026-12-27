@@ -998,29 +998,85 @@ extension MaiCLI {
       }
     }
 
-    private func pickSkillToggle(_ skills: [AgentSkill], previous: TerminalListPicker?) async -> String? {
-      let groups = await runtime.availableToolGroups()
+    private func showToolPicker(skills: [AgentSkill]?, on screen: TerminalScreen) async -> Bool {
+      defer { screen.closeDialog() }
+      let groups: [ToolGroupDefinition]
+      do {
+        groups = try await toolGroupCatalog(runtime: runtime, plugins: plugins, configuration: configuration)
+          .filter { !$0.toolNames.isEmpty }
+      } catch {
+        await terminal.line("error: \(error.localizedDescription)", to: .standardError)
+        return false
+      }
+      let restriction = await runtime.toolsAreEnabled()
+        ? (await runtime.internetAccessPolicy().isOffline ? " · offline" : "") : " · tools globally off"
+      let tools = await runtime.availableTools()
+      let descriptions = Dictionary(uniqueKeysWithValues: tools.map { ($0.name, $0.description) })
       let usage = await runtime.toolUsageSnapshot()
-      let modes = session.profile.agentDefinition.toolModes(in: groups, usage: usage)
-      let labels = skills.map { skill in
-        let mode = modes[skill.toolName] ?? .disabled
-        let mark = mode == .disabled ? "[ ]" : "[x]"
-        return "\(mark) \(skill.name) · \(mode.rawValue) · \(skill.description)"
+      var parent: TerminalListPicker?
+      var previous: TerminalListPicker?
+      var group: ToolGroupDefinition?
+      while canShowPicker {
+        let agent = session.profile.agentDefinition
+        let modes = agent.toolModes(in: groups, usage: usage)
+        let title: String
+        let rows: [(label: String, edit: String)]
+        let browsingGroups = skills == nil && group == nil
+        if browsingGroups {
+          title = "Tool groups for \(session.profile.agentID)"
+          rows = groups.map { group in
+            let summary = AgentToolModeSummary(names: group.toolNames, modes: modes)
+            let policy = agent.toolPolicy.groupMode(for: group)
+              ?? (group.sourceID == "mcp" ? agent.toolPolicy.groups["mcp"] : nil)
+            let enabled = policy.map { $0 != .disabled } ?? (group.sourceID == "mcp"
+              || agent.toolGroupNames.contains(group.id) || agent.toolGroupNames.contains(group.catalogID))
+            let status = enabled ? "on" : "off"
+            let action = enabled ? "disable" : "enable"
+            let label = "\(group.catalogID) · default \(status) · \(summary.enabled)/\(summary.total) enabled · \(group.displayName)"
+            return (label, "\(action) group:\(group.catalogID)")
+          }
+        } else {
+          title = group?.catalogID ?? "Skills for \(session.profile.agentID)"
+          let items = skills?.map { ($0.toolName, $0.name, $0.description) }
+            ?? group?.toolNames.sorted().map { ($0, $0, descriptions[$0] ?? "") } ?? []
+          rows = items.map { tool, name, description in
+            let mode = modes[tool] ?? .disabled
+            let mark = mode == .disabled ? "[ ]" : "[x]"
+            let action = mode == .disabled ? "enable" : "disable"
+            return ("\(mark) \(name) · \(mode.rawValue) · \(description)", "\(action) tool:\(tool)")
+          }
+        }
+        let labels = rows.map(\.label)
+        var list = previous ?? TerminalListPicker(title: title + restriction, labels: labels, selected: 0,
+          returnsOnEscape: parent != nil)
+        list.updateLabels(labels)
+        list.toggle = browsingGroups ? .group : .item
+        let picker = list
+        let result: TerminalDialogResult<TerminalListPicker.Choice>? = await presentDialog { editor, screen, cancelled in
+          editor.readListDialog(picker, on: screen, keepsOpen: true, cancelled: cancelled) { .submit($0) }
+        }
+        guard let result else { break }
+        guard let choice = result.value else {
+          guard parent != nil else { break }
+          previous = parent
+          parent = nil
+          group = nil
+          continue
+        }
+        if browsingGroups, choice.action == .select {
+          parent = screen.activePicker
+          group = groups[choice.index]
+          previous = nil
+          continue
+        }
+        let edit = rows[choice.index].edit
+        let outcome = await TerminalWriter.$dialogFeedback.withValue(screen.showPickerFeedback) {
+          await executeCommand("/tools " + edit, name: "/tools", argument: edit, resumeInput: false)
+        }
+        if outcome.interrupted { return true }
+        previous = screen.activePicker
       }
-      var list = previous ?? TerminalListPicker(
-        title: "Skills for \(session.profile.agentID)", labels: labels, selected: 0)
-      list.updateLabels(labels)
-      list.togglesRows = true
-      let picker = list
-      let index: Int? = await presentDialog { editor, screen, cancelled in
-        editor.readListDialog(picker, on: screen, keepsOpen: true, cancelled: cancelled) {
-          .submit($0.index)
-        }?.value
-      }
-      guard let index else { return nil }
-      let tool = skills[index].toolName
-      let action = (modes[tool] ?? .disabled) == .disabled ? "enable" : "disable"
-      return "\(action) tool:\(tool)"
+      return false
     }
 
     private func pickSetting(previous: TerminalListPicker?) async -> String? {
@@ -5309,22 +5365,25 @@ extension MaiCLI {
         return false
       }
 
-      let skills = canShowPicker && argument.isEmpty && name == "/skills"
-        ? await synchronizeSkillTools(runtime: runtime, state: services.skills).catalog.modelInvocable : []
-      if canShowPicker, argument.isEmpty, name == "/set" || !skills.isEmpty, let screen {
-        let command = name == "/skills" ? "/tools" : "/set"
+      if canShowPicker, argument.isEmpty, name == "/skills" || name == "/tools", let screen {
+        let skills = await synchronizeSkillTools(runtime: runtime, state: services.skills).catalog.modelInvocable
+        if name == "/tools" || !skills.isEmpty {
+          let interrupted = await showToolPicker(skills: name == "/skills" ? skills : nil, on: screen)
+          if !interrupted { await releaseIfIdle(workspace: workspace) }
+          return false
+        }
+      }
+
+      if canShowPicker, name == "/set", argument.isEmpty, let screen {
         var picker: TerminalListPicker?
         var interrupted = false
-        while canShowPicker {
-          let edit = name == "/skills"
-            ? await pickSkillToggle(skills, previous: picker) : await pickSetting(previous: picker)
-          guard let edit else { break }
+        while canShowPicker, let edit = await pickSetting(previous: picker) {
           let result = await TerminalWriter.$dialogFeedback.withValue(screen.showPickerFeedback) {
-            await executeCommand(command + " " + edit, name: command, argument: edit, resumeInput: false)
+            await executeCommand("/set " + edit, name: name, argument: edit, resumeInput: false)
           }
           interrupted = result.interrupted
           if interrupted { break }
-          if name == "/set" { screen.configure(ui: tintedUI(configuration?.ui ?? .init(), project: project)) }
+          screen.configure(ui: tintedUI(configuration?.ui ?? .init(), project: project))
           picker = screen.activePicker
         }
         screen.closeDialog()
