@@ -204,7 +204,8 @@ import Foundation
   final class ACPCommandSession: @unchecked Sendable {
     private let lock = NSLock()
     private var pending = Data()
-    private var waiting: [Int: CheckedContinuation<JSONValue, Error>] = [:]
+    private let changes = AgentChangeSignal()
+    private var closed = false
     private var settled: [Int: JSONValue] = [:]
     private var collected = ""
     private let handle: FileHandle
@@ -213,7 +214,10 @@ import Foundation
       self.handle = handle
       handle.readabilityHandler = { [weak self] handle in
         let chunk = handle.availableData
-        guard !chunk.isEmpty else { return }
+        guard !chunk.isEmpty else {
+          self?.close()
+          return
+        }
         self?.consume(chunk)
       }
     }
@@ -222,45 +226,28 @@ import Foundation
 
     func close() {
       handle.readabilityHandler = nil
-      let waiting = lock.withLock { () -> [CheckedContinuation<JSONValue, Error>] in
-        let all = Array(self.waiting.values)
-        self.waiting.removeAll()
-        return all
-      }
-      for continuation in waiting {
-        continuation.resume(throwing: MaiProviderStatusError.unsupportedResponse)
-      }
+      lock.withLock { closed = true }
+      changes.notify()
     }
 
-    /// The answer with this id, waiting for it when it has not arrived.
+    /// Take the revision before checking the reply so a notification between
+    /// the check and suspension also wakes us. Other IDs share the deadline.
     func response(id: Int, timeout: TimeInterval) async throws -> JSONValue {
-      if let answer = lock.withLock({ settled.removeValue(forKey: id) }) { return answer }
-      return try await withThrowingTaskGroup(of: JSONValue.self) { group in
-        group.addTask { try await self.wait(id: id) }
-        group.addTask {
-          try await Task.sleep(for: .seconds(timeout))
+      let clock = ContinuousClock()
+      let deadline = clock.now.advanced(by: .seconds(timeout))
+      while true {
+        let revision = changes.revision
+        let (answer, isClosed) = lock.withLock { (settled.removeValue(forKey: id), closed) }
+        if let answer { return answer }
+        if isClosed || clock.now >= deadline {
           throw MaiProviderStatusError.unsupportedResponse
         }
-        defer { group.cancelAll() }
-        guard let first = try await group.next() else {
-          throw MaiProviderStatusError.unsupportedResponse
-        }
-        return first
-      }
-    }
-
-    private func wait(id: Int) async throws -> JSONValue {
-      try await withCheckedThrowingContinuation { continuation in
-        if let answer = lock.withLock({ settled.removeValue(forKey: id) }) {
-          continuation.resume(returning: answer)
-        } else {
-          lock.withLock { waiting[id] = continuation }
-        }
+        try await changes.wait(after: revision, until: deadline)
       }
     }
 
     private func consume(_ chunk: Data) {
-      var ready: [(Int, JSONValue)] = []
+      var received = false
       var replies: [String] = []
       lock.withLock {
         pending.append(chunk)
@@ -280,19 +267,13 @@ import Foundation
           if let id = object["id"] as? Int,
             let value = try? JSONDecoder().decode(JSONValue.self, from: line)
           {
-            ready.append((id, value))
+            settled[id] = value
+            received = true
           }
         }
         collected += replies.joined()
       }
-      for (id, value) in ready {
-        let continuation = lock.withLock { waiting.removeValue(forKey: id) }
-        if let continuation {
-          continuation.resume(returning: value)
-        } else {
-          lock.withLock { settled[id] = value }
-        }
-      }
+      if received { changes.notify() }
     }
   }
 #endif
