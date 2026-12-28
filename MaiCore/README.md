@@ -2261,9 +2261,9 @@ provides the platform's PATH entries when a host needs to add fallback folders.
 The example MCP entry is disabled so the example remains safe to inspect. Set
 an HTTP URL or stdio command and enable it to connect its discovered tools.
 The hybrid proxy is the default for agent profiles, including old profiles
-that omitted `useToolProxy`; an explicit `false` remains respected. Common
-file/shell tools (`files_read`, `files_grep`, `files_patch`, `files_write`,
-`files_list`, `run_shell`) are direct and other enabled tools use `list-tools`
+that omitted `useToolProxy`; an explicit `false` remains respected. By
+default, `files_read`, `files_grep` and `run_shell` are direct. Other enabled
+tools, including `files_list`, `files_patch` and `files_write`, start behind `list-tools`
 and `call-tool`. Raw `AgentRequest` SDK callers retain their native default;
 hosts pass the profile's policy. `proxyExposedTools` remains supported as an
 explicit fixed native set (an empty set means pure proxy).
@@ -2297,10 +2297,10 @@ Hidden tools remain visible in settings so you can change their mode.
 ```
 
 Automatic exposure is enabled by default (`/set tool.auto on|off`, or
-`toolPolicy.automatic`). It promotes up to four inherited proxy tools after
+`toolPolicy.automatic`). It promotes up to two inherited proxy tools after
 at least three calls in the most recent 128 executed calls. Ranking uses
 frequency, then recency. As workflows change, infrequently used tools return
-to the proxy. The six common tools remain direct. Explicit tool/group modes
+to the proxy. The three common tools remain direct. Explicit tool/group modes
 and `proxyExposedTools` always win; automatic exposure never enables a disabled
 tool or reveals a hidden tool. `/set tool.proxy on|hybrid|all|off` changes the
 inherited default without clearing per-tool policies.

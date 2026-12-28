@@ -162,11 +162,14 @@ doing the work:
 
 ### The hybrid
 
-`useToolProxy` now keeps `files_read`, `files_grep`, `files_patch`,
-`files_write`, `files_list` and `run_shell` native (about 1k tokens of schema)
-and puts the rest behind `list-tools` and `call-tool`. An agent's
-`proxyExposedTools` names another set; an empty set is the pure proxy. On the
-benchmark the hybrid solves 12 of 13 tasks in both runs, like the native
+The current hybrid keeps `files_read`, `files_grep` and `run_shell` native.
+Other enabled tools start behind `list-tools` and `call-tool`. Recent use
+can promote up to two of them. An agent's `proxyExposedTools` fixes the
+native set and disables promotion. An empty set selects the pure proxy.
+
+The benchmark used an earlier hybrid that also kept `files_patch`,
+`files_write` and `files_list` native (about 1k tokens for all six schemas).
+That version solved 12 of 13 tasks in both runs, like the native
 catalog, with 72–74 model calls for 140–143k prompt tokens: a third fewer
 tokens than native at the same pass rate, and none of the pure proxy's
 failure modes, because the calls that matter never go through an envelope.
@@ -181,7 +184,7 @@ the proxy's: the same tasks fail natively now and then.
   task actually asks about.
 - **Small, stable coding set: the hybrid, or nothing.** The 17 standard tools
   cost about 2.2k tokens per call after the catalog cut in `test/PLAN.md`; the
-  hybrid brings that to about 1k plus the generated `list-tools` description,
+  six-tool hybrid brought that to about 1k plus the generated `list-tools` description,
   at the same pass rate. The pure proxy is not worth its failure modes on a
   catalog this small.
 - **Never the pure proxy for a coding agent.** Every file write goes through
@@ -211,7 +214,7 @@ shadow the native `github` group. Skills use the same policy through their
 including calls that name them directly or wrap them in `call-tool`.
 
 `toolPolicy.automatic` defaults to true. It uses a recent window of 128 concrete
-executions, promotes at most four extra tools with three or more calls, and
+executions, promotes at most two extra tools with three or more calls, and
 ranks by frequency then recency. Explicit choices are excluded from learning.
 Lifetime counts shown beside each tool and group are independent of that
 window, and persist across launches. No model call is needed to tune exposure.

@@ -235,18 +235,18 @@ func automaticToolExposure() {
   let states = agent.toolModes(in: [group], usage: usage)
   #expect(states["github_pr"] == .proxy)
   #expect(states["disabled"] == .disabled)
-  #expect(states.values.count(where: { $0 == .direct }) == 4)
+  #expect(Set(states.filter { $0.value == .direct }.keys) == ["github_new", "fifth"])
   #expect(states["unused"] == .proxy)
   #expect(usage.count(for: group) == 30)
   agent.toolPolicy.automatic = false
-  #expect(agent.toolMode(for: "github_issue", in: [group], usage: usage) == .proxy)
+  #expect(agent.toolMode(for: "github_new", in: [group], usage: usage) == .proxy)
   agent.toolPolicy.automatic = true
   agent.proxyExposedTools = []
-  #expect(agent.toolMode(for: "github_issue", in: [group], usage: usage) == .proxy)
+  #expect(agent.toolMode(for: "github_new", in: [group], usage: usage) == .proxy)
   for _ in 0..<AgentToolUsage.recentWindow { usage.record("other_workflow") }
   agent.proxyExposedTools = nil
-  #expect(agent.toolMode(for: "github_issue", in: [group], usage: usage) == .proxy)
-  #expect(usage.counts["github_issue"] == 5)
+  #expect(agent.toolMode(for: "github_new", in: [group], usage: usage) == .proxy)
+  #expect(usage.counts["github_new"] == 5)
   #expect(usage.recent.count == AgentToolUsage.recentWindow)
 }
 

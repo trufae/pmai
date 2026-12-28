@@ -1391,7 +1391,8 @@ extension MaiCLI {
     Selectors: github, github/pr, github_pr, skills/review, mcp/SERVER,
     mcp/SERVER/TOOL, or PREFIX::TOOL. Use group: or tool: to disambiguate.
     /set tool.auto off disables learned exposure. Calls persist in the home
-    tool-usage.json; up to four frequently used tools join the six common ones.
+    tool-usage.json. By default, files_read, files_grep and run_shell stay
+    direct. Up to two more tools become direct based on recent use.
     See /help ui.toolcalls to wrap tool-call arguments.
 
     Examples:

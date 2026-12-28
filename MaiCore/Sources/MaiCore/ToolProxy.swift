@@ -14,13 +14,10 @@ public enum ToolProxy {
   /// whole catalog.
   public static let detailedMatches = 6
 
-  /// Tools most coding work touches every few turns. With the proxy on, an
-  /// agent offers these natively unless its definition names another set; the
-  /// rest stay behind list-tools and call-tool. A model calling the common
-  /// tools by their own schema makes far fewer mistakes than one wrapping
-  /// every call in an envelope, and the six schemas cost about 1k tokens.
+  /// Keep the most frequent coding tools direct. Other enabled tools start
+  /// behind the proxy and can earn a direct schema through recent use.
   public static let defaultExposedNames: Set<String> = [
-    "files_read", "files_grep", "files_patch", "files_write", "files_list", "run_shell",
+    "files_read", "files_grep", "run_shell",
   ]
 
   /// The definitions a proxied run offers: the exposed tools as they are,

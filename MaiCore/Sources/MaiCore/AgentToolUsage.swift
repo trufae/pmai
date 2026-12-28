@@ -5,7 +5,7 @@ import Foundation
 public struct AgentToolUsage: Codable, Equatable, Sendable {
   public static let recentWindow = 128
   public static let minimumCalls = 3
-  public static let maximumPromotedTools = 4
+  public static let maximumPromotedTools = 2
 
   public private(set) var counts: [String: Int] = [:]
   public private(set) var recent: [String] = []

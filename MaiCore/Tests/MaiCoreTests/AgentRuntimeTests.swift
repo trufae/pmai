@@ -328,18 +328,18 @@ func toolProxyCatalogAndCap() {
   // Hybrid: the common tools stay native, the rest sit behind the two proxy tools.
   let hybridCatalog = [
     ToolDefinition(name: "files_read", description: "Read a text file. PDF and DOCX are converted."),
-    ToolDefinition(name: "weather", description: "Look up a forecast; needs a city."),
+    ToolDefinition(name: "files_patch", description: "Apply a patch."),
   ]
   let hybrid = ToolProxy.definitions(for: hybridCatalog)
   #expect(hybrid.map(\.name) == ["files_read", ToolProxy.listName, ToolProxy.callName])
-  #expect(hybrid[1].description.contains("weather"))
+  #expect(hybrid[1].description.contains("files_patch"))
   #expect(!hybrid[1].description.contains("files_read"))
   #expect(
     ToolProxy.definitions(for: hybridCatalog, exposing: []).map(\.name)
       == [ToolProxy.listName, ToolProxy.callName])
   #expect(
-    ToolProxy.definitions(for: hybridCatalog, exposing: ["files_read", "weather"]).map(\.name)
-      == ["files_read", "weather"])
+    ToolProxy.definitions(for: hybridCatalog, exposing: ["files_read", "files_patch"]).map(\.name)
+      == ["files_read", "files_patch"])
 
   let listing = ToolProxy.listTools(arguments: ["keywords": .string("files")], definitions: catalog)
   let detailed = listing.components(separatedBy: "\n").filter { $0.hasPrefix("- files_op") }
