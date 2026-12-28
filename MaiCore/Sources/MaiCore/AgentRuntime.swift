@@ -476,6 +476,16 @@ public actor AgentRuntime {
         result.transcript[index] = result.response
       }
     }
+    if interruption == nil,
+      let index = result.transcript.lastIndex(where: { $0.id == result.response.id })
+    {
+      let elapsed = state.budget.startedAt.duration(to: .now)
+      let subtree = await supervisor.tree().subtree(of: state.pid)
+      let usage = subtree.compactMap { $0.pid == state.pid ? result.usage : $0.usage }
+      let metrics = ReplyMetrics(elapsed: elapsed, usage: usage, stats: state.modelStats)
+      result.response.replyMetrics = metrics
+      result.transcript[index].replyMetrics = metrics
+    }
     if let toolLoopHandoff {
       result.transcript = AgentToolLoopContext.checkpoint(
         result.transcript, activeTaskID: state.activeTaskID, answerID: toolLoopHandoff.answerID,

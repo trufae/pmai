@@ -4483,7 +4483,7 @@ extension MaiCLI {
       loop.restarting.remove(pid)
       restoreInterruptTarget()
       var succeeded = false
-      var modelStats: ModelCallStats?
+      var metrics: ReplyMetrics?
       var paused: AgentRunInterruption?
       var kept = 0
       var settled = true
@@ -4498,7 +4498,7 @@ extension MaiCLI {
           }
         }
         succeeded = true
-        modelStats = result.modelStats
+        metrics = result.response.replyMetrics
         // A goal's fallback checkpoint has its own /goal resume action.
         let goalCheckpoint = turn?.request.goal?.isActive == true
           && turn?.request.limits.maxModelTurns == 0
@@ -4584,16 +4584,16 @@ extension MaiCLI {
           }
         }
         let prefix = turn.kind == .btw ? "btw " : ""
-        var took = "\(prefix)took \(elapsedDescription(since: turn.started))"
-        let tree = await runtime.supervisor.tree()
-        let subtree = tree.subtree(of: turn.pid)
-        let tokens = subtree.reduce(0) { $0 + ($1.usage?.totalTokens ?? 0) }
-        let estimated = subtree.contains { $0.usage?.isEstimated == true }
-        took += " and \(ModelUsageFormat.tokens(tokens, estimated: estimated))"
-        if let speed = modelStats?.formattedSpeed { took += " · avg \(speed)" }
-        if let decode = modelStats?.serverDecodeTokensPerSecond {
-          took += " · decode \(ModelUsageFormat.speed(decode))"
+        let summary: String
+        if let metrics {
+          summary = metrics.turnSummary
+        } else {
+          let subtree = await runtime.supervisor.tree().subtree(of: turn.pid)
+          summary = ReplyMetrics(
+            elapsed: turn.started.duration(to: .now), usage: subtree.compactMap(\.usage),
+            stats: try? outcome.get().modelStats).turnSummary
         }
+        var took = prefix + summary
         if let elsewhere {
           took += " · saved in '\(elsewhere)'"
         } else if !settled {

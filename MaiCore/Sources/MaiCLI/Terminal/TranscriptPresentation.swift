@@ -1,6 +1,22 @@
 import Foundation
 import MaiCore
 
+extension ReplyMetrics {
+  var turnSummary: String {
+    var text = "took " + ModelUsageFormat.duration(elapsedSeconds)
+    if let totalTokens {
+      text += " and " + ModelUsageFormat.tokens(totalTokens, estimated: totalTokensEstimated ?? tokensEstimated)
+    }
+    if let tokensPerSecond {
+      text += " · avg " + ModelUsageFormat.speed(tokensPerSecond, estimated: tokensEstimated)
+    }
+    if let serverDecodeTokensPerSecond {
+      text += " · decode " + ModelUsageFormat.speed(serverDecodeTokensPerSecond)
+    }
+    return text
+  }
+}
+
 extension MaiCLI {
   static func conversationLog(
     session: REPLSession,
@@ -85,7 +101,11 @@ extension MaiCLI {
         return rendered
       }
     }.joined(separator: "\n")
-    return heading + "\n" + body
+    var rendered = heading + "\n" + body
+    if let metrics = message.replyMetrics {
+      rendered += "\n" + (await terminal.paint("✓ " + metrics.turnSummary, role: .successForeground))
+    }
+    return rendered
   }
 
   static func messagePreview(_ message: AgentMessage) -> String {

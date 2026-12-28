@@ -95,7 +95,24 @@ public struct ReplyMetrics: Codable, Equatable, Sendable {
   public let tokensPerSecond: Double?
   public let tokensEstimated: Bool
 
+  /// Includes delegated work, while speed describes the answering agent.
+  public let totalTokens: Int?
+  public let totalTokensEstimated: Bool?
+  public let serverDecodeTokensPerSecond: Double?
+
+  package init(elapsed: Duration, usage: [TokenUsage], stats: ModelCallStats?) {
+    elapsedSeconds = elapsed / .seconds(1)
+    tokensPerSecond = stats?.tokensPerSecond
+    tokensEstimated = stats?.tokensEstimated ?? false
+    totalTokens = usage.reduce(0) { $0 + $1.totalTokens }
+    totalTokensEstimated = usage.contains { $0.isEstimated }
+    serverDecodeTokensPerSecond = stats?.serverDecodeTokensPerSecond
+  }
+
   public init(elapsedSeconds: TimeInterval, tokensPerSecond: Double?, tokensEstimated: Bool) {
+    totalTokens = nil
+    totalTokensEstimated = nil
+    serverDecodeTokensPerSecond = nil
     self.elapsedSeconds = elapsedSeconds
     self.tokensPerSecond = tokensPerSecond
     self.tokensEstimated = tokensEstimated

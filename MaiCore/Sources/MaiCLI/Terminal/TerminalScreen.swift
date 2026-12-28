@@ -452,6 +452,9 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
             for call in message.toolCalls {
               calls[call.id] = transcript.appendTool(call: call, result: nil)
             }
+            if let metrics = message.replyMetrics {
+              transcript.append("✓ " + metrics.turnSummary + "\n")
+            }
           } else if message.role == .user, !message.text.isEmpty {
             transcript.appendUserMessage(message.text)
           } else if !message.text.isEmpty {

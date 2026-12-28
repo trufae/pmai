@@ -21,7 +21,7 @@ actor RunBudget {
     record(tokens: usage.totalTokens)
   }
   private var tokens = 0
-  private let startedAt = ContinuousClock.now
+  nonisolated let startedAt = ContinuousClock.now
   nonisolated let changes = AgentChangeSignal()
 
   init(limits: AgentRunLimits) {

@@ -37,12 +37,21 @@ extension AgentRuntime {
       noteDiagnostic("child.scheduled", context: context,
         value: (try? DebugDiagnostics.value(child)) ?? .null)
     case .finished(let context, let result):
-      noteDiagnostic("run.finished", context: context, value: .object([
+      var details: [String: JSONValue] = [
         "modelTurns": .integer(result.modelTurns), "toolCalls": .integer(result.toolCalls),
         "usage": (try? DebugDiagnostics.value(result.usage)) ?? .null,
         "stopReason": .string(result.stopReason.rawValue),
         "interruption": result.interruption.map { .string($0.summary) } ?? .null,
-      ]))
+      ]
+      if let metrics = result.response.replyMetrics {
+        details["replyMetrics"] = try? DebugDiagnostics.value(metrics)
+      }
+      if let stats = result.modelStats {
+        details["modelStats"] = try? DebugDiagnostics.value(stats)
+      }
+      noteDiagnostic("run.finished", context: context, value: .object(details))
+      await debugLog?.record("run.finished", context: context, value: details)
+      return
     default: break
     }
     guard let debugLog else { return }
@@ -88,12 +97,7 @@ extension AgentRuntime {
       await debugLog.record("compaction.started", context: context, value: tokens)
     case .compactionFailed(let context, let error):
       await debugLog.record("compaction.failed", context: context, value: error)
-    case .finished(let context, let result):
-      await debugLog.record(
-        "run.finished", context: context,
-        value:
-          "\(result.modelTurns) model turns, \(result.toolCalls) tool calls, stop \(result.stopReason), interruption \(String(describing: result.interruption))"
-      )
+    case .finished: break
     }
   }
 

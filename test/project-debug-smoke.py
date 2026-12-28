@@ -66,10 +66,10 @@ def main():
                 'memory': {'enabled': False, 'scope': 'project'}, 'use': {'plan': False},
             }))
 
-            def run(where, *commands):
+            def run(where, *commands, args=()):
                 result = subprocess.run(
                     [binary, '--config', str(config), '--home', str(root / 'home'),
-                     '--no-stream', '--no-markdown'], cwd=where, env=environment,
+                     '--no-stream', '--no-markdown', *args], cwd=where, env=environment,
                     input='\n'.join([*commands, '/exit', '']), capture_output=True,
                     text=True, encoding='utf-8', timeout=20)
                 output = result.stdout + result.stderr
@@ -93,6 +93,16 @@ def main():
                          'model.transport.request', 'model.transport.first_output',
                          'tool.started', 'tool.finished', 'run.finished'):
                 assert kind in kinds, kinds
+            finished = next(entry['value'] for entry in entries if entry['kind'] == 'run.finished')
+            metrics = finished['replyMetrics']
+            assert metrics['totalTokens'] > 0 and metrics['tokensPerSecond'] > 0, metrics
+            assert finished['modelStats']['callCount'] == 2, finished
+            chat = next((log.parent / 'chats').glob('*.json'))
+            saved = json.loads(chat.read_text())
+            assert saved['messages'][-1]['replyMetrics'] == metrics, saved
+            restored = run(project, '/msg log', args=['-r', saved['id']])
+            footer = next(line for line in output.splitlines() if '✓ took ' in line)
+            assert ' · avg ' in footer and footer[footer.index('✓ took '):] in restored, restored
             requests = [entry['value'] for entry in entries if entry['kind'] == 'model.request']
             assert len(requests) >= 2, requests
             assert any('first prompt' in str(request) for request in requests), requests
