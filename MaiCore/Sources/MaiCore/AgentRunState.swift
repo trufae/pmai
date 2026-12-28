@@ -12,6 +12,7 @@ extension AgentRuntime {
     let emit: AgentEventHandler
     var transcript: [AgentMessage]
     var toolContext: AgentToolResultContext
+    var rollingSnapshot: AgentRollingContext.Snapshot?
     var smartContext = AgentSmartContext()
     var backgroundContext = AgentSmartContext()
     var backgroundContextSource: BackgroundContextSnapshot?

@@ -201,6 +201,11 @@ evidence. The full messages remain in the chat. The `context_recall` tool in
 the `context` group can look up literal search text and read exact pages by
 message ID. Pin instructions or evidence that must always be sent verbatim.
 
+During a rolling run, pmai keeps the same excerpts and appends new exchanges
+until the working view reaches its budget. Editing or pinning earlier messages,
+changing recall availability or recovering from a rejected request forces a
+fresh calculation. The saved conversation stays intact.
+
 If older excerpts alone cannot make the request fit, and recall is available,
 pmai can send the start and end of an oversized tool result with a reference
 to its saved text. Calls, result IDs, error flags and attachments are kept.

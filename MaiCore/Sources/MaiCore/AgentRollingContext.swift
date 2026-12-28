@@ -10,6 +10,25 @@ enum AgentRollingContext {
     let clippedResults: Int
   }
 
+  /// Keep one reduction per run. As long as its source is unchanged, new
+  /// exchanges can use the space left by the reduction without moving the cut.
+  struct Snapshot {
+    let source: [AgentMessage]
+    let retained: [AgentMessage]
+    let canRecall: Bool
+
+    init(context: AgentPromptContext, view: Projection, canRecall: Bool) {
+      source = context.conversation
+      retained = Array(view.messages.dropFirst(context.instructions.count))
+      self.canRecall = canRecall
+    }
+
+    func appending(from context: AgentPromptContext, canRecall: Bool) -> [AgentMessage]? {
+      guard self.canRecall == canRecall, context.conversation.starts(with: source) else { return nil }
+      return context.instructions + retained + context.conversation.dropFirst(source.count)
+    }
+  }
+
   static func project(
     _ request: ProviderRequest, context: AgentPromptContext, activeTaskID: String?,
     target: Int, recentTokens: Int, beforeTokens: Int, preserveUserMessages: Bool,

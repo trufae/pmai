@@ -215,6 +215,34 @@ func smartContextLargeHistory(mode: AgentContextMode) async throws {
   #expect(diagnostics.contains { $0.kind == "compaction.completed" && $0.operationID == summary.operationID })
 }
 
+@Test("Rolling preserves earlier tool evidence while appended exchanges still fit")
+func rollingKeepsPromptPrefix() async throws {
+  let calls = ["log", "check"].map { ToolCall(id: $0, name: $0, arguments: .object([:])) }
+  let provider = SmartContextProvider(id: "primary", responses: calls.map {
+    .init(message: .init(role: .assistant, content: [.toolCall($0)]), stopReason: .toolCall)
+  } + [.init(message: .assistant("Checked"))])
+  let runtime = AgentRuntime()
+  try await runtime.register(provider)
+  // Exceed the recent-tail allowance but fit comfortably in the reduced prompt.
+  let log = String(repeating: "record ", count: 800)
+  for call in calls {
+    try await runtime.register(tool: ClosureTool(definition: .init(name: call.name,
+      description: call.name, annotations: .init(approval: .automatic))) { _, _ in
+        ToolOutput(text: call.name == "log" ? log : "verified")
+      })
+  }
+  _ = try await runtime.run(.init(provider: "primary", messages: [
+    .user("Previous task"), .assistant(String(repeating: "older ", count: 3200)), .user("Check the log"),
+  ], toolNames: ["log", "check"], toolGroupNames: [],
+    options: .init(maxOutputTokens: 512, contextWindowTokens: 6144),
+    retry: .none, autocompact: .init(tokens: 0), context: .rolling))
+  let requests = await provider.requests
+  try #require(requests.count == 3)
+  #expect(AgentRuntime.contextTokens(requests[0]) < 6144 - 512)
+  #expect(requests[2].messages.flatMap(\.toolResults).map(\.text) == [log, "verified"])
+  #expect(PromptPrefixComparison.compare(requests[1], requests[2]) == .preserved)
+}
+
 @Test("An oversized fresh result remains recoverable from the retained chat", arguments: [false, true])
 func rollingContextRecallsOversizedResult(indexed: Bool) async throws {
   let fetch = ToolCall(id: "get-output", name: "large_output", arguments: .object([:]))

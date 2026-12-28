@@ -348,7 +348,18 @@ extension AgentRuntime {
       } else if !rolling {
         projected.messages = state.smartContext.messages(from: context)
       }
-      let projectedEstimate = rolling && !hasBackgroundBrief ? estimateBeforeReduction : estimate(projected)
+      let canRecall = !toolBudgetExhausted && routedDecision == nil && concreteDefinitions.contains {
+        $0.name == MaiContextTools.recallName
+      }
+      let stableRolling = strategy == .rolling && state.rejectedContextTokens == nil
+        && state.contextTimeout == nil && !hurrying
+      if stableRolling, let messages = state.rollingSnapshot?.appending(from: context, canRecall: canRecall) {
+        projected.messages = messages
+      } else {
+        state.rollingSnapshot = nil
+      }
+      let projectedEstimate = rolling && !hasBackgroundBrief && state.rollingSnapshot == nil
+        ? estimateBeforeReduction : estimate(projected)
       let projectedTokens = projectedEstimate.tokens
       noteDiagnostic("context.decision", context: state.context, sessionID: state.request.sessionID,
         purpose: "working-context", operationID: reductionID, value: .object([
@@ -408,10 +419,8 @@ extension AgentRuntime {
         reducedTokens >= threshold || Self.contextTokens(projected) >= $0
       } ?? (budget.map { reducedTokens >= $0 } ?? false)
       if (rolling && reducedTokens >= threshold) || needsFallback {
+        state.rollingSnapshot = nil
         let target = min(threshold, (budget ?? Int.max) - 1)
-        let canRecall = !toolBudgetExhausted && routedDecision == nil && concreteDefinitions.contains {
-          $0.name == MaiContextTools.recallName
-        }
         var attempts = focused
           ? [(target, recentTokens, false), (target, 0, false)]
           : [(max(1, target - target / 4), recentTokens, false), (target, 0, false)]
@@ -431,6 +440,9 @@ extension AgentRuntime {
             estimate: { estimate($0).tokens })
           {
             projected.messages = view.messages
+            if stableRolling && view.clippedResults == 0 {
+              state.rollingSnapshot = .init(context: context, view: view, canRecall: canRecall)
+            }
             noteDiagnostic("context.rolling", context: state.context, sessionID: state.request.sessionID,
               purpose: "working-context", value: .object([
                 "strategy": .string(strategy.rawValue),
