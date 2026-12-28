@@ -659,7 +659,8 @@ extension MaiCLI {
                                  thinking…) and the system prompt says how much care to take
       /set effort LEVEL TEXT     The level plus TEXT, added to the system prompt as guidance
       /set effort auto           Choose effort per task and reassess as work progresses.
-                                 Uses short tool-free model calls, or local estimates for managed agents.
+                                 Reuse a matching choice, or ask the selector when the task changes.
+      /set effort_model MODEL    local skips extra calls, PROVIDER::MODEL selects a helper, default clears
       /edit effortprompt         Edit the criteria in your editor
       /set effort default        Restore provider defaults (thinking off on DeepSeek Flash)
       /set effort off            Disable thinking where supported (also /nothink)
@@ -796,7 +797,7 @@ extension MaiCLI {
       /agent acp add NAME also saves and selects a same-named agent.
 
     Use /model list NAME for model IDs and /model NAME::MODEL_ID to select one.
-    /set effort auto asks the model to choose effort when possible. Use default to restore the agent's setting.
+    /set effort auto adapts to task changes. /set effort_model local skips extra calls. Use default to restore the agent's setting.
     Local ACP agents can access enabled pmai tools over MCP HTTP when they support it.
     Remote ACP agents use host tools and MCP servers in provider options.mcpServers.
     """
@@ -867,6 +868,7 @@ extension MaiCLI {
       /set list                    List current settings and their values
       /reset [SETTING]             Restore one default, or all after reset/cancel confirmation
       /set thinking_budget [N]   Show or set a token limit, 0 for off, default to clear
+      /set effort_model MODEL    Choose local, PROVIDER::MODEL or default for auto effort
       /set effort [LEVEL] [TEXT]   Show or set reasoning effort and optional guidance
       /set effort auto             Adapt effort to the task. Use default for the provider's setting.
       /edit effortprompt           Edit shared criteria for auto effort. Clear the file to restore defaults.
@@ -1456,6 +1458,7 @@ extension MaiCLI {
         --compact-agent NAME  compaction agent or [PROVIDER::]MODEL; - inherits
         --tool-agent NAME   tool-decision agent or [PROVIDER::]MODEL; - inherits
         --effort LEVEL      override reasoning effort (auto adapts to the task)
+        --effort-model M    auto selector: local (no calls), PROVIDER::MODEL or default
         --thinking-budget N limit reasoning tokens where supported (0 off, default clears)
         --save-defaults     save explicit model/provider/URL/agent/task choices
         --no-markdown       print replies verbatim

@@ -532,6 +532,29 @@ extension MaiCLI {
       } else { await terminal.line(support.hint) }
       return
     }
+    if key == "effort_model" || key == "effort-model" {
+      if parts.count > 1 {
+        let value = parts[1]
+        guard parts.count == 2, value == "local" || value == "default" ||
+          (value.contains("::") && (try? ModelSelection(value, currentProvider: session.profile.provider)) != nil)
+        else {
+          await terminal.line("Use /set effort_model local, PROVIDER::MODEL or default.")
+          return
+        }
+        let previous = session.profile.options.effortModel
+        session.profile.options.effortModel = value == "default" ? nil : value
+        if configuration != nil, configurationPath != nil,
+          !(await persistAgentProfile(session: session, configuration: &configuration,
+            configurationPath: configurationPath, runtime: runtime, terminal: terminal))
+        {
+          session.profile.options.effortModel = previous
+          return
+        }
+        session.touch()
+      }
+      await terminal.line("effort_model = \(session.profile.options.effortModel ?? "default") (for /set effort auto)")
+      return
+    }
     if key == "effort" {
       await handleEffortCommand(
         parts.dropFirst().joined(separator: " "),
@@ -702,7 +725,7 @@ extension MaiCLI {
         || levelKeys.contains(key) || textKeys.contains(key)
     else {
       await terminal.line(
-        "Unknown setting '\(parts[0])'. Available settings: debug, debugfile, airplane, effort, thinking_budget, http.transport, acp.timeout, acp.context, acp.prompt, tool.approval, delegation, tool.calling, tool.proxy, tool.systemone, limits.maxToolCalls, limits.maxModelTurns, limits.maxSubagents, limits.maxSubagentDepth, limits.maxTotalTokens, limits.maxSeconds, limits.runTimeoutSeconds, retry.attempts, retry.delay, ctx.compact, ctx.background, ctx.recent, ctx.sources, ctx.window, ctx.strategy, \((textKeys + booleanKeys + countKeys + levelKeys).joined(separator: ", ")), export.tools, export.thinking, redact, use.agentsmd, use.plan, subagents.strategy"
+        "Unknown setting '\(parts[0])'. Available settings: debug, debugfile, airplane, effort, effort_model, thinking_budget, http.transport, acp.timeout, acp.context, acp.prompt, tool.approval, delegation, tool.calling, tool.proxy, tool.systemone, limits.maxToolCalls, limits.maxModelTurns, limits.maxSubagents, limits.maxSubagentDepth, limits.maxTotalTokens, limits.maxSeconds, limits.runTimeoutSeconds, retry.attempts, retry.delay, ctx.compact, ctx.background, ctx.recent, ctx.sources, ctx.window, ctx.strategy, \((textKeys + booleanKeys + countKeys + levelKeys).joined(separator: ", ")), export.tools, export.thinking, redact, use.agentsmd, use.plan, subagents.strategy"
       )
       return
     }

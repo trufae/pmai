@@ -172,10 +172,13 @@ extension MaiCLI {
       ?? .automatic
     if effort == .automatic, session.profile.options.reasoningEffort != nil {
       let provider = await runtime.registeredProvider(session.profile.provider)
-      if provider?.descriptor.capabilities.contains(.managedToolLoop) == true {
-        await terminal.line("This agent manages its own session. Auto effort uses a local estimate.")
+      if provider?.descriptor.capabilities.contains(.managedToolLoop) == true
+        || session.profile.options.effortModel == "local"
+      {
+        await terminal.line("Auto effort uses a local estimate without extra model calls.")
       } else {
-        await terminal.line("Auto effort uses short extra model calls. Use /edit effortprompt to change the criteria.")
+        let selector = session.profile.options.effortModel ?? "the chat model"
+        await terminal.line("Auto effort reuses matching decisions and asks \(selector) when needed. Use /set effort_model local to skip extra calls.")
       }
     } else if let note = effort.limitation(
       model: session.profile.model,

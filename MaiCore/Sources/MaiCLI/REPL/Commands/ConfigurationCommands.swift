@@ -46,7 +46,7 @@ extension MaiCLI {
       "http.transport": "auto",
       "limits.terminaltimeout": "0",
       "redact": configuration.redact.rawValue, "delegation": defaults.toolDelegation.rawValue,
-      "thinking_budget": "default",
+      "effort_model": "default", "thinking_budget": "default",
       "effort": defaults.options.reasoningEffort ?? "default", "ui.editor": "none",
       "ctx.compact": defaults.autocompact.isEnabled ? String(defaults.autocompact.tokens) : "off",
     ]
@@ -194,6 +194,7 @@ extension MaiCLI {
         "limits.terminalTimeout = \(configuration?.remoteTerminalTimeoutSeconds ?? 0)",
         "delegation = \(profile.toolDelegation.rawValue)",
         effortDescription(profile.options),
+        "effort_model = \(profile.options.effortModel ?? "default")",
         "thinking_budget = \(profile.options.thinkingBudget.map(String.init) ?? "default")",
       ] + acpSettings(provider: profile.provider, configuration: configuration)
         + httpSettings(provider: profile.provider, configuration: configuration)

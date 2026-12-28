@@ -55,6 +55,7 @@ struct CLIOptions {
   var compactAgent: String?
   var toolAgent: String?
   var effortOverride: String?
+  var effortModelOverride: String?
   var thinkingBudgetOverride: Int?
   var saveDefaults = false
   var incognito = false
@@ -162,6 +163,12 @@ struct CLIOptions {
           throw CLIError.unknownOption("thinking-budget: \(value)")
         }
         thinkingBudgetOverride = budget
+      case "--effort-model":
+        let value = try Self.value(after: argument, in: arguments, index: &index)
+        guard value == "local" || value == "default" ||
+          (value.contains("::") && (try? ModelSelection(value, currentProvider: .openAI)) != nil)
+        else { throw CLIError.unknownOption("effort-model: use local, default or PROVIDER::MODEL") }
+        effortModelOverride = value
       case "--effort":
         let value = try Self.value(after: argument, in: arguments, index: &index)
         guard let effort = ReasoningEffort(name: value) else {
@@ -342,6 +349,9 @@ struct CLIOptions {
     }
     if let budget = thinkingBudgetOverride {
       profile.options.thinkingBudget = budget < 0 ? nil : budget
+    }
+    if let effortModelOverride {
+      profile.options.effortModel = effortModelOverride == "default" ? nil : effortModelOverride
     }
     if let effortOverride {
       profile.options.reasoningEffort = effortOverride == "default" ? nil : effortOverride

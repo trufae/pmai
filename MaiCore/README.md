@@ -1358,21 +1358,42 @@ answer quality. Use `--effort low` to skip the separate effort decision.
 
 #### Automatic reasoning effort
 
-Use `/set effort auto` to save automatic effort for this agent or `--effort auto`
-for one invocation. pmai asks the active model to choose a level from `minimal`
-through `max` for the work that remains. The choice applies to both the provider
-setting and the reasoning guidance. A run can show `Auto effort · low → high → low`
-as a routine task runs into trouble and then becomes straightforward again.
+Use `/set effort auto` to save automatic effort for an agent or `--effort auto`
+for one invocation. A fixed effort, a zero thinking budget or `/hurry` takes
+precedence. Choose the selector with `/set effort_model` or `--effort-model`.
 
-Each new request gets a fresh decision. During a task, pmai checks again on
-new user input, a failed tool or malformed reply, recovery, a goal review, or
-after four model turns since the last decision. These short, tool-free calls
-use excerpts of the current request, recent conversation and tool results.
-They add latency and count toward token and time limits. They stay out of chat
-history and leave the saved effort on automatic. If a decision fails or returns
-an invalid level, pmai uses a local estimate or keeps the preceding level.
-Managed agents such as ACP use a local estimate to avoid sending extra prompts
-into their sessions. The CLI marks those decisions with `(local)`.
+| Selector | How pmai picks effort |
+| --- | --- |
+| `local` | Estimate from the request, goal and tool failures with no selector inference. |
+| `default` | Reuse an existing routing decision when possible. Ask the chat model when needed. |
+| `PROVIDER::MODEL` | Ask a configured chat or System One model when a fresh decision is needed. |
+
+```sh
+pmai --effort auto --effort-model local 'Debug this intermittent test failure'
+pmai --effort auto --effort-model systemone::tev1:latest 'Review the proposed changes'
+```
+
+The second example assumes a configured System One provider named
+`systemone`. A separate helper receives at most the first 512 and last 256
+bytes of the latest request for long inputs, plus the selection criteria
+and progress flags. Its request omits previous messages and tool output.
+Choose a local provider if the excerpt must stay on the machine. A chat
+selector has tools disabled and up to 32 output tokens. Any selector calls
+count toward time and token limits. Missing providers, invalid labels and
+managed chat agents such as ACP use a local estimate.
+
+When automatic model routing already classified the request, pmai maps
+mechanical work to low, coding to medium and hard work to high. A System
+One tool decision can also ask for effort in the same request using its
+existing state. A custom effort prompt uses a separate selection when
+needed so its criteria take effect.
+
+pmai saves the chosen level on the completed reply. Resuming the same
+agent, provider, model and selector can reuse it when the local estimate
+agrees or the user asks to continue. Routine tool calls keep the choice.
+New input, a failed tool or malformed reply, recovery and goal reviews
+can trigger reassessment. Short but difficult questions can fool the
+local estimate. Use a fixed level when the required effort is known.
 
 Use `/edit effortprompt` (also `/edit prompt effort`) to edit the shared
 criteria in `prompts.effort`. For example, you can ask for low effort on

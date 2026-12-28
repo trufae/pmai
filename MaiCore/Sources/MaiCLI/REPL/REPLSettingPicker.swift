@@ -82,6 +82,7 @@ struct REPLSettingPicker {
 
   func detail(voice: ConfiguredVoice) -> String? {
     switch key {
+    case "effort_model": return "auto effort · local skips extra calls · PROVIDER::MODEL chooses a helper"
     case "thinking_budget": return "default clears the limit · 0 turns thinking off · positive token count"
     case "effort":
       let levels = ["default", "auto", "off"] + ReasoningEffort.names.dropFirst(2)
