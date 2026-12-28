@@ -27,7 +27,8 @@ public enum ToolProxy {
   public static func definitions(
     for catalog: [ToolDefinition],
     exposing exposed: Set<String>? = nil,
-    hiding hiddenNames: Set<String> = []
+    hiding hiddenNames: Set<String> = [],
+    mcpNames: Set<String> = []
   ) -> [ToolDefinition] {
     let listed = catalog.filter { !hiddenNames.contains($0.name) }
     let proxied = hiddenDefinitions(in: listed, exposing: exposed)
@@ -36,7 +37,7 @@ public enum ToolProxy {
     guard !proxied.isEmpty || catalog.contains(where: { hiddenNames.contains($0.name) }) else {
       return visible
     }
-    return visible + [listDefinition(for: proxied), callDefinition]
+    return visible + [listDefinition(for: proxied, mcpNames: mcpNames), callDefinition]
   }
 
   /// The proxy tools without a catalog to describe.
@@ -57,11 +58,15 @@ public enum ToolProxy {
   public static let repairHint =
     "Tools not offered directly run through \(callAPIName): {\"name\": TOOL, \"arguments\": {…}}; call \(listAPIName) directly to see their arguments."
 
-  /// Keep large catalogs in discovery results so every model turn can reuse the same schema.
-  static func listDefinition(for hidden: [ToolDefinition]) -> ToolDefinition {
+  /// A server refresh must not change the proxy schema or push the local
+  /// name hints across the small-catalog threshold.
+  static func listDefinition(
+    for hidden: [ToolDefinition], mcpNames: Set<String> = []
+  ) -> ToolDefinition {
+    let local = hidden.filter { !mcpNames.contains($0.name) && !$0.name.contains("::") }
     var description = "Find available tools and their arguments. Use call_tool to run a discovered tool."
-    if !hidden.isEmpty && hidden.count <= detailedMatches {
-      description += " Available: " + hidden.map(\.name).joined(separator: ", ") + "."
+    if !local.isEmpty && local.count <= detailedMatches {
+      description += " Includes " + local.map(\.name).joined(separator: ", ") + "."
     }
     if hidden.contains(where: { $0.name == AgentProcessTools.startToolName }) {
       description += " Search for \(AgentProcessTools.startToolName) to delegate focused subtasks in parallel."

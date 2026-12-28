@@ -56,9 +56,10 @@ characters, roughly 2.2k tokens, after the catalog cut recorded in `test/PLAN.md
 (it was 23 tools and 16k characters before), and it is resent on every model
 turn of every run because the schemas live outside the conversation.
 
-With the pure proxy, the request carries two schemas. For up to six discoverable
-tools, the discovery description includes their names. Larger catalogs use a
-fixed description. The model calls `list-tools keywords=…` to fetch matching
+With the pure proxy, the request carries two schemas. Up to six local tools
+can be named in the discovery description. Proxied MCP tools appear only
+in discovery results so refreshing a server leaves the description unchanged.
+Direct tools still send their schemas. The model calls `list-tools keywords=…` to fetch matching
 names and parameters, then `call-tool name=… arguments={…}`. The runtime resolves the
 concrete tool (`ToolProxy.resolveCall`) and runs it exactly as if it had been
 called directly; approval rules, the identical-call guard and the tool budget

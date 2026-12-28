@@ -30,7 +30,8 @@ public struct AgentToolCatalog: Sendable {
     ToolProxy.definitions(
       for: enabledDefinitions,
       exposing: Set(modes.compactMap { $0.value == .direct ? $0.key : nil }),
-      hiding: Set(modes.compactMap { $0.value == .hidden ? $0.key : nil }))
+      hiding: Set(modes.compactMap { $0.value == .hidden ? $0.key : nil }),
+      mcpNames: Set(groups.filter { $0.sourceID == "mcp" }.flatMap(\.toolNames)))
   }
 
   /// Proxy visibility saves prompt space; it does not disable direct execution.

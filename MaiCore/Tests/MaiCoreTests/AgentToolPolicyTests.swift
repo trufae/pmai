@@ -222,6 +222,21 @@ func toolPolicySelectors() {
   #expect(policy.mode(for: "gh::search", in: groups, enabled: true, useToolProxy: true) == .proxy)
 }
 
+@Test("Refreshing proxied MCP tools preserves the prompt and updates discovery")
+func mcpDiscoveryPrefix() {
+  func catalog(_ names: Set<String>) -> AgentToolCatalog {
+    let server = ToolGroupDefinition(id: "fixture", sourceID: "mcp", toolNames: names)
+    let tools = names.union(["files_patch"]).sorted().map { ToolDefinition(name: $0, description: $0) }
+    return AgentToolCatalog(groups: [server], tools: tools,
+      modes: Dictionary(uniqueKeysWithValues: tools.map { ($0.name, .proxy) }))
+  }
+  let before = catalog(["fixture::old"])
+  let after = catalog(["fixture::new", "custom", "a", "b", "c", "d"])
+  #expect(before.visibleDefinitions == after.visibleDefinitions)
+  let listing = ToolProxy.listTools(arguments: [:], definitions: after.listedDefinitions)
+  #expect(listing.contains("fixture::new") && !listing.contains("fixture::old"))
+}
+
 @Test("Automatic exposure is bounded, adapts to recent use, and never overrides manual choices")
 func automaticToolExposure() {
   var usage = AgentToolUsage()

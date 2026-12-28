@@ -167,7 +167,8 @@ extension AgentRuntime {
         ? ToolProxy.listDefinition(
           for: ToolProxy.hiddenDefinitions(
             in: listedDefinitions(in: definitions, request: request),
-            exposing: exposedTools(in: definitions, request: request, pid: context.pid)))
+            exposing: exposedTools(in: definitions, request: request, pid: context.pid)),
+          mcpNames: Set(mcpToolOwners.keys))
         : nil)
       ?? definitions.first(where: { $0.name == definitionName })
       ?? AgentToolNameResolver(tools: definitions).canonicalName(for: definitionName)

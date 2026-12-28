@@ -301,7 +301,7 @@ public actor AgentRuntime {
           ? ToolProxy.definitions(
             for: concreteDefinitions,
             exposing: exposedTools(in: concreteDefinitions, request: state.request, pid: pid),
-            hiding: hiddenTools(for: state.request))
+            hiding: hiddenTools(for: state.request), mcpNames: Set(mcpToolOwners.keys))
           : listedDefinitions(in: concreteDefinitions, request: state.request)
         if !hurriedRuns.contains(pid), state.goal?.isActive == true, toolsEnabled, state.request.toolCallingStrategy != .off {
           concreteDefinitions.append(Self.goalReviewDefinition)
