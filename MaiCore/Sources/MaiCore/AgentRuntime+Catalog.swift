@@ -372,6 +372,7 @@ extension AgentRuntime {
     var definitions: [ToolDefinition] = []
     let modes = toolModes(for: request)
     for name in tools.keys.sorted() where modes[name] != .disabled {
+      if depth > 0 && tools[name] is AskUserTool { continue }
       if let tool = tools[name] {
         if request.options.indexedSources == true && tool.definition == MaiContextTools.recallDefinition {
           definitions.append(MaiContextTools.indexedRecallDefinition)

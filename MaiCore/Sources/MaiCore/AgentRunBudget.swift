@@ -32,7 +32,22 @@ actor RunBudget {
     deadline.map { ContinuousClock.now >= $0 } ?? false
   }
 
-  var deadline: ContinuousClock.Instant? { limits.maxSeconds.map { startedAt + .seconds($0) } }
+  private var waitingSince: ContinuousClock.Instant?
+  private var userTime = Duration.zero
+
+  func waitingForUser(_ waiting: Bool) {
+    if waiting {
+      waitingSince = .now
+    } else if let start = waitingSince {
+      userTime += start.duration(to: .now)
+      waitingSince = nil
+    }
+    changes.notify()
+  }
+
+  var deadline: ContinuousClock.Instant? {
+    waitingSince == nil ? limits.maxSeconds.map { startedAt + .seconds($0) + userTime } : nil
+  }
 
   var timeInterruption: AgentRunInterruption {
     .time(limitSeconds: limits.maxSeconds ?? 0)

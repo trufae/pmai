@@ -106,7 +106,7 @@ public struct AgentToolPolicy: Codable, Equatable, Sendable {
     for name: String, useToolProxy: Bool, exposedTools: Set<String>? = nil
   ) -> AgentToolMode {
     let exposed = exposedTools ?? ToolProxy.defaultExposedNames
-    return !useToolProxy || exposed.contains(name)
+    return !useToolProxy || name == AskUserTool.name || exposed.contains(name)
       || AgentProcessTools.previousName(for: name).map(exposed.contains) == true
       ? .direct : .proxy
   }

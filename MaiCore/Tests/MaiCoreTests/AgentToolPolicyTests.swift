@@ -358,3 +358,24 @@ func compactProviderToolDiscovery() async throws {
   let request = try #require(await provider.requests.first)
   #expect(!request.messages.contains { $0.text.contains("Full schema available through discovery.") })
 }
+
+@Test("Questions return user choices in order even with automatic approvals")
+func askUserChoices() async throws {
+  let runtime = AgentRuntime(approvalHandler: AllowAllApprovals())
+  let arguments = JSONValue(json: ["questions": [
+    ["type": "multi", "question": "Formats?", "options": [["label": "PDF"], ["label": "HTML"]]],
+    ["type": "confirm", "question": "Publish?", "recommended": 0],
+  ]])
+  let call = ToolCall(id: "choice", name: "ask_user", arguments: arguments)
+  try await runtime.register(ScriptedProvider(responses: [
+    .init(message: .init(role: .assistant, content: [.toolCall(call)]), stopReason: .toolCall),
+    .init(message: .assistant("done"), stopReason: .stop),
+  ]))
+  try await runtime.register(tool: AskUserTool { question, _ in
+    question.type == .multi ? .selected([0, 1]) : .selected([1])
+  })
+  let result = try await runtime.run(.init(provider: "scripted", messages: [.user("Export")],
+    toolNames: ["ask_user"]))
+  let answer = try #require(result.transcript.flatMap(\.toolResults).first)
+  #expect(answer.text == #"{"answers":[{"selected":["PDF","HTML"]},{"selected":["No"]}]}"#)
+}

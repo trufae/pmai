@@ -46,7 +46,7 @@ struct AgentPromptContext {
     if let activeTaskID, let start = messages.firstIndex(where: { $0.id == activeTaskID }) {
       retained.formUnion(messages[start...].filter { $0.role == .user }.map(\.id))
     }
-    let pins = messages.indices.filter { messages[$0].isPinned }
+    let pins = messages.indices.filter { messages[$0].isPinned || messages[$0].toolCalls.contains(where: AskUserTool.matches) }
     if !pins.isEmpty {
       let transcript = AgentTranscript(messages: messages)
       for pin in pins {

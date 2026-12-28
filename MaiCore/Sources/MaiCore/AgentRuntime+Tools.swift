@@ -226,7 +226,7 @@ extension AgentRuntime {
 
     let approvedCall: ToolCall
     let approvalMode = await approvalHandler.toolApprovalMode(for: definition)
-    if approvalMode == .yolo
+    if tools[resolvedCall.name] is AskUserTool || approvalMode == .yolo
       || (approvalMode == nil && definition.annotations.approval == .automatic)
     {
       approvedCall = resolvedCall
@@ -370,7 +370,19 @@ extension AgentRuntime {
             byteBudget: execution.suggestedOutputBytes ?? 3072) : nil
         let output = try await AgentCommandScope.$current.withValue(scope) {
           try await IndexedSourceScope.$current.withValue(sources) {
-            try await tool.call(arguments: approvedCall.arguments, context: execution)
+            guard tool is AskUserTool else {
+              return try await tool.call(arguments: approvedCall.arguments, context: execution)
+            }
+            if let pid = context.pid { await supervisor.note(pid, activity: "waiting for user") }
+            await budget.waitingForUser(true)
+            do {
+              let answer = try await tool.call(arguments: approvedCall.arguments, context: execution)
+              await budget.waitingForUser(false)
+              return answer
+            } catch {
+              await budget.waitingForUser(false)
+              throw error
+            }
           }
         }
         result = ToolResult(
