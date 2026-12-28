@@ -31,7 +31,8 @@ extension AgentRuntime {
     if state.request.context == .tools, !turn.selectingTools { state.toolContext.didRead(state.workingMessages) }
     let stats = await recordModelCall(
       call, provider: turn.provider.descriptor.id, request: turn.request,
-      userMessages: state.modelTurns == 1 ? state.request.messages : nil)
+      userMessages: state.modelTurns == 1 ? state.request.messages : nil,
+      prefixComparison: state.prefixComparison)
     if state.modelStats == nil {
       state.modelStats = stats
     } else {

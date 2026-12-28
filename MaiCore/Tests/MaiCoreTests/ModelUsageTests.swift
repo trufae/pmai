@@ -198,6 +198,12 @@ func measuredStatsEstimateMissingCounts() {
   #expect(reported.outputTokens == 12)
   #expect(reported.reasoningTokens == 4)
   #expect(reported.cachedTokens == 5)
+  var totals = ModelUsageTotals(providerLabel: "thor", modelID: "qwen")
+  totals.record(estimated)
+  #expect(totals.cacheReportedInput == nil)
+  totals.record(reported)
+  #expect(totals.cacheReportedInput == 30)
+  #expect(totals.cacheReportedHits == 5)
   #expect(reported.imageInputs == nil)
   #expect(reported.firstTokenSeconds == nil)
 }

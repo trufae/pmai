@@ -102,6 +102,23 @@ public struct ReplyMetrics: Codable, Equatable, Sendable {
   }
 }
 
+/// Compare prepared inputs within a run. Provider caching and tokenization
+/// are separate. Never persist message content or local message IDs here.
+public enum PromptPrefixComparison: String, Codable, Sendable {
+  case preserved, tools, instructions, history, model
+
+  static func compare(_ prior: ProviderRequest, _ next: ProviderRequest) -> Self {
+    guard prior.model == next.model else { return .model }
+    guard prior.tools == next.tools, prior.toolChoice == next.toolChoice else { return .tools }
+    for (old, new) in zip(prior.messages, next.messages)
+    where old.role != new.role || old.content != new.content {
+      return AgentPromptContext.isInstruction(old) || AgentPromptContext.isInstruction(new)
+        ? .instructions : .history
+    }
+    return prior.messages.count <= next.messages.count ? .preserved : .history
+  }
+}
+
 // MARK: - One call
 
 /// Metrics for one or more model calls behind an assistant message. Token counts
@@ -127,6 +144,8 @@ public struct ModelCallStats: Codable, Equatable, Sendable {
   /// Number of image inputs actually sent to a vision-capable provider.
   public var imageInputs: Int?
   public var cachedTokens: Int
+  public var cacheReported: Bool?
+  public var prefixComparison: PromptPrefixComparison?
   /// Prompt processing (local inference) or time to first streamed token
   /// (network providers). Zero when the response arrived as one burst and the
   /// split is unknowable.
@@ -245,6 +264,8 @@ public struct ModelCallStats: Codable, Equatable, Sendable {
   }
 
   public mutating func merge(_ other: ModelCallStats) {
+    prefixComparison = nil
+    cacheReported = cacheReported == true && other.cacheReported == true
     completionID = nil
     requestWallSeconds = nil
     serverDecodeTokensPerSecond = nil
@@ -349,6 +370,7 @@ public struct ModelCallStats: Codable, Equatable, Sendable {
       generationSeconds: resolved.generationSeconds,
       firstTokenSeconds: resolved.firstTokenSeconds,
       tokensEstimated: usage?.isEstimated ?? true)
+    stats.cacheReported = usage?.cachedTokens != nil && usage?.isEstimated == false
     stats.serverDecodeTokensPerSecond = usage?.serverDecodeTokensPerSecond
     stats.requestWallSeconds = max(0, end.timeIntervalSince(timing.requestStart))
     return stats
@@ -384,6 +406,29 @@ public struct ModelUsageTotals: Codable, Identifiable, Equatable, Sendable {
   public var reasoningTokens: Int?
   public var imageInputs: Int?
   public var cachedTokens = 0
+  // Older ledgers did not distinguish missing cache usage from zero.
+  public var cacheReportedInput: Int?
+  public var cacheReportedHits: Int?
+  public var prefixComparisons: [String: Int]?
+  public var lastPrefixChange: PromptPrefixComparison?
+
+  public var cacheSummary: String {
+    if let input = cacheReportedInput, input > 0, let hits = cacheReportedHits {
+      let percent = String(format: "%.2f%%", 100 * Double(hits) / Double(input))
+      return "\(percent) cached · \(input - hits) uncached · \(input) reported input"
+    }
+    guard cachedTokens > 0, inputTokens >= cachedTokens else { return "cache usage unavailable" }
+    let percent = String(format: "%.2f%%", 100 * Double(cachedTokens) / Double(inputTokens))
+    return "~\(percent) cached · ~\(inputTokens - cachedTokens) uncached (legacy totals)"
+  }
+
+  public var prefixSummary: String? {
+    guard let counts = prefixComparisons else { return nil }
+    let total = counts.values.reduce(0, +)
+    let changed = total - counts["preserved", default: 0]
+    let reason = lastPrefixChange.map { " · last change: " + $0.rawValue } ?? ""
+    return "\(changed)/\(total) in-run prefix changes" + reason
+  }
   public var promptSeconds: TimeInterval = 0
   public var generationSeconds: TimeInterval = 0
   public var callCount = 0
@@ -454,6 +499,16 @@ public struct ModelUsageTotals: Codable, Identifiable, Equatable, Sendable {
     inputTokens += stats.inputTokens
     outputTokens += stats.outputTokens
     cachedTokens += stats.cachedTokens
+    if stats.cacheReported == true, stats.inputTokens > 0,
+      (0...stats.inputTokens).contains(stats.cachedTokens) {
+      accumulate(&cacheReportedInput, stats.inputTokens)
+      accumulate(&cacheReportedHits, stats.cachedTokens)
+    }
+    if let comparison = stats.prefixComparison {
+      if prefixComparisons == nil { prefixComparisons = [:] }
+      prefixComparisons?[comparison.rawValue, default: 0] += 1
+      if comparison != .preserved { lastPrefixChange = comparison }
+    }
     promptSeconds += stats.promptSeconds
     generationSeconds += stats.generationSeconds
     accumulate(&userInputTokens, stats.userInputTokens)
@@ -507,6 +562,8 @@ public struct ModelUsageTotals: Codable, Identifiable, Equatable, Sendable {
       ("Thinking tokens", positive(reasoningTokens).map { ModelUsageFormat.tokens($0) }),
       ("Images sent", positive(imageInputs).map(String.init)),
       ("Cached tokens", positive(cachedTokens).map { ModelUsageFormat.tokens($0) }),
+      ("Input cache", cacheSummary),
+      ("Prepared prompts", prefixSummary),
       ("Requests", String(callCount)),
       ("Estimated counts", estimated ? "\(estimatedCallCount) req" : nil),
       ("Average output speed", averageTokensPerSecond.map {
@@ -517,7 +574,8 @@ public struct ModelUsageTotals: Codable, Identifiable, Equatable, Sendable {
       ("Last completion ID", lastRequest?.completionID),
       ("Last request tokens", lastRequest.map { call in
         let approx = call.tokensEstimated ? "~" : ""
-        return "\(approx)\(call.inputTokens) in · \(approx)\(call.outputTokens) out · \(call.cachedTokens) cached"
+        let cache = call.cacheReported == true || call.cachedTokens > 0 ? " · \(call.cachedTokens) cached" : ""
+        return "\(approx)\(call.inputTokens) in · \(approx)\(call.outputTokens) out" + cache
       }),
       ("Last request wall speed", lastRequest.flatMap { call in
         guard let seconds = call.requestWallSeconds, seconds > 0 else { return nil }

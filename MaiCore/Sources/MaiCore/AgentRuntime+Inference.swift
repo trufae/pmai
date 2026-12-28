@@ -156,7 +156,7 @@ extension AgentRuntime {
   @discardableResult
   func recordModelCall(
     _ call: ProviderCall, provider: ProviderID, request: ProviderRequest,
-    userMessages: [AgentMessage]? = nil
+    userMessages: [AgentMessage]? = nil, prefixComparison: PromptPrefixComparison? = nil
   ) async -> ModelCallStats {
     // The user's own words count only on the conversation's first call;
     // compaction, approval and later turns only resend context.
@@ -172,6 +172,7 @@ extension AgentRuntime {
       stats.inputTokens = usage.inputTokens
       stats.outputTokens = usage.outputTokens
     }
+    stats.prefixComparison = prefixComparison
     await usageStats?.record(stats, at: call.ended)
     return stats
   }
@@ -438,6 +439,7 @@ extension AgentRuntime {
     let context = state.context
     let emit = state.emit
     state.modelTurns += 1
+    state.prefixComparison = state.modelRequest.map { .compare($0, turn.request) }
     state.modelRequest = turn.request
     state.modelRequestSize = turn.requestSize
     state.modelRequestTranscriptCount = state.transcript.count

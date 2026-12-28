@@ -174,7 +174,7 @@ extension MaiCLI {
       "/help queue", "/help export", "/help import", "/export archive ", "/import ",
       "/export txt ", "/export markdown ", "/export html ", "/export json ", "/export debug ",
       "/usage", "/usage -verbose", "/usage -models", "/usage refresh", "/help usage",
-      "/stats", "/stats ranking", "/stats speed", "/stats time", "/stats efficiency",
+      "/stats", "/stats cache", "/stats ranking", "/stats speed", "/stats time", "/stats efficiency",
       "/stats show ",
       "/stats reset", "/stats del ", "/stats path", "/help stats",
       "/export epub ", "/export docx ", "/set ui.subagents all", "/set ui.subagents tools",

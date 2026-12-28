@@ -51,6 +51,7 @@ extension MaiCLI {
   static let statsHelp: String = """
     Statistics commands:
       /stats                 Rank every provider:model by combined ranking, tokens/s, time in use, and efficiency
+      /stats cache [PROVIDER[:MODEL]]  Reported cache reuse and in-run prompt prefix changes
       /stats METRIC          One ranking: ranking, speed, time, or efficiency
       /stats show PROVIDER[:MODEL]  Every fact recorded about one model or a whole provider
       /stats del PROVIDER[:MODEL]  Drop the statistics of one model or a whole provider

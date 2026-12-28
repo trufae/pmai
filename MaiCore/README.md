@@ -827,6 +827,13 @@ text length and marked `~` when it reports none; speed is all output tokens
 (including reasoning and tool calls) over the first→last token window of the
 stream, time in use adds the wait for the first token, and efficiency is total tokens divided by seconds in
 use and by requests (`tokens / (seconds × requests)`, printed as `tok/s/req`).
+`/stats` also shows input cache usage for the most recently used model.
+`/stats cache [PROVIDER[:MODEL]]` shows cached input percentages and uncached
+tokens for requests with reported cache counts. Legacy totals are approximate
+until a new report arrives. Prefix changes compare consecutive prepared prompts
+within a run (tools, instructions, history or model). They do not measure server
+cache misses. No message bodies are saved in statistics.
+
 `/stats ranking`, `/stats speed`, `/stats time`, and `/stats efficiency` print one ranking.
 `Ranking` sums each model's position in the three measured categories, so the
 lowest score wins.

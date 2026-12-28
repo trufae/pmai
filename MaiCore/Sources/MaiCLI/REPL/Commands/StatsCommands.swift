@@ -43,6 +43,14 @@ extension MaiCLI {
           "warning: statistics could not be saved: \(error)", to: .standardError)
       }
     }
+    func printCache(_ rows: [ModelUsageTotals]) async {
+      guard !rows.isEmpty else { return }
+      await terminal.line("Input cache")
+      for row in rows {
+        await terminal.line("  " + row.title + "  " + row.cacheSummary)
+        if let prefix = row.prefixSummary { await terminal.line("    " + prefix) }
+      }
+    }
     if let metric = ModelUsageReport.Metric.named(action) {
       await printReport([metric])
       return
@@ -50,6 +58,17 @@ extension MaiCLI {
     switch action {
     case "", "list":
       await printReport(ModelUsageReport.Metric.displayCases)
+      if let latest = await store.totals().max(by: { $0.lastUsedAt < $1.lastUsedAt }) {
+        await printCache([latest])
+      }
+    case "cache":
+      let ledger = await store.ledger
+      let rows = target.isEmpty ? ledger.totals : ledger.totals(matching: target)
+      if rows.isEmpty {
+        await terminal.line(target.isEmpty ? "No usage recorded." : noStatisticsMessage(for: target))
+      } else {
+        await printCache(rows.sorted { $0.lastUsedAt > $1.lastUsedAt })
+      }
     case "show":
       guard !target.isEmpty else {
         await printReport(ModelUsageReport.Metric.displayCases)

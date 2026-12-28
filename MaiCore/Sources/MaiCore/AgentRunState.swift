@@ -24,6 +24,7 @@ extension AgentRuntime {
     var lastUsage: TokenUsage?
     var lastUsageMessageCount = 0
     var modelRequest: ProviderRequest? { didSet { modelRequestSize = nil } }
+    var prefixComparison: PromptPrefixComparison?
     var modelRequestSize: RequestSize?
     var modelRequestTranscriptCount = 0
     var modelInputTokens: Int?
