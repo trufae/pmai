@@ -80,7 +80,7 @@ def main():
                 return output
 
             output = run(['seed', '/set ctx.window 8192', 'CONTEXT_USAGE_FIXTURE',
-                          '/usage', '/usage refresh', '/models --sort input', '/usage',
+                          '/usage', '/usage refresh', '/model list --sort input', '/usage',
                           '/set usage.warn 90', '/set usage.warn', '/set usage.warn 0',
                           '/reset usage.warn', '/set ctx.window auto'], resume=False)
             assert '/8.2k (' in output and 'Context ~85% full' in output, output

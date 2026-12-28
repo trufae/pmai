@@ -6,10 +6,10 @@ struct REPLModelListOptions {
   var provider: ProviderID
   var filter = ModelCatalogFilter()
   static let usage = """
-    /models [PROVIDER] [SEARCH] [--tools] [--vision] [--reasoning] [--decision] [--voice] [--context 128K] [--sort name|input|output]
+    /model list [PROVIDER] [SEARCH] [--tools] [--vision] [--reasoning] [--decision] [--voice] [--context 128K] [--sort name|input|output]
     Lists model features, context sizes and published USD input/output prices per million tokens.
     Filters combine; unknown capabilities do not match. Every listing refreshes the catalog.
-    Examples: /models ollama --tools llama   /models --voice   /models --context 128K
+    Examples: /model list ollama --tools llama   /model list --voice   /model list --context 128K
     """
 
   init(_ argument: String, current: ProviderID, providers: Set<ProviderID>) throws {
@@ -36,7 +36,7 @@ struct REPLModelListOptions {
         }
         filter.sort = sort
       } else if word == "--refresh" {
-        // Explicit for discoverability; /models always performs a fresh listing.
+        // Explicit for discoverability; /model list always performs a fresh listing.
       } else if word.hasPrefix("--"), let feature = ModelFeature(rawValue: String(word.dropFirst(2))) {
         filter.features.insert(feature)
       } else if word.hasPrefix("-") {

@@ -257,7 +257,7 @@ else:
                     assert not checkout.exists()
                     assert git('branch', '--list', 'delete-checkout').strip() == 'delete-checkout'
 
-                    send('/prompts\r')
+                    send('/prompt user\r')
                     wait('Select a user prompt to prepare')
                     send('/Review notes\x05')
                     wait("Saved user prompt 'Review notes'")
@@ -289,11 +289,11 @@ else:
                     # The same name in both libraries must still prepare and
                     # send the user message, without sending on picker Enter.
                     start = len(captured)
-                    send('/prompts\r')
+                    send('/prompt user\r')
                     wait('Select a user prompt to prepare', start)
                     send('/Review notes\r')
-                    wait("/prompts send 'Review notes'")
-                    assert "/prompts send 'Review notes'" in screen.get(rows, ''), screen
+                    wait("/prompt user send 'Review notes'")
+                    assert "/prompt user send 'Review notes'" in screen.get(rows, ''), screen
                     send('more detail\r')
                     wait('Hello from MaiCore')
                     barrier('prompt-message')

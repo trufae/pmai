@@ -250,7 +250,7 @@ def main(binary):
                 send('\x7f' * len('nested draft'))
                 send('/subagents parent\r')
                 wait_until(lambda: '#2>' in screen[26] and 'ANSWER_BACKGROUND_REQUEST' in output())
-                send('/jobs focus main\r')
+                send('/job focus main\r')
                 wait_for('Messages go to this chat again.')
                 send('/subagents list\r')
                 wait_for('Agent conversations:')

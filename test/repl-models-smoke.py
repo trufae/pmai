@@ -185,9 +185,23 @@ def main():
                 wait_for('Model: openai::test.gguf')
                 assert requests.empty(), 'Completion started duplicate discovery requests'
                 print('PASS cold model cache: background discovery and live completion', flush=True)
+                # Switching starts discovery before either the picker or Tab needs it.
+                send('/provider use v1\n')
+                wait_for('Provider: v1')
+                assert next_request()[0] == '/v1/models'
+                send('/model\n')
+                wait_for('Select a model')
+                wait_for('split.gguf')
+                send('\x1b')
+                wait_for('> ')
+                send('/model spl\t\n')
+                wait_for('Model: v1::split.gguf')
+                send('/provider use openai\n')
+                wait_for('Provider: openai')
+                print('PASS provider switch warms picker and Tab', flush=True)
                 for provider, path in [('openai', '/models'), ('v1', '/v1/models'),
                                        ('completion', '/v1/models'), ('native', '/native/models')]:
-                    send(f'/models {provider}\n')
+                    send(f'/model list {provider}\n')
                     assert next_request() == (path, 'application/json', None)
                     if provider == 'native':
                         wait_for('name-only.gguf')
@@ -199,19 +213,19 @@ def main():
                         wait_for('test.gguf')
                     print(f'PASS model catalog {provider}', flush=True)
                 catalog['data'][0].update(capabilities=['tools', 'vision', 'thinking'], context_length=131072)
-                send('/models --tools --vision --context 128K test\n')
+                send('/model list --tools --vision --context 128K test\n')
                 assert next_request()[0] == '/models'
                 wait_for('1 of 1 models')
                 wait_for('Tools, Vision')
                 wait_for('128K')
-                send('/models --voice\n')
+                send('/model list --voice\n')
                 assert next_request()[0] == '/models'
                 wait_for('No matching models.')
                 print('PASS model feature, text and context filters', flush=True)
-                # /models refreshes the live cache, including a prompt already open.
+                # /model list refreshes the live cache, including a prompt already open.
                 catalog['data'] = [{'id': 'fresh.gguf', 'owned_by': 'llamacpp'}]
                 catalog['models'] = [{'model': 'fresh.gguf'}]
-                send('/models\n')
+                send('/model list\n')
                 assert next_request()[0] == '/models'
                 wait_for('Model')
                 wait_for('fresh.gguf')
@@ -244,13 +258,13 @@ def main():
                 wait_for('Model: openai::fresh.gguf')
                 wait_for('· openai::fresh.gguf ')
                 print('PASS refreshed, task, and provider-qualified model completion', flush=True)
-                send('/models unavailable\n')
+                send('/model list unavailable\n')
                 wait_for('Loading model')
                 assert next_request()[0] == '/unavailable/models'
                 # Submitting another command must leave cancellation usable,
                 # and apply the queued change after the cancelled task settles.
                 blocked_commands = [
-                    ('/models foreground', '/models', '\x03', '/foreground/models'),
+                    ('/model list foreground', '/model list', '\x03', '/foreground/models'),
                     (f'/mcp add --name cancelled -- http://127.0.0.1:{server.server_port}/blocked-mcp',
                      '/mcp', '/stop\n', 'mcp'),
                     ('/mcp enable blocked', '/mcp', '\x03', 'mcp'),
@@ -260,7 +274,7 @@ def main():
                     assert next_request()[0] == request_path
                     if index == 0:
                         send('\x1b[1;5C')
-                        wait_for('Agent switch queued until /models finishes.')
+                        wait_for('Agent switch queued until /model list finishes.')
                     value = 1001 + index
                     send(f'/set ctx.recent {value}\n')
                     wait_for(f'Queued until {name} finishes.')
@@ -271,14 +285,14 @@ def main():
                     wait_for(f'ctx.recent = {value}')
                 saved_servers = json.loads(config.read_text())['mcpServers']
                 assert len(saved_servers) == 1 and not saved_servers[0]['enabled'], saved_servers
-                print('PASS foreground /models and MCP: queued settings, Ctrl+C, /stop, cancelled configuration', flush=True)
-                send('/models foreground\n')
+                print('PASS foreground /model list and MCP: queued settings, Ctrl+C, /stop, cancelled configuration', flush=True)
+                send('/model list foreground\n')
                 assert next_request()[0] == '/foreground/models'
                 send('/edit input\n')
-                wait_for('Queued until /models finishes.')
+                wait_for('Queued until /model list finishes.')
                 for value in (2001, 2002):
                     send(f'/set ctx.recent {value}\n')
-                    wait_for('Queued until /models finishes.')
+                    wait_for('Queued until /model list finishes.')
                 send('catalog-draft')
                 wait_for('catalog-draft')
                 foreground_release.set()
@@ -294,14 +308,14 @@ def main():
                 wait_for('ctx.recent = 2002')
                 print('PASS foreground completion: ordered commands and preserved draft', flush=True)
                 for provider, timeout in [('drip', 1), ('stalled', 1)]:
-                    send(f'/models {provider}\n')
+                    send(f'/model list {provider}\n')
                     assert next_request()[0] == f'/{provider}/models'
                     wait_for(f'timed out after {timeout}s', timeout=timeout + 5)
                     print(f'PASS {provider} deadline', flush=True)
-                send('/models stalled\n')
+                send('/model list stalled\n')
                 assert next_request()[0] == '/stalled/models'
                 send('\x03')
-                wait_for('cancelled /models')
+                wait_for('cancelled /model list')
                 send('/model changed.gguf\n')
                 wait_for('· openai::changed.gguf ')
                 send('/model -chat chat-only.gguf\n')
@@ -323,10 +337,10 @@ def main():
                 send('/export --context json context.json\n')
                 wait_for('Exported JSON')
                 foreground_release.clear()
-                send('/models foreground\n')
+                send('/model list foreground\n')
                 assert next_request()[0] == '/foreground/models'
                 send('/set ctx.recent 3000\n')
-                wait_for('Queued until /models finishes.')
+                wait_for('Queued until /model list finishes.')
                 send('\x04')
                 # macOS terminal restoration waits for pending PTY output to drain.
                 deadline = time.monotonic() + 10

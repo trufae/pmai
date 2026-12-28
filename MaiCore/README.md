@@ -66,12 +66,12 @@ Add a remote provider with its API URL and key, then select a model:
 
 ```text
 /provider add myai https://api.example.com/v1 --api-key YOUR_API_KEY
-/models myai
+/model list myai
 /model myai::MODEL
 ```
 
 Replace the example URL and key with your provider's settings and choose `MODEL`
-from `/models`. For a local OpenAI-compatible server that needs no API key:
+from `/model list`. For a local OpenAI-compatible server that needs no API key:
 
 ```text
 /provider add local http://127.0.0.1:11434/v1
@@ -146,7 +146,7 @@ MLX requires an Apple silicon Mac. Its first inference downloads the selected
 MLX-ready Hugging Face repository; later requests reuse the cache. `HF_HOME` and
 `HF_HUB_CACHE` choose the cache location, and `HF_TOKEN` supplies authentication
 for gated models. You can also select an absolute local model directory with
-`/model mlx::/path/to/model`. `/models mlx` lists the presets without downloading
+`/model mlx::/path/to/model`. `/model list mlx` lists the presets without downloading
 weights. Remote URL and API-key overrides do not apply to these native providers;
 MLX authentication can instead be set on its own provider with `/edit provider ID`.
 
@@ -233,8 +233,9 @@ in the REPL, and `--no-stream` still disables model text streaming without hidin
 turn and tool activity. Normal output behavior remains the default.
 For ghadv, use `GHADV_AI='pmai --progress "$(cat)"'`.
 
-Inside the REPL, `/models` queries the current provider's model catalog and
-`/models PROVIDER` queries another registered provider without switching the
+Switching providers in the interactive REPL loads models in the background for the
+`/model` picker and Tab completion. `/model list` queries the current provider's model catalog and
+`/model list PROVIDER` queries another registered provider without switching the
 session. Use `/model NAME` to select a model for chat and all tasks, including
 side questions, or `/model -chat NAME` to change only the chat model. Both accept
 `PROVIDER::MODEL` and support Tab completion. Task selectors are flags under
@@ -245,11 +246,11 @@ For llama.cpp or llamafile, use an OpenAI-compatible provider with a base URL
 such as `http://127.0.0.1:8080/v1`; omit the API key unless the server requires
 one. Model and voice discovery have a 15-second total deadline (or the
 provider's shorter configured timeout), independent of the longer inference
-timeout. Ctrl+C cancels `/models` and returns to the prompt. A server still
+timeout. Ctrl+C cancels `/model list` and returns to the prompt. A server still
 loading its model may return HTTP 503; retry after it is ready.
 
 For a ChatGPT subscription, add a provider with `/provider add chatgpt --kind chatgpt`,
-then `/provider login chatgpt` opens browser sign-in. `/models chatgpt` lists the
+then `/provider login chatgpt` opens browser sign-in. `/model list chatgpt` lists the
 account's available models; `/model chatgpt::MODEL` selects one for pmai's own
 agent and tools. No API key, custom endpoint, or Codex installation is needed.
 `/provider status chatgpt` shows the account and usage link; `/provider logout chatgpt`
@@ -336,17 +337,17 @@ customize one agent, create a separate prompt with `/prompt edit NAME`, then
 assign it with `/prompt use NAME`. With line-based input, bare `/prompt` prints
 the current instructions.
 
-`/prompts` opens the picker for reusable user messages. A selection prepares
-`/prompts send NAME [TEXT]` in the input so you can add arguments before
-sending. `/prompts list` prints saved and built-in user prompts. Use
-`/prompts show NAME` to read one, `/prompts edit NAME` to edit or create one
-in `$EDITOR`, or `/prompts add NAME TEXT` to save it from one line. A user prompt
+`/prompt user` opens the picker for reusable user messages. A selection prepares
+`/prompt user send NAME [TEXT]` in the input so you can add arguments before
+sending. `/prompt user list` prints saved and built-in user prompts. Use
+`/prompt user show NAME` to read one, `/prompt user edit NAME` to edit or create one
+in `$EDITOR`, or `/prompt user add NAME TEXT` to save it from one line. A user prompt
 with the same name as a built-in takes precedence.
 
 `$NAME [TEXT]` runs a named shortcut. For a user prompt or skill, `TEXT`
 fills `$ARGUMENTS` or follows the prompt text. A system prompt shortcut
 assigns that prompt to the agent before sending any `TEXT`. Use `$` or
-`/prompts catalog` to list shortcuts. See `doc/prompts.md` for prompt and
+`/prompt user catalog` to list shortcuts. See `doc/prompts.md` for prompt and
 agent configuration.
 
 `$qa [FOCUS]` checks the conversation and reviewed code with ten short questions
@@ -456,7 +457,7 @@ In the interactive REPL it starts immediately, alongside any running turn.
 Its answer appears in a labelled block as soon as the side question finishes;
 it is not added to the current chat. Multiple side questions can run at once.
 Ctrl+C cancels the most recently started run still in progress, then returns
-control to the remaining run. `/jobs kill PID` stops a specific run. Piped
+control to the remaining run. `/job kill PID` stops a specific run. Piped
 input remains sequential.
 
 `/copy` puts the last assistant reply on the system clipboard as plain text,
@@ -660,8 +661,8 @@ without a setup snapshot fall back to the current configuration and acquire a
 snapshot when saved; endpoints never recorded by an older version cannot be
 recovered. Switching between different setups waits until active agents finish.
 A chat is saved with the agents its runs started and their
-transcripts, so a reopened chat lists them under `/jobs tree`, `/jobs log
-PID` reads one, and `/jobs clear` drops them (see `doc/agents.md`). This also
+transcripts, so a reopened chat lists them under `/job tree`, `/job log
+PID` reads one, and `/job clear` drops them (see `doc/agents.md`). This also
 works for one-shot resumes. Finished agents retain their transcripts; agents
 left running or paused by a previous process appear as cancelled history and
 are never silently relaunched. The CLI retains the complete saved tree until
@@ -675,8 +676,8 @@ goes to an older chat and `/chat next` to a newer one, wrapping at either end.
 Chat, project, message, todo, and input-history entry indexes also accept negative
 numbers: `-1` is the last entry, `-2` the second-to-last. Chat indexes follow
 `/chat list all`, including archived chats, so `/chat use -1` or `pmai -r -1`
-selects the final chat in that list. `/projects open -1` selects the final project
-in `/projects`. Zero and positions beyond either end are invalid.
+selects the final chat in that list. `/project open -1` selects the final project
+in `/project list`. Zero and positions beyond either end are invalid.
 Use `/chat resume` to print a command you can paste into another terminal.
 It includes the project directory and the full chat ID, so you can run it
 from any directory. Use `/chat resume INDEX|ID|TITLE` for another saved chat.
@@ -727,7 +728,7 @@ task assignments, and other settings. If other saved agents still use it, reassi
 them with `/agent provider ID OTHER` or remove them with `/agent del ID` first.
 Other saved chats keep their connection snapshots; external logins are retained.
 `/provider edit [ID]` and `/agent edit [ID]` also accept the noun first, as does
-`/mcp edit` for `/edit mcps`. `/agents edit` also works.
+`/mcp edit` for `/edit mcps`. `/agent edit` also works.
 See `doc/edit.md` for everything `/edit` reaches.
 
 `/help` lists commands and the `$NAME [TEXT]` prompt/skill syntax. Use
@@ -773,7 +774,7 @@ that conversation in the CLI; no conversion or debug export is needed. The older
 `.pocketmai.json` extension remains supported.
 `@PID TEXT` sends one message to a running child agent. `@2,3,4 TEXT` or
 `@2 @3 @4 TEXT` sends the same message to several agents without changing
-focus; `/jobs tree` lists their process IDs. Each receives one copy at its
+focus; `/job tree` lists their process IDs. Each receives one copy at its
 next model turn, including paused agents after they resume. Repeated IDs are
 deduplicated, and an unknown or finished child recipient rejects the list.
 `/queue push @2,3,4 TEXT` uses the same addresses without starting a turn;
@@ -786,7 +787,7 @@ broadcast by default; explicit `@` addresses override it. The prompt shows
 `@*>` while enabled. The setting survives restarts; `/set ui.broadcast off`
 (the default) restores delivery to the focused agent. When no agents are
 active, `@main TEXT` still starts a chat turn.
-`/jobs focus PID` chooses one agent until `/jobs focus main`. When a tool asks for
+`/job focus PID` chooses one agent until `/job focus main`. When a tool asks for
 approval the question is printed above the prompt and answered with `y`, `a`,
 `n`, `e`, or `c` at the same prompt; any other line stays an ordinary message
 and the question keeps waiting. Piped input keeps the one-line-at-a-time REPL,
@@ -799,13 +800,13 @@ Child agents print as they work, in blocks rather than character by character,
 every line prefixed with the child's pid (`agent#3 │ …`, `agent#3 → tool …`,
 `agent#3 ↲ done …`) so two children working at once stay apart. `ui.subagents`
 picks how much: `all` (replies and tool calls), `tools` (tool calls only),
-`stats` (one line per model turn), or `none`. `/jobs` shows a compact tree with
+`stats` (one line per model turn), or `none`. `/job` shows a compact tree with
 colored states, aligned elapsed time, turns, tools, tokens, and task/activity
 details. Narrow terminals use two lines per job. `/view jobs` opens the same
 table in a buffer-mode pane and refreshes every two seconds, including elapsed
 time while agents wait for a model. Use Tab to focus it and Enter for fullscreen.
 The heading counts active, waiting, and finished jobs, and
-`/jobs tree` ends with a `Total:` row summing the turns, tools, and tokens
+`/job tree` ends with a `Total:` row summing the turns, tools, and tokens
 of the whole tree. When a turn ends the REPL prints
 `✓ took 5s and 1.2k tok · avg 42.1 tok/s` in cyan, or `✗ took 5s` in red
 when it failed or was cancelled. Average speed divides received answer tokens
@@ -1048,7 +1049,7 @@ message there. The new tab is named from the message. `/tab fork TITLE` creates
 a titled copy without sending a message. `/sessions` opens a clickable sidebar
 with the current chat, its subagent tree, and live process states. Use
 `/sessions pick` to switch with the keyboard picker, or `/sessions off` to close
-the sidebar. `/agents` lists saved agent definitions.
+the sidebar. `/agent list` shows saved agent definitions.
 
 `/msg log short` lists the first paragraph of every message with its original
 number and message ID; 📌 marks pinned messages. `/msg pin NUMBER` pins any message, including
@@ -1884,31 +1885,30 @@ An agent definition is a saved setup — provider, model, system prompt, tool se
 and limits — that people switch between with `/agent use ID`. Each one carries a
 `description` saying what it is for, which a delegating model also reads when it
 picks an agent for a task, and an `enabled` flag that parks a setup without
-deleting it. `/agents` groups definitions into ACP agents, local pmai agents
+deleting it. `/agent list` groups definitions into ACP agents, local pmai agents
 (including those using remote model providers), and task agents, sorting IDs
 alphabetically within each group. Assigned task agents appear once in the task
 group, with their task names. Colors distinguish the groups and the current and
 disabled agents; redirected output stays plain text. Each entry shows its purpose
-and provider/model; `/agents show ID` shows full settings, including the URL.
-`/agents describe ID TEXT` sets the purpose separately from its instructions;
-omit TEXT to read it. `/agents enable|disable ID` parks or enables a definition.
+and provider/model; `/agent show ID` shows full settings, including the URL.
+`/agent describe ID TEXT` sets the purpose separately from its instructions;
+omit TEXT to read it. `/agent enable|disable ID` parks or enables a definition.
 
-A running instance of a definition is a process with a **pid**. `/jobs` (or
-`/jobs tree`) draws them, `/jobs log PID` prints one agent's own transcript,
-`/jobs pause PID` pauses the subtree after its current step, and
-`/jobs resume PID` lets it continue with any queued messages. In buffer mode,
-`/agents pause` and `/agents resume` open a picker when you omit the PID.
-`/jobs kill PID` cancels it and everything under it.
-`/job` aliases `/jobs`, and `/agent` aliases `/agents`. Bare `/agent` and
-`/agents` list definitions only. The former `/agents tree|log|stop|continue|kill|focus|clear`
-commands still work as compatibility aliases; `/help jobs` describes process control.
+A running instance of a definition is a process with a **pid**. `/job` (or
+`/job tree`) draws them, `/job log PID` prints one agent's own transcript,
+`/job pause PID` pauses the subtree after its current step, and
+`/job resume PID` lets it continue with any queued messages. In buffer mode,
+`/agent pause` and `/agent resume` open a picker when you omit the PID.
+`/job kill PID` cancels it and everything under it.
+`/agent list` shows saved definitions. The former `/agent tree|log|stop|continue|kill|focus|clear`
+commands still work as compatibility aliases; `/help job` describes process control.
 Pausing waits at runtime boundaries; killing requests cancellation rather than
 sending an operating-system signal.
 Any agent that is allowed
 subagents can start more, so the result is a tree, bounded by
 `limits.maxSubagentDepth` and `limits.maxSubagents` across the whole tree. A
 child started when every slot is busy is not refused: it is registered as
-`queued`, shows as such in `/jobs tree`, and starts by itself, in order, when
+`queued`, shows as such in `/job tree`, and starts by itself, in order, when
 a sibling ends; `subagent_start` with `wait` false says `Queued researcher as #5`,
 and a blocking start simply waits its turn. A child that hits a run limit
 comes back to its parent as an error carrying whatever it said last, and the
@@ -1927,7 +1927,7 @@ Subagents are disabled by default: enable the `agents` tool group and set the
 agent's `limits.maxSubagents` above zero. `subagent_start` takes a three-part brief
 — `context`, `task`, and `output` — plus an optional `agent`, and waits for the
 answer unless `wait` is false. An optional `title` explains why the child is
-running in `/jobs` and `subagent_status`; it defaults to a summary of `task` and
+running in `/job` and `subagent_status`; it defaults to a summary of `task` and
 is saved with the job. The title stays visible alongside the current activity.
 `subagent_status` lists children, shows a nested tree with `tree: true`, or searches
 one child's context with `pid` and `recall`. `subagent_message` queues a follow-up
@@ -2179,13 +2179,13 @@ workspace. These are tool-level checks: `run_shell` and other tools retain their
 own permissions. `/help path` lists the commands.
 
 `/ps` lists the current chat's live main-agent shell commands with their OS
-PID, agent name, `/jobs` ID, elapsed time, start time, working directory, and
+PID, agent name, `/job` ID, elapsed time, start time, working directory, and
 command. Add `-a` to include all subagents, `-p` to show past commands with
 duration and exit status, or `-ap` for past commands from every agent.
 `/ps -k PID` kills a live command and its process group. It only accepts
 processes owned by this chat; a saved PID is never used to signal a process.
 Command records persist with the conversation and in exports, independently
-of transcript compaction and `/jobs clear`. Restored unfinished commands are
+of transcript compaction and `/job clear`. Restored unfinished commands are
 marked interrupted with unknown duration. `/help ps` describes the flags.
 Chats saved before command records existed recover their command history and
 durations from the available run-tool calls and results; missing PIDs and
@@ -2336,11 +2336,11 @@ advertises support and JSON emulation otherwise; it does not select XML.
 
 ### Browse model capabilities
 
-`/models [PROVIDER] [SEARCH]` refreshes the provider catalog and lists models alphabetically,
+`/model list [PROVIDER] [SEARCH]` refreshes the provider catalog and lists models alphabetically,
 with colored labels for declared Tools, Vision, Reasoning, Decision, Voice, and context size.
-Combine filters such as `/models ollama llama --tools --vision`, `/models --voice`, or
-`/models --context 128K`. Labels remain readable in redirected output and with `NO_COLOR`.
-Use `/help models` for the complete syntax.
+Combine filters such as `/model list ollama llama --tools --vision`, `/model list --voice`, or
+`/model list --context 128K`. Labels remain readable in redirected output and with `NO_COLOR`.
+Use `/help model` for the complete syntax.
 
 MaiCore's `ModelDescriptor` and `ModelCatalogFilter` share these semantics with PocketMai's
 full-screen model browser. The browser has feature pills, a context-size filter, bottom search,
@@ -2440,7 +2440,7 @@ snapshots. This can add local load or repeated uploads and provider charges.
 Only the final transcription is submitted. The OpenAI audio backend receives
 no chat vocabulary. Restart voice after changing settings.
 
-The voice process appears in `/subagents` and `/jobs`; `/subagents PID` opens its
+The voice process appears in `/subagents` and `/job`; `/subagents PID` opens its
 text conversation. Voice inherits the starting chat's instructions and tools,
 but keeps its own exchanges separate from text history and active text goals.
 `/chat context reset` in the starting chat also resets the active voice agent’s

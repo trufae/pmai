@@ -91,14 +91,14 @@ extension MaiCLI {
       }
     }
     guard !pids.isEmpty else {
-      throw REPLMessageError(message: "No active agents. /jobs tree lists the processes.")
+      throw REPLMessageError(message: "No active agents. /job tree lists the processes.")
     }
     var seen: Set<AgentPID> = []
     return try pids.compactMap { pid in
       guard seen.insert(pid).inserted else { return nil }
       guard let info = processes[pid] else {
         throw REPLMessageError(
-          message: "No agent #\(pid.rawValue). /jobs tree lists the running ones.")
+          message: "No agent #\(pid.rawValue). /job tree lists the running ones.")
       }
       guard info.externalSessionID == nil else {
         throw REPLMessageError(message: "ACP subagent #\(pid.rawValue) does not support direct messages; its parent assigns work.")
@@ -106,7 +106,7 @@ extension MaiCLI {
       guard allowFinished || info.depth == 0 || !info.state.isTerminal else {
         throw REPLMessageError(
           message:
-            "agent#\(pid.rawValue) (\(info.agentID)) has finished; /jobs log \(pid.rawValue) shows what it did."
+            "agent#\(pid.rawValue) (\(info.agentID)) has finished; /job log \(pid.rawValue) shows what it did."
         )
       }
       return info
@@ -359,7 +359,7 @@ extension MaiCLI {
 
     @PID TEXT sends one message to a running agent. @2,3 TEXT or @2 @3 TEXT
     sends one copy to each recipient without changing focus; @main includes
-    the chat. /jobs tree lists PIDs. Unknown or finished child recipients
+    the chat. /job tree lists PIDs. Unknown or finished child recipients
     reject the list; repeated PIDs receive only one copy.
     @* TEXT reaches every active process in this session, including the running
     main chat, paused agents, and children waiting for a slot. It skips idle
@@ -369,7 +369,7 @@ extension MaiCLI {
     /set ui.broadcast on makes unaddressed messages (also /queue push TEXT)
     use @* by default; off restores the current focus. Explicit @addresses
     override this saved setting. Use @main TEXT to start an idle chat.
-    /jobs focus PID selects the target used when ui.broadcast is off.
+    /job focus PID selects the target used when ui.broadcast is off.
 
     A slash command after an address runs as a command with that recipient
     focused: @3 /msg last, @3 /continue, @* /stop, or @* /hey TEXT.

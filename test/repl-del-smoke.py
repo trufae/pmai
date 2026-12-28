@@ -202,7 +202,7 @@ for line in sys.stdin:
         document = root / 'notes.txt'
         document.write_text('A searchable note about zeppelins.\n')
         output = run(['/todo add Keep', '/todo add Discard', '/todo del 2', '/todo',
-                      '/prompts add disposable-user Some text', '/prompts del disposable-user',
+                      '/prompt user add disposable-user Some text', '/prompt user del disposable-user',
                       '/prompt add disposable-system Some rules', '/prompt del disposable-system',
                       '/agent add disposable-agent', '/agent del disposable-agent',
                       '/vdb index notes.txt', '/vdb del notes.txt', '/vdb status',

@@ -50,7 +50,7 @@ extension MaiCLI {
           let account = try await ChatGPTAuth.shared.finishSignIn(
             attempt, callback: callback, store: store)
           await terminal.line(
-            "You're using your ChatGPT plan: \(account.label)\nManage usage: https://chatgpt.com/settings/usage\n/models \(provider.id) lists available models; /model \(provider.id)::MODEL selects one."
+            "You're using your ChatGPT plan: \(account.label)\nManage usage: https://chatgpt.com/settings/usage\n/model list \(provider.id) lists available models; /model \(provider.id)::MODEL selects one."
           )
         } catch {
           listener.cancel()

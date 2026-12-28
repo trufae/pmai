@@ -61,8 +61,8 @@ extension MaiCLI {
       "/voice mute", "/voice unmute", "/voice status", "/voice help",
       "/model -voice ", "/help voice",
       "/subagents next", "/subagents prev", "/btw ", "/hey", "/hey ", "/help hey", "/then ", "/unthen",
-      "/help memory", "/help agents", "/help jobs", "/help ps", "/help chat", "/help edit", "/help tools",
-      "/agent acp list", "/agent acp add ", "/agents acp list",
+      "/help memory", "/help agent", "/help job", "/help ps", "/help chat", "/help edit", "/help tools",
+      "/agent acp list", "/agent acp add ",
       "/help remote", "/remote", "/remote serve", "/remote stop", "/remote qr",
       "/remote serve --protocol local", "/remote serve --protocol opentunnel", "/remote serve --protocol forwiroh", "/remote serve --protocol openai",
       "/remote list", "/remote pair ", "/remote connect ", "/remote disconnect",
@@ -72,8 +72,8 @@ extension MaiCLI {
       "/box", "/box create", "/box status", "/box on", "/box off", "/box start",
       "/box stop", "/box diff", "/box apply", "/box shell", "/box destroy", "/box rebuild",
       "/box share-home", "/box create --share-home",
-      "/help projects", "/projects", "/projects list", "/projects open ",
-      "/projects rename ", "/projects tint ", "/projects del ", "/projects info ",
+      "/project open ",
+      "/project rename ", "/project info ",
       "/memory", "/memory edit", "/memory learn", "/memory learn --all", "/memory add ",
       "/memory clear", "/memory on", "/memory off", "/memory scope none",
       "/memory scope project", "/memory scope all", "/edit memory", "/edit memory-prompt",
@@ -147,7 +147,7 @@ extension MaiCLI {
       "/path symlinks ask", "/path symlinks deny", "/path symlinks allow",
       "/path hidden ask", "/path hidden deny", "/path hidden allow",
       "/model auto", "/model -chat auto", "/edit auto",
-      "/models ", "/provider ", "/provider list", "/provider use ", "/provider add ", "/provider del ", "/provider rename ",
+      "/model list ", "/provider ", "/provider list", "/provider use ", "/provider add ", "/provider del ", "/provider rename ",
       "/scan", "/scan --help", "/help scan", "/provider scan ",
       "/provider edit", "/edit provider",
       "/provider add local-apple --kind apple",
@@ -155,21 +155,21 @@ extension MaiCLI {
       "/provider login ", "/provider logout ", "/provider status ",
       "/help provider",
       "/agent default ", "/agent effort ",
-      "/prompts",
+      "/prompt user",
       "/prompt",
       "/prompt list", "/prompt show", "/prompt show ", "/prompt add ", "/prompt set ", "/prompt edit ",
-      "/prompt del ", "/prompt use ", "/help prompts", "/prompts list", "/prompts show ",
-      "/prompts send ", "/prompts add ", "/prompts edit ", "/prompts del ", "/edit user ", "/edit system ",
-      "/agent", "/agents", "/agents list", "/agents describe ", "/agents enable ",
-      "/agents disable ", "/agents pause ", "/agents resume ",
-      "/agent edit", "/agents edit",
+      "/prompt del ", "/prompt use ", "/help prompt", "/prompt user list", "/prompt user show ",
+      "/prompt user send ", "/prompt user add ", "/prompt user edit ", "/prompt user del ", "/edit user ", "/edit system ",
+      "/agent", "/agent list", "/agent describe ", "/agent enable ",
+      "/agent disable ", "/agent pause ", "/agent resume ",
+      "/agent edit",
       "/ps", "/ps -a", "/ps -p", "/ps -ap", "/ps -k ",
       "/view", "/view toggle", "/view off", "/view current", "/view main", "/view pins", "/view log", "/view todo", "/view jobs", "/view iconlog", "/view thinking", "/view voice", "/view tools",
       "/view todo global",
       "/view tools ", "/view prompt ", "/view history", "/view diffs", "/view forks", "/view agents", "/view agent ", "/view clear", "/help view",
-      "/job", "/jobs", "/jobs tree", "/jobs stop ", "/jobs continue ", "/jobs clear", "/jobs log ",
-      "/jobs pause ", "/jobs resume ", "/jobs kill ", "/jobs focus ",
-      "/jobs focus main", "/queue", "/queue push ", "/queue force", "/queue pop", "/queue del",
+      "/job", "/job tree", "/job stop ", "/job continue ", "/job clear", "/job log ",
+      "/job pause ", "/job resume ", "/job kill ", "/job focus ",
+      "/job focus main", "/queue", "/queue push ", "/queue force", "/queue pop", "/queue del",
       "/queue edit", "/queue edit last", "/queue clear", "/queue squash",
       "/help queue", "/help export", "/help import", "/export archive ", "/import ",
       "/export txt ", "/export markdown ", "/export html ", "/export json ", "/export debug ",
@@ -254,7 +254,6 @@ extension MaiCLI {
       values.append("/agent use \(agent.id)")
       values.append("/agent show \(agent.id)")
       values.append("/agent edit \(agent.id)")
-      values.append("/agents edit \(agent.id)")
       values.append("/edit agent \(agent.id)")
       values.append("/agent default \(agent.id)")
       values += REPLModelCatalog.taskPrefixes.map { $0 + agent.id }
@@ -268,7 +267,7 @@ extension MaiCLI {
       values.append("/edit \(name)")
     }
     for provider in configuration?.providers ?? [] {
-      values.append("/models \(provider.id)")
+      values.append("/model list \(provider.id)")
       for prefix in REPLModelCatalog.commandPrefixes {
         values.append("\(prefix)\(provider.id)::")
       }
@@ -298,12 +297,12 @@ extension MaiCLI {
       if entry.kind != .skill { values.append("/view prompt $\(entry.commandName)") }
     }
     for prompt in messagePrompts(configuration ?? .init()) {
-      values.append("/prompts send \(shellQuote(prompt.name)) ")
-      values.append("/prompts show \(prompt.name)")
+      values.append("/prompt user send \(shellQuote(prompt.name)) ")
+      values.append("/prompt user show \(prompt.name)")
     }
     for name in (configuration?.prompts?.user ?? [:]).keys.sorted() {
-      values.append("/prompts edit \(name)")
-      values.append("/prompts del \(name)")
+      values.append("/prompt user edit \(name)")
+      values.append("/prompt user del \(name)")
       values.append("/edit user \(name)")
     }
     var groupNames = Set(workspace.chats.flatMap(\.primaryAgent.toolGroupNames))

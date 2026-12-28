@@ -758,7 +758,7 @@ actor TerminalWriter {
       let label = TerminalListPicker.singleLine(name)
       let detail = summary.isEmpty ? "" : " · " + summary
       return "\(process.pid) \(label) " + paint(outcome, role: color)
-        + detail + "  ·  /jobs log \(process.pid.rawValue)"
+        + detail + "  ·  /job log \(process.pid.rawValue)"
     }
     disclosure("🤖 " + (lines.count == 1 ? "Agent update" : "\(lines.count) agent updates"),
       text: lines.joined(separator: "\n"))

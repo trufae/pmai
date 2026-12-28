@@ -636,7 +636,7 @@ def main(binary):
                 send('CHILD_REQUEST\r')
                 chunks.put('CHILD_INITIAL\n')
                 wait_for('CHILD_INITIAL')
-                send('/jobs focus main\r')
+                send('/job focus main\r')
                 wait_for('Messages go to this chat again.')
                 send('/view View child\r')
                 wait_for('── view: View child #')
@@ -647,13 +647,13 @@ def main(binary):
                 send('\r')
                 wait_for('Jobs:')
                 assert 'View child' in top() and 'TOKENS' in top(), screen
-                send(f'/jobs pause {child_pid}\r')
+                send(f'/job pause {child_pid}\r')
                 wait_for('Paused')
                 deadline = time.monotonic() + 15
                 while not re.search(rf'#{child_pid} View child\s+paused\s', top()):
                     assert time.monotonic() < deadline, screen
                     read_for(.05)
-                send(f'/jobs resume {child_pid}\r')
+                send(f'/job resume {child_pid}\r')
                 wait_for('Continued')
                 deadline = time.monotonic() + 15
                 while not re.search(rf'#{child_pid} View child\s+run\s', top()):
@@ -679,13 +679,13 @@ def main(binary):
                 send('/view pins\r')
                 wait_for('── view: pinned messages')
                 assert 'READ_ANSWER' in top() and 'CHILD_BACKGROUND' not in top(), screen
-                send(f'/jobs focus {child_pid}\r')
+                send(f'/job focus {child_pid}\r')
                 wait_for('Messages go to agent#')
                 send('/view log\r')
                 wait_for('── view: message log')
                 assert 'user: CHILD_REQUEST' in top() and 'assistant: CHILD_INITIAL' in top(), screen
                 assert 'CHILD_BACKGROUND' not in top(), screen  # Only the reply's first line.
-                send('/jobs focus main\r')
+                send('/job focus main\r')
                 wait_for('Messages go to this chat again.')
                 assert 'user: CHILD_REQUEST' not in top(), screen
                 resize(60, 120)
@@ -699,21 +699,21 @@ def main(binary):
                 chunks.put('SECOND_OUTPUT\n')
                 chunks.put(None)
                 wait_for('✓ took')
-                send('/jobs focus main\r')
+                send('/job focus main\r')
                 wait_for('Messages go to this chat again.')
                 # Both agents' retained conversations can exceed the old split height.
                 drag_separator(30)
                 assert 'CHILD_BACKGROUND' in top() and 'SECOND_OUTPUT' in top(), screen
                 assert '── chat:' not in top(), screen
                 drag_separator(12)
-                send(f'/jobs focus {child_pid}\r')
+                send(f'/job focus {child_pid}\r')
                 wait_for('Messages go to agent#')
                 send('\t')
                 wait_for('view focused')
                 send('g\t')
                 read_for()
                 assert f'── agent:{child_pid} ──' not in top() and 'SECOND_OUTPUT' in top(), screen
-                send('/jobs focus main\r')
+                send('/job focus main\r')
                 wait_for('Messages go to this chat again.')
                 send('/view off\r')
                 read_for()

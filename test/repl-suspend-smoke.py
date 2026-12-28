@@ -131,15 +131,11 @@ elif action == 'fail':
             # inferred from longer candidates must appear only once in the menu.
             # Clear drafts with Ctrl+W: Ctrl+C can cancel a preceding command
             # whose result was printed before its foreground task finished.
-            for prefix, options in (
-                ('/model', ('/model', '/models', '/model')),
-                ('/edit memory', ('memory', 'memory-prompt', 'memory')),
-            ):
-                send(prefix.encode())
-                for option in options:
-                    send(b'\t')
-                    wait_for(f'\x1b[97;44m{option}\x1b[0m')
-                send(b'\x17' * len(prefix.split()))
+            send(b'/edit memory')
+            for option in ('memory', 'memory-prompt', 'memory'):
+                send(b'\t')
+                wait_for(f'\x1b[97;44m{option}\x1b[0m')
+            send(b'\x17\x17')
             send(b'/model \t')
             wait_for('-approval\x1b[0m')
             send(b'\x17\x17')
@@ -197,13 +193,6 @@ elif action == 'fail':
                         wait_for(f'\x1b[97;44m{option}\x1b[0m')
                     send(b'\r')
                     wait_for('Set tool.calling = automatic')
-                send(b'/model\x1b[Z')
-                wait_for('\x1b[97;44m/models\x1b[0m')
-                send(b'\x1b[Z')
-                wait_for('\x1b[97;44m/model\x1b[0m')
-                send(b's\x1b[Z')
-                wait_for('/models \x1b[0m')
-                send(b'\x17')
             fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack('HHHH', 40, 100, 0, 0))
             send(b'/provider add list http://127.0.0.1:1/v1 --kind hello\r')
             wait_for("Provider 'list' saved.")

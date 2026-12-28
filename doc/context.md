@@ -491,11 +491,11 @@ These snapshots can lag actual spending and are advisory, never a spending cap.
 
 ## Model prices
 
-`/models` uses a Markdown table and omits metadata columns with no reported
-values; missing values in mixed catalogs stay blank. Both `/models` and the iOS
+`/model list` uses a Markdown table and omits metadata columns with no reported
+values; missing values in mixed catalogs stay blank. Both `/model list` and the iOS
 model picker display published USD input/output prices per **million** tokens,
 with cached-input and per-request rates when advertised.
-`/models --sort input` and `--sort output` sort known prices first; the iOS picker
+`/model list --sort input` and `--sort output` sort known prices first; the iOS picker
 has the same choices. `/usage` includes the selected model's cached price.
 A reported zero is free for that token category; missing, invalid, negative or
 dynamic rates remain unknown. Variable tiers are marked as base rates. These
@@ -508,7 +508,7 @@ The UI converts token rates to per-million units. See the
 [provider catalog schema](https://github.com/OpenRouterTeam/docs/blob/main/guides/overview/models.mdx).
 Direct providers that omit prices from `/models` remain unknown; pmai does not
 substitute another provider's prices or infer a price from a model name.
-`/models` refreshes the data on demand.
+`/model list` refreshes the data on demand.
 
 For an API endpoint without catalog prices, explicit rates can be supplied in
 that provider's `options.modelPricing`, keyed by exact model ID, using the same

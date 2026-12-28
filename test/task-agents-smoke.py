@@ -70,11 +70,11 @@ def main():
         # Startup selection must use the requested agent without changing the default.
         for flag in ('-a', '--agent'):
             for agent, model in [('bare', 'hello::original'), ('cheap', 'local::org/small:latest')]:
-                output = run(['/agents', '/model'], [flag, agent])
+                output = run(['/agent', '/model'], [flag, agent])
                 assert f'* {agent} —' in output, output
                 assert f'Chat: {model}' in output, output
                 assert config.read_bytes() == original, 'agent override changed defaults'
-        assert '* main —' in run(['/agents'])
+        assert '* main —' in run(['/agent'])
         special = json.loads(original)
         next(agent for agent in special['agents'] if agent['id'] == 'main')['model'] = 'a|*b*'
         config.write_text(json.dumps(special))
@@ -171,14 +171,14 @@ def main():
             ],
             'taskAgents': {'compact': 'z-task', 'approval': 'A-task', 'tool': 'A-task'},
         }))
-        output = run(['/agents describe main Helps with everyday questions.',
-                      '/set effort high', '/agents'])
+        output = run(['/agent describe main Helps with everyday questions.',
+                      '/set effort high', '/agent'])
         assert '* main — Helps with everyday questions.' in output, output
         assert 'Private operating instructions.' not in output, output
         saved_main = next(a for a in json.loads(config.read_text())['agents'] if a['id'] == 'main')
         assert saved_main['description'] == 'Helps with everyday questions.', saved_main
         assert saved_main['instructions'] == 'Private operating instructions.', saved_main
-        for command in ('/agents', '/agent', '/agents list', '/agent list'):
+        for command in ('/agent', '/agent list'):
             output = run([command])
             acp, local = output.split('ACP agents:', 1)[1].split('Local agents (pmai):', 1)
             local, tasks = local.split('Task agents:', 1)
@@ -189,9 +189,9 @@ def main():
             assert 'Summarizes conversation history.' in tasks, tasks
             assert 'Edits code through ACP.' in acp, acp
             assert '· current' in local and '· disabled' in local, local
-            assert '/agents describe ID TEXT' in output, output
+            assert '/agent describe ID TEXT' in output, output
             assert '\x1b' not in output, output
-        print('PASS /agents groups and sorts definitions, explains tasks, and preserves descriptions')
+        print('PASS /agent groups and sorts definitions, explains tasks, and preserves descriptions')
 
 
 if __name__ == '__main__':

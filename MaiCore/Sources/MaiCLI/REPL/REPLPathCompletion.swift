@@ -12,7 +12,7 @@ enum REPLPathCompletion {
 
   private static let patterns: [(NSRegularExpression, Bool, Bool)] = [
     (#"^(\s*\.\s+)(.*)$"#, true, false),
-    (#"^(\s*/projects\s+(?:open|switch|del)\s+)(.*)$"#, true, true),
+    (#"^(\s*/project\s+open\s+)(.*)$"#, true, true),
     (#"^(\s*/project\s+del\s+)(.*)$"#, false, true),
     (#"^(\s*/skills\s+import\s+(?:(?:--user|--project)\s+)?)(.*)$"#, true, false),
     (#"^(\s*/remote\s+pair\s+)(.*)$"#, true, false),

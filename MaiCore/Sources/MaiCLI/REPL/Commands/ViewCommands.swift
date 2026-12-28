@@ -80,7 +80,7 @@ extension MaiCLI {
     guard argument.hasPrefix("$") else { return argument }
     let parts = argument.dropFirst().split(maxSplits: 1, whereSeparator: \.isWhitespace)
     guard let name = parts.first, let entry = catalog.entry(named: String(name)), entry.kind != .skill else {
-      throw JSONRPCError.invalidParams("Unknown prompt '\(argument)'. See /prompts list and /prompt list.")
+      throw JSONRPCError.invalidParams("Unknown prompt '\(argument)'. See /prompt user list and /prompt list.")
     }
     let extra = parts.count > 1 ? String(parts[1]) : ""
     // Reserve $ARGUMENTS for the last reply, including when extra instructions follow the name.

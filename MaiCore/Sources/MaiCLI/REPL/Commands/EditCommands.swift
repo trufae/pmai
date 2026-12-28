@@ -195,7 +195,7 @@ extension MaiCLI {
           terminal: terminal)
       } else {
         await terminal.line(
-          "No prompt named '\(actionArgument)'. See /prompt list for system prompts or /prompts list for user prompts."
+          "No prompt named '\(actionArgument)'. See /prompt list for system prompts or /prompt user list for user prompts."
         )
       }
 

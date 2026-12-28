@@ -32,10 +32,10 @@ public struct CommandAliasStore: Sendable {
 
   /// Names implemented by pmai's frontends, even when unavailable on this host.
   public static let builtinNames: Set<String> = Set("""
-    alias unalias about agent agents app attach baseurl btw cd chat clear continue copy
-    cwd edit exit export fork help hey highlight history image import job jobs keys
-    last longhelp mcp mcps memory model models msg nothink path plugins project projects
-    prompt prompts provider providers ps pwd queue quit recover remote reply reset
+    alias unalias about agent app attach baseurl btw cd chat clear continue copy
+    cwd edit exit export fork help hey highlight history image import job keys
+    last longhelp mcp memory model msg nothink path plugins project
+    prompt provider ps pwd queue quit recover remote reply reset
     set shell skills stats stop subagents theme then thread todo tools unthen vdb version
     view voice
     """.split(whereSeparator: \.isWhitespace).map(String.init))

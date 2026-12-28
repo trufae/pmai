@@ -70,7 +70,7 @@ mess.
 | Identity | a string id (`researcher`) | a **pid** (`#4`) |
 | Lives in | `pmai.json` under `agents` | the `AgentSupervisor`, for one session |
 | Carries | description, provider, model, prompt, tools, limits | state, parent, transcript, usage, attention |
-| Listed by | `/agents list` | `/jobs tree` |
+| Listed by | `/agent list` | `/job tree` |
 
 A definition is also the unit people switch between: rather than changing
 provider, then model, then system prompt, then the tool set one command at a
@@ -85,8 +85,8 @@ a **preset**, and two fields exist for that role:
   hidden from pickers and never offered as a subagent. Deleting a setup you
   might want next week is worse than hiding it.
 
-Both are edited from every host: `/agents describe ID TEXT` and
-`/agents enable|disable ID` in the REPL and the same `MaiConfiguration` file
+Both are edited from every host: `/agent describe ID TEXT` and
+`/agent enable|disable ID` in the REPL and the same `MaiConfiguration` file
 the iOS app reads.
 
 ### Bare preset
@@ -103,7 +103,7 @@ Its `systemContext: false` setting suppresses runtime additions: memory,
 AGENTS.md, SOUL.md, working directory, reasoning guidance, and redaction guidance.
 Its automatic compaction is disabled. Other agents retain the existing context
 behavior when this setting is absent. The configured system prompt stays
-editable: `/edit agent bare` or the `bare` entry in `/prompts`. Existing edits,
+editable: `/edit agent bare` or the `bare` entry in `/prompt user`. Existing edits,
 disabling, and deletion with a retained named prompt survive startup.
 
 ### Planning preset
@@ -135,19 +135,19 @@ through its MCP bridge. Native tool restrictions belong to the external agent.
 
 Customize it through the same controls as any other agent: `/edit agent plan`,
 `/agent model plan MODEL`, `/agent provider plan PROVIDER`, and the `plan` system
-prompt in `/prompts`. Tool settings can be changed after selecting it. These
+prompt in `/prompt user`. Tool settings can be changed after selecting it. These
 edits persist. Startup adds the research tools to saved planners that still use
 the original tool selection and updates the original built-in prompt. You can
 disable the planner, or delete it while retaining its named prompt to prevent
 reinstallation.
 
 The process analogy is not decoration. `subagent_start` is fork+exec, `subagent_stop`
-is kill, `/jobs tree` is pstree, and a pid is short enough to type. One
+is kill, `/job tree` is pstree, and a pid is short enough to type. One
 definition can back many concurrent processes; a process always names the
 definition it was started from.
 
 `subagent_start` accepts an optional `title` explaining why that child is running,
-for example `"title": "Find the parser"`. `/jobs` and `subagent_status` show it
+for example `"title": "Find the parser"`. `/job` and `subagent_status` show it
 alongside the state and current activity. Without a title, or with a blank one,
 they use a summary of `task`. Titles are collapsed to one line of at most 60
 characters and saved with the job, so reopened chats keep them. The child's
@@ -193,7 +193,7 @@ makes a tree, not a two-level parent/child split:
 Depth is bounded by `limits.maxSubagentDepth` (default 5, with the main agent
 at depth 0). Unnamed workers inherit the ability to delegate unless their
 `tools` subset excludes the agent tools; named agents need their own `agents`
-tool group enabled. `/jobs` shows the full process hierarchy; `/agents` lists definitions.
+tool group enabled. `/job` shows the full process hierarchy; `/agent list` shows definitions.
 
 The turn, tool, token, and time budgets belong to one agent, not to its whole
 tree: every child receives a fresh `RunBudget` from its own definition, so a
@@ -291,13 +291,13 @@ before `/chat` and every other command, at exit, and after a one-shot run.
 with fresh pids, once per chat and session, without ever running them: a
 process that was still running when it was saved is listed as `killed` with
 "its run ended with the session that started it" as its reason. From there
-they are ordinary finished processes. `/jobs tree` lists them, `/jobs log
+they are ordinary finished processes. `/job tree` lists them, `/job log
 PID` and `subagent_status` with `log` read their transcripts, `subagent_result`
 explains that the answer is in the transcript rather than waiting, and `/chat
 info` counts them. pmai restores them as soon as a chat is opened — at start
 with `-r`, or on `/chat use` — and says so.
 
-Records are purged two ways. `/jobs clear` forgets the finished processes
+Records are purged two ways. `/job clear` forgets the finished processes
 and drops every record of the chat at the prompt that the table no longer
 holds, so what stays in the file is what the tree still shows. `/chat clear`
 drops them with the conversation, and forgets the finished
@@ -441,9 +441,9 @@ multistep work when the tool protocol permits prose before calls.
 ### Following up on a delegated task
 
 CLI job events show the chain of agents, for example `/root/coder/verifier`.
-Two instances can have the same path. Use the pid from `/jobs` or
+Two instances can have the same path. Use the pid from `/job` or
 `subagent_status` to address one of them. Use `/view jobs` to watch the tree
-or `/jobs focus 3` to switch to job #3.
+or `/job focus 3` to switch to job #3.
 
 For a plan shared across turns, `todo_list({"pending":true})` keeps the
 original item numbers. Give each worker a task and the relevant facts. Use
@@ -499,7 +499,7 @@ The supervisor keeps one **attention** slot per pid:
 
 Approvals set the slot *before* the approval handler is consulted and clear it
 after, so a process blocked on a synchronous prompt still shows as
-`approve?` in `/jobs tree`.
+`approve?` in `/job tree`.
 
 Hosts observe `AgentSupervisor.events`, an `AsyncStream<AgentSupervisorEvent>`.
 pmai prints a line when a background process raises attention; PocketMai can
@@ -523,7 +523,7 @@ editable until they are read: `discardLastQueuedMessage`, `discardQueuedMessage(
 and `clearQueuedMessages` back `/queue pop`, `/queue del`, and `/queue clear`, and
 `AgentProcessInfo.queuedMessages` shows the count in a listing.
 
-In the interactive CLI, use the process IDs from `/jobs tree` to steer
+In the interactive CLI, use the process IDs from `/job tree` to steer
 several agents at once without changing focus:
 
 ```text
@@ -536,7 +536,7 @@ several agents at once without changing focus:
 
 Each selected process receives its own copy at its next model turn. These
 addresses work at any depth in the agent tree, including paused agents (which
-read their queue after `/jobs continue PID`) and children waiting for a slot.
+read their queue after `/job continue PID`) and children waiting for a slot.
 `@#2` and `@agent#2` are aliases for `@2`; `@main`, `@chat`, and `@0` address
 the current chat. Repeated IDs or aliases receive only one copy. The CLI
 checks the whole recipient list first: an unknown PID, a finished child, a
@@ -634,7 +634,7 @@ the complete saved history even when the conversation pane shows a bounded windo
 `/view todo` shows the current project's shared todo list using the same numbering,
 counts, and checkboxes as `/todo`. It refreshes as commands and tools run.
 
-`/view jobs` shows the same compact process tree as `/jobs`, refreshed every two
+`/view jobs` shows the same compact process tree as `/job`, refreshed every two
 seconds. States use theme colors; rows show elapsed time, turns, tools, tokens,
 and task/activity details. The heading counts active, waiting, and finished jobs.
 Narrow panes use two lines per job. Scrolling stays anchored during updates;
@@ -720,7 +720,7 @@ started #4, and #4 has one child. Scroll the row with the mouse wheel or click
 The tree shows process states and marks the session receiving input. Use
 `/sessions off` to close it or `/sessions pick` to switch with the keyboard
 picker. `/sessions list` prints the tree. `/sessions PID`, `/sessions main`,
-and `/jobs focus PID` also select a thread.
+and `/job focus PID` also select a thread.
 `/subagents parent`, `next`, and `prev` navigate the tree. Finished agents remain
 selected, and sending another message starts another turn with their existing
 history. `/copy`, `/last`, `/continue`, and transcript actions such as
@@ -731,7 +731,7 @@ require that agent's turn to have finished. Chat management commands such as
 Alt+1 through Alt+9 select slots, and Ctrl+Left/Right cycle through them without
 submitting the draft. Extended keyboard protocols also support
 Ctrl+Tab/Ctrl+Shift+Tab for sessions and Ctrl+1 through Ctrl+9 for chat tabs.
-Session slots follow PID order and change when `/jobs clear` removes jobs.
+Session slots follow PID order and change when `/job clear` removes jobs.
 
 The status strip uses one cell per agent: the selected slot number, `●` for a
 running agent, `.` for an idle or finished agent, `‖` for a paused agent, and
@@ -746,43 +746,43 @@ the task that was running when it was saved.
 
 ## Commands
 
-`/agents` and `/agent` manage definitions; `/jobs` and `/job` manage processes.
-The former `/agents` and `/agent` runtime subcommands remain compatibility
-aliases. `/longhelp agents` and `/longhelp jobs` document each command family.
+`/agent` manages definitions and `/job` manages processes.
+The former `/agent` runtime subcommands remain compatibility
+aliases. `/longhelp agent` and `/longhelp job` document each command family.
 
-In buffer mode, omit the PID from `/agents pause` or `/agents resume` to
-pick an eligible subagent. The same picker works with `/jobs`.
+In buffer mode, omit the PID from `/agent pause` or `/agent resume` to
+pick an eligible subagent. The same picker works with `/job`.
 
 The tree includes running, queued, paused, finished, and restored records.
 Existing state labels (`run`, `paused`, `queued`, `done`, `failed`, `killed`,
 `stopped`, `approve?`, `input?`, and `blocked`) remain unchanged. Pausing a child
 holds it and its descendants after their current step; killing requests
 cancellation, rather than sending SIGKILL. The main chat cannot be paused with
-`/jobs stop`; Ctrl+C cancels the most recently started shell turn. Restored
+`/job stop`; Ctrl+C cancels the most recently started shell turn. Restored
 tasks never resume automatically; conversations saved with runtime settings
 can start a new turn when selected.
 
 ```
-/agents                       saved definitions only (/agent is an alias)
-/agents list                  same as /agents
-/jobs                         running and saved process tree (/job is an alias)
-/jobs tree                    same as /jobs; `tok` adds up every model call's input and output,
+/agent                       pick a primary agent in buffer mode
+/agent list                  list saved definitions
+/job                         running and saved process tree
+/job tree                    same as /job; `tok` adds up every model call's input and output,
                               as a provider bills them, and `~` marks counts estimated from text
                               length because the provider reported none
-/agents use ID                switch this chat to a setup
-/agents describe ID TEXT      set the purpose a model reads when picking
-/agents enable|disable ID     park a setup without deleting it
+/agent use ID                switch this chat to a setup
+/agent describe ID TEXT      set the purpose a model reads when picking
+/agent enable|disable ID     park a setup without deleting it
 /agent add NAME MODEL GROUPS PROMPT   save a setup in one line (see doc/prompts.md)
 /agent tools|model|prompt|provider ID VALUE   change one saved setup
 /agent del ID                 drop a setup; subagent lists and the default follow
 /edit agent [ID]              edit a setup as JSON in $EDITOR
-/jobs log PID                 that process's transcript, saved ones included
-/jobs pause [PID]             pause a subtree after its current step (also /agents pause)
-/jobs resume [PID]            resume that subtree (also /agents resume)
-/jobs kill PID [REASON]       cancel a process and everything under it
-/jobs clear                   forget finished processes, and drop the ones saved with
+/job log PID                 that process's transcript, saved ones included
+/job pause [PID]             pause a subtree after its current step (also /agent pause)
+/job resume [PID]            resume that subtree (also /agent resume)
+/job kill PID [REASON]       cancel a process and everything under it
+/job clear                   forget finished processes, and drop the ones saved with
                               this chat; the tree keeps only running ones
-/jobs focus [PID|main]        switch input and the buffer to a conversation
+/job focus [PID|main]        switch input and the buffer to a conversation
 /sessions [list|pick|off|PID|main]  browse or switch sessions in the current tab
 /subagents fork [--empty] [TITLE]   fork into an idle child and switch to it
 /thread [MESSAGE]             start a child with pins and the last message
@@ -821,7 +821,7 @@ can start a new turn when selected.
 /continue                         run a paused, failed, or cancelled task on from where it stopped
 /edit delegation                  edit the brief template
 /edit worker                      edit the derived worker's instructions
-/prompts catalog                  lists templates and prompt shortcuts
+/prompt user catalog                  lists templates and prompt shortcuts
 ```
 
 Turning delegation on with no subagent budget would silently do nothing, so

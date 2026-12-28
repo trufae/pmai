@@ -132,10 +132,10 @@ extension MaiCLI {
         .map { REPLCommandPicker.Item(shellQuote($0.id), $0.id, edit: writable ? "edit \($0.id)" : nil) }
       return REPLCommandPicker(title: "Select a provider to remove", action: action, items: items)
 
-    case ("/agent", ""), ("/agent", "use"), ("/agents", "use"),
-      ("/agent", "default"), ("/agents", "default"), ("/agent", "describe"), ("/agents", "describe"),
-      ("/agent", "enable"), ("/agents", "enable"), ("/agent", "disable"), ("/agents", "disable"),
-      ("/agent", "del"), ("/agents", "del"):
+    case ("/agent", ""), ("/agent", "use"),
+      ("/agent", "default"), ("/agent", "describe"),
+      ("/agent", "enable"), ("/agent", "disable"),
+      ("/agent", "del"):
       let selecting = action.isEmpty || action == "use"
       let agents = (configuration?.agents ?? []).filter { agent in
         switch action {
@@ -158,7 +158,7 @@ extension MaiCLI {
       return systemPromptPicker(action == "del" ? .del : .use, session: session,
         configuration: configuration, writable: writable)
 
-    case ("/prompts", ""), ("/prompts", "show"), ("/prompts", "send"):
+    case ("/prompt user", ""), ("/prompt user", "show"), ("/prompt user", "send"):
       let config = configuration ?? .init()
       let items = messagePrompts(config).map { prompt -> REPLCommandPicker.Item in
         let name = action == "show" ? prompt.name : shellQuote(prompt.name)
@@ -170,7 +170,7 @@ extension MaiCLI {
         title: action == "show" ? "Select a user prompt to show" : "Select a user prompt to prepare",
         action: action == "show" ? "show" : "send", items: items)
 
-    case ("/prompts", "edit"), ("/prompts", "del"), ("/edit", "user"), ("/edit", "userprompt"):
+    case ("/prompt user", "edit"), ("/prompt user", "del"), ("/edit", "user"), ("/edit", "userprompt"):
       let config = configuration ?? .init()
       let names = action == "del" ? config.userPrompts.map(\.name) : editableUserPromptNames(config)
       let title = action == "del" ? "Select a user prompt to remove" : "Select a user prompt to edit"
@@ -205,7 +205,7 @@ extension MaiCLI {
       let items = servers.map { REPLCommandPicker.Item($0.id, "\($0.id)\($0.enabled ? "" : " · disabled")") }
       return REPLCommandPicker(title: title, action: action, items: items)
 
-    case ("/jobs", _), ("/job", _), ("/agent", _), ("/agents", _):
+    case ("/job", _), ("/agent", _):
       guard ["log", "pause", "resume"].contains(action) else { return nil }
       let control = AgentProcessAction(rawValue: action)
       let items = await runtime.supervisor.processes().filter { job in

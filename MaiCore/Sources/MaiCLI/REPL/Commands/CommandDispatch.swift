@@ -80,8 +80,8 @@ extension MaiCLI {
       && (try? shellWords(command[1]))?.first?.lowercased() == "scan") {
       return "Only the person at the REPL can start local provider discovery. /longhelp scan describes the command."
     }
-    if command.first == "/projects" {
-      return "Only the person at the REPL can switch or manage projects. /longhelp projects describes the commands."
+    if command.first == "/project" {
+      return "Only the person at the REPL can switch or manage projects. /longhelp project describes the commands."
     }
     if command.first == "/cat" {
       return "Use the Files tools for local files or web_fetch for URLs."
@@ -150,9 +150,8 @@ extension MaiCLI {
     editor: TerminalLineEditor? = nil,
     terminal: TerminalWriter
   ) async -> Bool {
-    let parts = input.split(maxSplits: 1, whereSeparator: \Character.isWhitespace).map(String.init)
-    let argument = parts.count > 1 ? parts[1].trimmingCharacters(in: .whitespacesAndNewlines) : ""
-    if let argument = jobsArgument(for: parts[0], argument: argument) {
+    let (name, argument) = splitSlashCommand(input)
+    if let argument = jobsArgument(for: name, argument: argument) {
       await handleJobsCommand(argument, runtime: runtime, terminal: terminal)
       return false
     }
@@ -166,16 +165,16 @@ extension MaiCLI {
       }
     }
 
-    // Keep noun-first edits on the same path as /edit TARGET, including the
-    // plural catalog commands. Existing prompt/skill/chat editors keep their
+    // Keep noun-first edits on the same path as /edit TARGET.
+    // Existing prompt/skill/chat editors keep their
     // own argument syntax.
     let editTargets = [
       "/provider": "provider",
-      "/agent": "agent", "/agents": "agent",
+      "/agent": "agent",
       "/mcp": "mcp",
     ]
     let editArguments = argument.split(maxSplits: 1, whereSeparator: \.isWhitespace)
-    if let target = editTargets[parts[0]], editArguments.first?.lowercased() == "edit" {
+    if let target = editTargets[name], editArguments.first?.lowercased() == "edit" {
       let rest = editArguments.count > 1 ? " " + editArguments[1] : ""
       await handleEditCommand(
         target + rest, session: &session, runtime: runtime, plugins: plugins,
@@ -185,7 +184,7 @@ extension MaiCLI {
       return false
     }
 
-    switch parts[0] {
+    switch name {
     case "/view":
       await terminal.line(
         "error: /view requires ui.mode=buffer. Run /set ui.mode buffer in an interactive terminal.",
@@ -202,7 +201,7 @@ extension MaiCLI {
     case "/about":
       await terminal.line(aboutMessage)
     case "/help", "/longhelp":
-      await showCommandHelp(argument, detailed: parts[0] == "/longhelp", terminal: terminal)
+      await showCommandHelp(argument, detailed: name == "/longhelp", terminal: terminal)
     case "/keys":
       await terminal.line(keysHelp)
     case "/cwd", "/pwd":
@@ -215,8 +214,8 @@ extension MaiCLI {
     #endif
     case "/remote":
       await terminal.line(remoteHelp)
-    case "/projects":
-      await terminal.line(projectsHelp)
+    case "/project":
+      await terminal.line(projectHelp)
     case "/path":
       await handlePathCommand(
         argument, runtime: runtime, configuration: &configuration,
@@ -229,7 +228,7 @@ extension MaiCLI {
         "off", session: &session, runtime: runtime, configuration: &configuration,
         configurationPath: services.configurationPath, terminal: terminal)
     case "/set", "/highlight":
-      let setting = parts[0] == "/highlight"
+      let setting = name == "/highlight"
         ? "ui.highlight " + (argument.isEmpty ? "none" : argument) : argument
       await handleSetCommand(
         setting,
@@ -279,7 +278,7 @@ extension MaiCLI {
       }
     case "/scan":
       await handleScanCommand(argument, terminal: terminal)
-    case "/models":
+    case "/model list":
       if ["--help", "-h"].contains(argument) {
         await terminal.line(REPLModelListOptions.usage)
         return false
@@ -343,7 +342,7 @@ extension MaiCLI {
         configuration: &configuration,
         configurationPath: services.configurationPath,
         terminal: terminal)
-    case "/prompts":
+    case "/prompt user":
       // Only the REPL loop can submit messages and apply shortcuts.
       switch await handlePromptsCommand(
         argument,
@@ -356,7 +355,7 @@ extension MaiCLI {
       case .handled:
         break
       case .send, .selectSystemPrompt:
-        await terminal.line("Use /prompts send NAME [TEXT] or $NAME [TEXT] at the chat prompt.")
+        await terminal.line("Use /prompt user send NAME [TEXT] or $NAME [TEXT] at the chat prompt.")
       }
     case "/prompt":
       await handlePromptCommand(
@@ -377,7 +376,7 @@ extension MaiCLI {
         terminal: terminal)
     case "/good", "/bad":
       await handleRatingCommand(
-        parts[0] == "/good" ? .good : .bad, argument: argument,
+        name == "/good" ? .good : .bad, argument: argument,
         session: &session, runtime: runtime, terminal: terminal)
     case "/msg":
       await handleMessageCommand(argument, session: &session, runtime: runtime, terminal: terminal)
@@ -414,7 +413,7 @@ extension MaiCLI {
       await handleModelCommand(
         argument, session: &session, runtime: runtime, configuration: &configuration,
         configurationPath: services.configurationPath, terminal: terminal)
-    case "/agents", "/agent":
+    case "/agent":
       await handleAgentCommand(
         argument,
         session: &session,
@@ -522,5 +521,19 @@ extension MaiCLI {
       await terminal.line("Unknown command. Type /help.")
     }
     return false
+  }
+}
+
+extension MaiCLI {
+  /// Use the same subcommands for interactive pickers and direct dispatch.
+  static func splitSlashCommand(_ input: String) -> (String, String) {
+    let parts = input.split(maxSplits: 2, whereSeparator: \.isWhitespace)
+    let name = String(parts[0])
+    guard parts.count > 1 else { return (name, "") }
+    let nested = (name == "/model" && parts[1] == "list") || (name == "/prompt" && parts[1] == "user")
+    let command = nested ? name + " " + parts[1] : name
+    let index = nested ? 2 : 1
+    guard parts.count > index else { return (command, "") }
+    return (command, input[parts[index].startIndex...].trimmingCharacters(in: .whitespacesAndNewlines))
   }
 }

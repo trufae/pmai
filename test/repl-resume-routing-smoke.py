@@ -164,7 +164,7 @@ def main():
                     process.stdin.close()
                     release_nested.set()
                     hold_nested.clear()
-            run(['/jobs tree'], ['-r', 'routed'])
+            run(['/job tree'], ['-r', 'routed'])
             resumed = json.loads(saved_path.read_text())
             assert len(resumed['subagents']) == 6
             assert all(r['state'] in ('completed', 'cancelled') for r in resumed['subagents'])

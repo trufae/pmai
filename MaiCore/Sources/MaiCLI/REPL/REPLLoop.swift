@@ -1683,7 +1683,7 @@ extension MaiCLI {
 
     private func refreshStatusLine() async {
       guard let screen else { return }
-      services.modelCatalog.select(session.profile.provider)
+      services.modelCatalog.select(session.profile.provider, runtime: runtime)
       let status = await statusLine()
       screen.setStatus(
         status.text, animating: status.animating, attention: modalPrompt(for: session.id) != nil,
@@ -1725,7 +1725,7 @@ extension MaiCLI {
     /// reads are refreshed here, while the thread is parked and cannot race.
     private func releaseReader(workspace: AgentChatWorkspace, duringForeground: Bool = false) async {
       let interactive = screen != nil || (isatty(STDIN_FILENO) != 0 && isatty(STDOUT_FILENO) != 0)
-      if interactive { services.modelCatalog.select(session.profile.provider) }
+      if interactive { services.modelCatalog.select(session.profile.provider, runtime: runtime) }
       guard loop.readerParked, !loop.readerEnded, !loop.exiting,
         !loop.drainingThen || duringForeground else { return }
       let git = LocalGitWorkspace(directory: AgentExecutionScope.directory)
@@ -1940,7 +1940,7 @@ extension MaiCLI {
     }
 
     /// Puts the agents saved with the chat at the prompt back in the process
-    /// table, once per chat and session, so `/jobs tree` and `/jobs log`
+    /// table, once per chat and session, so `/job tree` and `/job log`
     /// show what earlier runs started before the chat's next turn.
     private func restoreSavedSubagents() async {
       runtime.commandHistory.restore(session.commands)
@@ -1955,12 +1955,12 @@ extension MaiCLI {
       await runtime.supervisor.complete(pid)
       guard !restored.isEmpty else { return }
       await terminal.line(
-        "\(restored.count) agent\(restored.count == 1 ? "" : "s") from earlier runs of this chat: /jobs tree lists them, /jobs log PID reads one, /jobs clear drops them."
+        "\(restored.count) agent\(restored.count == 1 ? "" : "s") from earlier runs of this chat: /job tree lists them, /job log PID reads one, /job clear drops them."
       )
     }
 
     /// Drops the agents saved with the chat at the prompt that the process
-    /// table no longer holds, after `/jobs clear`. Answers how many went.
+    /// table no longer holds, after `/job clear`. Answers how many went.
     private func dropForgottenSubagents() async -> Int {
       let known = Set(await runtime.supervisor.processes().map(\.runID))
       var dropped = session.subagents.count
@@ -2599,7 +2599,7 @@ extension MaiCLI {
             "The turn running in '\(before.title)' finishes there; its reply lands in that chat.")
         } else {
           await terminal.note(
-            "The turn running in '\(before.title)' goes on without its chat; /jobs log \(turn.pid.rawValue) will show its reply, Ctrl+C cancels it."
+            "The turn running in '\(before.title)' goes on without its chat; /job log \(turn.pid.rawValue) will show its reply, Ctrl+C cancels it."
           )
         }
         return
@@ -2633,7 +2633,7 @@ extension MaiCLI {
         let request = try await runtime.taskRequest(.btw, from: request)
         let pid = await runtime.allocateProcess(
           agentID: request.agentID, task: "btw: \(text)")
-        await terminal.note("🤖 btw#\(pid.rawValue) started · Ctrl+C cancels it; /jobs kill \(pid.rawValue) stops it by ID")
+        await terminal.note("🤖 btw#\(pid.rawValue) started · Ctrl+C cancels it; /job kill \(pid.rawValue) stops it by ID")
         await beginTurn(request, process: pid, kind: .btw)
       } catch {
         await terminal.line("error: \(error.localizedDescription)", to: .standardError)
@@ -2651,7 +2651,7 @@ extension MaiCLI {
       }
       defer { echoInput() }
       if REPLRedirection.current != nil, target != .main || activeTurn != nil {
-        await terminal.note("Redirected prompts need an idle main chat; finish the current turn and use /jobs focus main.", tone: .error)
+        await terminal.note("Redirected prompts need an idle main chat; finish the current turn and use /job focus main.", tone: .error)
         return
       }
       switch target {
@@ -2681,7 +2681,7 @@ extension MaiCLI {
         }
       case .agent(let pid):
         guard let info = await runtime.supervisor.info(pid) else {
-          await terminal.note("No agent #\(pid.rawValue). /jobs tree lists the running ones.")
+          await terminal.note("No agent #\(pid.rawValue). /job tree lists the running ones.")
           return
         }
         if pid == chatProcessIDs[session.id] {
@@ -2690,7 +2690,7 @@ extension MaiCLI {
           return
         }
         guard info.externalSessionID == nil else {
-          await terminal.note("ACP subagent #\(pid.rawValue) is controlled by its parent. Direct messages are not supported; /jobs log shows its work and /jobs cancel requests cancellation.")
+          await terminal.note("ACP subagent #\(pid.rawValue) is controlled by its parent. Direct messages are not supported; /job log shows its work and /job cancel requests cancellation.")
           return
         }
         if pid == voicePID, loop.conversationTurns[pid] == nil {
@@ -2725,7 +2725,7 @@ extension MaiCLI {
           let waiting = await runtime.supervisor.queuedMessages(for: pid).count
           let when =
             await runtime.supervisor.isPaused(pid)
-            ? "it is paused, so /jobs continue \(pid.rawValue) delivers it"
+            ? "it is paused, so /job continue \(pid.rawValue) delivers it"
             : "delivered at its next model turn"
           await terminal.note("\(label) (\(waiting) waiting): \(when)")
         }
@@ -2960,15 +2960,15 @@ extension MaiCLI {
         switch loop.focus {
         case .main:
           await terminal.line(
-            "Messages go to this chat. /jobs focus PID sends them to a running agent.")
+            "Messages go to this chat. /job focus PID sends them to a running agent.")
         case .agent(let pid):
           await terminal.line(
-            "Messages go to agent#\(pid.rawValue). /jobs focus main returns to the chat.")
+            "Messages go to agent#\(pid.rawValue). /job focus main returns to the chat.")
         }
         return
       }
       guard let target = focusTarget(trimmed) else {
-        await terminal.line("Usage: /jobs focus <PID|main>")
+        await terminal.line("Usage: /job focus <PID|main>")
         return
       }
       switch target {
@@ -2981,7 +2981,7 @@ extension MaiCLI {
             : "Messages go to this chat again.")
       case .agent(let pid):
         guard let info = await runtime.supervisor.info(pid) else {
-          await terminal.line("No agent #\(pid.rawValue). /jobs tree lists the running ones.")
+          await terminal.line("No agent #\(pid.rawValue). /job tree lists the running ones.")
           return
         }
         guard info.depth > 0 else {
@@ -2999,20 +2999,20 @@ extension MaiCLI {
         loop.focus = .agent(pid)
         await refreshConversation()
         if info.externalSessionID != nil {
-          await terminal.line("Viewing ACP subagent #\(pid.rawValue). Its parent controls messages; /jobs cancel requests cancellation.")
+          await terminal.line("Viewing ACP subagent #\(pid.rawValue). Its parent controls messages; /job cancel requests cancellation.")
           return
         }
         await terminal.line(
           configuration?.ui.broadcast == true
             ? "Focus saved: agent#\(pid.rawValue). Broadcast is on; @\(pid.rawValue) TEXT addresses this agent."
-            : "Messages go to agent#\(pid.rawValue) (\(info.agentID)) until /jobs focus main; @main TEXT still reaches the chat."
+            : "Messages go to agent#\(pid.rawValue) (\(info.agentID)) until /job focus main; @main TEXT still reaches the chat."
         )
       }
     }
 
     private func forceQueue(_ pid: AgentPID, main: AgentPID) async {
       guard let info = await runtime.supervisor.info(pid) else {
-        await terminal.note("No agent #\(pid.rawValue). /jobs tree lists the running ones.")
+        await terminal.note("No agent #\(pid.rawValue). /job tree lists the running ones.")
         return
       }
       if await runtime.forceQueue(for: pid) {
@@ -4525,7 +4525,7 @@ extension MaiCLI {
         if let elsewhere {
           took += " · saved in '\(elsewhere)'"
         } else if !settled {
-          took += " · its chat was closed; /jobs log \(turn.pid.rawValue) shows the reply"
+          took += " · its chat was closed; /job log \(turn.pid.rawValue) shows the reply"
         }
         let destination = turn.kind == .conversation ? "agent:\(turn.pid.rawValue)"
           : (turn.kind == .chat || usesChatTabs ? "chat:\(turn.ownerChatID)" : nil)
@@ -4799,7 +4799,7 @@ extension MaiCLI {
       }
       let promptShortcut = !heredoc && loop.chatChop == nil && typed.hasPrefix("$")
       var text = typed
-      if promptShortcut { text = typed == "$" ? "/prompts catalog" : "/prompts " + typed.dropFirst() }
+      if promptShortcut { text = typed == "$" ? "/prompt user catalog" : "/prompt user " + typed.dropFirst() }
       if !heredoc, loop.chatChop == nil {
         if text == "👍" { text = "/good" }
         if text == "👎" { text = "/bad" }
@@ -4877,7 +4877,7 @@ extension MaiCLI {
       let commandFields = text.split(whereSeparator: \Character.isWhitespace).map(String.init)
       let metadataCommands = [
         "/help", "/longhelp", "/history", "/version", "/about", "/then", "/unthen", "/stop", "/hurry", "/view", "/highlight",
-        "/projects", "/project", "/box", "/git", "/remote", "/shell", "/exit", "/quit", "/fork", "/thread", "/sessions", "/subagents",
+        "/project", "/box", "/git", "/remote", "/shell", "/exit", "/quit", "/fork", "/thread", "/sessions", "/subagents",
       ]
       let chatNavigation =
         commandFields.first == "/chat"
@@ -5061,9 +5061,8 @@ extension MaiCLI {
         let config = configuration
         let discovery = await runForeground("/model") { [runtime, services, terminal] in
           do {
-            let models = try await runtime.availableModels(provider: provider)
+            let models = try await services.modelCatalog.pickerModels(for: provider, runtime: runtime)
             guard !Task.isCancelled else { return nil as [ModelDescriptor]? }
-            services.modelCatalog.store(models, for: provider)
             if models.isEmpty { await terminal.note("Provider '\(provider)' returned no models.") }
             return models
           } catch {
@@ -5130,14 +5129,14 @@ extension MaiCLI {
         name, argument: argument, session: session, workspace: workspace,
         configuration: configuration, runtime: runtime, services: services
       ) {
-        let ignoreCurrent = choices.action == "use" && ["/agent", "/agents"].contains(name)
+        let ignoreCurrent = choices.action == "use" && name == "/agent"
         guard let selected = await pickArgument(choices, ignoringCurrent: ignoreCurrent) else {
           await releaseIfIdle(workspace: workspace)
           return nil
         }
         argument = selected
-        if name == "/prompts", argument.hasPrefix("send ") {
-          editor.recoverInput("/prompts " + argument + " ")
+        if name == "/prompt user", argument.hasPrefix("send ") {
+          editor.recoverInput("/prompt user " + argument + " ")
           await releaseIfIdle(workspace: workspace)
           return nil
         }
@@ -5148,11 +5147,7 @@ extension MaiCLI {
     private func handleSlashCommand(
       _ text: String, promptShortcut: Bool, bareShortcut: Bool, echo: inout String?
     ) async -> Bool {
-      let command = text.split(maxSplits: 1, whereSeparator: \Character.isWhitespace)
-      let name = String(command[0])
-      let submittedArgument =
-        command.count > 1
-        ? command[1].trimmingCharacters(in: .whitespacesAndNewlines) : ""
+      let (name, submittedArgument) = splitSlashCommand(text)
       guard let argument = await resolveCommandArgument(
         name, submittedArgument: submittedArgument, promptShortcut: promptShortcut)
       else { return false }
@@ -5286,7 +5281,7 @@ extension MaiCLI {
         await releaseLocalInput()
         return false
       }
-      if name == "/prompts" {
+      if name == "/prompt user" {
         await handlePrompts(argument, shortcut: promptShortcut && !bareShortcut)
         return false
       }
@@ -5335,18 +5330,8 @@ extension MaiCLI {
         return await handleBox(argument)
       }
       #endif
-      if name == "/projects" {
-        await handleProjects(argument)
-        return false
-      }
       if name == "/project" {
-        await handleProjectCommand(
-          argument,
-          project: &project,
-          home: home,
-          store: store,
-          terminal: terminal)
-        await releaseIfIdle(workspace: workspace)
+        await handleProjects(argument)
         return false
       }
       // Summaries finish through the event loop, so submitted commands
@@ -5766,11 +5751,11 @@ extension MaiCLI {
         switch (cleared.count, dropped) {
         case (0, 0): "No finished agents to clear."
         case (let count, 0):
-          "Cleared \(count) finished agent\(count == 1 ? "" : "s"); /jobs tree lists what still runs."
+          "Cleared \(count) finished agent\(count == 1 ? "" : "s"); /job tree lists what still runs."
         case (0, let dropped):
           "Dropped \(dropped) agent\(dropped == 1 ? "" : "s") saved with this chat."
         case (let count, let dropped):
-          "Cleared \(count) finished agent\(count == 1 ? "" : "s") and dropped \(dropped) saved with this chat; /jobs tree lists what still runs."
+          "Cleared \(count) finished agent\(count == 1 ? "" : "s") and dropped \(dropped) saved with this chat; /job tree lists what still runs."
         }
       await terminal.line(summary)
       await refreshStatus()
@@ -5899,24 +5884,23 @@ extension MaiCLI {
     private func handleProjects(_ argument: String) async {
       do {
         let fields = try shellWords(argument)
-        let action = fields.first?.lowercased() ?? "list"
+        let action = fields.first?.lowercased() ?? "info"
         let arguments = Array(fields.dropFirst())
-        let index = try home.loadProjectIndex()
         switch action {
-        case "list":
-          await terminal.line(projectListing(index, home: home, currentID: project.id, now: Date()))
         case "open":
-          guard arguments.count == 1 else { throw JSONRPCError.invalidParams("Usage: /projects open INDEX|NAME|PATH") }
+          guard arguments.count == 1 else { throw JSONRPCError.invalidParams("Usage: /project open INDEX|NAME|PATH") }
+          let index = try home.loadProjectIndex()
           let selector = arguments[0]
           let directory = resolveProject(selector, in: index)?.workingDirectory
             ?? AgentProject.standardizedPath(AgentHome.expandUserPath(selector))
           try await openWorkspaceDirectory(directory)
-        case "rename", "name", "tint", "color", "colour":
+        case "rename" where arguments.count >= 2, "tint" where arguments.count >= 2:
+          let index = try home.loadProjectIndex()
           guard arguments.count >= 2, var target = resolveProject(arguments[0], in: index) else {
-            throw JSONRPCError.invalidParams("Usage: /projects \(action) INDEX|NAME|PATH VALUE")
+            throw JSONRPCError.invalidParams("Usage: /project \(action) INDEX|NAME|PATH VALUE")
           }
           let value = arguments.dropFirst().joined(separator: " ")
-          if action == "rename" || action == "name" { target.rename(to: value) }
+          if action == "rename" { target.rename(to: value) }
           else if ["none", "off", "default", "-"].contains(value.lowercased()) { target.tint = nil }
           else {
             guard let tint = AgentProjectTint(rawValue: value) else { throw JSONRPCError.invalidParams("Use a preset color, #RRGGBB, or none.") }
@@ -5926,15 +5910,16 @@ extension MaiCLI {
           if target.id == project.id { project = target }
           await terminal.line("Updated project '\(target.displayName)'.")
         case "del":
-          guard arguments.count == 1 else { throw JSONRPCError.invalidParams("Usage: /projects del INDEX|NAME|PATH") }
+          guard arguments.count == 1 else { throw JSONRPCError.invalidParams("Usage: /project del INDEX|NAME|PATH") }
           await handleProjectCommand("del " + arguments[0], project: &project, home: home, store: store, terminal: terminal)
-        case "info", "show":
+        case "info" where !arguments.isEmpty, "show" where !arguments.isEmpty:
+          let index = try home.loadProjectIndex()
           guard arguments.count == 1, let target = resolveProject(arguments[0], in: index) else {
-            throw JSONRPCError.invalidParams("Usage: /projects info INDEX|NAME|PATH")
+            throw JSONRPCError.invalidParams("Usage: /project info INDEX|NAME|PATH")
           }
           await terminal.line(projectInfo(target, home: home, store: home.chatStore(for: target)))
-        case "help": await terminal.line(projectsHelp)
-        default: throw JSONRPCError.invalidParams("Unknown /projects command. /longhelp projects lists commands.")
+        default:
+          await handleProjectCommand(argument, project: &project, home: home, store: store, terminal: terminal)
         }
       } catch { await terminal.line("error: \(error.localizedDescription)", to: .standardError) }
       await refreshStatus()

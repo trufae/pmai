@@ -2,7 +2,7 @@ import MaiCore
 import Testing
 @testable import MaiCLI
 
-@Test("/models combines provider, feature, context and text filters")
+@Test("/model list combines provider, feature, context and text filters")
 func replModelListFilters() throws {
   let options = try REPLModelListOptions("ollama --vision --tools --context 128K llama", current: .openAI, providers: [.openAI, "ollama"])
   #expect(options.provider == "ollama")

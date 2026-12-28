@@ -85,11 +85,11 @@ descendants. Omitting `--path` shares all indexed projects. `--port` and `--name
 override the defaults when needed. With `--protocol local`, `--address` overrides
 the advertised LAN address.
 
-`/project` describes the current project. `/projects` lists the same shared index;
-`/projects open NAME` switches the working directory and loads its saved chats,
+`/project` describes the current project. `/project list` lists the same shared index;
+`/project open NAME` switches the working directory and loads its saved chats,
 memory, skills, and local settings. It also accepts paths, list numbers, and ID
-prefixes. `/projects rename SELECTOR NAME`, `/projects tint SELECTOR COLOR`, and
-`/projects del SELECTOR` manage that index; forgetting leaves chat files intact.
+prefixes. `/project rename SELECTOR NAME`, `/project tint SELECTOR COLOR`, and
+`/project del SELECTOR` manage that index; forgetting leaves chat files intact.
 Opening a previously unseen directory registers it. Refresh the folder panel in
 PocketMai to see changes made from the CLI.
 

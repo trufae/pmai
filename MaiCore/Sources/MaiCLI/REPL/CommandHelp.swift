@@ -290,7 +290,7 @@ extension MaiCLI {
 
     Connect an API provider:
       /provider add myai https://api.example.com/v1 --api-key YOUR_API_KEY
-      /models myai
+      /model list myai
       /model myai::MODEL
 
     Or select a coding agent over ACP (one command inside pmai):
@@ -310,7 +310,7 @@ extension MaiCLI {
 
     For a local Ollama server:
       /provider add local http://127.0.0.1:11434/v1
-      /models local
+      /model list local
       /model local::MODEL
 
     /scan discovers OpenAI-compatible servers on your local network.
@@ -353,7 +353,6 @@ extension MaiCLI {
     var entries: [(usage: String, summary: String)] = [
       ("/about", "Logo, version, and provider setup"),
       ("/agent [ACTION]", "Pick or manage saved agents"),
-      ("/agents [ACTION]", "List or manage saved agents"),
       ("/alias [NAME [TEXT]]", "List, show, or save a global alias"),
       ("/app run --allow-exec --chat DIR [ARGS...]", "Run a chat app"),
       ("/cat PATH|URL", "Read a file or web page with Markdown rendering"),
@@ -382,22 +381,19 @@ extension MaiCLI {
       ("/hurry", "Interrupt programs; finish all agents without more tools"),
       ("/image MODE PATH", "Attach an image or extract text with OCR"),
       ("/import PATH", "Import settings, skills, and chats"),
-      ("/jobs", "Manage running and saved processes"),
+      ("/job", "Manage running and saved processes"),
       ("/keys", "Show keyboard shortcuts"),
       ("/last", "Show the latest assistant reply"),
       ("/longhelp [COMMAND]", "Show detailed usage and examples"),
       ("/mcp", "Manage MCP servers"),
       ("/memory", "Show, edit, learn, or scope project memory"),
-      ("/model [FLAG] [MODEL]", "Select chat or task models"),
-      ("/models [PROVIDER] [FILTERS]", "Browse available models"),
+      ("/model [FLAG] [MODEL]", "Select models or browse with /model list"),
       ("/msg", "List, pin, edit, or delete messages in this chat"),
       ("/nothink", "Disable reasoning"),
       ("/path", "Show or change file access policies"),
       ("/plugins", "List loaded plugins"),
-      ("/project", "Show, rename, or tint this project"),
-      ("/projects", "List, manage, or switch projects"),
-      ("/prompt", "View, edit, or assign system prompts"),
-      ("/prompts", "Browse reusable user messages"),
+      ("/project", "Inspect, manage, or switch projects"),
+      ("/prompt", "Manage system prompts and user messages"),
       ("/provider [ACTION]", "List, show, switch, or configure providers"),
       ("/ps [-a] [-p]", "Show shell processes and command history; -k PID kills one"),
       ("/queue", "Manage messages waiting for an agent"),
@@ -434,7 +430,7 @@ extension MaiCLI {
   }()
 
   private static let commandHelpAliases = [
-    "job": "jobs", "pwd": "cwd", "quit": "exit", "ui.toolcalls": "set ui.toolcalls",
+    "pwd": "cwd", "quit": "exit", "ui.toolcalls": "set ui.toolcalls",
   ]
   private static let commandHelpByName = Dictionary(uniqueKeysWithValues: commandHelpEntries.map {
     (String($0.usage.dropFirst().prefix(while: { !$0.isWhitespace })), $0)
@@ -507,9 +503,8 @@ extension MaiCLI {
   private static func detailedCommandHelp(_ topic: String) -> String? {
     switch topic {
     case "about": return aboutMessage
-    case "model": return modelHelp
+    case "model": return modelHelp + "\n\n" + REPLModelListOptions.usage
     case "voice": return voiceHelp
-    case "models": return REPLModelListOptions.usage
     case "scan": return scanHelp
     case "keys": return keysHelp
     case "shell": return shellHelp
@@ -528,10 +523,10 @@ extension MaiCLI {
     case "todo": return todoHelp
     case "goal": return goalHelp
     case "vdb": return vdbHelp
-    case "prompt", "prompts": return promptHelp
-    case "agents", "agent": return agentsHelp
+    case "prompt": return promptHelp
+    case "agent": return agentsHelp
     case "subagents", "sessions", "fork", "thread": return conversationsHelp
-    case "jobs": return jobsHelp
+    case "job": return jobsHelp
     case "ps": return psHelp
     case "view": return viewHelp
     case "git": return gitHelp
@@ -540,7 +535,6 @@ extension MaiCLI {
     case "box": return BoxCLI.help
     #endif
     case "remote": return remoteHelp
-    case "projects": return projectsHelp
     case "project": return projectHelp
     case "chat": return chatHelp
     case "tab": return tabHelp
@@ -615,6 +609,7 @@ extension MaiCLI {
     Change models:
 
     - `/model` — Pick a model for chat and all tasks in buffer mode
+    - `/model list [PROVIDER] [FILTERS]` — Refresh the catalog
     - `/model MODEL` — Chat and all tasks
     - `/model auto` — Route chat replies by task configured in `/edit auto`
     - `/model -chat [MODEL]` — Set the chat model or show current assignments
@@ -782,14 +777,14 @@ extension MaiCLI {
       Install Antigravity CLI, then sign in with agy acp --login in your shell.
       /provider add acp agv
       /provider use agv
-      /models agv
+      /model list agv
       /model agv::MODEL_ID
 
     OpenCode
       Install with npm install -g opencode-ai. Then run this in your shell
       to register OpenCode and select Big Pickle, a free model when available:
       \(openCodeProviderSetup)
-      /models opencode lists models available through your OpenCode installation.
+      /model list opencode lists models available through your OpenCode installation.
       Set up any credentials needed for other models in OpenCode itself.
 
     Other built-ins
@@ -799,7 +794,7 @@ extension MaiCLI {
       /agent acp list shows the built-ins and their installation status.
       /agent acp add NAME also saves and selects a same-named agent.
 
-    Use /models NAME for model IDs and /model NAME::MODEL_ID to select one.
+    Use /model list NAME for model IDs and /model NAME::MODEL_ID to select one.
     /set effort auto estimates task complexity locally. Use default to restore the agent's setting.
     Local ACP agents can access enabled pmai tools over MCP HTTP when they support it.
     Remote ACP agents use host tools and MCP servers in provider options.mcpServers.
@@ -829,7 +824,7 @@ extension MaiCLI {
       /provider list               List saved connections
       /provider use ID             Restore the provider's last model, or use its default
       /provider use                Open the connection picker in buffer mode
-      /models ID                   List models on a provider
+      /model list ID                   List models on a provider
       /model ID::MODEL             Select a specific model
 
     Manage saved connections
@@ -1047,8 +1042,8 @@ extension MaiCLI {
     -r without a selector reopens the most recently updated chat. Chats
     belong to the project rooted at the start directory; /project shows it.
     A chat is saved with the agents its runs started and their transcripts:
-    reopening it lists them under /jobs tree, /jobs log PID reads one,
-    /chat info counts them, and /jobs clear drops them from the chat.
+    reopening it lists them under /job tree, /job log PID reads one,
+    /chat info counts them, and /job clear drops them from the chat.
     """
 
   static let msgHelp: String = """
@@ -1085,33 +1080,22 @@ extension MaiCLI {
     tool transaction also removes that transaction, as with /msg trim.
     """
 
-  static let projectsHelp: String = """
-    /projects              List every indexed working directory, recent first
-    /projects open INDEX|NAME|PATH  Switch directory and load its saved conversations
-    /projects info SELECTOR  Show another project's details and chat counts
-    /projects rename SELECTOR NAME  Rename an indexed project
-    /projects tint SELECTOR COLOR  Change a project's accent color
-    /projects del SELECTOR  Remove another project from the index; keep its files
+  static let projectHelp: String = """
+    Project commands (a project is the directory pmai was started in):
+      /project [info]          Show the project's name, tint, directory, and chat counts
+      /project list            List indexed projects, most recent first
+      /project open SELECTOR   Switch directories and load saved conversations
+      /project info SELECTOR   Show another project's details and chat counts
+      /project rename SELECTOR NAME  Rename an indexed project
+      /project tint SELECTOR COLOR   Change an indexed project's accent color
+      /project name NAME       Rename the project; the directory name is the default
+      /project tint COLOR      Color the prompt: a preset such as mint, or #RRGGBB; none clears it
+      /project del INDEX|PATH|NAME  Drop another project from the list; its files stay
 
     Select by list number, name, path, or ID prefix; quote names and paths with spaces.
     Negative list numbers count from the end: -1 selects the last project, -2 the one before it.
     Disk shows space used by each project's local or central storage, like du -hs.
     A dash means the storage is missing or could not be fully read.
-    Opening a new directory registers it in ~/.pmai/projects.json. /remote serve
-    shares this same index by default, and Refresh in PocketMai picks up changes.
-    /project shows the current project's details. /cd changes only the tools'
-    working directory; /projects open also switches the chat workspace and local settings.
-    """
-
-  static let projectHelp: String = """
-    Project commands (a project is the directory pmai was started in):
-      /project [info]          Show the project's name, tint, directory, and chat counts
-      /project list            List every project pmai has been started in, recent first
-      /project name NAME       Rename the project; the directory name is the default
-      /project tint COLOR      Color the prompt: a preset such as mint, or #RRGGBB; none clears it
-      /project del INDEX|PATH|NAME  Drop another project from the list; its files stay
-
-    Negative list numbers count from the end: -1 selects the last project.
     An existing .pmai directory keeps the project's chats, settings, memory,
     todo and skills locally. Otherwise they live in ~/.pmai/projects/<ID>/;
     opening a project never creates a local .pmai. --home or PMAI_HOME relocates
@@ -1300,14 +1284,14 @@ extension MaiCLI {
     and reviewed code, including failure cases and overlooked checks. Each
     bullet ends in 🟢 (yes) or 🔴 (no); red flags unresolved or unverified points.
 
-      /prompts                   Pick a user prompt and prepare it in the input
-      /prompts list              List saved and built-in user prompts
-      /prompts send NAME [TEXT]  Send a user prompt. Quote names containing spaces.
+      /prompt user                   Pick a user prompt and prepare it in the input
+      /prompt user list              List saved and built-in user prompts
+      /prompt user send NAME [TEXT]  Send a user prompt. Quote names containing spaces.
                                  TEXT fills $ARGUMENTS or follows the prompt text.
-      /prompts show NAME         Print one user prompt
-      /prompts add NAME TEXT     Create a user prompt from one line (set replaces it)
-      /prompts edit NAME         Edit or create a user prompt in $EDITOR (/edit user NAME too)
-      /prompts del NAME          Drop a user prompt (a builtin it replaced shows again)
+      /prompt user show NAME         Print one user prompt
+      /prompt user add NAME TEXT     Create a user prompt from one line (set replaces it)
+      /prompt user edit NAME         Edit or create a user prompt in $EDITOR (/edit user NAME too)
+      /prompt user del NAME          Drop a user prompt (a builtin it replaced shows again)
 
       /prompt                    Open system prompt actions for the current agent
       /prompt list               List saved system prompts and the agents using them
@@ -1322,17 +1306,17 @@ extension MaiCLI {
 
     To customize one agent, create a separate prompt with /prompt edit NAME and
     assign it with /prompt use NAME. With line-based input, /prompt shows the
-    current instructions and /prompts lists reusable messages.
+    current instructions and /prompt user lists reusable messages.
 
     $NAME [TEXT] runs a shortcut. A system prompt shortcut assigns the prompt
-    to the current agent before sending any TEXT. $ or /prompts catalog lists shortcuts.
+    to the current agent before sending any TEXT. $ or /prompt user catalog lists shortcuts.
 
     Register an agent around a prompt in two lines:
       /prompt add reviewer You review diffs and list only real defects.
       /agent add reviewer - files,run reviewer
 
     Keep a message you send often as a user prompt:
-      /prompts add commit Write a commit message for the staged changes: $ARGUMENTS
+      /prompt user add commit Write a commit message for the staged changes: $ARGUMENTS
       $commit one line, imperative mood
 
     The other templates — compact, smart, recap, delegation, worker, memory — are edited
@@ -1341,23 +1325,22 @@ extension MaiCLI {
     """
 
   static let agentsHelp: String = """
-    Agent definitions (/agent is an alias). A definition is a saved setup —
+    Agent definitions. A definition is a saved setup —
     provider, model, system prompt, tools, and limits — that you switch between.
-    /jobs manages the processes started from these definitions.
+    /job manages the processes started from these definitions.
 
       /agent                     Pick a primary agent in buffer mode
-      /agents                    List ACP, local pmai, and task definitions alphabetically
-      /agents list               Same as /agents
-      /agents use ID             Switch this chat to a definition
-      /agents show [ID]          Show one definition in full
-      /agents describe ID [TEXT] Show or set its purpose (separate from instructions)
-      /agents enable|disable ID  Park a definition without deleting it
-      /agents pause [PID]        Pause a subagent and its descendants after their current step
-      /agents resume [PID]       Resume the subtree. Omit PID in buffer mode to pick a job.
-      /agents acp [list]         List external ACP agents and what is installed
-      /agents acp add NAME [CMD ARG ...]  Register an ACP agent as a usable agent
+      /agent list                List ACP, local pmai, and task definitions alphabetically
+      /agent use ID             Switch this chat to a definition
+      /agent show [ID]          Show one definition in full
+      /agent describe ID [TEXT] Show or set its purpose (separate from instructions)
+      /agent enable|disable ID  Park a definition without deleting it
+      /agent pause [PID]        Pause a subagent and its descendants after their current step
+      /agent resume [PID]       Resume the subtree. Omit PID in buffer mode to pick a job.
+      /agent acp [list]         List external ACP agents and what is installed
+      /agent acp add NAME [CMD ARG ...]  Register an ACP agent as a usable agent
 
-    Saving and changing definitions, one line each (/agent and /agents both work):
+    Saving and changing definitions, one line each:
 
       /agent add NAME            Copy the current agent into a new saved definition
       /agent default ID          Save the default for future chats and runs
@@ -1382,7 +1365,7 @@ extension MaiCLI {
 
     A definition's tools are its own, whatever its depth in the tree: give a
     subagent its groups the same way. Named prompts are managed with /prompt.
-    /longhelp jobs explains process control, focus, queued messages, and tree states.
+    /longhelp job explains process control, focus, queued messages, and tree states.
     /set delegation subagent lets an agent hand tool work to a child with the
     same tools. /set limits.maxSubagents and /set limits.maxSubagentDepth bound
     the process tree.

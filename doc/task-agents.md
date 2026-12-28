@@ -15,7 +15,7 @@ Add connections once, then refer to them by ID. OpenAI-compatible local servers 
 ```text
 /provider add local http://127.0.0.1:11434/v1
 /provider add remote https://your-server.example/v1 --api-key-file ~/.config/pmai/key
-/models local
+/model list local
 ```
 
 Use `/edit provider ID` for the URL, default model, credentials, headers, and backend options. Other agents sharing that provider use the updated connection. `/provider use ID` restores the last chat model selected for that provider across sessions and falls back to its `defaultModel`. The default also fills an empty agent model.
@@ -53,7 +53,7 @@ Create an agent by copying the current one, then edit the fields you need:
 
 The existing `/agent add NAME MODEL GROUPS PROMPT [PROVIDER [BASE_URL]]` form still works. `/edit agent fast` exposes the complete definition, including tool format and generation options. Assigning an agent to a task borrows its inference settings; its own tool list can be empty.
 
-`/agents` groups ACP, local pmai, and assigned task agents, with IDs sorted
+`/agent` groups ACP, local pmai, and assigned task agents, with IDs sorted
 alphabetically in each group. Local pmai agents can use local or remote model
 providers. Task entries show every task assigned to them, and each definition
 appears once. Descriptions explain their purpose independently of their system
@@ -204,14 +204,14 @@ Keep a regular chat model selected with `/model -chat`, then configure routing:
 
 ```text
 /provider add decisions http://127.0.0.1:11434 --kind systemone
-/models decisions
+/model list decisions
 /model -tool decisions::tev1:latest
 /set tool.systemone true
 ```
 
 `tool.systemone` defaults to `false` and is saved with the conversation agent. `/set tool.systemone` displays it. To restore ordinary tool calling, set it to `false` and clear `/model -tool` or assign a regular chat specialist.
 
-`/models decisions` and completion suggestions only list local GGUF models declaring the `decision` capability, including renamed models. Catalogs without capability metadata are checked through `/api/show`. A non-Ollama service with only `/v1/models` uses a conservative Tev/Nimble/Jev name filter; explicit model IDs remain usable.
+`/model list decisions` and completion suggestions only list local GGUF models declaring the `decision` capability, including renamed models. Catalogs without capability metadata are checked through `/api/show`. A non-Ollama service with only `/v1/models` uses a conservative Tev/Nimble/Jev name filter; explicit model IDs remain usable.
 
 System One classifies supplied choices; it does not generate arbitrary argument text. It chooses one enabled concrete tool or `none`; the primary chat model receives only that tool's schema and fills its parameters. `none` sends the primary model a turn with no tools to answer. Tool validation, approvals, execution limits, retries, and cancellation remain in place. Catalogs above 23 tools use successive choice rounds. The short decision context retains the latest user request and recent activity. Routing bypasses the proxy catalog while enabled, and adds a decision inference before each argument-generation turn; actual latency depends on both models and catalog size.
 

@@ -398,7 +398,7 @@ def main():
                         send(f'/hey {child_texts[0]}\n')
                         assert user_texts() == child_texts[:1]
                         wait_for('✓ took')
-                        send('/jobs focus main\n')
+                        send('/job focus main\n')
                         wait_for('Messages go to this chat again.')
                         send(f'@{pid} /hey {child_texts[1]}\n')
                         assert user_texts() == child_texts
@@ -422,7 +422,7 @@ def main():
                         wait_for('✓ took')
                         pids = []
                         for title in ('first', 'second'):
-                            send('/jobs focus main\n')
+                            send('/job focus main\n')
                             wait_for('Messages go to this chat again.')
                             send(f'/fork --empty {title}\n')
                             fork = wait_for('and switched to it.')
@@ -440,7 +440,7 @@ def main():
                         for pid in pids:
                             wait_for(f'agent#{pid}: /longhelp')
                             wait_for('targets all active agents.')
-                        send('/jobs focus\n')
+                        send('/job focus\n')
                         wait_for(f'Messages go to agent#{pids[-1]}.')
                         send('@*,99999 /hey must not arrive\n')
                         wait_for('No agent #99999')
@@ -593,7 +593,7 @@ def main():
                         approval = wait_approval('files_write')
                         if prompt == 'background':
                             pid = re.search(r'agent#(\d+) wants', approval)[1]
-                            send(f'/jobs focus {pid}\n')
+                            send(f'/job focus {pid}\n')
                             wait_for(f'Messages go to agent#{pid}')
                         if 'edit-' in choice:
                             send('e\n')
@@ -602,7 +602,7 @@ def main():
                         if action in ('interrupt', 'kill'):
                             if action == 'kill':
                                 pid = re.search(r'agent#(\d+) wants', approval)[1]
-                                send(f'/jobs kill {pid}\n')
+                                send(f'/job kill {pid}\n')
                                 assert user_texts() == ['subagent']
                                 wait_for('✓ took')
                             else:
@@ -615,7 +615,7 @@ def main():
                                     wait_for(f'agent#{pid} ')
                                     wait_for('✗ killed')
                                     # The prompt may precede the batched completion notice.
-                                    send('/jobs focus main\n')
+                                    send('/job focus main\n')
                                     wait_for('Messages go to this chat again.')
                                     wait_for('1 queued')
                             assert requests.empty(), 'Unexpected request after cancellation'

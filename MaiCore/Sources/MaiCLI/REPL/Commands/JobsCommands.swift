@@ -3,12 +3,12 @@ import MaiCore
 
 extension MaiCLI {
   /// Canonical job commands and the old explicit runtime subcommands share
-  /// one route. Bare /agents and /agent always list definitions.
+  /// one route. Use /agent list for definitions.
   static func jobsArgument(for command: String, argument: String) -> String? {
     switch command {
-    case "/jobs", "/job":
+    case "/job":
       return argument
-    case "/agents", "/agent":
+    case "/agent":
       let action = argument.split(whereSeparator: \.isWhitespace).first?.lowercased() ?? ""
       return legacyJobActions.contains(action) ? argument : nil
     default:
@@ -35,7 +35,7 @@ extension MaiCLI {
     switch action {
     case "", "tree", "ps":
       guard fields.count <= 2, fields.count == 1 || fields.isEmpty || fields[1] == "--all" else {
-        await terminal.line("Usage: /jobs [tree]")
+        await terminal.line("Usage: /job [tree]")
         return
       }
       let processes = await runtime.supervisor.processes()
@@ -43,7 +43,7 @@ extension MaiCLI {
 
     case "clear":
       guard fields.count == 1 else {
-        await terminal.line("Usage: /jobs clear")
+        await terminal.line("Usage: /job clear")
         return
       }
       // The REPL loop also updates its chat pids; hosted commands only
@@ -56,7 +56,7 @@ extension MaiCLI {
 
     case "log":
       guard fields.count == 2, let pid = AgentPID(text: fields[1]) else {
-        await terminal.line("Usage: /jobs log PID")
+        await terminal.line("Usage: /job log PID")
         return
       }
       let messages = await runtime.supervisor.transcript(pid)
@@ -75,16 +75,16 @@ extension MaiCLI {
 
     case "archive":
       guard fields.count <= 2, fields.count < 2 || AgentPID(text: fields[1]) != nil else {
-        await terminal.line("Usage: /jobs archive [PID]")
+        await terminal.line("Usage: /job archive [PID]")
         return
       }
       let pid = fields.count == 2 ? AgentPID(text: fields[1]) : nil
       let archived = await runtime.supervisor.archiveFinished(under: pid, includingRoot: pid != nil)
-      await terminal.line("Archived \(archived.count) finished agents; /jobs tree --all includes them.")
+      await terminal.line("Archived \(archived.count) finished agents; /job tree --all includes them.")
 
     case "kill", "cancel":
       guard fields.count >= 2, let pid = AgentPID(text: fields[1]) else {
-        await terminal.line("Usage: /jobs kill PID [REASON]")
+        await terminal.line("Usage: /job kill PID [REASON]")
         return
       }
       guard let info = await runtime.supervisor.info(pid) else {
@@ -97,7 +97,7 @@ extension MaiCLI {
           return
         }
         let stopped = await runtime.supervisor.stop(pid)
-        await terminal.line(stopped.isEmpty ? "Could not cancel ACP subagent \(pid); /jobs shows its state." : "Cancellation requested for ACP subagent \(pid).")
+        await terminal.line(stopped.isEmpty ? "Could not cancel ACP subagent \(pid); /job shows its state." : "Cancellation requested for ACP subagent \(pid).")
         return
       }
       let reason = fields.count > 2 ? fields[2] : "Stopped from the REPL"
@@ -107,10 +107,10 @@ extension MaiCLI {
 
     case "stop", "pause", "suspend":
       if action == "stop" {
-        await terminal.note("/jobs stop is the legacy pause alias; use /jobs pause or /jobs cancel.")
+        await terminal.note("/job stop is the legacy pause alias; use /job pause or /job cancel.")
       }
       guard fields.count == 2, let pid = AgentPID(text: fields[1]) else {
-        await terminal.line("Usage: /jobs pause PID")
+        await terminal.line("Usage: /job pause PID")
         return
       }
       guard let info = await runtime.supervisor.info(pid) else {
@@ -122,28 +122,28 @@ extension MaiCLI {
         return
       }
       guard info.externalSessionID == nil else {
-        await terminal.line("ACP does not support pausing native subagents. Use /jobs cancel \(pid.rawValue) to request cancellation.")
+        await terminal.line("ACP does not support pausing native subagents. Use /job cancel \(pid.rawValue) to request cancellation.")
         return
       }
       guard !info.state.isTerminal else {
         await terminal.line(
-          "\(pid) (\(info.agentID)) has finished; /jobs log \(pid.rawValue) shows what it did.")
+          "\(pid) (\(info.agentID)) has finished; /job log \(pid.rawValue) shows what it did.")
         return
       }
       let held = await runtime.supervisor.perform(.pause, on: pid)
       guard !held.isEmpty else {
         await terminal.line(
-          "\(pid) (\(info.agentID)) is already paused; /jobs continue \(pid.rawValue) lets it go on."
+          "\(pid) (\(info.agentID)) is already paused; /job continue \(pid.rawValue) lets it go on."
         )
         return
       }
       await terminal.line(
-        "Paused \(held.map(\.description).joined(separator: ", ")): it finishes the step it is in, then waits. Messages queued meanwhile are read when /jobs continue \(pid.rawValue) lets it go on."
+        "Paused \(held.map(\.description).joined(separator: ", ")): it finishes the step it is in, then waits. Messages queued meanwhile are read when /job continue \(pid.rawValue) lets it go on."
       )
 
     case "continue", "cont", "resume":
       guard fields.count == 2, let pid = AgentPID(text: fields[1]) else {
-        await terminal.line("Usage: /jobs continue PID")
+        await terminal.line("Usage: /job continue PID")
         return
       }
       guard let info = await runtime.supervisor.info(pid) else {
@@ -151,21 +151,21 @@ extension MaiCLI {
         return
       }
       guard info.externalSessionID == nil else {
-        await terminal.line("ACP subagents are resumed by their parent; /jobs log \(pid.rawValue) shows their work.")
+        await terminal.line("ACP subagents are resumed by their parent; /job log \(pid.rawValue) shows their work.")
         return
       }
       let released = await runtime.supervisor.perform(.resume, on: pid)
       guard !released.isEmpty else {
         await terminal.line(
           info.state.isTerminal
-            ? "\(pid) (\(info.agentID)) has finished; /jobs log \(pid.rawValue) shows what it did."
+            ? "\(pid) (\(info.agentID)) has finished; /job log \(pid.rawValue) shows what it did."
             : "\(pid) (\(info.agentID)) is not paused.")
         return
       }
       await terminal.line("Continued \(released.map(\.description).joined(separator: ", ")).")
 
     case "focus":
-      await terminal.line("/jobs focus is available at the interactive prompt.")
+      await terminal.line("/job focus is available at the interactive prompt.")
 
     default:
       await terminal.line(jobsHelp)
@@ -185,26 +185,26 @@ extension MaiCLI {
   }
 
   static let jobsHelp = """
-    Job commands (/job is an alias). Jobs are running or saved agent processes;
-    /agents manages the definitions they started from.
+    Job commands. Jobs are running or saved agent processes;
+    /agent manages the definitions they started from.
 
-      /jobs                     List the process tree, including finished and saved jobs
-      /jobs tree                Same as /jobs; /jobs ps also works
+      /job                     List the process tree, including finished and saved jobs
+      /job tree                Same as /job; /job ps also works
       /view jobs                Watch the process tree, refreshed every 2 seconds (buffer mode)
-      /jobs log PID             Print a process's transcript
-      /jobs pause PID           Pause a child and its descendants after their current step
-      /jobs resume PID          Resume paused processes and deliver queued messages
-      /jobs cancel PID [REASON] Cancel a process and its descendants
-      /jobs focus [PID|main]    Switch input and the buffer to an agent conversation
-      /jobs archive [PID]       Hide finished jobs while keeping their transcripts
-      /jobs tree --all          Include archived jobs
-      /jobs clear               Delete finished processes and their saved chat records
+      /job log PID             Print a process's transcript
+      /job pause PID           Pause a child and its descendants after their current step
+      /job resume PID          Resume paused processes and deliver queued messages
+      /job cancel PID [REASON] Cancel a process and its descendants
+      /job focus [PID|main]    Switch input and the buffer to an agent conversation
+      /job archive [PID]       Hide finished jobs while keeping their transcripts
+      /job tree --all          Include archived jobs
+      /job clear               Delete finished processes and their saved chat records
 
     PIDs accept 4 or #4. Tree states include run, paused, queued, done, failed,
     killed, stopped, blocked, approve?, and input?. /longhelp queue explains addressing.
     Pausing waits at runtime boundaries; killing requests cancellation.
-    /jobs stop remains a compatibility alias for pause. /jobs kill aliases cancel.
-    /jobs pause does not pause the main chat; Ctrl+C cancels its turn.
+    /job stop remains a compatibility alias for pause. /job kill aliases cancel.
+    /job pause does not pause the main chat; Ctrl+C cancels its turn.
     Finished conversations accept new messages. Saved conversations with runtime
     settings can start new turns; older jobs remain available for inspection.
     Native ACP subagents appear in the tree and support log/focus. Cancel is
@@ -217,7 +217,7 @@ extension MaiCLI {
     /set ui.broadcast on makes ordinary messages reach every active process;
     off restores the focus. /set ui.subagents controls child output.
 
-    The old /agents and /agent runtime subcommands remain compatibility aliases.
+    The old /agent runtime subcommands remain compatibility aliases.
     """
 
   static let conversationsHelp = """
@@ -229,7 +229,7 @@ extension MaiCLI {
     /sessions off                 Close the sidebar
     /sessions list                Print the current tab's tree and process states
     /sessions pick                Choose a session using the keyboard picker
-    /sessions PID|main            Switch to a conversation (also /jobs focus PID)
+    /sessions PID|main            Switch to a conversation (also /job focus PID)
     /subagents                    Open the keyboard picker in buffer mode
     /subagents parent|next|prev    Navigate the conversation tree
     /subagents fork [--empty] [TITLE]  Fork the focused conversation as an idle child
@@ -238,8 +238,8 @@ extension MaiCLI {
     in the selected chat. Click Main or an agent to switch transcripts and drafts.
     Each count shows direct children. #2→#4 means agent #2 started #4.
     Scroll the row with the wheel or click ‹ and › to see more agents.
-    /sessions opens the clickable tree. /agents lists saved agent definitions
-    and /jobs lists processes across chats.
+    /sessions opens the clickable tree. /agent list shows saved agent definitions
+    and /job lists processes across chats.
     Alt+1…9 selects a session slot; Ctrl+Left/Right cycles. Extended keyboard
     protocols also support Ctrl+Tab/Ctrl+Shift+Tab. Terminals may reserve keys.
     The status strip uses one cell per agent: the selected slot number, ● running,

@@ -51,7 +51,7 @@ For phone and CLI clients, run `/remote serve` inside the REPL. It uses Forwiroh
 by default, shows a pairing QR, and shares all indexed projects. Approve the
 device request and then the ACP chat request with `/remote accept`;
 `--path PATH ...` optionally limits the shared directories. Use
-`--protocol local` for direct LAN access. `/projects` lists and switches the same
+`--protocol local` for direct LAN access. `/project list` lists and switches the same
 project index.
 See [Remote ACP agents](tailcat.md) for pairing and host management.
 
@@ -105,12 +105,12 @@ Start `pmai` and enter these lines:
 
 ```text
 /agent acp add agv
-/models agv
+/model list agv
 Write a Python function that returns the first duplicate in a list. Reply with code only and do not use tools.
 ```
 
 `/agent acp add agv` saves the provider and selects Antigravity for this chat.
-In a run with `agy` 1.5.25, `/models agv` listed `gemini-4-hydrogen` and
+In a run with `agy` 1.5.25, `/model list agv` listed `gemini-4-hydrogen` and
 Antigravity returned:
 
 ```python
@@ -182,7 +182,7 @@ In the REPL, these are the two setup commands:
 Run `/provider add acp` to see all built-in names and `/longhelp provider add`
 for setup options.
 
-Use the model IDs returned by `/models`. Agents with no model catalog expose
+Use the model IDs returned by `/model list`. Agents with no model catalog expose
 one default entry named after the provider. Model selection supports both
 `configOptions` and the older `models` / `session/set_model` API.
 
@@ -221,10 +221,10 @@ pmai negotiates `clientCapabilities.subagents` and registers each announced chil
 in its existing job tree, including nested and reused child sessions:
 
 ```
-/jobs
-/jobs log PID
-/jobs focus PID
-/jobs cancel PID
+/job
+/job log PID
+/job focus PID
+/job cancel PID
 ```
 
 Child text, reasoning, tool activity, and reported inter-agent messages stay in

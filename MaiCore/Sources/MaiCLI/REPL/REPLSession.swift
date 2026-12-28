@@ -35,7 +35,7 @@ struct REPLSession: Sendable {
   /// The agents this chat's runs started, with their transcripts, as saved
   /// with the chat. The REPL brings them up to date from the supervisor as
   /// runs end and puts them back in the process table when the chat is
-  /// reopened, so `/jobs tree` and `/jobs log` outlive the session.
+  /// reopened, so `/job tree` and `/job log` outlive the session.
   var subagents: [AgentProcessRecord]
   var commands: [AgentCommandRecord]
   var diagnostics: [AgentDiagnosticRecord]

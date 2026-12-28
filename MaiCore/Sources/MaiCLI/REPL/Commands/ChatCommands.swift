@@ -455,7 +455,7 @@ extension MaiCLI {
       lines.append(
         "Agents:   \(chat.subagents.count) started by its runs"
           + (running > 0 ? ", \(running) still running when last saved" : "")
-          + " (/jobs tree lists them)")
+          + " (/job tree lists them)")
     }
     return lines.joined(separator: "\n")
   }

@@ -155,19 +155,19 @@ def main():
                         if select.select([master], [], [], .1)[0]:
                             output.extend(os.read(master, 65536))
                     # Configuration listings stay separate even during a run.
-                    send('/agents')
+                    send('/agent list')
                     # The agent name is colored, so match the plain description.
                     listing = wait_for('— worker')
                     assert '* worker — worker' in listing, listing
                     assert 'Total:' not in listing and 'Jobs:' not in listing, listing
-                    send('/jobs')
+                    send('/job')
                     pids = check_tree('run')
                     assert len(pids) == max_depth + 1, pids
                     main_pid, first, second, leaf = pids
                     if mode.endswith('background'):
-                        send(f'/jobs stop {first}')
+                        send(f'/job stop {first}')
                         wait_for('then waits.')
-                        send('/jobs tree')
+                        send('/job tree')
                         check_tree('paused')
                     recipients = pids if mode.endswith('blocking') else pids[1:]
                     aliases = 'main,chat,0,' if mode.endswith('blocking') else ''
@@ -230,7 +230,7 @@ def main():
                     expected.append((second, 'restored focus note'))
                     set_broadcast(True)
                     if mode.endswith('background'):
-                        send(f'/agents continue {first}')
+                        send(f'/agent continue {first}')
                         wait_for('Continued ')
                     release_leaf.set()
                     wait_for('✓ took')

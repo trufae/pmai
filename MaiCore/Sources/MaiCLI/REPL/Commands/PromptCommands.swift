@@ -114,7 +114,7 @@ extension MaiCLI {
     lines.append("")
     lines.append(
       await terminal.paint(
-        "User prompts — messages sent by name (prompts.user; /prompts add NAME TEXT, /edit user NAME):",
+        "User prompts — messages sent by name (prompts.user; /prompt user add NAME TEXT, /edit user NAME):",
         role: .promptForeground, bold: true))
     for entry in user {
       lines.append(await row(" ", entry.commandName, entry.summary, color: .promptForeground))
@@ -122,12 +122,12 @@ extension MaiCLI {
     if user.isEmpty { lines.append("  None yet.") }
     lines.append("")
     lines.append(
-      "$NAME [TEXT] runs a shortcut. Use /prompts send NAME [TEXT] for a user prompt, /prompt use NAME for a system prompt, or /skills prompt NAME [TEXT] for a skill."
+      "$NAME [TEXT] runs a shortcut. Use /prompt user send NAME [TEXT] for a user prompt, /prompt use NAME for a system prompt, or /skills prompt NAME [TEXT] for a skill."
     )
     await terminal.line(lines.joined(separator: "\n"))
   }
 
-  /// What the REPL loop does after `/prompts`: nothing more, send a
+  /// What the REPL loop does after `/prompt user`: nothing more, send a
   /// message, or switch the agent to a system prompt and then send one.
   enum PromptsCommandOutcome {
     case handled
@@ -162,7 +162,7 @@ extension MaiCLI {
         let source = config.prompts?.user[prompt.name] == nil ? "built-in" : "saved"
         lines.append("  \(prompt.name) · \(source) · \(PromptCatalog.summary(of: prompt.text))")
       }
-      lines.append("Use /prompts send NAME [TEXT], /prompts show NAME, or /prompts edit NAME.")
+      lines.append("Use /prompt user send NAME [TEXT], /prompt user show NAME, or /prompt user edit NAME.")
       await terminal.line(lines.joined(separator: "\n"))
 
     case "catalog":
@@ -174,11 +174,11 @@ extension MaiCLI {
 
     case "show":
       guard !rest.isEmpty else {
-        await terminal.line("Usage: /prompts show NAME")
+        await terminal.line("Usage: /prompt user show NAME")
         return .handled
       }
       guard let prompt = messagePrompt(named: rest, in: configuration ?? .init()) else {
-        await terminal.line("Unknown or ambiguous user prompt '\(rest)'. See /prompts list.")
+        await terminal.line("Unknown or ambiguous user prompt '\(rest)'. See /prompt user list.")
         return .handled
       }
       await terminal.line("User prompt '\(prompt.name)'")
@@ -193,11 +193,11 @@ extension MaiCLI {
         return .handled
       }
       guard let name = fields.first else {
-        await terminal.line("Usage: /prompts send NAME [TEXT]")
+        await terminal.line("Usage: /prompt user send NAME [TEXT]")
         return .handled
       }
       guard let prompt = messagePrompt(named: name, in: configuration ?? .init()) else {
-        await terminal.line("Unknown or ambiguous user prompt '\(name)'. See /prompts list.")
+        await terminal.line("Unknown or ambiguous user prompt '\(name)'. See /prompt user list.")
         return .handled
       }
       let arguments = fields.count == 2 ? fields[1] : ""
@@ -206,7 +206,7 @@ extension MaiCLI {
     case "add", "set", "new", "create":
       let parts = rest.split(maxSplits: 1, whereSeparator: \Character.isWhitespace).map(String.init)
       guard parts.count == 2 else {
-        await terminal.line("Usage: /prompts \(action) NAME TEXT")
+        await terminal.line("Usage: /prompt user \(action) NAME TEXT")
         return .handled
       }
       await storeUserPrompt(
@@ -218,7 +218,7 @@ extension MaiCLI {
 
     case "edit":
       guard !rest.isEmpty else {
-        await terminal.line("Usage: /prompts edit NAME   (/edit user NAME is the same)")
+        await terminal.line("Usage: /prompt user edit NAME   (/edit user NAME is the same)")
         return .handled
       }
       await editUserPrompt(
@@ -229,7 +229,7 @@ extension MaiCLI {
 
     case "del":
       guard !rest.isEmpty else {
-        await terminal.line("Usage: /prompts del NAME")
+        await terminal.line("Usage: /prompt user del NAME")
         return .handled
       }
       guard var draft = configuration, let configurationPath else {
@@ -247,7 +247,7 @@ extension MaiCLI {
             case .user: ""
             }
           } ?? ""
-        await terminal.line("Unknown user prompt '\(rest)'. /prompts lists them.\(hint)")
+        await terminal.line("Unknown user prompt '\(rest)'. /prompt user lists them.\(hint)")
         return .handled
       }
       draft.removeUserPrompt(name)
@@ -276,7 +276,7 @@ extension MaiCLI {
   ) async -> PromptsCommandOutcome {
     guard let entry = catalog.entry(named: name) else {
       await terminal.line(
-        "Unknown shortcut '\(name)'. See /prompts catalog. To send a literal leading $, use <<EOF.")
+        "Unknown shortcut '\(name)'. See /prompt user catalog. To send a literal leading $, use <<EOF.")
       return .handled
     }
     switch entry.kind {

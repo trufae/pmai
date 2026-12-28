@@ -255,7 +255,7 @@ def main():
                 wait('Tab 1:')
                 wait('Tab 2: elsewhere')
                 # Clearing idle jobs must preserve the voice agent and its parent.
-                send('/jobs clear\n/voice send\n')
+                send('/job clear\n/voice send\n')
                 background = request('voice-two', voice=True)
                 assert any(m['role'] == 'system' and 'OWNER_RULES' in str(m['content']) for m in background['messages']), background
                 assert not any('remember jade' in str(m['content']) for m in background['messages']), background

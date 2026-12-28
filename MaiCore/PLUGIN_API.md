@@ -55,7 +55,7 @@ make plugin-fixture
 make repl ARGS="--config MaiCore/Tests/Fixtures/native-plugin.json --plugin $(swift build --package-path MaiCore --show-bin-path)/libMaiFixturePlugin.dylib"
 ```
 
-Then use `/plugins`, `/models`, `/tools`, `/mcp list`, and `/image ocr PATH` in the
+Then use `/plugins`, `/model list`, `/tools`, `/mcp list`, and `/image ocr PATH` in the
 REPL. Platform-specific SwiftPM build directories may include the target triple;
 `swift build --package-path MaiCore --show-bin-path` prints the exact directory.
 

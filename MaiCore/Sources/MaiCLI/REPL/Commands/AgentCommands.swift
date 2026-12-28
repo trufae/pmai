@@ -74,8 +74,8 @@ extension MaiCLI {
       }
     }
     lines.append("")
-    lines.append("/agents describe ID TEXT sets its purpose; /agents show ID shows full settings.")
-    lines.append("Use /agents pause [PID] or /agents resume [PID] to control a subagent.")
+    lines.append("/agent describe ID TEXT sets its purpose; /agent show ID shows full settings.")
+    lines.append("Use /agent pause [PID] or /agent resume [PID] to control a subagent.")
     await terminal.line(lines.joined(separator: "\n"))
   }
 
@@ -256,7 +256,6 @@ extension MaiCLI {
     }
   }
 
-  /// Saved definitions: /agent and /agents use the same handler.
   static func handleAgentCommand(
     _ argument: String,
     session: inout REPLSession,
@@ -287,7 +286,7 @@ extension MaiCLI {
     switch action {
     case "", "list":
       guard words.count <= 1 else {
-        await terminal.line("Usage: /agents [list]")
+        await terminal.line("Usage: /agent [list]")
         return
       }
       await listAgentDefinitions(
@@ -296,7 +295,7 @@ extension MaiCLI {
 
     case "enable", "disable":
       guard words.count == 2 else {
-        await terminal.line("Usage: /agents \(action) ID")
+        await terminal.line("Usage: /agent \(action) ID")
         return
       }
       await setAgentEnabled(
@@ -312,7 +311,7 @@ extension MaiCLI {
       let fields = argument.split(maxSplits: 2, whereSeparator: \Character.isWhitespace).map(
         String.init)
       guard fields.count >= 2 else {
-        await terminal.line("Usage: /agents describe ID [TEXT]")
+        await terminal.line("Usage: /agent describe ID [TEXT]")
         return
       }
       await describeAgent(
@@ -541,7 +540,7 @@ extension MaiCLI {
     terminal: TerminalWriter
   ) async {
     guard let definition = configuration?.agents.first(where: { $0.id == id }) else {
-      await terminal.line("Unknown agent '\(id)'. Use /agents.")
+      await terminal.line("Unknown agent '\(id)'. Use /agent list.")
       return
     }
     if session.profile.agentID == "plan" || id == "plan" {
@@ -779,7 +778,7 @@ extension MaiCLI {
       return nil
     }
     guard var definition = draft.agents.first(where: { $0.id == id }) else {
-      await terminal.line("Unknown agent '\(id)'. /agents lists the saved ones.")
+      await terminal.line("Unknown agent '\(id)'. /agent lists the saved ones.")
       return nil
     }
     if let refusal = change(&definition, draft) {
@@ -828,7 +827,7 @@ extension MaiCLI {
       return
     }
     guard let removed = draft.agents.first(where: { $0.id == id }) else {
-      await terminal.line("Unknown agent '\(id)'. /agents lists the saved ones.")
+      await terminal.line("Unknown agent '\(id)'. /agent lists the saved ones.")
       return
     }
     guard id != session.profile.agentID else {
@@ -878,7 +877,7 @@ extension MaiCLI {
       return
     }
     guard let current = draft.agents.first(where: { $0.id == id }) else {
-      await terminal.line("Unknown agent '\(id)'. /agents lists the saved ones.")
+      await terminal.line("Unknown agent '\(id)'. /agent lists the saved ones.")
       return
     }
     do {
@@ -927,7 +926,7 @@ extension MaiCLI {
       session.profile.agentID == id
       ? session.profile.agentDefinition : configuration?.agents.first(where: { $0.id == id })
     guard let definition else {
-      await terminal.line("Unknown agent '\(id)'. Use /agents.")
+      await terminal.line("Unknown agent '\(id)'. Use /agent list.")
       return
     }
     let baseURL =

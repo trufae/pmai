@@ -128,8 +128,8 @@ func pmaiRunReadOnly() async throws {
   let host = await host { line in "ran \(line)" }
   let policy = PmaiCommandPolicy(readOnly: true)
   for command in [
-    "/set", "/mcp list", "/tools list", "/theme list", "/help", "/stats", "/jobs", "/job tree",
-    "/path", "/pwd", "/provider list",
+    "/set", "/mcp list", "/tools list", "/theme list", "/help", "/stats", "/job", "/job tree",
+    "/path", "/pwd", "/provider list", "/model list", "/model list --tools",
   ] {
     #expect(allows(policy, command))
   }
@@ -328,5 +328,6 @@ func pmaiPolicyListSeparators() {
   for command in ["/model", "/model x", "/clear", "/exit"] {
     #expect(!allows(policy, command))
   }
-  #expect(allows(policy, "/models"))
+  #expect(!allows(policy, "/model list"))
+  #expect(allows(policy, "/mcp list"))
 }

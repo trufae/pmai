@@ -148,7 +148,7 @@ path.write_text(json.dumps(provider))
             fresh_config = root / 'fresh.json'
             fresh_config.write_text('{}')
             output = run(['/provider add myai ' + base + '/first/v1 --api-key first-key',
-                          '/models myai', '/model myai::org/model:tag', 'First request.'],
+                          '/model list myai', '/model myai::org/model:tag', 'First request.'],
                          args=['--config', str(fresh_config)], ambient_defaults=False)
             assert 'Welcome to PocketMai!' in output, output
             assert 'first-key' not in output, output
@@ -331,13 +331,13 @@ else:
     assert value == []
 path.write_text(json.dumps(value))
 ''')
-            output = run(['/agent edit', '/agents edit summary', '/mcp edit', '/edit mcps'],
+            output = run(['/agent edit', '/agent edit summary', '/mcp edit', '/edit mcps'],
                          env={'EDITOR': f'python3 {catalog_editor}'})
             assert output.count('MCP configuration saved.') == 2, output
             saved = json.loads(config.read_text())
             for name in ('main', 'summary'):
                 assert next(a for a in saved['agents'] if a['id'] == name)['description'] == 'Edited through the agent alias.'
-            output = run(['/provider use final', '/models final'])
+            output = run(['/provider use final', '/model list final'])
             assert "Unknown provider 'final'" in output, output
             assert 'Unknown provider action.' in run(['/provider local'])
             output = run([f'/provider add acp {base}/acp-name/v1', '/provider use acp', '/baseurl'])

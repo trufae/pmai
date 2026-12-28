@@ -71,7 +71,7 @@ uses `fgcolor`. Built-in themes include matching bubble colors, and
 | `/edit user NAME` | A user prompt — a message sent with `$NAME`; creates it when NAME is new, starting from the builtin prompt of that name if there is one. | Immediately. |
 | `/edit skill NAME` | A skill's `SKILL.md`; creates its folder when NAME is new. Add `--user` to use your home skills. Same as `/skills edit NAME`. | Immediately; supporting files stay in place and new skills are enabled for the current agent. |
 | `/edit NAME` | The same, for an existing system or user prompt name. | Immediately. |
-| `/edit agent [ID]` or `/agent edit [ID]` | One saved agent as JSON: provider, model, tools, limits, prompt name, delegation, retry, autocompact. Current agent when omitted; `/agents edit` also works. | Immediately; the current chat picks up its own agent's changes. |
+| `/edit agent [ID]` or `/agent edit [ID]` | One saved agent as JSON: provider, model, tools, limits, prompt name, delegation, retry, autocompact. Current agent when omitted. | Immediately; the current chat picks up its own agent's changes. |
 | `/edit provider [ID]` or `/provider edit [ID]` | One configured provider as JSON: base URL, default model, key source, headers, timeout, options. Current provider when omitted. | Immediately; the provider is rebuilt in the running session. |
 | `/edit compact` | The template `/chat compact` and autocompact render. | Immediately. |
 | `/edit smart` or `/edit prompt smart` | The per-turn working-context template for `ctx.strategy=smart`, using the compact model. | Immediately. |
@@ -106,8 +106,8 @@ saved under `prompts.system` in the configuration and every agent whose
 `systemPrompt` names it starts using the new text at its next turn. Emptying
 the file does not delete the prompt; `/prompt del NAME` does that, and only
 when no agent uses it. `/edit user` is the long form of
-`/prompts add NAME TEXT`: the text is saved under `prompts.user` and
-`$NAME [TEXT]` sends it; `/prompts del NAME` drops it. See `doc/prompts.md`
+`/prompt user add NAME TEXT`: the text is saved under `prompts.user` and
+`$NAME [TEXT]` sends it; `/prompt user del NAME` drops it. See `doc/prompts.md`
 for how prompts and agents fit.
 
 ### Skills

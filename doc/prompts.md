@@ -125,7 +125,7 @@ none — the way a skill takes its arguments. `$` by itself lists available
 shortcuts.
 
 ```
-> /prompts add commit Write a commit message for the staged changes: $ARGUMENTS
+> /prompt user add commit Write a commit message for the staged changes: $ARGUMENTS
 Created user prompt 'commit': $commit [TEXT] sends it.
 > $commit one line, imperative mood
 ```
@@ -141,7 +141,7 @@ pmai offers six **builtin prompts** without configuration. The iOS app uses
 the same list when it seeds user prompts. The prompts are `goal`, `newapp`,
 `tldr`, `followup`, `qa`, and `verdict`. In pmai, a user prompt with the same
 name replaces the builtin one. `/edit user tldr` starts from the builtin text,
-and `/prompts del tldr` brings the builtin back.
+and `/prompt user del tldr` brings the builtin back.
 
 `$qa [FOCUS]` uses the conversation and reviewed code to ask and answer exactly
 ten short questions about expected behavior, failure cases, assumptions, and
@@ -160,24 +160,24 @@ or not the current agent may call them as tools — the same as
 `$reviewer` switches the current agent to that prompt (as `/prompt use`
 does) and any text after the name is sent as it is.
 
-In the terminal buffer, `/prompts` opens a searchable picker for saved and
+In the terminal buffer, `/prompt user` opens a searchable picker for saved and
 built-in user prompts. Enter prepares a send command in the input so you
-can add arguments before sending. With line-based input, `/prompts` prints
-the same library. Use `/prompts send NAME [TEXT]` when you want to send a
+can add arguments before sending. With line-based input, `/prompt user` prints
+the same library. Use `/prompt user send NAME [TEXT]` when you want to send a
 user prompt directly. It also works when a system prompt has the same name.
 Quote names containing spaces in the send command.
 
 ```
-/prompts list                print saved and built-in user prompts
-/prompts send NAME [TEXT]    send a user prompt with optional arguments
-/prompts show NAME           print one user prompt
-/prompts add NAME TEXT       create a user prompt from one line (set replaces it)
-/prompts edit NAME           edit or create one in $EDITOR (/edit user NAME is the same)
-/prompts del NAME            drop a user prompt
-/prompts catalog             list shortcuts and templates ($ does the same)
+/prompt user list                print saved and built-in user prompts
+/prompt user send NAME [TEXT]    send a user prompt with optional arguments
+/prompt user show NAME           print one user prompt
+/prompt user add NAME TEXT       create a user prompt from one line (set replaces it)
+/prompt user edit NAME           edit or create one in $EDITOR (/edit user NAME is the same)
+/prompt user del NAME            drop a user prompt
+/prompt user catalog             list shortcuts and templates ($ does the same)
 ```
 
-`/prompts NAME [TEXT]` also accepts shortcuts for compatibility. A message
+`/prompt user NAME [TEXT]` also accepts shortcuts for compatibility. A message
 that must start with `$` can be sent inside a `<<EOF` heredoc.
 
 The iOS app keeps the same prompts under Settings: its system prompts and
@@ -234,8 +234,8 @@ without clearing the conversation.
 /agent model ID MODEL        change its model (- for the provider default)
 /agent prompt ID NAME        point it at another named prompt
 /agent provider ID PROVIDER  move it to a configured provider
-/agents describe ID TEXT     set the purpose a delegating model reads to pick it
-/agents enable|disable ID    park it without deleting it
+/agent describe ID TEXT     set the purpose a delegating model reads to pick it
+/agent enable|disable ID    park it without deleting it
 /agent del ID                drop it; subagent lists and the default agent follow
 /edit agent [ID]             everything else, as JSON in $EDITOR
 ```
@@ -255,7 +255,7 @@ finishes with the copy it was given.
 
 ## The other templates
 
-`/prompts catalog` lists six templates. Each has a
+`/prompt user catalog` lists six templates. Each has a
 built-in default; a custom text is saved under `prompts` in the
 configuration, and clearing it in the editor restores the default.
 

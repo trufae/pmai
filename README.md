@@ -97,7 +97,7 @@ Install Antigravity CLI, run `agy acp --login` in your shell, then start
 
 ```text
 /agent acp add agv
-/models agv
+/model list agv
 Write a Python function that returns the first duplicate in a list.
 ```
 

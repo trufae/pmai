@@ -43,12 +43,12 @@ Inside pmai, run:
 ```text
 /agent acp add claude
 /agent default claude
-/models claude
+/model list claude
 ```
 
 The first command saves an ACP provider and a same-named agent, then selects it
 for the current chat. The second makes that agent the default for future chats
-and runs. `/models claude` asks the adapter for its available models.
+and runs. `/model list claude` asks the adapter for its available models.
 
 For an already configured agent, `/agent use claude` selects it again; this
 command clears the current chat's history. To register only the provider and
@@ -60,7 +60,7 @@ instead, then select a model as below.
 List the models and copy an exact model ID from the output:
 
 ```text
-/models claude
+/model list claude
 /model claude::MODEL_ID
 /model
 ```
@@ -154,7 +154,7 @@ See [ACP permissions and files](acp.md#permission-and-files) for provider polici
   can be registered with `/provider add acp claude /absolute/path/to/claude-agent-acp`.
 - **Authentication failed:** run `claude` directly and sign in again before
   retrying in pmai. The adapter's stderr is included in authentication errors.
-- **Model unavailable:** run `/models claude` again and select a returned ID.
+- **Model unavailable:** run `/model list claude` again and select a returned ID.
 - **Attribution still appears:** first check that global settings are in
   `~/.claude/settings.json`, not `~/.claude/settings.local.json`. Check
   `CLAUDE_CONFIG_DIR`, the user account and machine running the adapter, project

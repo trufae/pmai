@@ -44,7 +44,7 @@ def check_provider_repair(binary, root):
             assert json.loads(config.read_text())['providers'][0]['baseURL'] == old_url
             assert requests.get_nowait() == ('/proxy/v1/models', None)
 
-            repair, models = run_repl(command, ['/provider scan moved --use 127.0.0.1', '/models moved'],
+            repair, models = run_repl(command, ['/provider scan moved --use 127.0.0.1', '/model list moved'],
                                       cwd=root, env=env, split=True)
             assert 'saved and reloaded' in repair and '1 of 1 models' in models, (repair, models)
             assert requests.get_nowait() == ('/proxy/v1/models', None)
@@ -174,7 +174,7 @@ def main():
             output = run(['/provider', '/model -chat'], env={'OPENAI_BASE_URL': 'not-a-url'})
             assert 'Current provider: apple' in output, output
             assert 'Chat: apple::on-device' in output, output
-            output = run(['/provider use mlx', '/model -chat', '/models mlx'], allow_errors=True)
+            output = run(['/provider use mlx', '/model -chat', '/model list mlx'], allow_errors=True)
             assert 'Chat: mlx::LiquidAI/LFM2.5-1.2B-Instruct-MLX-4bit' in output, output
             assert 'Unknown provider' not in output, output
             for provider, model in (('apple', 'on-device'),

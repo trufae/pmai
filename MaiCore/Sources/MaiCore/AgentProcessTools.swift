@@ -89,7 +89,7 @@ public enum AgentProcessTools {
       "title": .object([
         "type": .string("string"),
         "description": .string(
-          "Short job title shown in /jobs and \(statusToolName). Defaults to a summary of task."
+          "Short job title shown in /job and \(statusToolName). Defaults to a summary of task."
         ),
       ]),
       "context": .object([

@@ -719,16 +719,16 @@ def run():
             print("Server approval/rejection, CLI pairing, local chat preservation, and remote session recovery across restart: passed", flush=True)
             print("Remote worktree forks retain history and resume the same host checkout: passed", flush=True)
 
-            server.send("/projects del two")
+            server.send("/project del two")
             server.wait("Forgot 'two'")
             connection = WS(port, approved_token)
             connection.rpc("initialize", {"protocolVersion": 1})
             listing = connection.rpc("session/list")[0]
             assert str(projects[1]) not in {str(Path(f["cwd"]).resolve()) for f in listing["_meta"]["pmai"]["folders"]}
             connection.close()
-            server.send(f'/projects open "{projects[1]}"')
+            server.send(f'/project open "{projects[1]}"')
             server.wait("Opened project 'two'")
-            print("Serving follows /projects index updates without restoring forgotten folders from ACP checkpoints: passed", flush=True)
+            print("Serving follows /project index updates without restoring forgotten folders from ACP checkpoints: passed", flush=True)
 
             server.send("/remote stop")
             server.wait("Remote server stopped.")

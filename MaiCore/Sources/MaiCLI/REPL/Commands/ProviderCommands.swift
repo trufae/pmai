@@ -262,7 +262,7 @@ extension MaiCLI {
           {
             await terminal.line("Install \(catalog.displayName): \(install)")
           }
-          await terminal.line("ACP provider '\(provider.id)' saved. /provider use \(provider.id) selects it; /models \(provider.id) lists its models.")
+          await terminal.line("ACP provider '\(provider.id)' saved. /provider use \(provider.id) selects it; /model list \(provider.id) lists its models.")
         } catch { await terminal.line("error: \(error.localizedDescription)", to: .standardError) }
         return
       }
@@ -331,7 +331,7 @@ extension MaiCLI {
           return
         }
         await terminal.line(
-          "Provider '\(provider.id)' saved. /models \(provider.id) lists models; /model \(provider.id)::MODEL selects one."
+          "Provider '\(provider.id)' saved. /model list \(provider.id) lists models; /model \(provider.id)::MODEL selects one."
         )
       } catch { await terminal.line("error: \(error.localizedDescription)", to: .standardError) }
       return

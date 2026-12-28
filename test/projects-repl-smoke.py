@@ -592,10 +592,10 @@ def run():
             (outside / "payload").write_bytes(b"x" * 524288)
             (nested / "external").symlink_to(outside, target_is_directory=True)
             (nested / "loop").symlink_to(project_storage(home, two), target_is_directory=True)
-        output = run_repl(command, ["/projects", "/projects open two", "/project", "/chat list", "/memory", "/skills list",
-            "/projects rename one First", "/projects tint First mint", "/projects open First",
-            "/project", "/chat list", "/memory", "/skills list", f'/projects open "{new}"', "/chat rename newly opened",
-            "/projects open two", f'/projects del "{new}"'], cwd=one, env=clean_environment())
+        output = run_repl(command, ["/project list", "/project open two", "/project", "/chat list", "/memory", "/skills list",
+            "/project rename one First", "/project tint First mint", "/project open First",
+            "/project", "/chat list", "/memory", "/skills list", f'/project open "{new}"', "/chat rename newly opened",
+            "/project open two", f'/project del "{new}"'], cwd=one, env=clean_environment())
         assert "Opened project 'two'" in output, output
         assert "second project chat" in output, output
         assert "Opened project 'First'" in output, output
@@ -640,7 +640,7 @@ def run():
             check_usage(listing, "fallback", storage)
             assert re.search(r"^\s*\d+\s+missing\s+-\s", listing, re.MULTILINE), listing
             print("Project disk usage matches du, includes fallback storage, and handles missing storage: passed")
-        print("/projects lists, switches chats and cwd, renames, colors, opens new directories, and forgets without deleting data: passed")
+        print("/project lists, switches chats and cwd, renames, colors, opens new directories, and forgets without deleting data: passed")
         verify_worktrees(command, home, root)
         verify_git_commit(binary, root)
         verify_git_pull(binary, root)

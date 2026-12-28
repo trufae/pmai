@@ -1,6 +1,6 @@
 import Foundation
 
-/// Shared by graphical browsers and /models. Features are declared by the backend,
+/// Shared by graphical browsers and /model list. Features are declared by the backend,
 /// never guessed from a model's name. Missing metadata remains unknown.
 public enum ModelFeature: String, CaseIterable, Codable, Hashable, Sendable {
   case tools, vision, reasoning, decision, voice

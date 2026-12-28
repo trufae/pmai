@@ -181,17 +181,17 @@ def main():
 
         for selector, name in [('-1', 'oldest'), ('-2', 'middle'), ('-3', 'current'), ('2', 'middle')]:
             reset_projects()
-            info = run(['/projects info ' + selector])[0]
+            info = run(['/project info ' + selector])[0]
             assert f'Name:      {name}' in info, info
             reset_projects()
-            opened = run(['/projects open ' + selector])[0]
+            opened = run(['/project open ' + selector])[0]
             assert (f"Opened project '{name}'" if name != 'current' else "Already in 'current'") in opened, opened
         reset_projects()
         invalid = ('-4', '-9223372036854775808', '9223372036854775807')
-        output = run(['/projects info ' + value for value in invalid], allow_errors=True, split=False)
-        assert output.count('Usage: /projects info') == len(invalid), output
+        output = run(['/project info ' + value for value in invalid], allow_errors=True, split=False)
+        assert output.count('Usage: /project info') == len(invalid), output
         reset_projects()
-        run(['/projects rename -1 Renamed', '/projects tint -1 mint'])
+        run(['/project rename -1 Renamed', '/project tint -1 mint'])
         updated = json.loads(index_path.read_text())['projects']
         target = next(project for project in updated if Path(project['workingDirectory']).resolve() == oldest)
         assert target['name'] == 'Renamed' and target['tint'] == 'mint', target
@@ -202,7 +202,7 @@ def main():
         assert oldest.is_dir() and (oldest_storage / 'chats').is_dir()
 
         reset_projects()
-        run(['/projects del -2'])
+        run(['/project del -2'])
         assert len(json.loads(index_path.read_text())['projects']) == 2
         assert middle.is_dir()
 

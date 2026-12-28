@@ -36,7 +36,7 @@ already running with a downloaded model:
 
 ```text
 /provider add local http://127.0.0.1:11434/v1
-/models local
+/model list local
 /model local::MODEL_FROM_THE_LIST
 ```
 
@@ -141,7 +141,7 @@ Click the scroll percentage in the status bar or a view footer to jump to the
 bottom of that pane and follow new output.
 
 In buffer mode, 🤖 agent updates and each `/btw` answer have their own clickable
-headers. Fold them independently and use `/jobs log PID` for the full agent log.
+headers. Fold them independently and use `/job log PID` for the full agent log.
 
 For a live preview in the status bar, choose `line`, `three`, `five`, or `full`.
 These keep the last one, three, five, or all rows between calls, including
@@ -179,7 +179,7 @@ In the pmai CLI REPL:
 ```text
 /provider add chatgpt --kind chatgpt
 /provider login chatgpt
-/models chatgpt
+/model list chatgpt
 /model chatgpt::MODEL_FROM_THE_LIST
 ```
 

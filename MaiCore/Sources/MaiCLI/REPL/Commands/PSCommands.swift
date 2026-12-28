@@ -25,7 +25,7 @@ extension MaiCLI {
         sessionID: session.sessionID, saved: session.commands
       )
       .filter(options.includes)
-      // Supervisor IDs are reassigned on restore. Only show a /jobs ID
+      // Supervisor IDs are reassigned on restore. Only show a /job ID
       // when this chat still has a matching run in its current process tree.
       let jobs =
         if let chatProcess {
@@ -82,12 +82,12 @@ extension MaiCLI {
     /ps -ap         List past commands from the main agent and all subagents
     /ps -k PID      Kill a current command and its process group by OS PID
 
-    Rows show the OS PID, agent name, /jobs ID, state, exit code, elapsed time,
+    Rows show the OS PID, agent name, /job ID, state, exit code, elapsed time,
     start time, working directory, command, and positional arguments.
     Commands are saved with the conversation, including exports and restores.
     Older chats recover commands and durations from saved run-tool results;
     PIDs and start times that were not recorded are shown as unknown.
     A restored unfinished command is marked interrupted, with unknown duration.
-    Saved PIDs cannot be killed. /jobs manages agents; /ps manages their commands.
+    Saved PIDs cannot be killed. /job manages agents; /ps manages their commands.
     """
 }

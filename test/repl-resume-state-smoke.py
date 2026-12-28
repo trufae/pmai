@@ -132,36 +132,36 @@ def main():
         by_id = {r['runID']: r for r in restored}
         assert all(r.get('parentRunID') == parent_id for r in restored if r['runID'] != parent_id)
         assert all(r['parent'] == by_id[parent_id]['pid'] for r in restored if r['runID'] != parent_id)
-        output = run(['/jobs tree', '/jobs log 3', '/chat use fresh-chat',
-                      '/chat use durable', '/jobs tree'], ['-r', 'durable'])
+        output = run(['/job tree', '/job log 3', '/chat use fresh-chat',
+                      '/chat use durable', '/job tree'], ['-r', 'durable'])
         assert '48 agents from earlier runs' in output, output
         for index in range(48):
             assert f'old-worker-{index}' in output, output
         assert len(read_chat(saved_path)['subagents']) == 48
 
-        # Listings separate definitions from durable processes; both canonical
-        # spellings and the explicit old runtime commands still reach the tree.
-        for output in run(('/agents', '/agent', '/agents list', '/agent list'),
+        # Listings separate definitions from durable processes; the job and
+        # agent runtime commands still reach the tree.
+        for output in run(('/agent', '/agent list'),
                           ['-r', 'durable'], split=True):
             assert 'old-worker-' not in output and 'Jobs:' not in output, output
             assert 'Total:' not in output, output
-        for output in run(('/jobs', '/job', '/jobs tree', '/job ps', '/agents tree', '/agent tree'),
+        for output in run(('/job', '/job tree', '/job ps', '/agent tree'),
                           ['-r', 'durable'], split=True):
             assert 'Jobs:' in output and 'Total:' in output, output
             for index in range(48):
                 assert f'old-worker-{index}' in output, output
-        for output in run(('/jobs log 3', '/job log #3', '/agents log 3', '/agent log 3'),
+        for output in run(('/job log 3', '/job log #3', '/agent log 3'),
                           ['-r', 'durable'], split=True):
             assert '## [2] User\nA saved conversation.' in output, output
-        for output in run(('/jobs log 3 extra', '/job clear extra'),
+        for output in run(('/job log 3 extra', '/job clear extra'),
                           ['-r', 'durable'], split=True):
-            assert 'Usage: /jobs' in output, output
+            assert 'Usage: /job' in output, output
             assert len(read_chat(saved_path)['subagents']) == 48
 
         # Clearing while focused elsewhere also clears the visited chat's saved records.
         run(['/chat use fresh-chat', '/job clear'], ['-r', 'durable'])
         assert read_chat(saved_path)['subagents'] == []
-        output = run(['/jobs tree'], ['-r', 'durable'])
+        output = run(['/job tree'], ['-r', 'durable'])
         assert 'old-worker-' not in output, output
         print('PASS complete resume: effective URLs, provider settings, task models, removed '
               'definitions, chat switching, one-shot restoration, 48-agent tree, and clearing')

@@ -234,7 +234,7 @@ extension MaiCLI {
           "settings.json"),
         mode: options.approvalMode)
       startup.mark("project opened")
-      // Chat history owns these records until /jobs clear. The runtime's
+      // Chat history owns these records until /job clear. The runtime's
       // bounded default can evict a parent before its subtree is saved.
       let runtime = AgentRuntime(
         approvalHandler: approvalHandler, supervisor: AgentSupervisor(finishedRetention: .max),

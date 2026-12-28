@@ -42,6 +42,8 @@ def main():
         assert 'effort = low' in output, output
         assert 'ctx.strategy = adaptive' in output, output
         assert '/about' in output, output
+        for result in run(['/models', '/mcps', '/agents', '/jobs', '/projects', '/prompts'], split=True):
+            assert 'Unknown command.' in result, result
         unknown, add, short, long = run(['/providers', '/provider add', '/help provider', '/longhelp /provider'], split=True)
         assert 'Unknown command.' in unknown, unknown
         for help_output in (add, short, long):
@@ -241,36 +243,36 @@ def main():
         assert 'Chat: hello::chat-model' in output, output
         run(['/provider use local'])
 
-        # Singular and plural aliases share all definition commands.
-        run(['/agents effort secondary medium',
+        # Definition changes persist and stay separate from running jobs.
+        run(['/agent effort secondary medium',
              '/agent describe secondary A smaller model for routine work.',
-             '/agent disable main', '/agents enable main'])
+             '/agent disable main', '/agent enable main'])
         definitions = {a['id']: a for a in json.loads(config.read_text())['agents']}
         assert definitions['secondary']['options']['reasoningEffort'] == 'medium', definitions
         assert definitions['secondary']['description'] == 'A smaller model for routine work.'
         assert definitions['main'].get('enabled', True)
-        for listing in run(('/agents', '/agent', '/agents list', '/agent list'), split=True):
+        for listing in run(('/agent', '/agent list'), split=True):
             assert 'secondary —' in listing and 'main —' in listing, listing
             assert 'Jobs:' not in listing and 'Total:' not in listing, listing
-        for help_text in run(('/longhelp agents', '/longhelp agent'), split=True):
-            assert '/jobs manages the processes' in help_text, help_text
-            assert '/longhelp jobs explains process control' in help_text, help_text
-        for help_text in run(('/longhelp jobs', '/longhelp /job'), split=True):
-            assert 'Job commands (/job is an alias)' in help_text, help_text
-            for command in ('/jobs pause PID', '/jobs resume PID', '/jobs cancel PID [REASON]'):
+        for help_text in run(('/longhelp agent', '/longhelp /agent'), split=True):
+            assert '/job manages the processes' in help_text, help_text
+            assert '/longhelp job explains process control' in help_text, help_text
+        for help_text in run(('/longhelp job', '/longhelp /job'), split=True):
+            assert 'Job commands' in help_text, help_text
+            for command in ('/job pause PID', '/job resume PID', '/job cancel PID [REASON]'):
                 assert command in help_text, help_text
             assert 'requests cancellation' in help_text, help_text
-            assert '/jobs stop remains a compatibility alias for pause' in help_text, help_text
+            assert '/job stop remains a compatibility alias for pause' in help_text, help_text
         usage = (
-                ('/jobs unknown', 'Job commands'), ('/jobs log', 'Usage: /jobs log PID'),
-                ('/jobs pause bad', 'Usage: /jobs pause PID'),
-                ('/job stop bad', 'Usage: /jobs pause PID'),
-                ('/jobs resume', 'Usage: /jobs continue PID'),
-                ('/jobs continue', 'Usage: /jobs continue PID'),
-                ('/jobs cancel', 'Usage: /jobs kill PID'),
-                ('/jobs kill', 'Usage: /jobs kill PID'),
-                ('/jobs tree extra', 'Usage: /jobs [tree]'),
-                ('/jobs clear extra', 'Usage: /jobs clear'))
+                ('/job unknown', 'Job commands'), ('/job log', 'Usage: /job log PID'),
+                ('/job pause bad', 'Usage: /job pause PID'),
+                ('/job stop bad', 'Usage: /job pause PID'),
+                ('/job resume', 'Usage: /job continue PID'),
+                ('/job continue', 'Usage: /job continue PID'),
+                ('/job cancel', 'Usage: /job kill PID'),
+                ('/job kill', 'Usage: /job kill PID'),
+                ('/job tree extra', 'Usage: /job [tree]'),
+                ('/job clear extra', 'Usage: /job clear'))
         for (command, expected), output in zip(usage, run([c for c, _ in usage], split=True)):
             assert expected in output, (command, expected, output)
 

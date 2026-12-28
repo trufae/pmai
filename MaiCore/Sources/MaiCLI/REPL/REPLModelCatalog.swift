@@ -2,19 +2,45 @@ import Foundation
 import MaiCore
 
 /// Model discovery never waits on the input thread. Tab reads the latest
-/// catalog, including a /models result that arrived while editing this line.
+/// catalog, including a /model list result that arrived while editing this line.
 final class REPLModelCatalog: @unchecked Sendable {
   static let taskPrefixes = ["compact", "tool", "approval", "btw"].map { "/model -\($0) " }
   static let commandPrefixes = ["/model -chat "] + taskPrefixes + ["/model "]
 
   private let lock = NSLock()
-  private var currentProvider: ProviderID = .openAI
+  private var currentProvider: ProviderID?
   private var models: [ProviderID: [ModelDescriptor]] = [:]
-  private var pending: [ProviderID: Task<Void, Never>] = [:]
+  private var pending: [ProviderID: Task<[ModelDescriptor], Error>] = [:]
   private var retryAfter: [ProviderID: Date] = [:]
 
-  func select(_ provider: ProviderID) {
-    lock.withLock { currentProvider = provider }
+  func select(_ provider: ProviderID, runtime: AgentRuntime) {
+    // Keep startup offline. Subsequent switches warm both Tab and the picker.
+    let changed = lock.withLock {
+      defer { currentProvider = provider }
+      return currentProvider != nil && currentProvider != provider
+    }
+    if changed { prefetch(provider, runtime: runtime) }
+  }
+
+  func pickerModels(for provider: ProviderID, runtime: AgentRuntime) async throws -> [ModelDescriptor] {
+    let (cached, task) = lock.withLock { (models[provider], pending[provider]) }
+    if let cached { return cached }
+    if let task {
+      return try await withTaskCancellationHandler {
+        try await task.value
+      } onCancel: {
+        self.lock.withLock {
+          if self.pending[provider] == task {
+            self.pending[provider] = nil
+            task.cancel()
+          }
+        }
+      }
+    }
+    let catalog = try await runtime.availableModels(provider: provider)
+    try Task.checkCancellation()
+    store(catalog, for: provider)
+    return catalog
   }
 
   /// Explicit listings replace the cache; an older background fetch must
@@ -58,7 +84,7 @@ final class REPLModelCatalog: @unchecked Sendable {
         line.hasPrefix($0)
       })
     else { return [] }
-    let current = lock.withLock { currentProvider }
+    guard let current = lock.withLock({ currentProvider }) else { return [] }
     let selector = String(line.dropFirst(prefix.count))
     guard !selector.hasPrefix("-"), !selector.contains(where: \.isWhitespace) else { return [] }
     let provider =
@@ -81,17 +107,26 @@ final class REPLModelCatalog: @unchecked Sendable {
         retryAfter[provider].map({ $0 <= Date() }) ?? true
       else { return }
       pending[provider] = Task { [weak self] in
-        let catalog = try? await runtime.availableModels(provider: provider)
-        guard !Task.isCancelled, let self else { return }
-        self.lock.withLock {
-          guard self.pending.removeValue(forKey: provider) != nil else { return }
-          if let catalog {
-            self.models[provider] = catalog
-          } else {
-            // Silent discovery failures must not cause a request per keypress.
-            self.retryAfter[provider] = Date().addingTimeInterval(30)
+        let result: Result<[ModelDescriptor], Error>
+        do {
+          result = .success(try await runtime.availableModels(provider: provider))
+        } catch {
+          result = .failure(error)
+        }
+        if let self {
+          try self.lock.withLock {
+            try Task.checkCancellation()
+            self.pending[provider] = nil
+            switch result {
+            case .success(let catalog):
+              self.models[provider] = catalog
+            case .failure:
+              // Silent discovery failures must not cause a request per keypress.
+              self.retryAfter[provider] = Date().addingTimeInterval(30)
+            }
           }
         }
+        return try result.get()
       }
     }
   }

@@ -91,7 +91,7 @@ public actor AgentRuntime {
   var redactionSessions: [String: ContentRedactor] = [:]
   var redactionWarning: (@Sendable (Int) async -> Void)?
 
-  /// The process table every run reports into. Hosts read it for `/jobs`,
+  /// The process table every run reports into. Hosts read it for `/job`,
   /// follow its events for notifications, and stop subtrees through it.
   public nonisolated let supervisor: AgentSupervisor
   public nonisolated let commandHistory = AgentCommandHistory()

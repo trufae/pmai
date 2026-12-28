@@ -85,7 +85,7 @@ public struct PmaiCommandPolicy: Equatable, Sendable {
   public static let defaultBlockedCommands = "exit quit clear image attach"
   /// Commands that answer with what they are rather than changing it.
   public static let defaultReadOnlyCommands =
-    #"help longhelp set models /^\/provider\s+(?i:list)$/ tools mcp mcps agents agent jobs job ps theme prompts skills memory todo stats version cwd pwd path"#
+    #"help longhelp set /^\/model\s+list(?:\s|$)/ /^\/provider\s+(?i:list)$/ tools mcp agent job ps theme /^\/prompt\s+user(?:\s|$)/ skills memory todo stats version cwd pwd path"#
 
   public var blockedCommands: String
   public var readOnly: Bool
@@ -237,10 +237,10 @@ public struct MaiPmaiRunTool: AgentTool {
       description:
         "Run one of pmai's own slash commands and return what it printed — the same command the "
         + "person types at the pmai prompt, including its leading slash. Use it to read and change "
-        + "this installation: /set for settings (effort, limits, tool approval, colors), /models "
+        + "this installation: /set for settings (effort, limits, tool approval, colors), /model list "
         + "and /model for the model, /provider list for connections and /provider for their base "
         + "URLs, /tools for which tools an agent may call, /mcp to list, add, remove, enable or disable MCP servers, "
-        + "/theme to list, apply, save or customize a color theme, /agents for saved definitions, /jobs for processes, /stats "
+        + "/theme to list, apply, save or customize a color theme, /agent for saved definitions, /job for processes, /stats "
         + "for token use. Example: pmai_run with command \"/set tool.approval smart\". Changes are "
         + "saved and take effect from the next turn, so run one that changes something only after "
         + "the person has asked for it. pmai_help gives a command's exact syntax. " + scope,
@@ -291,7 +291,7 @@ public struct MaiPmaiHelpTool: AgentTool {
       description:
         "Help for pmai's own slash commands, the same text `/longhelp TOPIC` prints at the prompt. "
         + "With no topic it lists every command; with a topic it gives that command's syntax — "
-        + "set, theme, tools, mcp, agents, jobs, prompts, skills, memory, todo, chat, edit, queue, "
+        + "set, theme, tools, mcp, agent, job, prompt, skills, memory, todo, chat, edit, queue, "
         + "export, import, copy, stats. Call this before pmai_run whenever the arguments are "
         + "unclear; it changes nothing.",
       inputSchema: .object([

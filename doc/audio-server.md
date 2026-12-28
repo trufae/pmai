@@ -105,7 +105,7 @@ Configure the CLI with its existing provider commands:
 
 ```text
 /provider add groq https://api.groq.com/openai/v1 --api-key-file /path/to/groq-key
-/models groq
+/model list groq
 ```
 
 Then select `groq::whisper-large-v3-turbo` for transcription or
