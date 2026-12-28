@@ -2283,13 +2283,15 @@ extension MaiCLI {
     /// its last tool results and carries on. Queued messages go with it, the
     /// way they would with a typed one.
     @discardableResult
-    private func continueTurn(limits: AgentRunLimits? = nil, withoutTools: Bool = false) async -> Bool {
+    private func continueTurn(
+      limits: AgentRunLimits? = nil, withoutTools: Bool = false, retrying: Bool = false
+    ) async -> Bool {
       let pid = await mainProcess()
       if !withoutTools, session.goal?.status == .paused {
         session.goal?.status = .active
         session.goal?.pauseReason = nil
       }
-      if limits == nil, !withoutTools, await runtime.supervisor.hasQueuedMessages(pid) {
+      if !retrying, limits == nil, !withoutTools, await runtime.supervisor.hasQueuedMessages(pid) {
         await startTurn([])
         return true
       }
@@ -2304,6 +2306,10 @@ extension MaiCLI {
         return false
       }
       var request = chatRequest()
+      if retrying {
+        // Replay the saved prompt with its attachments, leaving new input queued.
+        request.ignoredQueuedMessageIDs = Set(await runtime.supervisor.queuedMessages(for: pid).map(\.id))
+      }
       if let limits { request.limits = limits }
       if withoutTools {
         request.disableTools()
@@ -4657,6 +4663,10 @@ extension MaiCLI {
             await notifyClosedTab(chatID)
           }
         }
+        if case .failure(let error) = outcome, !(error is CancellationError), !wasInterrupted,
+          atPrompt, session.history.messages.last?.role == .user {
+          await terminal.note("Use /retry to resend the last message.")
+        }
         if atPrompt, waiting > 0 {
           await terminal.note(
             "\(waiting) queued message\(waiting == 1 ? "" : "s") still waiting: /queue shows them; /continue submits them; a new message asks what to do."
@@ -5339,6 +5349,21 @@ extension MaiCLI {
       if name == "/exit" || name == "/quit" {
         await stopVoice()
         return await requestExit()
+      }
+      if name == "/retry" || (name == "/msg" && argument.lowercased() == "retry") {
+        if name == "/retry", !argument.isEmpty {
+          await terminal.line("Usage: /retry")
+        } else if case .agent = loop.focus {
+          await terminal.note("Use /continue to resume the focused agent.")
+        } else if activeTurn != nil {
+          await terminal.note("A turn is already running; Ctrl+C cancels it.")
+        } else if session.history.messages.last?.role != .user {
+          await terminal.note("No unanswered user message to retry. Use /continue for interrupted tool work.")
+        } else {
+          await continueTurn(retrying: true)
+        }
+        await releaseIfIdle(workspace: workspace)
+        return false
       }
       if name == "/continue" {
         if activeTurn != nil {

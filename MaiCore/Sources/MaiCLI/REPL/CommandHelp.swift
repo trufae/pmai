@@ -364,7 +364,8 @@ extension MaiCLI {
       ("/cd PATH", "Change working directory"),
       ("/chat", "List, switch, fork, archive, or delete chats"),
       ("/clear", "Clear the screen"),
-      ("/continue", "Resume an interrupted task"),
+      ("/retry", "Resend the last unanswered message"),
+      ("/continue", "Resume a failed or interrupted task and submit queued messages"),
       ("/copy [N] [PATH]", "Copy replies to the clipboard or a file"),
       ("/cwd", "Print working directory"),
       ("/edit [TARGET]", "Edit input, prompts, skills, agents, or settings"),
@@ -1063,6 +1064,7 @@ extension MaiCLI {
       /msg undo [INDEX]            Remove the last conversation message or selected message
       /msg chop                    Browse messages interactively to pin, edit, delete, or chop newer messages
       /msg trim INDEX              Keep through the selected message; remove newer messages
+      /msg retry                   Resend the last unanswered message (same as /retry)
       /msg rewind                  Keep through the newest pinned message; remove newer messages
 
     Message indexes are 1-based. Negative indexes count back from the end;

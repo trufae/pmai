@@ -856,6 +856,7 @@ can start a new turn when selected.
 /set subagents.strategy parallel  continue when any worker delivers a result (default)
 /set subagents.strategy balanced  wait for the batch
 /set use.plan off                 stop asking for a numbered plan before the first delegation (on by default)
+/retry                            resend the last unanswered message with its attachments, leaving queued messages waiting (also /msg retry)
 /continue                         run a paused, failed, or cancelled task on from where it stopped
 /edit delegation                  edit the brief template
 /edit worker                      edit the derived worker's instructions

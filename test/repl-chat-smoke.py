@@ -268,6 +268,14 @@ path.write_text('Edited in editor: ' + path.read_text())
         run(['/msg log short > short.txt'])
         assert '[2] 📌 User (id: question): First line continued' in (root / 'short.txt').read_text()
 
+        # A failed send leaves the original prompt, including attachments, unanswered.
+        reset(fixture[:2])
+        output = run_repl(command, ['/retry', '/msg retry'], cwd=root, env=env)
+        assert 'Hello from MaiCore: Question' in output, output
+        assert 'No unanswered user message' in output, output
+        retried = messages()
+        assert retried[:-1] == fixture[:2] and retried[-1]['role'] == 'assistant', retried
+
         # Rewinding keeps the newest pin and drops everything newer; no pin is an error.
         reset()
         output = run_repl(command, ['/msg rewind'], cwd=root, env=env, allow_errors=True)

@@ -166,6 +166,8 @@ extension MaiCLI {
         return
       }
       await trimChatMessages(through: index, session: &session, terminal: terminal)
+    case "retry":
+      await terminal.line("Use /msg retry at the chat prompt to resend the last unanswered message.")
     case "rewind":
       guard actionArgument.isEmpty else {
         await terminal.line("Usage: /msg rewind")

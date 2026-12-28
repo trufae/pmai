@@ -509,6 +509,8 @@ extension MaiCLI {
       await terminal.line("Use /hey at the chat prompt.\n" + heyHelp)
     case "/hurry":
       await terminal.line("Use /hurry at the chat prompt.\n" + hurryHelp)
+    case "/retry":
+      await terminal.line("Use /retry at the chat prompt to resend the last unanswered message.")
     case "/continue":
       // Hosted commands can queue input, but resuming belongs to the chat prompt.
       if argument.isEmpty {
