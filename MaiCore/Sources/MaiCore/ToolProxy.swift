@@ -65,6 +65,7 @@ public enum ToolProxy {
   ) -> ToolDefinition {
     let local = hidden.filter { !mcpNames.contains($0.name) && !$0.name.contains("::") }
     var description = "Find available tools and their arguments. Use call_tool to run a discovered tool."
+      + " Before listing available tools for the user, call list_tools with {} to include indirect tools."
     if !local.isEmpty && local.count <= detailedMatches {
       description += " Includes " + local.map(\.name).joined(separator: ", ") + "."
     }

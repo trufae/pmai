@@ -48,10 +48,13 @@ extension MaiCLI {
     let tools = await runtime.availableTools()
     let usage = await runtime.toolUsageSnapshot()
     let internetAccess = await runtime.internetAccessPolicy()
-    var modesByName = internetAccess.restricting(
-      session.profile.agentDefinition.toolModes(in: groups, usage: usage), tools: tools, groups: groups)
     let globallyEnabled = await runtime.toolsAreEnabled()
-    if !globallyEnabled { modesByName = modesByName.mapValues { _ in .disabled } }
+    func effectiveModes(_ definition: AgentDefinition) -> [String: AgentToolMode] {
+      guard globallyEnabled else { return [:] }
+      return internetAccess.restricting(
+        definition.toolModes(in: groups, usage: usage), tools: tools, groups: groups)
+    }
+    let modesByName = effectiveModes(session.profile.agentDefinition)
     let names = Set(tools.map(\.name)).union(AgentRuntime.agentToolNames)
     if action == "list" || action == "full" || fields.isEmpty {
       let full = action == "full"
@@ -118,6 +121,18 @@ extension MaiCLI {
         runtime: runtime, terminal: terminal)
       {
         await terminal.line("Tool selection '\(fields[1])': \(action) for agent \(session.profile.agentID).")
+        if action == "enable" || action == "on" {
+          let selected: Set<String>
+          switch selection {
+          case .tool(let name): selected = [name]
+          case .group(let group): selected = group.toolNames
+          }
+          let summary = AgentToolModeSummary(names: selected, modes: effectiveModes(definition))
+          await terminal.line(summary.description)
+          if summary.proxy > 0 {
+            await terminal.line("The model discovers proxied tools with list_tools. Use /tools direct \(fields[1]) to offer schemas directly.")
+          }
+        }
       }
       return
     }

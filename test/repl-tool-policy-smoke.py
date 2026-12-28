@@ -153,6 +153,17 @@ def main():
             assert agent_settings() == before, 'global on changed individual settings'
             assert json.loads(config.read_text())['toolsEnabled'] is True
 
+            # A repeated question in the same chat must see the updated proxy catalog.
+            question = 'Which tools are available?'
+            output, calls = run([question, '/tools enable web', question], [
+                call('list_tools', {}), final, call('list_tools', {'keywords': 'web'}), final])
+            assert '/tools direct web' in output and '2 proxy' in output, output
+            offered = {t['function']['name'] for t in calls[2]['tools']}
+            assert {'list_tools', 'call_tool'} <= offered, offered
+            listings = [message_text(m) for m in calls[-1]['messages'] if m['role'] == 'tool']
+            for name in ('web_search', 'web_fetch'):
+                assert name not in offered and name not in listings[0] and name in listings[-1], listings
+
             output, calls, catalog = discover([
                 '/tools proxy github', '/tools direct github/pr', '/tools direct github/issue',
                 '/tools disable github/ci_log', '/mcp direct fixture/search',
@@ -165,6 +176,7 @@ def main():
                     'list_tools', 'call_tool'} <= offered, offered
             assert not {'github_ci_log', 'skills_beta', 'skills_alpha', 'external::read'} & offered
             assert 'external::read' in catalog and 'skills_alpha' in catalog, catalog
+            assert 'web_search' in catalog and 'web_fetch' in catalog, catalog
             assert 'github_ci_log' not in catalog and 'skills_beta' not in catalog, catalog
 
             for _ in range(3):
