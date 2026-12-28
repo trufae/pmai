@@ -103,6 +103,7 @@ struct AgentSmartContext {
 
   private var summarized: [AgentMessage] = []
   private var summary: AgentMessage?
+  private var packedLoadIDs: [String] = []
   private var attempted: [AgentMessage] = []
   private var task: AgentMessage?
   private(set) var decisionReason = "below-threshold"
@@ -168,7 +169,7 @@ struct AgentSmartContext {
   }
 
   @discardableResult
-  mutating func store(_ brief: String, for evidence: [AgentMessage]) -> Bool {
+  mutating func store(_ brief: String, for evidence: [AgentMessage], context: AgentPromptContext) -> Bool {
     let brief = brief.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !brief.isEmpty else { return false }
     let attachments = evidence.flatMap { $0.content.flatMap(AgentSmartContextPrompt.binaryAttachments) }
@@ -185,6 +186,7 @@ struct AgentSmartContext {
     guard AgentTranscriptEditor.characterCount(of: replacement)
       < AgentTranscriptEditor.characterCount(of: evidence) else { return false }
     summarized = evidence
+    packedLoadIDs = AgentPromptContext.loadIDs(in: context.conversation)
     summary = replacement
     return true
   }
@@ -221,7 +223,8 @@ struct AgentSmartContext {
   func messages(from context: AgentPromptContext) -> [AgentMessage] {
     guard let summary else { return context.messages() }
     let ids = Set(summarized.map(\.id))
-    return context.instructions + [summary] + context.conversation.filter { !ids.contains($0.id) }
+    let tail = context.conversation.filter { !ids.contains($0.id) }
+    return context.instructions + [summary] + AgentPromptContext.packingLoads(tail, ids: packedLoadIDs)
   }
 
   /// The exact task gives the summarizer relevance without consuming or

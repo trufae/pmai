@@ -60,7 +60,7 @@ struct AgentToolResultContext {
       for (index, part) in message.content.enumerated() {
         guard case .toolResult(let result) = part, !result.isError, !pinnedCalls.contains(result.callID),
           calls[result.callID].flatMap(MaiSkillTools.invokedSkillName) == nil,
-          calls[result.callID]?.name != ToolProxy.listName,
+          calls[result.callID].map(ToolProxy.isDiscovery) != true,
           Self.characterCount(result) >= Self.minimumCharacters
         else { continue }
         let key = Key(messageID: message.id, partIndex: index)

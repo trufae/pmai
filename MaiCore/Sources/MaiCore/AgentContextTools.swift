@@ -184,6 +184,8 @@ public enum AgentTranscriptEditor {
         let retained = Set(all.map(\.id))
         replacement.context = AgentMessageContext(
           sourceMessageIDs: before.filter { !retained.contains($0.id) }.map(\.id))
+        let loads = AgentPromptContext.loadIDs(in: all)
+        if !loads.isEmpty { replacement.context?.packedLoadIDs = loads }
         all.insert(replacement, at: insertion)
         transcript.replaceAll(with: all)
       case .summarize:

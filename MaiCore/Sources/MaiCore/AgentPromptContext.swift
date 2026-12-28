@@ -59,6 +59,55 @@ struct AgentPromptContext {
     return retained
   }
 
+  /// Freeze membership at reduction time. A lookup appended later must not
+  /// jump ahead of the conversation the provider has already processed.
+  static func loadIDs(in messages: [AgentMessage]) -> [String] {
+    messages.compactMap { message in
+      guard message.role == .assistant, message.providerState == nil else { return nil }
+      let calls = message.toolCalls
+      guard !calls.isEmpty, calls.allSatisfy({ call in
+        ToolProxy.isDiscovery(call) || MaiSkillTools.invokedSkillName(for: call) != nil
+      }) else { return nil }
+      return message.id
+    }
+  }
+
+  /// Pack complete discovery/skill batches just after their user prompt.
+  /// Never move calls across tasks or split mixed batches. MCP results retain
+  /// the tool role and ordinary operations keep their original chronology.
+  static func packingLoads(_ messages: [AgentMessage], ids: [String]) -> [AgentMessage] {
+    guard !ids.isEmpty else { return messages }
+    let selected = Set(ids)
+    var output: [AgentMessage] = []
+    var pending: [AgentMessage] = []
+    var index = 0
+    while index < messages.count {
+      let message = messages[index]
+      if message.role == .user || isInstruction(message)
+        || (message.role == .assistant && message.toolCalls.isEmpty) {
+        output += pending
+        pending.removeAll(keepingCapacity: true)
+        output.append(message)
+        index += 1
+        continue
+      }
+      var end = index + 1
+      if message.role == .assistant && selected.contains(message.id) {
+        while end < messages.count && messages[end].role == .tool { end += 1 }
+        let results = messages[(index + 1)..<end].flatMap(\.toolResults)
+        if !results.isEmpty, results.allSatisfy({ !$0.isError }),
+          results.map(\.callID).sorted() == message.toolCalls.map(\.id).sorted() {
+          output += messages[index..<end]
+          index = end
+          continue
+        }
+      }
+      pending += messages[index..<end]
+      index = end
+    }
+    return output + pending
+  }
+
   func messages(brief: String? = nil) -> [AgentMessage] {
     guard let brief else { return instructions + conversation }
     let retained = Set(preservedConversation.map(\.id))
@@ -66,7 +115,7 @@ struct AgentPromptContext {
       .flatMap { $0.content.flatMap(AgentSmartContextPrompt.binaryAttachments) }
     return instructions
       + [AgentMessage(role: .user, content: [.text(brief)] + attachments)]
-      + preservedConversation
+      + Self.packingLoads(preservedConversation, ids: Self.loadIDs(in: preservedConversation))
   }
 }
 
@@ -84,7 +133,7 @@ private enum AgentToolCatalogContext {
 
   static func receipts(in messages: [AgentMessage]) -> [AgentMessage] {
     let calls = Set(
-      messages.flatMap(\.toolCalls).filter { $0.name == ToolProxy.listName }.map(\.id))
+      messages.flatMap(\.toolCalls).filter(ToolProxy.isDiscovery).map(\.id))
     guard !calls.isEmpty else { return messages }
     return messages.map { message in
       var projected = message
@@ -114,7 +163,7 @@ private enum AgentToolCatalogContext {
     let exchanges = current.filter { message in
       message.role == .assistant
         && message.toolCalls.contains {
-          $0.name == ToolProxy.listName && successful.contains($0.id)
+          ToolProxy.isDiscovery($0) && successful.contains($0.id)
         }
     }
     let paired = Set(exchanges.flatMap(\.toolCalls).map(\.id))

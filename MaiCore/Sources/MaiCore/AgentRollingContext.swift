@@ -75,6 +75,7 @@ enum AgentRollingContext {
       clippedResults = boundToolResults(in: &tail, protected: protected, budget: limit)
     }
     guard !older.isEmpty || clippedResults > 0 else { return nil }
+    tail = AgentPromptContext.packingLoads(tail, ids: AgentPromptContext.loadIDs(in: tail))
     var projection = request
     projection.messages = context.instructions + tail
     guard let lastOlder = older.last else {

@@ -3038,6 +3038,34 @@ func hiddenToolExecution(mode: ToolCallingMode, proxyDefault: Bool) async throws
   #expect(await runtime.toolUsageSnapshot().counts == ["secret": 2])
 }
 
+@Test("Compaction groups skill and MCP discovery batches without reordering history or later lookups")
+func compactedToolPrefix() async throws {
+  func batch(_ name: String, _ id: String, _ text: String) -> [AgentMessage] {
+    [
+      AgentMessage(role: .assistant, content: [.toolCall(.init(id: id, name: name, arguments: .object([:])))]),
+      AgentMessage(role: .tool, content: [.toolResult(.init(callID: id, text: text))]),
+    ]
+  }
+  let earlier = AgentMessage.user("Earlier work")
+  let task = AgentMessage.user("Check the fixture")
+  let read = batch("files_read", "read", "evidence")
+  let skill = batch("skills_review", "skill", "Check the result")
+  let catalog = batch(ToolProxy.listName, "catalog", "fixture::search")
+  let later = batch(ToolProxy.listName, "later", "fixture::details")
+  let history = [earlier, task] + read + skill + catalog
+  let compacted = AgentTranscriptEditor.applyToContext(
+    [.compact(messageIDs: [earlier.id], summary: "Done")], to: history).messages
+  #expect(AgentConversationContext.messages(from: AgentConversationContext.rebuilt(compacted)) == history)
+  let provider = ScriptedProvider(responses: [.init(message: .assistant("Checked"), stopReason: .stop)])
+  let runtime = AgentRuntime()
+  try await runtime.register(provider)
+  _ = try await runtime.run(.init(provider: "scripted", messages: compacted + later, context: .cache))
+  let request = try #require(await provider.requests.first)
+  #expect(request.messages.flatMap(\.toolCalls).map(\.id) == ["skill", "catalog", "read", "later"])
+  #expect(request.messages.flatMap(\.toolResults).map(\.callID) == ["skill", "catalog", "read", "later"])
+  #expect(!request.messages.contains { $0.role == .system && $0.text.contains("fixture::search") })
+}
+
 @Test("Proxy calls promote the real tool only when the next task starts")
 func learnedToolExposureRuntime() async throws {
   var replies: [ProviderResponse] = []

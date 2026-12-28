@@ -38,7 +38,7 @@ extension AgentRuntime {
       var status = valid ? "unused" : "stale"
       if valid, case .success(let brief) = outcome {
         var candidate = state.backgroundContext
-        if candidate.store(brief, for: job.snapshot.evidence) {
+        if candidate.store(brief, for: job.snapshot.evidence, context: context) {
           var reduced = request
           reduced.messages = candidate.messages(from: context)
           if estimate(reduced) < estimate(request) {

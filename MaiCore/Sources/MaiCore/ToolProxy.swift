@@ -201,6 +201,14 @@ public enum ToolProxy {
     )
   }
 
+  /// Discovery may arrive directly or as a supported call_tool envelope.
+  static func isDiscovery(_ call: ToolCall) -> Bool {
+    if call.name == listName { return true }
+    guard call.name == callName else { return false }
+    let target = requestedToolName(in: call.arguments.objectValue ?? [:])
+    return proxyNames.canonicalName(for: target) == listName
+  }
+
   /// Also used when identifying a concrete call in a saved proxy exchange.
   public static func requestedToolName(in arguments: [String: AgentToolArgumentValue]) -> String {
     let arguments = normalizedArguments(arguments)

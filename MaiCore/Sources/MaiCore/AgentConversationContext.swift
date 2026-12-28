@@ -7,6 +7,8 @@ public struct AgentMessageContext: Codable, Equatable, Sendable {
   public var excluded: Bool = false
   public var replacement: Revision?
   public var sourceMessageIDs: [String]?
+  /// Discovery batches present at this summary, used only in the provider view.
+  var packedLoadIDs: [String]?
   var toolLoopArchived: Bool?
   var threadArchived: Bool?
 

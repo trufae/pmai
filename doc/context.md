@@ -293,6 +293,12 @@ Changing a message in the middle preserves eligibility only before that point.
 Actual cache hits also depend on the endpoint, stable instructions/tool schemas,
 cache lifetime and provider-specific minimum prefix sizes.
 
+When compacting, pmai groups complete skill loads and tool discovery results
+(including MCP schemas) at the front of their tool exchanges, after the user
+request. Mixed batches stay intact. Ordinary tool output keeps its role and
+relative order. The group is fixed at compaction time. Later discoveries append
+normally, and the saved history keeps its original order.
+
 A tool lookup appends its schema to the conversation as the result of that
 call. Further lookups and follow-ups leave that result in place until history
 is reduced. Automatic tool promotion uses the recent calls at task start.

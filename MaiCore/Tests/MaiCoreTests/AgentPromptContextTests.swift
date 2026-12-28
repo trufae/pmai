@@ -11,7 +11,9 @@ func promptContextSeparatesInstructions() {
     id: "load", name: skill.toolName,
     arguments: .object(["arguments": .string("literal $418  input.txt")]))
   let list = ToolCall(
-    id: "list", name: ToolProxy.listName, arguments: .object(["keywords": .string("stamp")]))
+    id: "list", name: ToolProxy.callName, arguments: .object([
+      "name": .string("list_tools"), "arguments": .object(["keywords": .string("stamp")]),
+    ]))
   let catalog = "EXACT TOOL SCHEMA: {\"required\":[\"path\"],\"additionalProperties\":false}"
   let messages: [AgentMessage] = [
     .system("STATIC RULES"), .developer("DEVELOPER RULES"), .user(prompt),
