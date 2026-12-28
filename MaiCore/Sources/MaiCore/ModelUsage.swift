@@ -9,6 +9,8 @@ public struct StreamTimingObservation: Equatable, Sendable {
   public var requestStart: Date
   public var firstTokenAt: Date?
   public var lastTokenAt: Date?
+  /// Usage includes generation before the first observable delta.
+  public var includesHiddenGeneration = false
   public var tokenChunkCount: Int
 
   public init(
@@ -227,6 +229,7 @@ public struct ModelCallStats: Codable, Equatable, Sendable {
     let lastTokenAt = observation.lastTokenAt ?? end
     let streamedSeconds = max(0, lastTokenAt.timeIntervalSince(firstTokenAt))
     guard
+      !observation.includesHiddenGeneration,
       streamedSeconds >= minimumStreamedGenerationSeconds,
       observation.tokenChunkCount >= minimumStreamedTokenChunks
     else {
@@ -286,6 +289,16 @@ public struct ModelCallStats: Codable, Equatable, Sendable {
           if case .image = $0 { return true }
           return false
         }.count
+    }
+    // Some GPT-OSS servers publish only the final Harmony channel but count
+    // analysis in completion_tokens without a reasoning breakdown. In that
+    // case the visible stream cannot time the full completion.
+    var timing = timing
+    if let usage = response.usage, !usage.isEstimated,
+      (usage.reasoningTokens.map { $0 > 0 } ?? modelID.lowercased().contains("gpt-oss")),
+      response.reasoning.isEmpty
+    {
+      timing.includesHiddenGeneration = true
     }
     var stats = measured(
       providerLabel: providerLabel,

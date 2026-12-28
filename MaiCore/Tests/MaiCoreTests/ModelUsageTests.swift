@@ -48,6 +48,22 @@ func burstDeliveryFallsBackToTotalWallTime() {
   #expect(abs(unstreamed.generationSeconds - 3.0) < 0.0001)
 }
 
+@Test("Final-only GPT-OSS streams use end-to-end speed while preserving first visible latency")
+func finalOnlyGenerationSpeed() throws {
+  let recorder = StreamTimingRecorder(requestStart: start)
+  for offset in [39.54, 39.67, 39.80] {
+    recorder.note(.textDelta("word"), at: start.addingTimeInterval(offset))
+  }
+  let stats = ModelCallStats.measured(
+    providerLabel: "local", modelID: "gpt-oss:20b", messages: [],
+    response: ProviderResponse(
+      message: .assistant("wordwordword"), usage: TokenUsage(inputTokens: 130, outputTokens: 34)),
+    timing: recorder.observation, end: start.addingTimeInterval(39.84))
+  #expect(abs(try #require(stats.tokensPerSecond) - 34 / 39.84) < 0.0001)
+  #expect(abs(try #require(stats.firstTokenSeconds) - 39.54) < 0.0001)
+  #expect(stats.promptSeconds == 0)
+}
+
 @Test("The recorder counts generated events, not usage payloads")
 func recorderCountsGeneratedEvents() {
   let recorder = StreamTimingRecorder(requestStart: start)
