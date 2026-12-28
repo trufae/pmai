@@ -99,8 +99,9 @@ extension AgentRuntime {
       }
     }
 
-    let level = selected ?? Self.localEffort(
+    let choice = selected ?? Self.localEffort(
       task: task, previous: previous, setback: setback, goal: state.goal)
+    let level = choice.automaticLevel(for: inference.model)
     state.autoEffort = AutoEffortDecision(level: level, userID: user?.id, turn: state.modelTurns,
       reviews: state.goalReviews, setback: setback)
     let notice = level.rawValue + (selected == nil ? " (local)" : "")

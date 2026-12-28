@@ -255,6 +255,17 @@ public enum ReasoningEffort: String, Codable, CaseIterable, Identifiable, Sendab
     }
   }
 
+  /// Match the guidance and reported automatic choice to the GPT-OSS
+  /// template. Switching between aliases also invalidates the prompt cache.
+  func automaticLevel(for model: String) -> Self {
+    guard model.lowercased().contains("gpt-oss") else { return self }
+    switch self {
+    case .minimal: return .low
+    case .xhigh, .max: return .high
+    default: return self
+    }
+  }
+
   /// DeepSeek's named tiers differ from the OpenAI low/medium/high scale.
   private var deepSeekEffort: String {
     self == .max ? "max" : self == .low || self == .minimal ? "low" : "high"

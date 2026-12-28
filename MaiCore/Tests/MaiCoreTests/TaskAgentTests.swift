@@ -692,6 +692,7 @@ func automaticEffortFallback() async throws {
   let provider = TaskFixtureProvider(id: "chat", responses: [
     .init(message: .assistant("automatic")), .init(message: .assistant("Hello.")),
     .init(message: .assistant("XHIGH\n")), .init(message: .assistant("Solved.")),
+    .init(message: .assistant("minimal")), .init(message: .assistant("Seven.")),
     .init(message: .assistant("Fixed.")), .init(message: .assistant("Default.")),
   ])
   try await runtime.register(provider)
@@ -704,6 +705,10 @@ func automaticEffortFallback() async throws {
   let second = try await runtime.run(request)
   #expect(second.response.text == "Solved.")
   #expect(await provider.requests.last?.options.reasoningEffort == "xhigh")
+  request.model = "gpt-oss:20b"
+  request.messages = [.user("Say seven")]
+  #expect(try await runtime.run(request).response.text == "Seven.")
+  #expect(await provider.requests.last?.options.reasoningEffort == "low")
   request.options.reasoningEffort = "high"
   #expect(try await runtime.run(request).response.text == "Fixed.")
   request.options.reasoningEffort = nil
