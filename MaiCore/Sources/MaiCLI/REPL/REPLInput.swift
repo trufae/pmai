@@ -23,6 +23,8 @@ enum REPLEvent: Sendable {
   case exitDeadline
   case turnFinished(AgentPID, Result<AgentResult, any Error>)
   case summaryFinished(UUID, [AgentMessage]?)
+  case question(UserQuestion, AgentEventContext, REPLReply<UserQuestion.Answer>)
+  case questionFinished(REPLReply<UserQuestion.Answer>)
   case approval(ApprovalRequest, REPLApprovalReply)
   case approvalFinished(REPLApprovalReply)
   case compaction(AutocompactionRequest, REPLCompactionReply)

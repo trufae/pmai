@@ -17,6 +17,7 @@ struct TerminalPrompt: Equatable, Sendable {
 
 /// The same active modal supplies the editor, pinned question, status row, and input routing.
 enum REPLModalPrompt {
+  case decision(UserQuestion, id: UUID)
   case approval(ApprovalRequest, id: UUID, editing: Bool)
   case compaction(AutocompactionRequest, id: UUID)
   case queue
@@ -35,6 +36,10 @@ enum REPLModalPrompt {
 
   var input: TerminalPrompt {
     switch self {
+    case .decision(let question, let id):
+      let choices = question.choices.indices.map { String($0 + 1) }
+      let hint = question.type == .multi ? "numbers (1,3) or text" : question.type == .confirm ? "yes/no" : "answer"
+      return TerminalPrompt(text: hint + "> ", id: "decision-\(id)", choices: choices)
     case .approval(let request, let id, let editing):
       if request.runLimitSummary != nil {
         let choices = ["continue", "stop"]
@@ -67,6 +72,7 @@ enum REPLModalPrompt {
 
   var question: String? {
     switch self {
+    case .decision(let question, _): return question.displayText
     case .approval(let request, _, let editing):
       if let summary = request.runLimitSummary {
         return "\(request.run.agentID): \(summary). What should happen next?\n" + Self.remoteRunLimitHelp
@@ -109,6 +115,7 @@ enum REPLModalPrompt {
 
   var status: String {
     switch self {
+    case .decision: return "WAITING FOR USER · Enter submits · Esc skips · Ctrl+C cancels"
     case .approval(let request, _, let editing):
       if request.runLimitSummary != nil {
         return "RUN LIMIT · \(request.run.agentID) · choose below · Ctrl+C stops"

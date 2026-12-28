@@ -850,6 +850,19 @@ final class TerminalLineEditor {
       // Any key but Tab or Shift+Tab closes the rotating completion menu:
       // the next edit starts fresh, and the status row comes back.
       if !isTabKey(key) { dismissCompletion() }
+      if activePrompt.id?.hasPrefix("decision-") == true {
+        switch key {
+        case .escape:
+          submittedPromptID = activePrompt.id
+          return "/ask skip"
+        case .up, .down:
+          if !activePrompt.choices.isEmpty {
+            if case .up = key { completeInput(backwards: true) } else { completeInput() }
+            continue
+          }
+        default: break
+        }
+      }
       if activePrompt.submitOnChoice, bytes.isEmpty {
         let choice: String?
         switch key {

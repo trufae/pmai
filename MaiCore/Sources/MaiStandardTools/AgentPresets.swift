@@ -29,7 +29,7 @@ public enum MaiAgentPresets {
       systemPrompt: "plan",
       provider: source.provider,
       model: source.model,
-      toolNames: originalPlanningTools.union(researchTools),
+      toolNames: originalPlanningTools.union(researchTools).union([AskUserTool.name]),
       stream: source.stream,
       options: GenerationOptions(reasoningEffort: ReasoningEffort.medium.rawValue),
       proxyExposedTools: planningExposedTools,

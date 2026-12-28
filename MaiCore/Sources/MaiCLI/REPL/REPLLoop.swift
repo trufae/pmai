@@ -107,6 +107,7 @@ extension MaiCLI {
     var drainingThen = false
     var focus: REPLMessageTarget = .main
     var recoveredInputs = REPLRecoveredInput()
+    var questions: [(question: UserQuestion, reply: REPLReply<UserQuestion.Answer>, chatID: UUID?)] = []
     var approvals: [Approval] = []
     var editingApproval: Approval?
     var compactions: [Compaction] = []
@@ -165,6 +166,10 @@ extension MaiCLI {
         let waiting = approvals[index]
         return .approval(waiting.request, id: waiting.reply.id, editing: false)
       }
+      if let item = questions.first(where: { !scoped || $0.chatID == nil || $0.chatID == chatID }),
+        selected || item.chatID == chatID {
+        return .decision(item.question, id: item.reply.id)
+      }
       if let index = compactionIndex(for: scoped ? chatID : nil),
         selected || compactions[index].chatID == chatID
       {
@@ -196,6 +201,8 @@ extension MaiCLI {
       restarts.removeAll()
       summary?.task.cancel()
       for turn in turns { turn.task.cancel() }
+      for item in questions { item.reply.fail(CancellationError()) }
+      questions.removeAll()
       cancelApprovals { _ in true }
       for pending in compactions { pending.reply.fail(CancellationError()) }
       compactions.removeAll()
@@ -460,6 +467,17 @@ extension MaiCLI {
         }
       }
       if isatty(STDIN_FILENO) != 0 {
+        try? await runtime.register(tool: AskUserTool { question, context in
+          let (answers, pending) = AsyncThrowingStream<UserQuestion.Answer, any Error>.makeStream()
+          let reply = REPLReply(pending)
+          defer { continuation.yield(.questionFinished(reply)) }
+          if case .terminated = continuation.yield(.question(question, context, reply)) {
+            throw CancellationError()
+          }
+          var iterator = answers.makeAsyncIterator()
+          guard let answer = try await iterator.next() else { throw CancellationError() }
+          return answer
+        })
         await services.approvalHandler.setCompactionPrompter { request in
           let (decisions, pending) = AsyncThrowingStream<AutocompactionDecision, any Error>.makeStream()
           let reply = REPLCompactionReply(pending)
@@ -2398,8 +2416,45 @@ extension MaiCLI {
       return false
     }
 
+    private func answerQuestion(_ text: String) async -> Bool {
+      let command = text == "/ask" || text.hasPrefix("/ask ")
+      guard case .decision(let question, let id) = modalPrompt(for: session.id),
+        let index = loop.questions.firstIndex(where: { $0.reply.id == id })
+      else {
+        if command { await terminal.note("No pending question in this chat.") }
+        return command
+      }
+      if text.hasPrefix("/") && !command { return false }
+      if text == "/ask" { await terminal.line(question.displayText); return true }
+      let value = command ? String(text.dropFirst(5)) : text
+      do {
+        if text == "/ask cancel" {
+          loop.questions.remove(at: index).reply.fail(CancellationError())
+        } else {
+          let answer = text == "/ask skip" ? UserQuestion.Answer.skipped : try question.parse(value)
+          loop.questions.remove(at: index).reply.resume(with: answer)
+        }
+      } catch { await terminal.note(error.localizedDescription) }
+      await refreshStatus()
+      return true
+    }
+
+    private func receiveQuestion(_ question: UserQuestion, _ context: AgentEventContext,
+      _ reply: REPLReply<UserQuestion.Answer>) async {
+      guard !loop.exiting else { reply.fail(CancellationError()); return }
+      let chatID = await chatOwningProcess(context.pid)
+      loop.questions.append((question, reply, chatID))
+      let destination = usesChatTabs ? chatID.map { "chat:\($0)" } : nil
+      await TerminalConversationScope.$id.withValue(destination) {
+        await terminal.line(question.displayText)
+      }
+      if let chatID { await notifyClosedTab(chatID) }
+      await refreshStatus()
+    }
+
     private func answerAppModal(_ text: String) async -> Bool {
       if await answerApproval(text) { return true }
+      if await answerQuestion(text) { return true }
       return await answerCompaction(text)
     }
 
@@ -2510,6 +2565,11 @@ extension MaiCLI {
           case .viewCommand(_, _, let reply):
             reply()
             await terminal.note("Change the view after \(name) finishes.")
+          case .question(let question, let context, let reply) where appSession:
+            await receiveQuestion(question, context, reply)
+          case .questionFinished(let reply) where appSession:
+            loop.questions.removeAll { $0.reply === reply }
+            await refreshStatus()
           case .approval(let request, let reply) where appSession:
             await receiveApproval(request, reply)
           case .approvalFinished(let reply) where appSession:
@@ -4147,6 +4207,11 @@ extension MaiCLI {
       case .turnFinished(let pid, let outcome):
         return await handleTurnFinished(pid, outcome: outcome)
 
+      case .question(let question, let context, let reply):
+        await receiveQuestion(question, context, reply)
+      case .questionFinished(let reply):
+        loop.questions.removeAll { $0.reply === reply }
+        await refreshStatus()
       case .approval(let request, let reply):
         await receiveApproval(request, reply)
 
@@ -5039,6 +5104,10 @@ extension MaiCLI {
       }
       if !heredoc, await answerApproval(text) {
         await refreshStatus()
+        await releaseIfIdle(workspace: workspace)
+        return true
+      }
+      if !heredoc, await answerQuestion(text) {
         await releaseIfIdle(workspace: workspace)
         return true
       }
