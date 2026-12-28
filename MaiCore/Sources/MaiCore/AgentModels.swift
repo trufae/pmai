@@ -638,6 +638,8 @@ public struct TokenUsage: Codable, Equatable, Sendable {
   public var totalTokens: Int
   public var cachedTokens: Int?
   public var reasoningTokens: Int?
+  /// Backend decode only. This may exclude prompt processing and replay.
+  public var serverDecodeTokensPerSecond: Double?
   /// True when the numbers were estimated from text length because the
   /// provider reported no usage. Hosts show such counts with a `~`.
   public var isEstimated: Bool
@@ -665,6 +667,7 @@ public struct TokenUsage: Codable, Equatable, Sendable {
 
   private enum CodingKeys: String, CodingKey {
     case inputTokens, outputTokens, totalTokens, cachedTokens, reasoningTokens, isEstimated
+    case serverDecodeTokensPerSecond
   }
 
   public init(from decoder: Decoder) throws {
@@ -676,6 +679,7 @@ public struct TokenUsage: Codable, Equatable, Sendable {
       cachedTokens: try container.decodeIfPresent(Int.self, forKey: .cachedTokens),
       reasoningTokens: try container.decodeIfPresent(Int.self, forKey: .reasoningTokens),
       isEstimated: try container.decodeIfPresent(Bool.self, forKey: .isEstimated) ?? false)
+    serverDecodeTokensPerSecond = try container.decodeIfPresent(Double.self, forKey: .serverDecodeTokensPerSecond)
   }
 }
 

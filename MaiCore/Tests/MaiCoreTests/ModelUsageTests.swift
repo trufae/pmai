@@ -54,14 +54,18 @@ func finalOnlyGenerationSpeed() throws {
   for offset in [39.54, 39.67, 39.80] {
     recorder.note(.textDelta("word"), at: start.addingTimeInterval(offset))
   }
-  let stats = ModelCallStats.measured(
+  var usage = TokenUsage(inputTokens: 130, outputTokens: 34)
+  usage.serverDecodeTokensPerSecond = 36
+  var stats = ModelCallStats.measured(
     providerLabel: "local", modelID: "gpt-oss:20b", messages: [],
-    response: ProviderResponse(
-      message: .assistant("wordwordword"), usage: TokenUsage(inputTokens: 130, outputTokens: 34)),
+    response: ProviderResponse(message: .assistant("wordwordword"), usage: usage),
     timing: recorder.observation, end: start.addingTimeInterval(39.84))
   #expect(abs(try #require(stats.tokensPerSecond) - 34 / 39.84) < 0.0001)
   #expect(abs(try #require(stats.firstTokenSeconds) - 39.54) < 0.0001)
   #expect(stats.promptSeconds == 0)
+  #expect(stats.summary.contains("decode 36.0 tok/s"))
+  stats.merge(ModelCallStats(providerLabel: "local", modelID: "other"))
+  #expect(stats.serverDecodeTokensPerSecond == nil)
 }
 
 @Test("The recorder counts generated events, not usage payloads")

@@ -114,6 +114,7 @@ public struct ModelCallStats: Codable, Equatable, Sendable {
   public var modelID: String
   public var completionID: String?
   public var requestWallSeconds: TimeInterval?
+  public var serverDecodeTokensPerSecond: Double?
   public var inputTokens: Int
   /// Estimated tokens in the user-authored message(s) for this turn only.
   public var userInputTokens: Int?
@@ -195,6 +196,7 @@ public struct ModelCallStats: Codable, Equatable, Sendable {
     let approx = tokensEstimated ? "~" : ""
     return [
       formattedSpeed,
+      serverDecodeTokensPerSecond.map { "decode \(ModelUsageFormat.speed($0))" },
       firstTokenSeconds.map { "first tok \(ModelUsageFormat.seconds($0))" },
       "\(approx)\(ModelUsageFormat.count(inputTokens)) in",
       cachedTokens > 0 ? "\(ModelUsageFormat.count(cachedTokens)) cached" : nil,
@@ -245,6 +247,7 @@ public struct ModelCallStats: Codable, Equatable, Sendable {
   public mutating func merge(_ other: ModelCallStats) {
     completionID = nil
     requestWallSeconds = nil
+    serverDecodeTokensPerSecond = nil
     providerLabel = other.providerLabel
     modelID = other.modelID
     inputTokens += other.inputTokens
@@ -346,6 +349,7 @@ public struct ModelCallStats: Codable, Equatable, Sendable {
       generationSeconds: resolved.generationSeconds,
       firstTokenSeconds: resolved.firstTokenSeconds,
       tokensEstimated: usage?.isEstimated ?? true)
+    stats.serverDecodeTokensPerSecond = usage?.serverDecodeTokensPerSecond
     stats.requestWallSeconds = max(0, end.timeIntervalSince(timing.requestStart))
     return stats
   }
@@ -509,6 +513,7 @@ public struct ModelUsageTotals: Codable, Identifiable, Equatable, Sendable {
         ModelUsageFormat.speed($0, estimated: estimated)
       }),
       ("Last output speed", lastOutputSpeedText),
+      ("Last server decode speed", lastRequest?.serverDecodeTokensPerSecond.map(ModelUsageFormat.speed)),
       ("Last completion ID", lastRequest?.completionID),
       ("Last request tokens", lastRequest.map { call in
         let approx = call.tokensEstimated ? "~" : ""

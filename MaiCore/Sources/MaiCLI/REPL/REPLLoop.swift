@@ -4522,6 +4522,9 @@ extension MaiCLI {
         let estimated = subtree.contains { $0.usage?.isEstimated == true }
         took += " and \(ModelUsageFormat.tokens(tokens, estimated: estimated))"
         if let speed = modelStats?.formattedSpeed { took += " · avg \(speed)" }
+        if let decode = modelStats?.serverDecodeTokensPerSecond {
+          took += " · decode \(ModelUsageFormat.speed(decode))"
+        }
         if let elsewhere {
           took += " · saved in '\(elsewhere)'"
         } else if !settled {

@@ -241,6 +241,7 @@ func openAIChatCompletion(usageAliases: Bool) async throws {
             },
             "finish_reason": "tool_calls"
           }],
+          "timings": {"predicted_n": 2, "predicted_per_second": 32.5},
           "usage": {
             "prompt_tokens": 4,
             "completion_tokens": 3,
@@ -297,6 +298,7 @@ func openAIChatCompletion(usageAliases: Bool) async throws {
   #expect(response.stopReason == .toolCall)
   #expect(response.usage?.cachedTokens == 1)
   #expect(response.usage?.reasoningTokens == 2)
+  #expect(response.usage?.serverDecodeTokensPerSecond == 32.5)
 
   let request = try #require(recorder.request)
   #expect(request.url?.absoluteString == "https://\(host)/v1/chat/completions")
@@ -797,7 +799,9 @@ func openAIStreamingUsageOnce() async throws {
 
         data: {"choices":[{"delta":{"content":"b"}}],"usage":{"prompt_tokens":7,"completion_tokens":1,"total_tokens":8}}
 
-        data: {"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":7,"completion_tokens":2,"total_tokens":9}}
+        data: {"choices":[{"delta":{},"finish_reason":"stop"}]}
+
+        data: {"choices":[],"usage":{"prompt_tokens":7,"completion_tokens":2,"total_tokens":9},"timings":{"predicted_n":1,"predicted_per_second":40}}
 
         data: [DONE]
 
@@ -816,8 +820,10 @@ func openAIStreamingUsageOnce() async throws {
     if case .usage(let usage) = event { await seen.append(usage) }
   }
   #expect(response.message.text == "ab")
-  #expect(response.usage == TokenUsage(inputTokens: 7, outputTokens: 2, totalTokens: 9))
-  #expect(await seen.all == [TokenUsage(inputTokens: 7, outputTokens: 2, totalTokens: 9)])
+  var expected = TokenUsage(inputTokens: 7, outputTokens: 2, totalTokens: 9)
+  expected.serverDecodeTokensPerSecond = 40
+  #expect(response.usage == expected)
+  #expect(await seen.all == [expected])
 }
 
 private actor UsageEvents {

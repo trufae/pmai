@@ -649,7 +649,7 @@ public final class OpenAICompatibleProvider: StoredChatCompletionProvider, @unch
     else {
       throw OpenAICompatibleEmptyReply(
         finishReason: choice["finish_reason"]?.stringValue,
-        reasoningCharacters: message.reasoning.count, usage: try tokenUsage(root["usage"]))
+        reasoningCharacters: message.reasoning.count, usage: try tokenUsage(root))
     }
 
     await emitParts(message.content, emit: emit)
@@ -662,7 +662,7 @@ public final class OpenAICompatibleProvider: StoredChatCompletionProvider, @unch
             name: call.name,
             argumentsFragment: call.arguments.compactJSONString)))
     }
-    let usage = try tokenUsage(root["usage"])
+    let usage = try tokenUsage(root)
     if let usage { await emit(.usage(usage)) }
     return ProviderResponse(
       message: message,
@@ -773,7 +773,7 @@ public final class OpenAICompatibleProvider: StoredChatCompletionProvider, @unch
       if completionID == nil { completionID = root["id"]?.stringValue }
       // Some servers attach usage to every chunk, zero or cumulative until
       // the last one. Only the final figures count, announced once below.
-      if let value = try tokenUsage(root["usage"]) { usage = value }
+      if let value = try tokenUsage(root) { usage = value }
       guard let choice = root["choices"]?.arrayValue?.first?.objectValue else { continue }
       let delta = choice["delta"]?.objectValue ?? choice["message"]?.objectValue ?? [:]
       var reasoningDelta = decodedReasoning(delta)
@@ -1242,8 +1242,8 @@ public final class OpenAICompatibleProvider: StoredChatCompletionProvider, @unch
     }
   }
 
-  private func tokenUsage(_ value: JSONValue?) throws -> TokenUsage? {
-    guard let usage = value?.objectValue else { return nil }
+  private func tokenUsage(_ root: [String: JSONValue]) throws -> TokenUsage? {
+    guard let usage = root["usage"]?.objectValue else { return nil }
     func count(_ value: JSONValue?) throws -> Int? {
       guard let value, value != .null else { return nil }
       guard let count = value.intValue, count >= 0 else {
@@ -1259,12 +1259,20 @@ public final class OpenAICompatibleProvider: StoredChatCompletionProvider, @unch
     }
     let promptDetails = (usage["prompt_tokens_details"] ?? usage["input_tokens_details"])?.objectValue
     let completionDetails = (usage["completion_tokens_details"] ?? usage["output_tokens_details"])?.objectValue
-    return try TokenUsage(
+    var result = try TokenUsage(
       inputTokens: input,
       outputTokens: output,
       totalTokens: count(usage["total_tokens"]),
       cachedTokens: count(promptDetails?["cached_tokens"]),
       reasoningTokens: count(completionDetails?["reasoning_tokens"]))
+    // A replay can deliver many tokens with no new decode interval.
+    if output > 0, let times = root["timings"]?.objectValue,
+      let speed = times["predicted_per_second"]?.numberValue, speed.isFinite, speed > 0,
+      (times["predicted_n"]?.intValue ?? output) > 0
+    {
+      result.serverDecodeTokensPerSecond = speed
+    }
+    return result
   }
 
   private func validate(response: URLResponse, data: Data) throws {
