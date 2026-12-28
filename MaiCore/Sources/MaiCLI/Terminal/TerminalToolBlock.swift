@@ -38,6 +38,7 @@ struct TerminalToolBlock {
   var result: ToolResult?
   var prefix: String
   var timing = ToolRunTiming()
+  var isExpanded = false
 
   func render(
     display: ToolResultDisplay, calls: ToolCallDisplay = .truncate, colors: Bool, width: Int = .max,

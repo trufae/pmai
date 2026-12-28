@@ -125,6 +125,9 @@ it also shows the run's average generation speed in `tok/s` through the latest t
 Tool execution time is excluded. A `~` marks an estimated rate.
 Click the row to expand the calls and read each supplied reason above its
 arguments. Click again to collapse the group.
+Click an individual call to see all its arguments and its full output, wrapped
+to the pane width. Click the call or its output again to restore the preview.
+This also works in `/view tools`.
 `/set ui.toolgroups off` restores individual rows. Use `/set ui.tools 3` for up
 to three result lines per expanded call, or `/set ui.tools 0` for call details
 only. The status bar shows the current prompt's elapsed time at the right,
@@ -136,7 +139,8 @@ Activity keeps each complete passage between tool calls. Use
 When Activity fills the pane, its ▾ stays at the top. Scroll with the wheel
 or Page Up/Down, or drag the scrollbar. If the pane has no scrollbar, one
 appears on the right border of Activity. Click the header to fold the block.
-The latest completed thought stays visible as a compact preview while tools run.
+In `activity` and `full` modes, the folded block shows the last five rows of
+the latest completed thought, or the whole thought when it fits.
 Click the scroll percentage in the status bar or a view footer to jump to the
 bottom of that pane and follow new output.
 

@@ -1058,15 +1058,28 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
         placeCaret()
         return nil
       }
+      if let source = view?.source, let id = projectedConversationID(source),
+        let index = view?.buffer.toolCall(at: event.row - pane.row)
+      {
+        view?.buffer.pinViewport()
+        conversations[id]?.transcript.toggleToolCall(index)
+        drawOutputRows()
+        placeCaret()
+        return nil
+      }
       guard allowViewFocus, let session = sessionAtMouseRow(event.row) else { return nil }
       setViewFocus(false)
       return .agent(session)
     }
     let row = event.row - outputOrigin
-    if transcript.toggleActivityFrame(row: row) || transcript.toggleToolGroup(row: row, showLatest: true) {
-      drawOutputRows()
-      placeCaret()
+    if let index = transcript.toolCall(at: row) {
+      transcript.pinViewport()
+      transcript.toggleToolCall(index)
+    } else if !transcript.toggleActivityFrame(row: row) && !transcript.toggleToolGroup(row: row, showLatest: true) {
+      return nil
     }
+    drawOutputRows()
+    placeCaret()
     return nil
   }
 

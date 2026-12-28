@@ -564,6 +564,14 @@ def main(binary):
                 send('/set ui.tools 0\r')
                 wait_for('Set ui.tools = 0.')
                 assert 'files_patch' in top() and '+NEW_LINE' not in top(), screen
+                # Expand just this call despite the zero-line result setting.
+                for marker in ('+NEW_LINE', '✔'):
+                    call_row = next(row for row in range(2, separator()) if 'files_patch' in screen.get(row, ''))
+                    send(click(4, call_row))
+                    wait_until(lambda: marker in top())
+                assert '+NEW_LINE' not in top(), screen
+                send('\t')
+                wait_for('click to focus')
                 send('/view diffs\r')
                 wait_for('── view: git diff')
                 wait_for('+NEW_LINE')
@@ -947,7 +955,7 @@ def main(binary):
                 tool('files_patch', {'path': 'file.txt', 'find': 'NEW_LINE', 'replace': 'GROUP_LINE'})
                 chunks.put({'reasoning_content': 'CHECK_PATCH'})
                 tool('files_read', {'path': 'file.txt', '_pmai_purpose': 'Check surrounding lines'})
-                chunks.put({'reasoning_content': 'EARLIER_DETAIL\nVERIFY_PATCH\n\n'})
+                chunks.put({'reasoning_content': 'EARLIER_DETAIL\nVERIFY_PATCH\n' * 2 + '\n'})
                 tool('files_read', {'path': 'file.txt', '_pmai_purpose': 'Verify the patch'})
                 # The last reasoning row separates calls until the user hides it.
                 wait_until(lambda: 'Verify the patch' in bottom_output())
@@ -957,8 +965,16 @@ def main(binary):
                 send('/set ui.thinking activity\r')
                 wait_for('Set ui.thinking = activity.')
                 detail = bottom_output()
+                assert detail.count('EARLIER_DETAIL') == detail.count('VERIFY_PATCH') == 1, screen
                 assert (0 <= detail.find('files_read') < detail.find('EARLIER_DETAIL')
                         < detail.find('VERIFY_PATCH') < detail.rfind('files_read')), screen
+                # Folding keeps context from the latest thought, even before more tools finish.
+                for glyph in ('▸', '▾'):
+                    activity_row = next(row for row in range(separator() + 1, rows - 2)
+                                        if 'Activity' in screen.get(row, ''))
+                    send(click(3, activity_row))
+                    wait_until(lambda: glyph + ' Activity' in bottom_output())
+                    assert 'EARLIER_DETAIL' in bottom_output() and 'VERIFY_PATCH' in bottom_output(), screen
                 send('/set ui.thinking status\r')
                 wait_for('Set ui.thinking = status.')
                 # The tool row should show generation speed before the final answer arrives.

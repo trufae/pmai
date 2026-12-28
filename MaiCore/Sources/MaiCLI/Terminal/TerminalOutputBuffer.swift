@@ -262,7 +262,7 @@ struct TerminalOutputBuffer {
   private var paintedTop: Position?
   private var runningTools: Set<Int> = []
   private var groupTools = false
-  private var visiblePositions: [Position] = []
+  private var visibleRows: [Row] = []
   private var tools = ConfiguredTerminalUI().tools
   private var toolCalls = ConfiguredTerminalUI().toolCalls
   private var markdownRenderer: MarkdownTerminalRenderer?
@@ -359,7 +359,7 @@ struct TerminalOutputBuffer {
     blockViewport = nil
     paintedTop = nil
     runningTools.removeAll()
-    visiblePositions.removeAll()
+    visibleRows.removeAll()
     cursor = 0
     style = ""
     escape = ""
@@ -454,8 +454,29 @@ struct TerminalOutputBuffer {
     return index
   }
 
+  private var thoughtLines: ArraySlice<String> {
+    let text = lines.map { $0.glyphs.text }
+    guard let first = text.firstIndex(where: { !$0.isEmpty }),
+      let last = text.lastIndex(where: { !$0.isEmpty }) else { return [] }
+    return text[first...last]
+  }
+
   mutating func finishThinking(_ block: Int) {
     activeThinking.remove(block)
+    // Compare complete passages before wrapping. An echo can arrive in the
+    // same stream or in a second block with no intervening call or reply.
+    if let passage = thinkingBlocks[block]?.thoughtLines, !passage.isEmpty {
+      let middle = passage.startIndex + passage.count / 2
+      if passage.count > 1, passage.count.isMultiple(of: 2) || passage[middle].isEmpty,
+        passage[..<middle].elementsEqual(passage.suffix(passage.count / 2))
+      {
+        thinkingBlocks[block]?.lines.removeSubrange(middle..<passage.endIndex)
+      }
+      if let previous = thinkingBlocks[block - 1], previous.thoughtLines == thinkingBlocks[block]?.thoughtLines {
+        lines[block - 1].discarded = true
+        invalidateLine(block - 1)
+      }
+    }
     invalidateLine(block)
     if let start = lines[block].activityStart, let frame = activityFrames[start] {
       if let previous = frame.lastThought { invalidateLine(previous) }
@@ -519,8 +540,8 @@ struct TerminalOutputBuffer {
 
   /// The header uses the first glyph position, ahead of any content on the same line.
   func activityHeader(at row: Int) -> Int? {
-    guard selection == .all, visiblePositions.indices.contains(row) else { return nil }
-    let position = visiblePositions[row]
+    guard selection == .all, visibleRows.indices.contains(row) else { return nil }
+    let position = visibleRows[row].position
     return position.glyph == 0 && activityFrames[position.line] != nil ? position.line : nil
   }
 
@@ -542,7 +563,7 @@ struct TerminalOutputBuffer {
 
   mutating func pinViewport(activity start: Int? = nil) {
     if let start, activityHeader(at: 0) == start {
-      top = visiblePositions.first
+      top = visibleRows.first?.position
     } else if top == nil { top = paintedTop }
   }
 
@@ -650,25 +671,34 @@ struct TerminalOutputBuffer {
 
   /// Hit-test the rows just painted, without laying out the entire transcript.
   mutating func toggleToolGroup(row: Int, showLatest: Bool = false) -> Bool {
-    guard groupTools, tools != .icons, visiblePositions.indices.contains(row) else { return false }
-    let position = visiblePositions[row]
-    let start = toolGroupStarts[position.line] ?? position.line
-    let headerGlyph = selection == .all && activityFrames[position.line] != nil ? 1 : 0
-    guard !position.isActivityFooter, position.glyph == headerGlyph,
-      let end = toolGroupEnds[start] else { return false }
+    guard groupTools, tools != .icons, visibleRows.indices.contains(row) else { return false }
+    guard let start = visibleRows[row].toolGroupHeader, let end = toolGroupEnds[start] else { return false }
     let members = groupMembers(start: start, end: end)
-    guard position.line == members.first else { return false }
     pinViewport()
     if expandedToolGroups.insert(start).inserted {
       if showLatest { revealToolGroupEnd = start }
     } else {
       expandedToolGroups.remove(start)
-      if let viewport = blockViewport, viewport.toolMembers.first == position.line {
+      if let viewport = blockViewport, viewport.toolMembers.first == members.first {
         top = self.position(at: viewport.first, width: rowCountWidth)
       }
     }
     for index in members { invalidateLine(index) }
     return true
+  }
+
+  func toolCall(at row: Int) -> Int? {
+    guard tools != .icons, visibleRows.indices.contains(row), activityHeader(at: row) == nil else { return nil }
+    let hit = visibleRows[row]
+    guard !hit.position.isActivityFooter, hit.toolGroupHeader == nil,
+      toolBlocks[hit.position.line] != nil else { return nil }
+    return hit.position.line
+  }
+
+  mutating func toggleToolCall(_ index: Int) {
+    guard toolBlocks[index] != nil else { return }
+    toolBlocks[index]?.isExpanded.toggle()
+    invalidateLine(index)
   }
 
   @discardableResult
@@ -954,7 +984,7 @@ struct TerminalOutputBuffer {
     let preview = !frame.isExpanded && frame.lastThought == index && thinkingDisplay != .status
     if (frame.isExpanded || preview) && !activeThinking.contains(index) {
       let bodyWidth = decorated ? width - 4 : width
-      let compact: ThinkingDisplay = thinkingDisplay.lineCount > 1 ? thinkingDisplay : .line
+      let compact: ThinkingDisplay = thinkingDisplay == .full || thinkingDisplay == .activity ? .five : thinkingDisplay
       rows += lineRows(index, width: bodyWidth, thinking: preview ? compact : display).map { row in
         var row = row
         if index == start { row.position.glyph += 1 }
@@ -1016,7 +1046,9 @@ struct TerminalOutputBuffer {
           return block.render(display: .icons, colors: colors != nil).text
         }.joined()
       } else if !isHeader || expanded {
-        (text, previewStart) = tool.render(display: tools, calls: toolCalls, colors: colors != nil, width: width,
+        (text, previewStart) = tool.render(
+          display: tool.isExpanded ? .all : tools, calls: tool.isExpanded ? .lines(.max) : toolCalls,
+          colors: colors != nil, width: width,
           inExpandedGroup: isGroup, markdown: markdownRenderer)
       }
       if isHeader {
@@ -1042,7 +1074,7 @@ struct TerminalOutputBuffer {
       // still wrap: whole emojis move to the next row, long lines stay readable.
       output.clippedPreviewStart = previewStart
       output.append(text)
-      if isHeader || !isGroup && tools == .lines(0) && toolCalls == .truncate {
+      if isHeader || !isGroup && !tool.isExpanded && tools == .lines(0) && toolCalls == .truncate {
         output.truncateLine(to: width)
       }
       output.configureHighlight(highlight)
@@ -1586,7 +1618,7 @@ struct TerminalOutputBuffer {
       blockViewport = BlockViewport(body: layout.body, leadingRows: leading,
         height: height - leading, toolMembers: layout.members)
     }
-    visiblePositions = rows.map(\.position)
+    visibleRows = rows
     return rows
   }
 
@@ -1647,7 +1679,7 @@ struct TerminalOutputBuffer {
   }
 
   func visibleLine(at row: Int) -> Int? {
-    visiblePositions.indices.contains(row) ? visiblePositions[row].line : nil
+    visibleRows.indices.contains(row) ? visibleRows[row].position.line : nil
   }
 
   private mutating func visibleLayout(width: Int, height: Int) -> [Row] {
