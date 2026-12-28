@@ -431,6 +431,9 @@ import Observation
       case "toolsEnabled", "toolEnabled", "groupEnabled", "saveMcp", "mcpEnabled", "removeMcp", "saveSkill", "removeSkill":
         guard !chat.isGenerating else { throw PortableChatError.busy }
         try tools.configure(command)
+      case "questionAnswer":
+        try tools.question.answer(value("id"), value("choice"), value("text"))
+        try remote.question.answer(value("id"), value("choice"), value("text"))
       case "toolApproval": tools.answer(value("id"), choice: value("choice"))
       case "selectFolder", "saveFolder", "removeFolder", "moveChat":
         if value("action") == "moveChat", chat.isIncognito,
@@ -809,6 +812,8 @@ import Observation
   }
 
   private func snapshotBuilder() -> @Sendable () -> String {
+    var agentSnapshot = tools.snapshot
+    agentSnapshot["question"] = remote.question.snapshot ?? tools.question.snapshot
     let remote = remote.snapshotBuilder()
     let messages = chat.messages
     let directory = directory
@@ -870,7 +875,7 @@ import Observation
         "baseURL": $0.baseURL?.absoluteString ?? "", "apiKey": $0.apiKey ?? "", "model": $0.defaultModel ?? "",
         "kind": $0.kind.rawValue] },
       "organization": folders.snapshot,
-      "agent": tools.snapshot,
+      "agent": agentSnapshot,
       "models": chat.models.map { ["id": $0.id] },
       "prompts": chat.prompts.map {
         ["id": $0.id.uuidString, "name": $0.name, "text": $0.text]

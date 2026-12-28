@@ -21,6 +21,13 @@ private actor ToolProvider: ChatProvider {
       await emit(.textDelta("5"))
       return ProviderResponse(message: .assistant("5"), stopReason: .stop)
     }
+    if request.tools.contains(where: { $0.name == "ask_user" }) {
+      return ProviderResponse(message: AgentMessage(role: .assistant, content: [
+        .toolCall(.init(id: "choice", name: "ask_user", arguments: JSONValue(json: [
+          "questions": [["type": "confirm", "question": "Continue?", "recommended": 0]]
+        ]))),
+      ]), stopReason: .toolCall)
+    }
     return ProviderResponse(message: AgentMessage(role: .assistant, content: [
       .toolCall(.init(id: "calculate", name: "calc", arguments: .object(["expression": .string("2 + 3")]))),
     ]), stopReason: .toolCall)
@@ -300,7 +307,8 @@ func retryAndRestartPreserveSelectedMessage(restarting: Bool) async throws {
 
 // Prevent tools running without a user decision and transcripts losing tool
 // results when the native engine saves a completed agent turn.
-@Test(.timeLimit(.minutes(1))) @MainActor func toolApprovalAndTranscriptPersist() async throws {
+@Test(.timeLimit(.minutes(1)), arguments: [false, true])
+@MainActor func toolApprovalAndTranscriptPersist(questions: Bool) async throws {
   let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
   defer { try? FileManager.default.removeItem(at: directory) }
   let provider = ToolProvider()
@@ -310,24 +318,34 @@ func retryAndRestartPreserveSelectedMessage(restarting: Bool) async throws {
   engine.observe()
   engine.execute(try command(["action": "toolsEnabled", "enabled": "true"]))
   engine.execute(try command(["action": "model", "id": "fixture"]))
+  if questions {
+    engine.execute(try command(["action": "toolEnabled", "name": "ask_user", "enabled": "true"]))
+  }
   engine.execute(try command(["action": "send", "text": "Calculate 2 + 3"]))
   var iterator = updates.makeAsyncIterator()
-  var approvalSeen = false
+  var decisionSeen = false
   while let update = await iterator.next() {
     let snapshot = try state(update)
     let agent = snapshot["agent"] as? [String: Any]
     if let approval = (agent?["approvals"] as? [[String: String]])?.first {
       #expect(approval["name"] == "calc")
-      approvalSeen = true
+      #expect(!questions)
+      decisionSeen = true
       engine.execute(try command(["action": "toolApproval", "id": try #require(approval["id"]), "choice": "approve"]))
     }
-    if approvalSeen, snapshot["isGenerating"] as? Bool == false { break }
+    if let question = agent?["question"] as? [String: Any] {
+      #expect(questions)
+      decisionSeen = true
+      engine.execute(try command(["action": "questionAnswer", "id": try #require(question["id"] as? String),
+        "choice": "selected", "text": "2"]))
+    }
+    if decisionSeen, snapshot["isGenerating"] as? Bool == false { break }
   }
-  #expect(approvalSeen)
+  #expect(decisionSeen)
   let reloaded = try MobileEngine(directory: directory, update: { _ in })
   let messages = try #require(state(reloaded.snapshotJSON())["messages"] as? [[String: Any]])
   #expect(messages.last?["text"] as? String == "5")
-  #expect(messages.contains { $0["role"] as? String == "tool" && ($0["text"] as? String)?.contains("5") == true })
+  #expect(messages.contains { $0["role"] as? String == "tool" && ($0["text"] as? String)?.contains(questions ? "No" : "5") == true })
 }
 private func state(_ json: String) throws -> [String: Any] {
   try #require(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])

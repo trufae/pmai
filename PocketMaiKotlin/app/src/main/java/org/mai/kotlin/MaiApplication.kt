@@ -68,7 +68,7 @@ data class ReplyRetry(val attempt: Int, val limit: Int, val delaySeconds: Double
         }
     }
 }
-data class AgentState(val enabled: Boolean = false, val loading: Boolean = false, val error: String = "",
+data class AgentState(val question: JSONObject? = null, val enabled: Boolean = false, val loading: Boolean = false, val error: String = "",
     val tools: List<AgentToolInfo> = emptyList(), val servers: List<McpInfo> = emptyList(),
     val skills: List<SkillInfo> = emptyList(), val activity: List<Message> = emptyList(), val approvals: List<LocalApproval> = emptyList(), val groups: List<ToolGroupInfo> = emptyList(),
     val remindersWriteEnabled: Boolean = true)
@@ -279,7 +279,7 @@ data class AppState(
                     terminal = TerminalResult(terminal.optString("id"), terminal.optString("output"),
                         terminal.optBoolean("running"), terminal.optBoolean("isError")),
                 ),
-                agent = AgentState(enabled = a.optBoolean("enabled"), loading = a.optBoolean("loading"), error = a.optString("error"),
+                agent = AgentState(question = a.optJSONObject("question"), enabled = a.optBoolean("enabled"), loading = a.optBoolean("loading"), error = a.optString("error"),
                     remindersWriteEnabled = a.optBoolean("remindersWriteEnabled", true),
                     tools = a.optJSONArray("tools").objects().map { AgentToolInfo(it.getString("name"), it.getString("description"), it.getBoolean("enabled")) },
                     servers = a.optJSONArray("servers").objects().map { McpInfo(it.getString("id"), it.getString("name"), it.getString("url"), it.getBoolean("enabled"), it.getBoolean("hasToken")) },

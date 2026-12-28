@@ -17,6 +17,10 @@ private data class ApprovalChoice(val id: String, val label: String, val kind: S
 }
 
 @Composable internal fun PendingToolApproval(state: AppState, model: MaiViewModel) {
+    state.agent.question?.let { question ->
+        key(question.getString("id")) { DecisionDialog(question, model) }
+        return
+    }
     val remote = state.remote
     val permission = remote.permission
     if (permission != null) {
@@ -115,4 +119,51 @@ private data class ApprovalChoice(val id: String, val label: String, val kind: S
                 TextButton(onClick = { answer(reject?.id) }) { Text(reject?.label ?: "Cancel") }
             }
         })
+}
+
+@Composable private fun DecisionDialog(question: JSONObject, model: MaiViewModel) {
+    val type = question.getString("type")
+    val options = question.getJSONArray("options")
+    val multi = type == "multi"
+    var selected by remember { mutableStateOf(emptySet<Int>()) }
+    var text by remember { mutableStateOf("") }
+    fun reply(choice: String, value: String = "") {
+        model.command("questionAnswer", "id" to question.getString("id"), "choice" to choice, "text" to value)
+    }
+    AlertDialog(
+        onDismissRequest = {},
+        title = { Text(question.optString("title").ifBlank { "Question" }) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(question.getString("question"))
+                for (i in 0 until options.length()) {
+                    val option = options.getJSONObject(i)
+                    fun choose() {
+                        text = ""
+                        selected = if (!multi) setOf(i) else if (i in selected) selected - i else selected + i
+                    }
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        if (multi) Checkbox(i in selected, { choose() })
+                        else RadioButton(i in selected, { choose() })
+                        TextButton(onClick = { choose() }) {
+                            Column {
+                                Text(option.getString("label") + if (question.optInt("recommended") == i) " (recommended)" else "")
+                                val detail = option.optString("description")
+                                if (detail.isNotEmpty()) Text(detail, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
+                if (type != "confirm") OutlinedTextField(text, { text = it; selected = emptySet() },
+                    label = { Text(if (type == "text") "Answer" else "Other") })
+            }
+        },
+        confirmButton = {
+            Button(enabled = selected.isNotEmpty() || text.isNotBlank(), onClick = {
+                if (selected.isEmpty()) reply("text", text)
+                else reply("selected", selected.sorted().joinToString(",") { (it + 1).toString() })
+            }) { Text("Submit") }
+        },
+        dismissButton = { TextButton(onClick = { reply("skip") }) { Text("Skip") } }
+    )
 }

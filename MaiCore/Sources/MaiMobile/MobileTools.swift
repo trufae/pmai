@@ -6,6 +6,40 @@ import MaiMCP
 import MaiStandardTools
 import Observation
 
+@MainActor @Observable final class MobileQuestion {
+  private var pending: (String, UserQuestion, CheckedContinuation<UserQuestion.Answer, Error>)?
+
+  func ask(_ question: UserQuestion) async throws -> UserQuestion.Answer {
+    let id = UUID().uuidString
+    return try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation { reply in
+        guard pending == nil, !Task.isCancelled else { reply.resume(throwing: CancellationError()); return }
+        pending = (id, question, reply)
+      }
+    } onCancel: { Task { @MainActor in if self.pending?.0 == id { self.cancel() } } }
+  }
+
+  func cancel() {
+    pending?.2.resume(throwing: CancellationError())
+    pending = nil
+  }
+
+  func answer(_ id: String, _ choice: String, _ text: String) throws {
+    guard let (key, question, reply) = pending, key == id else { return }
+    let answer: UserQuestion.Answer = choice == "skip" ? .skipped :
+      try question.parse(choice == "text" ? "=" + text : text)
+    pending = nil
+    reply.resume(returning: answer)
+  }
+
+  var snapshot: [String: Any]? {
+    guard let (id, question, _) = pending else { return nil }
+    return ["id": id, "title": question.title ?? "", "question": question.question,
+      "type": question.type.rawValue, "recommended": question.recommended ?? -1,
+      "options": question.choices.map { ["label": $0.label, "description": $0.description ?? ""] }]
+  }
+}
+
 private struct MobileMCP: Codable {
   var id: String
   var name: String
@@ -15,6 +49,7 @@ private struct MobileMCP: Codable {
 }
 private struct MobileAgentSettings: Codable {
   var enabled = false
+  var askUser: Bool?
   var disabledTools: Set<String> = []
   var disabledGroups: Set<String>?
   var remindersWriteEnabled: Bool?
@@ -55,6 +90,10 @@ struct MobileModelRetry {
   private var activity: [ToolActivity] = []
   var ranTools: Bool { !activity.isEmpty }
   private(set) var modelRetry: MobileModelRetry?
+  let question = MobileQuestion()
+  private var questionGroup: ToolGroupDefinition {
+    .init(id: "interaction", displayName: "Interaction", toolNames: [AskUserTool.name])
+  }
   private var approvals: [ApprovalRequest] = []
   @ObservationIgnored private var replies: [String: CheckedContinuation<ApprovalDecision, Never>] = [:]
   private var skills: AgentSkillCatalog
@@ -79,7 +118,7 @@ struct MobileModelRetry {
     defer { loading = false }
     do {
       definitions = try await standardTools().map(\.definition)
-      groups = try await toolFactory.toolGroups(context: toolContext)
+      groups = try await toolFactory.toolGroups(context: toolContext) + [questionGroup]
     }
     catch { self.error = error.localizedDescription }
   }
@@ -89,7 +128,7 @@ struct MobileModelRetry {
     try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
     let tools = try await toolFactory.makeTools(context: toolContext)
     // Mobile hosts have no bundled pmai executable or desktop process environment.
-    return tools.filter { !$0.definition.name.hasPrefix("run") && !$0.definition.name.hasPrefix("pmai") }
+    return [AskUserTool { [question] item, _ in try await question.ask(item) }] + tools.filter { !$0.definition.name.hasPrefix("run") && !$0.definition.name.hasPrefix("pmai") }
   }
 
   private var toolContext: PluginFactoryContext {
@@ -123,8 +162,11 @@ struct MobileModelRetry {
     } else {
       let standard = try await standardTools()
       definitions = standard.map(\.definition)
-      groups = try await toolFactory.toolGroups(context: toolContext)
-      let enabled = standard.filter { allowed($0.definition.name) && selected($0.definition.name) }
+      groups = try await toolFactory.toolGroups(context: toolContext) + [questionGroup]
+      let enabled = standard.filter {
+        let name = $0.definition.name
+        return (name != AskUserTool.name || settings.askUser == true) && allowed(name) && selected(name)
+      }
       try await runtime.register(tools: enabled)
       let catalog = skills
       let skillTools = MaiSkillTools.makeTools(catalog: { catalog })
@@ -216,6 +258,7 @@ struct MobileModelRetry {
     case "toolsEnabled": settings.enabled = command["enabled"] == "true"
     case "remindersWriteEnabled": settings.remindersWriteEnabled = command["enabled"] == "true"
     case "toolEnabled":
+      if command["name"] == AskUserTool.name { settings.askUser = command["enabled"] == "true" }
       if command["enabled"] == "true" { settings.disabledTools.remove(command["name"] ?? "") }
       else { settings.disabledTools.insert(command["name"] ?? "") }
     case "groupEnabled":
@@ -271,7 +314,7 @@ struct MobileModelRetry {
     ["enabled": settings.enabled, "loading": loading, "error": error,
       "remindersWriteEnabled": settings.remindersWriteEnabled ?? true,
       "tools": definitions.map { ["name": $0.name, "description": $0.description,
-        "enabled": !settings.disabledTools.contains($0.name)] as [String: Any] },
+        "enabled": $0.name == AskUserTool.name ? settings.askUser == true : !settings.disabledTools.contains($0.name)] as [String: Any] },
       "groups": groups.compactMap { group -> [String: Any]? in
         let names = group.toolNames.intersection(Set(definitions.map(\.name))).sorted()
         guard !names.isEmpty else { return nil }

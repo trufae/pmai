@@ -79,6 +79,7 @@ private typealias RemoteMessage = ACPConversationMessage
   private var messages: [RemoteMessage] = []
   private var cachedHistory: [RemoteMessage]?
   private var permission: (id: UUID, request: JSONValue)?
+  let question = MobileQuestion()
   private var permissionReply: CheckedContinuation<String?, Never>?
   private let directory: URL
   private let clientName: String
@@ -826,6 +827,7 @@ private typealias RemoteMessage = ACPConversationMessage
   }
 
   func stop() {
+    question.cancel()
     answer(nil)
     if connected, responding || activeReplyID != nil, let client {
       status = "Stopping…"
@@ -1035,6 +1037,7 @@ private typealias RemoteMessage = ACPConversationMessage
   }
 
   func disconnect() {
+    question.cancel()
     workspace.close()
     clearNewChatAgents()
     finishHistoryReplay(discard: true)
@@ -1116,6 +1119,10 @@ private typealias RemoteMessage = ACPConversationMessage
     if updates { onUpdate = { [weak self] update in await self?.receive(update, generation: attempt) } }
     else { onUpdate = nil }
     return try profile.makeSession(cwd: cwd, sessionID: session, resumeID: resumeID, onUpdate: onUpdate,
+      onQuestion: { [weak self] question in
+        guard let self, await self.generation == attempt else { throw CancellationError() }
+        return try await self.question.ask(question)
+      },
       onPermission: { [weak self] request in await self?.ask(request, generation: attempt) },
       onDisconnect: { [weak self] in await self?.connectionClosed(generation: attempt) },
       onConnectionFailure: { [weak self] error in await self?.connectionClosed(generation: attempt, failure: error) })
@@ -1131,6 +1138,7 @@ private typealias RemoteMessage = ACPConversationMessage
   private func connectionClosed(generation attempt: Int, failure: any Error = JSONRPCTransportError.closed) async {
     guard generation == attempt, client != nil, operation?.isCancelled != true else { return }
     connectionFailure = failure
+    question.cancel()
     shouldReconnect = RemoteConnectionRecovery.shouldRetry(failure)
     let saveReply = responding && operation == nil
     connected = false
