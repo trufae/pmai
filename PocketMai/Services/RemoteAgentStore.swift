@@ -1,6 +1,7 @@
 import Foundation
 import MaiACP
 import MaiCore
+import MaiUI
 import Observation
 import Security
 import Synchronization
@@ -65,6 +66,7 @@ struct RemoteAgentBookmark: Codable, Identifiable, Sendable {
     token: String, cwd: String, sessionID: String? = nil, resumeID: String? = nil,
     httpConfiguration: URLSessionConfiguration = .ephemeral,
     onUpdate: (@Sendable (JSONValue) async -> Void)? = nil,
+    onQuestion: (@Sendable (UserQuestion) async throws -> UserQuestion.Answer)? = nil,
     onPermission: (@Sendable (JSONValue) async throws -> String?)? = nil,
     onPermissionResponse: (@Sendable (JSONValue) async throws -> ACPPermissionResponse?)? = nil,
     onDisconnect: (@Sendable () async -> Void)? = nil,
@@ -72,7 +74,7 @@ struct RemoteAgentBookmark: Codable, Identifiable, Sendable {
   ) throws -> any RemoteSessionClient {
     try connection(token: token, cwd: cwd).makeSession(sessionID: sessionID, resumeID: resumeID,
       followsLocalREPL: onUpdate != nil && resumeID != nil,
-      configuration: httpConfiguration, onUpdate: onUpdate, onPermission: onPermission,
+      configuration: httpConfiguration, onUpdate: onUpdate, onQuestion: onQuestion, onPermission: onPermission,
       onPermissionResponse: onPermissionResponse, onDisconnect: onDisconnect,
       onConnectionFailure: onConnectionFailure)
   }
@@ -986,7 +988,8 @@ final class RemoteAgentChat {
   private(set) var localREPL = false
   private(set) var localPromptID: String?
   private(set) var localPromptQuestion: String?
-  var waitingForInput: Bool { localPromptID != nil || !permissions.isEmpty }
+  let questions = UserQuestions()
+  var waitingForInput: Bool { questions.waiting || localPromptID != nil || !permissions.isEmpty }
   private(set) var injecting = false
   var unsentPrompt: String?
   private var supportsInjection = false
@@ -1502,6 +1505,10 @@ final class RemoteAgentChat {
       token: token, cwd: conversation.cwd, sessionID: sessionID, resumeID: conversation.id.uuidString,
       httpConfiguration: httpConfiguration,
       onUpdate: { [weak self] update in await self?.receive(update, generation: generation) },
+      onQuestion: { [weak self] question in
+        guard let self, await self.generation == generation else { throw CancellationError() }
+        return try await self.questions.ask(question)
+      },
       onPermissionResponse: { [weak self] request in
         await self?.requestPermission(request, generation: generation)
       },
@@ -1857,6 +1864,7 @@ final class RemoteAgentChat {
   }
 
   private func cancelPermissions() {
+    questions.cancelAll()
     permissions.removeAll { $0.localPromptID != nil }
     for id in Array(permissionReplies.keys) { answer(id, optionID: nil) }
   }

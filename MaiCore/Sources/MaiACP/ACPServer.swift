@@ -2252,6 +2252,7 @@ public actor ACPServer {
       "sessionId": .string(sessionID), "question": encoded,
     ]), timeout: 0)
     try authorize()
+    if response.objectValue?["cancelled"]?.boolValue == true { throw CancellationError() }
     return try JSONDecoder().decode(UserQuestion.Answer.self, from: JSONEncoder().encode(response))
   }
 

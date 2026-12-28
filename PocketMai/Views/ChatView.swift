@@ -172,6 +172,9 @@ struct ChatView: View {
     let search = inChatSearchRequest
     chatViewWithAlerts
       .background { chatKeyboardShortcuts }
+      .background {
+        if let remoteChat { Color.clear.userQuestions(remoteChat.questions) }
+      }
       .task(id: conversationActivitySnapshot) {
         refreshContextUsage()
         if let conversation = currentConversation, remoteChat == nil, !currentChatIsResponding,

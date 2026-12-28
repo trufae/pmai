@@ -1240,9 +1240,13 @@ public actor ACPClient {
       }
       let question = try JSONDecoder().decode(UserQuestion.self, from: JSONEncoder().encode(raw))
       try question.validate()
-      let answer = try await onQuestion(question)
-      _ = try question.result(answer)
-      return try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(answer))
+      do {
+        let answer = try await onQuestion(question)
+        _ = try question.result(answer)
+        return try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(answer))
+      } catch is CancellationError {
+        return .object(["cancelled": .bool(true)])
+      }
     case ACP.Method.requestPermission:
       let target = params?.objectValue?["sessionId"]?.stringValue ?? ""
       let child = await subagentJobs?.contains(target) == true
