@@ -121,19 +121,57 @@ public struct PocketMaiView: @preconcurrency View {
   private var screen: some View {
     // The portable evaluator only flattens conditionals inside a container.
     VStack(alignment: .leading, spacing: 0) {
-      switch tab {
-      case .chat: chatView
-      case .provider: providerView
-      case .prompts: promptsView
-      case .history: historyView
-      case .hosts:
-        if let remote {
-          RemoteHostView(remote: remote)
-        } else {
-          Text("Remote hosts are unavailable in this preview.")
+      if let question = PortableQuestions.remote.question {
+        questionView(question, PortableQuestions.remote)
+      } else if let question = PortableQuestions.local.question {
+        questionView(question, PortableQuestions.local)
+      } else {
+        switch tab {
+        case .chat: chatView
+        case .provider: providerView
+        case .prompts: promptsView
+        case .history: historyView
+        case .hosts:
+          if let remote {
+            RemoteHostView(remote: remote)
+          } else {
+            Text("Remote hosts are unavailable in this preview.")
+          }
         }
       }
     }.frame(maxWidth: .infinity, maxHeight: .infinity)
+  }
+
+  private func questionView(_ question: UserQuestion, _ host: PortableQuestions) -> some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 12) {
+        if let title = question.title { sectionHeader(title) }
+        Text(question.question)
+        ForEach(Array(question.choices.indices), id: \.self) { i in
+          Button(action: {
+            host.text = ""
+            if question.type != .multi { host.selection = [i] }
+            else if host.selection.contains(i) { host.selection.remove(i) }
+            else { host.selection.insert(i) }
+          }) {
+            Text((host.selection.contains(i) ? "✓ " : "") + question.choices[i].label
+              + (question.recommended == i ? " (recommended)" : ""))
+          }
+          if let detail = question.choices[i].description { footnote(detail) }
+        }
+        if question.type != .confirm {
+          TextField(question.type == .text ? "Answer" : "Other", text: Binding(
+            get: { host.text }, set: { host.text = $0; host.selection = [] }))
+        }
+        HStack {
+          Button("Cancel") { host.finish(nil) }
+          Button("Skip") { host.finish(.skipped) }
+          Button("Submit") {
+            host.finish(host.selection.isEmpty ? .text(host.text) : .selected(host.selection.sorted()))
+          }.disabled(host.selection.isEmpty && host.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+      }.padding()
+    }
   }
 
   // MARK: - Navigation bar
@@ -277,6 +315,9 @@ public struct PocketMaiView: @preconcurrency View {
           Text("Dark").tag("dark")
         }
         Divider()
+        Button(PortableQuestions.local.enabled ? "Ask user tool: On" : "Ask user tool: Off") {
+          PortableQuestions.local.enabled.toggle()
+        }
         sectionHeader("OpenAI-compatible provider")
         TextField("Provider name", text: Binding(
           get: {

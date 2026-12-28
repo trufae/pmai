@@ -1,7 +1,61 @@
 import Foundation
 import MaiACP
+import MaiChat
 import MaiCore
 import Observation
+
+/// The activity keeps a single local chat and a single remote client alive across recreation.
+@MainActor @Observable public final class PortableQuestions {
+  public static let local = PortableQuestions()
+  public static let remote = PortableQuestions()
+  var enabled = UserDefaults.standard.bool(forKey: "askUser") {
+    didSet { UserDefaults.standard.set(enabled, forKey: "askUser") }
+  }
+  var question: UserQuestion?
+  var selection = Set<Int>()
+  var text = ""
+  private var id = UUID()
+  private var reply: CheckedContinuation<UserQuestion.Answer, Error>?
+
+  public func run(_ request: ProviderRequest, provider: any ChatProvider,
+    emit: @escaping ProviderEventHandler) async throws -> [AgentMessage] {
+    guard enabled else {
+      let response = try await provider.complete(request, emit: emit)
+      return request.messages + [response.message]
+    }
+    let runtime = AgentRuntime()
+    try await runtime.register(provider)
+    try await runtime.register(tool: AskUserTool { question, _ in try await self.ask(question) })
+    let result = try await runtime.run(.init(provider: provider.descriptor.id, model: request.model,
+      messages: request.messages, toolNames: [AskUserTool.name], options: request.options,
+      sessionID: request.sessionID)) { event in
+      if case .provider(_, let value) = event { await emit(value) }
+    }
+    return result.transcript
+  }
+
+  func ask(_ item: UserQuestion) async throws -> UserQuestion.Answer {
+    guard reply == nil else { throw CancellationError() }
+    let token = UUID()
+    id = token
+    return try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation { continuation in
+        if Task.isCancelled { continuation.resume(throwing: CancellationError()); return }
+        question = item
+        selection = []
+        text = ""
+        reply = continuation
+      }
+    } onCancel: { Task { @MainActor in if self.id == token { self.finish(nil) } } }
+  }
+
+  func finish(_ answer: UserQuestion.Answer?) {
+    if let answer { reply?.resume(returning: answer) }
+    else { reply?.resume(throwing: CancellationError()) }
+    question = nil
+    reply = nil
+  }
+}
 
 /// Android's remote screen shares the same ACP client and host store as the CLI.
 @MainActor @Observable
@@ -102,7 +156,9 @@ public final class PortableRemoteChat {
       configuration: .init(
         command: host.name, permission: .reject,
         remoteWorkingDirectory: host.cwd, readClientFiles: false,
-        webSocketURL: host.url, bearerToken: token, sessionID: saved?.sessionID))
+        webSocketURL: host.url, bearerToken: token, sessionID: saved?.sessionID),
+      onQuestion: { try await PortableQuestions.remote.ask($0) },
+      onDisconnect: { await PortableQuestions.remote.finish(nil) })
     self.client = client
     status = "Connecting to \(host.name)…"
     let session = try await client.connect()
@@ -133,6 +189,7 @@ public final class PortableRemoteChat {
   private func append(_ delta: String) { streamed += delta }
 
   public func disconnect() {
+    PortableQuestions.remote.finish(nil)
     generation += 1
     operation?.cancel()
     operation = nil

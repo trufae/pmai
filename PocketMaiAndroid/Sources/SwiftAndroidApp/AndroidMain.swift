@@ -33,7 +33,8 @@
             throw CocoaError(.fileNoSuchFile)
           }
           AndroidSession.chat = try PortableChat(
-            directory: URL(fileURLWithPath: path).appendingPathComponent("pocketmai"))
+            directory: URL(fileURLWithPath: path).appendingPathComponent("pocketmai"),
+            runTurn: { try await PortableQuestions.local.run($0, provider: $1, emit: $2) })
         }
         if AndroidSession.remote == nil {
           guard let application = SwiftUIActivity.shared.getApplication() else { throw CocoaError(.fileNoSuchFile) }
