@@ -456,6 +456,12 @@ public actor AgentRuntime {
         await state.emit(.provider(state.context, .textDelta(report)))
       }
     }
+    if let decision = state.autoEffort, response != nil, interruption == nil,
+      let index = result.transcript.lastIndex(where: { $0.id == result.response.id })
+    {
+      result.response.autoEffortSelection = decision.selection
+      result.transcript[index] = result.response
+    }
     if let route = state.autoModelRoute,
       let current = liveRequests[state.pid], (current.autoModelMode ?? .off) != .off,
       route.selection.matches(current),

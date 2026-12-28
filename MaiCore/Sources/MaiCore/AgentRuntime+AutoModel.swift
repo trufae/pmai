@@ -130,7 +130,9 @@ extension AgentRuntime {
     }
     let target = try await autoModelCandidate(
       candidates, for: request, messages: messages, preferLowerPrice: task == .mechanical)
-    return route(target, reason: task.reason, pin: firstForChat, usage: usage)
+    var result = route(target, reason: task.reason, pin: firstForChat, usage: usage)
+    result.classification = (message.id, task)
+    return result
   }
 
   private func autoModelCandidate(

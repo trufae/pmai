@@ -507,6 +507,7 @@ public struct AgentMessage: Codable, Equatable, PinnableMessage, Sendable {
   /// Providers own their keys; hosts persist them with the message.
   public var providerState: [String: JSONValue]? = nil
   var autoModelSelection: AutoModelSelection? = nil
+  var autoEffortSelection: AutoEffortSelection? = nil
   public var context: AgentMessageContext? = nil
   public var rating: MessageRating? = nil
   public var storedCompletion: StoredChatCompletion? = nil
@@ -528,7 +529,7 @@ public struct AgentMessage: Codable, Equatable, PinnableMessage, Sendable {
 
   private enum CodingKeys: String, CodingKey {
     case id, role, content, providerState, isPinned, context, rating, storedCompletion
-    case isPartialReply, autoModelSelection, replyMetrics
+    case isPartialReply, autoModelSelection, autoEffortSelection, replyMetrics
   }
 
   public init(from decoder: Decoder) throws {
@@ -541,6 +542,7 @@ public struct AgentMessage: Codable, Equatable, PinnableMessage, Sendable {
     rating = try container.decodeIfPresent(MessageRating.self, forKey: .rating)
     storedCompletion = try container.decodeIfPresent(StoredChatCompletion.self, forKey: .storedCompletion)
     replyMetrics = try container.decodeIfPresent(ReplyMetrics.self, forKey: .replyMetrics)
+    autoEffortSelection = try container.decodeIfPresent(AutoEffortSelection.self, forKey: .autoEffortSelection)
     autoModelSelection = try container.decodeIfPresent(AutoModelSelection.self, forKey: .autoModelSelection)
     isPartialReply = try container.decodeIfPresent(Bool.self, forKey: .isPartialReply) ?? false
     isPinned = try container.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
@@ -556,6 +558,7 @@ public struct AgentMessage: Codable, Equatable, PinnableMessage, Sendable {
     try container.encodeIfPresent(rating, forKey: .rating)
     try container.encodeIfPresent(storedCompletion, forKey: .storedCompletion)
     try container.encodeIfPresent(replyMetrics, forKey: .replyMetrics)
+    try container.encodeIfPresent(autoEffortSelection, forKey: .autoEffortSelection)
     try container.encodeIfPresent(autoModelSelection, forKey: .autoModelSelection)
     if isPartialReply { try container.encode(true, forKey: .isPartialReply) }
     if isPinned { try container.encode(true, forKey: .isPinned) }
@@ -826,6 +829,8 @@ public struct GenerationOptions: Codable, Equatable, Sendable {
   /// understands; or a provider's own value, sent as `reasoning_effort` as it
   /// is.
   public var reasoningEffort: String?
+  /// Optional selector for automatic effort. "local" uses no inference.
+  public var effortModel: String?
   /// Optional reasoning token limit. Zero requests thinking off.
   public var thinkingBudget: Int?
   /// Extra guidance for the system prompt that goes with the effort, as
@@ -840,6 +845,7 @@ public struct GenerationOptions: Codable, Equatable, Sendable {
     contextWindowTokens: Int? = nil,
     indexedSources: Bool? = nil,
     reasoningEffort: String? = nil,
+    effortModel: String? = nil,
     thinkingBudget: Int? = nil,
     reasoningGuidance: String? = nil,
     includeStreamUsage: Bool = true,
@@ -850,6 +856,7 @@ public struct GenerationOptions: Codable, Equatable, Sendable {
     self.indexedSources = indexedSources
     self.contextWindowTokens = contextWindowTokens.flatMap { $0 > 0 ? $0 : nil }
     self.reasoningEffort = reasoningEffort
+    self.effortModel = effortModel
     self.thinkingBudget = thinkingBudget.flatMap { $0 >= 0 ? $0 : nil }
     self.reasoningGuidance = reasoningGuidance
     self.includeStreamUsage = includeStreamUsage
@@ -857,8 +864,8 @@ public struct GenerationOptions: Codable, Equatable, Sendable {
   }
 
   private enum CodingKeys: String, CodingKey {
-    case temperature, maxOutputTokens, contextWindowTokens, indexedSources, reasoningEffort, thinkingBudget, reasoningGuidance,
-      includeStreamUsage
+    case temperature, maxOutputTokens, contextWindowTokens, indexedSources, reasoningEffort, effortModel,
+      thinkingBudget, reasoningGuidance, includeStreamUsage
     case additional
   }
 
@@ -870,6 +877,7 @@ public struct GenerationOptions: Codable, Equatable, Sendable {
       contextWindowTokens: try container.decodeIfPresent(Int.self, forKey: .contextWindowTokens),
       indexedSources: try container.decodeIfPresent(Bool.self, forKey: .indexedSources),
       reasoningEffort: try container.decodeIfPresent(String.self, forKey: .reasoningEffort),
+      effortModel: try container.decodeIfPresent(String.self, forKey: .effortModel),
       thinkingBudget: try container.decodeIfPresent(Int.self, forKey: .thinkingBudget),
       reasoningGuidance: try container.decodeIfPresent(String.self, forKey: .reasoningGuidance),
       includeStreamUsage: try container.decodeIfPresent(Bool.self, forKey: .includeStreamUsage)

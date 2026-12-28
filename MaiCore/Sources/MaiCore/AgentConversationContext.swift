@@ -50,6 +50,7 @@ public enum AgentConversationContext {
       }
       message.context = nil
       message.autoModelSelection = nil
+      message.autoEffortSelection = nil
       return message
     }
   }

@@ -72,10 +72,11 @@ struct AutoModelSelection: Codable, Equatable, Sendable {
 struct AutoModelRoute: Sendable {
   let selection: AutoModelSelection
   let reason: String
+  var classification: (userID: String, task: AutoModelTask)?
   var usage: TokenUsage? = nil
 }
 
-enum AutoModelTask: String {
+enum AutoModelTask: String, Sendable {
   case mechanical, coding, hard, continuation, uncertain
 
   var profiles: [AutoModelProfile] {

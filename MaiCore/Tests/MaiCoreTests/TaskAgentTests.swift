@@ -715,6 +715,65 @@ func automaticEffortFallback() async throws {
   #expect(try await runtime.run(request).response.text == "Default.")
 }
 
+@Test("Automatic effort reuses a saved decision and sends only bounded task text to a helper")
+func automaticEffortSelector() async throws {
+  let runtime = AgentRuntime()
+  let chat = TaskFixtureProvider(id: "chat", responses: ["seven", "eight", "answer", "done"].map {
+    .init(message: .assistant($0), usage: .init(inputTokens: 10, outputTokens: 2))
+  })
+  let helper = TaskFixtureProvider(id: "small", responses: ["low", "high"].map {
+    .init(message: .assistant($0), usage: .init(inputTokens: 5, outputTokens: 1))
+  }, nativeTools: false)
+  try await runtime.register(chat)
+  try await runtime.register(helper)
+  var request = AgentRequest(provider: "chat", model: "main",
+    messages: [.user("old private data"), .assistant("old private reply"), .user("Say seven")],
+    options: .init(reasoningEffort: "automatic", effortModel: "small::judge"), retry: .none)
+  let first = try await runtime.run(request)
+  #expect(first.usage?.totalTokens == 18)
+  request.messages = try JSONDecoder().decode([AgentMessage].self, from: JSONEncoder().encode(first.transcript))
+  request.messages.append(.user("Say eight"))
+  let followUp = try await runtime.run(request)
+  #expect(followUp.response.text == "eight")
+  #expect(followUp.usage?.totalTokens == 12)
+  #expect(await helper.requests.count == 1)
+  request.messages = followUp.transcript + [.user(String(repeating: "text ", count: 800) + "debug a deadlock")]
+  let difficult = try await runtime.run(request)
+  request.messages = difficult.transcript + [.user("continue")]
+  #expect(try await runtime.run(request).response.text == "done")
+  let calls = await helper.requests
+  #expect(calls.count == 2)
+  #expect(calls.allSatisfy { $0.model == "judge" && $0.tools.isEmpty && !$0.stream })
+  #expect(calls.allSatisfy { $0.messages.count == 2 && !$0.messages[1].text.contains("old private") })
+  #expect(calls.last?.messages.last?.text.contains("debug a deadlock") == true)
+  #expect((calls.last?.messages.last?.text.utf8.count ?? 0) < 900)
+  let answers = await chat.requests
+  #expect(answers.map(\.options.reasoningEffort) == ["low", "low", "high", "high"])
+  #expect(answers.allSatisfy { $0.messages.allSatisfy { $0.autoEffortSelection == nil } })
+}
+
+@Test("Local effort and unavailable or tool-only selectors never call the main model for a decision")
+func automaticEffortWithoutCalls() async throws {
+  let runtime = AgentRuntime()
+  let chat = TaskFixtureProvider(id: "chat", responses: ["a", "b", "c", "d"].map {
+    .init(message: .assistant($0))
+  })
+  let tools = TaskFixtureProvider(id: "tools", responses: [], decision: true)
+  try await runtime.register(chat)
+  try await runtime.register(tools)
+  var request = AgentRequest(provider: "chat", model: "main", messages: [.user("Say hi")],
+    options: .init(reasoningEffort: "automatic", effortModel: "local"), retry: .none)
+  let result = try await runtime.run(request)
+  request.messages = result.transcript + [.user("Debug an intermittent failure")]
+  _ = try await runtime.run(request)
+  for selector in ["missing::small", "tools::specialist"] {
+    request.options.effortModel = selector
+    _ = try await runtime.run(request)
+  }
+  #expect(await chat.requests.map(\.options.reasoningEffort) == ["low", "high", "high", "high"])
+  #expect(await tools.requests.isEmpty)
+}
+
 @Test("AutoModel routes an opted-in request and leaves fixed requests alone")
 func autoModelOneShot() async throws {
   let runtime = AgentRuntime()
@@ -733,6 +792,7 @@ func autoModelOneShot() async throws {
   request.autoModelSettings = settings
 
   request.autoModelMode = .automatic
+  request.options.reasoningEffort = "automatic"
   let routed = try await runtime.run(request)
   #expect(routed.response.text == "routed")
   #expect(routed.autoModelNotice == "target::code · programming task")
@@ -742,7 +802,10 @@ func autoModelOneShot() async throws {
   #expect(decision.messages.last?.text.contains("Original task") == true)
   #expect(decision.stream == false)
   #expect(await target.requests.first?.model == "code")
+  #expect(await target.requests.first?.options.reasoningEffort == "medium")
+  #expect(await target.requests.count == 1)
 
+  request.options.reasoningEffort = nil
   request.messages = routed.transcript + [.user("Follow-up")]
   request.autoModelMode = nil
   let plain = try await runtime.run(request)

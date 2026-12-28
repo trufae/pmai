@@ -72,6 +72,7 @@ public enum AgentTask: String, CaseIterable, Codable, Sendable {
     if self == .tool, options.thinkingBudget == nil { options.thinkingBudget = caller.thinkingBudget }
     if self == .tool, options.reasoningEffort == nil {
       options.reasoningEffort = caller.reasoningEffort
+      options.effortModel = options.effortModel ?? caller.effortModel
       options.reasoningGuidance = options.reasoningGuidance ?? caller.reasoningGuidance
     }
     if self == .compact, configured?.reasoningEffort == nil {

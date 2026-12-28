@@ -135,6 +135,7 @@ extension AgentRuntime {
       inference.options.reasoningEffort = try await automaticEffort(
         for: inference, provider: provider, state: &state).rawValue
     }
+    inference.options.effortModel = nil
     let indexed = state.request.options.indexedSources == true && !managesToolLoop
       && concreteDefinitions.contains(MaiContextTools.indexedRecallDefinition)
     if indexed {
