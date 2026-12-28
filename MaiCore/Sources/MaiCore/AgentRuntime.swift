@@ -77,6 +77,8 @@ public actor AgentRuntime {
   var instructionContexts: [String: AgentInstructionsContext] = [:]
   var toolUsageStore: AgentToolUsageStore?
   var toolUsage = AgentToolUsage()
+  // Only learned exposure is fixed. Live policy and permissions still apply.
+  var taskExposure: [AgentPID: AgentToolUsage] = [:]
   /// Where completed provider calls' tokens and timing are folded in.
   /// Nil disables usage recording.
   var usageStats: ModelUsageStore?
@@ -269,9 +271,13 @@ public actor AgentRuntime {
     guard let initialProvider = providers[request.provider] else {
       throw AgentRuntimeError.providerNotRegistered(request.provider)
     }
+    let task = await supervisor.beginActiveTask(
+      in: AgentConversationContext.messages(from: request.messages), for: pid, usage: toolUsage)
+    taskExposure[pid] = task.exposure
+    defer { taskExposure[pid] = nil }
     var state = RunState(
       request, context: context, pid: pid, budget: budget,
-      activeTaskID: await supervisor.beginActiveTask(in: AgentConversationContext.messages(from: request.messages), for: pid), emit: emit)
+      activeTaskID: task.startID, emit: emit)
     state.totalUsage = route?.usage
     state.autoModelRoute = applied
     await emit(.started(context, initialProvider.descriptor))
@@ -294,7 +300,7 @@ public actor AgentRuntime {
         var definitions = state.request.usesToolProxy
           ? ToolProxy.definitions(
             for: concreteDefinitions,
-            exposing: exposedTools(in: concreteDefinitions, request: state.request),
+            exposing: exposedTools(in: concreteDefinitions, request: state.request, pid: pid),
             hiding: hiddenTools(for: state.request))
           : listedDefinitions(in: concreteDefinitions, request: state.request)
         if !hurriedRuns.contains(pid), state.goal?.isActive == true, toolsEnabled, state.request.toolCallingStrategy != .off {

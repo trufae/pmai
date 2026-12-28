@@ -3038,7 +3038,7 @@ func hiddenToolExecution(mode: ToolCallingMode, proxyDefault: Bool) async throws
   #expect(await runtime.toolUsageSnapshot().counts == ["secret": 2])
 }
 
-@Test("Proxy calls accumulate under the real tool and promote it on later model turns")
+@Test("Proxy calls promote the real tool only when the next task starts")
 func learnedToolExposureRuntime() async throws {
   var replies: [ProviderResponse] = []
   for index in 0..<3 {
@@ -3048,6 +3048,7 @@ func learnedToolExposureRuntime() async throws {
     ]), stopReason: .toolCall))
     replies.append(ProviderResponse(message: .assistant("done"), stopReason: .stop))
   }
+  replies.append(ProviderResponse(message: .assistant("promoted"), stopReason: .stop))
   replies.append(ProviderResponse(message: .assistant("manual proxy"), stopReason: .stop))
   let provider = ScriptedProvider(responses: replies)
   let runtime = AgentRuntime()
@@ -3060,7 +3061,10 @@ func learnedToolExposureRuntime() async throws {
   for _ in 0..<3 { _ = try await runtime.run(request) }
   let requests = await provider.requests
   #expect(requests.first?.tools.map(\.name) == [ToolProxy.listName, ToolProxy.callName])
-  #expect(requests.last?.tools.map(\.name) == ["github_pr"])
+  #expect(requests.last?.tools == requests.first?.tools)
+  request.messages = [.user("read again")]
+  _ = try await runtime.run(request)
+  #expect(await provider.requests.last?.tools.map(\.name) == ["github_pr"])
   #expect(await runtime.toolUsageSnapshot().counts["github_pr"] == 3)
   request.toolPolicy.tools["github_pr"] = .proxy
   _ = try await runtime.run(request)

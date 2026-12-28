@@ -215,7 +215,10 @@ including calls that name them directly or wrap them in `call-tool`.
 
 `toolPolicy.automatic` defaults to true. It uses a recent window of 128 concrete
 executions, promotes at most two extra tools with three or more calls, and
-ranks by frequency then recency. Explicit choices are excluded from learning.
+ranks by frequency then recency. The runtime snapshots this window at task
+start so calls during a task cannot change its offered schemas. Explicit
+policy changes still apply immediately. Each `list-tools` lookup returns
+its own tool result in conversation order, keeping the system prompt stable.
 Lifetime counts shown beside each tool and group are independent of that
 window, and persist across launches. No model call is needed to tune exposure.
 The SDK's raw requests retain native exposure unless the host passes an agent

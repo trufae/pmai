@@ -124,7 +124,7 @@ the recent budget is 4,000 tokens. All counts remain estimates.
 
 Older eligible assistant/tool exchanges become a reusable brief. Every user
 message remains verbatim, preserving earlier constraints even if the brief
-omits them. Pinned messages, active skill/catalog instructions, binary evidence
+omits them. Pinned messages, active skill instructions and discovery results, binary evidence
 and the newest complete tool exchange are also retained. A new result reaches
 the acting model before it becomes eligible for summarization.
 
@@ -220,8 +220,8 @@ estimated cost of the instructions and offered schemas plus 4,000 tokens for
 conversation, capped by the model's normal reduction threshold. This is a soft
 target. A fresh large result can exceed it and still reach the model in full.
 The model's input budget and overflow recovery still apply. The active user
-request and corrections, pinned messages, and active skill and catalog
-instructions carry forward verbatim. Ordinary chat with tools disabled uses
+request and corrections, pinned messages, and active skill instructions and
+discovery results carry forward verbatim. Ordinary chat with tools disabled uses
 the normal window-based trigger.
 
 - `tool-loop` uses bounded excerpts of older history and tool exchanges. It
@@ -236,7 +236,7 @@ the normal window-based trigger.
 
 After a completed answer, eligible tool call/result pairs leave the active
 history. The original conversation, including its user messages, and the
-visible final answer remain. Pinned exchanges, active skill/catalog receipts
+visible final answer remain. Pinned exchanges, active skill receipts and discovery results
 and exchanges with attachments stay in the working conversation. In
 `tool-loop-summary`, the acting model supplies a private
 `<SUMMARY>…</SUMMARY>` block before its final text. The next turn sees that
@@ -287,6 +287,12 @@ and eligible for reuse. Appending new messages can reuse that retained prefix.
 Changing a message in the middle preserves eligibility only before that point.
 Actual cache hits also depend on the endpoint, stable instructions/tool schemas,
 cache lifetime and provider-specific minimum prefix sizes.
+
+A tool lookup appends its schema to the conversation as the result of that
+call. Further lookups and follow-ups leave that result in place until history
+is reduced. Automatic tool promotion uses the recent calls at task start.
+A new task can change the offered schemas. Explicit tool changes still take
+effect during a task.
 
 Cache mode automatically drops only empty trailing assistant messages: unpinned
 messages containing no content or only whitespace text, with no opaque provider

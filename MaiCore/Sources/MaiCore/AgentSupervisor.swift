@@ -69,6 +69,7 @@ public actor AgentSupervisor {
     var cancelledAsBatch = false
     /// Ephemeral task boundary: queued steering remains in this active run.
     var activeTaskStartID: String?
+    var exposureUsage = AgentToolUsage()
     var cancelExternal: (@Sendable () async throws -> Void)?
   }
 
@@ -184,18 +185,21 @@ public actor AgentSupervisor {
 
   /// Reopening a limit-interrupted process without a new user message resumes
   /// its task. A newly appended user ID starts an independent task.
-  func beginActiveTask(in messages: [AgentMessage], for pid: AgentPID) -> String? {
-    guard var entry = entries[pid] else { return messages.last(where: { $0.role == .user })?.id }
+  func beginActiveTask(
+    in messages: [AgentMessage], for pid: AgentPID, usage: AgentToolUsage
+  ) -> (startID: String?, exposure: AgentToolUsage) {
     let latest = messages.last(where: { $0.role == .user })?.id
+    guard var entry = entries[pid] else { return (latest, usage.exposureSnapshot) }
     if let boundary = entry.activeTaskStartID,
       messages.contains(where: { $0.id == boundary }),
       entry.transcript.contains(where: { $0.id == latest })
     {
-      return boundary
+      return (boundary, entry.exposureUsage)
     }
     entry.activeTaskStartID = latest
+    entry.exposureUsage = usage.exposureSnapshot
     entries[pid] = entry
-    return latest
+    return (latest, entry.exposureUsage)
   }
 
   public func result(_ pid: AgentPID) -> AgentResult? {

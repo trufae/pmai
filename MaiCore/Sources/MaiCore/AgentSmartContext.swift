@@ -26,7 +26,7 @@ public enum AgentSmartContextPrompt {
   }
 
   static func transcript(of messages: [AgentMessage]) -> String {
-    AgentPromptContext(messages: messages).conversation.map { message in
+    AgentPromptContext(messages: messages).summaryConversation.map { message in
       "\(message.role.rawValue):\n" + evidenceText(message)
     }.joined(separator: "\n\n---\n\n")
   }

@@ -21,21 +21,9 @@ struct AgentPromptContext {
           \(skills)
           """))
     }
-    if let catalog = AgentToolCatalogContext.instructions(in: messages, activeTaskID: activeTaskID)
-    {
-      instructions.append(
-        .system(
-          """
-          Tool catalogs loaded for the current task (verbatim):
-          Use these exact argument schemas for tools reached through call-tool. The current runtime's enabled tools and execution checks remain authoritative.
-
-          \(catalog)
-          """))
-    }
     self.instructions = instructions
-    conversation = AgentToolCatalogContext.conversation(
-      in: AgentSkillContext.conversation(in: messages)
-    ).filter { !Self.isInstruction($0) }
+    // Keep discoveries at their original calls so each lookup appends to the cached prefix.
+    conversation = AgentSkillContext.conversation(in: messages).filter { !Self.isInstruction($0) }
       .map { message in
         guard Self.isLegacySummary(message) else { return message }
         var evidence = message
@@ -47,6 +35,10 @@ struct AgentPromptContext {
     var retained = Self.protectedInstructionMessageIDs(in: messages, activeTaskID: activeTaskID)
     if let task = messages.last(where: { $0.role == .user }) { retained.insert(task.id) }
     preservedConversation = conversation.filter { retained.contains($0.id) }
+  }
+
+  var summaryConversation: [AgentMessage] {
+    AgentToolCatalogContext.receipts(in: conversation)
   }
 
   static func isLegacySummary(_ message: AgentMessage) -> Bool {
@@ -101,19 +93,10 @@ private enum AgentToolCatalogContext {
     return messages[start...]
   }
 
-  static func instructions(in messages: [AgentMessage], activeTaskID: String?) -> String? {
-    let current = currentTurn(in: messages, activeTaskID: activeTaskID)
-    let calls = Set(current.flatMap(\.toolCalls).filter { $0.name == ToolProxy.listName }.map(\.id))
-    var seen = Set<String>()
-    let bodies = current.flatMap(\.toolResults).filter {
-      !$0.isError && calls.contains($0.callID) && seen.insert($0.text).inserted
-    }.map(\.text)
-    return bodies.isEmpty ? nil : bodies.joined(separator: "\n\n")
-  }
-
-  static func conversation(in messages: [AgentMessage]) -> [AgentMessage] {
+  static func receipts(in messages: [AgentMessage]) -> [AgentMessage] {
     let calls = Set(
       messages.flatMap(\.toolCalls).filter { $0.name == ToolProxy.listName }.map(\.id))
+    guard !calls.isEmpty else { return messages }
     return messages.map { message in
       var projected = message
       if message.role == .tool {
@@ -123,7 +106,7 @@ private enum AgentToolCatalogContext {
           result.content =
             [
               .text(
-                "[Tool catalog loaded by list-tools, call \(result.callID); exact schemas supplied separately.]"
+                "[Tool catalog loaded by list-tools, call \(result.callID).]"
               )
             ]
             + result.content.flatMap(AgentSmartContextPrompt.binaryAttachments)

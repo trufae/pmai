@@ -1218,14 +1218,13 @@ System/developer instructions, active skill bodies, and loaded proxy tool catalo
 are excluded from the brief-generation input. The conversation model receives
 the brief alongside recent exchanges, the exact current user task, and skill-loading receipts.
 Skills invoked for the current user turn, including `$NAME` and `/skills prompt`,
-and proxy catalogs loaded by `list-tools` reach the model verbatim in separate
-instruction sections. Their steps, arguments, resource directories, output formats,
-and tool schemas survive a lossy brief. These instruction sections are supplied
-in every context mode. System/developer instructions keep their original roles
-and text; runtime instructions and tool protocols are included in the prepared
-budget and preserved by reduction.
-Cache mode leaves conversational evidence whole; its inference view still
-separates injected instructions and replaces skill/catalog bodies with receipts.
+reach the model verbatim in a separate instruction section. Each `list-tools`
+result stays at its original call in the conversation so discovering more tools
+keeps earlier messages unchanged. Active discovery exchanges survive a lossy
+brief. Summary requests receive short receipts for these catalogs. Older
+catalogs can leave the working context during normal history reduction.
+System/developer instructions keep their original roles and text. Runtime
+instructions and tool protocols count toward the prepared budget.
 Binary attachments remain available unchanged. Automatic/manual compaction,
 context-edit tools, and explicit output pruning protect active instruction
 exchanges, including sibling tool results. Manual `/chat compact` retains all
@@ -2299,7 +2298,9 @@ Hidden tools remain visible in settings so you can change their mode.
 Automatic exposure is enabled by default (`/set tool.auto on|off`, or
 `toolPolicy.automatic`). It promotes up to two inherited proxy tools after
 at least three calls in the most recent 128 executed calls. Ranking uses
-frequency, then recency. As workflows change, infrequently used tools return
+frequency, then recency. Calls count immediately, but the ranking window is
+fixed at task start, including queued corrections and same-process resumes.
+A new task uses the latest window. Infrequently used tools return
 to the proxy. The three common tools remain direct. Explicit tool/group modes
 and `proxyExposedTools` always win; automatic exposure never enables a disabled
 tool or reveals a hidden tool. `/set tool.proxy on|hybrid|all|off` changes the

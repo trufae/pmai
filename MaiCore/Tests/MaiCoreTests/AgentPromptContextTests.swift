@@ -3,7 +3,7 @@ import Testing
 
 @testable import MaiCore
 
-@Test("Injected instructions, skill bodies, and catalogs are separate from conversation evidence")
+@Test("Summaries omit instructions and catalogs while discovery stays in its tool result")
 func promptContextSeparatesInstructions() {
   let skill = promptContextSkill()
   let prompt = skill.prompt(arguments: "literal $418  input.txt")
@@ -44,7 +44,8 @@ func promptContextSeparatesInstructions() {
   let exact = skill.body.replacingOccurrences(of: "$ARGUMENTS", with: "literal $418  input.txt")
   #expect(full.components(separatedBy: exact).count == 2)  // direct + redundant tool load share one body
   #expect(projected.filter { $0.text.contains(exact) }.map(\.role) == [.system])
-  #expect(projected.filter { $0.text.contains(catalog) }.map(\.role) == [.system])
+  #expect(!projected.contains { $0.role == .system && $0.text.contains(catalog) })
+  #expect(projected.flatMap(\.toolResults).first { $0.callID == list.id }?.text == catalog)
   #expect(
     projected.last(where: { $0.role == .user })?.text.contains("literal $418  input.txt") == true)
   #expect(projected.flatMap(\.toolCalls).map(\.id) == [load.id, list.id])
@@ -53,7 +54,8 @@ func promptContextSeparatesInstructions() {
   let later = AgentPromptContext(
     messages: messages + [.assistant("Done"), .user("Different task")])
   #expect(!later.instructions.contains { $0.text.contains(exact) || $0.text.contains(catalog) })
-  #expect(!later.conversation.contains { $0.text.contains(exact) || $0.text.contains(catalog) })
+  #expect(!later.conversation.contains { $0.text.contains(exact) })
+  #expect(later.conversation.flatMap(\.toolResults).first { $0.callID == list.id }?.text == catalog)
 }
 
 @Test("Context edits and pruning protect every instruction role and active mixed exchanges")

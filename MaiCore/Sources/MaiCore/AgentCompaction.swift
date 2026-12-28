@@ -98,7 +98,7 @@ public enum AgentCompactionPrompt {
   /// instructions survive compaction as they are.
   public static func transcript(of messages: [AgentMessage], resultLimit: Int = 4_000) -> String {
     var entries: [String] = []
-    for message in AgentPromptContext(messages: messages).conversation {
+    for message in AgentPromptContext(messages: messages).summaryConversation {
       switch message.role {
       case .system, .developer:
         continue

@@ -167,7 +167,7 @@ extension AgentRuntime {
         ? ToolProxy.listDefinition(
           for: ToolProxy.hiddenDefinitions(
             in: listedDefinitions(in: definitions, request: request),
-            exposing: exposedTools(in: definitions, request: request)))
+            exposing: exposedTools(in: definitions, request: request, pid: context.pid)))
         : nil)
       ?? definitions.first(where: { $0.name == definitionName })
       ?? AgentToolNameResolver(tools: definitions).canonicalName(for: definitionName)
@@ -316,7 +316,7 @@ extension AgentRuntime {
           arguments: approvedCall.arguments.objectValue ?? [:],
           definitions: ToolProxy.hiddenDefinitions(
             in: listedDefinitions(in: definitions, request: request),
-            exposing: exposedTools(in: definitions, request: request))))
+            exposing: exposedTools(in: definitions, request: request, pid: context.pid))))
     case Self.agentStartToolName:
       return await startAgent(
         approvedCall,

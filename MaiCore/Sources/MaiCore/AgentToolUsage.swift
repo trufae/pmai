@@ -12,6 +12,13 @@ public struct AgentToolUsage: Codable, Equatable, Sendable {
 
   public init() {}
 
+  /// Keep only the bounded ranking window for the lifetime of a task.
+  var exposureSnapshot: Self {
+    var snapshot = Self()
+    snapshot.recent = recent
+    return snapshot
+  }
+
   private enum CodingKeys: String, CodingKey { case counts, recent }
 
   public init(from decoder: Decoder) throws {

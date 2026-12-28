@@ -81,7 +81,9 @@ def main():
 
             def discover(commands):
                 output, calls = run(commands, [call('list_tools', {}), final])
-                catalog = '\n'.join(line for m in calls[-1]['messages'] if m['role'] == 'system'
+                prefix = calls[0]['messages']
+                assert calls[-1]['messages'][:len(prefix)] == prefix, 'discovery rewrote the prompt'
+                catalog = '\n'.join(line for m in calls[-1]['messages'] if m['role'] == 'tool'
                                     for line in message_text(m).splitlines()
                                     if line.startswith(('- ', 'Also matching, named only:')))
                 assert 'Also matching' in catalog or 'Arguments:' in catalog, catalog
@@ -169,7 +171,7 @@ def main():
                 output, calls = run(['Load alpha'], [
                     call('call_tool', {'name': 'skills_alpha', 'arguments': {}}), final])
             offered = {t['function']['name'] for t in calls[-1]['tools']}
-            assert 'skills_alpha' in offered, offered
+            assert 'skills_alpha' not in offered, 'promotion changed the active task'
             usage = json.loads((root / 'home/tool-usage.json').read_text())
             assert usage['counts'] == {'skills_alpha': 3}, usage
 
@@ -178,6 +180,7 @@ def main():
             folder.mkdir()
             (folder / 'SKILL.md').write_text('---\nname: gamma\ndescription: Review gamma\n---\nReview.\n')
             output, calls = run(['/skills', '/tools show skills', 'After restart'], [final])
+            assert 'skills_alpha' in {t['function']['name'] for t in calls[0]['tools']}
             assert 'skills_alpha [● direct] 3 calls' in output, output
             assert 'skills_beta [○ disabled] 0 calls' in output, output
             assert 'skills_gamma [● proxy] 0 calls' in output, output

@@ -277,13 +277,14 @@ extension AgentRuntime {
     }
   }
 
-  private func toolModes(for request: AgentRequest) -> [String: AgentToolMode] {
+  private func toolModes(for request: AgentRequest, pid: AgentPID? = nil) -> [String: AgentToolMode] {
+    let usage = pid.flatMap { taskExposure[$0] } ?? toolUsage
     var key = request
     key.messages = []
     key.sessionID = nil
     key.ignoredQueuedMessageIDs = []
     if let cached = cachedToolModes, cached.request == key,
-      cached.internet == internetAccess, cached.recent == toolUsage.recent { return cached.modes }
+      cached.internet == internetAccess, cached.recent == usage.recent { return cached.modes }
     let groups = availableToolGroups()
     let names = Set(tools.keys).union(Self.agentToolNames)
     var enabled = AgentProcessTools.updatedNames(request.toolNames)
@@ -299,7 +300,7 @@ extension AgentRuntime {
     let exposed = request.proxyExposedTools ?? (compactCatalog && request.useToolProxy ? [] : nil)
     var result = request.toolPolicy.modes(
       for: names, in: groups, enabledNames: enabled, useToolProxy: request.useToolProxy,
-      exposedTools: exposed, usage: toolUsage)
+      exposedTools: exposed, usage: usage)
     if let scope = request.restrictedToolNames {
       for name in names where !scope.contains(name) { result[name] = .disabled }
     }
@@ -307,12 +308,14 @@ extension AgentRuntime {
     // A host tool is for a deliberate ask (`runTool`), never for the model's
     // own catalog: `/status` already answers the person without a turn.
     for (name, tool) in tools where tool.isHostTool { result[name] = .hidden }
-    cachedToolModes = (key, internetAccess, toolUsage.recent, result)
+    cachedToolModes = (key, internetAccess, usage.recent, result)
     return result
   }
 
-  func exposedTools(in definitions: [ToolDefinition], request: AgentRequest) -> Set<String> {
-    let modes = toolModes(for: request)
+  func exposedTools(
+    in definitions: [ToolDefinition], request: AgentRequest, pid: AgentPID? = nil
+  ) -> Set<String> {
+    let modes = toolModes(for: request, pid: pid)
     return Set(definitions.filter { modes[$0.name] == .direct }.map(\.name))
   }
 
