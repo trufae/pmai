@@ -86,13 +86,19 @@ public final class OpenAICompatibleProvider: StoredChatCompletionProvider, @unch
     ], activity: request.stream ? "waiting for HTTP response" : "waiting for buffered HTTP response")
     let storageRequested = request.options.additional["store"]?.boolValue == true
     let sessionID = request.sessionID ?? standaloneSessionID
-    return request.stream
-      ? try await stream(
+    if request.stream {
+      return try await stream(
         urlRequest, resolver: resolver, storageRequested: storageRequested, sessionID: sessionID,
         emit: emit)
-      : try await completeOnce(
+    }
+    let started = ContinuousClock.now
+    do {
+      return try await completeOnce(
         urlRequest, resolver: resolver, storageRequested: storageRequested, sessionID: sessionID,
         emit: emit)
+    } catch let error as URLError where error.code == .cannotConnectToHost || error.code == .networkConnectionLost {
+      throw transportError(error, request: urlRequest, started: started, statusCode: nil)
+    }
   }
 
   public func completeInBackground(
@@ -671,6 +677,16 @@ public final class OpenAICompatibleProvider: StoredChatCompletionProvider, @unch
       completionID: root["id"]?.stringValue)
   }
 
+  private func transportError(
+    _ error: URLError, request: URLRequest, started: ContinuousClock.Instant, statusCode: Int?
+  ) -> ProviderTransportError {
+    let host = request.url?.host ?? "unknown host"
+    let port = request.url?.port.map { ":\($0)" } ?? ""
+    return ProviderTransportError(
+      host: host + port, statusCode: statusCode, elapsed: started.duration(to: .now) / .seconds(1),
+      code: error.errorCode, message: error.localizedDescription)
+  }
+
   private func stream(
     _ request: URLRequest,
     resolver: ToolNameResolver,
@@ -680,19 +696,12 @@ public final class OpenAICompatibleProvider: StoredChatCompletionProvider, @unch
   ) async throws -> ProviderResponse {
     let delegate = ProviderRedirectDelegate(originalRequest: request)
     let started = ContinuousClock.now
-    func transportError(_ error: URLError, statusCode: Int?) -> ProviderTransportError {
-      let elapsed = started.duration(to: .now)
-      return ProviderTransportError(
-        host: request.url?.host ?? "unknown host", statusCode: statusCode,
-        elapsed: elapsed / .seconds(1),
-        code: error.errorCode, message: error.localizedDescription)
-    }
     let bytes: URLSession.AsyncBytes
     let response: URLResponse
     do {
       (bytes, response) = try await session.bytes(for: request, delegate: delegate)
     } catch let error as URLError where error.code != .cancelled {
-      throw transportError(error, statusCode: nil)
+      throw transportError(error, request: request, started: started, statusCode: nil)
     }
     await ProviderProcessScope.current?.reportTransport("headers", details: [
       "statusCode": (response as? HTTPURLResponse).map { .integer($0.statusCode) } ?? .null,
@@ -709,7 +718,7 @@ public final class OpenAICompatibleProvider: StoredChatCompletionProvider, @unch
           result, request: request, response: response, storageRequested: storageRequested,
           sessionID: sessionID)
       } catch let error as URLError where error.code != .cancelled {
-        throw transportError(error, statusCode: (response as? HTTPURLResponse)?.statusCode)
+        throw transportError(error, request: request, started: started, statusCode: (response as? HTTPURLResponse)?.statusCode)
       }
     } onCancel: {
       #if !canImport(FoundationNetworking)
@@ -1332,6 +1341,13 @@ public enum OpenAICompatibleProviderError: LocalizedError, Equatable, Sendable {
     case .httpError(let statusCode, let message):
       "Provider returned HTTP \(statusCode): \(message)"
     }
+  }
+}
+
+extension OpenAICompatibleProviderError: ProviderHTTPFailure {
+  public var httpStatusCode: Int? {
+    guard case .httpError(let status, _) = self else { return nil }
+    return status
   }
 }
 

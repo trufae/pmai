@@ -393,7 +393,18 @@ extension AgentRuntime {
         {
           throw ContextTransportTimeout(underlying: error)
         }
+        if let status = (error as? any ProviderHTTPFailure)?.httpStatusCode,
+          (400..<500).contains(status), ![408, 409, 425, 429].contains(status)
+        {
+          throw error
+        }
+        if (error as? ProviderTransportError)?.code == NSURLErrorCannotConnectToHost
+          || (error as? URLError)?.code == .cannotConnectToHost
+        {
+          throw error
+        }
         if let transport = error as? ProviderTransportError {
+          if transport.localDisconnect { throw error }
           if let lastTransportError, transport.repeats(lastTransportError) { throw error }
           lastTransportError = transport
         } else {

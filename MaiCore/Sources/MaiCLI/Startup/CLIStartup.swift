@@ -402,6 +402,16 @@ extension MaiCLI {
           }
           try draft.save(to: URL(fileURLWithPath: configurationPath))
         }
+        // An ad hoc endpoint replaces the selected provider for every agent.
+        // Do not send its old tool model to a different server. An explicit
+        // tool selector or a specialist on another provider still wins.
+        if options.baseURLOverride != nil, options.modelOverride != nil, options.toolAgent == nil,
+          let id = draft.taskAgents.tool,
+          let tool = draft.agents.first(where: { $0.id == id }),
+          tool.provider == profile.provider, tool.model != profile.model
+        {
+          draft.taskAgents.tool = nil
+        }
         configuration = draft
         for agent in draft.agents {
           try await runtime.register(agent: agent, replacingExisting: true)

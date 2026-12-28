@@ -17,9 +17,9 @@ class Provider(BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
 
-    def reply(self, value):
+    def reply(self, value, status=200):
         body = json.dumps(value).encode()
-        self.send_response(200)
+        self.send_response(status)
         self.send_header('Content-Type', 'application/json')
         self.send_header('Content-Length', str(len(body)))
         self.end_headers()
@@ -31,6 +31,8 @@ class Provider(BaseHTTPRequestHandler):
     def do_POST(self):
         request = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
         requests.append((self.path, dict(self.headers), request))
+        if self.path.startswith('/reject/'):
+            return self.reply({'error': {'message': 'Unsupported model'}}, 400)
         self.reply({'choices': [{'message': {'role': 'assistant', 'content': 'Done.'},
                                  'finish_reason': 'stop'}]})
 
@@ -201,6 +203,17 @@ path.write_text(json.dumps(provider))
                       '--api-key', 'flag-key', 'Explicit connection.'])
             check_request('/flag/v1', 'flag-key')
             assert config.read_bytes() == before
+            # A saved tool model must not be sent to a replacement endpoint.
+            temporary = json.loads(before)
+            temporary['taskAgents'] = {'tool': 'summary'}
+            temporary['agents'][0]['retry'] = {'attempts': 2, 'delaySeconds': 0}
+            config.write_text(json.dumps(temporary))
+            start = len(requests)
+            output = run(args=['-m', 'remote::replacement', '-b', f'{base}/reject/v1', 'Hi'], error=True)
+            assert 'Unsupported model' in output, output
+            assert [r['model'] for _, _, r in requests[start:]] == ['replacement']
+            assert requests[-1][2].get('tools'), 'tool definitions were lost'
+            config.write_bytes(before)
             run(args=['--model', 'remote::org/model:tag', '--api-key', '', 'Explicit empty key.'])
             check_request('/remote/v1', None)
             run(args=['--provider', 'local', 'Explicit provider.'],
