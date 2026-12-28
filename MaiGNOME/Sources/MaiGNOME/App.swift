@@ -140,6 +140,7 @@ final class GNOMEWindow: @unchecked Sendable {
   private var prompts = PromptCatalog(builtins: [])
   private var advertisedCommands: [PromptCatalog.Entry] = []
   private var agents: [AgentProcessRecord] = []
+  private var questions: [(UserQuestion, CheckedContinuation<UserQuestion.Answer, Error>)] = []
   private var pending: [Permission] = []
   private var attachments: [Attachment] = []
   private var drafts: [Selection: Draft] = [:]
@@ -699,6 +700,18 @@ final class GNOMEWindow: @unchecked Sendable {
         let update: @Sendable (JSONValue) async -> Void = { [weak self] value in
           await self?.receiveOffGTK(value, session: id)
         }
+        let ask: @Sendable (UserQuestion) async throws -> UserQuestion.Answer = { [weak self] question in
+          try await withCheckedThrowingContinuation { reply in
+            onGTK { [weak self] in
+              guard let self, self.generation == id, !self.closing else {
+                reply.resume(throwing: CancellationError())
+                return
+              }
+              self.questions.append((question, reply))
+              self.renderPermission()
+            }
+          }
+        }
         let permission: @Sendable (JSONValue) async throws -> String? = { [weak self] request in
           await withCheckedContinuation { answer in
             onGTK { [weak self] in
@@ -717,13 +730,13 @@ final class GNOMEWindow: @unchecked Sendable {
         if let host {
           try await remoteSetup.value
           worker = try launch.hostStore.connection(for: host).makeSession(cwd: item.cwd, sessionID: item.sessionID,
-            onUpdate: update, onPermission: permission, onDisconnect: disconnect, onConnectionFailure: { [weak self] error in
+            onUpdate: update, onQuestion: ask, onPermission: permission, onDisconnect: disconnect, onConnectionFailure: { [weak self] error in
               let message = error.localizedDescription
               onGTK { [weak self] in self?.disconnected(session: id, message: message) }
             })
         } else {
           worker = ACPClient(configuration: try launch.worker(cwd: item.cwd, session: item.sessionID, incognito: item.incognito),
-            onUpdate: update, onPermission: permission, onDisconnect: disconnect)
+            onUpdate: update, onQuestion: ask, onPermission: permission, onDisconnect: disconnect)
         }
       } catch {
         let message = error.localizedDescription
@@ -1155,7 +1168,11 @@ final class GNOMEWindow: @unchecked Sendable {
 
   private func renderPermission() {
     clear(permissions)
-    gtk_widget_set_visible(permissions, pending.isEmpty ? 0 : 1)
+    gtk_widget_set_visible(permissions, pending.isEmpty && questions.isEmpty ? 0 : 1)
+    if let question = questions.first?.0 {
+      renderQuestion(question)
+      return
+    }
     guard let request = pending.first?.request.objectValue else { return }
     let tool = request["toolCall"]?.objectValue
     let heading = label(tool?["title"]?.stringValue ?? "The agent is requesting permission.")
@@ -1191,7 +1208,52 @@ final class GNOMEWindow: @unchecked Sendable {
     renderPermission()
   }
 
+  private func renderQuestion(_ question: UserQuestion) {
+    if let title = question.title { append(permissions, label(title)) }
+    append(permissions, label(question.question))
+    let body = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4)!
+    let scroll = gtk_scrolled_window_new()!
+    gtk_scrolled_window_set_max_content_height(OpaquePointer(scroll), 180)
+    gtk_scrolled_window_set_propagate_natural_height(OpaquePointer(scroll), 1)
+    gtk_scrolled_window_set_child(OpaquePointer(scroll), body)
+    append(permissions, scroll)
+    var buttons: [UnsafeMutablePointer<GtkCheckButton>] = []
+    for (index, option) in question.choices.enumerated() {
+      let title = option.label + (question.recommended == index ? " (recommended)" : "")
+      let widget = gtk_check_button_new_with_label(title)!
+      let button = cast(widget, GtkCheckButton.self)
+      if question.type != .multi, let first = buttons.first { gtk_check_button_set_group(button, first) }
+      buttons.append(button)
+      append(body, widget)
+      if let detail = option.description { append(body, label(detail)) }
+    }
+    let entry = gtk_entry_new()!
+    gtk_entry_set_placeholder_text(cast(entry, GtkEntry.self), question.type == .text ? "Your answer" : "Other")
+    append(body, entry)
+    gtk_widget_set_visible(entry, question.type == .confirm ? 0 : 1)
+    let actions = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6)!
+    let submit = gtk_button_new_with_label("Submit")!
+    signal(submit, "clicked") { [weak self] in
+      let text = gtk_editable_get_text(OpaquePointer(entry)).map { String(cString: $0) } ?? ""
+      let selected = buttons.indices.filter { gtk_check_button_get_active(buttons[$0]) != 0 }
+      let answer: UserQuestion.Answer = text.isEmpty ? .selected(selected) : .text(text)
+      guard (try? question.result(answer)) != nil else { return }
+      self?.questions.removeFirst().1.resume(returning: answer)
+      self?.renderPermission()
+    }
+    append(actions, submit)
+    let skip = gtk_button_new_with_label("Skip")!
+    signal(skip, "clicked") { [weak self] in
+      self?.questions.removeFirst().1.resume(returning: .skipped)
+      self?.renderPermission()
+    }
+    append(actions, skip)
+    append(permissions, actions)
+  }
+
   private func finishPermissions() {
+    for (_, reply) in questions { reply.resume(throwing: CancellationError()) }
+    questions.removeAll()
     for permission in pending { permission.answer.resume(returning: nil) }
     pending.removeAll()
     renderPermission()
