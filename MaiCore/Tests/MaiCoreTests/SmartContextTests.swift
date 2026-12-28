@@ -839,7 +839,7 @@ func smartContextSkills(fixture: (AgentContextMode, ToolCallingStrategy, Bool)) 
   try #require(requests.count == 3)
   #expect(
     requests.dropFirst().allSatisfy { request in
-      request.messages.contains { $0.text.contains(skill.prompt(arguments: "input.txt")) }
+      request.messages.flatMap(\.toolResults).contains { $0.text.contains(skill.prompt(arguments: "input.txt")) }
     })
   #expect(!requests[0].messages.contains { $0.text.contains(skill.body) })
   #expect(requests.allSatisfy { request in
@@ -847,8 +847,7 @@ func smartContextSkills(fixture: (AgentContextMode, ToolCallingStrategy, Bool)) 
   })
   #expect(result.transcript.flatMap(\.toolResults).first?.text.contains(skill.body) == true)
   #expect(requests.dropFirst().allSatisfy { request in
-    let bodies = request.messages.filter { $0.text.contains(skill.body) }
-    return bodies.count == 1 && bodies.first?.role == .system
+    !request.messages.contains { $0.role == .system && $0.text.contains(skill.body) }
   })
   let preparations = await compact.requests
   #expect(preparations.allSatisfy { request in
@@ -868,7 +867,7 @@ func smartContextSkillPrompt() {
   let messages = AgentSmartContextPrompt.messages(brief: "A lossy brief", from: [.user(prompt)])
   #expect(messages.contains { $0.text.contains(prompt) })
   #expect(messages.contains { $0.text.contains("A lossy brief") })
-  #expect(messages.filter { $0.text.contains(skill.body) }.map(\.role) == [.system])
+  #expect(messages.filter { $0.text.contains(skill.body) }.map(\.role) == [.user])
   #expect(messages.last?.text.contains("Use the literal value $418 and preserve all spacing.") == true)
   let rendered = AgentSmartContextPrompt.render(messages: [.user(prompt)])
   #expect(!rendered.contains(skill.body))
@@ -920,12 +919,12 @@ func smartContextSkillCompaction(proxied: Bool) throws {
   #expect([load, skillResult, siblingResult].allSatisfy { applied.messages.contains($0) })
   #expect(
     AgentSmartContextPrompt.messages(brief: "Brief", from: applied.messages)
-      .contains { $0.text.contains(skillResult.toolResults[0].text) })
+      .flatMap(\.toolResults).contains(skillResult.toolResults[0]))
   #expect(AgentSmartContextPrompt.messages(brief: "Empty", from: []).last?.text == "Empty")
   let error = AgentMessage(
     role: .tool, content: [.toolResult(.init(callID: skill.id, text: "Unavailable", isError: true))]
   )
-  #expect(AgentSkillContext.instructions(in: [.user("Work"), load, error]) == nil)
+  #expect(AgentPromptContext(messages: [.user("Work"), load, error]).summaryConversation.last == error)
 }
 
 private func smartRuntime(_ primary: SmartContextProvider, _ compact: SmartContextProvider)

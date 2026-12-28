@@ -143,7 +143,11 @@ path.write_text(text)
                     expected = BODY.replace('$ARGUMENTS', 'input.txt')
                     for request in primary[1:]:
                         loaded = [m for m in request['messages'] if expected in str(m.get('content'))]
-                        assert len(loaded) == 1 and loaded[0]['role'] == 'system', request
+                        assert len(loaded) == 1 and loaded[0]['role'] != 'system', request
+                        if protocol == 'native':
+                            assert loaded[0]['role'] == 'tool', request
+                            prefix = primary[0]['messages']
+                            assert request['messages'][:len(prefix)] == prefix, 'skill rewrote the prompt'
                     if mode == 'smart':
                         assert not any(r['model'] == 'compact' for r in requests), requests
                         assert all(any('Use alpha for input.txt' in str(m.get('content'))
@@ -154,7 +158,7 @@ path.write_text(text)
                 primary = run(['/model -compact local::compact', command], [final])
                 loaded = [m for m in primary[0]['messages']
                           if BODY.replace('$ARGUMENTS', 'input.txt') in str(m.get('content'))]
-                assert len(loaded) == 1 and loaded[0]['role'] == 'system', primary
+                assert len(loaded) == 1 and loaded[0]['role'] == 'user', primary
                 assert 'input.txt' in primary[0]['messages'][-1]['content'], primary
                 assert not any(r['model'] == 'compact' for r in requests), requests
             base['agents'][0].update(context='cache')

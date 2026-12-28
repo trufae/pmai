@@ -1223,9 +1223,11 @@ Earlier evidence includes tool arguments, complete text and structured results,
 files, and child-agent findings.
 System/developer instructions, active skill bodies, and loaded proxy tool catalogs
 are excluded from the brief-generation input. The conversation model receives
-the brief alongside recent exchanges, the exact current user task, and skill-loading receipts.
+the brief alongside recent exchanges and the exact current user task.
 Skills invoked for the current user turn, including `$NAME` and `/skills prompt`,
-reach the model verbatim in a separate instruction section. Each `list-tools`
+stay in the original user message. Skills loaded by tools stay in their tool
+results. Repeated loads with identical arguments and instructions in the same
+turn use a receipt. Skill instructions apply only to the task that loaded them. Each `list-tools`
 result stays at its original call in the conversation so discovering more tools
 keeps earlier messages unchanged. Active discovery exchanges survive a lossy
 brief. Summary requests receive short receipts for these catalogs. Older

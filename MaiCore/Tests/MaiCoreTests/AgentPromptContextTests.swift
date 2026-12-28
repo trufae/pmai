@@ -40,10 +40,10 @@ func promptContextSeparatesInstructions() {
   #expect(summaryInput.contains(load.id) && summaryInput.contains(list.id))
   let projected = context.messages(brief: "LOSSY BRIEF")
   #expect(projected.contains(messages[0]) && projected.contains(messages[1]))
-  let full = projected.map(\.text).joined(separator: "\n")
+  let full = (projected.map(\.text) + projected.flatMap(\.toolResults).map(\.text)).joined(separator: "\n")
   let exact = skill.body.replacingOccurrences(of: "$ARGUMENTS", with: "literal $418  input.txt")
   #expect(full.components(separatedBy: exact).count == 2)  // direct + redundant tool load share one body
-  #expect(projected.filter { $0.text.contains(exact) }.map(\.role) == [.system])
+  #expect(projected.filter { $0.text.contains(exact) }.map(\.role) == [.user])
   #expect(!projected.contains { $0.role == .system && $0.text.contains(catalog) })
   #expect(projected.flatMap(\.toolResults).first { $0.callID == list.id }?.text == catalog)
   #expect(
@@ -54,7 +54,7 @@ func promptContextSeparatesInstructions() {
   let later = AgentPromptContext(
     messages: messages + [.assistant("Done"), .user("Different task")])
   #expect(!later.instructions.contains { $0.text.contains(exact) || $0.text.contains(catalog) })
-  #expect(!later.conversation.contains { $0.text.contains(exact) })
+  #expect(later.conversation.starts(with: context.conversation))
   #expect(later.conversation.flatMap(\.toolResults).first { $0.callID == list.id }?.text == catalog)
 }
 

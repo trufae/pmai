@@ -236,7 +236,7 @@ the normal window-based trigger.
 
 After a completed answer, eligible tool call/result pairs leave the active
 history. The original conversation, including its user messages, and the
-visible final answer remain. Pinned exchanges, active skill receipts and discovery results
+visible final answer remain. Pinned exchanges, active skill exchanges and discovery results
 and exchanges with attachments stay in the working conversation. In
 `tool-loop-summary`, the acting model supplies a private
 `<SUMMARY>…</SUMMARY>` block before its final text. The next turn sees that

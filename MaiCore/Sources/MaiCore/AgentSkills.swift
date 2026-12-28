@@ -298,7 +298,7 @@ public enum MaiSkillTools {
   public static let toolPrefix = "skills_"
   public static let groupID = "skills"
   public static let promptSection = """
-    Skills are available through skills_* tools. When the user names a skill or a task matches its description, load its instructions before doing the task unless they are already provided in the active skill instructions. When continuing an earlier skill task whose instructions are no longer active, reload that skill by the name in its receipt. Calling a skill only loads instructions; use the other tools to perform its steps, and follow its required final-answer format. Project paths in a skill are relative to the workspace; scripts and reference resources beside SKILL.md are relative to the skill's directory in its envelope.
+    Skills are available through skills_* tools. When the user names a skill or a task matches its description, load its instructions before doing the task unless the current task already supplies them. Apply skill instructions only to the task that loaded them, including its corrections. Reload the skill if its instructions are missing. Calling a skill only loads instructions; use the other tools to perform its steps, and follow its required final-answer format. Project paths in a skill are relative to the workspace; scripts and reference resources beside SKILL.md are relative to the skill's directory in its envelope.
     """
 
   public static func toolName(for skillName: String) -> String {
@@ -402,54 +402,33 @@ enum AgentSkillContext {
     return messages[start...]
   }
 
-  static func instructions(in messages: [AgentMessage], activeTaskID: String? = nil) -> String? {
-    let current = currentTurn(in: messages, activeTaskID: activeTaskID)
-    var calls: [String: String] = [:]
-    for call in current.flatMap(\.toolCalls) {
-      if let name = MaiSkillTools.invokedSkillName(for: call) { calls[call.id] = name }
-    }
-    var instructions: [String] = []
+  /// Keep loaded skills where they entered the conversation. Summaries only
+  /// need receipts, as do repeated loads of the same invocation in one turn.
+  static func conversation(in messages: [AgentMessage], receiptsOnly: Bool = false) -> [AgentMessage] {
     var seen = Set<String>()
-    for message in current {
-      if message.role == .user {
-        for part in message.content {
-          if case .text(let text) = part, envelope(in: text) != nil,
-            seen.insert(instructionKey(text)).inserted
-          {
-            instructions.append(text)
-          }
-        }
-      }
-      if message.role == .tool {
-        for result in message.toolResults where !result.isError {
-          guard let name = calls[result.callID], seen.insert(instructionKey(result.text)).inserted
-          else { continue }
-          instructions.append("[Loaded by \(name), call \(result.callID)]\n" + result.text)
-        }
-      }
-    }
-    return instructions.isEmpty ? nil : instructions.joined(separator: "\n\n")
-  }
-
-  /// Skill bodies are replaced with receipts only in the inference/evidence
-  /// view. The exact current bodies are attached separately as instructions.
-  static func conversation(in messages: [AgentMessage]) -> [AgentMessage] {
     let calls = Dictionary(
       messages.flatMap(\.toolCalls).compactMap { call in
         MaiSkillTools.invokedSkillName(for: call).map { (call.id, $0) }
       }, uniquingKeysWith: { _, last in last })
     return messages.map { message in
+      guard message.role == .user || message.role == .tool else { return message }
+      if message.role == .user { seen.removeAll(keepingCapacity: true) }
       var projected = message
       projected.content = message.content.map { part in
         if message.role == .user, case .text(let text) = part,
           let envelope = envelope(in: text)
         {
-          return .text("[User invoked skill \(envelope.header); instructions loaded separately.]"
+          if !receiptsOnly {
+            seen.insert(text)
+            return part
+          }
+          return .text("[User invoked skill \(envelope.header).]"
             + (envelope.arguments.isEmpty ? "" : "\n\n" + envelope.arguments))
         }
         if message.role == .tool, case .toolResult(var result) = part, !result.isError,
           let name = calls[result.callID]
         {
+          if !receiptsOnly && seen.insert(instructionKey(result.text)).inserted { return part }
           result.content = [
             .text("[Skill instructions loaded by \(name), call \(result.callID). If continuing this task without active instructions, reload \(name).]")
           ]

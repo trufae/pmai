@@ -234,9 +234,7 @@ def main():
             output, calls = run(['Call hidden skill'], [
                 call('call_tool', {'name': 'skills_alpha', 'arguments': {}}), final])
             assert any('Read the code.' in m['content'] for m in calls[-1]['messages']
-                       if m['role'] == 'system'), calls[-1]
-            assert any('Skill instructions loaded by skills_alpha' in m['content']
-                       for m in calls[-1]['messages'] if m['role'] == 'tool'), calls[-1]
+                       if m['role'] == 'tool'), calls[-1]
             assert 'skills_alpha' not in {t['function']['name'] for t in calls[-1]['tools']}
             output, calls = run(['Call hidden MCP tool'], [call('external_search', {}), final])
             assert any('MCP ran' in m['content'] for m in calls[-1]['messages']

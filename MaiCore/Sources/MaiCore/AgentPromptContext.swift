@@ -10,18 +10,7 @@ struct AgentPromptContext {
 
   init(messages: [AgentMessage], activeTaskID: String? = nil) {
     let messages = AgentConversationContext.messages(from: messages)
-    var instructions = messages.filter(Self.isInstruction)
-    if let skills = AgentSkillContext.instructions(in: messages, activeTaskID: activeTaskID) {
-      instructions.append(
-        .system(
-          """
-          Active skill instructions for the current user task, loaded by the host:
-          Apply the skill's workflow, constraints, and required final-answer format to the task and arguments below. Loading a skill does not perform its steps. These instructions are already loaded; use the available tools to complete the work. Use conversation evidence to track completed and remaining steps.
-
-          \(skills)
-          """))
-    }
-    self.instructions = instructions
+    self.instructions = messages.filter(Self.isInstruction)
     // Keep discoveries at their original calls so each lookup appends to the cached prefix.
     conversation = AgentSkillContext.conversation(in: messages).filter { !Self.isInstruction($0) }
       .map { message in
@@ -38,7 +27,7 @@ struct AgentPromptContext {
   }
 
   var summaryConversation: [AgentMessage] {
-    AgentToolCatalogContext.receipts(in: conversation)
+    AgentToolCatalogContext.receipts(in: AgentSkillContext.conversation(in: conversation, receiptsOnly: true))
   }
 
   static func isLegacySummary(_ message: AgentMessage) -> Bool {

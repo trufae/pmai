@@ -4,7 +4,7 @@ import Testing
 @testable import MaiCore
 
 @Test(
-  "Queued steering retains a running task's exact skill and proxy catalog; a new run releases the skill",
+  "Queued steering retains a running task's exact skill and proxy catalog; skills stay out of system messages",
   arguments: [AgentContextMode.cache, .size, .smart, .tools, .adaptive], [false, true])
 func promptContextQueuedSteering(contextMode: AgentContextMode, directInvocation: Bool) async throws {
   try await exercisePromptContextSteering(contextMode: contextMode, directInvocation: directInvocation)
@@ -83,7 +83,11 @@ private func exercisePromptContextSteering(
   #expect(!catalogResult.isError)
   let catalog = catalogResult.text
   for request in requests.dropFirst() {
-    #expect(request.messages.filter { $0.text.contains(skill.body) }.map(\.role) == [.system])
+    if directInvocation {
+      #expect(request.messages.contains { $0.role == .user && $0.text.contains(skill.body) })
+    } else {
+      #expect(request.messages.flatMap(\.toolResults).contains { $0.callID == load.id && $0.text.contains(skill.body) })
+    }
     #expect(!request.messages.contains { $0.role == .system && $0.text.contains(catalog) })
     #expect(request.messages.filter { $0.role == .user }.contains { $0.text.contains("input.txt") })
     #expect(request.messages.flatMap(\.toolCalls).contains { $0.id == list.id })
@@ -102,7 +106,7 @@ private func exercisePromptContextSteering(
     toolNames: [skill.toolName, "steer"], toolCallingStrategy: .native, useToolProxy: true,
     retry: .none, autocompact: .init(tokens: 0), context: contextMode), process: pid)
   let next = try #require(await primary.requests.last)
-  #expect(!next.messages.contains { $0.text.contains(skill.body) })
+  #expect(!next.messages.contains { $0.role == .system && $0.text.contains(skill.body) })
   #expect(!next.messages.contains { $0.role == .system && $0.text.contains(catalog) })
 }
 
