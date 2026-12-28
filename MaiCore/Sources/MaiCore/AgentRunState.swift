@@ -45,6 +45,7 @@ extension AgentRuntime {
     var hasActiveToolLoop: Bool { toolCalls > 0 || resumesToolLoop }
     /// A specialist hands results to the primary for the remainder of a reply.
     var pendingDecision: ToolChoice?
+    var pendingEffort: ReasoningEffort?
     var usingPrimary = false
     var repeatedCalls: [ToolCallKey: Int] = [:]
     var recentReads: [ToolCallKey: ReadEvidence] = [:]

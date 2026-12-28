@@ -965,6 +965,37 @@ func systemOneDecisionTransport() async throws {
   #expect(response.usage?.totalTokens == 13)
 }
 
+@Test("System One can answer effort alone or alongside tools without conflating the choices")
+func systemOneEffortTransport() async throws {
+  let host = "effort.example.test"
+  StubURLProtocol.install(forHost: host) { request in
+    let body = try JSONDecoder().decode(JSONValue.self, from: requestBodyData(request))
+    let questions = try #require(body.objectValue?["questions"]?.objectValue)
+    let choices = questions["effort"]?.objectValue?["criteria"]?.objectValue
+    #expect(choices?["high"] != nil && choices?["disabled"] == nil)
+    if questions["tool"] == nil {
+      #expect(body.objectValue?["state"] == .string("Classify this"))
+      return try httpResponse(request, contentType: "application/json",
+        body: #"{"answers":{"effort":{"choice":"medium"}}}"#)
+    }
+    return try httpResponse(request, contentType: "application/json",
+      body: #"{"answers":{"tool":{"choice":"tool_0"},"effort":{"choice":"high"}},"usage":{"input_tokens":23,"output_tokens":2}}"#)
+  }
+  defer { StubURLProtocol.reset(host: host) }
+  let provider = SystemOneProvider(configuration: .init(
+    baseURL: URL(string: "https://effort.example.test/v1")!), session: stubSession())
+  var request = ProviderRequest(model: "tev1", messages: [.user("Classify this")])
+  request.selectsEffort = true
+  let single = try await provider.complete(request)
+  #expect(single.message.text == "medium")
+  #expect(single.toolDecision == nil)
+  request.tools = [.init(name: "read", description: "Read a file", parameters: [])]
+  let both = try await provider.complete(request)
+  #expect(both.selectedEffort == .high)
+  #expect(both.toolDecision == .tool("read"))
+  #expect(both.usage?.totalTokens == 25)
+}
+
 @Test("System One catalog uses decision capabilities, including renamed local models")
 func systemOneCatalog() async throws {
   StubURLProtocol.install(forHost: "decision-models.example.test") { request in

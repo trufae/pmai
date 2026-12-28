@@ -74,6 +74,7 @@ extension AgentRuntime {
         throw AgentRuntimeError.systemOneConfiguration("System One returned an unavailable tool.")
       }
       state.pendingDecision = decision
+      state.pendingEffort = turn.request.selectsEffort == true ? providerResponse.selectedEffort : nil
       return nil
     }
 

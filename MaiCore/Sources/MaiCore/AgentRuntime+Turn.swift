@@ -267,6 +267,17 @@ extension AgentRuntime {
       options: inference.options,
       stream: usesTextToolProtocol ? false : inference.stream,
       sessionID: state.request.sessionID)
+    if deciding, provider.descriptor.capabilities.contains(.effortDecision),
+      state.request.options.effectiveReasoningEffort.flatMap(ReasoningEffort.init(name:)) == .automatic,
+      effortPrompt == nil, state.autoModelRoute?.classification == nil,
+      state.autoEffort?.userID != providerMessages.last(where: { $0.role == .user })?.id,
+      state.request.options.effortModel == nil
+        || state.request.options.effortModel == "\(inference.provider)::\(inference.model)"
+    {
+      // The tool decision already has the task context. Ask both questions
+      // in its first batch, without another model turn.
+      providerRequest.selectsEffort = true
+    }
     await refreshDeploymentWindow(for: provider, model: inference.model, options: inference.options)
     let calibration = state.contextCalibration
     let estimatorProvider = inference.provider

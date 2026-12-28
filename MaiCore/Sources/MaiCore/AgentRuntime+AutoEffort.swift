@@ -66,7 +66,11 @@ extension AgentRuntime {
 
     var choice: ReasoningEffort?
     var source = ""
-    if previous == nil, !setback, !goal, effortPrompt == nil, !task.isEmpty {
+    if state.pendingDecision != nil, let level = state.pendingEffort, selector != "local" {
+      choice = level
+      source = "System One"
+    }
+    if choice == nil, previous == nil, !setback, !goal, effortPrompt == nil, !task.isEmpty {
       if selector == nil, let route = state.autoModelRoute?.classification, route.userID == user?.id {
         switch route.task {
         case .mechanical: choice = .low
@@ -90,6 +94,7 @@ extension AgentRuntime {
       if (selector == nil || target != nil), let judge = providers[target?.provider ?? inference.provider],
         !judge.descriptor.capabilities.contains(.managedToolLoop),
         !judge.descriptor.capabilities.contains(.toolDecision)
+          || judge.descriptor.capabilities.contains(.effortDecision)
       {
         // An explicitly selected helper only receives the latest request and
         // progress flags. Keep the tool results and previous chat on the main model.
@@ -111,12 +116,13 @@ extension AgentRuntime {
           }
         }
         evidence.append("Effort label only:")
-        let request = ProviderRequest(
+        var request = ProviderRequest(
           model: resolvedModel(target?.model ?? inference.model, for: judge),
           messages: [.system(AgentEffortPrompt.instructions(effortPrompt)),
             .user(evidence.joined(separator: "\n"))],
           toolChoice: .none, options: .init(maxOutputTokens: 32, reasoningEffort: "disabled"),
           stream: false)
+        if judge.descriptor.capabilities.contains(.effortDecision) { request.selectsEffort = true }
         choice = try await classifyEffort(request, with: judge, state: &state)
         if choice != nil, let target { source = "\(target.provider)::\(target.model)" }
       }

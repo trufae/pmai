@@ -542,11 +542,12 @@ private actor TaskFixtureProvider: ChatProvider {
   private(set) var requests: [ProviderRequest] = []
   init(
     id: ProviderID, responses: [ProviderResponse], nativeTools: Bool = true, decision: Bool = false,
-    models: [ModelDescriptor] = []
+    models: [ModelDescriptor] = [], effortDecision: Bool = false
   ) {
     descriptor = ProviderDescriptor(
       id: id, displayName: id.rawValue,
-      capabilities: decision ? [.toolDecision] : nativeTools ? [.nativeToolCalling] : [])
+      capabilities: effortDecision ? [.toolDecision, .effortDecision]
+        : decision ? [.toolDecision] : nativeTools ? [.nativeToolCalling] : [])
     self.responses = responses
     self.models = models
   }
@@ -615,6 +616,27 @@ func systemOneRuntimeRouting(textProtocol: Bool) async throws {
   #expect(requests.last?.toolChoice == ToolChoice.none)
   if !textProtocol { #expect(requests.first?.tools.map(\.name) == ["echo"]) }
   #expect(result.transcript.flatMap(\.toolResults).last?.text == "evidence")
+}
+
+@Test("System One selects effort in the existing tool turn")
+func systemOneEffortRouting() async throws {
+  let runtime = AgentRuntime()
+  let primary = TaskFixtureProvider(id: "chat", responses: [.init(message: .assistant("done"))])
+  var response = ProviderResponse(message: .assistant(""), toolDecision: ToolChoice.none)
+  response.selectedEffort = .high
+  let router = TaskFixtureProvider(id: "decision", responses: [response], effortDecision: true)
+  try await runtime.register(primary)
+  try await runtime.register(router)
+  try await runtime.register(tool: taskEchoTool())
+  try await runtime.register(
+    agent: AgentDefinition(id: "router", instructions: "", provider: "decision", model: "tev1"))
+  await runtime.configureTaskAgents(.init(tool: "router"))
+  let result = try await runtime.run(.init(
+    provider: "chat", model: "main", messages: [.user("check")], toolNames: ["echo"],
+    options: .init(reasoningEffort: "automatic"), useSystemOne: true, retry: .none))
+  #expect(result.modelTurns == 2)
+  #expect(await router.requests.map(\.selectsEffort) == [true])
+  #expect(await primary.requests.map(\.options.reasoningEffort) == ["high"])
 }
 
 @Test("System One stays opt-in and old agent files default to false")
