@@ -434,7 +434,7 @@ extension MaiCLI {
         "Project: \(project.displayName) · \(abbreviatedPath(project.workingDirectory)) · /project shows more"
       )
       await terminal.line(
-        "Type /help for commands. \(promptIdentity(session)) · \(session.title)")
+        "Type /help for commands. \(promptIdentity(session, endpoints: services.providerBaseURLs)) · \(session.title)")
       let earlier = workspace.chats.filter { $0.id != session.id && $0.hasConversation }
       if !earlier.isEmpty {
         await terminal.line(
@@ -1589,11 +1589,13 @@ extension MaiCLI {
           identitySession.profile.agentID = request.agentID
           identitySession.profile.provider = request.provider
           identitySession.profile.model = request.model
+          identitySession.profile.autoModelMode = request.autoModelMode
           identitySession.profile.options = request.options
         } else if let info = await runtime.supervisor.info(pid), info.externalSessionID != nil {
           identitySession.profile.agentID = info.displayName
           identitySession.profile.provider = info.provider ?? identitySession.profile.provider
           identitySession.profile.model = info.model ?? "unknown"
+          identitySession.profile.autoModelMode = nil
           identitySession.profile.options.reasoningEffort = info.reasoningEffort ?? "unknown"
         }
       } else if let turn = activeTurn, turn.chatID == session.id {
@@ -1604,6 +1606,11 @@ extension MaiCLI {
       let running = loop.foregroundCommand != nil || loop.summary != nil || (!activityWasInterrupted && counts.running > 0)
       let activityMarker = running ? "●" : "○"
       let activityPID: AgentPID? = if case .agent(let pid) = loop.focus { pid } else { activeTurn?.pid }
+      if let activityPID, let selection = await runtime.activeSelection(for: activityPID) {
+        identitySession.profile.provider = selection.provider
+        identitySession.profile.model = selection.model
+        identitySession.profile.autoModelMode = nil
+      }
       if let activityPID, let process = await runtime.supervisor.info(activityPID), !process.state.isTerminal {
         if process.pauseRequested || process.state == .paused { facts.append("paused") }
         else if process.state.isWaiting || process.state == .queued { facts.append(process.state.shortLabel) }
@@ -1638,8 +1645,9 @@ extension MaiCLI {
         provider: identitySession.profile.provider, model: identitySession.profile.model,
         options: identitySession.profile.options)
       let threshold = configuration?.ui.usageWarningPercent ?? UsageWarnings.defaultThreshold
-      if offline || threshold == 0 { quotaMonitor.cancel() }
-      if threshold > 0, !offline,
+      let overridden = services.providerBaseURLs.overrideLabel(for: identitySession.profile.provider.rawValue) != nil
+      if offline || threshold == 0 || overridden { quotaMonitor.cancel() }
+      if threshold > 0, !offline, !overridden,
         let provider = configuration?.providers.first(where: { $0.id == identitySession.profile.provider.rawValue }) {
         quotaMonitor.refresh(provider: provider, model: identitySession.profile.model) { [continuation] in
           continuation.yield(.supervisor)
@@ -1650,13 +1658,13 @@ extension MaiCLI {
       var usage = size.usage ?? ContextUsage(usedTokens: size.estimatedTokens, isPartial: true)
       if usage.windowTokens == nil { usage.windowTokens = window }
       let cached = services.providerStatus.cachedStatus()
-      let quota = cached?.provider == identitySession.profile.provider.rawValue ? cached : nil
+      let quota = !overridden && cached?.provider == identitySession.profile.provider.rawValue ? cached : nil
       let warnings = UsageWarnings.messages(context: usage, quota: quota, threshold: threshold)
       let warning = warnings.isEmpty ? "" : " · ⚠ " + warnings.joined(separator: " · ")
-      return (
-        "\(activityMarker) \(promptIdentity(identitySession, contextSize: liveContext, includeContext: loop.focus == .main || liveContext != nil, contextWindow: window))\(detail)\(warning)",
-        running
-      )
+      let identity = promptIdentity(
+        identitySession, endpoints: services.providerBaseURLs, contextSize: liveContext,
+        includeContext: loop.focus == .main || liveContext != nil, contextWindow: window)
+      return ("\(activityMarker) \(identity)\(detail)\(warning)", running)
     }
 
     private func inputPrompt() async -> TerminalPrompt {
@@ -1948,11 +1956,7 @@ extension MaiCLI {
       }
       await runtime.configureTaskAgents(draft.taskAgents)
       configuration = draft
-      services.providerBaseURLs.replace(
-        Dictionary(
-          uniqueKeysWithValues: draft.providers.compactMap { provider in
-            provider.baseURL.map { (provider.id, $0) }
-          }))
+      services.providerBaseURLs.replace(draft.providers, configured: base.providers)
       services.modelCatalog.invalidate()
       session.runtimeConfiguration = saved
     }

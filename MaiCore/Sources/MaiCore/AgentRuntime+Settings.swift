@@ -197,11 +197,11 @@ extension AgentRuntime {
   }
 
   /// The primary model for this run, including automatic routing and provider defaults.
-  package func activeModel(for pid: AgentPID) -> String? {
+  package func activeSelection(for pid: AgentPID) -> (provider: ProviderID, model: String)? {
     guard let live = liveRequests[pid] else { return nil }
     let request = currentRequest(live, for: pid)
     guard let provider = providers[request.provider] else { return nil }
-    return resolvedModel(request.model, for: provider)
+    return (request.provider, resolvedModel(request.model, for: provider))
   }
 
   /// Returns the newest settings for one run. Derived workers are rebuilt

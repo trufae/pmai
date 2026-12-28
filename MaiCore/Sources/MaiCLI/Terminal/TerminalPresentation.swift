@@ -32,13 +32,17 @@ extension MaiCLI {
   /// The agent, estimated context, and provider/model a chat runs on. The
   /// context sits immediately before the model so it stays easy to compare.
   static func promptIdentity(
-    _ session: REPLSession, contextSize: AgentContextSize? = nil, includeContext: Bool = true,
+    _ session: REPLSession, endpoints: ProviderBaseURLStore,
+    contextSize: AgentContextSize? = nil, includeContext: Bool = true,
     contextWindow: Int? = nil
   ) -> String {
     let profile = session.profile
-    let model = profile.model.isEmpty
-      ? (profile.provider.rawValue.isEmpty ? "no model selected" : profile.provider.rawValue)
-      : "\(profile.provider.rawValue)::\(profile.model)"
+    let id = profile.provider.rawValue
+    let provider = endpoints.overrideLabel(for: id) ?? id
+    let fixed = profile.model.isEmpty
+      ? (provider.isEmpty ? "no model selected" : provider)
+      : "\(provider)::\(visibleUITitle(profile.model))"
+    let model = (profile.autoModelMode ?? .off) == .off ? fixed : "auto (fallback: \(fixed))"
     let context = includeContext ? " · \(promptContextStatus(session, contextSize: contextSize, contextWindow: contextWindow))" : ""
     let effort = visibleUITitle(profile.options.reasoningEffort ?? "default")
     return "[\(profile.agentID)]\(context) · \(model) [\(effort.isEmpty ? "default" : effort)]"

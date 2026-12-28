@@ -106,7 +106,13 @@ actor TerminalWriter {
     }
   }
 
-  init(capturesOutput: Bool = false, outputMode: OutputMode = .normal, showsThinking: Bool = true) {
+  private let endpoints: ProviderBaseURLStore?
+
+  init(
+    capturesOutput: Bool = false, outputMode: OutputMode = .normal, showsThinking: Bool = true,
+    endpoints: ProviderBaseURLStore? = nil
+  ) {
+    self.endpoints = endpoints
     self.capturesOutput = capturesOutput
     self.outputMode = capturesOutput ? .normal : outputMode
     self.showsThinking = showsThinking
@@ -315,8 +321,11 @@ actor TerminalWriter {
     if let oneShotRuntime, case .started(let context, let provider) = event,
       context.depth == 0, let pid = context.pid
     {
-      let model = await oneShotRuntime.activeModel(for: pid) ?? ""
-      let identity = "\(context.agentID)@\(provider.id)::\(model.isEmpty ? "default" : model)"
+      let selection = await oneShotRuntime.activeSelection(for: pid)
+      let model = selection?.model ?? ""
+      let id = (selection?.provider ?? provider.id).rawValue
+      let label = endpoints?.overrideLabel(for: id) ?? id
+      let identity = "\(context.agentID)@\(label)::\(model.isEmpty ? "default" : model)"
       status(MaiCLI.visibleUITitle(identity), color: .infoForeground)
     }
     let redactor = redactor ?? self.redactor

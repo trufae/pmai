@@ -10,6 +10,7 @@ extension MaiCLI {
   ) async throws {
     let home = resolvedHome(options: options, environment: environment)
     var configuration = try loadConfiguration(options: options, environment: environment)?.configuration
+    let configuredProviders = configuration?.providers ?? []
     if let provider = options.providerOverride, let url = options.baseURLOverride,
       var draft = configuration, !draft.providers.contains(where: { $0.id == provider.rawValue })
     {
@@ -40,7 +41,7 @@ extension MaiCLI {
     try await plugins.install(
       MaiOpenAIPlugin(credentialsDirectory: home.rootURL.appendingPathComponent("chatgpt")),
       origin: "built-in")
-    _ = try await configureRuntime(
+    let setup = try await configureRuntime(
       runtime, plugins: plugins, configuration: configuration, options: options,
       selectedProvider: agent.provider, resumingChat: false, environment: environment, startup: startup)
     try await runtime.configureRedaction(
@@ -51,7 +52,11 @@ extension MaiCLI {
       return
     }
     let ui = configuration?.ui ?? .init()
-    let terminal = TerminalWriter(outputMode: options.outputMode, showsThinking: options.initialPrompt == nil)
+    let endpoints = ProviderBaseURLStore(
+      setup.providerBaseURLs, configured: configuredProviders,
+      overridden: options.baseURLOverride == nil ? nil : profile.provider)
+    let terminal = TerminalWriter(
+      outputMode: options.outputMode, showsThinking: options.initialPrompt == nil, endpoints: endpoints)
     await terminal.configureColors(ui)
     await terminal.configureThinking(ui.thinking)
     await terminal.configureMarkdown(markdownRenderer(

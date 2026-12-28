@@ -74,7 +74,7 @@ def main():
                      'apiKey': 'original-key', 'headers': {'x-chat-session': '{{session}}'}}
                     for name in ('chat', 'tasks')],
                 'agents': [
-                    {'id': 'main', 'provider': 'chat', 'model': 'main-model',
+                    {'id': 'main', 'provider': 'chat', 'model': 'configured-model',
                      'toolGroupNames': ['agents'], 'subagentNames': ['worker'],
                      'stream': False, 'retry': {'attempts': 0}},
                     {'id': 'worker', 'provider': 'tasks', 'model': 'worker-model',
@@ -98,7 +98,10 @@ def main():
                 assert result.returncode == 0 and 'error:' not in output, output
                 return output
 
-            run(['/chat rename routed'], ['--base-url', f'{base}/effective/v1'])
+            endpoint = f'127.0.0.1:{server.server_port}'
+            output = run(['/chat rename routed'],
+                         ['--base-url', f'{base}/effective/v1', '--model', 'main-model'])
+            assert f'{endpoint}::main-model' in output, output
             output = run(args=['-r', 'routed', 'Delegate the first task.'])
             saved_path = next((project_storage(root / 'home', root) / 'chats').glob('*.json'))
             saved = json.loads(saved_path.read_text())
@@ -114,7 +117,8 @@ def main():
                 agent['model'] = 'wrong-model'
             config.write_text(json.dumps(changed))
             requests.clear()
-            run(args=['-r', 'routed', 'Delegate a second task.'])
+            output = run(args=['-r', 'routed', 'Delegate a second task.'])
+            assert f'{endpoint}::main-model' in output, output
             assert {request['model'] for _, _, request in requests} == {
                 'main-model', 'worker-model', 'nested-model'}, requests
             for route, headers, request in requests:

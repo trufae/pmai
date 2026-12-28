@@ -331,6 +331,7 @@ extension MaiCLI {
         configuration: configuration,
         environment: environment)
       startup.mark("tool groups and OCR configured")
+      let configuredProviders = configuration?.providers ?? []
       if let provider = options.providerOverride, let url = options.baseURLOverride,
         var draft = configuration, !draft.providers.contains(where: { $0.id == provider.rawValue })
       {
@@ -418,7 +419,11 @@ extension MaiCLI {
       memoryState.adopt(project: project, settings: configuration?.memory ?? .init())
       todoState.focus(project: project)
       skillState.focus(project: project)
-      let terminal = TerminalWriter(outputMode: options.outputMode, showsThinking: options.initialPrompt == nil)
+      let endpoints = ProviderBaseURLStore(
+        setup.providerBaseURLs, configured: configuredProviders,
+        overridden: options.baseURLOverride == nil ? nil : profile.provider)
+      let terminal = TerminalWriter(
+        outputMode: options.outputMode, showsThinking: options.initialPrompt == nil, endpoints: endpoints)
       await terminal.configureColors(configuration?.ui ?? .init())
       await runtime.configureMemory(memoryState.promptSection)
       await runtime.configureWorkingDirectoryContext(true)
@@ -442,7 +447,7 @@ extension MaiCLI {
         promptFileAccess: promptFileAccess,
         configurationPath: configurationPath,
         remoteTerminalSettingsURL: resolvedHome(options: options, environment: environment).rootURL.appendingPathComponent("remote-server/terminal-timeout.json"),
-        providerBaseURLs: ProviderBaseURLStore(setup.providerBaseURLs),
+        providerBaseURLs: endpoints,
         memory: memoryState,
         todo: todoState,
         skills: skillState,

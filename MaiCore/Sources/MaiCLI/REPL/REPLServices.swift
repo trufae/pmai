@@ -15,9 +15,27 @@ import MaiCore
 final class ProviderBaseURLStore: @unchecked Sendable {
   private let lock = NSLock()
   private var urls: [String: URL]
+  private var defaults: [String: URL]
 
-  init(_ urls: [String: URL]) {
+  init(_ urls: [String: URL], configured: [ConfiguredProvider], overridden: ProviderID?) {
     self.urls = urls
+    defaults = Self.endpoints(configured)
+    if let overridden { defaults[overridden.rawValue] = nil }
+  }
+
+  private static func endpoints(_ providers: [ConfiguredProvider]) -> [String: URL] {
+    Dictionary(uniqueKeysWithValues: providers.compactMap { provider in
+      provider.baseURL.map { (provider.id, $0) }
+    })
+  }
+
+  /// A saved chat or --base-url can point a familiar provider name elsewhere.
+  /// Only show the authority, never credentials, path, query or fragment.
+  func overrideLabel(for id: String) -> String? {
+    lock.withLock {
+      guard let url = urls[id], url != defaults[id], let host = url.host else { return nil }
+      return host + (url.port.map { ":\($0)" } ?? "")
+    }
   }
 
   func url(for providerID: String) -> URL? {
@@ -25,11 +43,17 @@ final class ProviderBaseURLStore: @unchecked Sendable {
   }
 
   func set(_ url: URL?, for providerID: String) {
-    lock.withLock { urls[providerID] = url }
+    lock.withLock {
+      urls[providerID] = url
+      defaults[providerID] = url
+    }
   }
 
-  func replace(_ urls: [String: URL]) {
-    lock.withLock { self.urls = urls }
+  func replace(_ providers: [ConfiguredProvider], configured: [ConfiguredProvider]) {
+    lock.withLock {
+      urls = Self.endpoints(providers)
+      defaults = Self.endpoints(configured)
+    }
   }
 
   func snapshot() -> [String: URL] {
