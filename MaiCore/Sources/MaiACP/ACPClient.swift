@@ -79,6 +79,7 @@ public actor ACPClient {
   private var transport: (any JSONRPCTransport)?
   private var forwirohTunnel: ForwirohRemote.Tunnel?
   private let onUpdate: (@Sendable (JSONValue) async -> Void)?
+  private let onQuestion: (@Sendable (UserQuestion) async throws -> UserQuestion.Answer)?
   private let onPermission: (@Sendable (JSONValue) async throws -> String?)?
   private let onPermissionResponse: (@Sendable (JSONValue) async throws -> ACPPermissionResponse?)?
   private let onDisconnect: (@Sendable () async -> Void)?
@@ -139,6 +140,7 @@ public actor ACPClient {
   public init(
     configuration: Configuration,
     onUpdate: (@Sendable (JSONValue) async -> Void)? = nil,
+    onQuestion: (@Sendable (UserQuestion) async throws -> UserQuestion.Answer)? = nil,
     onPermission: (@Sendable (JSONValue) async throws -> String?)? = nil,
     onPermissionResponse: (@Sendable (JSONValue) async throws -> ACPPermissionResponse?)? = nil,
     onDisconnect: (@Sendable () async -> Void)? = nil,
@@ -147,6 +149,7 @@ public actor ACPClient {
     self.configuration = configuration
     self.sessionID = configuration.sessionID
     self.onUpdate = onUpdate
+    self.onQuestion = onQuestion
     self.onPermission = onPermission
     self.onPermissionResponse = onPermissionResponse
     self.onDisconnect = onDisconnect
@@ -1032,6 +1035,7 @@ public actor ACPClient {
             "name": .string("pmai"), "version": .string("1.0.0"),
           ]),
           "clientCapabilities": .object([
+            "_meta": .object(["pmai": .object(["askUser": .bool(onQuestion != nil)])]),
             "subagents": subagentJobs == nil ? .null : .object([:]),
             "fs": .object([
               "readTextFile": .bool(configuration.readClientFiles), "writeTextFile": .bool(false),
@@ -1229,6 +1233,16 @@ public actor ACPClient {
 
   private func handleAgentRequest(method: String, params: JSONValue?) async throws -> JSONValue {
     switch method {
+    case "_pmai/ask_user":
+      guard let onQuestion, let sessionID, params?.objectValue?["sessionId"]?.stringValue == sessionID,
+        let raw = params?.objectValue?["question"] else {
+        throw JSONRPCError.invalidParams("No interactive session for this question")
+      }
+      let question = try JSONDecoder().decode(UserQuestion.self, from: JSONEncoder().encode(raw))
+      try question.validate()
+      let answer = try await onQuestion(question)
+      _ = try question.result(answer)
+      return try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(answer))
     case ACP.Method.requestPermission:
       let target = params?.objectValue?["sessionId"]?.stringValue ?? ""
       let child = await subagentJobs?.contains(target) == true

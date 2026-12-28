@@ -247,6 +247,14 @@ public actor ACPServer {
       guard params?.objectValue?["protocolVersion"]?.intValue == ACP.protocolVersion else {
         throw JSONRPCError.invalidParams("Unsupported ACP protocol version.")
       }
+      if !initialized, !incognito,
+        params?.objectValue?["clientCapabilities"]?.objectValue?["_meta"]?.objectValue?["pmai"]?
+          .objectValue?["askUser"]?.boolValue == true {
+        try await runtime.register(tool: AskUserTool { [weak self] question, _ in
+          guard let self, let id = AgentExecutionScope.current?.sessionID else { throw CancellationError() }
+          return try await self.askUser(question, sessionID: id)
+        })
+      }
       initialized = true
       wantsLocalREPL = params?.objectValue?["_meta"]?.objectValue?["pmai"]?
         .objectValue?["localREPL"]?.boolValue == true
@@ -2234,6 +2242,17 @@ public actor ACPServer {
   func approvalMode(sessionID: String?) -> ToolApprovalMode? {
     guard let sessionID, sessions[sessionID]?.saved.reviewTools == true else { return nil }
     return yoloSessionIDs.contains(sessionID) ? .yolo : .ask
+  }
+
+  private func askUser(_ question: UserQuestion, sessionID: String) async throws -> UserQuestion.Answer {
+    guard connected, let peer, sessions[sessionID]?.task != nil else { throw CancellationError() }
+    try authorize()
+    let encoded = try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(question))
+    let response = try await peer.request("_pmai/ask_user", params: .object([
+      "sessionId": .string(sessionID), "question": encoded,
+    ]), timeout: 0)
+    try authorize()
+    return try JSONDecoder().decode(UserQuestion.Answer.self, from: JSONEncoder().encode(response))
   }
 
   // MARK: - Permission bridge
