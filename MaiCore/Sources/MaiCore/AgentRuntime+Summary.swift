@@ -279,7 +279,8 @@ extension AgentRuntime {
     var bytes = 0
     for scalar in source.unicodeScalars {
       let size = scalar.utf8.count
-      if bytes + size > maxBytes, !chunk.isEmpty {
+      // A word split can leave too many bytes for the next scalar.
+      while bytes + size > maxBytes, !chunk.isEmpty {
         // Prefer a word boundary so paths, identifiers and sentences do not
         // get needlessly separated between independent summary requests.
         if let boundary = chunk.lastIndex(where: { $0.isWhitespace }),

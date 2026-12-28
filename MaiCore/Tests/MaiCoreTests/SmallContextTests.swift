@@ -39,6 +39,7 @@ func smallContextUnicodeChunks() {
   #expect(chunks.count > 1)
   #expect(chunks.joined() == source)
   #expect(chunks.allSatisfy { $0.utf8.count <= 1_024 })
+  #expect(AgentRuntime.summaryChunks("ab é😄", maxBytes: 5) == ["ab ", "é", "😄"])
 }
 
 @Test("A summarizer covers a transcript larger than its window, including one huge message")
