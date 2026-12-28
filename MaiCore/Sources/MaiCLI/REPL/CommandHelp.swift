@@ -1394,6 +1394,9 @@ extension MaiCLI {
     /set tool.auto off disables learned exposure. Calls persist in the home
     tool-usage.json. By default, files_read, files_grep and run_shell stay
     direct. Up to two more tools become direct based on recent use.
+    /tools enable ask_user lets the current agent pause for decisions.
+    /ask shows the pending question. Reply with /ask 2, /ask 1,3, free text,
+    /ask skip, or /ask cancel. In buffer mode use arrows, Space and Enter.
     See /help ui.toolcalls to wrap tool-call arguments.
 
     Examples:

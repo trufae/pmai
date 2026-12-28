@@ -153,6 +153,44 @@ they use a summary of `task`. Titles are collapsed to one line of at most 60
 characters and saved with the job, so reopened chats keep them. The child's
 instructions still come from `context`, `task`, and `output`.
 
+## Interactive decisions
+
+Enable `ask_user` for the current agent with `/tools enable ask_user`. The next
+run can ask for a decision. No reset is needed. New planning presets include
+it. Existing tool selections stay intact. Use `/tools proxy ask_user` to keep
+its schema out of the direct catalog or `/tools disable ask_user` to turn it off.
+
+In buffer mode, move with arrows or Tab, toggle multiple choices with Space
+or clicks, and press Enter to submit. Esc skips the question and Ctrl+C stops
+the run. In a terminal you can also type `/ask` to review the question,
+`/ask 2` or `/ask 1,3` to choose by number, `/ask skip` to skip, or
+`/ask cancel` to stop. Type a custom answer for a choice or text question.
+Prefix it with `=` to send literal text such as `=123`.
+
+The tool accepts one to five questions per call. Each has a short `question`,
+a `type` of `confirm`, `select`, `multi`, or `text`, and an optional `title`.
+For `select` and `multi`, supply 2–12 options with distinct labels. A
+zero-based `recommended` index highlights a suggestion. The user decides.
+
+```json
+{"questions":[{"title":"Export","question":"Which formats?","type":"multi",
+ "options":[{"label":"PDF","description":"Ready to print"},{"label":"HTML"}],
+ "recommended":0},{"question":"Include notes?","type":"confirm"}]}
+```
+
+Answers return in order in the same run, for example
+`{"answers":[{"selected":["PDF","HTML"]},{"selected":["No"]}]}`.
+Written replies use `{"text":"..."}` and skips use `{"skipped":true}`.
+Answers become part of the chat and are sent to the model. Avoid secrets.
+A choice grants no tool permissions. Automatic approval still waits for you.
+
+Interactive ACP clients negotiate question support when connecting. Enable
+`ask_user` in the session tools on macOS and GNOME. For local chats on iOS,
+select **Ask user** in the tools list. On Android enable tools and select
+**Interaction → ask_user** in the Kotlin app, or turn on **Ask user tool**
+in the portable app’s provider settings. One-shot CLI runs and delegated
+children have no question handler.
+
 ## Hosts without the runtime
 
 The family is not tied to `AgentRuntime`. `AgentProcessTools` holds the tool
