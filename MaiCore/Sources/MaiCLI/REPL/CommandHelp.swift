@@ -796,7 +796,7 @@ extension MaiCLI {
       /agent acp add NAME also saves and selects a same-named agent.
 
     Use /model list NAME for model IDs and /model NAME::MODEL_ID to select one.
-    /set effort auto estimates task complexity locally. Use default to restore the agent's setting.
+    /set effort auto asks the model to choose effort when possible. Use default to restore the agent's setting.
     Local ACP agents can access enabled pmai tools over MCP HTTP when they support it.
     Remote ACP agents use host tools and MCP servers in provider options.mcpServers.
     """
@@ -1453,6 +1453,7 @@ extension MaiCLI {
         --compact-agent NAME  compaction agent or [PROVIDER::]MODEL; - inherits
         --tool-agent NAME   tool-decision agent or [PROVIDER::]MODEL; - inherits
         --effort LEVEL      override reasoning effort (auto adapts to the task)
+        --thinking-budget N limit reasoning tokens where supported (0 off, default clears)
         --save-defaults     save explicit model/provider/URL/agent/task choices
         --no-markdown       print replies verbatim
         --no-stream         disable response streaming

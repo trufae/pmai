@@ -1327,14 +1327,15 @@ setting. New CLI setups start with `low`; saved agent settings take precedence.
 `/set effort default` restores the provider policy, which disables thinking
 for DeepSeek Flash because that provider otherwise defaults to high effort.
 `/set effort off` (or
-`/nothink`) explicitly disables thinking where supported; models such as GPT-OSS
-only allow lowering effort. These settings persist on the agent. iOS uses the
-same MaiCore enum and request mapping, including `xhigh` and `max`.
+`/nothink`) disables thinking where supported. For GPT-OSS, Ollama maps off
+to low and native CFLLM starts in the final channel. These settings persist
+on the agent. iOS uses the same MaiCore enum and request mapping, including
+`xhigh` and `max`.
 
 #### Thinking budget
 
-Use `/set thinking_budget 3000` to save
-a limit for the active agent. Run `/set thinking_budget` to inspect it. Use
+Use `--thinking-budget 3000` for one invocation or `/set thinking_budget 3000`
+to save a limit for the active agent. Run `/set thinking_budget` to inspect it. Use
 `default` (or `-1`) to clear it. Zero requests thinking off without changing
 the saved effort. An explicit off setting wins over a positive budget.
 
@@ -1342,8 +1343,18 @@ The optional `options.thinkingBudget` count is independent of effort and the
 total output limit. OpenRouter gives a budget priority over named effort.
 DashScope uses `thinking_budget`. For vLLM, include `vllm` in the provider ID,
 name or URL and configure a compatible reasoning parser. It receives
-`thinking_token_budget` alongside effort. Other endpoints omit positive
-budgets. Switching endpoints keeps the saved count.
+`thinking_token_budget` alongside effort. For native GPT-OSS on CFLLM,
+include `cfllm` in the provider ID, name or URL. pmai then sends
+`max_reasoning_tokens`. A localhost port alone does not identify a server.
+Other endpoints omit positive budgets. Switching endpoints keeps the saved count.
+
+```sh
+pmai --no-tools --provider cfllm --base-url http://127.0.0.1:9999/v1 \
+  --model gpt-oss:20b --effort auto --thinking-budget 128 'Why can two threads lose counter updates?'
+```
+
+The budget limits the answer request's reasoning. A tight cap may reduce
+answer quality. Use `--effort low` to skip the separate effort decision.
 
 #### Automatic reasoning effort
 

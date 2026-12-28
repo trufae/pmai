@@ -522,8 +522,12 @@ extension MaiCLI {
         baseURL: endpoint?.baseURL?.absoluteString ?? "")
       let budget = session.profile.options.thinkingBudget
       await terminal.line("thinking_budget = \(budget.map(String.init) ?? "default")")
-      if budget == 0 { await terminal.line("Thinking is off where supported. Use default to restore effort.") }
-      else if session.profile.options.effectiveReasoningEffort.flatMap(ReasoningEffort.init(name:)) == .disabled {
+      if budget == 0 {
+        let note = ReasoningEffort.disabled.limitation(
+          model: session.profile.model, provider: session.profile.provider.rawValue,
+          baseURL: endpoint?.baseURL?.absoluteString ?? "")
+        await terminal.line(note ?? "Thinking is off where supported. Use default to restore effort.")
+      } else if session.profile.options.effectiveReasoningEffort.flatMap(ReasoningEffort.init(name:)) == .disabled {
         await terminal.line("Effort is off. Choose an effort level to use a budget.")
       } else { await terminal.line(support.hint) }
       return

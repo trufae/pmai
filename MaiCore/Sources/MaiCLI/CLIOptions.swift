@@ -55,6 +55,7 @@ struct CLIOptions {
   var compactAgent: String?
   var toolAgent: String?
   var effortOverride: String?
+  var thinkingBudgetOverride: Int?
   var saveDefaults = false
   var incognito = false
   var baseURLOverride: URL?
@@ -155,6 +156,12 @@ struct CLIOptions {
         compactAgent = try Self.value(after: argument, in: arguments, index: &index)
       case "--tool-agent", "--tool-model":
         toolAgent = try Self.value(after: argument, in: arguments, index: &index)
+      case "--thinking-budget":
+        let value = try Self.value(after: argument, in: arguments, index: &index)
+        guard let budget = ThinkingBudgetSupport.parse(value) else {
+          throw CLIError.unknownOption("thinking-budget: \(value)")
+        }
+        thinkingBudgetOverride = budget
       case "--effort":
         let value = try Self.value(after: argument, in: arguments, index: &index)
         guard let effort = ReasoningEffort(name: value) else {
@@ -332,6 +339,9 @@ struct CLIOptions {
     } else if let modelOverride {
       profile.model = modelOverride
       profile.autoModelMode = nil
+    }
+    if let budget = thinkingBudgetOverride {
+      profile.options.thinkingBudget = budget < 0 ? nil : budget
     }
     if let effortOverride {
       profile.options.reasoningEffort = effortOverride == "default" ? nil : effortOverride

@@ -117,6 +117,7 @@ public enum ReasoningEffort: String, Codable, CaseIterable, Identifiable, Sendab
       case .openRouter: return .openRouter
       case .vllm: return .vllm
       case .dashScope: return .qwen
+      case .cfllm: if text.contains("gpt-oss") { return .generic }
       case .unavailable: break
       }
       if text.contains("ollama") || text.contains(":11434") { return .ollama }
@@ -247,6 +248,9 @@ public enum ReasoningEffort: String, Codable, CaseIterable, Identifiable, Sendab
       }
       return ["reasoning_effort": .string(name)]
     case .generic, .vllm:
+      if self == .minimal && model.lowercased().contains("gpt-oss") {
+        return ["reasoning_effort": .string("low")]
+      }
       return ["reasoning_effort": .string(effortName(allowingXHigh: false))]
     }
   }
@@ -310,6 +314,13 @@ public enum ReasoningEffort: String, Codable, CaseIterable, Identifiable, Sendab
       || (name.contains("kimi") && (name.contains("thinking") || name.contains("k2.7")))
     {
       return "This model always thinks; its API has no off switch or effort control."
+    }
+    if name.contains("gpt-oss") {
+      if ThinkingBudgetSupport(provider: provider, baseURL: baseURL) == .cfllm { return nil }
+      if family == .ollama { return "Ollama runs GPT-OSS at low effort when thinking is off." }
+      if family == .generic && !provider.lowercased().contains("mlx") {
+        return "Requesting no reasoning. GPT-OSS support depends on the endpoint."
+      }
     }
     if name.contains("kimi-k3")
       || (family == .gemini
@@ -398,13 +409,14 @@ public enum ReasoningEffort: String, Codable, CaseIterable, Identifiable, Sendab
 
 /// The serving endpoint determines budget support, independently of the model name.
 public enum ThinkingBudgetSupport: Sendable, Equatable {
-  case unavailable, dashScope, openRouter, vllm
+  case unavailable, dashScope, openRouter, vllm, cfllm
 
   public init(provider: String, baseURL: String) {
     let endpoint = "\(provider) \(baseURL)".lowercased()
     if endpoint.contains("openrouter.ai") { self = .openRouter }
     else if endpoint.contains("dashscope") || endpoint.contains("aliyuncs.com") { self = .dashScope }
     else if endpoint.contains("vllm") { self = .vllm }
+    else if endpoint.contains("cfllm") { self = .cfllm }
     else { self = .unavailable }
   }
 
@@ -414,6 +426,7 @@ public enum ThinkingBudgetSupport: Sendable, Equatable {
     case .openRouter: "A token budget takes priority over effort on OpenRouter."
     case .vllm: "The server needs a compatible reasoning parser to enforce this limit."
     case .dashScope: "A token budget enables thinking on supported Qwen models."
+    case .cfllm: "CFLLM limits GPT-OSS reasoning separately from the total output."
     }
   }
 
@@ -444,7 +457,8 @@ extension GenerationOptions {
     let effort = ReasoningEffort(name: raw.isEmpty ? "automatic" : raw)
     var fields: [String: JSONValue] = [:]
     let hasOverride = ["think", "thinking", "reasoning_effort", "reasoning",
-      "enable_thinking", "chat_template_kwargs", "thinking_budget", "thinking_token_budget"]
+      "enable_thinking", "chat_template_kwargs", "thinking_budget", "thinking_token_budget",
+      "max_reasoning_tokens"]
       .contains { explicit[$0] != nil }
     if let effort {
       if effort != .automatic || !hasOverride {
@@ -463,6 +477,12 @@ extension GenerationOptions {
           fields["thinking_budget"] = .integer(tokens)
         }
       case .vllm: fields["thinking_token_budget"] = .integer(tokens)
+      case .cfllm:
+        if model.lowercased().contains("gpt-oss"),
+          explicit["reasoning_effort"] != .string("none"), explicit["reasoning_effort"] != .string("off")
+        {
+          fields["max_reasoning_tokens"] = .integer(tokens)
+        }
       case .unavailable: break
       }
     }

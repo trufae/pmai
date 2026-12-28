@@ -478,14 +478,23 @@ func reasoningContinuationBodies() throws {
 @Test("Budgets follow the serving endpoint and never become effort presets")
 func independentThinkingBudgets() throws {
   var options = GenerationOptions(reasoningEffort: "medium", thinkingBudget: 3001)
-  func body(_ id: String, _ url: String) throws -> [String: JSONValue] {
+  func body(_ id: String, _ url: String, model: String = "qwen3") throws -> [String: JSONValue] {
     let provider = OpenAICompatibleProvider(configuration: .init(
       id: ProviderID(id), displayName: id, baseURL: URL(string: url)!))
     let request = try provider.makeURLRequest(ProviderRequest(
-      model: "qwen3", messages: [.user("hello")], options: options, stream: false), model: "qwen3")
+      model: model, messages: [.user("hello")], options: options, stream: false), model: model)
     let data = try #require(request.httpBody)
     return try #require(JSONDecoder().decode(JSONValue.self, from: data).objectValue)
   }
+  let url = "http://localhost:9999/v1"
+  let model = "gpt-oss:20b"
+  #expect(try body("cfllm", url, model: model)["max_reasoning_tokens"] == .integer(3001))
+  #expect(try body("cfllm", url)["max_reasoning_tokens"] == nil)
+  #expect(try body("ollama", url, model: model)["max_reasoning_tokens"] == nil)
+  #expect(try body("openai", url, model: model)["max_reasoning_tokens"] == nil)
+  options.additional["max_reasoning_tokens"] = .integer(64)
+  #expect(try body("cfllm", url, model: model)["max_reasoning_tokens"] == .integer(64))
+  options.additional = [:]
   let local = try body("vllm", "http://localhost:8000/v1")
   #expect(local["thinking_token_budget"] == .integer(3001))
   #expect(local["reasoning_effort"] == .string("medium"))
@@ -499,4 +508,12 @@ func independentThinkingBudgets() throws {
   options.additional = [:]
   options.thinkingBudget = 0
   #expect(try body("ollama", "http://localhost:11434/v1")["think"] == .bool(false))
+  #expect(try body("cfllm", url, model: model)["reasoning_effort"] == .string("none"))
+  #expect(try body("ollama", url, model: model)["think"] == .string("low"))
+  #expect(ReasoningEffort.disabled.limitation(model: model, provider: "cfllm") == nil)
+  options.thinkingBudget = 128
+  options.reasoningEffort = "minimal"
+  #expect(try body("cfllm", url, model: model)["reasoning_effort"] == .string("low"))
+  options.reasoningEffort = "disabled"
+  #expect(try body("cfllm", url, model: model)["max_reasoning_tokens"] == nil)
 }
