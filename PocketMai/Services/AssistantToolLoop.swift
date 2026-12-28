@@ -1136,11 +1136,27 @@ enum AssistantToolLoop {
         for: value, settings: approvalSettings,
         mcpTools: tools, mcpResources: resources, mcpStatuses: statuses)
     }
+    var decisionCall = normalizedCall
     if normalizedCall.name == ToolProxy.callName {
       let resolved = ToolProxy.resolveCall(arguments: normalizedCall.argumentValues, definitions: definitions)
       if let error = resolved.error {
         return .answered(CallResult(call: normalizedCall, result: error))
       }
+      if let target = resolved.call { decisionCall = target }
+    }
+    if decisionCall.name == AskUserTool.name, definitions.contains(AskUserTool.schema) {
+      guard case .live(_, _, let id) = host else {
+        return .answered(.init(call: normalizedCall, result: "Error: questions require a live chat."))
+      }
+      let tool = AskUserTool { [questions = store.questions] question, _ in
+        try await questions.ask(question)
+      }
+      do {
+        let answer = try await tool.call(arguments: .object(decisionCall.argumentValues),
+          context: .init(run: .init(runID: id, parentRunID: nil, agentID: "chat", depth: 0), modelTurn: 0))
+        return .answered(.init(call: normalizedCall, result: answer.text))
+      } catch is CancellationError { throw CancellationError() }
+      catch { return .answered(.init(call: normalizedCall, result: "Error: \(error.localizedDescription)")) }
     }
     let skillSelection = SkillToolSelection(call: normalizedCall, definitions: definitions)
     let approvalMode = skillSelection == nil ? approvalSettings.toolApprovalMode

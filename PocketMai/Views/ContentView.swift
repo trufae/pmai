@@ -1,5 +1,6 @@
 import MaiACP
 import MaiCore
+import MaiUI
 import SwiftUI
 import UIKit
 
@@ -410,6 +411,7 @@ struct ContentView: View {
       .environmentObject(store)
       .interactiveDismissDisabled()
     }
+    .userQuestions(store.questions)
     .onChange(of: store.activeToolCallApprovalRequest?.id) { _, requestID in
       // An approval is a blocking decision. Dismiss any ordinary sheet so the
       // confirmation cannot be queued behind it while the assistant waits.

@@ -572,6 +572,7 @@ enum BuiltInToolID: String, Codable, CaseIterable, Identifiable, Sendable {
   case weather
   case webSearch
   case todo
+  case askUser = "ask_user"
   case calculator
   case textToSpeech
   case files
@@ -601,7 +602,7 @@ enum BuiltInToolID: String, Codable, CaseIterable, Identifiable, Sendable {
     switch self {
     case .datetime, .language, .location, .memory:
       return true
-    case .weather, .webSearch, .todo, .calculator, .textToSpeech, .files, .calendar, .clipboard,
+    case .weather, .webSearch, .todo, .askUser, .calculator, .textToSpeech, .files, .calendar, .clipboard,
       .alarms, .reminders, .webxdc, .github, .mastodon, .browser, .vdb, .context, .remote, .prompts:
       return false
     }
@@ -609,7 +610,7 @@ enum BuiltInToolID: String, Codable, CaseIterable, Identifiable, Sendable {
 
   var isCallableTool: Bool {
     switch self {
-    case .weather, .webSearch, .todo, .calculator, .textToSpeech, .files, .calendar, .clipboard,
+    case .weather, .webSearch, .todo, .askUser, .calculator, .textToSpeech, .files, .calendar, .clipboard,
       .alarms, .reminders, .webxdc, .github, .mastodon, .browser, .vdb, .context, .remote, .prompts:
       return true
     case .datetime, .language, .location, .memory:
@@ -625,6 +626,7 @@ enum BuiltInToolID: String, Codable, CaseIterable, Identifiable, Sendable {
     case .weather: "Weather"
     case .webSearch: "Web Search"
     case .todo: "Todo"
+    case .askUser: "Ask user"
     case .calculator: "Calculator"
     case .textToSpeech: "Text to Speech"
     case .files: "Files"
@@ -652,6 +654,7 @@ enum BuiltInToolID: String, Codable, CaseIterable, Identifiable, Sendable {
     case .weather: "cloud.sun"
     case .webSearch: "magnifyingglass"
     case .todo: "checklist"
+    case .askUser: "questionmark.bubble"
     case .calculator: "function"
     case .textToSpeech: "speaker.wave.2"
     case .files: "folder"

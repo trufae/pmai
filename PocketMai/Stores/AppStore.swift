@@ -2,6 +2,7 @@ import Combine
 import Foundation
 import MaiACP
 import MaiCore
+import MaiUI
 import MaiDocuments
 import MaiOpenAI
 import SwiftUI
@@ -4423,6 +4424,7 @@ final class AppStore: ObservableObject {
     return true
   }
 
+  let questions = UserQuestions()
   var activeToolCallApprovalRequest: ToolCallApprovalRequest? {
     toolCallApprovalRequests.first
   }

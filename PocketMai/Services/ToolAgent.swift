@@ -212,6 +212,8 @@ enum BuiltInToolCatalog {
           ? [MaiWebFetchTool.toolDefinition] : [])
     case .todo:
       return TodoTool.definitions
+    case .askUser:
+      return [AskUserTool.schema]
     case .calculator:
       return [MaiCalculatorTool.toolDefinition]
     case .textToSpeech:

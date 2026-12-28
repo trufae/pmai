@@ -1511,6 +1511,8 @@ struct SettingsView: View {
       .onDelete { offsets in
         deleteTodos(at: offsets)
       }
+    case .askUser:
+      Text("Pause for decisions with choices or a written answer.").font(.caption).foregroundStyle(.secondary)
     case .calculator:
       Text("Evaluates local arithmetic with parentheses, +, -, *, and /.")
         .font(.caption)
