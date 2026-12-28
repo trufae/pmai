@@ -732,7 +732,72 @@ final class TerminalLineEditor {
     }
 
     var viewSearch: [UInt8]?
-    while let key = readKey() {
+    let screen = surface as? TerminalScreen
+    var decisionID: String?
+    var checked = Set<Int>()
+    var row = 0
+    var showingDecision = false
+    defer { if showingDecision { screen?.closeDialog() } }
+    while true {
+      if decisionID != activePrompt.id {
+        decisionID = activePrompt.id
+        checked.removeAll()
+        row = 0
+      }
+      if let question = activePrompt.decision, let screen, screen.isBufferMode {
+        if question.type == .text || !bytes.isEmpty {
+          showingDecision = screen.showDialog(.value(title: question.question,
+            beforeCaret: String(decoding: bytes[..<cursor], as: UTF8.self),
+            afterCaret: String(decoding: bytes[cursor...], as: UTF8.self),
+            detail: question.title, adjusts: false))
+        } else {
+          let multi = question.type == .multi
+          let labels = question.choices.enumerated().map { index, option in
+            let mark = multi ? (checked.contains(index) ? "[x] " : "[ ] ") : ""
+            return "\(mark)\(index + 1). \(option.label)" + (index == question.recommended ? " (recommended)" : "")
+              + (option.description.map { " — " + $0 } ?? "")
+          }
+          var picker = TerminalListPicker(title: question.question, labels: labels, selected: row)
+          picker.feedback = question.title
+          picker.controls = (multi ? "Space/click toggle · " : "") + "Enter submit · Esc skip"
+            + (question.type == .confirm ? "" : " · type other")
+          showingDecision = screen.showDialog(.list(picker))
+        }
+      } else if showingDecision {
+        screen?.closeDialog()
+        showingDecision = false
+      }
+      guard let key = readKey() else { break }
+      if showingDecision, let screen, let question = activePrompt.decision, bytes.isEmpty,
+        !question.choices.isEmpty {
+        let count = question.choices.count
+        func toggle() {
+          if !checked.insert(row).inserted { checked.remove(row) }
+        }
+        switch key {
+        case .up, .backTab: row = (row + count - 1) % count; continue
+        case .down, .byte(9): row = (row + 1) % count; continue
+        case .byte(32), .text([32]):
+          if question.type == .multi { toggle() }
+          continue
+        case .mouse(let event):
+          switch event.action {
+          case .press:
+            guard let index = screen.selectPickerItem(at: event) else { continue }
+            row = index
+            if question.type == .multi { toggle(); continue }
+            submittedPromptID = activePrompt.id
+            return String(row + 1)
+          case .scroll(let direction, horizontal: false): row = min(count - 1, max(0, row + direction))
+          default: break
+          }
+          continue
+        case .byte(13), .byte(10):
+          submittedPromptID = activePrompt.id
+          return (checked.isEmpty ? [row] : checked.sorted()).map { String($0 + 1) }.joined(separator: ",")
+        default: break
+        }
+      }
       if case .exitREPL = key {
         if viewSearch != nil { surface?.setViewSearching(false) }
         dismissCompletion()
@@ -850,7 +915,7 @@ final class TerminalLineEditor {
       // Any key but Tab or Shift+Tab closes the rotating completion menu:
       // the next edit starts fresh, and the status row comes back.
       if !isTabKey(key) { dismissCompletion() }
-      if activePrompt.id?.hasPrefix("decision-") == true {
+      if activePrompt.decision != nil {
         switch key {
         case .escape:
           submittedPromptID = activePrompt.id

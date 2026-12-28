@@ -11,6 +11,7 @@ struct TerminalPrompt: Equatable, Sendable {
   var choices: [String] = []
   var submitOnChoice = false
   var hasMultipleTabs = false
+  var decision: UserQuestion?
 
   var isModal: Bool { id != nil }
 }
@@ -39,7 +40,7 @@ enum REPLModalPrompt {
     case .decision(let question, let id):
       let choices = question.choices.indices.map { String($0 + 1) }
       let hint = question.type == .multi ? "numbers (1,3) or text" : question.type == .confirm ? "yes/no" : "answer"
-      return TerminalPrompt(text: hint + "> ", id: "decision-\(id)", choices: choices)
+      return TerminalPrompt(text: hint + "> ", id: "decision-\(id)", choices: choices, decision: question)
     case .approval(let request, let id, let editing):
       if request.runLimitSummary != nil {
         let choices = ["continue", "stop"]

@@ -23,6 +23,7 @@ struct TerminalListPicker: Sendable {
   var editable: Set<Int>
   let deletable: Set<Int>
   var feedback: String?
+  var controls: String?
   private(set) var filter: String?
   private var matches: [Int]
   private var selection: Int
