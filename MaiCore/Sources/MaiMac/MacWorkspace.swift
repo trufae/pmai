@@ -500,18 +500,22 @@ final class MacWorkspace {
 
   private func makeClient(profile: RemoteHostConnection?, conversation: MacConversation) async throws -> any RemoteSessionClient {
     let update: @Sendable (JSONValue) async -> Void = { [weak conversation] in await conversation?.receive($0) }
+    let ask: @Sendable (UserQuestion) async throws -> UserQuestion.Answer = { [weak conversation] question in
+      guard let conversation else { throw CancellationError() }
+      return try await conversation.questions.ask(question)
+    }
     let permission: @Sendable (JSONValue) async throws -> String? = { [weak conversation] in
       await conversation?.askPermission($0)
     }
     let disconnect: @Sendable () async -> Void = { [weak conversation] in await conversation?.disconnected() }
     if let profile {
       return try profile.makeSession(cwd: conversation.cwd, sessionID: conversation.sessionID,
-        onUpdate: update, onPermission: permission, onDisconnect: disconnect)
+        onUpdate: update, onQuestion: ask, onPermission: permission, onDisconnect: disconnect)
     }
     let configuration = conversation.incognito ? try incognitoConfiguration()
       : try await Self.localConfiguration(home: home, cwd: conversation.cwd, sessionID: conversation.sessionID)
     try Task.checkCancellation()
-    return ACPClient(configuration: configuration, onUpdate: update, onPermission: permission, onDisconnect: disconnect)
+    return ACPClient(configuration: configuration, onUpdate: update, onQuestion: ask, onPermission: permission, onDisconnect: disconnect)
   }
 
   private func incognitoConfiguration() throws -> ACPClient.Configuration {

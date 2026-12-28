@@ -279,6 +279,7 @@ struct MacChatView: View {
     .environment(\.liveChatTextSize, liveTextSize)
     .onDisappear { conversation.voice.stop(); conversation.webXDC?.suspendAudio() }
     .background(Color(nsColor: .textBackgroundColor))
+    .userQuestions(conversation.questions)
     .sheet(isPresented: Binding(get: { conversation.permission != nil }, set: {
       if !$0 { conversation.answerPermission(nil) }
     })) { MacPermissionSheet(conversation: conversation) }

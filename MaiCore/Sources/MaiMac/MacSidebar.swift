@@ -488,7 +488,7 @@ private struct SidebarChatRow: View, @MainActor Equatable {
 
   var body: some View {
     HStack {
-      Image(systemName: chat?.permission != nil ? "hand.raised" : pinned ? "pin.fill" : "bubble.left")
+      Image(systemName: (chat?.permission != nil || chat?.questions.waiting == true) ? "hand.raised" : pinned ? "pin.fill" : "bubble.left")
       VStack(alignment: .leading, spacing: 3) {
         Text(title).lineLimit(2)
         if let date { Text(.currentDate, format: .reference(to: date)).font(.caption).foregroundStyle(.secondary) }

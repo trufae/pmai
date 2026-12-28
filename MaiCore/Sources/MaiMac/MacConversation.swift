@@ -3,6 +3,7 @@ import MaiACP
 import MaiCore
 import MaiDocuments
 import Observation
+import MaiUI
 
 @MainActor @Observable
 final class MacConversation: Identifiable {
@@ -106,6 +107,7 @@ final class MacConversation: Identifiable {
   var connected = false
   var status = "Connecting…"
   var error: String?
+  let questions = UserQuestions()
   var permission: JSONValue?
   var canEditMessages = false
   var canPinMessages = false
@@ -707,6 +709,7 @@ final class MacConversation: Identifiable {
   }
 
   private func dismissPermissions() {
+    questions.cancelAll()
     let pending = permissions
     permissions = []
     permission = nil
