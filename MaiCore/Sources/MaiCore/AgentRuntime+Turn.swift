@@ -195,11 +195,13 @@ extension AgentRuntime {
       insertSystem(memorySection, into: &providerMessages)
     }
     if inference.systemContext != false, includesWorkingDirectoryContext {
+      // Keep the live path on every turn, even when the host disables tools.
+      let guidance = definitions.isEmpty ? "" :
+        "\nShell commands default here. Ignore earlier directories unless the user specifies another target."
       insertSystem(
         """
         <execution_context>
-        Current working directory: \(AgentExecutionScope.directory.path)
-        Shell commands without an explicit cwd start here. Use this directory for the current task unless the user explicitly names another target. This live directory takes precedence over working directories in earlier conversation or memory; do not reuse an earlier absolute path or cd back to it merely because it appears in history.
+        Current working directory: \(AgentExecutionScope.directory.path)\(guidance)
         </execution_context>
         """, into: &providerMessages)
     }
