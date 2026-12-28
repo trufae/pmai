@@ -97,7 +97,7 @@ public enum ToolCallPurpose {
   static let key = "_pmai_purpose"
   static let property: JSONValue = .object([
     "type": .string("string"),
-    "description": .string("A short user-facing phrase explaining what this call will accomplish and why."),
+    "description": .string("Brief user-facing reason."),
   ])
   public static let instruction = """
     Include \(key) on every call that lists it, even when marked optional. Give a short user-facing reason for this step, such as "Find the configured port" or "Verify the fix". The interface already shows the tool name. Avoid repeating arguments or claiming success.

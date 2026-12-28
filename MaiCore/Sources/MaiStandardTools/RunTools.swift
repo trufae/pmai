@@ -378,58 +378,44 @@ public struct MaiRunTool: AgentTool {
 
   private static func definition(configuration: MaiRunConfiguration) -> ToolDefinition {
     var properties: [String: JSONValue] = [:]
-    properties["script"] = stringProperty(
-      "Shell command line or multi-line script, passed as the value of the script field, never as a field name like script=\"...\". "
-        + "For heredocs, use real newlines and put the closing delimiter alone on its own line: python3 - <<'PY'\nprint('hello')\nPY"
-    )
     #if os(Windows)
-      properties["script"] = stringProperty(
-        "Shell command line or multi-line script using the configured shell (PowerShell by default). "
-          + "Use PowerShell syntax, for example Get-ChildItem or Get-Content file.txt; .cmd scripts require cmd.exe. "
-          + "Pass script text as the value of script, not as a field name.")
+      let script = "Shell script (PowerShell by default). Use cmd.exe for .cmd files."
+      let args = "Script arguments ($args in PowerShell) or executable and literal arguments."
+    #else
+      let script = "Shell script. Put heredoc terminators alone on a line."
+      let args = "Script arguments ($1, $2, ...) or executable and literal arguments."
     #endif
-    properties["command"] = stringProperty("Accepted as an alias of script.")
+    properties["script"] = stringProperty(script)
+    properties["command"] = stringProperty("Alias for script.")
     properties["commands"] = .object([
-      "type": .string("array"),
-      "items": .object(["type": .string("string")]),
-      "description": .string("Accepted as an alias of script, with one shell script line per item."),
+      "type": .string("array"), "items": .object(["type": .string("string")]),
+      "description": .string("Script as lines."),
     ])
     properties["args"] = .object([
-      "type": .string("array"),
-      "items": .object(["type": .string("string")]),
-      "description": .string(
-        "With script or command, positional arguments passed as $1, $2, … . Otherwise, a command followed by literal arguments, e.g. [\"sys/lint.sh\"] or [\"git\",\"status\",\"--short\"]. To use shell options such as -c or -lc, include the shell executable first."
-      )
+      "type": .string("array"), "items": .object(["type": .string("string")]),
+      "description": .string(args),
     ])
-    #if os(Windows)
-      properties["args"] = .object([
-        "type": .string("array"), "items": .object(["type": .string("string")]),
-        "description": .string(
-          "With script or command, arguments passed to the script (PowerShell: $args). Otherwise, an executable followed by literal arguments, e.g. [\"git\",\"status\",\"--short\"]. Use a script to run shell builtins or .cmd/.bat files."),
-      ])
-    #endif
-    properties["stdin"] = stringProperty("Text piped to standard input. Omit for interactive runs, where the person types directly.")
+    properties["stdin"] = stringProperty("Text to pipe in.")
     properties["interactive"] = .object([
       "type": .string("boolean"),
-      "description": .string(
-        "Hand the terminal to the person for vim, nano, less, REPLs, or other interactive programs. Default false. Waits until they exit, then returns the exit status; terminal input/output is not captured. Requires a CLI terminal. Omit stdin and output."),
+      "description": .string("Hand the CLI terminal to the user until exit. No capture. Omit stdin and output."),
     ])
-    properties["cwd"] = stringProperty("Working directory. Default: the current directory. Set this instead of prefixing the script with cd.")
+    properties["cwd"] = stringProperty("Working directory override.")
     properties["timeout_seconds"] = .object([
       "type": .string("number"),
       "description": .string(
-        "Optional execution limit in seconds, 1-\(Int(MaiRunConfiguration.maximumTimeout)). Omit for ordinary commands, reads, listings, and searches. Set only when the command is expected to need a different limit, such as a long build or test. After a search times out, narrow or split it before retrying. Captured runs use the agent's limits.runTimeoutSeconds when set, otherwise \(Int(configuration.defaultTimeout)); interactive runs have no timeout unless explicitly set."),
+        "1-\(Int(MaiRunConfiguration.maximumTimeout)). Omit for agent default (fallback \(Int(configuration.defaultTimeout)), unlimited if interactive)."),
     ])
     properties["output"] = .object([
       "type": .string("string"),
       "enum": .array([.string("auto"), .string("inline"), .string("file"), .string("none")]),
       "description": .string(
-        "Output handling. auto (default) returns a bounded preview and saves the full stream to a temporary file when it exceeds the limit; inline drops excess; file saves both streams to temporary files; none discards both streams. Read saved files in bounded sections. ANSI escape sequences are removed from returned text."),
+        "auto previews and saves overflow to files, inline truncates, file saves both streams, none discards."),
     ])
     return ToolDefinition(
       name: name,
       description:
-        "Execute programs, builds, tests, Git commands, or scripts with '\(configuration.shell)' from the current directory. Prefer Files tools for known paths and targeted lookups when available; shell also supports batching independent reads and scripted transformations. Captures stdout, stderr, and exit code with ANSI escapes removed. For searches, use rg -n for text or rg --files for paths; fall back to git grep -n --untracked in Git worktrees when rg is unavailable. Scope searches to relevant source paths; avoid recursive grep over build outputs. For a patch artifact, generate the diff from original and modified temporary copies, preserving the working tree. Supports interactive programs: set interactive=true to hand the person the terminal, then continue after they exit. Example: {\"command\":\"vim notes.md\",\"interactive\":true}.",
+        "Run a script with '\(configuration.shell)' or pass args alone. Returns stdout, stderr and exit code. Prefer file tools for targeted reads and searches.",
       inputSchema: objectSchema(properties: properties, required: []),
       annotations: ToolAnnotations(
         readOnly: false,

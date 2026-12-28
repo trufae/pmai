@@ -290,25 +290,37 @@ public struct MaiFileWorkspaceTool: AgentTool {
     }
   }
 
+  // Batch items share the top-level field descriptions. Keep their validation rules.
+  private static func batchItem(_ schema: [String: JSONValue]) -> [String: JSONValue] {
+    var item = schema
+    item["properties"] = .object((schema["properties"]?.objectValue ?? [:]).mapValues { field in
+      guard var property = field.objectValue else { return field }
+      property.removeValue(forKey: "description")
+      return .object(property)
+    })
+    item["additionalProperties"] = .bool(false)
+    return item
+  }
+
   private static func definition(
     for operation: Operation,
     workspaceName: String
   ) -> ToolDefinition {
     let path = ToolParameterDef(
       name: "path", type: "string",
-      description: "Exact file or folder path, relative to the working folder or absolute inside it. Wildcards are not expanded.",
+      description: "Exact workspace path, relative or absolute. No globs.",
       required: true)
     switch operation {
     case .list:
       return ToolDefinition(
         name: operation.rawValue,
         description:
-          "List one folder of the workspace '\(workspaceName)' directly, without a recursive search or shell ls. Use this when the folder path is known. Paths are relative to the current directory or absolute inside it. The last component may be a pattern such as src/*.c. Use files_find only to locate unknown paths below a folder.",
+          "List one folder in '\(workspaceName)'. Last component may be a glob, e.g. src/*.c.",
         parameters: [
           ToolParameterDef(
             name: "path",
             type: "string",
-            description: "Folder to list. Omit for the current directory.",
+            description: "Folder (default .).",
             required: false)
         ],
         annotations: ToolAnnotations(
@@ -341,28 +353,28 @@ public struct MaiFileWorkspaceTool: AgentTool {
       var definition = ToolDefinition(
         name: operation.rawValue,
         description:
-          "Search text in a known file or folder. Batch literal alternatives with queries:[\"nameA\",\"nameB\"] to scan once without regex escaping, or supply one query. A query containing | is literal unless regex=true. Set path to the narrowest relevant location and glob to limit files. Scans at most 10000 files and returns up to 100 matching lines. Skips hidden and common build/dependency paths, and uses VCS ignore rules when available. Each literal is case-insensitive unless it contains uppercase. Read a matching function with files_get_function or surrounding lines with files_read. For shell searches, prefer rg -n, then git grep -n --untracked in Git worktrees if rg is unavailable. Avoid recursive grep over build outputs.",
+          "Search text with query or queries. Literals with uppercase are case-sensitive, others ignore case. Skips hidden, ignored and build paths. Up to 100 lines across 10000 files.",
         parameters: [
           ToolParameterDef(
             name: "query",
             type: "string",
             description:
-              "Text to find. When regex is true, write the regular expression here; backslashes must be double-escaped in the JSON string so one survives to the regex engine (e.g. '\\\\*' for a literal *, '\\\\(' for a literal parenthesis, '\\\\b' for a word boundary).",
+              "Literal by default, including |. Double JSON backslashes for regex.",
             required: false),
           ToolParameterDef(
             name: "path",
             type: "string",
-            description: "File or folder. Default: current directory.",
+            description: "File or directory (default .).",
             required: false),
           ToolParameterDef(
             name: "glob",
             type: "string",
-            description: "Optional file filter, e.g. *.swift.",
+            description: "File filter, e.g. *.swift.",
             required: false),
           ToolParameterDef(
             name: "regex",
             type: "boolean",
-            description: "true for regex, false for literal text (default). Never put the pattern here.",
+            description: "Treat query as regex.",
             required: false),
         ],
         annotations: ToolAnnotations(
@@ -371,7 +383,7 @@ public struct MaiFileWorkspaceTool: AgentTool {
       var properties = schema["properties"]?.objectValue ?? [:]
       properties["queries"] = .object([
         "type": .string("array"), "minItems": .integer(1), "maxItems": .integer(20),
-        "description": .string("Match any of these literal strings. Use instead of query; do not set regex=true."),
+        "description": .string("Literal alternatives instead of query."),
         "items": .object(["type": .string("string")]),
       ])
       schema["properties"] = .object(properties)
@@ -382,43 +394,41 @@ public struct MaiFileWorkspaceTool: AgentTool {
     case .read:
       var definition = ToolDefinition(
         name: operation.rawValue,
-        description: "Read known files directly by path. Batch independent files or ranges with reads:[{path,start_line,end_line},…] (up to 20); each item accepts the single-read fields and reports its own errors and paging metadata. For a single read, use path directly. Use start_line/end_line for an inclusive line range, or offset/max_bytes for byte paging; do not mix the two. Line reads include line numbers and return up to 1000 lines. Read a coherent range or function rather than many tiny overlapping sections. PDF, DOCX and EPUB convert to Markdown; images use OCR. Use format=markdown to convert HTML too, or format=text for original UTF-8 source. For large source files, locate the relevant section with files_grep or files_read_index, or use files_get_function for a known function.",
+        description: "Read a file by path or supply reads. Use 1-based inclusive lines (max 1000) or byte paging, never both.",
         parameters: [
           path,
           ToolParameterDef(
             name: "start_line", type: "integer",
-            description: "First line, 1-based. Omit for line 1 when end_line is given. Do not combine with offset or max_bytes.",
+            description: "First line (default 1).",
             required: false),
           ToolParameterDef(
             name: "end_line", type: "integer",
-            description: "Absolute last line, inclusive, at least start_line. Omit to read up to 200 lines from start_line.",
+            description: "Last line (default 200 lines from start).",
             required: false),
           ToolParameterDef(
             name: "format",
             type: "string",
-            description: "auto (default): convert PDF/DOCX/EPUB and OCR images, keep other text as source. markdown: detect and convert documents, HTML and images to readable Markdown; other text stays unchanged. text: read original UTF-8 source without conversion (binary files are rejected). Conversion happens in memory and never changes the file.",
+            description: "auto (default) converts PDF/DOCX/EPUB and uses OCR for images. markdown also converts HTML. text returns raw UTF-8.",
             required: false),
           ToolParameterDef(
             name: "max_bytes",
             type: "integer",
-            description: "Byte paging only: maximum bytes to return, up to 500000. Default: up to 120000, reduced to fit the runtime's context budget.",
+            description: "Up to 500000 bytes (default up to 120000).",
             required: false),
           ToolParameterDef(
             name: "offset",
             type: "integer",
-            description: "UTF-8 byte offset in the returned text, after conversion if any. Continue using the same format. Default: 0.",
+            description: "UTF-8 byte offset after conversion.",
             required: false),
         ],
         annotations: ToolAnnotations(
           readOnly: true, idempotent: true, openWorld: false, approval: .confirm))
       var schema = definition.inputSchema.objectValue ?? [:]
       var properties = schema["properties"]?.objectValue ?? [:]
-      var item = schema
-      item["additionalProperties"] = .bool(false)
       properties["reads"] = .object([
         "type": .string("array"), "minItems": .integer(1), "maxItems": .integer(20),
-        "description": .string("Independent file/range reads. Use instead of all top-level file arguments."),
-        "items": .object(item),
+        "description": .string("Each item takes path and the same options. Omit top-level fields."),
+        "items": .object(batchItem(schema)),
       ])
       schema["properties"] = .object(properties)
       schema["required"] = .array([])
@@ -524,13 +534,13 @@ public struct MaiFileWorkspaceTool: AgentTool {
       var definition = ToolDefinition(
         name: operation.rawValue,
         description:
-          "Batch text changes with edits:[{path,find,replace},…], or use path/find/replace for one edit. A top-level path supplies the default for edits. Edits run in order against the staged result of earlier edits; all paths and matches are checked before any file is written. Returns one combined diff per file. For renames, prefer short unique literals without leading indentation. Otherwise copy find exactly from a fresh read, preserving whitespace and line endings. JSON-escape once. On mismatch, use the returned candidate text to correct the call. Disk write failures report any files already changed.",
+          "Patch text using path/find/replace or ordered edits. All matches are checked before writing. Copy exact whitespace.",
         parameters: [
           path,
           ToolParameterDef(
             name: "find", type: "string",
             description:
-              "Exact text to find, or a regular expression when regex is true. Must match exactly expected_matches times (default once). In literal mode, JSON \\n represents a newline; JSON \\\\n searches for a literal backslash followed by n. When regex is true, backslashes must be double-escaped in the JSON string so one survives to the regex engine (e.g. '\\\\(' to match a literal parenthesis, '\\\\b' for a word boundary).",
+              "Literal by default. JSON-escape once, doubling regex backslashes.",
             required: true),
           ToolParameterDef(
             name: "replace", type: "string",
@@ -548,13 +558,12 @@ public struct MaiFileWorkspaceTool: AgentTool {
           resultImportance: .important))
       var schema = definition.inputSchema.objectValue ?? [:]
       let properties = schema["properties"]?.objectValue ?? [:]
-      var editSchema = schema
+      var editSchema = batchItem(schema)
       editSchema["required"] = .array([.string("find"), .string("replace")])
-      editSchema["additionalProperties"] = .bool(false)
       schema["properties"] = .object(properties.merging([
         "edits": .object([
           "type": .string("array"), "minItems": .integer(1), "maxItems": .integer(100),
-          "description": .string("Ordered patches, each with find and replace, plus optional path, regex and expected_matches. path defaults to the top-level path. Do not combine with top-level find/replace/regex/expected_matches."),
+          "description": .string("Array of {find, replace, path?, regex?, expected_matches?}. Only path may also be set at top level as a default."),
           "items": .object(editSchema),
         ])
       ]) { _, new in new })
@@ -577,27 +586,23 @@ public struct MaiFileWorkspaceTool: AgentTool {
       return ToolDefinition(
         name: operation.rawValue,
         description:
-          "Create a file, append to an existing file, or overwrite it. "
-          + "Use mode: 'create' to create a new file (default, fails if it already exists), "
-          + "mode: 'append' to add content to the end, or mode: 'overwrite' to replace the entire contents. "
-          + "To edit part of a file, use files_patch instead. "
-          + "Use files_mkdir to create folders; create_directory: true is also supported. Missing parent folders are created automatically.",
+          "Write a file, creating missing parents. Use files_patch for partial edits.",
         parameters: [
           path,
           ToolParameterDef(
             name: "content",
             type: "string",
-            description: "The complete contents, or the text to append. Required for a file; an empty string creates an empty file. Omit only when create_directory is true.",
+            description: "Required unless create_directory is true.",
             required: false),
           ToolParameterDef(
             name: "mode",
             type: "string",
-            description: "How to handle existing files: 'create' (fail if exists), 'append' (add to end), 'overwrite' (replace contents). Default: 'create'.",
+            description: "create (default, fails if exists), append or overwrite.",
             required: false),
           ToolParameterDef(
             name: "create_directory",
             type: "boolean",
-            description: "Create a directory instead of writing a file. Default: false.",
+            description: "Create a directory instead.",
             required: false),
         ],
         annotations: ToolAnnotations(
