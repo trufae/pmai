@@ -118,13 +118,13 @@ extension UserQuestion {
       answer = .text(value.hasPrefix("=") ? String(value.dropFirst()) : value)
     } else if type == .confirm, ["yes", "y", "no", "n"].contains(value.lowercased()) {
       answer = .selected([value.lowercased().hasPrefix("y") ? 0 : 1])
-    } else if let index = choices.firstIndex(where: { $0.label.lowercased() == value.lowercased() }) {
-      answer = .selected([index])
     } else if value.allSatisfy({ $0.isNumber || $0 == "," || $0.isWhitespace }) {
       answer = .selected(try value.split(whereSeparator: { $0 == "," || $0.isWhitespace }).map {
         guard let n = Int($0), n > 0 else { throw Invalid("Invalid choice number.") }
         return n - 1
       })
+    } else if let index = choices.firstIndex(where: { $0.label.lowercased() == value.lowercased() }) {
+      answer = .selected([index])
     } else {
       answer = .text(value)
     }

@@ -4440,6 +4440,10 @@ extension MaiCLI {
         loop.editingApproval = nil
       } else if let index = loop.approvalIndex(for: promptChatScope) {
         loop.approvals.remove(at: index).reply.fail(CancellationError())
+      } else if case .decision(_, let id) = modalPrompt(for: session.id),
+        let index = loop.questions.firstIndex(where: { $0.reply.id == id })
+      {
+        loop.questions.remove(at: index).reply.fail(CancellationError())
       } else if let index = loop.compactionIndex(for: promptChatScope) {
         loop.compactions.remove(at: index).reply.resume(with: .cancelRun)
       } else if screen != nil {
@@ -4689,6 +4693,19 @@ extension MaiCLI {
       var heredoc = isHeredoc
       if !loop.drainingThen && !inputReleased { loop.readerParked = true }
       var typed = heredoc ? raw : raw.trimmingCharacters(in: .whitespacesAndNewlines)
+      // Resolve replies before aliases, addressed commands and prompt shortcuts.
+      if !heredoc, let promptID, promptID.hasPrefix("decision-") {
+        guard promptID == modalPrompt(for: session.id)?.input.id else {
+          loop.recoveredInputs.keep(raw, promptID: promptID)
+          await terminal.note("The question changed. Use /recover to review your reply.")
+          await releaseIfIdle(workspace: workspace)
+          return false
+        }
+        if await answerQuestion(typed) {
+          await releaseIfIdle(workspace: workspace)
+          return false
+        }
+      }
       if !heredoc, typed.hasPrefix("@") {
         do {
           if let addressed = try addressedMessage(typed), addressed.body.hasPrefix("/") {
