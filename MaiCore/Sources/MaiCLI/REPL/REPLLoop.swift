@@ -4792,6 +4792,10 @@ extension MaiCLI {
         await releaseIfIdle(workspace: workspace)
         return false
       }
+      if !heredoc, remoteShell == nil, typed.hasPrefix("/"), typed.hasSuffix("?"),
+        let request = HelpIndex.shared.request(typed) {
+        typed = request
+      }
       let tabCommand = typed.split(maxSplits: 1, whereSeparator: \.isWhitespace)
       if !heredoc, tabCommand.first == "/tab" {
         echoInput()
@@ -5710,7 +5714,7 @@ extension MaiCLI {
           await terminal.line("Agent access to \(host.name): \(enabled ? "on" : "off"). Enable the remote tools for your agent with /tools.")
         case "ls", "get", "put", "run":
           guard let hostName = arguments.first else {
-            throw JSONRPCError.invalidParams("Usage: /remote \(action) HOST. /longhelp remote lists arguments.")
+            throw JSONRPCError.invalidParams("Usage: /remote \(action) HOST. /help -t remote lists arguments.")
           }
           try await runRemoteWorkspace(action, arguments: Array(arguments.dropFirst()), host: hosts.host(hostName))
         case "shell":
@@ -5818,7 +5822,7 @@ extension MaiCLI {
           await saveWorkspace(&workspace, store: store, terminal: terminal, keepingTabs: tabs)
           await terminal.line("Using your local chat.")
         case "help": await terminal.line(remoteHelp)
-        default: throw JSONRPCError.invalidParams("Unknown /remote command. /longhelp remote lists commands.")
+        default: throw JSONRPCError.invalidParams("Unknown /remote command. /help -t remote lists commands.")
         }
       } catch {
         await terminal.line("error: \(error.localizedDescription)", to: .standardError)

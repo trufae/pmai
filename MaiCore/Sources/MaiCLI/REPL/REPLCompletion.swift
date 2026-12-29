@@ -28,15 +28,7 @@ final class REPLCompletionCache: @unchecked Sendable {
 }
 
 extension MaiCLI {
-  static func completionCandidates(
-    workspace: AgentChatWorkspace,
-    configuration: MaiConfiguration?,
-    availableProviders: [ProviderDescriptor],
-    toolGroups: [ToolGroupDefinition],
-    skills: [AgentSkill] = [],
-    themesDirectory: URL
-  ) -> [String] {
-    var values = [
+  static let commandCandidates = [
       "/alias", "/unalias ", "/help alias",
       "/recover", "/recover clear", "/help", "/help set", "/help reset", "/reset", "/exit", "/quit", "/set tool.approval yolo", "/set tool.approval ask",
       "/help shell", "/shell", "/shell local", "/help keys", "/help model",
@@ -213,7 +205,20 @@ extension MaiCLI {
       "/chat clear", "/project", "/project info", "/project list", "/project name ",
       "/project tint ", "/project tint none", "/project del ",
     ]
-    values += ["/longhelp"] + commandHelpTopics.flatMap { ["/help \($0)", "/longhelp \($0)"] }
+
+  static func completionCandidates(
+    workspace: AgentChatWorkspace,
+    configuration: MaiConfiguration?,
+    availableProviders: [ProviderDescriptor],
+    toolGroups: [ToolGroupDefinition],
+    skills: [AgentSkill] = [],
+    themesDirectory: URL
+  ) -> [String] {
+    var values = commandCandidates
+    values += commandHelpTopics.map { "/help \($0)" }
+    values += HelpIndex.shared.topics.compactMap { topic in
+      topic.path.contains(" ") ? "/help " + topic.path : nil
+    }
     values += ACPCatalog.agents.flatMap {
       ["/provider add acp \($0.id)", "/agent acp add \($0.id)"]
     }

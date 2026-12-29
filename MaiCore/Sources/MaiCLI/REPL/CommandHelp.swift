@@ -319,7 +319,7 @@ extension MaiCLI {
     Replace the example URL, YOUR_API_KEY, and MODEL with your settings.
     Use --api-key-file PATH to read a key from a file. Selections are saved.
     /provider list shows connections. Use /provider del ID after switching away.
-    /help provider shows quick setup. /longhelp provider covers all options.
+    /help provider shows quick setup. /help -t provider covers all options.
     /about shows this message again. https://github.com/trufae/pmai
     """#
 
@@ -351,7 +351,7 @@ extension MaiCLI {
     Ratings are saved in the chat and sent to the provider for stored completions.
     """
 
-  private static let commandHelpEntries: [(usage: String, summary: String)] = {
+  static let commandHelpEntries: [(usage: String, summary: String)] = {
     var entries: [(usage: String, summary: String)] = [
       ("/about", "Logo, version, and provider setup"),
       ("/agent [ACTION]", "Pick or manage saved agents"),
@@ -377,7 +377,7 @@ extension MaiCLI {
       ("/git", "Manage branches and worktrees and count changed lines"),
       ("/goal TASK", "Work toward a goal through delegation and review"),
       ("/good [INDEX|MESSAGE_ID]", "Rate an assistant reply positively"),
-      ("/help [COMMAND]", "List commands or show a quick reference"),
+      ("/help [-t] [TOPIC]", "Browse help or print details with -t"),
       ("/hey [TEXT]", "Interrupt and resend with TEXT, or send TEXT when idle"),
       ("/highlight [TEXT]", "Highlight matching text in the buffer"),
       ("/history [COMMAND]", "List, search, or delete saved inputs"),
@@ -387,7 +387,6 @@ extension MaiCLI {
       ("/job", "Manage running and saved processes"),
       ("/keys", "Show keyboard shortcuts"),
       ("/last", "Show the latest assistant reply"),
-      ("/longhelp [COMMAND]", "Show detailed usage and examples"),
       ("/mcp", "Manage MCP servers"),
       ("/memory", "Show, edit, learn, or scope project memory"),
       ("/model [FLAG] [MODEL]", "Select models or browse with /model list"),
@@ -432,7 +431,7 @@ extension MaiCLI {
     return entries.sorted { $0.usage < $1.usage }
   }()
 
-  private static let commandHelpAliases = [
+  static let commandHelpAliases = [
     "pwd": "cwd", "quit": "exit", "ui.toolcalls": "set ui.toolcalls",
   ]
   private static let commandHelpByName = Dictionary(uniqueKeysWithValues: commandHelpEntries.map {
@@ -456,13 +455,16 @@ extension MaiCLI {
     """
 
   static func showCommandHelp(_ argument: String, detailed: Bool, terminal: TerminalWriter) async {
+    let textOnly = argument == "-t" || argument.hasPrefix("-t ")
+    let detailed = detailed || textOnly
+    let argument = textOnly ? String(argument.dropFirst(2)).trimmingCharacters(in: .whitespaces) : argument
     let name = argument.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
     let topic = name.hasPrefix("/") ? String(name.dropFirst()) : name
-    if topic.isEmpty {
+    if topic.isEmpty || topic == "all" {
       if detailed {
         await terminal.line("""
-          Use /longhelp COMMAND for full syntax and examples, such as /longhelp provider.
-          /longhelp keys covers keyboard shortcuts. /longhelp shell covers input and shell syntax.
+          Use /help -t COMMAND for full syntax and examples, such as /help -t provider.
+          /help -t keys covers keyboard shortcuts. /help -t shell covers input and shell syntax.
           In buffer mode, commands such as /edit, /msg del, /chat use, /skills edit,
           and /theme use open a chooser when you omit the target. Press / to filter,
           Enter to select, or Escape to cancel. Press e to edit an editable item,
@@ -492,6 +494,10 @@ extension MaiCLI {
       summary = "/provider list shows connections, default models, and availability. The asterisk marks the active provider. Use /provider use ID to switch."
     default:
       guard let entry = commandHelpByName[canonical] else {
+        if let match = HelpIndex.shared.lookup(topic) {
+          await terminal.line(match.detail)
+          return
+        }
         await terminal.line("Unknown help topic '\(argument)'. Use /help to list commands.")
         return
       }
@@ -499,11 +505,11 @@ extension MaiCLI {
     }
     let toolCallHint = canonical == "set" || canonical == "tools"
       ? "\nSee /help ui.toolcalls to wrap tool-call arguments." : ""
-    let detailsHint = reference == nil || detailed ? "" : "\nSee /longhelp \(topic) for details."
+    let detailsHint = reference == nil || detailed ? "" : "\nSee /help -t \(topic) for details."
     await terminal.line(summary + toolCallHint + detailsHint)
   }
 
-  private static func detailedCommandHelp(_ topic: String) -> String? {
+  static func detailedCommandHelp(_ topic: String) -> String? {
     switch topic {
     case "about": return aboutMessage
     case "model": return modelHelp + "\n\n" + REPLModelListOptions.usage
@@ -514,6 +520,19 @@ extension MaiCLI {
     case "history": return REPLHistoryCommand.help
     case "alias", "unalias": return CommandAliasStore.help
     case "set": return setHelp
+    case "set ui.tools":
+      return """
+        /set ui.tools VALUE
+        all       Show complete results
+        relevant  Show relevant results
+        icons     Keep compact activity icons
+        live      Show temporary tool activity in buffer mode
+        working   Show a temporary working indicator in buffer mode
+        0         Hide result previews
+        N         Show the first N lines
+
+        Related: ui.toolcalls, ui.toolgroups, ui.thinking
+        """
     case "set ui.toolcalls": return toolCallDisplayHelp
     case "reset": return resetHelp
     case "provider": return providerLongHelp
@@ -560,11 +579,11 @@ extension MaiCLI {
       return """
         /help                   List commands
         /help COMMAND           Show a quick reference
-        /longhelp COMMAND       Show full syntax and examples
-        /longhelp provider add  Show provider setup options
+        /help -t COMMAND       Show full syntax and examples
+        /help -t provider add  Show provider setup options
 
-        COMMAND can include a leading slash. Try /longhelp keys for keyboard
-        shortcuts and /longhelp shell for input and redirection.
+        COMMAND can include a leading slash. Try /help -t keys for keyboard
+        shortcuts and /help -t shell for input and redirection.
         """
     default: return nil
     }
@@ -1374,7 +1393,7 @@ extension MaiCLI {
 
     A definition's tools are its own, whatever its depth in the tree: give a
     subagent its groups the same way. Named prompts are managed with /prompt.
-    /longhelp job explains process control, focus, queued messages, and tree states.
+    /help -t job explains process control, focus, queued messages, and tree states.
     /set delegation subagent lets an agent hand tool work to a child with the
     same tools. /set limits.maxSubagents and /set limits.maxSubagentDepth bound
     the process tree.
@@ -1498,7 +1517,7 @@ extension MaiCLI {
 
       Terminal theme:
         PMAI_THEME=NAME selects a built-in theme or a name in ~/.pmai/themes.
-        Use /longhelp theme to see the built-ins.
+        Use /help -t theme to see the built-ins.
 
       Ad-hoc provider defaults:
         PMAI_PROVIDER, PMAI_MODEL, PMAI_BASE_URL, and PMAI_API_KEY, or

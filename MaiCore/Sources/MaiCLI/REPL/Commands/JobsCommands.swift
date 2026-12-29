@@ -201,7 +201,7 @@ extension MaiCLI {
       /job clear               Delete finished processes and their saved chat records
 
     PIDs accept 4 or #4. Tree states include run, paused, queued, done, failed,
-    killed, stopped, blocked, approve?, and input?. /longhelp queue explains addressing.
+    killed, stopped, blocked, approve?, and input?. /help -t queue explains addressing.
     Pausing waits at runtime boundaries; killing requests cancellation.
     /job stop remains a compatibility alias for pause. /job kill aliases cancel.
     /job pause does not pause the main chat; Ctrl+C cancels its turn.

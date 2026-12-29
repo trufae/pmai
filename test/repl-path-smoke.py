@@ -171,7 +171,7 @@ def main():
             assert 'Hidden paths:          deny' in output, output
             assert all(title in output for title in ('Workspace', 'Defaults', 'Additional paths', 'Saved rules')), output
             assert 'Deny rules override' not in output and 'Shell commands and other tools' not in output, output
-            assert '/longhelp path — commands and policy details' in output, output
+            assert '/help -t path — commands and policy details' in output, output
             assert '\x1b[' not in output, output
             assert json.loads(config.read_text())['fileAccess']['rules'] == [], config.read_text()
 

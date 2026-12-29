@@ -256,7 +256,7 @@ def main():
             assert 'Jobs:' not in listing and 'Total:' not in listing, listing
         for help_text in run(('/longhelp agent', '/longhelp /agent'), split=True):
             assert '/job manages the processes' in help_text, help_text
-            assert '/longhelp job explains process control' in help_text, help_text
+            assert '/help -t job explains process control' in help_text, help_text
         for help_text in run(('/longhelp job', '/longhelp /job'), split=True):
             assert 'Job commands' in help_text, help_text
             for command in ('/job pause PID', '/job resume PID', '/job cancel PID [REASON]'):
@@ -284,7 +284,7 @@ def main():
         assert "Unknown help topic 'skill'" in unknown, unknown
         names = re.findall(r'(?m)^(/[a-z]+)\b', commands)
         assert '/stop' in names and '/retry' in names, names
-        assert '/longhelp' in names, names
+        assert '/longhelp' not in names and '/help' in names, names
         assert '/help shell' in commands and '/help keys' in commands, commands
         assert '$NAME [TEXT]' in commands, commands
         assert '<<WORD' not in commands and 'agent#PID' not in commands, commands
@@ -303,6 +303,11 @@ def main():
             assert 'Ctrl+R searches across chats' in keys and 'Ctrl+Z suspend' in keys, keys
             assert 'Unknown command.' not in keys and 'Unknown help topic' not in keys, keys
         assert '/skills prompt NAME [TEXT]' not in short and '/skills prompt NAME [TEXT]' in help_text
+
+        new_chat, scroll, keys = run(('/chat new?', '/help ui.scroll', '/help -t keys'), split=True)
+        assert '/chat new [TITLE]' in new_chat and 'Start a fresh chat' in new_chat, new_chat
+        assert 'mouse-wheel' in scroll, scroll
+        assert 'Keyboard shortcuts:' in keys, keys
 
         # Environment defaults can still bootstrap an installation once.
         bootstrap_home = root / 'bootstrap-user'

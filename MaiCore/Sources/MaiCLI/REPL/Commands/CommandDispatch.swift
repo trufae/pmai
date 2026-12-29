@@ -74,14 +74,14 @@ extension MaiCLI {
       return "Only the person at the REPL can manage project boxes."
     }
     if command.first == "/remote" {
-      return "Only the person at the REPL can pair, connect, or serve remote hosts. /longhelp remote describes the commands."
+      return "Only the person at the REPL can pair, connect, or serve remote hosts. /help -t remote describes the commands."
     }
     if command.first == "/scan" || (command.first == "/provider" && command.count == 2
       && (try? shellWords(command[1]))?.first?.lowercased() == "scan") {
-      return "Only the person at the REPL can start local provider discovery. /longhelp scan describes the command."
+      return "Only the person at the REPL can start local provider discovery. /help -t scan describes the command."
     }
     if command.first == "/project" {
-      return "Only the person at the REPL can switch or manage projects. /longhelp project describes the commands."
+      return "Only the person at the REPL can switch or manage projects. /help -t project describes the commands."
     }
     if command.first == "/cat" {
       return "Use the Files tools for local files or web_fetch for URLs."
@@ -207,7 +207,7 @@ extension MaiCLI {
     case "/cwd", "/pwd":
       await terminal.line(FileManager.default.currentDirectoryPath)
     case "/history":
-      await terminal.line("Input history is available at the REPL prompt. /longhelp history lists commands.")
+      await terminal.line("Input history is available at the REPL prompt. /help -t history lists commands.")
     #if os(macOS) || os(Linux)
     case "/box":
       await terminal.line(BoxCLI.help)
