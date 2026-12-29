@@ -308,7 +308,7 @@ package enum ToolResultPreview {
   package static func render(
     _ result: ToolResult, display: ToolResultDisplay, maxLineLength: Int = .max
   ) -> String {
-    guard display != .icons else { return "" }
+    guard !display.isTransient && display != .icons else { return "" }
     let lines = lineLimit(result, display: display)
     return render(result, maxLines: lines, maxLineLength: maxLineLength)
   }
@@ -318,7 +318,7 @@ package enum ToolResultPreview {
     switch display {
     case .all: return -1
     case .relevant: return result.isError || result.importance == .important ? -1 : 3
-    case .icons: return 0
+    case .icons, .live, .working: return 0
     case .lines(let count): return max(0, count)
     }
   }
@@ -327,7 +327,7 @@ package enum ToolResultPreview {
   /// clipped to the terminal width. Complete output keeps wrapping, because a
   /// clipped line could not be read anywhere else.
   package static func clipsToWidth(_ result: ToolResult, display: ToolResultDisplay) -> Bool {
-    display != .icons && lineLimit(result, display: display) >= 0
+    !display.isTransient && display != .icons && lineLimit(result, display: display) >= 0
   }
 
   package static func render(

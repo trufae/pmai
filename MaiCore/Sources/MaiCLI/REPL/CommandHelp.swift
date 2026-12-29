@@ -859,7 +859,8 @@ extension MaiCLI {
 
     Calls start with a short purpose when the model supplies one.
     Use any positive line count. Each source line can wrap onto several rows.
-    /set ui.tools controls result previews. Its icons mode shows calls as icons.
+    /set ui.tools controls result previews. In buffer mode, icons shows one emoji row per activity.
+    Use live for the current action or working for just “working...”. Both disappear when done.
     """
 
   static let setHelp: String = """
@@ -925,7 +926,7 @@ extension MaiCLI {
       /set ui.fgitalic COLOR       Add color to Markdown italic text (none disables color)
       /set ui.tableborders BOOL    Draw table frames and separators (on/off; default off)
       /set ui.toolgroups <on|off>     Collapse consecutive tools into clickable summaries (enables buffer mode)
-      /set ui.tools <all|relevant|icons|N>  Full results, relevant previews, emoji rows, or first N lines (0 hides them)
+      /set ui.tools <all|relevant|icons|live|working|N>  Result previews, icons, temporary status, or N lines
       /set ui.toolcalls <truncate|first|N>  Clip arguments (default) or wrap their first N source lines
                                    See /help ui.toolcalls for examples. Buffer mode also updates earlier calls.
       /set ui.thinking MODE        activity (default) shows “Thinking…” and keeps full

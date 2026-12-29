@@ -34,6 +34,33 @@ func terminalIconRows() {
   }
 }
 
+@Test("Temporary activity clears without losing tool details or the final answer")
+func terminalTemporaryActivity() {
+  var buffer = TerminalOutputBuffer(framesActivity: true)
+  buffer.configureTools(.live)
+  let call = ToolCall(id: "read", name: "files_read", arguments: .object([:]), purpose: "Check config")
+  let read = buffer.appendTool(call: call, result: nil)
+  #expect(buffer.workingRow(width: 40).text.contains("Check config"))
+  buffer.configureTools(.working)
+  #expect(buffer.workingRow(width: 40).text.contains("working..."))
+  buffer.appendTool(call: nil, result: .init(callID: "read", text: "saved result"), to: read)
+  let thought = buffer.appendThinking("checking")
+  buffer.finishThinking(thought)
+  buffer.appendTool(call: .init(id: "patch", name: "files_patch", arguments: .object([:])),
+    result: .init(callID: "patch", text: "patched"))
+  buffer.appendReply("answer")
+  for mode in [ToolResultDisplay.working, .live] {
+    buffer.configureTools(mode)
+    #expect(buffer.visibleRows(width: 40, height: 10).joined() == "answer")
+    var view = TerminalOutputBuffer()
+    view.updateView(from: buffer, selection: .tools(nil))
+    #expect(view.visibleRows(width: 40, height: 10).joined().contains("saved result"))
+  }
+  buffer.configureTools(.icons)
+  #expect(buffer.visibleRows(width: 40, height: 10) == ["📖🩹", "answer", ""])
+  #expect(buffer.visibleRows(width: 3, height: 10).first == "📖…")
+}
+
 @Test("Iconlog includes each call once across replies and ignores results and preview limits")
 func terminalIconLog() {
   var buffer = TerminalOutputBuffer()

@@ -473,13 +473,19 @@ public enum ToolResultDisplay: Codable, Equatable, Sendable, CustomStringConvert
   case all
   case relevant
   case icons
+  case live
+  case working
   case lines(Int)
+
+  package var isTransient: Bool { self == .live || self == .working }
 
   public init?(setting: String) {
     switch setting.lowercased() {
     case "all": self = .all
     case "relevant": self = .relevant
     case "icons": self = .icons
+    case "live": self = .live
+    case "working": self = .working
     default:
       guard let count = Int(setting), count >= 0 else { return nil }
       self = .lines(count)
@@ -491,6 +497,8 @@ public enum ToolResultDisplay: Codable, Equatable, Sendable, CustomStringConvert
     case .all: "all"
     case .relevant: "relevant"
     case .icons: "icons"
+    case .live: "live"
+    case .working: "working"
     case .lines(let count): String(max(0, count))
     }
   }
@@ -505,7 +513,7 @@ public enum ToolResultDisplay: Codable, Equatable, Sendable, CustomStringConvert
       self = value
     } else {
       throw DecodingError.dataCorruptedError(
-        in: container, debugDescription: "Expected all, relevant, icons, or a nonnegative line count.")
+        in: container, debugDescription: "Expected all, relevant, icons, live, working, or a nonnegative line count.")
     }
   }
 
@@ -513,8 +521,7 @@ public enum ToolResultDisplay: Codable, Equatable, Sendable, CustomStringConvert
     var container = encoder.singleValueContainer()
     switch self {
     case .all: try container.encode(-1)
-    case .relevant: try container.encode("relevant")
-    case .icons: try container.encode("icons")
+    case .relevant, .icons, .live, .working: try container.encode(description)
     case .lines(let count): try container.encode(max(0, count))
     }
   }

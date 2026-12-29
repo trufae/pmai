@@ -656,11 +656,17 @@ terminal width with `…`, so the preview stays one screen row per shown line
 however narrow the terminal is, and the remaining count shows as `… 3 more lines`
 (or `…+3` when the width is too small for the words).
 
-`/set ui.tools icons` replaces consecutive tool calls and results with a compact
-emoji row in classic and buffer modes. Buffer mode also redraws retained calls;
-`ui.toolgroups` does not collapse these rows into a text summary. Emoji rows wrap
-to fit the terminal without splitting an icon. Switch to `ui.tools all` to inspect
-retained results and errors. `/view iconlog` collects the selected conversation's
+For a quieter conversation, `/set ui.tools live` shows the current tool's
+purpose or a short call preview. Between calls it shows *working...*.
+`/set ui.tools working` keeps just *working...* throughout the turn. Both
+enable buffer mode, hide Activity boxes, and clear the line when work ends.
+Use `/view tools` for full details or switch back to `/set ui.tools all`
+to restore the activity in the conversation.
+
+`/set ui.tools icons` shows one unboxed emoji row per activity in buffer
+mode. An ellipsis marks calls beyond the available width. In classic mode,
+consecutive tool icons wrap at the terminal edge.
+`/view iconlog` collects the selected conversation's
 retained calls into one continuous emoji sequence, wrapping as needed, with the
 usual independent scrolling and live updates. `/tools full`, `/tools show GROUP`, and
 `/tools show TOOL` display the same icons as a legend. Built-ins have distinct

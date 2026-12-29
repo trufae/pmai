@@ -891,6 +891,7 @@ actor TerminalWriter {
       bufferToolCalls[context.runID, default: [:]][call.id] = block
       return
     }
+    if tools.isTransient { return }
     let preview = ToolCallPreview.render(call, display: ui.toolCalls)
     if tools == .icons {
       if updating { return }
@@ -940,7 +941,7 @@ actor TerminalWriter {
     }
     let wasIcon = iconToolCalls[context.runID]?.remove(result.callID) != nil
     if iconToolCalls[context.runID]?.isEmpty == true { iconToolCalls[context.runID] = nil }
-    if wasIcon { return }
+    if wasIcon || tools.isTransient { return }
     if tools == .icons {
       toolIcon(ToolIcon.emoji(for: ""), context: context)
       return

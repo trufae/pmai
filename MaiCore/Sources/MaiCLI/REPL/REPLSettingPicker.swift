@@ -88,7 +88,7 @@ struct REPLSettingPicker {
       let levels = ["default", "auto", "off"] + ReasoningEffort.names.dropFirst(2)
       return "Levels: \(levels.joined(separator: " · ")). Optional guidance follows the level."
     case "ui.toolcalls": return "truncate · first · positive line count"
-    case "ui.tools": return "all · relevant · icons · non-negative line count"
+    case "ui.tools": return "all · relevant · icons · live · working · non-negative line count"
     case "ui.editor": return "Editor command · none uses the default editor"
     case "ui.highlight": return "Text to highlight · none clears the highlight"
     case "ui.fgbold", "ui.fgitalic": return "Color name or RGB value · none clears the color"

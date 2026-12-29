@@ -13,6 +13,8 @@ func toolResultDisplayConfiguration() throws {
     (#"{"tools":0}"#, .lines(0)),
     (#"{"tools":"relevant"}"#, .relevant),
     (#"{"tools":"icons"}"#, .icons),
+    (#"{"tools":"live"}"#, .live),
+    (#"{"tools":"working"}"#, .working),
     (#"{"tools":7,"toolResultLines":0}"#, .lines(7)),
     (#"{"toolResultLines":-1}"#, .all),
     (#"{"toolResultLines":-20}"#, .all),
@@ -29,7 +31,7 @@ func toolResultDisplayConfiguration() throws {
     #expect(try JSONDecoder().decode(ConfiguredTerminalUI.self, from: saved) == ui)
     let object = try #require(JSONSerialization.jsonObject(with: saved) as? [String: Any])
     #expect(object["toolResultLines"] == nil)
-    if expected == .relevant || expected == .icons {
+    if expected == .relevant || expected == .icons || expected.isTransient {
       #expect(object["tools"] as? String == expected.description)
     } else {
       #expect(object["tools"] is Int)

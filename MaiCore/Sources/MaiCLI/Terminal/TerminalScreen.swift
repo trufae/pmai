@@ -329,10 +329,19 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     }
   }
 
+  private var showsWorkingRow: Bool {
+    guard ui.tools.isTransient else { return false }
+    if let pid = chatTabs.subtabs.focused {
+      return chatTabs.subtabs.agents.first { $0.pid == pid }?.status == .working
+    }
+    return chatTabs.tabs.first { $0.id == chatTabs.selected }?.status == .working
+  }
+
   func setChatTabs(_ tabs: [TerminalChatTabs.Tab], selected: UUID, subtabs: TerminalChatTabs.AgentTabs) {
     lock.withLock {
       guard tabs != chatTabs.tabs || selected != chatTabs.selected || subtabs != chatTabs.subtabs else { return }
       let previousOrigin = contentOrigin
+      let wasWorking = showsWorkingRow
       let previousTab = chatTabs.selected
       let changedTab = previousTab != selected
       if changedTab, let previousTab { rememberView(in: previousTab, open: true) }
@@ -349,7 +358,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
         }
       }
       guard active, ui.mode == .buffer else { return }
-      if previousOrigin != contentOrigin {
+      if previousOrigin != contentOrigin || wasWorking != showsWorkingRow {
         redrawBuffer()
       } else {
         drawChatTabs()
@@ -2462,7 +2471,11 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       transcript.configureExcluding(selection == .all ? nil : selection)
       transcript.configureHighlight(ui.highlight)
       width = paneContentWidth(inView: false)
-      return transcript.visibleTextRows(width: width, height: outputHeight, pinToolGroups: true)
+      let working = showsWorkingRow && transcript.isFollowing && outputHeight > 1
+      var rows = transcript.visibleTextRows(
+        width: width, height: outputHeight - (working ? 1 : 0), pinToolGroups: true)
+      if working { rows.append(transcript.workingRow(width: width)) }
+      return rows
     }
     lines += Array(repeating: .placeholder(), count: max(0, outputHeight - lines.count))
     let column = outputColumn + (ui.scrollbar < 0 ? outputColumns - width : 0)

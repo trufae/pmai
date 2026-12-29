@@ -329,6 +329,7 @@ struct TerminalOutputBuffer {
     configureExcluding(nil)
     if selection != .all { configureToolGroups(false) }
     if selection == .thinking { configureThinking(.full) }
+    if case .tools = selection, tools.isTransient { configureTools(.all) }
     // Preserve this pane's layout caches and anchor until the source changes.
     projection = (source.identity, source.revision, selection)
   }
@@ -542,7 +543,8 @@ struct TerminalOutputBuffer {
   func activityHeader(at row: Int) -> Int? {
     guard selection == .all, visibleRows.indices.contains(row) else { return nil }
     let position = visibleRows[row].position
-    return position.glyph == 0 && activityFrames[position.line] != nil ? position.line : nil
+    guard position.glyph == 0, let frame = activityFrames[position.line] else { return nil }
+    return tools == .icons && frame.title == nil ? nil : position.line
   }
 
   mutating func toggleActivityFrame(row: Int) -> Bool {
@@ -586,8 +588,11 @@ struct TerminalOutputBuffer {
     guard tools != display else { return }
     let bridged = groupsAcrossThinking
     tools = display
+    // A compact activity can also contain reasoning and interim replies.
+    for index in lines.indices where lines[index].activityStart != nil || toolBlocks[index] != nil {
+      invalidateLine(index)
+    }
     if bridged != groupsAcrossThinking { rebuildToolGroups() }
-    for index in toolBlocks.keys { invalidateLine(index) }
   }
 
   mutating func configureToolCalls(_ display: ToolCallDisplay) {
@@ -632,8 +637,19 @@ struct TerminalOutputBuffer {
     expandedToolGroups.formIntersection(toolGroupEnds.keys)
   }
 
+  func workingRow(width: Int) -> Row {
+    var label = "working..."
+    if tools == .live, let index = runningTools.max(), let call = toolBlocks[index]?.call {
+      label = call.displayPurpose ?? String(ToolCallPreview.render(call, display: .truncate).dropFirst(2))
+    }
+    let text = TerminalToolBlock.truncatedCall(TerminalListPicker.singleLine(label), width: width)
+    let style = TerminalThemeStyle.resolve(TerminalThemeStyle.thinkingForeground.marker, ui: colors)
+    return .placeholder(style + "\u{1B}[3m" + text + Self.reset)
+  }
+
   var hasRunningToolSummary: Bool {
-    runningTools.contains { index in
+    guard !tools.isTransient, tools != .icons else { return false }
+    return runningTools.contains { index in
       groupTools || lines[index].activityStart.flatMap { activityFrames[$0] }?.isExpanded == false
     }
   }
@@ -954,6 +970,19 @@ struct TerminalOutputBuffer {
   }
 
   private mutating func activityRows(_ index: Int, start: Int, frame: ActivityFrame, width: Int) -> [Row] {
+    if frame.title == nil {
+      if tools.isTransient { return [] }
+      if tools == .icons {
+        guard index == start else { return [] }
+        let icons = (start...frame.end).compactMap { member -> String? in
+          guard !isExcluded(member), let block = toolBlocks[member] else { return nil }
+          return ToolIcon.emoji(for: block.call?.name ?? "")
+        }.joined()
+        guard !icons.isEmpty else { return [] }
+        return [Row(position: Position(line: start, glyph: 0),
+          text: TerminalToolBlock.truncatedCall(icons, width: width))]
+      }
+    }
     let decorated = width >= 6
     // Reasoning-only frames open on request. Frames with tools open automatically
     // and keep each completed preview at the configured size.
@@ -1592,6 +1621,7 @@ struct TerminalOutputBuffer {
     var leading = 0
     if selection == .all, height >= 2, let first = paintedTop, !first.isActivityFooter,
       let start = lines[first.line].activityStart, let frame = activityFrames[start], frame.isExpanded,
+      tools != .icons || frame.title != nil,
       let header = wrappedLine(start, width: width).first
     {
       rows[0] = header

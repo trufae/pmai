@@ -780,10 +780,11 @@ extension MaiCLI {
       ui.toolCalls = value
     } else if key == "ui.tools" {
       guard let value = ToolResultDisplay(setting: parts[1]) else {
-        await terminal.line("Usage: /set ui.tools <all|relevant|icons|N>")
+        await terminal.line("Usage: /set ui.tools <all|relevant|icons|live|working|N>")
         return
       }
       ui.tools = value
+      if value.isTransient { ui.mode = .buffer }
       await terminal.configureTools(value)
     } else if key == "ui.line" {
       guard let mode = TerminalInputLineMode(rawValue: parts[1].lowercased()) else {

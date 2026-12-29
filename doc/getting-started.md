@@ -133,6 +133,12 @@ to three result lines per expanded call, or `/set ui.tools 0` for call details
 only. The status bar shows the current prompt's elapsed time at the right,
 including time spent awaiting approval.
 
+For less clutter, try `/set ui.tools live` for the current action or
+`/set ui.tools working` for a single italic *working...* line. Both enable
+buffer mode and remove the line when the turn ends. You can still inspect
+the calls with `/view tools`. To keep one row of icons per activity without
+a box, use `/set ui.tools icons` in buffer mode.
+
 By default, the status bar shows only “Thinking…” while reasoning arrives.
 Activity keeps each complete passage between tool calls. Use
 `/set ui.thinking activity` to select this mode and enable buffer mode.
