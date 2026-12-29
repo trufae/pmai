@@ -577,10 +577,19 @@ extension MaiCLI {
     case "path": return pathHelp
     case "help", "longhelp":
       return """
-        /help                   List commands
-        /help COMMAND           Show a quick reference
-        /help -t COMMAND       Show full syntax and examples
-        /help -t provider add  Show provider setup options
+        /help or /?            Browse commands in buffer mode, list them in classic mode
+        /??                    Alphabetical index
+        /help COMMAND          Inspect a command, e.g. /help chat new
+        /help WORD             Search in buffer mode, e.g. /help scroll
+        /chat?                 Browse chat commands. /chat?? opens the full reference
+        /set ui.tools?         Inspect a setting and its accepted values
+        /help -t COMMAND       Print full syntax and examples in any mode
+        /help -t provider add  Print provider setup options
+
+        Press F1 while typing a command for contextual help. In the browser, / searches,
+        arrows or j/k move, Enter opens, Esc goes back and q closes outside search.
+        Tab prepares a command for editing. On a setting, v lists available choices,
+        e prepares /set and r prepares /reset. Review the draft before sending.
 
         COMMAND can include a leading slash. Try /help -t keys for keyboard
         shortcuts and /help -t shell for input and redirection.
@@ -647,6 +656,7 @@ extension MaiCLI {
 
   static let keysHelp: String = """
     Keyboard shortcuts:
+      F1 opens contextual help in buffer mode. Tab inserts a command without running it.
       Shift+Enter adds a line (Alt+Enter or Ctrl+J where the terminal sends Enter for it)
       A paste keeps its lines · Enter sends the whole text
       /set ui.line multi wraps input; single shows one scrolling row with a line counter

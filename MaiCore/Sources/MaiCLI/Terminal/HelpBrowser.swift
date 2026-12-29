@@ -1,7 +1,7 @@
 import Foundation
 import MaiCore
 
-/// Navigation state is local to the dialog. Only Tab returns a draft to the editor.
+/// Navigation stays inside the dialog. Actions can only prepare an editable draft.
 struct HelpBrowser: Sendable {
   typealias Topic = HelpIndex.Topic
 
@@ -78,12 +78,71 @@ struct HelpBrowser: Sendable {
     return topic.command + " "
   }
 
-  init?(_ argument: String, detailed: Bool, settings: [String], profile: SessionProfile? = nil) {
+  /// Keep an ordinary draft or free-form argument intact. Only a command
+  /// name or a recognized partial path can be replaced by Tab.
+  static func context(_ prefix: String, ui: ConfiguredTerminalUI) -> (browser: Self, replacePrefix: Bool) {
+    var browser = HelpBrowser(settings: MaiCLI.uiSettings(ui), profile: nil)
+    guard prefix.hasPrefix("/"), !prefix.contains("\n") else { return (browser, false) }
+    var path = String(prefix.dropFirst()).trimmingCharacters(in: .whitespaces)
+    if path.hasPrefix("help ") { path = String(path.dropFirst(5)) }
+    if path.isEmpty { return (browser, true) }
+    if let topic = index.lookup(path) {
+      browser.open(topic, detailed: false)
+      return (browser, true)
+    }
+    let partial = path.lowercased()
+    if index.topics.contains(where: { $0.key.hasPrefix(partial) }) {
+      browser.search(path)
+      return (browser, true)
+    }
+    var words = path.split(separator: " ")
+    while !words.isEmpty {
+      words.removeLast()
+      if let topic = index.lookup(words.joined(separator: " ")) {
+        browser.open(topic, detailed: false)
+        break
+      }
+    }
+    return (browser, false)
+  }
+
+  var settingKey: String? {
+    guard let key = page.selected?.setting, current[key.lowercased()] != nil else { return nil }
+    return key
+  }
+
+  private var values: [String] {
+    guard let key = settingKey, let value = current[key.lowercased()] else { return [] }
+    switch key {
+    case "ui.tools": return ["all", "relevant", "icons", "live", "working", "0"]
+    case "ui.toolcalls": return ["truncate", "first", "5"]
+    case "voice.provider": return []
+    default:
+      return REPLSettingPicker(line: key + " = " + value, ui: .init())?
+        .choices(voiceBackends: [], providerIDs: []) ?? []
+    }
+  }
+
+  mutating func showValues() {
+    guard let key = settingKey, let topic = page.selected, !values.isEmpty else { return }
+    let items = values.map { value in
+      Topic(path: topic.path + " " + value, summary: value == current[key.lowercased()] ? "● Current" : value,
+        detail: topic.detail)
+    }
+    history.append(page)
+    page = Page("Help › " + key + " › Values", items)
+  }
+
+  private init(settings: [String], profile: SessionProfile?) {
     self.profile = profile
     for line in settings {
       guard let gap = line.range(of: " = ") else { continue }
       current[line[..<gap.lowerBound].lowercased()] = TerminalListPicker.singleLine(String(line[gap.upperBound...]))
     }
+  }
+
+  init?(_ argument: String, detailed: Bool, settings: [String], profile: SessionProfile? = nil) {
+    self.init(settings: settings, profile: profile)
     if argument.isEmpty { return }
     if argument == "all" { page = Page("Help › All commands", Self.roots); return }
     if let topic = Self.index.lookup(argument) {
@@ -220,7 +279,8 @@ struct HelpBrowser: Sendable {
     let count = page.rows.count
     let position = page.reading ? "\(page.offset + 1)/\(page.lastOffset + 1)" : "\(count == 0 ? 0 : page.picker.position)/\(count)"
     let heading = page.query.map { "Help / " + $0 + "▏" } ?? page.picker.title
-    let footer = page.reading ? "↑↓ Scroll · Tab Insert · Esc Back · q Close"
+    let settingActions = (values.isEmpty ? "" : "v Values · ") + "e Edit · r Reset · Tab Insert · Esc Back"
+    let footer = page.reading ? (settingKey == nil ? "↑↓ Scroll · Tab Insert · Esc Back · q Close" : settingActions)
       : searching ? "↑↓ Move · Enter Open · Tab Insert · Esc Back"
       : "/ Search · Enter Open · Tab Insert · ? Details · Esc Back · q Close"
     return (heading + "   " + position, footer, lines)

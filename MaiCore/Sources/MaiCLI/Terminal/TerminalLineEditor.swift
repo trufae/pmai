@@ -254,7 +254,7 @@ final class TerminalLineEditor {
     case backTab
     case switchAgent(REPLAgentSwitch)
     case switchTab(REPLTabSelection)
-    case editDraft
+    case editDraft, help
     case exitREPL
     case mouse(TerminalMouseEvent)
     /// Shift+Enter or Alt+Enter: a line break inside the input.
@@ -440,6 +440,9 @@ final class TerminalLineEditor {
           else {
             switch text {
             case "q": return nil
+            case "e" where help.settingKey != nil: return help.insertion
+            case "r": if let key = help.settingKey { return "/reset " + key }
+            case "v": help.showValues()
             case "/": help.search("")
             case "j": help.move(1)
             case "k": help.move(-1)
@@ -1139,6 +1142,20 @@ final class TerminalLineEditor {
           guard byte >= 32 else { continue }
           insert(readCharacter(startingWith: byte))
         }
+      case .help:
+        guard tracksPromptUpdates, !activePrompt.isModal, continuationPrompt == nil,
+          let screen = surface as? TerminalScreen, screen.isBufferMode else { continue }
+        let prefix = String(decoding: bytes[..<cursor], as: UTF8.self)
+        let context = HelpBrowser.context(prefix, ui: ui)
+        if let command = readHelp(context.browser, on: screen, cancelled: { false }) {
+          if context.replacePrefix {
+            remove(0..<cursor)
+            cursor = 0
+          }
+          insert(Array(command.utf8))
+        } else {
+          redraw(prompt: prompt, bytes: bytes, cursor: cursor)
+        }
       case .editDraft:
         wantsExternalEditor = true
         surface?.acceptInput(styled: "")
@@ -1336,6 +1353,7 @@ final class TerminalLineEditor {
       case 1, 7: return .home
       case 4, 8: return .end
       case 3: return .delete
+      case 11: return .help
       case 5: return .pageUp
       case 6: return .pageDown
       case 200: return .paste(readPastedBytes())
@@ -1381,6 +1399,7 @@ final class TerminalLineEditor {
     case UInt8(ascii: "B"): shifted ? .globalHistory(older: false) : .down
     case UInt8(ascii: "C"): .right
     case UInt8(ascii: "D"): .left
+    case UInt8(ascii: "P"): .help
     case UInt8(ascii: "H"): .home
     case UInt8(ascii: "F"): .end
     default: nil
@@ -1429,6 +1448,7 @@ final class TerminalLineEditor {
       if held == 1 { return .backTab }
       return held == 0 ? .byte(9) : .ignored
     case 127, 8: return .byte(127)
+    case 57364: return .help
     case 57349: return .delete
     case 57350: return .left
     case 57351: return .right
@@ -1594,7 +1614,7 @@ final class TerminalLineEditor {
           historyIndex: state.matchIndex,
           cursor: previousCharacterStart(in: selection, before: selection.count))
       case .right, .up, .down, .globalHistory, .home, .end, .delete, .newline, .paste, .backTab,
-        .switchAgent, .editDraft, .escape, .ignored:
+        .switchAgent, .editDraft, .help, .escape, .ignored:
         return .accepted(
           line: selection,
           historyIndex: state.matchIndex,

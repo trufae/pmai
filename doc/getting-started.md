@@ -88,6 +88,10 @@ to jump to a topic. A second question mark opens the full reference directly.
 Only known command paths use this shortcut. Questions in ordinary messages
 and free-form arguments stay literal.
 
+Press F1 while typing a command to look it up without submitting your draft.
+On a setting, press v for available choices, e to prepare an edit, or r to
+prepare a reset. Review the command in the prompt before pressing Enter.
+
 Press `/` to search across commands, settings and shortcuts, or start with
 `/help scroll`. Move with arrows or j/k, press Enter to open a topic and Esc
 to go back. Tab inserts the selected command for editing without running it.
