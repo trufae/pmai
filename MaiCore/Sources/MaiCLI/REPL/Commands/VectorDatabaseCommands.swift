@@ -32,7 +32,10 @@ extension MaiCLI {
       context: context, additionalAllowedURLs: await access.all())
     files.pathAccessPolicy = access.policy
     files.projectHomeURL = access.home.rootURL
-    let tool = MaiVectorDatabaseTool(configuration: files)
+    var tool = MaiVectorDatabaseTool(configuration: files)
+    let progress = action == "index" ? await terminal.indexProgress() : nil
+    tool.indexProgress = progress
+    defer { progress?(0, 0) }
     do {
       let result = try await tool.call(
         arguments: .object(args),

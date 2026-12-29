@@ -7,6 +7,7 @@ import MaiDocuments
 public struct MaiVectorDatabaseTool: AgentTool {
   public static let name = "vdb"
   public let configuration: MaiFileWorkspaceConfiguration
+  package var indexProgress: (@Sendable (Int, Int) -> Void)?
   private let store: MaiVectorDatabaseStore
   private let embeddingProvider: (any MaiVectorEmbeddingProvider)?
   public var definition: ToolDefinition { Self.toolDefinition }
@@ -177,8 +178,12 @@ public struct MaiVectorDatabaseTool: AgentTool {
     var skipped: [String] = []
     var indexed = 0
     var unchanged = 0
-    for file in files {
+    for (offset, file) in files.enumerated() {
       try Task.checkCancellation()
+      // Count files inspected, including unchanged and unsupported documents.
+      if offset == 0 || offset * 100 / files.count != (offset - 1) * 100 / files.count {
+        indexProgress?(offset, files.count)
+      }
       let source = workspace.vectorSource(file)
       present.insert(source)
       let text: String
@@ -235,6 +240,7 @@ public struct MaiVectorDatabaseTool: AgentTool {
     let database = try await store.replace(
       at: url, with: incoming, removingSources: replaced.union(removed),
       embeddingSpace: embeddingProvider?.identifier)
+    if !files.isEmpty { indexProgress?(files.count, files.count) }
     return ToolOutput(
       content: [
         .text(

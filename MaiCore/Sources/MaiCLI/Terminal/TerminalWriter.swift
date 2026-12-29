@@ -129,6 +129,14 @@ actor TerminalWriter {
     terminalOutput && REPLRedirection.current == nil && ui.meters != .off
   }
 
+  func indexProgress() -> (@Sendable (Int, Int) -> Void)? {
+    guard showsMeters, let screen, screen.isBufferMode else { return nil }
+    let id = UUID()
+    return { [weak screen] done, total in
+      screen?.updateIndexProgress(id: id, done: done, total: total)
+    }
+  }
+
   func metered(_ label: String, used: Double?, remaining: Bool = false) -> String {
     guard showsMeters, let used, used.isFinite else { return label }
     let width = ui.meters.width(available: outputColumns - TerminalLineEditor.displayWidth(of: label) - 2)

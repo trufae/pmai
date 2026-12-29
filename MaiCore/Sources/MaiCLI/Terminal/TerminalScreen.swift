@@ -53,6 +53,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
   private var voiceConversation: String?
   private var voiceParentConversation: String?
   private var statusText = ""
+  private var indexing: (id: UUID, done: Int, total: Int)?
   // One-based cells of the visible position labels, excluding clipped hints.
   private var statusPositionCells: Range<Int>?
   private var viewPositionCells: Range<Int>?
@@ -2895,6 +2896,16 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     writeFixedRows(out)
   }
 
+  func updateIndexProgress(id: UUID, done: Int, total: Int) {
+    lock.withLock {
+      guard total > 0 || indexing?.id == id else { return }
+      indexing = total > 0 ? (id, done, total) : nil
+      guard active, dialog == nil else { return }
+      drawStatusLine()
+      placeCaret()
+    }
+  }
+
   private func drawStatusLine() {
     let width = statusColumns
     let menu = statusCompletionMenu
@@ -2926,7 +2937,15 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     let hints = selectionHint + scrollHint
     let labelWidth = max(0, leftWidth - Self.displayWidth(prefix))
     let thinking = menu == nil ? thinkingStatus(width: labelWidth - Self.displayWidth(hints)) : nil
-    let label = Self.truncated(hints + (thinking ?? String(statusText.dropFirst())) + " ", width: labelWidth)
+    var message = thinking ?? String(statusText.dropFirst())
+    if let indexing, ui.meters != .off {
+      message = " Indexing \(indexing.done)/\(indexing.total)"
+      let cells = ui.meters.width(available: labelWidth - Self.displayWidth(hints + message) - 2, preferred: 24)
+      if cells > 0 {
+        message += " " + ui.meterStyle.bar(Double(indexing.done) / Double(indexing.total), width: cells)
+      }
+    }
+    let label = Self.truncated(hints + message + " ", width: labelWidth)
     statusPositionCells = nil
     if menu == nil, !indicator.isEmpty, label.hasPrefix(selectionHint + " " + indicator) {
       let start = 1 + Self.displayWidth(prefix + selectionHint + " ")
