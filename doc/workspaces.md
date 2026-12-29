@@ -77,7 +77,7 @@ In a local checkout, `/git commit` asks the configured compaction model, or
 the current model, to select files and write a commit message from the Git
 status and diff excerpts. The command commits staged changes as staged along
 with the files it selects. Git uses the repository's usual hooks and settings.
-Both `/git help` and `/longhelp git` show the full command reference.
+Both `/git help` and `/git??` show the full command reference.
 
 `/git status` shows how far the current branch is ahead of or behind its
 locally recorded upstream. It lists staged, unstaged, untracked, and conflicted

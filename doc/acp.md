@@ -179,7 +179,7 @@ In the REPL, these are the two setup commands:
 /model opencode::opencode/big-pickle
 ```
 
-Run `/provider add acp` to see all built-in names and `/longhelp provider add`
+Run `/provider add acp` to see all built-in names and `/help provider add`
 for setup options.
 
 Use the model IDs returned by `/model list`. Agents with no model catalog expose
