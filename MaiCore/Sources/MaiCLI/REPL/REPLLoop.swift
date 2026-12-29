@@ -1085,6 +1085,21 @@ extension MaiCLI {
       return false
     }
 
+    private func browseHelp(_ argument: String, detailed: Bool) async -> Bool {
+      guard canShowPicker, loop.readerParked, loop.addressedCommand == nil,
+        argument != "-t", !argument.hasPrefix("-t ") else { return false }
+      let settings = try? await currentSetSettings(profile: session.profile, configuration: configuration,
+        runtime: runtime, approvalHandler: services.approvalHandler)
+      guard let browser = HelpBrowser(argument, detailed: detailed, settings: settings ?? [],
+        profile: session.profile) else { return false }
+      let draft = await presentDialog { editor, screen, cancelled in
+        editor.readHelp(browser, on: screen, cancelled: cancelled)
+      }
+      if let draft { editor.recoverInput(draft) }
+      await releaseIfIdle(workspace: workspace)
+      return true
+    }
+
     private func pickSetting(previous: TerminalListPicker?) async -> String? {
       guard let lines = await settingsForDisplay(
         profile: session.profile, configuration: configuration, runtime: runtime,
@@ -5277,6 +5292,10 @@ extension MaiCLI {
       _ text: String, promptShortcut: Bool, bareShortcut: Bool, echo: inout String?
     ) async -> Bool {
       let (name, submittedArgument) = splitSlashCommand(text)
+      if name == "/help" || name == "/longhelp" || name == "/keys",
+        await browseHelp(name == "/keys" ? "keys" : submittedArgument, detailed: name == "/longhelp") {
+        return false
+      }
       guard let argument = await resolveCommandArgument(
         name, submittedArgument: submittedArgument, promptShortcut: promptShortcut)
       else { return false }

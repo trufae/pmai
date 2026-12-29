@@ -400,6 +400,64 @@ final class TerminalLineEditor {
     return read()
   }
 
+  func readHelp(_ browser: HelpBrowser, on screen: TerminalScreen,
+    cancelled: @escaping () -> Bool) -> String? {
+    readDialog(.help(browser), on: screen, cancelled: cancelled) {
+      while let key = readKey(), !cancelled(), var help = screen.activeHelp {
+        switch key {
+        case .byte(3), .refreshPrompt, .exitREPL: return nil
+        case .byte(26): screen.suspendProcess()
+        case .resize:
+          drawnSize = Self.terminalSize()
+          screen.resizedIfNeeded()
+          continue
+        case .mouse(let event): screen.helpMouse(event, browser: &help)
+        case .byte(9):
+          if let command = help.insertion { return command }
+        case .up: help.move(-1)
+        case .down: help.move(1)
+        case .pageUp: help.move(-1, pages: true)
+        case .pageDown: help.move(1, pages: true)
+        case .home: help.move(-Int.max / 2)
+        case .end: help.move(Int.max / 2)
+        case .right, .byte(13), .byte(10): help.openSelection()
+        case .left, .escape:
+          if !help.back() { return nil }
+        case .byte(8), .byte(127):
+          if help.searching && !help.query.isEmpty { help.search(String(help.query.dropLast())) }
+          else if !help.back() { return nil }
+        case .byte(21): help.search("")
+        default:
+          let text: String
+          switch key {
+          case .byte(let byte) where byte >= 32:
+            text = String(decoding: readCharacter(startingWith: byte), as: UTF8.self)
+          case .text(let bytes), .paste(let bytes):
+            text = String(decoding: bytes, as: UTF8.self).components(separatedBy: .controlCharacters).joined(separator: " ")
+          default: continue
+          }
+          if help.searching { help.search(help.query + text) }
+          else {
+            switch text {
+            case "q": return nil
+            case "/": help.search("")
+            case "j": help.move(1)
+            case "k": help.move(-1)
+            case "g": help.move(-Int.max / 2)
+            case "G": help.move(Int.max / 2)
+            case "h": if !help.back() { return nil }
+            case "l": help.openSelection()
+            case "?": help.openSelection(details: true)
+            default: continue
+            }
+          }
+        }
+        guard screen.showDialog(.help(help)) else { return nil }
+      }
+      return nil
+    }
+  }
+
   private func handlePicker(
     on screen: TerminalScreen, selectionChanged: ((Int?) -> Void)?, cancelled: () -> Bool
   ) -> TerminalDialogResult<TerminalListPicker.Choice>? {

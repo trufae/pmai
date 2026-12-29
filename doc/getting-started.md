@@ -52,7 +52,7 @@ See the [Antigravity demo](acp.md#antigravity-demo) and
 The [Claude guide](claude.md) covers installation, model selection, reasoning
 effort, and disabling commit attribution.
 Use `/provider list` to list connections and `/provider del ID` to remove an unused
-one. `/help provider` gives a quick reference and `/longhelp provider` shows
+one. `/help provider` opens the provider reference and `/help -t provider` prints
 setup options, credentials, and examples.
 
 ```sh
@@ -78,8 +78,25 @@ stdout contains only the final reply. It also works in the REPL and with redirec
 
 In Vim, select lines and press `m` to choose a prompt, review the reply, and apply
 it. Use `pmai --vim update` to refresh the integration or `pmai --vim uninstall`
-to remove it. In the REPL, use `/help` for the command list, `/help COMMAND` for
-a quick reference, and `/longhelp COMMAND` for syntax and examples.
+to remove it.
+
+## Exploring commands
+
+In buffer mode, `/help` or `/?` opens the help browser. Use `/??` for an
+alphabetical list. Try `/chat?`, `/chat new?`, `/set ui.?`, or `/set ui.tools?`
+to jump to a topic. A second question mark opens the full reference directly.
+Only known command paths use this shortcut. Questions in ordinary messages
+and free-form arguments stay literal.
+
+Press `/` to search across commands, settings and shortcuts, or start with
+`/help scroll`. Move with arrows or j/k, press Enter to open a topic and Esc
+to go back. Tab inserts the selected command for editing without running it.
+Press q outside the search field to close. Wide terminals show a live preview.
+Page Up and Page Down scroll long documentation.
+
+Classic mode, pipes and redirects use text. Use `/help -t chat` to print the
+full reference in any mode, or `/help -t chat > chat.txt` to save it.
+Existing scripts can still use `/longhelp`.
 
 ## Incognito chats
 

@@ -2085,6 +2085,21 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     }
   }
 
+  var activeHelp: HelpBrowser? {
+    lock.withLock {
+      guard case .help(let browser) = dialog else { return nil }
+      return browser
+    }
+  }
+
+  func helpMouse(_ event: TerminalMouseEvent, browser: inout HelpBrowser) {
+    lock.withLock {
+      let frame = dialogFrame
+      guard (frame.column..<(frame.column + frame.width)).contains(event.column) else { return }
+      browser.mouse(event, row: event.row - frame.row - 1, column: event.column - frame.column - 1)
+    }
+  }
+
   var activePicker: TerminalListPicker? {
     lock.withLock {
       guard case .list(let picker) = dialog else { return nil }
@@ -2197,6 +2212,10 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
 
     let (heading, footer, lines): (String, String, [String])
     switch dialog {
+    case .help(var browser):
+      (heading, footer, lines) = browser.render(width: innerWidth, height: height - 2,
+        style: style, highlight: highlight, fill: { fill($0, to: $1) })
+      self.dialog = .help(browser)
     case .list(var picker):
       let feedbackRows = picker.feedback == nil ? 0 : 1
       let visible = picker.visibleItems(height: height - 2 - feedbackRows)

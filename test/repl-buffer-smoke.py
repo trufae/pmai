@@ -958,6 +958,8 @@ def main(binary):
                 wait_for('> ')
                 send('/help ui.toolc\t\r')
                 wait_for('Use any positive line count.')
+                send('q')
+                wait_for('> ')
                 send('/set ui.toolc\t\t\r')
                 wait_for('Set ui.toolcalls = 5.')
                 send('/exit\r')

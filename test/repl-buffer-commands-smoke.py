@@ -115,6 +115,23 @@ else:
                 assert 'effort = low' in output(), (count, output())
                 assert '/set effort' not in output(), (count, output())
                 if count == 8:
+                    # Inspecting a destructive command must leave history intact.
+                    send('/chat clear?\r')
+                    wait('Help › /chat clear')
+                    send('q')
+                    barrier('help-close')
+                    assert read_chat(saved)['messages'] == fixture
+                    assert 'Clear the conversation and restore' not in output(), output()
+                    send('/help\r')
+                    wait('All commands')
+                    send('/scroll')
+                    wait('Help / scroll')
+                    send('\t\r')
+                    wait('ui.scroll = 1')
+                    send('/set ui.tools?\r')
+                    wait('Hide result previews')
+                    send('q')
+                    barrier('help-settings')
                     # A confirmation is visible temporarily, but isn't part of
                     # the chat when the command's current value is queried.
                     send('/set ui.scroll 3\r')
