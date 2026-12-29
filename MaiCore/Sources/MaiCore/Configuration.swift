@@ -641,7 +641,6 @@ public struct ConfiguredTerminalUI: Codable, Equatable, Sendable {
   /// Render assistant replies as styled markdown in the REPL.
   public var markdown: Bool
   /// Draw frames and separators around terminal Markdown tables.
-  public var quiet: Bool
   public var tableBorders: Bool
   /// Show results, a fixed number of leading lines, or compact tool icons.
   public var tools: ToolResultDisplay
@@ -695,7 +694,6 @@ public struct ConfiguredTerminalUI: Codable, Equatable, Sendable {
     italicForeground: String = "magenta",
     bold: Bool = false,
     markdown: Bool = true,
-    quiet: Bool = true,
     tableBorders: Bool = false,
     tools: ToolResultDisplay = .lines(0),
     toolCalls: ToolCallDisplay = .truncate,
@@ -741,7 +739,6 @@ public struct ConfiguredTerminalUI: Codable, Equatable, Sendable {
     self.italicForeground = italicForeground
     self.bold = bold
     self.markdown = markdown
-    self.quiet = quiet
     self.tableBorders = tableBorders
     self.tools = tools
     self.toolCalls = toolCalls
@@ -789,7 +786,6 @@ public struct ConfiguredTerminalUI: Codable, Equatable, Sendable {
     case italicForeground = "fgitalic"
     case bold
     case markdown
-    case quiet
     case tableBorders = "tableborders"
     case tools
     case toolCalls = "toolcalls"
@@ -865,7 +861,6 @@ public struct ConfiguredTerminalUI: Codable, Equatable, Sendable {
         String.self, forKey: .italicForeground)) ?? "magenta",
       bold: (try? container.decodeIfPresent(Bool.self, forKey: .bold)) ?? false,
       markdown: (try? container.decodeIfPresent(Bool.self, forKey: .markdown)) ?? true,
-      quiet: (try? container.decodeIfPresent(Bool.self, forKey: .quiet)) ?? true,
       tableBorders: (try? container.decodeIfPresent(Bool.self, forKey: .tableBorders)) ?? false,
       tools: (try? container.decodeIfPresent(
         ToolResultDisplay.self, forKey: .tools))

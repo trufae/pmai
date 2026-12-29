@@ -148,7 +148,7 @@ extension MaiCLI {
         try await SystemClipboard.write(result.text)
         destination = "the clipboard"
       }
-      await terminal.line(
+      await terminal.confirmation(
         "Copied \(subject) (\(result.text.count) characters) to \(destination).")
     } catch is CancellationError {
       // The foreground command reports cancellation after releasing the input.

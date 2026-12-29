@@ -129,7 +129,6 @@ extension MaiCLI {
       "/set ui.markdown on", "/set ui.markdown off",
       "/set ui.fgbold ", "/set ui.fgbold none",
       "/set ui.fgitalic ", "/set ui.fgitalic none",
-      "/set ui.quiet on", "/set ui.quiet off",
       "/set ui.tableborders on", "/set ui.tableborders off",
       "/set ui.color dark", "/set ui.color light",
       "/set ui.mode classic", "/set ui.mode buffer",

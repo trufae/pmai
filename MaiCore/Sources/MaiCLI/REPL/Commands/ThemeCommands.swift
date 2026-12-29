@@ -70,7 +70,7 @@ extension MaiCLI {
         try draft.save(to: URL(fileURLWithPath: configurationPath))
         configuration = draft
         await terminal.configureColors(draft.ui)
-        await terminal.line("Applied theme '\(parts[1])'.")
+        await terminal.confirmation("Applied theme '\(parts[1])'.")
       }
     } catch {
       await terminal.line("error: \(error.localizedDescription)", to: .standardError)
@@ -111,7 +111,7 @@ extension MaiCLI {
       try draft.save(to: URL(fileURLWithPath: configurationPath))
       configuration = draft
       await terminal.configureColors(draft.ui)
-      await terminal.line(
+      await terminal.confirmation(
         "Set theme color \(key) = \(TerminalTheme.value(key, in: draft.ui) ?? "none").")
     } catch {
       await terminal.line("error: \(error.localizedDescription)", to: .standardError)

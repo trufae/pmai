@@ -64,7 +64,7 @@ def main(binary):
                             'toolNames': ['files_patch', 'files_read'], 'toolGroupNames': [],
                             'retry': {'attempts': 0}}],
                 'approvals': {'mode': 'yolo'}, 'memory': {'enabled': False},
-                'use': {'plan': False}, 'ui': {'quiet': False, 'mode': 'buffer', 'thinking': 'full'},
+                'use': {'plan': False}, 'ui': {'mode': 'buffer', 'thinking': 'full'},
             }))
             (root / 'file.txt').write_text('OLD_LINE\n')
             subprocess.run(['git', 'init', '-q'], cwd=root, check=True)

@@ -172,10 +172,11 @@ terminal updates existing previews in buffer mode. This setting is saved;
 `ui.tools` controls result visibility separately, and `ui.tools icons` keeps calls
 as icons.
 
-Buffer mode hides slash command echoes and routine setting confirmations by
-default. Queries such as `/set ui.scroll` still show the current value.
-Use `/set ui.quiet off` to see commands and confirmations in the transcript
-or `/set ui.quiet on` to hide them again. Classic mode is unchanged.
+In buffer mode, slash commands stay out of the conversation. Up to three
+recent confirmations appear in the upper-right corner of the chat for four
+seconds each. Click the box to dismiss them. Queries such as `/set ui.scroll`
+and errors remain in the transcript. Classic mode and redirects keep the
+regular text output.
 
 `/tools` lists groups in an aligned table with shared mode and call-count columns;
 `/tools full` adds each group's individual tools. Terminal Markdown tables are

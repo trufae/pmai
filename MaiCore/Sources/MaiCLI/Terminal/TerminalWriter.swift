@@ -800,16 +800,19 @@ actor TerminalWriter {
 
   @TaskLocal static var dialogFeedback: (@Sendable (String) -> Void)?
 
-  var quietBuffer: Bool {
-    ui.quiet && screen?.isBufferMode == true && !capturesOutput && REPLRedirection.current == nil
+  var interactiveBuffer: Bool {
+    screen?.isBufferMode == true && !capturesOutput && REPLRedirection.current == nil
   }
 
-  func settingConfirmation(_ value: String) {
-    if quietBuffer {
-      Self.dialogFeedback?(value)
-    } else {
-      line(value)
+  func confirmation(_ value: String) {
+    if interactiveBuffer, let screen {
+      if let feedback = Self.dialogFeedback {
+        feedback(value)
+        return
+      }
+      if screen.showNotification(value) { return }
     }
+    line(value)
   }
 
   func line(_ value: String = "", to handle: FileHandle = .standardOutput) {

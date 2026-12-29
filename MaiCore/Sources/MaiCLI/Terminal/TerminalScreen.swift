@@ -160,6 +160,8 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
   private var nextToolBlock = 0
   private var paintedOutputRows: [String] = []
   private var paintedOutputOrigin = 0
+  private var notifications: [(text: String, expires: DispatchTime)] = []
+  private var notificationFrame: (rows: Range<Int>, columns: Range<Int>)?
   private var lastOutputDraw: UInt64 = 0
   private struct Panes: OptionSet {
     let rawValue: Int
@@ -252,6 +254,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       self.ui = ui
       if ui.scrollbar != previousUI.scrollbar { scrollbarDrag = nil }
       if ui.mode != .buffer {
+        notifications.removeAll()
         textSelection = nil
         dialog = nil
         view = nil
@@ -411,6 +414,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
   ) {
     lock.withLock {
       guard selectedConversation != id else { return }
+      notifications.removeAll()
       selectedConversation = id
       evictArchivedConversations()
       scrollbarDrag = nil
@@ -895,6 +899,12 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     lock.withLock {
       guard active, ui.mode == .buffer else { return }
       refreshSize()
+      if case .press = event.action, let frame = notificationFrame,
+        frame.rows.contains(event.row), frame.columns.contains(event.column) {
+        notifications.removeAll()
+        drawMainRows()
+        return
+      }
       // Mouse hit-testing must use the viewport after any queued wheel reports.
       if !pendingScrollDraw.isEmpty { drawScrollFrame() }
       switch event.action {
@@ -1309,6 +1319,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     refreshSize()
     setCursorHidden(false)
     if view?.source == .diffs || view?.source == .jobs { stopViewTask() }
+    notifications.removeAll()
     resizeTimer?.cancel()
     resizeTimer = nil
     #if !os(Windows)
@@ -1774,7 +1785,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       caretRow = 0
       caretColumn = 0
       guard active else { return }
-      let hideCommand = ui.mode == .buffer && ui.quiet && userMessage.map(TerminalOutputBuffer.isCommand) == true
+      let hideCommand = ui.mode == .buffer && userMessage.map(TerminalOutputBuffer.isCommand) == true
       if let userMessage {
         if !hideCommand { transcript.appendUserMessage(userMessage) }
       } else if let styled {
@@ -1883,6 +1894,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       guard active else { return }
       refreshSize()
       if clearOutput {
+        notifications.removeAll()
         outputConversation.clearOutput()
       }
       if ui.mode == .buffer {
@@ -2459,7 +2471,69 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     drawMainRows()
   }
 
+  /// Keep confirmations outside the transcript, including its selection and search data.
+  func showNotification(_ value: String) -> Bool {
+    lock.withLock {
+      guard active, ui.mode == .buffer, isOutputVisible, outputHeight > 0, outputColumns >= 12 else {
+        return false
+      }
+      let text = TerminalListPicker.singleLine(value)
+      let expires = DispatchTime.now() + .seconds(4)
+      notifications.removeAll { $0.text == text }
+      notifications.insert((text, expires), at: 0)
+      if notifications.count > 3 { notifications.removeLast() }
+      drawMainRows()
+      DispatchQueue.global().asyncAfter(deadline: expires) { [weak self] in
+        self?.expireNotifications()
+      }
+      return true
+    }
+  }
+
+  private func expireNotifications() {
+    lock.withLock {
+      let now = DispatchTime.now()
+      guard let last = notifications.last, last.expires <= now else { return }
+      notifications.removeAll { $0.expires <= now }
+      if active, ui.mode == .buffer { drawMainRows() }
+    }
+  }
+
+  // Compose the overlay into the row cache so moving or removing it repaints
+  // the underlying chat, even if none of the transcript text has changed.
+  private func overlayNotifications(on lines: inout [String], column: Int, width: Int) {
+    guard !notifications.isEmpty, width >= 12, !hasTextSelection else { return }
+    let bordered = lines.count >= 5
+    let visible = notifications.prefix(min(lines.count, bordered ? lines.count - 2 : 1))
+    let maxWidth = min(68, width - 2)
+    let inner = min(maxWidth - 6, visible.map { Self.displayWidth($0.text) }.max() ?? 0)
+    let left = column + width - inner - 7
+    let top = outputOrigin + (lines.count >= 8 ? 1 : 0)
+    let background = TerminalLineEditor.backgroundColorCode(ui.backgroundLine)
+    func style(_ foreground: String) -> String {
+      guard bufferColorsEnabled else { return Self.reset }
+      let codes = [background, TerminalLineEditor.foregroundColorCode(foreground)].compactMap { $0 }
+      return Self.reset + "\u{1B}[\(codes.joined(separator: ";"))m"
+    }
+    let accent = style(ui.successForeground)
+    let body = style(ui.foreground)
+    let edge = String(repeating: "─", count: inner + 4)
+    var box = [String]()
+    if bordered { box.append(accent + "╭" + edge + "╮") }
+    for item in visible {
+      let text = Self.truncated(item.text, width: inner)
+      let padding = String(repeating: " ", count: max(0, inner - Self.displayWidth(text)))
+      box.append(accent + "│ ✓ " + body + text + padding + accent + " │")
+    }
+    if bordered { box.append(accent + "╰" + edge + "╯") }
+    notificationFrame = (top..<(top + box.count), left..<(left + inner + 6))
+    for (offset, line) in box.enumerated() {
+      lines[top - outputOrigin + offset] += move(row: top + offset, column: left) + line + Self.reset
+    }
+  }
+
   private func drawMainRows() {
+    notificationFrame = nil
     guard outputHeight > 0 else {
       paintedOutputRows = []
       outputTextPane = nil
@@ -2491,6 +2565,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
           columns: outputColumns, width: width, bar: bar)
       }
     }
+    overlayNotifications(on: &visible, column: column, width: width)
     var out = ""
     let origin = outputOrigin
     for (index, text) in visible.enumerated() {

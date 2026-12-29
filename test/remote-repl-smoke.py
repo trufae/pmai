@@ -541,7 +541,7 @@ def run():
                                 "toolNames": ["run_shell"]}],
                     "toolSources": [{"id": "standard", "kind": "standard-tools",
                                      "options": {"tools": ["run_shell"]}}],
-                    "approvals": {"mode": "yolo"}, "ui": {"mode": "buffer", "quiet": False},
+                    "approvals": {"mode": "yolo"}, "ui": {"mode": "buffer"},
                     "use": {"plan": False}}
         config.write_text(json.dumps(settings))
         pairing_picker(root, config)
@@ -800,7 +800,7 @@ def run_tunnel_modes(lan_address):
         root = Path(directory).resolve()
         home = root / "home"
         config = root / "pmai.json"
-        config.write_text(json.dumps({"defaultAgent": "main", "ui": {"quiet": False},
+        config.write_text(json.dumps({"defaultAgent": "main",
             "providers": [{"id": "hello", "kind": "hello"}],
             "agents": [{"id": "main", "provider": "hello", "model": "hello"}]}))
         bin_dir = root / "bin"

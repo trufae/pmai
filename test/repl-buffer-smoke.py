@@ -103,7 +103,7 @@ def main(binary):
                             'toolNames': ['files_read'], 'toolGroupNames': [], 'retry': {'attempts': 0}}],
                 'approvals': {'mode': 'yolo'},
                 'memory': {'enabled': False}, 'use': {'plan': False},
-                'ui': {'quiet': False, 'mode': 'buffer'},
+                'ui': {'mode': 'buffer'},
             }))
             tool_path = 'tool-' + 'abcdefghij' * 8 + '-output.txt'
             (root / tool_path).write_text(''.join(f'TOOL_ROW{i}\n' for i in range(8)))
@@ -708,7 +708,7 @@ def main(binary):
                         send(f'\x1b[<0;{start};2M\x1b[<0;{start};2m')
                         wait_until(lambda: scrollbar.get(2) == '44', 'scrollbar at top')
                         send(f'\x1b[<0;{end};{rows-2}M\x1b[<0;{end};{rows-2}m')
-                        wait_until(lambda: f'Set ui.scrollbar = {width}.' in '\n'.join(output()), 'bottom')
+                        wait_until(lambda: 'STEP_ROW69' in '\n'.join(output()), 'bottom')
                     else:
                         assert not scrollbar_spans, scrollbar_spans
                         previous = output()

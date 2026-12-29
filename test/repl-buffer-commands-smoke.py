@@ -115,18 +115,17 @@ else:
                 assert 'effort = low' in output(), (count, output())
                 assert '/set effort' not in output(), (count, output())
                 if count == 8:
-                    send('/set ui.quiet on\r')
+                    # A confirmation is visible temporarily, but isn't part of
+                    # the chat when the command's current value is queried.
                     send('/set ui.scroll 3\r')
+                    wait('Set ui.scroll = 3.')
                     send('/set ui.scroll\r')
-                    barrier('quiet')
+                    barrier('scroll-query')
                     assert 'ui.scroll = 3' in output(), output()
                     assert '/set ui.scroll' not in output() and 'Set ui.scroll' not in output(), output()
-                    assert 'Unknown setting' not in output(), output()
-                    send('/set ui.quiet off\r')
-                    send('/set ui.scroll 1\r')
-                    barrier('verbose')
-                    assert '/set ui.scroll 1' in output() and 'Set ui.scroll = 1.' in output(), output()
-                    send('/set ui.quiet on\r')
+                    send('/set ui.scroll 1 > confirmation.txt\r')
+                    barrier('redirect')
+                    assert (root / 'confirmation.txt').read_text().strip() == 'Set ui.scroll = 1.'
                     # Terminal filters are retained, including slow ones; elapsed
                     # time alone must not switch to an interactive screen.
                     start = len(captured)
