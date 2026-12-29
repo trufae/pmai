@@ -343,7 +343,7 @@ path.write_text('Edited in editor: ' + path.read_text())
                        | ({'isPinned': True} if index in (0, 70) else {})
                        for index in range(80)])
                 settings = json.loads(config.read_text())
-                config.write_text(json.dumps(settings | {'ui': {'mode': mode}}))
+                config.write_text(json.dumps(settings | {'ui': {'quiet': False, 'mode': mode}}))
                 master, slave = pty.openpty()
                 fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack('HHHH', 40, 120, 0, 0))
                 terminal_env = env | {'TERM': 'xterm-256color'}

@@ -140,6 +140,7 @@ def main():
             root = Path(directory)
             config = root / 'config.json'
             config.write_text(json.dumps({
+                'ui': {'quiet': False},
                 'defaultAgent': 'main',
                 'providers': [{'id': name, 'kind': 'openAICompatible',
                                'baseURL': f'http://127.0.0.1:{server.server_port}/{name}/v1'}

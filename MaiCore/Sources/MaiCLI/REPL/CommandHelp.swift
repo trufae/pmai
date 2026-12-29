@@ -916,6 +916,7 @@ extension MaiCLI {
       /set ui.wrap MODE           word (default) or char for the buffered transcript
       /set ui.color MODE          dark (default) or light: filter theme choices and previews
       /set ui.mode MODE           classic or buffer (default): scroll with Page Up/Down and mouse wheel
+      /set ui.quiet BOOL         Hide slash command echoes and routine setting confirmations in buffer mode (default on)
       /set ui.scroll N            Lines per mouse-wheel event in buffer mode (default 1)
       /set ui.highlight WORD      Highlight literal matches; none clears (also /highlight WORD)
       /set ui.scrollbar N         Scrollbar width: positive right, negative left, 0 hidden (default 0)

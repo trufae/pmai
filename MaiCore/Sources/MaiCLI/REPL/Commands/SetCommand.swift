@@ -203,7 +203,7 @@ extension MaiCLI {
         try await runtime.register(provider, replacingExisting: true)
         configuration = draft
         await listSettings(httpSettings(provider: session.profile.provider, configuration: draft), terminal: terminal)
-        await terminal.line("Saved for provider '\(draft.providers[index].id)'; applies to the next request.")
+        await terminal.settingConfirmation("Saved for provider '\(draft.providers[index].id)'; applies to the next request.")
       } catch {
         await terminal.line("error: \(error.localizedDescription)", to: .standardError)
       }
@@ -285,7 +285,7 @@ extension MaiCLI {
         try await runtime.register(provider, replacingExisting: true)
         configuration = draft
         await listSettings(acpSettings(provider: session.profile.provider, configuration: draft), terminal: terminal)
-        await terminal.line(key == "acp.timeout"
+        await terminal.settingConfirmation(key == "acp.timeout"
           ? "Saved for provider '\(draft.providers[index].id)'; applies to new requests with a fresh timeout."
           : "Saved for provider '\(draft.providers[index].id)'; applies to the next request with a new ACP session.")
       } catch {
@@ -315,7 +315,7 @@ extension MaiCLI {
           }
           configuration = draft
         }
-        await terminal.line("awake = \(enabled ? "on" : "off")")
+        await terminal.settingConfirmation("awake = \(enabled ? "on" : "off")")
       } catch {
         await terminal.line("error: \(error.localizedDescription)", to: .standardError)
       }
@@ -362,7 +362,7 @@ extension MaiCLI {
           }
         }
       }
-      await terminal.line("airplane = \(enabled ? "on ✈ (internet tools disabled)" : "off")")
+      await terminal.settingConfirmation("airplane = \(enabled ? "on ✈ (internet tools disabled)" : "off")")
       return
     }
     if key == "export" || key == "export." {
@@ -393,7 +393,7 @@ extension MaiCLI {
       do {
         try draft.save(to: URL(fileURLWithPath: configurationPath))
         configuration = draft
-        await terminal.line("Set \(key) = \(enabled ? "on" : "off").")
+        await terminal.settingConfirmation("Set \(key) = \(enabled ? "on" : "off").")
       } catch {
         await terminal.line("error: \(error.localizedDescription)", to: .standardError)
       }
@@ -440,7 +440,7 @@ extension MaiCLI {
         let log = enabled ? try AgentDebugLog(url: selectedURL) : nil
         try await approvalHandler.saveDebugFile(destination)
         if enabled { await runtime.configureDebugLog(log) }
-        await terminal.line("debugfile = \(selectedURL.path)")
+        await terminal.settingConfirmation("debugfile = \(selectedURL.path)")
       } catch {
         await terminal.line("error: \(error.localizedDescription)", to: .standardError)
       }
@@ -471,7 +471,7 @@ extension MaiCLI {
         configuration = draft
         session.redactor = await runtime.contentRedactor(sessionID: session.sessionID)
         await terminal.configureRedactor(session.redactor)
-        await terminal.line("redact = \(mode.rawValue)")
+        await terminal.settingConfirmation("redact = \(mode.rawValue)")
       } catch {
         await terminal.line("error: \(error.localizedDescription)", to: .standardError)
       }
@@ -492,8 +492,8 @@ extension MaiCLI {
         let log = enabled ? try AgentDebugLog(url: await approvalHandler.debugLogURL()) : nil
         try await approvalHandler.saveDebugEnabled(enabled)
         await runtime.configureDebugLog(log)
-        await terminal.line("debug = \(enabled ? "true" : "false")")
-        if enabled { await terminal.line("Log: \(await approvalHandler.debugLogURL().path)") }
+        await terminal.settingConfirmation("debug = \(enabled ? "true" : "false")")
+        if enabled { await terminal.settingConfirmation("Log: \(await approvalHandler.debugLogURL().path)") }
       } catch {
         await terminal.line("error: \(error.localizedDescription)", to: .standardError)
       }
@@ -657,7 +657,7 @@ extension MaiCLI {
           session: session, configuration: &configuration,
           configurationPath: configurationPath, runtime: runtime, terminal: terminal)
       }
-      await terminal.line("tool.systemone = \(enabled)")
+      await terminal.settingConfirmation("tool.systemone = \(enabled)")
       return
     }
     if ["tool.auto", "tools.auto", "tool.automatic"].contains(key) {
@@ -674,7 +674,7 @@ extension MaiCLI {
       _ = await persistAgentProfile(
         session: session, configuration: &configuration, configurationPath: configurationPath,
         runtime: runtime, terminal: terminal)
-      await terminal.line("tool.auto = \(enabled)")
+      await terminal.settingConfirmation("tool.auto = \(enabled)")
       return
     }
     if toolProxyKeys.contains(key) {
@@ -712,7 +712,7 @@ extension MaiCLI {
       await terminal.line("Use /theme color \(key.dropFirst(3)) [VALUE].")
       return
     }
-    let booleanKeys = ["ui.markdown", "ui.tableborders", "ui.broadcast", "ui.toolgroups"]
+    let booleanKeys = ["ui.quiet", "ui.markdown", "ui.tableborders", "ui.broadcast", "ui.toolgroups"]
     let countKeys = ["ui.tools", "ui.toolcalls", "ui.scroll", "ui.scrollbar", "ui.usagewarn"]
     let levelKeys = ["ui.subagents", "ui.thinking", "ui.color", "ui.mode", "ui.line", "ui.wrap"]
     if key == "ui.title" {
@@ -724,6 +724,10 @@ extension MaiCLI {
       emphasisColorKeys.contains(key) || booleanKeys.contains(key) || countKeys.contains(key)
         || levelKeys.contains(key) || textKeys.contains(key)
     else {
+      if await terminal.quietBuffer {
+        await terminal.line("Unknown setting '\(parts[0])'. Use /set to list settings.")
+        return
+      }
       await terminal.line(
         "Unknown setting '\(parts[0])'. Available settings: debug, debugfile, airplane, effort, effort_model, thinking_budget, http.transport, acp.timeout, acp.context, acp.prompt, tool.approval, delegation, tool.calling, tool.proxy, tool.systemone, limits.maxToolCalls, limits.maxModelTurns, limits.maxSubagents, limits.maxSubagentDepth, limits.maxTotalTokens, limits.maxSeconds, limits.runTimeoutSeconds, retry.attempts, retry.delay, ctx.compact, ctx.background, ctx.recent, ctx.sources, ctx.window, ctx.strategy, \((textKeys + booleanKeys + countKeys + levelKeys).joined(separator: ", ")), export.tools, export.thinking, redact, use.agentsmd, use.plan, subagents.strategy"
       )
@@ -837,6 +841,8 @@ extension MaiCLI {
         if enabled { ui.mode = .buffer }
       } else if key == "ui.broadcast" {
         ui.broadcast = enabled
+      } else if key == "ui.quiet" {
+        ui.quiet = enabled
       } else if key == "ui.tableborders" {
         ui.tableBorders = enabled
       } else {
@@ -856,7 +862,7 @@ extension MaiCLI {
       configuration = draft
       await terminal.configureColors(ui)
       if key == "ui.editor" { configureEditor(ui.editor) }
-      await terminal.line("Set \(displayedKey) = \(uiSetting(key, in: ui)).")
+      await terminal.settingConfirmation("Set \(displayedKey) = \(uiSetting(key, in: ui)).")
     } catch {
       await terminal.line("error: \(error.localizedDescription)", to: .standardError)
     }

@@ -29,7 +29,7 @@ def main():
             'agents': [{'id': 'smoke', 'provider': 'offline', 'model': 'hello',
                         'toolGroupNames': [], 'enabled': True}],
             'memory': {'enabled': False, 'scope': 'project'},
-            'ui': {'mode': 'classic'},
+            'ui': {'quiet': False, 'mode': 'classic'},
             'use': {'plan': False},
         }))
         editor = root / 'editor.py'

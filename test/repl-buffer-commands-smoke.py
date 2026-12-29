@@ -113,8 +113,20 @@ else:
                 send('/set effort\r')
                 barrier('effort')
                 assert 'effort = low' in output(), (count, output())
-                assert '/set effort' in output(), (count, output())
+                assert '/set effort' not in output(), (count, output())
                 if count == 8:
+                    send('/set ui.quiet on\r')
+                    send('/set ui.scroll 3\r')
+                    send('/set ui.scroll\r')
+                    barrier('quiet')
+                    assert 'ui.scroll = 3' in output(), output()
+                    assert '/set ui.scroll' not in output() and 'Set ui.scroll' not in output(), output()
+                    assert 'Unknown setting' not in output(), output()
+                    send('/set ui.quiet off\r')
+                    send('/set ui.scroll 1\r')
+                    barrier('verbose')
+                    assert '/set ui.scroll 1' in output() and 'Set ui.scroll = 1.' in output(), output()
+                    send('/set ui.quiet on\r')
                     # Terminal filters are retained, including slow ones; elapsed
                     # time alone must not switch to an interactive screen.
                     start = len(captured)

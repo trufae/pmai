@@ -103,7 +103,7 @@ def main(binary):
                             'toolNames': ['files_read'], 'toolGroupNames': [], 'retry': {'attempts': 0}}],
                 'approvals': {'mode': 'yolo'},
                 'memory': {'enabled': False}, 'use': {'plan': False},
-                'ui': {'mode': 'buffer'},
+                'ui': {'quiet': False, 'mode': 'buffer'},
             }))
             tool_path = 'tool-' + 'abcdefghij' * 8 + '-output.txt'
             (root / tool_path).write_text(''.join(f'TOOL_ROW{i}\n' for i in range(8)))

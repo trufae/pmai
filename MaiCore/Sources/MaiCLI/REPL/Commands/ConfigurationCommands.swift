@@ -427,7 +427,7 @@ extension MaiCLI {
     }
     session.touch()
     guard configuration != nil, configurationPath != nil else {
-      await terminal.line("Set tool.proxy = \(value) for this chat.")
+      await terminal.settingConfirmation("Set tool.proxy = \(value) for this chat.")
       return
     }
     if await persistAgentProfile(
@@ -437,7 +437,7 @@ extension MaiCLI {
       runtime: runtime,
       terminal: terminal)
     {
-      await terminal.line("Set tool.proxy = \(value) for agent '\(session.profile.agentID)'.")
+      await terminal.settingConfirmation("Set tool.proxy = \(value) for agent '\(session.profile.agentID)'.")
     }
   }
 
@@ -461,7 +461,7 @@ extension MaiCLI {
     session.profile.context = mode
     session.touch()
     guard configuration != nil, configurationPath != nil else {
-      await terminal.line("Set \(parts[0]) = \(mode.rawValue) for this chat.")
+      await terminal.settingConfirmation("Set \(parts[0]) = \(mode.rawValue) for this chat.")
       return
     }
     if await persistAgentProfile(
@@ -471,7 +471,7 @@ extension MaiCLI {
       runtime: runtime,
       terminal: terminal)
     {
-      await terminal.line(
+      await terminal.settingConfirmation(
         "Set \(parts[0]) = \(mode.rawValue) for agent '\(session.profile.agentID)'.")
     }
   }
@@ -501,7 +501,7 @@ extension MaiCLI {
     guard var draft = configuration, let configurationPath,
       let index = draft.agents.firstIndex(where: { $0.id == session.profile.agentID })
     else {
-      await terminal.line("Set tool.calling = \(strategy.rawValue) for this chat.")
+      await terminal.settingConfirmation("Set tool.calling = \(strategy.rawValue) for this chat.")
       return
     }
     draft.agents[index].toolCallingStrategy = strategy
@@ -509,7 +509,7 @@ extension MaiCLI {
       try draft.save(to: URL(fileURLWithPath: configurationPath))
       try await runtime.register(agent: session.profile.agentDefinition, replacingExisting: true)
       configuration = draft
-      await terminal.line(
+      await terminal.settingConfirmation(
         "Set tool.calling = \(strategy.rawValue) for agent '\(session.profile.agentID)'.")
     } catch {
       await terminal.line(
@@ -659,7 +659,7 @@ extension MaiCLI {
     guard var draft = configuration, let configurationPath,
       let index = draft.agents.firstIndex(where: { $0.id == session.profile.agentID })
     else {
-      await terminal.line(
+      await terminal.settingConfirmation(
         (["Set delegation = \(mode.rawValue) for this chat."] + notes).joined(separator: " "))
       return
     }
@@ -669,7 +669,7 @@ extension MaiCLI {
       try draft.save(to: URL(fileURLWithPath: configurationPath))
       try await runtime.register(agent: session.profile.agentDefinition, replacingExisting: true)
       configuration = draft
-      await terminal.line(
+      await terminal.settingConfirmation(
         (["Set delegation = \(mode.rawValue) for agent '\(session.profile.agentID)'."] + notes)
           .joined(separator: " "))
     } catch {
@@ -747,14 +747,14 @@ extension MaiCLI {
     guard var draft = configuration, let configurationPath,
       let index = draft.agents.firstIndex(where: { $0.id == session.profile.agentID })
     else {
-      await terminal.line("Set \(key) = \(applied) for this chat.")
+      await terminal.settingConfirmation("Set \(key) = \(applied) for this chat.")
       return
     }
     draft.agents[index].limits = limits
     do {
       try draft.save(to: URL(fileURLWithPath: configurationPath))
       configuration = draft
-      await terminal.line("Set \(key) = \(applied) for agent '\(session.profile.agentID)'.")
+      await terminal.settingConfirmation("Set \(key) = \(applied) for agent '\(session.profile.agentID)'.")
     } catch {
       await terminal.line(
         "Set \(key) = \(applied) for this chat; could not save the configuration: \(error.localizedDescription)",
@@ -872,7 +872,7 @@ extension MaiCLI {
     guard var draft = configuration, let configurationPath,
       let index = draft.agents.firstIndex(where: { $0.id == session.profile.agentID })
     else {
-      await terminal.line(
+      await terminal.settingConfirmation(
         (["Set \(key) = \(applied) for this chat."] + notes).joined(separator: " "))
       return
     }
@@ -882,7 +882,7 @@ extension MaiCLI {
     do {
       try draft.save(to: URL(fileURLWithPath: configurationPath))
       configuration = draft
-      await terminal.line(
+      await terminal.settingConfirmation(
         (["Set \(key) = \(applied) for agent '\(session.profile.agentID)'."] + notes)
           .joined(separator: " "))
     } catch {
@@ -946,7 +946,7 @@ extension MaiCLI {
       return
     }
     await runtime.configurePlanning(use.plan, strategy: use.subagentStrategy)
-    await terminal.line(confirmation)
+    await terminal.settingConfirmation(confirmation)
   }
 
   static func exportSettings(
@@ -960,7 +960,7 @@ extension MaiCLI {
 
   static func uiSettings(_ ui: ConfiguredTerminalUI) -> [String] {
     let keys = [
-      "ui.color", "ui.mode", "ui.line", "ui.wrap", "ui.scroll", "ui.scrollbar", "ui.highlight", "ui.editor", "ui.markdown", "ui.tools", "ui.toolcalls", "ui.toolgroups",
+      "ui.color", "ui.mode", "ui.quiet", "ui.line", "ui.wrap", "ui.scroll", "ui.scrollbar", "ui.highlight", "ui.editor", "ui.markdown", "ui.tools", "ui.toolcalls", "ui.toolgroups",
       "ui.subagents", "ui.thinking", "ui.tableborders",
       "ui.broadcast", "ui.usagewarn",
       "ui.fgbold", "ui.fgitalic",
@@ -986,6 +986,7 @@ extension MaiCLI {
     case "ui.markdown": return ui.markdown ? "on" : "off"
     case "ui.fgbold", "ui.fgitalic":
       return TerminalTheme.value(String(key.dropFirst(3)), in: ui) ?? "none"
+    case "ui.quiet": return ui.quiet ? "on" : "off"
     case "ui.tableborders": return ui.tableBorders ? "on" : "off"
     case "ui.tools": return ui.tools.description
     case "ui.toolcalls": return ui.toolCalls.description

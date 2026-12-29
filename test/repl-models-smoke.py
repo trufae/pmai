@@ -108,6 +108,7 @@ def main():
                     provider['timeout'] = 1
             config = root / 'config.json'
             config.write_text(json.dumps({
+                'ui': {'quiet': False},
                 'version': 1, 'defaultAgent': 'test', 'providers': providers,
                 'agents': [{'id': 'test', 'provider': 'openai', 'model': 'test.gguf',
                             'toolNames': [], 'toolGroupNames': [], 'retry': {'attempts': 0},

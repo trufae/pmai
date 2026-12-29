@@ -188,7 +188,7 @@ extension MaiCLI {
       await terminal.line(note)
     }
     guard configuration != nil, configurationPath != nil else {
-      await terminal.line("Set \(summary) for this chat.")
+      await terminal.settingConfirmation("Set \(summary) for this chat.")
       return
     }
     if await persistAgentProfile(
@@ -198,7 +198,7 @@ extension MaiCLI {
       runtime: runtime,
       terminal: terminal)
     {
-      await terminal.line("Set \(summary) for agent '\(session.profile.agentID)'.")
+      await terminal.settingConfirmation("Set \(summary) for agent '\(session.profile.agentID)'.")
       if let detail = toolEffortDescription(profile: session.profile, configuration: configuration) {
         await terminal.line(detail)
       }

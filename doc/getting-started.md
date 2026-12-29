@@ -172,6 +172,11 @@ terminal updates existing previews in buffer mode. This setting is saved;
 `ui.tools` controls result visibility separately, and `ui.tools icons` keeps calls
 as icons.
 
+Buffer mode hides slash command echoes and routine setting confirmations by
+default. Queries such as `/set ui.scroll` still show the current value.
+Use `/set ui.quiet off` to see commands and confirmations in the transcript
+or `/set ui.quiet on` to hide them again. Classic mode is unchanged.
+
 `/tools` lists groups in an aligned table with shared mode and call-count columns;
 `/tools full` adds each group's individual tools. Terminal Markdown tables are
 frameless by default to save space. Use `/set ui.tableborders on` to draw frames

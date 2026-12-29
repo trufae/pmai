@@ -1774,14 +1774,15 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       caretRow = 0
       caretColumn = 0
       guard active else { return }
+      let hideCommand = ui.mode == .buffer && ui.quiet && userMessage.map(TerminalOutputBuffer.isCommand) == true
       if let userMessage {
-        transcript.appendUserMessage(userMessage)
+        if !hideCommand { transcript.appendUserMessage(userMessage) }
       } else if let styled {
         transcript.append((outputEndedLine ? "" : "\n") + styled + "\n")
       }
       if ui.mode == .buffer {
         transcript.follow()
-        if styled != nil { outputEndedLine = true }
+        if styled != nil && !hideCommand { outputEndedLine = true }
         if previousCount != 1 {
           redrawBuffer()
         } else {
