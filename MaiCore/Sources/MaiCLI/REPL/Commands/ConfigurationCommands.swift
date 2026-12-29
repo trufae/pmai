@@ -961,7 +961,7 @@ extension MaiCLI {
   static func uiSettings(_ ui: ConfiguredTerminalUI) -> [String] {
     let keys = [
       "ui.color", "ui.mode", "ui.line", "ui.wrap", "ui.scroll", "ui.scrollbar", "ui.highlight", "ui.editor", "ui.markdown", "ui.tools", "ui.toolcalls", "ui.toolgroups",
-      "ui.subagents", "ui.thinking", "ui.tableborders",
+      "ui.meters", "ui.meterstyle", "ui.subagents", "ui.thinking", "ui.tableborders",
       "ui.broadcast", "ui.usagewarn",
       "ui.fgbold", "ui.fgitalic",
     ]
@@ -986,6 +986,8 @@ extension MaiCLI {
     case "ui.markdown": return ui.markdown ? "on" : "off"
     case "ui.fgbold", "ui.fgitalic":
       return TerminalTheme.value(String(key.dropFirst(3)), in: ui) ?? "none"
+    case "ui.meters": return ui.meters.rawValue
+    case "ui.meterstyle": return ui.meterStyle.rawValue
     case "ui.tableborders": return ui.tableBorders ? "on" : "off"
     case "ui.tools": return ui.tools.description
     case "ui.toolcalls": return ui.toolCalls.description

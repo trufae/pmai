@@ -17,7 +17,7 @@ let focusedTests = testRoots != nil
   let includeMLX = false
 #endif
 let cliDependencies: [Target.Dependency] = [
-  "MaiCore", "MaiMCP", "MaiOpenAI", "MaiPluginHost", "MaiStandardTools", "MaiVisionOCR",
+  "MaiMeters", "MaiCore", "MaiMCP", "MaiOpenAI", "MaiPluginHost", "MaiStandardTools", "MaiVisionOCR",
   "CMaiTerminal", "MaiVoice",
   "MaiDocuments", "MaiMarkdown", "MaiACP", "MaiACPGateway", "MaiLocalProviders",
   .product(name: "Crypto", package: "swift-crypto"),
@@ -121,9 +121,10 @@ let package = Package(
       .linkedLibrary("winhttp", .when(platforms: [.windows])),
       .linkedLibrary("iphlpapi", .when(platforms: [.windows])),
     ]),
-    .target(name: "MaiCore", dependencies: ["CMaiWinHTTP"]),
+    .target(name: "MaiMeters"),
+    .target(name: "MaiCore", dependencies: ["CMaiWinHTTP", "MaiMeters"]),
     .target(name: "MaiVoice", dependencies: ["MaiCore", "MaiOpenAI"]),
-    .target(name: "MaiMarkdown"),
+    .target(name: "MaiMarkdown", dependencies: ["MaiMeters"]),
     .target(name: "MaiUI", dependencies: ["MaiCore"]),
     .target(name: "MaiOpenAI", dependencies: [
       "MaiCore", .product(name: "Crypto", package: "swift-crypto"),

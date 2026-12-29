@@ -954,6 +954,8 @@ extension MaiCLI {
                                    Buffer mode also redraws earlier replies with this setting
       /set ui.fgbold COLOR         Add color to Markdown bold text (none disables color)
       /set ui.fgitalic COLOR       Add color to Markdown italic text (none disables color)
+      /set ui.meters <auto|on|off>  Show meters when space permits (auto), even in tight layouts (on), or never
+      /set ui.meterstyle STYLE     solid (default), thin, segmented, compact, braille or ascii
       /set ui.tableborders BOOL    Draw table frames and separators (on/off; default off)
       /set ui.toolgroups <on|off>     Collapse consecutive tools into clickable summaries (enables buffer mode)
       /set ui.tools <all|relevant|icons|live|working|N>  Result previews, icons, temporary status, or N lines

@@ -1,3 +1,4 @@
+import MaiMeters
 import Foundation
 import MaiACP
 import MaiCore
@@ -121,6 +122,7 @@ extension MaiCLI {
       "/set ui.markdown on", "/set ui.markdown off",
       "/set ui.fgbold ", "/set ui.fgbold none",
       "/set ui.fgitalic ", "/set ui.fgitalic none",
+      "/set ui.meters ", "/set ui.meterstyle ",
       "/set ui.tableborders on", "/set ui.tableborders off",
       "/set ui.color dark", "/set ui.color light",
       "/set ui.mode classic", "/set ui.mode buffer",
@@ -222,6 +224,8 @@ extension MaiCLI {
     values += ACPCatalog.agents.flatMap {
       ["/provider add acp \($0.id)", "/agent acp add \($0.id)"]
     }
+    values += MeterMode.allCases.map { "/set ui.meters \($0.rawValue)" }
+    values += MeterStyle.allCases.map { "/set ui.meterstyle \($0.rawValue)" }
     values += ThinkingDisplay.allCases.map { "/set ui.thinking \($0.rawValue)" }
     values += ConfiguredVoice.settingNames.map { "/set voice.\($0) " }
     for mode in VoiceCaptureMode.allCases { values.append("/set voice.mode \(mode.rawValue)") }

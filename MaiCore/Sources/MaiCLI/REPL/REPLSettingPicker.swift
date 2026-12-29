@@ -1,3 +1,4 @@
+import MaiMeters
 import Foundation
 import MaiCore
 
@@ -55,6 +56,8 @@ struct REPLSettingPicker {
     case "tool.approval": ToolApprovalMode.allCases.map(\.rawValue)
     case "tool.calling": ["off", "automatic", "native", "text", "xml", "json"]
     case "tool.proxy": ["off", "on", "all"]
+    case "ui.meters": MeterMode.allCases.map(\.rawValue)
+    case "ui.meterstyle": MeterStyle.allCases.map(\.rawValue)
     case "ui.color": ["dark", "light"]
     case "ui.line": ["single", "multi"]
     case "ui.mode": ["classic", "buffer"]

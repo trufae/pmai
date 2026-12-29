@@ -1,3 +1,4 @@
+import MaiMeters
 import Foundation
 
 /// An open-ended configuration discriminator. MaiCore reserves the static
@@ -641,6 +642,8 @@ public struct ConfiguredTerminalUI: Codable, Equatable, Sendable {
   /// Render assistant replies as styled markdown in the REPL.
   public var markdown: Bool
   /// Draw frames and separators around terminal Markdown tables.
+  public var meters: MeterMode
+  public var meterStyle: MeterStyle
   public var tableBorders: Bool
   /// Show results, a fixed number of leading lines, or compact tool icons.
   public var tools: ToolResultDisplay
@@ -694,6 +697,8 @@ public struct ConfiguredTerminalUI: Codable, Equatable, Sendable {
     italicForeground: String = "magenta",
     bold: Bool = false,
     markdown: Bool = true,
+    meters: MeterMode = .auto,
+    meterStyle: MeterStyle = .solid,
     tableBorders: Bool = false,
     tools: ToolResultDisplay = .lines(0),
     toolCalls: ToolCallDisplay = .truncate,
@@ -739,6 +744,8 @@ public struct ConfiguredTerminalUI: Codable, Equatable, Sendable {
     self.italicForeground = italicForeground
     self.bold = bold
     self.markdown = markdown
+    self.meters = meters
+    self.meterStyle = meterStyle
     self.tableBorders = tableBorders
     self.tools = tools
     self.toolCalls = toolCalls
@@ -786,6 +793,8 @@ public struct ConfiguredTerminalUI: Codable, Equatable, Sendable {
     case italicForeground = "fgitalic"
     case bold
     case markdown
+    case meters = "meters"
+    case meterStyle = "meterstyle"
     case tableBorders = "tableborders"
     case tools
     case toolCalls = "toolcalls"
@@ -861,6 +870,8 @@ public struct ConfiguredTerminalUI: Codable, Equatable, Sendable {
         String.self, forKey: .italicForeground)) ?? "magenta",
       bold: (try? container.decodeIfPresent(Bool.self, forKey: .bold)) ?? false,
       markdown: (try? container.decodeIfPresent(Bool.self, forKey: .markdown)) ?? true,
+      meters: (try? container.decodeIfPresent(MeterMode.self, forKey: .meters)) ?? .auto,
+      meterStyle: (try? container.decodeIfPresent(MeterStyle.self, forKey: .meterStyle)) ?? .solid,
       tableBorders: (try? container.decodeIfPresent(Bool.self, forKey: .tableBorders)) ?? false,
       tools: (try? container.decodeIfPresent(
         ToolResultDisplay.self, forKey: .tools))

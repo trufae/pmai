@@ -1,3 +1,4 @@
+import MaiMeters
 import Foundation
 import MaiCore
 import MaiACP
@@ -714,7 +715,7 @@ extension MaiCLI {
     }
     let booleanKeys = ["ui.markdown", "ui.tableborders", "ui.broadcast", "ui.toolgroups"]
     let countKeys = ["ui.tools", "ui.toolcalls", "ui.scroll", "ui.scrollbar", "ui.usagewarn"]
-    let levelKeys = ["ui.subagents", "ui.thinking", "ui.color", "ui.mode", "ui.line", "ui.wrap"]
+    let levelKeys = ["ui.meters", "ui.meterstyle", "ui.subagents", "ui.thinking", "ui.color", "ui.mode", "ui.line", "ui.wrap"]
     if key == "ui.title" {
       await terminal.line("Use /chat title [TEXT|none] for a temporary prompt and terminal/tab title.")
       return
@@ -808,6 +809,18 @@ extension MaiCLI {
         return
       }
       ui.color = mode
+    } else if key == "ui.meters" {
+      guard let mode = MeterMode(rawValue: parts[1].lowercased()) else {
+        await terminal.line("Usage: /set ui.meters <auto|on|off>")
+        return
+      }
+      ui.meters = mode
+    } else if key == "ui.meterstyle" {
+      guard let style = MeterStyle(rawValue: parts[1].lowercased()) else {
+        await terminal.line("Usage: /set ui.meterstyle <solid|thin|segmented|compact|braille|ascii>")
+        return
+      }
+      ui.meterStyle = style
     } else if key == "ui.mode" {
       guard let mode = TerminalOutputMode(rawValue: parts[1].lowercased()) else {
         await terminal.line("Usage: /set ui.mode <classic|buffer>")

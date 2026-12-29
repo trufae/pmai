@@ -1,3 +1,4 @@
+import MaiMeters
 import Foundation
 
 // MARK: - Timing
@@ -1066,18 +1067,7 @@ public enum ModelUsageFormat {
   /// A horizontal bar of `width` cells filled to `fraction`, using eighth
   /// blocks for the last cell so short bars still differ.
   public static func bar(fraction: Double, width: Int) -> String {
-    guard width > 0 else { return "" }
-    let clamped = fraction.isFinite ? min(1, max(0, fraction)) : 0
-    let eighths = Int((clamped * Double(width) * 8).rounded())
-    let full = eighths / 8
-    let partial = eighths % 8
-    let partials = [" ", "▏", "▎", "▍", "▌", "▋", "▊", "▉"]
-    var bar = String(repeating: "█", count: min(full, width))
-    if full < width {
-      bar += partials[partial]
-      bar += String(repeating: " ", count: max(0, width - full - 1))
-    }
-    return bar
+    MeterStyle.solid.bar(fraction, width: width, track: " ")
   }
 
   /// `text` cut to `width` cells with a trailing ellipsis, for a label column.
