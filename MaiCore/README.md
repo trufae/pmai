@@ -1114,7 +1114,9 @@ any tool call it never answered marked as not executed, so Ctrl+C is no longer
 the end of the work. `/stop` is the command equivalent of Ctrl+C: it interrupts
 the current turn and preserves undelivered messages. A new message with a
 nonempty queue asks whether to submit it first, ignore it for that turn, or
-clear it. `/retry` has been removed; `/continue` is the single resume command.
+clear it. If the last message is an unanswered user message, use `/retry`
+or `/msg retry` to resend it with its attachments. Use `/continue` to resume
+interrupted tool work.
 Run-limit decisions are also shown with `tool.approval = yolo`.
 A model call that fails — a dropped
 connection, a 5xx — is repeated after `retry.delay` seconds up to

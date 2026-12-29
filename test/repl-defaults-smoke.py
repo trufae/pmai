@@ -283,7 +283,7 @@ def main():
             ('/help skill', '/help', '/help skills', '/longhelp skills'), split=True)
         assert "Unknown help topic 'skill'" in unknown, unknown
         names = re.findall(r'(?m)^(/[a-z]+)\b', commands)
-        assert '/stop' in names and '/retry' not in names, names
+        assert '/stop' in names and '/retry' in names, names
         assert '/longhelp' in names, names
         assert '/help shell' in commands and '/help keys' in commands, commands
         assert '$NAME [TEXT]' in commands, commands
