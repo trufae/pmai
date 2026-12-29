@@ -241,6 +241,10 @@ extension MaiCLI {
         configurationPath: services.configurationPath,
         catalogs: &catalogs,
         terminal: terminal, remoteTerminalSettingsURL: services.remoteTerminalSettingsURL)
+      if ["limits", "limits."].contains(setting.lowercased()), let chatProcess,
+        let info = await runtime.supervisor.info(chatProcess) {
+        await reportRunLimits(info, runtime: runtime, terminal: terminal)
+      }
     case "/reset":
       guard !argument.isEmpty else {
         await terminal.line("Type /reset at the REPL prompt, then choose reset or cancel.")

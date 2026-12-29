@@ -57,11 +57,26 @@ extension MaiCLI {
         warningThreshold: configuration?.ui.usageWarningPercent ?? UsageWarnings.defaultThreshold))
   }
 
+  static func reportRunLimits(_ info: AgentProcessInfo, runtime: AgentRuntime, terminal: TerminalWriter) async {
+    guard !info.state.isTerminal, let limits = await runtime.conversationSettings(for: info.pid)?.limits
+    else { return }
+    var counts = [("model turns", info.modelTurns, limits.maxModelTurns),
+      ("tool calls", info.toolCalls, limits.maxToolCalls)]
+    if let tokens = info.usage?.totalTokens, let max = limits.maxTotalTokens {
+      counts.append(("tokens", tokens, max))
+    }
+    for (name, count, limit) in counts where limit > 0 {
+      let label = "Run \(name): \(count)/\(limit)"
+      await terminal.line(await terminal.metered(label, used: Double(count) / Double(limit)))
+    }
+  }
+
   static func currentContextReport(session: REPLSession, runtime: AgentRuntime, process: AgentPID?,
     services: REPLServices, warningThreshold: Int, terminal: TerminalWriter) async {
     var size = session.historyContextSize
     if let process, let info = await runtime.supervisor.info(process), !info.state.isTerminal {
       size = info.contextSize
+      await reportRunLimits(info, runtime: runtime, terminal: terminal)
     }
     let profile = session.profile
     let window = await runtime.contextWindow(provider: profile.provider, model: profile.model, options: profile.options)
