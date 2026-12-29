@@ -61,6 +61,7 @@ public struct MarkdownTerminalTheme: Equatable, Sendable {
     case .listMarker: ["93"]
     case .taskMarker(let checked): checked ? ["92"] : ["93"]
     case .linkDestination: ["90"]
+    case .meter: ["36"]
     case .tableBorder: ["90"]
     case .tableHeader: ["1"]
     case .rule: ["90"]
@@ -70,7 +71,7 @@ public struct MarkdownTerminalTheme: Equatable, Sendable {
 
   private func attributeParameters(for role: MarkdownTextRole) -> [String] {
     switch role {
-    case .body, .code, .listMarker, .taskMarker: []
+    case .body, .code, .listMarker, .taskMarker, .meter: []
     case .heading, .tableHeader, .footnoteLabel: ["1"]
     case .quote: ["3"]
     case .fence, .linkDestination, .tableBorder, .rule: ["2"]

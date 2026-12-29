@@ -469,3 +469,25 @@ func displayWidth() {
   #expect(MarkdownDisplayWidth.width(of: "🗑\u{FE0F}") == 2)
   #expect(MarkdownDisplayWidth.width(of: "🈚") == 2)
 }
+
+@Test("Table meters keep the numbers and leave dates, code and narrow tables alone")
+func tableMeters() {
+  let source = """
+    | Done | Coverage | Date | Code |
+    |---|---|---|---|
+    | 3/4 | 25% | 5/12 | `10%` |
+    | 1/2 | 100% | 7/12 | `20%` |
+    """
+  var options = MarkdownLayoutOptions(width: 90, unicode: false, tableBorders: false)
+  options.meters = .auto
+  let output = stripANSI(MarkdownTerminalRenderer.render(source, options: options))
+  #expect(output.contains("3/4") && output.contains("100%"))
+  for row in output.split(separator: "\n").dropFirst() {
+    let words = row.split(separator: " ")
+    #expect(words.filter { $0.hasPrefix("#") }.count == 2)
+    #expect(words.suffix(2).first?.contains("/") == true && words.last?.hasSuffix("%") == true)
+  }
+  options.width = 32
+  let narrow = MarkdownTerminalRenderer.render(source, options: options)
+  #expect(!narrow.contains("#"))
+}

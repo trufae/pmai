@@ -1,3 +1,4 @@
+import MaiMeters
 import Foundation
 
 public enum MarkdownTableAlignment: Equatable, Sendable {
@@ -154,17 +155,38 @@ public enum MarkdownTableLayout {
     width: Int,
     unicode: Bool,
     linkDestinations: Bool = true,
-    borders: Bool = true
+    borders: Bool = true,
+    meters: MeterMode = .off, meterStyle: MeterStyle = .solid
   ) -> [MarkdownStyledLine] {
     let columns = table.headers.count
     guard columns > 0 else { return [] }
     let header = table.headers.map {
       cellSpans($0, role: .tableHeader, linkDestinations: linkDestinations)
     }
-    let body = table.rows.map { row in
+    var body = table.rows.map { row in
       row.map { cellSpans($0, role: .body, linkDestinations: linkDestinations) }
     }
-    let widths = columnWidths(header: header, rows: body, available: width, borders: borders)
+    var widths = columnWidths(header: header, rows: body, available: width, borders: borders)
+    if meters != .off {
+      let measured = MarkdownMeter.columns(table)
+      // Share spare cells without making the original columns wrap.
+      let spare = width - renderedWidth(widths, borders: borders)
+      if !measured.isEmpty, spare > 0 {
+        let style = unicode ? meterStyle : .ascii
+        let cells = meters.width(available: spare / measured.count - 1, preferred: style == .compact ? 8 : 16)
+        if cells > 0 {
+          for (column, values) in measured {
+            let digits = body.map { naturalWidth(of: $0[column]) }.max() ?? 0
+            widths[column] += cells + 1
+            for (row, value) in values.enumerated() {
+              let padding = String(repeating: " ", count: 1 + digits - naturalWidth(of: body[row][column]))
+              let bar = MarkdownSpan(style.bar(value, width: cells) + padding, role: .meter)
+              body[row][column].insert(bar, at: 0)
+            }
+          }
+        }
+      }
+    }
     let glyphs: Glyphs? = borders ? (unicode ? .unicode : .ascii) : nil
 
     var lines: [MarkdownStyledLine] = []

@@ -1,3 +1,4 @@
+import MaiMeters
 import Foundation
 
 public struct MarkdownLayoutOptions: Equatable, Sendable {
@@ -9,6 +10,9 @@ public struct MarkdownLayoutOptions: Equatable, Sendable {
   public var linkDestinations: Bool
   /// Draw table frames and separators; false uses two spaces between columns.
   public var tableBorders: Bool
+  /// Terminal adornments are opt-in for clients that generate portable documents.
+  public var meters: MeterMode = .off
+  public var meterStyle: MeterStyle = .solid
   /// Retained terminal buffers apply their own soft wrapping after Markdown layout.
   package var wrapCode = true
 
@@ -236,7 +240,7 @@ public struct MarkdownStreamLayout: Equatable, Sendable {
         width: options.width,
         unicode: options.unicode,
         linkDestinations: options.linkDestinations,
-        borders: options.tableBorders)
+        borders: options.tableBorders, meters: options.meters, meterStyle: options.meterStyle)
       return laidOut.flatMap { [.spans($0), .lineBreak] }
     }
     var events: [MarkdownLayoutEvent] = []

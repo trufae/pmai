@@ -13,6 +13,7 @@ public enum MarkdownTextRole: Hashable, Sendable {
   case taskMarker(checked: Bool)
   /// The destination printed after a link's text.
   case linkDestination
+  case meter
   case tableBorder
   case tableHeader
   case rule

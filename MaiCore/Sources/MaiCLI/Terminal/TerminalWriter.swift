@@ -208,6 +208,8 @@ actor TerminalWriter {
   func configureMarkdown(_ renderer: MarkdownTerminalRenderer?) {
     var renderer = renderer
     renderer?.options.tableBorders = ui.tableBorders
+    renderer?.options.meters = terminalOutput ? ui.meters : .off
+    renderer?.options.meterStyle = ui.meterStyle
     renderer?.theme.boldColor = TerminalLineEditor.foregroundColorCode(ui.boldForeground) ?? ""
     renderer?.theme.italicColor = TerminalLineEditor.foregroundColorCode(ui.italicForeground) ?? ""
     renderer?.theme.colorOverrides = Dictionary(
