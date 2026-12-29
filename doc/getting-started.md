@@ -133,6 +133,28 @@ remove them. `--home DIR` or `PMAI_HOME` relocates the central store; for exampl
 first opening a project to choose local storage. Existing local data stays in
 place and is still vulnerable to repository cleanup; it is not migrated automatically.
 
+## Terminal meters
+
+The CLI adds bars to ordinary Markdown when there's room. For example,
+`Progress: 75%`, `- Memory: 4 GB / 16 GB`, and `12 of 20 completed` keep their
+numbers. A checklist of two or more tasks gets a completion summary. Tables
+can use percentage columns, fractions under headings such as `Done`, or
+`Used` and `Total` columns with matching units. No special syntax is needed.
+The bars stay out of saved messages, exports, and piped output.
+
+Use `/usage` to see context used, provider quota left when available, and
+the local input/output token split. During a run, `/set limits.` also shows
+counts against configured tool, turn, and token limits. In buffer mode,
+click the context bar for token counts. A partial context estimate has
+no bar. During `/vdb index`, the status line tracks files inspected.
+
+The default `/set ui.meters auto` requires eight free cells for a bar.
+Use `on` to allow four cells or `off` to hide meters. Try
+`/set ui.meterstyle thin` or choose from `solid`, `thin`, `segmented`,
+`compact`, `braille`, and `ascii` in the `/set` picker. For bounded settings
+such as `ui.usagewarn`, use the arrow keys or +/- to adjust the value,
+Enter to save, and Esc to go back.
+
 ## Tool display
 
 Consecutive tool calls in iOS start collapsed into one tappable row with the call
