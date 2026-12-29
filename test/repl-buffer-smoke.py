@@ -329,7 +329,8 @@ def main(binary):
                 wait_for('✓ took')
                 visible = '\n'.join(screen.get(row, '') for row in range(2, rows))
                 assert 'THINK_ROW7' in visible and 'THINK_ANSWER' in visible, screen
-                assert 'THINK_ROW6' not in visible, screen
+                # A folded Activity keeps the last five rows in full mode.
+                assert 'THINK_ROW3' in visible and 'THINK_ROW2' not in visible, screen
                 send('/view thinking\r')
                 wait_for('── view: thinking')
                 assert 'THINK_ROW7' in '\n'.join(output()), screen
