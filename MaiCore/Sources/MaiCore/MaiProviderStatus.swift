@@ -159,6 +159,13 @@ public struct MaiProviderStatus: Codable, Equatable, Sendable {
   public func summary(
     now: Date = Date(), providerLabel: String? = nil, compact: Bool = false
   ) -> String {
+    summary(now: now, providerLabel: providerLabel, compact: compact, meter: nil)
+  }
+
+  package func summary(
+    now: Date, providerLabel: String?, compact: Bool = false,
+    meter: ((String, Double) -> String)?
+  ) -> String {
     let requestLast7 = (requestsLast7Days ?? 0).formatted(.number.grouping(.never))
     let requestToday = (requestsToday ?? 0).formatted(.number.grouping(.never))
     var parts = [providerLabel ?? provider]
@@ -173,7 +180,7 @@ public struct MaiProviderStatus: Codable, Equatable, Sendable {
       } else if let resetsText = limit.resetsText, !resetsText.isEmpty {
         text += " (\(resetsText))"
       }
-      parts.append(text)
+      parts.append(meter?(text + " left", limit.remainingPercent / 100) ?? text)
     }
     for balance in balances where !compact || balance.isWorthShowing {
       switch balance {
@@ -184,7 +191,7 @@ public struct MaiProviderStatus: Codable, Equatable, Sendable {
         } else {
           text += " left"
         }
-        parts.append(text)
+        parts.append(allowance > 0 ? meter?(text, remaining / allowance) ?? text : text)
       case .purchased(let amount):
         parts.append(Self.money(amount) + " credit")
       }
@@ -194,7 +201,7 @@ public struct MaiProviderStatus: Codable, Equatable, Sendable {
     }
     // Only the provider's own words are left to show.
     if parts.count == 1, let note, !note.isEmpty { return note }
-    return parts.joined(separator: " · ")
+    return parts.joined(separator: meter == nil ? " · " : "\n")
   }
 
   /// Session before week before per-model week, then a reset that comes

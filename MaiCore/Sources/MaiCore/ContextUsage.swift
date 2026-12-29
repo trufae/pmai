@@ -21,6 +21,11 @@ public struct ContextUsage: Codable, Equatable, Sendable {
     limits.compactMap { $0 }.filter { $0 > 0 }.min()
   }
 
+  package var occupancy: Double? {
+    guard !isPartial, let windowTokens, windowTokens > 0 else { return nil }
+    return Double(usedTokens) / Double(windowTokens)
+  }
+
   public var label: String {
     let used =
       (isEstimated ? "~" : "") + ModelUsageFormat.count(usedTokens) + (isPartial ? "+" : "")

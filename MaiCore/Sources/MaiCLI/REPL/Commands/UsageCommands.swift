@@ -52,7 +52,7 @@ extension MaiCLI {
     }
     await terminal.line(
       await providerStatusReport(
-        provider: provider, session: session, services: services,
+        provider: provider, session: session, services: services, terminal: terminal,
         refresh: flags.contains("refresh") || fields.contains("refresh"),
         warningThreshold: configuration?.ui.usageWarningPercent ?? UsageWarnings.defaultThreshold))
   }
@@ -66,10 +66,10 @@ extension MaiCLI {
     let profile = session.profile
     let window = await runtime.contextWindow(provider: profile.provider, model: profile.model, options: profile.options)
     let label = promptContextStatus(session, contextSize: size, contextWindow: window)
-    await terminal.line("\(profile.provider)::\(profile.model): \(label)")
     let measured = size ?? AgentContextSize(messages: session.history.messages)
     var context = measured.usage ?? ContextUsage(usedTokens: measured.estimatedTokens, isPartial: true)
     if context.windowTokens == nil { context.windowTokens = window }
+    await terminal.line(await terminal.metered("\(profile.provider)::\(profile.model): \(label)", used: context.occupancy))
     let model = services.modelCatalog.model(profile.model, provider: profile.provider)
     if let price = model?.pricing?.label { await terminal.line("Price: " + price) }
     for warning in UsageWarnings.messages(context: context, threshold: warningThreshold) {
@@ -81,19 +81,19 @@ extension MaiCLI {
   /// through that provider. One line each, so the shortest answer keeps the
   /// facts a person needs to decide whether to keep going.
   static func providerStatusReport(
-    provider: ConfiguredProvider?, session: REPLSession, services: REPLServices, refresh: Bool,
+    provider: ConfiguredProvider?, session: REPLSession, services: REPLServices, terminal: TerminalWriter, refresh: Bool,
     now: Date = Date(), warningThreshold: Int = UsageWarnings.defaultThreshold
   ) async -> String {
     guard let provider else {
       return "No provider selected. Pick one with /model first."
     }
-    let usageLine = await providerUsageLine(provider: provider, services: services)
+    let usageLine = await providerUsageLine(provider: provider, services: services, terminal: terminal)
     var limits: String
     do {
       let status = try await services.providerStatus.status(
         for: provider, model: session.profile.model, refresh: refresh, now: now)
       guard let status else { return usageLine }
-      limits = status.summary(now: now, providerLabel: provider.id)
+      limits = await terminal.quotaReport(status, provider: provider.id, now: now)
       for warning in UsageWarnings.messages(quota: status, threshold: warningThreshold, now: now) {
         limits += "\n⚠ " + warning
       }
@@ -106,7 +106,7 @@ extension MaiCLI {
   /// The ledger line: what this machine sent and received through the
   /// provider, how many calls it took, and how big the last one was.
   static func providerUsageLine(
-    provider: ConfiguredProvider, services: REPLServices
+    provider: ConfiguredProvider, services: REPLServices, terminal: TerminalWriter
   ) async -> String {
     let rows = await services.usageStats.totals().filter { $0.providerLabel == provider.id }
     guard !rows.isEmpty else { return "local: no usage recorded yet" }
@@ -117,7 +117,8 @@ extension MaiCLI {
     if let last = rows.max(by: { $0.lastUsedAt < $1.lastUsedAt }) {
       parts.append("last \(ModelUsageFormat.tokens(last.totalTokens))")
     }
-    return "local: " + parts.joined(separator: " · ")
+    let split = await terminal.tokenSplit(input: sums.inputTokens, output: sums.outputTokens)
+    return "local: " + parts.joined(separator: " · ") + split
   }
 
   /// `/usage -verbose` and `/usage -models`: the durable ledger one provider

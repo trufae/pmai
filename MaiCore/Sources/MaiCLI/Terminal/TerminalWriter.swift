@@ -125,6 +125,39 @@ actor TerminalWriter {
 
   /// True when `paint` will add color: output goes to a color terminal rather
   /// than a pipe or captured command output.
+  private var showsMeters: Bool {
+    terminalOutput && REPLRedirection.current == nil && ui.meters != .off
+  }
+
+  func metered(_ label: String, used: Double?, remaining: Bool = false) -> String {
+    guard showsMeters, let used, used.isFinite else { return label }
+    let width = ui.meters.width(available: outputColumns - TerminalLineEditor.displayWidth(of: label) - 2)
+    guard width > 0 else { return label }
+    let pressure = remaining ? 1 - used : used
+    let role: TerminalThemeStyle = pressure >= 0.95 ? .errorForeground
+      : pressure >= 0.8 ? .warningForeground : .successForeground
+    return label + " " + paint(ui.meterStyle.bar(used, width: width), role: role)
+  }
+
+  func quotaReport(_ status: MaiProviderStatus, provider: String, now: Date) -> String {
+    guard showsMeters else { return status.summary(now: now, providerLabel: provider) }
+    return status.summary(now: now, providerLabel: provider) { label, fraction in
+      self.metered(label, used: fraction, remaining: true)
+    }
+  }
+
+  func tokenSplit(input: Int, output: Int) -> String {
+    guard showsMeters, input + output > 0 else { return "" }
+    let left = "input \(ModelUsageFormat.count(input))"
+    let right = "\(ModelUsageFormat.count(output)) output"
+    let width = ui.meters.width(available: outputColumns - left.count - right.count - 3, preferred: 24)
+    guard width > 0 else { return "" }
+    let split = Int((Double(width) * Double(input) / Double(input + output)).rounded())
+    let bar = paint(ui.meterStyle.bar(1, width: split), role: .infoForeground)
+      + paint(ui.meterStyle.bar(0, width: width - split), role: .successForeground)
+    return "\n\(left) \(bar) \(right)"
+  }
+
   var paintsOutput: Bool { colorsOutput && REPLRedirection.current == nil }
 
   var outputColumns: Int {
