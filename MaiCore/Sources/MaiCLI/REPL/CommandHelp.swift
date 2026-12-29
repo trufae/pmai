@@ -182,6 +182,7 @@ extension MaiCLI {
     /remote connect NAME   Open an ACP or OpenCode chat on a paired host
     /remote disconnect     Return to your local chat
 
+    In buffer mode, omit the host after connect, ls, or shell to pick a paired host.
     File and shell commands work without /remote connect and do not create chats.
     Paths on the host and commands start in the paired CWD; local paths use your
     REPL directory and support ~. Quote paths or host names containing spaces.
@@ -1097,6 +1098,7 @@ extension MaiCLI {
       /project tint COLOR      Color the prompt: a preset such as mint, or #RRGGBB; none clears it
       /project del INDEX|PATH|NAME  Drop another project from the list; its files stay
 
+    In buffer mode, /project open lets you pick an indexed project.
     Select by list number, name, path, or ID prefix; quote names and paths with spaces.
     Negative list numbers count from the end: -1 selects the last project, -2 the one before it.
     Disk shows space used by each project's local or central storage, like du -hs.

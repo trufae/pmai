@@ -98,6 +98,9 @@ extension MaiCLI {
     /fork --reuse PATH|BRANCH [-- MESSAGE]
                                   Fork the conversation into an existing worktree
 
+    In buffer mode, /git worktree and /fork --reuse let you pick a checkout.
+    Type / to filter the list, Enter to select, or Esc to cancel.
+
     /git commit runs in a local checkout. It includes staged changes as staged,
     plus the selected working-tree files. Git hooks and commit settings apply.
     /git squash requires at least two unpushed commits and an upstream that is

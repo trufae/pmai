@@ -319,6 +319,20 @@ else:
                     settings = json.loads(config.read_text())
                     assert settings['providers'][1]['displayName'] == 'Edited reserve', settings
                     assert settings['agents'][0]['provider'] == 'hello', settings
+
+                    # A selected path with spaces must fork into the chosen checkout.
+                    git('worktree', 'add', '-q', str(checkout), 'delete-checkout')
+                    send('/project name Original project\r')
+                    wait("Project renamed to 'Original project'")
+                    send('/fork --reuse\r')
+                    wait('Fork chat into Git worktree')
+                    send('/delete-checkout\r')
+                    wait("Opened project 'linked checkout'")
+                    wait('Forked chat into ')
+                    send('/project open\r')
+                    wait('Open project')
+                    send('/Original project\r')
+                    wait("Opened project 'Original project'")
                 send('/exit\r')
                 deadline = time.monotonic() + 15
                 while process.poll() is None:

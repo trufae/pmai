@@ -3308,6 +3308,20 @@ extension MaiCLI {
 
     private func forkChat(_ argument: String) async {
       do {
+        if canShowPicker, argument.hasPrefix("--reuse") {
+          let fields = argument.split(maxSplits: 2, whereSeparator: \.isWhitespace)
+          if fields.first == "--reuse", fields.count == 1 || fields[1] == "--" {
+            try await requireIdleWorkspace()
+            let git = LocalGitWorkspace(directory: AgentExecutionScope.directory)
+            let (repository, _) = try await gitRepository(git, remote: currentRemoteGit())
+            let items = repository.worktrees.filter(\.canBrowse).map { ($0.path, "\($0.branchLabel) · \($0.path)") }
+            guard let path = await pick("Fork chat into Git worktree", items: items,
+              current: repository.currentWorktree?.path) else { return }
+            let message = fields.count == 3 ? String(fields[2]) : ""
+            try await forkChat(message, into: .existing(path))
+            return
+          }
+        }
         let (choice, message) = try gitForkArguments(argument)
         try await forkChat(message, into: choice)
       } catch {
@@ -3483,6 +3497,30 @@ extension MaiCLI {
       await terminal.line("Opened project '\(target.displayName)' · \(target.workingDirectory) · chat '\(session.title)'.")
     }
 
+    private func gitRepository(
+      _ git: LocalGitWorkspace, remote: REPLRemoteGit?, conversations: Bool = false, sizes: Bool = false
+    ) async throws -> (WorkspaceGitRepository, WorkspaceGitContext?) {
+      let context: WorkspaceGitContext?
+      let checkout: WorkspaceGitRepository?
+      if let remote {
+        guard !(await runtime.internetAccessPolicy().isOffline) else { throw InternetAccessError.offline }
+        (checkout, context) = try await remote.use { connection in
+          let info = try await connection.gitContext(includeConversations: conversations,
+            includeWorktreeSizes: sizes)
+          if let info { return (info.repository, info) }
+          return (try await WorkspaceGitRepository.load(on: connection), nil)
+        }
+        remoteGitStatus = (session.profile.provider, remote.cwd, checkout?.currentWorktree?.branchLabel, context?.boxID)
+      } else {
+        context = nil
+        checkout = try await Task.detached { try git.repository() }.value
+      }
+      guard let repository = checkout else {
+        throw JSONRPCError.invalidParams("This directory is outside a Git repository.")
+      }
+      return (repository, context)
+    }
+
     private func handleGit(_ argument: String) async throws {
       let action = argument.split(maxSplits: 1, whereSeparator: \.isWhitespace).first
       let fields = try shellWords(argument, stopAtDoubleDash: action == "split")
@@ -3550,24 +3588,8 @@ extension MaiCLI {
       }
       let remote = try currentRemoteGit()
       let listWorktrees = fields == ["worktree"] || fields == ["worktree", "list"]
-      let context: WorkspaceGitContext?
-      let checkout: WorkspaceGitRepository?
-      if let remote {
-        guard !(await runtime.internetAccessPolicy().isOffline) else { throw InternetAccessError.offline }
-        (checkout, context) = try await remote.use { connection in
-          let info = try await connection.gitContext(includeConversations: fields.first == "worktree",
-            includeWorktreeSizes: listWorktrees)
-          if let info { return (info.repository, info) }
-          return (try await WorkspaceGitRepository.load(on: connection), nil)
-        }
-        remoteGitStatus = (session.profile.provider, remote.cwd, checkout?.currentWorktree?.branchLabel, context?.boxID)
-      } else {
-        context = nil
-        checkout = try await Task.detached { try git.repository() }.value
-      }
-      guard let repository = checkout else {
-        throw JSONRPCError.invalidParams("This directory is outside a Git repository.")
-      }
+      let (repository, context) = try await gitRepository(git, remote: remote,
+        conversations: fields.first == "worktree", sizes: listWorktrees)
       let args = Array(fields.dropFirst())
       switch fields.first {
       case nil:
@@ -5589,8 +5611,16 @@ extension MaiCLI {
         let isRun = argument.split(whereSeparator: \.isWhitespace).first?.lowercased() == "run"
         let fields = try shellWords(argument, remainderAfter: isRun ? 2 : .max)
         let action = fields.first?.lowercased() ?? "list"
-        let arguments = Array(fields.dropFirst())
+        let arguments: [String]
         let hosts = remoteServer.hosts
+        if canShowPicker, fields.count == 1, ["connect", "ls", "shell"].contains(action) {
+          let items = try hosts.hosts().map { ($0.id.uuidString, "\($0.name) · \($0.url.host ?? "") · \($0.cwd)") }
+          guard let host = await pick("Select a host for /remote \(action)", items: items) else {
+            await releaseIfIdle(workspace: workspace)
+            return
+          }
+          arguments = [host]
+        } else { arguments = Array(fields.dropFirst()) }
         switch action {
         case "serve":
           guard !(await runtime.internetAccessPolicy().isOffline) else {
@@ -6006,11 +6036,21 @@ extension MaiCLI {
         let arguments = Array(fields.dropFirst())
         switch action {
         case "open":
-          guard arguments.count == 1 else { throw JSONRPCError.invalidParams("Usage: /project open INDEX|NAME|PATH") }
           let index = try home.loadProjectIndex()
-          let selector = arguments[0]
-          let directory = resolveProject(selector, in: index)?.workingDirectory
-            ?? AgentProject.standardizedPath(AgentHome.expandUserPath(selector))
+          let directory: String
+          if arguments.isEmpty, canShowPicker {
+            let items = index.orderedProjects.map { ($0.workingDirectory, "\($0.displayName) · \($0.workingDirectory)") }
+            guard let path = await pick("Open project", items: items, current: project.workingDirectory) else {
+              await releaseIfIdle(workspace: workspace)
+              return
+            }
+            directory = path
+          } else {
+            guard arguments.count == 1 else { throw JSONRPCError.invalidParams("Usage: /project open INDEX|NAME|PATH") }
+            let selector = arguments[0]
+            directory = resolveProject(selector, in: index)?.workingDirectory
+              ?? AgentProject.standardizedPath(AgentHome.expandUserPath(selector))
+          }
           try await openWorkspaceDirectory(directory)
         case "rename" where arguments.count >= 2, "tint" where arguments.count >= 2:
           let index = try home.loadProjectIndex()
