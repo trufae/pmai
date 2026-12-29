@@ -1578,9 +1578,9 @@ extension MaiCLI {
       await runtime.configurePlanning(use.plan, strategy: use.subagentStrategy)
     }
 
-    private func statusLine() async -> (text: String, animating: Bool) {
+    private func statusLine() async -> (text: String, animating: Bool, context: ContextUsage?) {
       if let modal = modalPrompt(for: session.id) {
-        return (modal.status, false)
+        return (modal.status, false, nil)
       }
       var facts: [String] = []
       if session.fork != nil { facts.append("fork") }
@@ -1680,7 +1680,8 @@ extension MaiCLI {
       let identity = promptIdentity(
         identitySession, endpoints: services.providerBaseURLs, contextSize: liveContext,
         includeContext: loop.focus == .main || liveContext != nil, contextWindow: window)
-      return ("\(activityMarker) \(identity)\(detail)\(warning)", running)
+      return ("\(activityMarker) \(identity)\(detail)\(warning)", running,
+        loop.focus == .main || liveContext != nil ? usage : nil)
     }
 
     private func inputPrompt() async -> TerminalPrompt {
@@ -1728,7 +1729,7 @@ extension MaiCLI {
       services.modelCatalog.select(session.profile.provider, runtime: runtime)
       let status = await statusLine()
       screen.setStatus(
-        status.text, animating: status.animating, attention: modalPrompt(for: session.id) != nil,
+        status.text, context: status.context, animating: status.animating, attention: modalPrompt(for: session.id) != nil,
         question: modalPrompt(for: session.id)?.question,
         waiting: status.animating || activeTurn != nil || loop.foregroundCommand != nil)
     }
@@ -1789,7 +1790,7 @@ extension MaiCLI {
       }
       let status = await statusLine()
       screen?.setStatus(
-        status.text, animating: status.animating, attention: modalPrompt(for: session.id) != nil,
+        status.text, context: status.context, animating: status.animating, attention: modalPrompt(for: session.id) != nil,
         question: modalPrompt(for: session.id)?.question,
         waiting: status.animating || activeTurn != nil || loop.foregroundCommand != nil)
       if screen?.viewNeedsHistory == true {

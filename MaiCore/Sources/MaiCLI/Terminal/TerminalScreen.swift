@@ -53,6 +53,8 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
   private var voiceConversation: String?
   private var voiceParentConversation: String?
   private var statusText = ""
+  private var statusContext: ContextUsage?
+  private var contextCells: Range<Int>?
   private var indexing: (id: UUID, done: Int, total: Int)?
   // One-based cells of the visible position labels, excluding clipped hints.
   private var statusPositionCells: Range<Int>?
@@ -916,6 +918,13 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
         }
       default: break
       }
+      if case .press = event.action, event.row == statusRow, contextCells?.contains(event.column) == true,
+        let context = statusContext, let window = context.windowTokens {
+        let prefix = context.isEstimated ? "~" : ""
+        _ = showNotificationLocked("Context \(prefix)\(context.usedTokens)/\(window) tokens · \(max(0, window - context.usedTokens)) left")
+        placeCaret()
+        return
+      }
       if case .press = event.action, event.row == statusRow,
         statusPositionCells?.contains(event.column) == true
       {
@@ -1600,16 +1609,16 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
 
   /// Replaces the status line above the input; an unchanged line is not redrawn.
   func setStatus(
-    _ text: String, animating: Bool = false, attention: Bool = false, question: String? = nil,
+    _ text: String, context: ContextUsage? = nil, animating: Bool = false, attention: Bool = false, question: String? = nil,
     waiting: Bool? = nil
   ) {
     setStatus(
-      text, animating: animating, style: nil, attention: attention, question: question, waiting: waiting)
+      text, context: context, animating: animating, style: nil, attention: attention, question: question, waiting: waiting)
   }
 
   /// Replaces the status line and optionally switches the Braille animation style.
   func setStatus(
-    _ text: String, animating: Bool, style: BrailleAnimator.Style?, attention: Bool = false,
+    _ text: String, context: ContextUsage? = nil, animating: Bool, style: BrailleAnimator.Style?, attention: Bool = false,
     question: String? = nil, waiting: Bool? = nil
   ) {
     lock.withLock {
@@ -1649,8 +1658,9 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
         activityRestarted = true
       }
       updateActivityTimer()
-      guard text != statusText || animationChanged || waitingChanged || activityRestarted || attentionChanged || questionChanged
+      guard text != statusText || context != statusContext || animationChanged || waitingChanged || activityRestarted || attentionChanged || questionChanged
       else { return }
+      statusContext = context
       statusText = text
       // Keep the status current while a completion menu is visible.
       guard active else { return }
@@ -2503,21 +2513,23 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
 
   /// Keep confirmations outside the transcript, including its selection and search data.
   func showNotification(_ value: String) -> Bool {
-    lock.withLock {
-      guard active, ui.mode == .buffer, isOutputVisible, outputHeight > 0, outputColumns >= 12 else {
-        return false
-      }
-      let text = TerminalListPicker.singleLine(value)
-      let expires = DispatchTime.now() + .seconds(4)
-      notifications.removeAll { $0.text == text }
-      notifications.insert((text, expires), at: 0)
-      if notifications.count > 3 { notifications.removeLast() }
-      drawMainRows()
-      DispatchQueue.global().asyncAfter(deadline: expires) { [weak self] in
-        self?.expireNotifications()
-      }
-      return true
+    lock.withLock { showNotificationLocked(value) }
+  }
+
+  private func showNotificationLocked(_ value: String) -> Bool {
+    guard active, ui.mode == .buffer, isOutputVisible, outputHeight > 0, outputColumns >= 12 else {
+      return false
     }
+    let text = TerminalListPicker.singleLine(value)
+    let expires = DispatchTime.now() + .seconds(4)
+    notifications.removeAll { $0.text == text }
+    notifications.insert((text, expires), at: 0)
+    if notifications.count > 3 { notifications.removeLast() }
+    drawMainRows()
+    DispatchQueue.global().asyncAfter(deadline: expires) { [weak self] in
+      self?.expireNotifications()
+    }
+    return true
   }
 
   private func expireNotifications() {
@@ -2937,12 +2949,22 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     let hints = selectionHint + scrollHint
     let labelWidth = max(0, leftWidth - Self.displayWidth(prefix))
     let thinking = menu == nil ? thinkingStatus(width: labelWidth - Self.displayWidth(hints)) : nil
+    contextCells = nil
     var message = thinking ?? String(statusText.dropFirst())
     if let indexing, ui.meters != .off {
       message = " Indexing \(indexing.done)/\(indexing.total)"
       let cells = ui.meters.width(available: labelWidth - Self.displayWidth(hints + message) - 2, preferred: 24)
       if cells > 0 {
         message += " " + ui.meterStyle.bar(Double(indexing.done) / Double(indexing.total), width: cells)
+      }
+    } else if menu == nil, thinking == nil, ui.mode == .buffer, ui.meters != .off,
+      let context = statusContext, let fraction = context.occupancy,
+      let location = message.range(of: context.label)?.upperBound {
+      let cells = ui.meters.width(available: labelWidth - Self.displayWidth(hints + message) - 2, preferred: 8)
+      if cells > 0 {
+        let start = 2 + Self.displayWidth(prefix + hints + String(message[..<location]))
+        contextCells = start..<(start + cells)
+        message.insert(contentsOf: " " + ui.meterStyle.bar(fraction, width: cells), at: location)
       }
     }
     let label = Self.truncated(hints + message + " ", width: labelWidth)
