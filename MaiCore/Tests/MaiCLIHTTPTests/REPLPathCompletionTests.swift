@@ -27,19 +27,28 @@ func replPathCompletion() throws {
   #endif
 
   for prefix in [". ", "/skills import ", "/skills import --user ", "/remote pair ",
+    "/remote put host ", "/remote get host \"remote file\" ",
     "/provider add test --api-key-file ", "/msg last > ", "/msg last >> "]
   {
     #expect(complete(prefix + "prom") == [prefix + spaceFile, prefix + "prompt.txt"].sorted())
     #expect(complete(prefix + "\"prompt s") == [prefix + "\"prompt space.txt\""])
     #expect(complete(prefix + "'prompt s") == [prefix + "'prompt space.txt'"])
   }
-  for prefix in ["/import ", "/attach ", "/attach source ", "/attach markdown ", "/attach copy ",
+  for prefix in ["/cat ", "/then /cat ", "/export --context md ", "/export word ",
+    "/import ", "/attach ", "/attach source ", "/attach markdown ", "/attach copy ",
     "/copy ", "/copy 3 ", "/export markdown ", "/export archive ", "/image ocr ",
     "/vdb index ", "/vdb del ", "/path allow ", "/path deny ", "/path ask ", "/path del ",
     "/set debugfile ", "/set debugfile = "]
   {
     #expect(complete(prefix + "prompt s") == [prefix + "prompt space.txt"])
   }
+  for prefix in ["/app run --allow-exec --chat ", "/project del ", "/project info ",
+    "/git worktree ", "/fork --reuse "] {
+    #expect(complete(prefix + "nes") == [prefix + spaceDirectory])
+    #expect(complete(prefix + "prom").isEmpty)
+  }
+  #expect(complete("/tools set files filesRoot nes") == ["/tools set files filesRoot nested folder/"])
+  #expect(complete("/cat nested folder/in") == ["/cat nested folder/input.txt"])
   #expect(complete(". nes") == [". " + spaceDirectory])
   #expect(complete(". " + nestedInput) == [". " + nestedFile])
   #expect(complete(". \"nested folder/in") == [". \"nested folder/input.txt\""])
@@ -71,7 +80,8 @@ func replPathCompletion() throws {
   #endif
   #expect(complete(". .h") == [". .hidden"])
   #expect(!complete(". ").contains(". .hidden"))
-  for line in ["ordinary prom", "/help prom", "/msg last | prom", ". prompt.txt next", "/image prom", "/copy 3"] {
+  for line in ["ordinary prom", "/help prom", "/msg last | prom", ". prompt.txt next", "/image prom", "/copy 3",
+    "/remote get host prom", "/remote put host file prom", "/export --context prom"] {
     #expect(complete(line).isEmpty)
   }
 }

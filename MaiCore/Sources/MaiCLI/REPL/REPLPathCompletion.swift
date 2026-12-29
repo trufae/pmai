@@ -1,4 +1,5 @@
 import Foundation
+import MaiDocuments
 
 /// Filesystem candidates are discovered on Tab, relative to the current cwd.
 /// Some commands take the entire remaining argument literally; others use shell words.
@@ -12,17 +13,18 @@ enum REPLPathCompletion {
 
   private static let patterns: [(NSRegularExpression, Bool, Bool)] = [
     (#"^(\s*\.\s+)(.*)$"#, true, false),
-    (#"^(\s*/project\s+open\s+)(.*)$"#, true, true),
-    (#"^(\s*/project\s+del\s+)(.*)$"#, false, true),
+    (#"^(\s*/project\s+(?:open|del|info|show|rename|tint)\s+)(.*)$"#, true, true),
+    (#"^(\s*/git\s+worktree\s+)(.*)$"#, true, true),
+    (#"^(\s*/fork\s+--reuse\s+)(.*)$"#, true, true),
+    (#"^(\s*/app\s+run\s+--allow-exec\s+--chat\s+)(.*)$"#, true, true),
     (#"^(\s*/skills\s+import\s+(?:(?:--user|--project)\s+)?)(.*)$"#, true, false),
-    (#"^(\s*/remote\s+pair\s+)(.*)$"#, true, false),
+    (#"^(\s*/tools\s+(?:set|config)\s+\S+\s+filesRoot\s+)(.*)$"#, false, true),
     (#"^(\s*/provider\s+add\s+.*?--api-key-file\s+)(.*)$"#, true, false),
     (#"^(\s*/mcp\s+add\s+(?:.*?\s+)?--cwd\s+)(.*)$"#, true, true),
     (#"^(\s*/cd\s+)(.*)$"#, false, true),
     (#"^(\s*/attach\s+(?:source|markdown|copy)\s+)(.*)$"#, false, false),
-    (#"^(\s*/(?:import|attach)\s+)(.*)$"#, false, false),
+    (#"^(\s*/(?:cat|import|attach)\s+)(.*)$"#, false, false),
     (#"^(\s*/copy\s+(?:[0-9]+\s+)?)(.*)$"#, false, false),
-    (#"^(\s*/export\s+(?:archive|pack|portable|txt|text|md|markdown|html|json|debug|epub|docx)\s+)(.*)$"#, false, false),
     (#"^(\s*/image\s+(?:tiny|small|medium|big|full|ocr)\s+)(.*)$"#, false, false),
     (#"^(\s*/vdb\s+(?:index|del)\s+)(.*)$"#, false, false),
     (#"^(\s*/path\s+(?:allow|add|deny|reject|ask|prompt|del)\s+)(.*)$"#, false, false),
@@ -121,14 +123,18 @@ enum REPLPathCompletion {
       let path = String(target.dropLast(marker.count))
       return Context(prefix: String(line.dropLast(path.count)), path: path, shell: true)
     }
-    // --path takes several shell words; complete only the last, including quoted spaces.
-    if line.trimmingCharacters(in: .whitespaces).hasPrefix("/remote serve "),
-      let flag = line.range(of: #"--paths?\s+"#, options: .regularExpression, range: nil, locale: nil)
-    {
-      var start = flag.upperBound
+    if let match = line.wholeMatch(of: #/^(\s*\/export\s+(?:--context\s+)?(\S+)\s+)(.*)$/#) {
+      let format = String(match.2)
+      guard ["archive", "pack", "portable"].contains(format.lowercased())
+        || ChatExportFormat(argument: format) != nil else { return nil }
+      return Context(prefix: String(match.1), path: String(match.3), shell: false)
+    }
+    // Only the local side of a transfer can be completed from this filesystem.
+    if line.trimmingCharacters(in: .whitespaces).hasPrefix("/remote ") {
+      var start = line.startIndex
       var quote: Character?
       var escaped = false
-      for index in line.indices where index >= flag.upperBound {
+      for index in line.indices {
         let character = line[index]
         if escaped { escaped = false; continue }
         #if !os(Windows)
@@ -138,9 +144,18 @@ enum REPLPathCompletion {
         else if quote == nil, character == "'" || character == "\"" { quote = character }
         else if quote == nil, character.isWhitespace { start = line.index(after: index) }
       }
-      let rest = String(line[flag.upperBound...])
-      guard !rest.contains("--") else { return nil }
-      return Context(prefix: String(line[..<start]), path: String(line[start...]), shell: true, directoriesOnly: true)
+      let prefix = String(line[..<start])
+      guard let words = try? MaiCLI.shellWords(prefix), words.count >= 2 else { return nil }
+      let path = String(line[start...])
+      switch words[1].lowercased() {
+      case "pair" where words.count == 2, "put" where words.count == 3, "get" where words.count == 4:
+        return Context(prefix: prefix, path: path, shell: true)
+      case "serve":
+        guard let flag = words.last(where: { $0.hasPrefix("--") }),
+          ["--path", "--paths"].contains(flag), !path.hasPrefix("--") else { return nil }
+        return Context(prefix: prefix, path: path, shell: true, directoriesOnly: true)
+      default: return nil
+      }
     }
     for (regex, shell, directoriesOnly) in patterns {
       guard let match = regex.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)),

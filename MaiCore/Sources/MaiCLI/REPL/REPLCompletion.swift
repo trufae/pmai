@@ -73,7 +73,7 @@ extension MaiCLI {
       "/box", "/box create", "/box status", "/box on", "/box off", "/box start",
       "/box stop", "/box diff", "/box apply", "/box shell", "/box destroy", "/box rebuild",
       "/box share-home", "/box create --share-home",
-      "/project open ",
+      "/app run --allow-exec --chat ", "/project open ",
       "/project rename ", "/project info ",
       "/memory", "/memory edit", "/memory learn", "/memory learn --all", "/memory add ",
       "/memory clear", "/memory on", "/memory off", "/memory scope none",
