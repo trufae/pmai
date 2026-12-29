@@ -2254,9 +2254,9 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
         listLines.append(fill(" " + feedback, to: innerWidth))
       }
       lines = listLines
-    case .value(let title, let beforeCaret, let afterCaret, let detail, let adjusts):
+    case .value(let title, let beforeCaret, let afterCaret, let detail, let adjusts, let range):
       heading = title
-      footer = (adjusts ? "+/- adjust · " : "") + "Enter save · Esc back · Ctrl+U clear"
+      footer = (range != nil ? "←/→ +/- adjust · " : adjusts ? "+/- adjust · " : "") + "Enter save · Esc back · Ctrl+U clear"
       let prefix = innerWidth > 1 ? " " : ""
       let available = innerWidth - prefix.count
       var before = ""
@@ -2273,10 +2273,20 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       let remaining = available - cells - Self.displayWidth(caret)
       let after = fill(String(afterCaret.dropFirst()), to: remaining)
       var valueLines = [prefix + String(before.reversed()) + highlight + caret + style + after]
-      if let detail, available > 0, height > 3 {
+      if let range, let value = Double(beforeCaret + afterCaret), range.contains(value), height > 3 {
+        let start = String(format: "%g", range.lowerBound)
+        let end = String(format: "%g", range.upperBound)
+        let width = ui.meters.width(available: available - start.count - end.count - 2, preferred: 28)
+        if width > 0 {
+          let fraction = (value - range.lowerBound) / (range.upperBound - range.lowerBound)
+          let bar = ui.meterStyle.bar(fraction, width: width)
+          valueLines.append(prefix + fill(start + " " + bar + " " + end, to: available))
+        }
+      }
+      if let detail, available > 0, height > 2 + valueLines.count {
         var buffer = TerminalOutputBuffer()
         buffer.append(TerminalListPicker.singleLine(detail))
-        valueLines += buffer.visibleRows(width: available, height: Int.max).prefix(height - 3)
+        valueLines += buffer.visibleRows(width: available, height: Int.max).prefix(height - 2 - valueLines.count)
           .map { prefix + fill($0, to: available) }
       }
       lines = valueLines

@@ -106,7 +106,8 @@ enum TerminalDialogResult<Value> {
 enum TerminalDialog {
   case help(HelpBrowser)
   case list(TerminalListPicker)
-  case value(title: String, beforeCaret: String, afterCaret: String, detail: String?, adjusts: Bool)
+  case value(title: String, beforeCaret: String, afterCaret: String, detail: String?, adjusts: Bool,
+    range: ClosedRange<Double>? = nil)
 }
 
 extension TerminalDialogResult: Sendable where Value: Sendable {}

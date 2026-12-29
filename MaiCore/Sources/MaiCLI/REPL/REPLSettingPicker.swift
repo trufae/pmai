@@ -79,6 +79,9 @@ struct REPLSettingPicker {
   }
 
   func choiceLabel(_ value: String) -> String {
+    if key == "ui.meterstyle", let style = MeterStyle(rawValue: value) {
+      return value + "  " + style.bar(0.625, width: 12)
+    }
     guard key.hasPrefix("voice."), key != "voice.provider" else { return value }
     return (try? JSONDecoder().decode(String.self, from: Data(value.utf8))) ?? value
   }
@@ -106,6 +109,17 @@ struct REPLSettingPicker {
     case "ui.usagewarn": return "0 disables warnings · 1–100 sets the warning percentage"
     default:
       return key.hasPrefix("voice.") ? MaiCLI.voiceSettingHelp(String(key.dropFirst(6)), settings: voice) : nil
+    }
+  }
+
+  var sliderRange: ClosedRange<Double>? {
+    switch key {
+    case "ui.usagewarn": 0...100
+    case "voice.speed": 0.25...4
+    case "voice.silenceSeconds": 0.2...10
+    case "voice.speechThreshold": 0.0001...1
+    case "voice.maximumRecordingSeconds": 1...300
+    default: nil
     }
   }
 

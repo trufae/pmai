@@ -1126,7 +1126,8 @@ extension MaiCLI {
           let edited: TerminalDialogResult<String>?
           if choices.isEmpty {
             edited = editor.readDialogValue(title: title, initial: setting.current,
-              detail: setting.detail(voice: config.voice), adjust: setting.adjustment, on: screen,
+              detail: setting.detail(voice: config.voice), adjust: setting.adjustment,
+              range: config.ui.meters == .off ? nil : setting.sliderRange, on: screen,
               cancelled: cancelled)
           } else {
             let values = TerminalListPicker(title: title, labels: choices.map(setting.choiceLabel),

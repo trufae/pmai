@@ -540,7 +540,7 @@ final class TerminalLineEditor {
 
   func readDialogValue(
     title: String, initial: String, detail: String? = nil,
-    adjust: ((String, Int) -> String?)? = nil, on screen: TerminalScreen,
+    adjust: ((String, Int) -> String?)? = nil, range: ClosedRange<Double>? = nil, on screen: TerminalScreen,
     cancelled: @escaping () -> Bool
   ) -> TerminalDialogResult<String>? {
     let heading = TerminalListPicker.singleLine(title)
@@ -551,7 +551,7 @@ final class TerminalLineEditor {
     var cursor = bytes.count
     func presentation() -> TerminalDialog {
       .value(title: heading, beforeCaret: String(decoding: bytes[..<cursor], as: UTF8.self),
-        afterCaret: String(decoding: bytes[cursor...], as: UTF8.self), detail: detail, adjusts: adjust != nil)
+        afterCaret: String(decoding: bytes[cursor...], as: UTF8.self), detail: detail, adjusts: adjust != nil, range: range)
     }
     func insert(_ input: [UInt8]) {
       let newBytes = singleLineBytes(String(decoding: input, as: UTF8.self))
@@ -574,6 +574,16 @@ final class TerminalLineEditor {
         case .byte(13), .byte(10): return .submit(String(decoding: bytes, as: UTF8.self))
         case .escape: return .back
         case .byte(3), .refreshPrompt, .exitREPL: return nil
+        case .left where range != nil, .down where range != nil:
+          if let next = adjust?(String(decoding: bytes, as: UTF8.self), -1) {
+            bytes = singleLineBytes(next)
+            cursor = bytes.count
+          }
+        case .right where range != nil, .up where range != nil:
+          if let next = adjust?(String(decoding: bytes, as: UTF8.self), 1) {
+            bytes = singleLineBytes(next)
+            cursor = bytes.count
+          }
         case .left, .byte(2): cursor = previousCharacterStart(in: bytes, before: cursor)
         case .right, .byte(6): cursor = nextCharacterEnd(in: bytes, after: cursor)
         case .home, .byte(1): cursor = 0
