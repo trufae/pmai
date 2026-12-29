@@ -1536,7 +1536,14 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     guard !text.isEmpty else { return }
     lock.withLock {
       if isOutputVisible { refreshSize() }
+      let starting = thinkingBlock == nil
       thinkingBlock = transcript.appendThinking(text, to: thinkingBlock)
+      // Opening the block can move an Activity border. Subsequent deltas
+      // only change the status preview (drawn by setThinking) and /view thinking.
+      if ui.mode == .buffer, !starting {
+        if active, isOutputVisible, view?.source == .thinking { requestScrollDraw(.view) }
+        return
+      }
       guard prepareOutputDrawing() else { return }
       if ui.mode == .buffer {
         outputEndedLine = true
@@ -1644,6 +1651,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       if waitingChanged {
         activityStartedAt = isWaiting ? DispatchTime.now().uptimeNanoseconds : nil
         displayedActivitySecond = 0
+        scheduleResizeChecks()
       }
       if animationChanged {
         displayedActivitySecond = 0
@@ -3108,74 +3116,75 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
 
   // Sample the effect without rebuilding the status or traversing the transcript.
   private func drawActivity() {
-    lock.withLock {
-      guard active else { return }
-      refreshSize()
-      var out = ""
-      if ui.mode == .buffer, dialog == nil, !animatedTabCells.isEmpty {
-        let frame = TerminalChatTabs.spinnerFrame
-        if frame != paintedTabFrame {
-          for cell in animatedTabCells {
-            out += move(row: cell.row, column: cell.column) + cell.style + frame + Self.reset
-          }
-          paintedTabFrame = frame
+    // A missed tick is disposable. Never queue animation behind a resize.
+    guard lock.try() else { return }
+    defer { lock.unlock() }
+    guard active else { return }
+    refreshSize()
+    var out = ""
+    if ui.mode == .buffer, dialog == nil, !animatedTabCells.isEmpty {
+      let frame = TerminalChatTabs.spinnerFrame
+      if frame != paintedTabFrame {
+        for cell in animatedTabCells {
+          out += move(row: cell.row, column: cell.column) + cell.style + frame + Self.reset
         }
+        paintedTabFrame = frame
       }
-      // The completion menu owns the row; its first cell must not blink.
-      guard let activityStartedAt, statusCompletionMenu == nil, statusColumns > 2 else {
+    }
+    // The completion menu owns the row; its first cell must not blink.
+    guard let activityStartedAt, statusCompletionMenu == nil, statusColumns > 2 else {
+      writeFixedRows(out)
+      return
+    }
+    let elapsed = (DispatchTime.now().uptimeNanoseconds - activityStartedAt) / 1_000_000_000
+    if elapsed != displayedActivitySecond {
+      if ui.mode == .buffer, transcript.hasRunningToolSummary {
+        transcript.refreshToolGroupTimes()
+        drawOutputRows()
+      }
+      let timer = Self.truncated(" \(elapsed / 60)m\(elapsed % 60)s ", width: statusColumns)
+      if Self.displayWidth(timer) != Self.displayWidth(paintedActivityTimer) {
         writeFixedRows(out)
+        paintedStatusKey = nil
+        drawStatusLine()
         return
       }
-      let elapsed = (DispatchTime.now().uptimeNanoseconds - activityStartedAt) / 1_000_000_000
-      if elapsed != displayedActivitySecond {
-        if ui.mode == .buffer, transcript.hasRunningToolSummary {
-          transcript.refreshToolGroupTimes()
-          drawOutputRows()
-        }
-        let timer = Self.truncated(" \(elapsed / 60)m\(elapsed % 60)s ", width: statusColumns)
-        if Self.displayWidth(timer) != Self.displayWidth(paintedActivityTimer) {
-          writeFixedRows(out)
-          paintedStatusKey = nil
-          drawStatusLine()
-          return
-        }
-        let old = Array(paintedActivityTimer)
-        let new = Array(timer)
-        let first = zip(old, new).prefix { $0 == $1 }.count
-        let last = zip(old.dropFirst(first).reversed(), new.dropFirst(first).reversed())
-          .prefix { $0 == $1 }.count
-        if first + last < new.count {
-          out += move(row: statusRow, column: statusColumns - new.count + first + 1)
-            + Self.reset + (colorsEnabled ? TerminalThemeStyle.base(ui) : "") + statusContentStyle
-            + String(new[first..<(new.count - last)]) + Self.reset
-        }
-        paintedActivityTimer = timer
-        displayedActivitySecond = elapsed
+      let old = Array(paintedActivityTimer)
+      let new = Array(timer)
+      let first = zip(old, new).prefix { $0 == $1 }.count
+      let last = zip(old.dropFirst(first).reversed(), new.dropFirst(first).reversed())
+        .prefix { $0 == $1 }.count
+      if first + last < new.count {
+        out += move(row: statusRow, column: statusColumns - new.count + first + 1)
+          + Self.reset + (colorsEnabled ? TerminalThemeStyle.base(ui) : "") + statusContentStyle
+          + String(new[first..<(new.count - last)]) + Self.reset
       }
-      if animatingStatus {
-        let markerWidth = min(animator.width, statusColumns - Self.displayWidth(paintedActivityTimer) - 1)
-        if markerWidth > 0 {
-          let marker = Array(animator.frame().prefix(markerWidth))
-          let previous = Array(paintedActivityMarker)
-          var index = 0
-          while index < marker.count {
-            if index < previous.count && marker[index] == previous[index] {
-              index += 1
-              continue
-            }
-            let start = index
-            while index < marker.count && (index >= previous.count || marker[index] != previous[index]) {
-              index += 1
-            }
-            out += move(row: statusRow, column: start + 2)
-              + Self.reset + (colorsEnabled ? TerminalThemeStyle.base(ui) : "") + statusContentStyle
-              + String(marker[start..<index]) + Self.reset
-          }
-          paintedActivityMarker = String(marker)
-        }
-      }
-      writeFixedRows(out)
+      paintedActivityTimer = timer
+      displayedActivitySecond = elapsed
     }
+    if animatingStatus {
+      let markerWidth = min(animator.width, statusColumns - Self.displayWidth(paintedActivityTimer) - 1)
+      if markerWidth > 0 {
+        let marker = Array(animator.frame().prefix(markerWidth))
+        let previous = Array(paintedActivityMarker)
+        var index = 0
+        while index < marker.count {
+          if index < previous.count && marker[index] == previous[index] {
+            index += 1
+            continue
+          }
+          let start = index
+          while index < marker.count && (index >= previous.count || marker[index] != previous[index]) {
+            index += 1
+          }
+          out += move(row: statusRow, column: start + 2)
+            + Self.reset + (colorsEnabled ? TerminalThemeStyle.base(ui) : "") + statusContentStyle
+            + String(marker[start..<index]) + Self.reset
+        }
+        paintedActivityMarker = String(marker)
+      }
+    }
+    writeFixedRows(out)
   }
 
   private func drawInputRows() {
@@ -3356,9 +3365,9 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     // then, including when a PTY changes size without delivering SIGWINCH.
     let queue = DispatchQueue(label: "pmai.resize", qos: .userInteractive)
     let timer = DispatchSource.makeTimerSource(queue: queue)
-    timer.schedule(deadline: .now() + .seconds(1), repeating: .seconds(1))
     timer.setEventHandler { [weak self] in self?.resizedIfNeeded() }
     resizeTimer = timer
+    scheduleResizeChecks()
     timer.resume()
     #if !os(Windows)
       signal(SIGWINCH, SIG_IGN)
@@ -3370,6 +3379,13 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       resizeSource = source
       source.resume()
     #endif
+  }
+
+  private func scheduleResizeChecks() {
+    // When the prompt is parked and animations are off, a quiet provider
+    // can otherwise leave a signal-less PTY at the old size for a second.
+    let interval: DispatchTimeInterval = activityStartedAt == nil ? .seconds(1) : .milliseconds(33)
+    resizeTimer?.schedule(deadline: .now() + interval, repeating: interval)
   }
 
   func resizedIfNeeded() {
@@ -3392,7 +3408,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       // may have discarded rows even though the dimensions match again.
       guard invalidated else { return }
       if ui.mode == .buffer {
-        redrawBuffer()
+        writeFrame { redrawBuffer() }
       } else {
         // Leave the saved transcript cursor alone on a late signal.
         paintedPanelRows = []
@@ -3405,7 +3421,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     scrollbarDrag = nil
     clampInputRows()
     if ui.mode == .buffer {
-      redrawBuffer()
+      writeFrame { redrawBuffer() }
       return
     }
     let bottom = regionBottom

@@ -324,6 +324,14 @@ def main(binary):
                 wait_for('THINK_ROW7')
                 assert 'THINK_ROW7' in screen[rows - 1], screen
                 assert tuple(screen.get(row, '') for row in range(2, rows - 1)) == before, screen
+                # The provider is blocked on the next chunk. Resize must move
+                # the live preview and prompt without needing another token.
+                for rows in (28, 24):
+                    screen.clear()
+                    fcntl.ioctl(master, termios.TIOCSWINSZ,
+                                struct.pack('HHHH', rows, columns, 0, 0))
+                    wait_until(lambda: 'THINK_ROW7' in screen.get(rows - 1, '')
+                               and '> ' in screen.get(rows, ''), 'resized thinking footer')
                 chunks.put({'content': 'THINK_ANSWER\n'})
                 chunks.put(None)
                 wait_for('✓ took')

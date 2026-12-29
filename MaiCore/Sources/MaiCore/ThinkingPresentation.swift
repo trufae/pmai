@@ -44,7 +44,7 @@ public struct ThinkingPreview: Sendable {
   ) -> [String] {
     guard count > 0, width > 0 else { return [] }
     let compact = tail(text).split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
-    let characters = compact.compactMap { character -> (String, Int)? in
+    func cell(_ character: Character) -> (String, Int)? {
       let safe = String(character).unicodeScalars.filter {
         !CharacterSet.controlCharacters.contains($0)
       }
@@ -54,6 +54,20 @@ public struct ThinkingPreview: Sendable {
       // A glyph wider than the terminal cannot be drawn without wrapping.
       return size <= width ? (value, size) : (" ", 1)
     }
+    // A single status row always shows the newest suffix. Stop measuring
+    // as soon as the next character would fall outside the viewport.
+    if count == 1 {
+      var row: [String] = []
+      var remaining = width
+      for character in compact.reversed() {
+        guard let (value, size) = cell(character) else { continue }
+        guard size <= remaining else { break }
+        row.append(value)
+        remaining -= size
+      }
+      return [row.reversed().joined()]
+    }
+    let characters = compact.compactMap(cell)
     var rows = [""]
     var used = 0
     for (value, size) in characters {
