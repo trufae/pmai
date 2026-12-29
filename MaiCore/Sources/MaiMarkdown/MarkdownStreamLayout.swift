@@ -50,6 +50,9 @@ public struct MarkdownStreamLayout: Equatable, Sendable {
   private var inFence = false
   private var codeColumn = 0
   private var table: [String] = []
+  private var meterPrefix = ""
+  private var tasks = 0
+  private var completed = 0
 
   public init(options: MarkdownLayoutOptions = MarkdownLayoutOptions()) {
     self.options = options
@@ -110,7 +113,7 @@ public struct MarkdownStreamLayout: Equatable, Sendable {
           events.append(.lineBreak)
         }
       } else if let lineBase {
-        events += contentEvents(line, base: lineBase, started: started)
+        events += endContent(line, base: lineBase, started: started)
       } else if !table.isEmpty, MarkdownTable.isCandidateLine(line) {
         table.append(line)
         events += flushTable()
@@ -121,6 +124,7 @@ public struct MarkdownStreamLayout: Equatable, Sendable {
     } else {
       events += flushTable()
     }
+    events += taskSummary(afterNewline: events.last == .lineBreak || events.isEmpty)
     if inFence { events.append(.spans([fenceSpan(opening: false)])) }
     return events
   }
@@ -146,12 +150,12 @@ public struct MarkdownStreamLayout: Equatable, Sendable {
       return events
     }
     if let lineBase {
-      return contentEvents(line, base: lineBase, started: started) + [.lineBreak]
+      return endContent(line, base: lineBase, started: started) + [.lineBreak]
     }
 
     if MarkdownTable.isCandidateLine(line) {
       table.append(line)
-      return []
+      return taskSummary()
     }
     return flushTable() + finishLine(line, terminated: true)
   }
@@ -159,21 +163,25 @@ public struct MarkdownStreamLayout: Equatable, Sendable {
   private mutating func finishLine(_ line: String, terminated: Bool) -> [MarkdownLayoutEvent] {
     let chars = Array(line)
     let end: [MarkdownLayoutEvent] = terminated ? [.lineBreak] : []
-    switch MarkdownLineClassifier.analyze(chars, complete: true) {
+    let analysis = MarkdownLineClassifier.analyze(chars, complete: true)
+    if case .decided(let kind, let start) = analysis, kind.isTask {
+      return taskEvents(String(chars[start...]), base: kind) + end
+    }
+    let summary = taskSummary()
+    switch analysis {
     case .blank:
-      return end
+      return summary + end
     case .rule:
-      return [.spans([ruleSpan()])] + end
+      return summary + [.spans([ruleSpan()])] + end
     case .fence(let language):
       inFence = true
       codeColumn = 0
-      return [.spans([fenceSpan(opening: true, language: language)]), .lineBreak]
+      return summary + [.spans([fenceSpan(opening: true, language: language)]), .lineBreak]
     case .decided(let lineBase, let contentStart):
       let text = String(chars[contentStart...])
-      if lineBase.isTask { return taskEvents(text, base: lineBase) + end }
-      return markerEvents(lineBase) + contentEvents(text, base: lineBase, started: false) + end
+      return summary + markerEvents(lineBase) + endContent(text, base: lineBase, started: false) + end
     case .needMore, .hold:
-      return contentEvents(line, base: .paragraph, started: false) + end
+      return summary + contentEvents(line, base: .paragraph, started: false) + end
     }
   }
 
@@ -193,6 +201,8 @@ public struct MarkdownStreamLayout: Equatable, Sendable {
           held = true
           return []
         }
+        events += flushTable()
+        events += taskSummary()
         base = lineBase
         events += markerEvents(lineBase)
         pending.removeFirst(contentStart)
@@ -209,6 +219,10 @@ public struct MarkdownStreamLayout: Equatable, Sendable {
     guard length > 0 else { return events }
     let piece = String(pending[..<length])
     pending.removeFirst(length)
+    // Keep only a short candidate label, never hold up streaming prose.
+    if options.meters != .off, meterPrefix.utf8.count <= 160 {
+      meterPrefix += piece.prefix(161)
+    }
     events += contentEvents(piece, base: lineBase, started: true)
     contentStarted = true
     return events
@@ -345,6 +359,13 @@ public struct MarkdownStreamLayout: Equatable, Sendable {
 
   private mutating func taskEvents(_ text: String, base: MarkdownLineBase) -> [MarkdownLayoutEvent] {
     hasWidthDependentOutput = true
+    if options.meters != .off {
+      tasks += 1
+      switch base {
+      case .task(_, true), .numberedTask(_, _, true): completed += 1
+      default: break
+      }
+    }
     let marker = markerEvents(base)
     guard case .spans(let prefix)? = marker.first else { return marker }
     let indent = MarkdownDisplayWidth.width(of: prefix)
@@ -359,6 +380,42 @@ public struct MarkdownStreamLayout: Equatable, Sendable {
       events.append(.spans((index == 0 ? prefix : [continuation]) + row))
     }
     return events
+  }
+
+  private mutating func endContent(_ text: String, base: MarkdownLineBase, started: Bool)
+    -> [MarkdownLayoutEvent]
+  {
+    defer { meterPrefix = "" }
+    var events = contentEvents(text, base: base, started: started)
+    guard options.meters != .off, meterPrefix.utf8.count + text.utf8.count <= 160 else { return events }
+    let field = (meterPrefix + text).trimmingCharacters(in: .whitespaces)
+    guard let fraction = MarkdownMeter.field(field, base: base) else { return events }
+    let prefix = markerEvents(base).reduce(0) { count, event in
+      if case .spans(let spans) = event { return count + MarkdownDisplayWidth.width(of: spans) }
+      return count
+    }
+    hasWidthDependentOutput = true
+    let used = prefix + MarkdownDisplayWidth.width(of: meterPrefix + text)
+    let cells = options.meters.width(available: options.width - used - 2,
+      preferred: options.meterStyle == .compact ? 8 : 16)
+    guard cells > 0 else { return events }
+    let style = options.unicode ? options.meterStyle : .ascii
+    let gap = max(2, min(24, options.width - cells) - used)
+    events.append(.spans([MarkdownSpan(String(repeating: " ", count: gap) + style.bar(fraction, width: cells), role: .meter)]))
+    return events
+  }
+
+  private mutating func taskSummary(afterNewline: Bool = true) -> [MarkdownLayoutEvent] {
+    defer { tasks = 0; completed = 0 }
+    guard tasks >= 2 else { return [] }
+    let label = "  \(completed)/\(tasks) completed"
+    let cells = options.meters.width(available: options.width - label.count,
+      preferred: options.meterStyle == .compact ? 8 : 16)
+    guard cells > 0 else { return [] }
+    let style = options.unicode ? options.meterStyle : .ascii
+    let bar = style.bar(Double(completed) / Double(tasks), width: cells)
+    let summary = MarkdownLayoutEvent.spans([MarkdownSpan(bar, role: .meter), MarkdownSpan(label)])
+    return afterNewline ? [summary, .lineBreak] : [.lineBreak, summary]
   }
 
   private func contentEvents(

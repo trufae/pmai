@@ -491,3 +491,34 @@ func tableMeters() {
   let narrow = MarkdownTerminalRenderer.render(source, options: options)
   #expect(!narrow.contains("#"))
 }
+
+@Test("Streaming preserves measured fields, task completion, prose and code")
+func streamedMeters() {
+  let text = """
+    | Task | Progress |
+    |---|---|
+    | Build | 3/4 |
+    Memory: 4 GB / 16 GB
+    - CPU: 50%
+    - [x] Build
+    - [ ] Test
+
+    Faster by 25%
+    Progress: 105%
+    ```
+    Progress: 50%
+    ```
+    """
+  var options = MarkdownLayoutOptions(width: 50)
+  options.meters = .auto
+  var renderer = MarkdownTerminalRenderer(theme: .plain, options: options)
+  let streamed = text.map { renderer.feed(String($0)) }.joined() + renderer.flush()
+  #expect(streamed == MarkdownTerminalRenderer.render(text, theme: .plain, options: options))
+  let lines = stripANSI(streamed).components(separatedBy: "\n")
+  for label in ["Build", "Memory:", "CPU:", "1/2 completed"] {
+    #expect(lines.contains { $0.contains(label) && $0.contains("█") })
+  }
+  #expect(lines.contains("Faster by 25%"))
+  #expect(lines.contains("Progress: 105%"))
+  #expect(lines.contains("Progress: 50%"))
+}

@@ -39,6 +39,25 @@ enum MarkdownMeter {
     return ratio(parts[0].trimmingCharacters(in: .whitespaces), parts[1].trimmingCharacters(in: .whitespaces))
   }
 
+  static func field(_ text: String, base: MarkdownLineBase) -> Double? {
+    let list: Bool
+    switch base {
+    case .bullet, .ordered: list = true
+    case .paragraph: list = false
+    default: return nil
+    }
+    guard !text.contains("`"), !text.contains("\t") else { return nil }
+    if text.hasSuffix(" completed") {
+      return fraction(String(text.dropLast(" completed".count)), allowRatio: true)
+    }
+    guard let colon = text.firstIndex(of: ":") else { return nil }
+    let name = label(String(text[..<colon]))
+    let bounded = progressLabels.contains(name)
+    guard bounded || ["cpu", "gpu", "battery"].contains(name)
+      || (list && !name.isEmpty && name.split(separator: " ").count <= 4) else { return nil }
+    return fraction(String(text[text.index(after: colon)...]), allowRatio: bounded)
+  }
+
   static func columns(_ table: MarkdownTable) -> [Int: [Double]] {
     let headers = table.headers.map(label)
     var result: [Int: [Double]] = [:]
