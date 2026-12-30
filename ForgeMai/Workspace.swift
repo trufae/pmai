@@ -13,6 +13,10 @@ struct Workspace: View {
   @State private var connection: WorkspaceConnection?
   @State private var failure = ""
   @State private var retry = UUID()
+  @State private var opened: String?
+  private var workspaceKey: String {
+    "\(cwd)-\(retry)-\(project.machineID?.uuidString ?? project.hostName)"
+  }
   @State private var page = 0
   @State private var tree: String?
   @State private var repo: WorkspaceGitRepository?
@@ -86,7 +90,9 @@ struct Workspace: View {
         }
       }
     }
-    .task(id: "\(cwd)-\(retry)-\(project.machineID?.uuidString ?? "")") {
+    .task(id: workspaceKey) {
+      let key = workspaceKey
+      guard opened != key || connection == nil else { return }
       #if DEBUG && targetEnvironment(simulator)
       if SimulatorPreview.screen == "files" {
         connection = SimulatorPreview.files()
@@ -94,12 +100,12 @@ struct Workspace: View {
         return
       }
       #endif
-      guard !project.hostName.isEmpty else { return }
       let previous = connection
       connection = nil
       repo = nil
       failure = ""
       await previous?.close()
+      guard !project.hostName.isEmpty, !Task.isCancelled else { return }
       do {
         let host = try await desk.host(project)
         try Task.checkCancellation()
@@ -108,6 +114,7 @@ struct Workspace: View {
         let git = try? await WorkspaceGitRepository.load(on: next)
         guard !Task.isCancelled else { return }
         repo = git
+        opened = key
         if let git, project.detectsOrigin, checkout == nil, tree == nil {
           if let origin = git.origin {
             desk.bindOrigin(origin.github, to: project)
@@ -179,6 +186,7 @@ struct Editor: View {
       } else if failure.isEmpty { ProgressView("Loading file…") }
     }
     .navigationTitle((path as NSString).lastPathComponent).navigationBarTitleDisplayMode(.inline)
+    .workspaceSwipes(.code, enabled: !editing && !preview)
     .navigationBarBackButtonHidden(dirty || saving)
     .toolbar {
       if dirty {

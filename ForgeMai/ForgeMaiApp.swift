@@ -371,7 +371,7 @@ struct Home: View {
             NavigationStack { Workspace(project: project).modifier(ProjectTools(project: project)) }.id(project.id)
           }
           Tab("Chats", systemImage: "bubble.left.and.bubble.right", value: WorkTab.chats) {
-            NavigationStack { Chats(project: project).modifier(ProjectTools(project: project)) }.id(project.id)
+            NavigationStack { Chats(project: project).modifier(ProjectTools(project: project)) }.id(project)
           }
           Tab("Tasks", systemImage: "checklist", value: WorkTab.tasks) {
             NavigationStack { Tasks(project: project).modifier(ProjectTools(project: project)) }.id(project)
@@ -442,8 +442,8 @@ private struct ProjectTools: ViewModifier {
 }
 
 extension View {
-  func workspaceSwipes(_ tab: WorkTab) -> some View {
-    modifier(WorkspaceSwipes(tab: tab))
+  func workspaceSwipes(_ tab: WorkTab, enabled: Bool = true) -> some View {
+    modifier(WorkspaceSwipes(tab: tab, enabled: enabled))
   }
 }
 
@@ -451,11 +451,12 @@ private struct WorkspaceSwipes: ViewModifier {
   @Environment(Desk.self) private var desk
   @Environment(\.layoutDirection) private var direction
   let tab: WorkTab
+  let enabled: Bool
 
   func body(content: Content) -> some View {
     content.simultaneousGesture(DragGesture(minimumDistance: 32).onEnded { drag in
       let dx = drag.translation.width * (direction == .leftToRight ? 1 : -1)
-      guard desk.tab == tab, drag.startLocation.x > 32,
+      guard enabled, desk.tab == tab, drag.startLocation.x > 32,
         abs(dx) > 70, abs(dx) > abs(drag.translation.height) * 2 else { return }
       let target: WorkTab
       switch (tab, dx < 0) {
