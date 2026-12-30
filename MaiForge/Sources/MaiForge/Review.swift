@@ -44,7 +44,7 @@ extension Forge {
     let values = try await rows(path, page: page)
     return Page(items: try values.map { row in
       let note = try reply(row)
-      return Reply(id: note.id, author: note.author, body: note.body,
+      return Reply(kind: inline ? .inline : kind == .github ? .review : .readOnly, id: note.id, author: note.author, body: note.body,
         location: note.location ?? row["state"] as? String)
     }, hasMore: values.count == 30)
   }

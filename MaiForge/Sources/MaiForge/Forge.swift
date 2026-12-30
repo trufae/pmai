@@ -36,6 +36,8 @@ public struct Ticket: Identifiable, Hashable, Codable, Sendable {
 }
 
 public struct Reply: Identifiable, Sendable {
+  public enum Kind: Sendable { case discussion, review, inline, readOnly }
+  public let kind: Kind
   public let id: String
   public let author: String
   public let body: String
@@ -48,13 +50,14 @@ public struct Page<Element: Sendable>: Sendable {
 }
 
 public enum ForgeError: LocalizedError, Equatable {
-  case invalidProject, unsupported, invalidResponse, changed, http(Int)
+  case invalidProject, unsupported, invalidResponse, changed, edited, http(Int)
 
   public var errorDescription: String? {
     switch self {
     case .invalidProject: "Enter an HTTPS server and an owner/repository path."
     case .unsupported: "This operation is unavailable on this server."
     case .invalidResponse: "The server returned an unexpected response."
+    case .edited: "This text changed on the server. Copy your edits and reload before saving."
     case .changed: "The pull request changed. Reload the diff before reviewing."
     case .http(let code): "Forge request failed (HTTP \(code)). Check the project and token permissions."
     }
@@ -222,6 +225,8 @@ public struct Forge: Sendable {
 
   public func update(_ item: Ticket, title: String, body: String) async throws {
     guard item.board != .advisories || gitlab else { throw ForgeError.unsupported }
+    let current = try await detail(item)
+    guard current.title == item.title, current.body == item.body else { throw ForgeError.edited }
     let fields = ["title": title, gitlab ? "description" : "body": body]
     _ = try await send(route(item.board, item.id), gitlab ? "PUT" : "PATCH", fields)
   }
@@ -247,8 +252,35 @@ public struct Forge: Sendable {
     let position = row["position"] as? Object
     let path = (row["path"] ?? position?["new_path"]) as? String
     let line = (row["line"] ?? position?["new_line"]) as? NSNumber
-    return Reply(id: id.stringValue, author: author(row), body: row["body"] as? String ?? "",
+    return Reply(kind: row["system"] as? Bool == true ? .readOnly : .discussion, id: id.stringValue, author: author(row), body: row["body"] as? String ?? "",
       location: path.map { $0 + (line.map { ":\($0)" } ?? "") })
+  }
+
+  public func updateReply(_ note: Reply, on item: Ticket, body: String) async throws -> Reply {
+    guard !note.id.isEmpty, note.id.utf8.allSatisfy({ (48...57).contains($0) }),
+      !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw ForgeError.invalidResponse }
+    let path: String
+    let method: String
+    switch note.kind {
+    case .discussion:
+      guard item.board != .advisories || gitlab else { throw ForgeError.unsupported }
+      path = try (gitlab ? discussion(item) : "issues/comments") + "/" + note.id
+      method = gitlab ? "PUT" : "PATCH"
+    case .inline:
+      guard kind == .github, item.board == .pulls else { throw ForgeError.unsupported }
+      path = "pulls/comments/" + note.id
+      method = "PATCH"
+    case .review:
+      guard kind == .github, item.board == .pulls else { throw ForgeError.unsupported }
+      path = try route(.pulls, item.id) + "/reviews/" + note.id
+      method = "PUT"
+    case .readOnly: throw ForgeError.unsupported
+    }
+    let current = try reply(object(await send(path)))
+    guard current.id == note.id, current.body == note.body else { throw ForgeError.edited }
+    let updated = try reply(object(await send(path, method, ["body": body])))
+    guard updated.id == note.id else { throw ForgeError.invalidResponse }
+    return Reply(kind: note.kind, id: note.id, author: note.author, body: updated.body, location: note.location)
   }
 
   public func comment(_ item: Ticket, body: String) async throws {

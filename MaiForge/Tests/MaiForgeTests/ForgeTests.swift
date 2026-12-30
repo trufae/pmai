@@ -13,6 +13,12 @@ private final class Fixture: URLProtocol {
     let url = request.url!
     let body: String
     switch url.absoluteString {
+    case "https://api.github.com/repos/a/b/issues/comments/81":
+      body = request.httpMethod == "PATCH" ? #"{"id":81,"body":"Updated"}"# : #"{"id":81,"body":"Old"}"#
+    case "https://api.github.com/repos/a/b/pulls/comments/81":
+      body = request.httpMethod == "PATCH" ? #"{"id":81,"body":"Inline"}"# : #"{"id":81,"body":"Old"}"#
+    case "https://api.github.com/repos/a/b/pulls/7/reviews/81":
+      body = request.httpMethod == "PUT" ? #"{"id":81,"body":"Review"}"# : #"{"id":81,"body":"Old"}"#
     case "https://api.github.com/repos/a/b/issues/7/labels/needs%20review%2Fui" where request.httpMethod == "DELETE":
       body = "[]"
     case "https://api.github.com/user/repos?sort=pushed&per_page=100&page=2"
@@ -103,4 +109,17 @@ private func fixture(_ kind: ForgeKind, project: String = "a/b") throws -> Forge
   feed.record([try pr("b", 1), issue], inline: ["4"], now: now.addingTimeInterval(1))
   feed.record([try pr("b", 1), issue], inline: [], now: now.addingTimeInterval(2))
   #expect(Set(feed.notices.filter { !$0.read }.map(\.message)) == ["New commits · New comments · Review comments", "New issue"])
+}
+
+@Test func editMatchingCommentAndRejectStaleSource() async throws {
+  let forge = try fixture(.github)
+  let pr = try forge.ticket(["number": 7, "title": "Fix"], board: .pulls)
+  for (kind, body) in [(Reply.Kind.discussion, "Updated"), (.inline, "Inline"), (.review, "Review")] {
+    let note = Reply(kind: kind, id: "81", author: "alex", body: "Old", location: nil)
+    let saved = try await forge.updateReply(note, on: pr, body: body)
+    #expect(saved.body == body)
+    await #expect(throws: ForgeError.edited) {
+      try await forge.updateReply(saved, on: pr, body: "Overwrite")
+    }
+  }
 }
