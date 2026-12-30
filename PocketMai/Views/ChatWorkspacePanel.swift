@@ -1,5 +1,6 @@
 import MaiACP
 import MaiCore
+import MaiUI
 import SwiftUI
 import UIKit
 
@@ -148,16 +149,55 @@ struct ChatWorkspacePanel: View {
     (page == .files || page == .terminal) && visitedPages.contains(page)
   }
 
+  private enum CodeRevision: Equatable {
+    case snapshot(Date?), remote(Int?), responding
+  }
+
+  @ViewBuilder private var codeBlocks: some View {
+    if isRemote {
+      if let chat = hosts.activeChat, chat.conversation.id == hosts.selectedConversationID {
+        codeBlocks(revision: chat.responding ? .responding : .remote(chat.presentedTimelineRevision)) {
+          chat.presentation.messages
+        }
+        .id(chat.conversation.id)
+      } else if let chat = hosts.selectedConversation {
+        codeBlocks(revision: .snapshot(chat.updatedAt)) { await chat.presentationForExport().messages }
+          .id(chat.id)
+      }
+    } else if let id = store.selectedConversationID {
+      let revision: CodeRevision = store.isResponding(in: id) ? .responding : .snapshot(store.currentConversation?.updatedAt)
+      codeBlocks(revision: revision) {
+        (try? await store.conversationPreview(id: id).messages) ?? []
+      }
+      .id(id)
+    }
+  }
+
+  private func codeBlocks(revision: CodeRevision, messages: @escaping @MainActor () async -> [ChatMessage]) -> some View {
+    ConversationCodeBlocks(revision: revision, load: {
+      await ConversationCodeBlock.collect(from: messages()) { ($0.role.rawValue, $0.presentationText) }
+    }, copy: { UIPasteboard.general.string = $0 }) { block in
+      let appearance = store.settings.appearance
+      MessageTextSelectionSheet(
+        title: block.title, text: block.code, appearance: appearance,
+        initialFontSize: appearance.fontSize, initialLineSpacing: appearance.lineSpacing,
+        fontFamily: .monospaced)
+    }
+  }
+
   @ViewBuilder private func content(for page: ChatWorkspacePage) -> some View {
     switch page {
     case .files:
-      if let location, !location.root.isEmpty {
-        FileBrowserView(location: location, navigation: fileNavigation, onInsertPath: onInsertPath)
-          .id(location.id)
-          .environmentObject(store)
-      } else {
-        ContentUnavailableView("Workspace Unavailable", systemImage: "folder",
-          description: Text("Choose a working folder to browse its files."))
+      VStack(spacing: 0) {
+        if currentPage == .files { codeBlocks }
+        if let location, !location.root.isEmpty {
+          FileBrowserView(location: location, navigation: fileNavigation, onInsertPath: onInsertPath)
+            .id(location.id)
+            .environmentObject(store)
+        } else {
+          ContentUnavailableView("Workspace Unavailable", systemImage: "folder",
+            description: Text("Choose a working folder to browse its files."))
+        }
       }
     case .changes:
       if let location, location.isRemote, !location.root.isEmpty {

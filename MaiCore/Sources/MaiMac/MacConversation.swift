@@ -48,7 +48,7 @@ final class MacConversation: Identifiable {
     showWebXDC = false
   }
   private(set) var messageRuns: [MacMessageRun] = []
-  @ObservationIgnored private var messageRevision = 0
+  private(set) var messageRevision = 0
   @ObservationIgnored private var messagePreparation: Task<Void, Never>?
   var options: [RemoteSessionOption] = []
   var modelName: String? {

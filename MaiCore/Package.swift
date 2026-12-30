@@ -125,7 +125,7 @@ let package = Package(
     .target(name: "MaiCore", dependencies: ["CMaiWinHTTP", "MaiMeters"]),
     .target(name: "MaiVoice", dependencies: ["MaiCore", "MaiOpenAI"]),
     .target(name: "MaiMarkdown", dependencies: ["MaiMeters"]),
-    .target(name: "MaiUI", dependencies: ["MaiCore"]),
+    .target(name: "MaiUI", dependencies: ["MaiCore", "MaiMarkdown"]),
     .target(name: "MaiOpenAI", dependencies: [
       "MaiCore", .product(name: "Crypto", package: "swift-crypto"),
       .product(name: "CryptoExtras", package: "swift-crypto"),

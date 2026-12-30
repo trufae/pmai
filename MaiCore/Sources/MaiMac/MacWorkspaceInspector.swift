@@ -2,6 +2,7 @@ import AppKit
 import MaiACP
 import MaiCore
 import MaiStandardTools
+import MaiUI
 import SwiftUI
 
 enum MacWorkspacePage: String, Identifiable {
@@ -122,6 +123,14 @@ struct MacWorkspaceInspector: View {
     VStack(spacing: 0) {
       header(location: page == .files ? fileLocation : location)
       Divider()
+      if workspace.showInspector, page == .files, let chat = workspace.selected, !chat.incognito {
+        ConversationCodeBlocks(revision: chat.busy ? nil : chat.messageRevision, load: {
+          await ConversationCodeBlock.collect(from: chat.messages) { ($0.role, $0.text) }
+        }, copy: macCopyWorkspaceText) { block in
+          MacWorkspacePreviewSheet(title: block.title) { .text(block.code) }
+        }
+        .id(chat.id)
+      }
       // A retained file browser or terminal can be taller than the active page.
       ZStack(alignment: .top) {
         if workspace.showInspector, let fileLocation, let location, filesVisited || page == .files {

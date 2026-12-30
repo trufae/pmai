@@ -1,6 +1,7 @@
 import MaiACP
 import Foundation
 import MaiStandardTools
+import MaiUI
 import SwiftUI
 import UIKit
 import XCTest
@@ -9,6 +10,32 @@ import XCTest
 
 @MainActor
 final class WorkspaceFileBrowserTests: XCTestCase {
+  func testFilesShowsOnlyVisibleCodeInConversationOrderWithinEachReply() async {
+    let messages = [
+      ChatMessage(role: .user, text: "original", displayText: "```\nexample\n```"),
+      ChatMessage(role: .tool, text: "```\nlog\n```"),
+      ChatMessage(role: .assistant, text: """
+        <think>
+        ```swift
+        hidden
+        ```
+        </think>
+        Use `foo`:
+        ```swift
+          foo()
+        ```
+        ```
+        ```
+        ```sh
+        echo café
+        ```
+        """),
+    ]
+    let blocks = await ConversationCodeBlock.collect(from: messages) { ($0.role.rawValue, $0.presentationText) }
+    XCTAssertEqual(blocks.map(\.language), ["swift", "sh", ""])
+    XCTAssertEqual(blocks.map(\.code), ["  foo()", "echo café", "example"])
+  }
+
   func testPhoneWidthWorkspaceShowsItsFileFilterInsideThePanel() async throws {
     let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
     let previousWindow = scene.keyWindow
