@@ -38,6 +38,7 @@ struct NotificationsView: View {
   @State private var pending: [Notice] = []
   @State private var confirming = false
   @State private var loading = false
+  @State private var offlineProjects: Set<UUID> = []
   @State private var failures: [UUID: String] = [:]
   @State private var query = ""
 
@@ -88,7 +89,8 @@ struct NotificationsView: View {
       }
     }
     .navigationTitle(projects.first(where: { $0.id == projectID })?.title ?? "All projects")
-    .navigationBarTitleDisplayMode(.inline).syncing(loading)
+    .navigationBarTitleDisplayMode(.inline).syncing(loading && offlineProjects.isEmpty && entries.isEmpty)
+    .offlineIndicator(projects.contains { offlineProjects.contains($0.id) }) { await refresh(onlyOffline: true) }
     .toolbarTitleMenu {
       Picker("Project", selection: $projectID) {
         Text("All projects").tag(nil as UUID?)
@@ -129,17 +131,25 @@ struct NotificationsView: View {
     return entry.run?.record.title ?? ""
   }
 
-  private func refresh() async {
+  private func refresh(onlyOffline: Bool = false) async {
     guard !loading else { return }
     loading = true
     defer { loading = false }
-    for project in projects where !project.repo.isEmpty {
+    for project in projects where !project.repo.isEmpty && (!onlyOffline || offlineProjects.contains(project.id)) {
       guard !Task.isCancelled else { return }
       do {
         try await desk.refresh(project)
         failures[project.id] = nil
+        offlineProjects.remove(project.id)
       } catch {
-        if !Task.isCancelled { failures[project.id] = error.localizedDescription }
+        guard !Task.isCancelled else { return }
+        if connectionLost(error) {
+          offlineProjects.insert(project.id)
+          failures[project.id] = nil
+        } else {
+          offlineProjects.remove(project.id)
+          failures[project.id] = error.localizedDescription
+        }
       }
     }
   }
