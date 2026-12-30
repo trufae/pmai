@@ -1,4 +1,5 @@
 import MaiForge
+import MaiUI
 import SwiftUI
 
 struct Milestones: View {
@@ -57,17 +58,20 @@ struct Milestones: View {
           }
           let visible = matches
           ForEach(visible.filter { $0.id != ticket?.milestone?.id }) { milestone in
-            Button {
-              if let ticket { assign(milestone, to: ticket) }
-              else { editing = milestone }
-            } label: {
-              HStack {
-                row(milestone)
-                Spacer()
-                if scope == .all && milestone.closed { Text("Closed").font(.caption).foregroundStyle(.secondary) }
-              }.contentShape(Rectangle())
+            let label = HStack {
+              row(milestone)
+              Spacer()
+              if scope == .all && milestone.closed { Text("Closed").font(.caption).foregroundStyle(.secondary) }
+            }.contentShape(Rectangle())
+            Group {
+              if let ticket {
+                Button { assign(milestone, to: ticket) } label: { label }.buttonStyle(.plain)
+              } else {
+                NavigationLink {
+                  MilestoneTickets(project: project, milestone: milestone, saved: saved, changed: changed)
+                } label: { label }
+              }
             }
-            .buttonStyle(.plain)
             .contextMenu { actions(milestone) }
           }
           if visible.isEmpty && !loading && failure.isEmpty && !offline {
@@ -197,6 +201,103 @@ struct Milestones: View {
   }
 }
 
+private struct MilestoneTickets: View {
+  let project: Project
+  @State var milestone: Milestone
+  let saved: (Milestone) -> Void
+  let changed: () -> Void
+  @Environment(Desk.self) private var desk
+  @State private var tickets: [Ticket] = []
+  @State private var editing = false
+  @State private var query = ""
+  @State private var loading = false
+  @State private var offline = false
+  @State private var failure = ""
+  @State private var needsRefresh = true
+
+  var body: some View {
+    List {
+      if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
+      let marks = desk.marks(for: project)
+      let visible = tickets.filter { item in
+        query.isEmpty || item.title.localizedCaseInsensitiveContains(query)
+          || item.author.localizedCaseInsensitiveContains(query) || ("#" + item.id).contains(query)
+          || marks[project.markKey(item)]?.emoji == query
+      }
+      ForEach([Board.issues, .pulls], id: \.self) { board in
+        let items = visible.filter { $0.board == board }
+        if !items.isEmpty {
+          Section("\(board.rawValue) (\(items.count))") {
+            ForEach(items.pinnedFirst { marks[project.markKey($0)]?.pinned == true }) { item in
+              let key = project.markKey(item)
+              NavigationLink {
+                TicketDetail(project: project, ticket: item) {
+                  needsRefresh = true
+                  changed()
+                }
+              } label: {
+                VStack(alignment: .leading, spacing: 5) {
+                  Text(item.title).font(.headline)
+                  HStack {
+                    marks[key]?.badge
+                    Text("#" + item.id)
+                    if !item.author.isEmpty { Text(item.author).lineLimit(1) }
+                    Spacer()
+                    TicketStatus(item: item)
+                  }.font(.caption).foregroundStyle(.secondary)
+                }
+              }
+              .markedRow(marks[key])
+              .contextMenu { ItemMarkMenu(project: project, key: key) }
+            }
+          }
+        }
+      }
+      if visible.isEmpty && !loading && !needsRefresh && failure.isEmpty && !offline {
+        if query.isEmpty {
+          ContentUnavailableView("No issues or pull requests", systemImage: "flag")
+        } else { ContentUnavailableView.search(text: query) }
+      }
+    }
+    .listStyle(.plain)
+    .navigationTitle(milestone.title).navigationBarTitleDisplayMode(.inline)
+    .bottomSearch(text: $query, prompt: "Search milestone")
+    .toolbar {
+      ToolbarItem(placement: .topBarTrailing) {
+        Button("Edit milestone", systemImage: "pencil") { editing = true }
+      }
+    }
+    .sheet(isPresented: $editing) {
+      MilestoneEditor(project: project, item: milestone) { value in
+        milestone = value
+        saved(value)
+      }
+    }
+    .syncing(loading && !offline)
+    .offlineIndicator(offline) { await load() }
+    .task { if needsRefresh { await load() } }
+    .refreshable { await load() }
+  }
+
+  private func load() async {
+    guard !loading else { return }
+    loading = true
+    defer { loading = false }
+    do {
+      let result = try await desk.forge(project).tickets(in: milestone)
+      try Task.checkCancellation()
+      tickets = result
+      needsRefresh = false
+      offline = false
+      failure = ""
+    } catch {
+      guard !Task.isCancelled else { return }
+      offline = connectionLost(error)
+      failure = offline ? "" : error.localizedDescription
+    }
+  }
+}
+
 private struct MilestoneEditor: View {
   let project: Project
   let item: Milestone?
@@ -205,6 +306,7 @@ private struct MilestoneEditor: View {
   @Environment(\.dismiss) private var dismiss
   @State private var title: String
   @State private var description: String
+  @State private var preview = false
   @State private var due: Date
   @State private var dated: Bool
   @State private var closed: Bool
@@ -227,7 +329,21 @@ private struct MilestoneEditor: View {
     NavigationStack {
       Form {
         TextField("Title", text: $title)
-        MarkdownEditor(project: project, title: "Description", text: $description, minimum: 100)
+        HStack(alignment: .top, spacing: 14) {
+          if preview && !description.isEmpty {
+            MarkdownBody(text: description, size: 16).frame(maxWidth: .infinity, alignment: .leading)
+          } else {
+            TextField("Description", text: $description, axis: .vertical)
+              .lineLimit(1...8)
+          }
+          if !description.isEmpty {
+            Button(preview ? "Edit description" : "Preview description", systemImage: preview ? "pencil" : "eye") {
+              preview.toggle()
+            }.buttonStyle(.borderless)
+          }
+          EditorAI(project: project, field: "Description", text: $description)
+        }
+        .labelStyle(.iconOnly)
         Toggle("Due date", isOn: $dated)
         if dated {
           DatePicker("Due", selection: $due, displayedComponents: .date)

@@ -25,6 +25,38 @@ extension Forge {
     return Page(items: try values.map(milestone), hasMore: values.count == 30)
   }
 
+  public func tickets(in milestone: Milestone) async throws -> [Ticket] {
+    // GitHub and Gitea return both types on issue pages. GitLab has separate
+    // milestone endpoints, where an issue and a merge request can share an IID.
+    let paths = gitlab
+      ? ["milestones/\(milestone.id)/issues", "milestones/\(milestone.id)/merge_requests"]
+      : ["issues?state=all&\(kind == .gitea ? "milestones" : "milestone")=\(milestone.id)"]
+    var tickets: [Ticket] = []
+    for path in paths {
+      var page = 1
+      var seen = Set<String>()
+      while true {
+        try Task.checkCancellation()
+        let rows = try await withGitHubFallback { try await $0.rows(path, page: page) }
+        let previous = seen.count
+        for var row in rows {
+          let pull = row["pull_request"] as? Object
+          let board: Board = pull != nil || path.hasSuffix("/merge_requests") ? .pulls : .issues
+          if let merged = pull?["merged_at"] as? String { row["merged_at"] = merged }
+          if pull?["merged"] as? Bool == true { row["merged"] = true }
+          let item = try ticket(row, board: board)
+          guard seen.insert(item.id).inserted else { continue }
+          // Gitea can ignore unknown milestone filters.
+          if kind == .gitea && item.milestone?.id != milestone.id { continue }
+          tickets.append(item)
+        }
+        guard rows.count == 30, seen.count > previous else { break }
+        page += 1
+      }
+    }
+    return tickets
+  }
+
   public func saveMilestone(_ existing: Milestone?, title: String, description: String,
     dueDay: String?, closed: Bool) async throws -> Milestone {
     var fields: Object = ["title": title, "description": description]

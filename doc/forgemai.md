@@ -234,9 +234,13 @@ Tap a label to apply or remove it. To create one, enter its name in search,
 choose **Create repository label**, then tap the new label to apply it.
 The label list is cached for ten minutes. Pull down to refresh sooner.
 
-Choose **Repository → … → Milestones** to manage milestones. Tap **+** to create one
-or select a milestone to change its name, description, due date or closed
-state. Open milestones appear newest first by default. Switch to **Closed**
+Choose **Repository → … → Milestones** and tap a milestone to browse its
+issues and pull requests, including closed and merged items. Tap a result
+to open it. Use the pencil to edit the milestone or **+** in the list to
+create one. The description expands as you type. Tap the eye to preview
+Markdown and the pencil to return to editing.
+
+Open milestones appear newest first by default. Switch to **Closed**
 or **All**, sort by name or due date, or search across pages. Touch and
 hold a milestone to close, reopen or permanently delete it. Deletion asks
 for confirmation. Touch and hold a PR or issue and choose **Milestone** to assign,

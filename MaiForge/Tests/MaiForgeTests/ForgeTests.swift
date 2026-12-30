@@ -41,6 +41,14 @@ private final class Fixture: URLProtocol {
         #"{"description":"Original","stargazers_count":12,"html_url":"https://github.com/a/b"}"#
     case "https://api.github.com/repos/a/b/readme" where request.value(forHTTPHeaderField: "Accept") == "application/vnd.github.raw+json":
       body = "# Hello"
+    case "https://api.github.com/repos/a/b/issues?state=all&milestone=3&page=1&per_page=30":
+      body = #"[{"number":1,"title":"Bug","state":"open"},{"number":7,"title":"Fix","state":"closed","pull_request":{"merged_at":"2026-01-02T00:00:00Z"}}]"#
+    case "https://example.org/api/v4/projects/a%2Fb/milestones/3/issues?page=1&per_page=30":
+      body = #"[{"iid":1,"title":"Bug","state":"closed"}]"#
+    case "https://example.org/api/v4/projects/a%2Fb/milestones/3/merge_requests?page=1&per_page=30":
+      body = #"[{"iid":1,"title":"Fix","state":"opened"}]"#
+    case "https://example.org/api/v1/repos/a/b/issues?state=all&milestones=3&page=1&limit=30":
+      body = #"[{"number":1,"title":"Other"},{"number":7,"title":"Fix","pull_request":{"merged":true},"milestone":{"id":3,"title":"Release"}}]"#
     case "https://api.github.com/repos/a/b/milestones/3" where request.httpMethod == "PATCH":
       body = #"{"number":3,"title":"Release","state":"closed"}"#
     case "https://api.github.com/repos/a/b/milestones/3" where request.httpMethod == "DELETE":
@@ -378,6 +386,20 @@ private func linkedForge(_ remote: GitHubCLI) throws -> Forge {
       try await forge.updateReply(saved, on: pr, body: "Overwrite")
     }
   }
+}
+
+@Test func milestoneShowsIssuesAndPullsAcrossStates() async throws {
+  let forge = try fixture(.github)
+  let release = try #require(try await forge.milestones().items.first)
+  let github = try await forge.tickets(in: release)
+  #expect(github.map(\.board) == [.issues, .pulls])
+  #expect(github.map(\.state) == ["open", "merged"])
+  let gitlab = try await fixture(.gitlab).tickets(in: release)
+  #expect(gitlab.map(\.board) == [.issues, .pulls])
+  #expect(gitlab.map(\.id) == ["1", "1"])
+  let gitea = try await fixture(.gitea).tickets(in: release)
+  #expect(gitea.map(\.id) == ["7"])
+  #expect(gitea.first?.state == "merged")
 }
 
 @Test func assignPullMilestone() async throws {
