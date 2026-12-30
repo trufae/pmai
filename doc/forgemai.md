@@ -24,6 +24,12 @@ the description to update the repository using the selected account. For a
 folder without a linked repository, the description stays on this device
 and the README comes from the remote folder.
 
+For private GitHub repositories, a fine-grained token needs
+[Contents read access](https://docs.github.com/en/rest/repos/contents#get-a-repository-readme)
+for the README. Updating a repository description requires
+[Administration write access](https://docs.github.com/en/rest/repos/repos#update-a-repository).
+Grant that permission only if you intend to manage the repository.
+
 ## Projects and connections
 
 Open **Settings → Connections** to browse machines and accounts. Tap **+**
@@ -170,7 +176,20 @@ instructions. Hosts with chat-specific prompt editing let you save a
 replacement without modifying the shared agent. Switching agents replaces
 that override.
 
+## Staying connected
+
+Brief interruptions leave the last loaded content visible. An orange
+**Offline** indicator appears after a sustained connection failure.
+ForgeMai retries interrupted reads with increasing delays while the screen
+is active. Check the remote state before repeating an interrupted save or
+send, since the host may already have applied it.
+
 ## Work on code
+
+- Tap the branch icon in **Code** to see worktrees. Opening this list
+  refreshes it. Search by branch, path or commit prefix. A checkmark marks
+  the current checkout. Missing and bare checkouts cannot be opened.
+  The host limits this list to shared paths.
 
 - **Code → Chat** starts a conversation in the displayed checkout, including
   a selected worktree. **Chats** shows conversations for the exact folder
