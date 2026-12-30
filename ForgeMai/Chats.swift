@@ -95,6 +95,7 @@ private struct Chats: View {
         ContentUnavailableView.search(text: query).listRowSeparator(.hidden)
       }
       ForEach(visible) { chat in
+        let lastOpened = chat.run.map { desk.lastOpenedChat[project.id]?[$0.record.cwd] == $0.record.id } ?? false
         NavigationLink {
           if let run = chat.run {
             RunDetail(project: project, run: run).workspaceSwipes(.chats)
@@ -104,6 +105,8 @@ private struct Chats: View {
         } label: {
           row(chat)
         }
+        .listRowBackground(lastOpened ? Color.gray.opacity(0.16) : nil)
+        .accessibilityAddTraits(lastOpened ? .isSelected : [])
         .contextMenu { actions(chat) }
       }
       if query.isEmpty && !offline && !loading && failure.isEmpty && all.isEmpty {

@@ -438,6 +438,9 @@ struct RunDetail: View {
         } label: { Label("Conversation actions", systemImage: "ellipsis.circle") }
       }
     }
+    .onAppear {
+      desk.lastOpenedChat[project.id, default: [:]][run.record.cwd] = run.record.id
+    }
     .offlineIndicator(retrying && !run.following && !run.busy)
     .task(id: watchedID) {
       guard watchedID != nil else { return }

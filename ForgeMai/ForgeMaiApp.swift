@@ -67,6 +67,7 @@ struct Credentials: Codable {
   var connections: [Connection] { snapshot.connections ?? [] }
   var current: Project? { projects.first { $0.id == snapshot.current } }
   var runs: [CodingRun] = []
+  var lastOpenedChat: [UUID: [String: UUID]] = [:]
   private var questions: [UUID: UserQuestions] = [:]
   func pending(_ run: CodingRun) -> UserQuestions {
     if let existing = questions[run.id] { return existing }
@@ -156,6 +157,7 @@ struct Credentials: Codable {
         if linked { activeTicketRuns[task.id] = task.updated }
         return makeRun(task)
       }
+      if screen == "chats" { lastOpenedChat[project.id] = [project.cwd: runs[1].record.id] }
       return
     }
     #endif
@@ -399,6 +401,7 @@ struct Credentials: Codable {
       snapshot.reactions?[run.id] = nil
       questions.removeValue(forKey: run.id)?.cancelAll()
     }
+    lastOpenedChat[project.id] = nil
     snapshot.descriptions?[project.id] = nil
     snapshot.marks?[project.id] = nil
     runs.removeAll { $0.record.project == project.id }
