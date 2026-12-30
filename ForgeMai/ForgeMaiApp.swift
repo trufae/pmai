@@ -160,7 +160,13 @@ struct Credentials: Codable {
               title: "Keep the cursor visible when switching files", source: SimulatorPreview.diff, initial: .review)
           default: Home()
           }
-        }.environment(desk).allowsHitTesting(false)
+        }
+        .environment(desk)
+        .allowsHitTesting(false)
+        .onAppear {
+          let marker = URL.documentsDirectory.appending(path: "preview-ready")
+          try? Data(preview.utf8).write(to: marker, options: .atomic)
+        }
       } else { root }
       #else
       root

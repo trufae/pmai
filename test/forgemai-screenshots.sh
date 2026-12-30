@@ -12,9 +12,22 @@ test -n "$device"
 mkdir -p "$out"
 xcrun simctl bootstatus "$device" -b
 xcrun simctl install "$device" "$app"
-for screen in inbox review tasks code prompt advisory project; do
+container=$(xcrun simctl get_app_container "$device" io.github.trufae.forgemai data)
+marker="$container/Documents/preview-ready"
+for screen in code review inbox tasks prompt advisory project; do
+  rm -f "$marker"
   SIMCTL_CHILD_FORGEMAI_PREVIEW="$screen" xcrun simctl launch --terminate-running-process "$device" io.github.trufae.forgemai
-  sleep 4
+  # A cold launch can take much longer than a transition on a busy runner.
+  deadline=$((SECONDS + 90))
+  until [[ -f "$marker" && $(cat "$marker") == "$screen" ]]; do
+    if (( SECONDS >= deadline )); then
+      echo "ForgeMai did not present $screen" >&2
+      exit 1
+    fi
+    sleep 1
+  done
+  # Allow the launch transition to finish after SwiftUI appears.
+  sleep 3
   xcrun simctl io "$device" screenshot "$out/$screen.png"
 done
 xcrun simctl terminate "$device" io.github.trufae.forgemai
