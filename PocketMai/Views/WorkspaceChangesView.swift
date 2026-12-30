@@ -1,6 +1,7 @@
 import MaiACP
 import MaiStandardTools
 import MaiUI
+import MaiWorkspaceUI
 import SwiftUI
 import UIKit
 
@@ -94,19 +95,7 @@ struct WorkspaceChangesView: View {
       old: line.kind == .deletion || line.raw.hasPrefix("--- ") || file.newPath == nil,
       line: line.newNumber ?? line.oldNumber)
     let language = (file.path as NSString?)?.pathExtension ?? ""
-    let content = HStack(spacing: 0) {
-      if let code = line.code {
-        Text(String(line.raw.prefix(line.raw.count - code.count))).foregroundStyle(.secondary)
-        Text(SyntaxHighlighter.highlight(code, language: language))
-      } else {
-        Text(line.raw).foregroundStyle(line.kind == .fileHeader ? Color.accentColor : .secondary)
-      }
-    }
-    .fixedSize(horizontal: true, vertical: false)
-    .padding(.horizontal, 8)
-    .frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
-    .background(tint(for: line.kind))
-    .contentShape(Rectangle())
+    let content = DiffRow(line, language: language)
     if opensSource, file.path != nil {
       Button { openSource(selection, root: root) } label: { content }
         .buttonStyle(.plain)
@@ -182,16 +171,6 @@ struct WorkspaceChangesView: View {
 
   private func sourceView(_ source: SourceSelection) -> some View {
     WorkspaceDiffSourceView(path: source.path, old: source.old, line: source.line, lines: source.lines)
-  }
-
-  private func tint(for kind: WorkspaceChanges.Line.Kind) -> Color {
-    switch kind {
-    case .fileHeader: .accentColor.opacity(0.10)
-    case .hunk: .blue.opacity(0.12)
-    case .addition: .green.opacity(0.16)
-    case .deletion: .red.opacity(0.16)
-    default: .clear
-    }
   }
 
   private func load() async {

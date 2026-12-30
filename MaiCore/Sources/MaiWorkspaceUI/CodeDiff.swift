@@ -1,0 +1,137 @@
+import MaiACP
+import MaiUI
+import SwiftUI
+
+public struct DiffRow: View {
+  let line: WorkspaceChanges.Line
+  let language: String
+  let numbers: Bool
+
+  public init(_ line: WorkspaceChanges.Line, language: String, numbers: Bool = false) {
+    self.line = line
+    self.language = language
+    self.numbers = numbers
+  }
+
+  private var tint: Color {
+    switch line.kind {
+    case .fileHeader: .accentColor.opacity(0.10)
+    case .hunk: .blue.opacity(0.12)
+    case .addition: .green.opacity(0.16)
+    case .deletion: .red.opacity(0.16)
+    default: .clear
+    }
+  }
+
+  public var body: some View {
+    HStack(spacing: 0) {
+      if let code = line.code {
+        if numbers {
+          number(line.oldNumber)
+          number(line.newNumber)
+        }
+        Text(String(line.raw.prefix(line.raw.count - code.count))).foregroundStyle(.secondary)
+        Text(SyntaxHighlighter.highlight(code, language: language))
+      } else {
+        Text(line.raw).foregroundStyle(line.kind == .fileHeader ? Color.accentColor : .secondary)
+      }
+    }
+    .fixedSize(horizontal: true, vertical: false)
+    .padding(.horizontal, 8)
+    .frame(maxWidth: .infinity, minHeight: numbers ? 25 : 18, alignment: .leading)
+    .background(tint)
+    .contentShape(Rectangle())
+  }
+
+  private func number(_ number: Int?) -> some View {
+    Text(number.map { String($0) } ?? "").font(.system(.caption2, design: .monospaced))
+      .foregroundStyle(.secondary).frame(minWidth: 30, alignment: .trailing).padding(.trailing, 5)
+  }
+}
+
+public struct CodeDiff: View {
+  public typealias File = WorkspaceChanges.File
+  public typealias Line = WorkspaceChanges.Line
+  let changes: WorkspaceChanges
+  let note: (File, Line) -> String?
+  let select: (File, Line) -> Void
+  @State private var folded = Set<Int>()
+  @State private var size = 13.0
+  @State private var filter = ""
+
+  public init(_ changes: WorkspaceChanges, note: @escaping (File, Line) -> String? = { _, _ in nil },
+    select: @escaping (File, Line) -> Void) {
+    self.changes = changes
+    self.note = note
+    self.select = select
+  }
+
+  public var body: some View {
+    VStack(spacing: 0) {
+      HStack {
+        Menu {
+          Button("All files") { filter = "" }
+          ForEach(changes.files) { file in
+            if let path = file.path { Button(path) { filter = path } }
+          }
+        } label: {
+          Label(filter.isEmpty ? "\(changes.files.count) files" : filter, systemImage: "doc.on.doc")
+            .lineLimit(1).truncationMode(.middle)
+        }
+        Spacer()
+        Stepper("Text size", value: $size, in: 10...22).labelsHidden()
+      }.padding(.horizontal).padding(.vertical, 6)
+      ScrollView(.vertical) {
+        LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
+          ForEach(changes.files) { file in
+            if filter.isEmpty || filter == file.path {
+              Section {
+                if !folded.contains(file.id) {
+                  ScrollView(.horizontal) {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                      ForEach(file.lines) { line in
+                        if line.kind != .fileHeader {
+                          row(file, line)
+                        }
+                      }
+                    }.frame(minWidth: 320, alignment: .leading)
+                  }
+                }
+              } header: {
+                Button {
+                  if !folded.insert(file.id).inserted { folded.remove(file.id) }
+                } label: {
+                  HStack {
+                    Image(systemName: folded.contains(file.id) ? "chevron.right" : "chevron.down")
+                    Text(file.path ?? "Patch").lineLimit(1).truncationMode(.middle)
+                    Spacer()
+                    Text("+\(file.lines.count { $0.kind == .addition })").foregroundStyle(.green)
+                    Text("−\(file.lines.count { $0.kind == .deletion })").foregroundStyle(.red)
+                  }
+                  .font(.system(.footnote, design: .monospaced).weight(.semibold))
+                  .padding(10).background(.regularMaterial)
+                }.buttonStyle(.plain)
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  @ViewBuilder private func row(_ file: File, _ line: Line) -> some View {
+    let language = (file.path as NSString?)?.pathExtension ?? ""
+    DiffRow(line, language: language, numbers: true)
+      .font(.system(size: size, design: .monospaced))
+      .onTapGesture { if line.code != nil { select(file, line) } }
+      .contextMenu {
+        if line.code != nil { Button("Select line") { select(file, line) } }
+        ShareLink(item: line.raw)
+      }
+    if let body = note(file, line) {
+      Text(body).font(.callout).padding(10).frame(width: 300, alignment: .leading)
+        .background(.blue.opacity(0.12), in: RoundedRectangle(cornerRadius: 12)).padding(8)
+        .onTapGesture { select(file, line) }
+    }
+  }
+}

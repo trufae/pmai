@@ -25,6 +25,7 @@
 		C0000000000000000000000E /* PocketMaiWidgetsExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = C00000000000000000000002 /* PocketMaiWidgetsExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		D0000000000000000000000E /* PocketMaiShareExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = D00000000000000000000002 /* PocketMaiShareExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		E10000000000000000000001 /* SwiftTerm in Frameworks */ = {isa = PBXBuildFile; productRef = E10000000000000000000002 /* SwiftTerm */; };
+		A40000000000000000000001 /* MaiWorkspaceUI in Frameworks */ = {isa = PBXBuildFile; productRef = A40000000000000000000002 /* MaiWorkspaceUI */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -154,6 +155,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				A30000000000000000000001 /* MaiUI in Frameworks */,
+				A40000000000000000000001 /* MaiWorkspaceUI in Frameworks */,
 				A20000000000000000000001 /* MaiCore in Frameworks */,
 				A20000000000000000000002 /* MaiOpenAI in Frameworks */,
 				A20000000000000000000007 /* MaiLocalProviders in Frameworks */,
@@ -258,6 +260,7 @@
 			name = PocketMai;
 			packageProductDependencies = (
 				A30000000000000000000002 /* MaiUI */,
+				A40000000000000000000002 /* MaiWorkspaceUI */,
 				A20000000000000000000011 /* MaiCore */,
 				A20000000000000000000012 /* MaiOpenAI */,
 				A20000000000000000000017 /* MaiLocalProviders */,
@@ -1119,6 +1122,7 @@
 			package = E10000000000000000000003 /* XCRemoteSwiftPackageReference "SwiftTerm" */;
 			productName = SwiftTerm;
 		};
+		A40000000000000000000002 /* MaiWorkspaceUI */ = {isa = XCSwiftPackageProductDependency; package = A20000000000000000000021; productName = MaiWorkspaceUI; };
 /* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = A00000000000000000000004 /* Project object */;
