@@ -200,7 +200,7 @@ struct Tasks: View {
     List {
       let runs = desk.runs.filter { $0.record.project == project.id && !$0.record.prompt.isEmpty &&
         (filter.isEmpty || $0.record.title.localizedCaseInsensitiveContains(filter)) }
-      if runs.isEmpty && filter.isEmpty && project.hostName.isEmpty && desk.profiles.isEmpty {
+      if filter.isEmpty && project.hostName.isEmpty && desk.profiles.isEmpty {
         LinkMachine(project: project)
           .frame(maxWidth: .infinity).listRowSeparator(.hidden)
       }
