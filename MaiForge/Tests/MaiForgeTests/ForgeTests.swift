@@ -60,6 +60,26 @@ private final class Fixture: URLProtocol {
       body = #"[{"id":82,"in_reply_to_id":81,"body":"Follow up"}]"#
     case "https://api.github.com/repos/a/b/pulls/7/comments/81/replies" where request.httpMethod == "POST":
       body = #"{"id":83}"#
+    case "https://api.github.com/graphql" where request.httpMethod == "POST":
+      body = #"{"data":{"convertPullRequestToDraft":{"pullRequest":{"id":"P9","isDraft":true}}}}"#
+    case "https://api.github.com/repos/a/b/pulls/9":
+      body = #"{"number":9,"node_id":"P9","title":"Ready","state":"open","draft":false,"base":{"ref":"main"},"head":{"sha":"abc"}}"#
+    case "https://api.github.com/repos/a/b/pulls/9/merge" where request.httpMethod == "PUT":
+      let stream = request.httpBodyStream
+      stream?.open()
+      defer { stream?.close() }
+      var bytes = [UInt8](repeating: 0, count: 1024)
+      let count = stream?.read(&bytes, maxLength: 1024) ?? 0
+      let data = request.httpBody ?? Data(bytes.prefix(max(count, 0)))
+      let fields = try? JSONDecoder().decode([String: String].self, from: data)
+      #expect(fields?["sha"] == "abc")
+      if fields?["merge_method"] == "rebase" {
+        #expect(fields?["commit_title"] == nil && fields?["commit_message"] == nil)
+      } else {
+        #expect(fields?["merge_method"] == "squash")
+        #expect(fields?["commit_title"] == "Ship" && fields?["commit_message"] == "Notes")
+      }
+      body = #"{"merged":true}"#
     case "https://api.github.com/user":
       body = #"{"login":"sam"}"#
     case "https://api.github.com/repos/a/b/issues/comments/81/reactions?content=%2B1&page=1&per_page=30":
@@ -190,6 +210,21 @@ private func fixture(_ kind: ForgeKind, project: String = "a/b") throws -> Forge
   feed.record([try pr("b", 1), issue], inline: ["4"], now: now.addingTimeInterval(1))
   feed.record([try pr("b", 1), issue], inline: [], now: now.addingTimeInterval(2))
   #expect(Set(feed.notices.filter { !$0.read }.map(\.message)) == ["New commits · New comments · Review comments", "New issue"])
+}
+
+@Test func mergeReviewedHeadOnly() async throws {
+  let forge = try fixture(.github)
+  let original = try forge.ticket(["number": 9, "title": "Ready"], board: .pulls)
+  let pull = try await forge.detail(original)
+  try await forge.setPullDraft(pull, draft: true)
+  for method in [PullMergeMethod.squash, .rebase] {
+    try await forge.mergePull(pull, method: method, title: "Ship", message: "Notes")
+  }
+  var retargeted = pull
+  retargeted.baseBranch = "other"
+  await #expect(throws: ForgeError.changed) {
+    try await forge.mergePull(retargeted, method: .merge, title: "Ship", message: "")
+  }
 }
 
 @Test func toggleOnlyOwnReaction() async throws {

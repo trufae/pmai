@@ -46,6 +46,9 @@ public struct Ticket: Identifiable, Hashable, Codable, Sendable {
   public let state: String
   public let url: URL?
   public let revision: String?
+  public var nodeID: String? = nil
+  public var draft: Bool? = nil
+  public var baseBranch: String? = nil
   public let severity: String?
   public var labels: [String]?
   public var milestone: Milestone? = nil
@@ -202,6 +205,25 @@ public struct Forge: Sendable {
     return patch
   }
 
+  public func setPullDraft(_ item: Ticket, draft: Bool) async throws {
+    guard kind == .github, item.board == .pulls, item.state == "open", item.draft == !draft,
+      let id = item.nodeID, !id.isEmpty, let base = root.range(of: "/repos/", options: .backwards)
+    else { throw ForgeError.unsupported }
+    let origin = String(root[..<base.lowerBound])
+    let graph = origin.hasSuffix("/api/v3") ? String(origin.dropLast(3)) : origin
+    guard let url = URL(string: graph + "/graphql") else { throw ForgeError.invalidProject }
+    let field = draft ? "convertPullRequestToDraft" : "markPullRequestReadyForReview"
+    let query = "mutation($id: ID!) { \(field)(input: {pullRequestId: $id}) { pullRequest { id isDraft } } }"
+    let data = try await Self.request(url, kind: kind, token: token, session: session, method: "POST",
+      body: ["query": query, "variables": ["id": id]])
+    let response = try object(data)
+    if let message = (response["errors"] as? [Object])?.first?["message"] as? String {
+      throw PullActionError(message: message)
+    }
+    guard let result = (response["data"] as? Object)?[field] as? Object, let pull = result["pullRequest"] as? Object,
+      pull["id"] as? String == id, pull["isDraft"] as? Bool == draft else { throw ForgeError.invalidResponse }
+  }
+
   public func githubLogin() async throws -> String {
     guard kind == .github, !token.isEmpty, let base = root.range(of: "/repos/", options: .backwards),
       let url = URL(string: String(root[..<base.lowerBound]) + "/user") else { throw ForgeError.unsupported }
@@ -274,7 +296,10 @@ public struct Forge: Sendable {
       body: row[gitlab || advisory ? "description" : "body"] as? String ?? "",
       author: person?.name ?? "", avatar: person?.avatar_url, state: merged ? "merged" : row["state"] as? String ?? "",
       url: url?.scheme == "https" ? url : nil,
-      revision: (head?["sha"] ?? row["sha"]) as? String, severity: row["severity"] as? String,
+      revision: (head?["sha"] ?? row["sha"]) as? String,
+      nodeID: row["node_id"] as? String, draft: row["draft"] as? Bool,
+      baseBranch: (row["base"] as? Object)?["ref"] as? String,
+      severity: row["severity"] as? String,
       labels: row["labels"] as? [String] ?? (row["labels"] as? [Object])?.compactMap { $0["name"] as? String },
       milestone: try (row["milestone"] as? Object).map(milestone),
       createdAt: row["created_at"] as? String, updatedAt: row["updated_at"] as? String,

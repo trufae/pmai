@@ -103,3 +103,33 @@ extension Forge {
       "body": body, "comments": comments])
   }
 }
+
+struct PullActionError: LocalizedError {
+  let message: String
+  var errorDescription: String? { message }
+}
+
+public enum PullMergeMethod: String, CaseIterable, Sendable {
+  case squash, rebase, merge
+}
+
+extension Forge {
+  public func mergePull(_ item: Ticket, method: PullMergeMethod, title: String, message: String) async throws {
+    guard kind == .github, item.board == .pulls, item.state == "open", item.draft == false,
+      let sha = item.revision, !sha.isEmpty, let base = item.baseBranch, !base.isEmpty else { throw ForgeError.unsupported }
+    let fresh = try await detail(item)
+    guard fresh.state == "open", fresh.draft == false, fresh.revision == sha,
+      fresh.baseBranch == base, fresh.nodeID == item.nodeID else { throw ForgeError.changed }
+    var body = ["merge_method": method.rawValue, "sha": sha]
+    if method != .rebase {
+      let subject = title.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !subject.isEmpty, !subject.contains(where: \.isNewline) else { throw ForgeError.invalidResponse }
+      body["commit_title"] = subject
+      body["commit_message"] = message
+    }
+    let result = try object(await send(route(.pulls, item.id) + "/merge", "PUT", body))
+    guard result["merged"] as? Bool == true else {
+      throw PullActionError(message: result["message"] as? String ?? "GitHub did not merge this pull request.")
+    }
+  }
+}

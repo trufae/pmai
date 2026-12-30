@@ -57,6 +57,8 @@ struct TicketDetail: View {
           .subtabSwipes($part, in: [0, 1, 2])
         Review(project: project, item: item, counts: counts, part: $part, overview: overview) {
           part = 0
+          desk.recent.invalidate(project)
+          changed()
           Task { await load() }
         }.id(item.revision)
       } else { overview.workspaceSwipes(.inbox) }

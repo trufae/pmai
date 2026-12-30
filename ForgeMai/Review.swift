@@ -152,6 +152,9 @@ struct Review<Overview: View>: View {
         .disabled(!canSend)
         .listRowBackground(Color.clear).listRowInsets(EdgeInsets())
       }
+      if project.kind == .github && item.state == "open" {
+        PullActions(project: project, item: item, reload: reload)
+      }
       TicketConversations(project: project, item: item, use: append)
       if !project.hostName.isEmpty {
         Button("Import review from gsadv", systemImage: "square.and.arrow.down") { importDraft() }
