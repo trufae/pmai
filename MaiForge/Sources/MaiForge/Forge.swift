@@ -43,7 +43,7 @@ public struct Page<Element: Sendable>: Sendable {
   public let hasMore: Bool
 }
 
-public enum ForgeError: LocalizedError {
+public enum ForgeError: LocalizedError, Equatable {
   case invalidProject, unsupported, invalidResponse, changed, http(Int)
 
   public var errorDescription: String? {

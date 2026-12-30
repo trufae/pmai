@@ -13,6 +13,8 @@ private final class Fixture: URLProtocol, @unchecked Sendable {
     let url = request.url!
     let body: String
     switch url.absoluteString {
+    case "https://api.github.com/repos/a/b/pulls/7":
+      body = #"{"number":7,"title":"New","head":{"sha":"def"}}"#
     case "https://api.github.com/repos/a/b/issues?state=open&page=1&per_page=30":
       body = #"[{"number":1,"title":"Bug"},{"number":2,"title":"PR","pull_request":{}}]"#
     case "https://example.org/api/v4/projects/a%2Fb%2Fc/issues?state=opened&confidential=true&page=1&per_page=30":
@@ -46,4 +48,12 @@ private func fixture(_ kind: ForgeKind, project: String = "a/b") throws -> Forge
   #expect(!gitea.boards.contains(.advisories))
   let pulls = try await gitea.list(.pulls)
   #expect(pulls.items.first?.revision == "abc")
+}
+
+@Test func refuseStaleReview() async throws {
+  let forge = try fixture(.github)
+  let item = try forge.ticket(["number": 7, "title": "Old", "head": ["sha": "abc"]], board: .pulls)
+  await #expect(throws: ForgeError.changed) {
+    try await forge.review(item, verdict: .approve, body: "")
+  }
 }
