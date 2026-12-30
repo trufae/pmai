@@ -183,22 +183,20 @@ struct NotificationsView: View {
     }
     .bottomSearch(text: $query, prompt: "Search notifications")
     .toolbar {
-      Button {
-        unread.toggle()
-      } label: {
-        Label("Unread only", systemImage: unread ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
-      }
-      .accessibilityValue(unread ? "On" : "Off")
-      if entries.contains(where: { !$0.read }) {
-        Button("Mark visible as read", systemImage: "checkmark.circle") {
+      Menu {
+        Toggle("Show unread alerts only", isOn: $unread)
+        Button("Mark all matching alerts as read", systemImage: "checkmark.circle") {
           pending = entries.filter { !$0.read }
           confirming = true
         }
-        .confirmationDialog("Mark \(pending.count) notifications as read?", isPresented: $confirming,
-          titleVisibility: .visible) {
-          Button("Mark as read") { desk.markRead(pending); pending = [] }
-          Button("Cancel", role: .cancel) { pending = [] }
-        }
+        .disabled(!entries.contains(where: { !$0.read }))
+      } label: {
+        Label("Alert options", systemImage: unread ? "ellipsis.circle.fill" : "ellipsis.circle")
+      }
+      .confirmationDialog("Mark \(pending.count) notifications as read?", isPresented: $confirming,
+        titleVisibility: .visible) {
+        Button("Mark as read") { desk.markRead(pending); pending = [] }
+        Button("Cancel", role: .cancel) { pending = [] }
       }
     }
     .onChange(of: desk.projects) {
