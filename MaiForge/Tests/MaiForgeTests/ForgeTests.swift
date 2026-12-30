@@ -16,6 +16,8 @@ private final class Fixture: URLProtocol {
     case _ where url.host == "api.github.com" && url.path == "/search/issues" &&
       URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first?.value == "repo:a/b is:pr is:closed -is:merged":
       body = #"{"total_count":123,"incomplete_results":false}"#
+    case "https://api.github.com/repos/a/b/commits?sha=0123456789012345678901234567890123456789&per_page=50":
+      body = #"[{"sha":"a","author":null,"committer":{"login":"kim"}},{"sha":"b","author":{"login":"alex","avatar_url":"https://avatars.githubusercontent.com/u/2"},"committer":{"login":"bot"}}]"#
     case "https://api.github.com/repos/a/b/commits/0123456789012345678901234567890123456789"
       where request.value(forHTTPHeaderField: "Accept") == "application/vnd.github.diff":
       body = "diff --git a/test b/test"
@@ -225,6 +227,12 @@ private func fixture(_ kind: ForgeKind, project: String = "a/b") throws -> Forge
   let next = try await forge.releases(since: new)
   #expect(next.first?.id == first.id)
   #expect(next.first?.read == true)
+}
+
+@Test func githubCommitAuthors() async throws {
+  let profiles = try await fixture(.github).githubCommitAuthors(from: "0123456789012345678901234567890123456789")
+  #expect(profiles["b"]?.avatar_url == "https://avatars.githubusercontent.com/u/2")
+  #expect(profiles["a"]?.name == "kim")
 }
 
 @Test func githubCommitDiff() async throws {

@@ -152,11 +152,30 @@ public struct Forge: Sendable {
     return try await Self.request(url, kind: kind, token: token, session: session, method: method, body: body, accept: accept)
   }
 
-  public func githubCommitDiff(_ sha: String) async throws -> String {
+  private func validateGitHubCommit(_ sha: String) throws {
     guard kind == .github else { throw ForgeError.unsupported }
     guard [40, 64].contains(sha.utf8.count), sha.utf8.allSatisfy({
       (48...57).contains($0) || (97...102).contains($0)
     }) else { throw ForgeError.invalidProject }
+  }
+
+  public func githubCommitAuthors(from sha: String) async throws -> [String: ForgeContributor] {
+    try validateGitHubCommit(sha)
+    let data = try await send("commits?sha=\(sha)&per_page=50")
+    struct Entry: Decodable {
+      let sha: String
+      let author: ForgeContributor?
+      let committer: ForgeContributor?
+    }
+    var authors: [String: ForgeContributor] = [:]
+    for entry in try JSONDecoder().decode([Entry].self, from: data) {
+      authors[entry.sha] = entry.author ?? entry.committer
+    }
+    return authors
+  }
+
+  public func githubCommitDiff(_ sha: String) async throws -> String {
+    try validateGitHubCommit(sha)
     let data = try await send("commits/\(sha)", accept: "application/vnd.github.diff")
     let patch = String(decoding: data, as: UTF8.self)
     guard patch.isEmpty || patch.hasPrefix("diff --git ") else { throw ForgeError.invalidResponse }
