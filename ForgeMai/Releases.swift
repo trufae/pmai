@@ -22,11 +22,16 @@ struct Releases: View {
             if let i = items.firstIndex(where: { $0.id == updated.id }) { items[i] = updated }
           }
         } label: {
-          VStack(alignment: .leading) {
-            Label(release.name ?? release.tag_name, systemImage: "tag")
-            Text([release.name == nil ? nil : release.tag_name, release.draft ? "Draft" : release.prerelease ? "Pre-release" : nil,
-              release.assets.count == 1 ? "1 asset" : "\(release.assets.count) assets"].compactMap { $0 }.joined(separator: " · "))
-              .font(.caption).foregroundStyle(.secondary)
+          HStack(alignment: .center, spacing: 9) {
+            if let author = release.author {
+              ContributorAvatar(project: project, name: author.name, avatar: author.avatar_url)
+            }
+            VStack(alignment: .leading) {
+              Label(release.name ?? release.tag_name, systemImage: "tag")
+              Text([release.name == nil ? nil : release.tag_name, release.draft ? "Draft" : release.prerelease ? "Pre-release" : nil,
+                release.assets.count == 1 ? "1 asset" : "\(release.assets.count) assets"].compactMap { $0 }.joined(separator: " · "))
+                .font(.caption).foregroundStyle(.secondary)
+            }
           }
         }
       }

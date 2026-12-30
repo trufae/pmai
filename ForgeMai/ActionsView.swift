@@ -40,19 +40,24 @@ struct ActionsView: View {
             if run == nil { ActionsView(project: project, run: entry) }
             else { JobLogView(project: project, job: entry) }
           } label: {
-            VStack(alignment: .leading, spacing: 5) {
-              Text(title(entry)).font(.headline).lineLimit(2)
-              Text(subtitle(entry)).font(.caption).foregroundStyle(.secondary)
-              HStack {
-                let state = entry.conclusion ?? entry.status
-                Label(queued.contains(entry.id) ? "Retry requested" : state.replacingOccurrences(of: "_", with: " "),
-                  systemImage: state == "success" ? "checkmark.circle" : state == "failure" ? "xmark.circle" : "clock")
-                  .foregroundStyle(state == "success" ? Color.green : state == "failure" ? .red : .secondary)
-                Spacer()
-                if let value = entry.started_at ?? entry.created_at, let date = try? Date(value, strategy: .iso8601) {
-                  RelativeTime(date: date)
-                }
-              }.font(.caption)
+            HStack(alignment: .center, spacing: 9) {
+              if let actor = entry.actor ?? run?.actor {
+                ContributorAvatar(project: project, name: actor.name, avatar: actor.avatar_url)
+              }
+              VStack(alignment: .leading, spacing: 5) {
+                Text(title(entry)).font(.headline).lineLimit(2)
+                Text(subtitle(entry)).font(.caption).foregroundStyle(.secondary)
+                HStack {
+                  let state = entry.conclusion ?? entry.status
+                  Label(queued.contains(entry.id) ? "Retry requested" : state.replacingOccurrences(of: "_", with: " "),
+                    systemImage: state == "success" ? "checkmark.circle" : state == "failure" ? "xmark.circle" : "clock")
+                    .foregroundStyle(state == "success" ? Color.green : state == "failure" ? .red : .secondary)
+                  Spacer()
+                  if let value = entry.started_at ?? entry.created_at, let date = try? Date(value, strategy: .iso8601) {
+                    RelativeTime(date: date)
+                  }
+                }.font(.caption)
+              }
             }
           }
           .contextMenu { if let url = entry.html_url { ShareLink(item: url) } }
