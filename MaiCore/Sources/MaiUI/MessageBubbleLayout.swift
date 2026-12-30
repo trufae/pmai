@@ -19,3 +19,38 @@ public struct MessageBubbleLayout: Layout {
     subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
   }
 }
+
+/// Shared chat presentation. Callers supply their own Markdown, attachments and actions.
+public struct ConversationBubble<Content: View>: View {
+  private let role: String
+  private let content: Content
+
+  public init(role: String, @ViewBuilder content: () -> Content) {
+    self.role = role
+    self.content = content()
+  }
+
+  private var background: AnyShapeStyle {
+    switch role {
+    case "user": AnyShapeStyle(Color.accentColor.opacity(0.22))
+    case "assistant": AnyShapeStyle(Color.clear)
+    case "error": AnyShapeStyle(Color.red.opacity(0.14))
+    default: AnyShapeStyle(.regularMaterial)
+    }
+  }
+
+  public var body: some View {
+    let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+    let bubble = MessageBubbleLayout(fitsContent: role == "user") {
+      content.padding(14).frame(maxWidth: .infinity, alignment: .leading)
+    }
+    .background(background)
+
+    Group {
+      // Assistant paragraphs can extend beyond the transparent response bounds.
+      if role == "assistant" { bubble }
+      else { bubble.clipShape(shape) }
+    }
+    .contentShape(shape)
+  }
+}

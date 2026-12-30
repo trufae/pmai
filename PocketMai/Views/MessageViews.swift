@@ -552,22 +552,7 @@ private struct MessageBubbleContent: View, @MainActor Equatable {
           .frame(maxWidth: .infinity, alignment: .trailing)
       }
     }
-    .padding(14)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    let bubbleView = MessageBubbleLayout(fitsContent: isUser) {
-      bubbleContent
-    }
-    .background(backgroundStyle)
-
-    Group {
-      if message.role == .assistant {
-        // Paragraphs can move beyond the transparent response's layout bounds.
-        bubbleView
-      } else {
-        bubbleView.clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-      }
-    }
-      .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+    ConversationBubble(role: message.role.rawValue) { bubbleContent }
       .sheet(item: $selectedTextAttachment) { attachment in
         MessageTextSelectionSheet(
           title: attachment.displayName,
@@ -931,19 +916,6 @@ private struct MessageBubbleContent: View, @MainActor Equatable {
 
   private var plainBodyForegroundStyle: Color? {
     message.role == .assistant ? markdownBodyColor : nil
-  }
-
-  private var backgroundStyle: AnyShapeStyle {
-    switch message.role {
-    case .user:
-      AnyShapeStyle(Color.accentColor.opacity(0.22))
-    case .assistant:
-      AnyShapeStyle(Color.clear)
-    case .error:
-      AnyShapeStyle(.red.opacity(0.14))
-    case .system, .tool:
-      AnyShapeStyle(.regularMaterial)
-    }
   }
 }
 
