@@ -28,7 +28,7 @@ extension LocalGitWorkspace {
     let pushURL = ["remote", "get-url", "--push", "--all", "--", remote]
     let urls = try await gitProcess(pushURL).stdout
     let url = Self.gitLine(urls)
-    guard let repository = Self.githubPushRepository(url) else {
+    guard let repository = Self.githubRepository(url) else {
       throw WorkspaceFileError("The push remote \(remote) must have one GitHub.com repository URL.")
     }
     let github = PullRequestGitHub(directory: directory, environment: environment)
@@ -94,7 +94,7 @@ extension LocalGitWorkspace {
     String(decoding: output, as: UTF8.self).trimmingCharacters(in: .newlines)
   }
 
-  private static func githubPushRepository(_ url: String) -> String? {
+  static func githubRepository(_ url: String) -> String? {
     guard !url.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else { return nil }
     let path: String
     if url.lowercased().hasPrefix("git@github.com:") {

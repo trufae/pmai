@@ -33,6 +33,12 @@ public struct WorkspaceGitRepository: Codable, Sendable {
   public let worktrees: [Worktree]
   public let currentWorktree: Worktree?
 
+  // Missing on older hosts. A present origin with no GitHub path is a non-GitHub checkout.
+  public struct Origin: Codable, Sendable {
+    public let github: String?
+  }
+  public var origin: Origin? = nil
+
   public func checkout(matching selector: String, relativeTo cwd: String) throws -> Worktree {
     let path = RemoteWorkspacePath.resolve(selector, relativeTo: cwd)
     if let match = worktrees.first(where: { $0.canBrowse && $0.path == path }) { return match }

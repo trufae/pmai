@@ -33,6 +33,13 @@ public struct LocalGitWorkspace: Sendable {
     return try WorkspaceGitRepository.parse(data)
   }
 
+  // Never send remote URLs to the client. HTTPS remotes may contain credentials.
+  func githubOrigin() -> String? {
+    guard let result = try? git(["remote", "get-url", "origin"], diagnostics: false),
+      result.status == 0 else { return nil }
+    return Self.githubRepository(result.text)
+  }
+
   public func branchLabel() throws -> String? {
     // The prompt asks after every command, including outside a checkout.
     // Let Git interpret worktree files, bare repositories and explicit GIT_DIR.

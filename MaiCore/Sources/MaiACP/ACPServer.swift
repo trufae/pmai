@@ -700,8 +700,9 @@ public actor ACPServer {
         worktree.diskBytes = sizes[worktree.path]
         return worktree
       }
+      let github = await Task.detached { git.githubOrigin() }.value
       repository = .init(root: current.root, head: current.head, branches: current.branches,
-        worktrees: worktrees, currentWorktree: current.currentWorktree)
+        worktrees: worktrees, currentWorktree: current.currentWorktree, origin: .init(github: github))
     }
     let listings: [ACPSessionInfo]
     if fields["includeConversations"]?.boolValue == true, let repository, let workspace {
