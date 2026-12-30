@@ -118,25 +118,19 @@ struct Editor: View {
   @State private var discard = false
   @State private var asking = false
   @State private var size = 14.0
-  @FocusState private var focused: Bool
   private var dirty: Bool { !text.utf8.elementsEqual(original.utf8) }
-  private var language: String { (path as NSString).pathExtension }
 
   var body: some View {
     VStack(spacing: 0) {
       if !failure.isEmpty { Text(failure).foregroundStyle(.red).padding().textSelection(.enabled) }
       if version != nil || dirty {
-        if editing {
-          TextEditor(text: $text).font(.system(size: size, design: .monospaced))
-            .autocorrectionDisabled().textInputAutocapitalization(.never)
-            .focused($focused).disabled(saving)
-        } else { source }
+        SourceText(text: $text, path: path, size: size, editing: editing && !saving, line: line)
         HStack {
           Button("Ask pmai", systemImage: "sparkles") { asking = true }
           Spacer()
           Stepper("Size", value: $size, in: 10...24).labelsHidden()
           if writable && version != nil {
-            Button(editing ? "Preview" : "Edit") { editing.toggle(); focused = editing }
+            Button(editing ? "Done" : "Edit") { editing.toggle() }.disabled(saving)
           }
         }.padding(.horizontal).padding(.vertical, 6)
       } else if failure.isEmpty { ProgressView("Loading file…") }
@@ -165,27 +159,6 @@ struct Editor: View {
         text = loaded.0
         version = loaded.1
       } catch { failure = error.localizedDescription }
-    }
-  }
-
-  private var source: some View {
-    let rows = text.components(separatedBy: "\n")
-    return ScrollViewReader { reader in
-      ScrollView([.vertical, .horizontal]) {
-        LazyVStack(alignment: .leading, spacing: 0) {
-          ForEach(rows.indices, id: \.self) { i in
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
-              Text("\(i + 1)").foregroundStyle(.secondary).frame(minWidth: 36, alignment: .trailing)
-              Text(SyntaxHighlighter.highlight(rows[i], language: language)).textSelection(.enabled)
-            }
-            .fixedSize().padding(.vertical, 2).background(i + 1 == line ? Color.yellow.opacity(0.2) : .clear).id(i)
-          }
-        }.font(.system(size: size, design: .monospaced)).padding(.trailing)
-      }
-      .defaultScrollAnchor(.topLeading)
-      .onAppear {
-        if let line { reader.scrollTo(line - 1, anchor: UnitPoint(x: 0, y: 0.5)) }
-      }
     }
   }
 
