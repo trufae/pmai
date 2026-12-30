@@ -37,6 +37,8 @@ public struct Ticket: Identifiable, Hashable, Codable, Sendable {
   public let createdAt: String?
   public let updatedAt: String?
   public let comments: Int?
+  public let additions: Int?
+  public let deletions: Int?
 }
 
 public struct Reply: Identifiable, Sendable {
@@ -198,7 +200,8 @@ public struct Forge: Sendable {
       revision: (head?["sha"] ?? row["sha"]) as? String, severity: row["severity"] as? String,
       labels: row["labels"] as? [String] ?? (row["labels"] as? [Object])?.compactMap { $0["name"] as? String },
       createdAt: row["created_at"] as? String, updatedAt: row["updated_at"] as? String,
-      comments: row[gitlab ? "user_notes_count" : "comments"] as? Int)
+      comments: row[gitlab ? "user_notes_count" : "comments"] as? Int,
+      additions: row["additions"] as? Int, deletions: row["deletions"] as? Int)
   }
 
   public func list(_ board: Board, page: Int = 1, closed: Bool) async throws -> Page<Ticket> {

@@ -1,3 +1,4 @@
+import MaiACP
 import MaiCoding
 import MaiForge
 import SwiftUI
@@ -9,6 +10,7 @@ struct Inbox: View {
   @State private var state = TicketState.open
   @State private var query = ""
   @State private var items: [Ticket] = []
+  @State private var counts: [String: LineCounts] = [:]
   @State private var next: Int?
   @State private var loading = false
   @State private var failure = ""
@@ -76,6 +78,7 @@ struct Inbox: View {
           NavigationLink {
             TicketDetail(project: project, ticket: item) { refresh = UUID() }
           } label: { row(item) }
+          .task(id: item) { await loadCounts(item) }
         }
         if loading { ProgressView() }
         else if !failure.isEmpty {
@@ -118,10 +121,27 @@ struct Inbox: View {
       HStack {
         Text(item.author)
         Spacer()
+        if item.board == .pulls, let stats = counts[item.id] {
+          stats.badge
+        }
         if let severity = item.severity { Text(severity.capitalized).foregroundStyle(.orange) }
         if let head = item.revision { Text(String(head.prefix(7))).monospaced() }
       }.font(.caption).foregroundStyle(.secondary)
     }.padding(.vertical, 4)
+  }
+
+  private func loadCounts(_ item: Ticket) async {
+    guard item.board == .pulls, counts[item.id] == nil else { return }
+    let request = loaded
+    do {
+      let stats: LineCounts
+      if let supplied = LineCounts(item) { stats = supplied }
+      else { stats = try await LineCounts.fetch(item, from: desk.forge(project)) }
+      guard !Task.isCancelled, loaded == request else { return }
+      counts[item.id] = stats
+    } catch {
+      // A missing or restricted patch must not hide an otherwise readable PR.
+    }
   }
 
   private func load(_ page: Int) async {
@@ -129,7 +149,7 @@ struct Inbox: View {
     generation = request
     let selected = board
     let requestedState = state
-    if page == 1 { loaded = nil; items = []; next = nil }
+    if page == 1 { loaded = nil; items = []; counts = [:]; next = nil }
     loading = true
     failure = ""
     defer { if generation == request { loading = false } }
@@ -149,6 +169,43 @@ struct Inbox: View {
       items += result.items.filter { !ids.contains($0.id) }
       next = result.hasMore ? cursor + 1 : nil
     } catch { if generation == request && !Task.isCancelled { failure = error.localizedDescription } }
+  }
+}
+
+private struct LineCounts {
+  let added: Int
+  let removed: Int
+
+  init?(_ item: Ticket) {
+    guard let added = item.additions, let removed = item.deletions else { return nil }
+    self.added = added
+    self.removed = removed
+  }
+
+  private init(patch: String) {
+    let lines = WorkspaceChanges.parsePatch(patch).files.lazy.flatMap(\.lines)
+    added = lines.count { $0.kind == .addition }
+    removed = lines.count { $0.kind == .deletion }
+  }
+
+  static func fetch(_ item: Ticket, from forge: Forge) async throws -> Self {
+    if forge.kind != .gitlab {
+      let detail = try await forge.detail(item)
+      guard detail.revision == item.revision else { throw ForgeError.changed }
+      if let stats = Self(detail) { return stats }
+    }
+    try Task.checkCancellation()
+    return try await Self(patch: forge.diff(item))
+  }
+
+  var badge: some View {
+    HStack(spacing: 5) {
+      Text("+\(added)").foregroundStyle(.green)
+      Text("−\(removed)").foregroundStyle(.red)
+    }
+    .font(.caption.monospacedDigit().weight(.semibold))
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel("\(added) additions, \(removed) deletions")
   }
 }
 
