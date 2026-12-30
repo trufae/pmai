@@ -44,19 +44,21 @@ struct PullActions: View {
   }
 
   var body: some View {
-    Section {
+    Group {
       if item.draft == true {
-        Button("Mark ready for review", systemImage: "checkmark.circle") { ready = true }
-          .confirmationDialog("Mark #\(item.id) ready for review?", isPresented: $ready, titleVisibility: .visible) {
-            Button("Mark ready for review") { markReady() }
-          }
+        Section {
+          Button("Mark ready for review", systemImage: "checkmark.circle") { ready = true }
+            .confirmationDialog("Mark #\(item.id) ready for review?", isPresented: $ready, titleVisibility: .visible) {
+              Button("Mark ready for review") { markReady() }
+            }
+        }
       } else if let base = item.baseBranch, item.revision != nil {
-        VStack(alignment: .leading, spacing: 14) {
+        Section {
           HStack(spacing: 10) {
             Picker("Merge method", selection: $method) {
               Text("Squash").tag(PullMergeMethod.squash)
               Text("Rebase").tag(PullMergeMethod.rebase)
-            }.labelsHidden().pickerStyle(.menu).fixedSize().disabled(generating)
+            }.labelsHidden().pickerStyle(.menu).buttonStyle(.bordered).fixedSize().disabled(generating)
             Button {
               proposedMessage = message.wrappedValue
               confirming = true
@@ -77,45 +79,55 @@ struct PullActions: View {
               }
             }
           }
-          if method == .squash {
-            TextField("Commit message", text: message, axis: .vertical)
-              .lineLimit(2...7).textFieldStyle(.plain)
-              .accessibilityLabel("Commit message")
-            HStack {
-              CommitMessageAI(project: project, item: item, patch: patch,
-                text: Binding(get: { message.wrappedValue }, set: {
-                  beforeGeneration = message.wrappedValue
-                  draft = $0
-                }), generating: $generating)
-              Spacer()
-              if let beforeGeneration {
-                Button("Undo", systemImage: "arrow.uturn.backward") {
-                  draft = beforeGeneration
-                  self.beforeGeneration = nil
-                }.disabled(generating)
-              } else if draft != nil && !commits.isEmpty && draft != combined {
-                Button("Combine commits") { draft = combined }.disabled(generating)
-              }
-            }.font(.subheadline).buttonStyle(.borderless)
-          } else {
-            DisclosureGroup("Keep original messages (\(commits.count))") {
-              ForEach(commits) { commit in
-                Text(verbatim: commit.message).font(.subheadline).textSelection(.enabled)
-                  .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6)
-              }
-            }.font(.subheadline)
+          .listRowInsets(EdgeInsets())
+          .listRowBackground(Color.clear)
+        }
+        Section {
+          VStack(alignment: .leading, spacing: 12) {
+            if method == .squash {
+              TextField("Commit message", text: message, axis: .vertical)
+                .lineLimit(2...7).textFieldStyle(.plain)
+                .accessibilityLabel("Commit message")
+              HStack {
+                CommitMessageAI(project: project, item: item, patch: patch,
+                  text: Binding(get: { message.wrappedValue }, set: {
+                    beforeGeneration = message.wrappedValue
+                    draft = $0
+                  }), generating: $generating)
+                Spacer()
+                if let beforeGeneration {
+                  Button("Undo", systemImage: "arrow.uturn.backward") {
+                    draft = beforeGeneration
+                    self.beforeGeneration = nil
+                  }.disabled(generating)
+                } else if draft != nil && !commits.isEmpty && draft != combined {
+                  Button("Combine commits") { draft = combined }.disabled(generating)
+                }
+              }.font(.subheadline).buttonStyle(.borderless)
+            } else {
+              DisclosureGroup("Keep original messages (\(commits.count))") {
+                ForEach(commits) { commit in
+                  Text(verbatim: commit.message).font(.subheadline).textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6)
+                }
+              }.font(.subheadline)
+            }
+            if !commitFailure.isEmpty { Text(commitFailure).font(.footnote).foregroundStyle(.secondary) }
           }
-          if !commitFailure.isEmpty { Text(commitFailure).font(.footnote).foregroundStyle(.secondary) }
-        }.padding(.vertical, 4)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .padding(.vertical, 4)
+        }
       }
       if !failure.isEmpty {
-        Text(failure).foregroundStyle(.red).textSelection(.enabled)
-        if failure.contains("403"), project.useRemoteGH != true && project.server == ForgeKind.github.defaultServer {
-          Text("Merging requires write access to Contents on the target repository. Check the token’s repository selection and any branch rules.")
-            .font(.footnote)
-          Link("Manage GitHub tokens", destination: URL(string: "https://github.com/settings/personal-access-tokens")!)
+        Section {
+          Text(failure).foregroundStyle(.red).textSelection(.enabled)
+          if failure.contains("403"), project.useRemoteGH != true && project.server == ForgeKind.github.defaultServer {
+            Text("Merging requires write access to Contents on the target repository. Check the token’s repository selection and any branch rules.")
+              .font(.footnote)
+            Link("Manage GitHub tokens", destination: URL(string: "https://github.com/settings/personal-access-tokens")!)
+          }
+          if let url = item.url { Link("View pull request on GitHub", destination: url) }
         }
-        if let url = item.url { Link("View pull request on GitHub", destination: url) }
       }
     }
     .disabled(changing)

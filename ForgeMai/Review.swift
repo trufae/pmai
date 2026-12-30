@@ -207,7 +207,9 @@ struct Review<Overview: View, More: View>: View {
       }
       TicketConversations(project: project, item: item, use: append)
     }
-    .contentMargins(.top, 0, for: .scrollContent)
+    .listSectionSpacing(12)
+    .contentMargins(.horizontal, 16, for: .scrollContent)
+    .contentMargins(.top, 8, for: .scrollContent)
     .scrollDismissesKeyboard(.interactively)
     .disabled(sending)
   }
