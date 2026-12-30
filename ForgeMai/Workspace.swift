@@ -431,6 +431,7 @@ private struct Commits: View {
   let connection: WorkspaceConnection
   let project: Project
   let head: String?
+  @State private var counts: [String: LineCounts] = [:]
   @State private var authors: [String: ForgeContributor] = [:]
   @State private var commits: [WorkspaceGitCommit] = []
   @State private var loadedHead: String?
@@ -451,7 +452,9 @@ private struct Commits: View {
               Text(commit.subject)
               HStack(spacing: 5) {
                 marks[commit.id]?.badge
-                Text("\(commit.id.prefix(8)) · \(commit.author)").font(.caption.monospaced()).foregroundStyle(.secondary)
+                Text("\(commit.id.prefix(8)) · \(commit.author)").font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1)
+                Spacer(minLength: 0)
+                if let stats = counts[commit.id] { stats.badge.fixedSize() }
               }
             }
           }
@@ -468,8 +471,23 @@ private struct Commits: View {
     .listStyle(.plain)
     .syncing(syncing && commits.isEmpty && !offline)
     .task(id: commits.last?.id) { await loadAuthors() }
+    .task(id: commits.last?.id) { await loadCounts() }
     .task(id: head) { if !offline && (commits.isEmpty || loadedHead != head) { await load() } }
     .offlineIndicator(offline) { await load() }
+  }
+
+  private func loadCounts() async {
+    let history = commits
+    for start in stride(from: 0, to: history.count, by: 25) {
+      let batch = Array(history[start..<min(start + 25, history.count)])
+      guard !Task.isCancelled else { return }
+      if batch.allSatisfy({ counts[$0.id] != nil }) { continue }
+      if let stats = try? await desk.recent.read(.historyStats(batch.map(\.id)), in: project, for: .seconds(600), cost: { $0.count * 160 }, fetch: {
+        try await LineCounts.history(batch, on: connection)
+      }), !Task.isCancelled {
+        counts.merge(stats) { _, latest in latest }
+      }
+    }
   }
 
   private func loadAuthors() async {
@@ -497,7 +515,7 @@ private struct Commits: View {
         try await WorkspaceGitCommit.loadPage(head: head, offset: offset, on: connection)
       }
       try Task.checkCancellation()
-      if loadedHead != head { commits = []; authors = [:]; loadedHead = head }
+      if loadedHead != head { commits = []; authors = [:]; counts = [:]; loadedHead = head }
       offline = false
       commits += result.commits
       more = result.hasMore

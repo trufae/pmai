@@ -5,7 +5,7 @@ import MaiForge
 /// Session-only snapshots. Each key includes the checkout, forge and credential identities.
 @MainActor final class RecentReads {
   enum Resource: Hashable {
-    case repository, history(String, Int), authors(String), commit(String), changes
+    case repository, history(String, Int), historyStats([String]), authors(String), commit(String), changes
     case folder(String, Bool, Int), text(String)
     case board(Board, TicketState, Int), detail(Ticket), replies(Ticket, Int), reviews(Ticket, Bool, Int)
     case pullCommits(String, String?, Int)
