@@ -11,6 +11,7 @@ struct ProjectDetails: View {
   @State private var readme: String?
   @State private var failure = ""
   @State private var syncing = false
+  @State private var offline = false
   @State private var editing = false
   private var local: Bool { project.repo.isEmpty }
   private var description: String { local ? desk.description(for: project) : info?.description ?? "" }
@@ -33,7 +34,7 @@ struct ProjectDetails: View {
             Text(local ? "Description on this device" : "Description").font(.headline)
             Spacer()
             Button("Edit", systemImage: "pencil") { editing = true }
-              .disabled(syncing || info?.archived == true)
+              .disabled(info?.archived == true)
           }
           Text(description.isEmpty ? "No description" : description).textSelection(.enabled)
         }
@@ -58,17 +59,17 @@ struct ProjectDetails: View {
         }
         if !failure.isEmpty {
           Text(failure).foregroundStyle(.red)
-          Button("Retry") { Task { await load() } }
         }
         Divider()
         Label("README", systemImage: "book").font(.headline)
         if let readme, !readme.isEmpty {
           MarkdownBody(text: readme, size: zoom.size).simultaneousGesture(zoom.gesture)
-        } else if !syncing && failure.isEmpty { Text("No README found").foregroundStyle(.secondary) }
+        } else if !offline && !syncing && failure.isEmpty { Text("No README found").foregroundStyle(.secondary) }
       }.padding().frame(maxWidth: 780, alignment: .leading)
     }
-    .navigationTitle("Project details").navigationBarTitleDisplayMode(.inline).syncing(syncing)
-    .task { await load() }
+    .navigationTitle("Project details").navigationBarTitleDisplayMode(.inline).syncing(syncing && !offline && info == nil)
+    .offlineIndicator(offline) { if !editing { await load() } }
+    .task { if info == nil && readme == nil { await load() } }
     .refreshable { await load() }
     .sheet(isPresented: $editing) {
       DescriptionEditor(project: project, original: description) { info = $0 }
@@ -90,6 +91,7 @@ struct ProjectDetails: View {
             limit: 200, showHidden: false)).listing else { throw WorkspaceFileError("No directory listing.") }
           if let file = listing.entries.first(where: { !$0.isDirectory && ["readme.md", "readme.markdown", "readme"].contains($0.name.lowercased()) }) {
             readme = String(decoding: try await connection.read(file.path, maximumSize: 2 * 1024 * 1024), as: UTF8.self)
+            offline = false
             return
           }
           offset = listing.nextOffset
@@ -98,10 +100,15 @@ struct ProjectDetails: View {
       } else {
         let forge = try await desk.forge(project)
         let repository = try await forge.repository()
-        info = repository
+        if !editing { info = repository }
         readme = try await forge.readme(for: repository)
       }
-    } catch { if !Task.isCancelled { failure = error.localizedDescription } }
+      offline = false
+    } catch {
+      guard !Task.isCancelled else { return }
+      offline = connectionLost(error)
+      failure = offline ? "" : error.localizedDescription
+    }
   }
 }
 
