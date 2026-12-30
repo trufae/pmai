@@ -57,9 +57,10 @@ struct TicketDetail: View {
           Text("Review").tag(2)
         }.pickerStyle(.segmented).padding(.horizontal).padding(.vertical, 6)
           .subtabSwipes($part, in: [0, 1, 2])
-        Review(project: project, item: item, counts: counts, part: $part, overview: overview, more: ticketActions) {
+        Review(project: project, item: item, counts: $counts, refresh: revision, part: $part, overview: overview, more: ticketActions) {
           part = 0
           desk.recent.invalidate(project)
+          revision = UUID()
           changed()
           Task { await load() }
         }.id(item.revision)
@@ -67,13 +68,6 @@ struct TicketDetail: View {
     }
     .syncing(loading || sending)
     .navigationTitle(item.id).navigationBarTitleDisplayMode(.inline)
-    .task(id: detail?.revision) {
-      guard let detail, detail.board == .pulls, counts == nil else { return }
-      // Some forges only expose line totals through the patch.
-      if let stats = try? await LineCounts.fromPatch(detail, forge: desk.forge(project)), !Task.isCancelled {
-        counts = stats
-      }
-    }
     .toolbar(part == 1 ? .hidden : .automatic, for: .tabBar)
     .toolbar {
       if item.board != .advisories && part != 1 {

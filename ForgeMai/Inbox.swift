@@ -335,7 +335,8 @@ private struct InboxQueue: View {
           comments[item.id] = detail.comments
           if let supplied = LineCounts(detail) ?? counts[item.id] { counts[item.id] = supplied; return }
         }
-        stats = try await LineCounts.fromPatch(item, forge: forge)
+        let changes = try await desk.reviewPatch(item, project: project)
+        stats = await Task.detached { LineCounts(changes) }.value
       }
       guard !Task.isCancelled, loaded == request else { return }
       counts[item.id] = stats

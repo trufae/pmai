@@ -25,7 +25,8 @@ extension Desk {
 struct Review<Overview: View, More: View>: View {
   let project: Project
   let item: Ticket
-  let counts: LineCounts?
+  @Binding var counts: LineCounts?
+  let refresh: UUID
   @Binding var part: Int
   let overview: Overview
   let more: More
@@ -48,6 +49,13 @@ struct Review<Overview: View, More: View>: View {
     draft.decision.flatMap(Verdict.init(rawValue:)) ?? .comment
   }
   @State private var patch: WorkspaceChanges?
+  @State private var patchFailure = ""
+  @State private var loadedRefresh: UUID?
+  @State private var commits: [PullCommit]?
+  @State private var commitFailure = ""
+  private var preparesMerge: Bool {
+    project.kind == .github && item.state == "open" && item.draft == false && item.revision != nil
+  }
   @State private var action: Shortcut?
   @State private var failure = ""
   @State private var sending = false
@@ -69,8 +77,9 @@ struct Review<Overview: View, More: View>: View {
 
   var body: some View {
     VStack(spacing: 0) {
-      if !failure.isEmpty {
-        Text(failure).font(.footnote).foregroundStyle(.red).padding(10).textSelection(.enabled)
+      let problem = failure.isEmpty && part != 0 ? patchFailure : failure
+      if !problem.isEmpty {
+        Text(problem).font(.footnote).foregroundStyle(.red).padding(10).textSelection(.enabled)
         Button("Reload PR", action: reload)
       }
       TabView(selection: $part) {
@@ -99,8 +108,13 @@ struct Review<Overview: View, More: View>: View {
         } label: { Label("More actions", systemImage: "ellipsis.circle") }
       }
     }
-    .task(id: part != 0) {
-      if part != 0 && patch == nil { await load() }
+    // The page-style TabView may not mount Review until the user swipes.
+    .task(id: refresh) {
+      guard item.revision != nil, loadedRefresh != refresh else { return }
+      await load()
+    }
+    .task(id: preparesMerge ? refresh : nil) {
+      if preparesMerge && commits == nil { await loadCommits() }
     }
     .onChange(of: draft) { storeDraft() }
     .sheet(item: $edited) { note in
@@ -175,7 +189,8 @@ struct Review<Overview: View, More: View>: View {
     Form {
       if project.kind == .github && item.state == "open", let isDraft = item.draft,
         (isDraft && item.nodeID != nil) || (!isDraft && item.baseBranch != nil && item.revision != nil) {
-        PullActions(project: project, item: item, draft: $draft.mergeMessage, active: part == 2, patch: patch?.patch, reload: reload)
+        PullActions(project: project, item: item, draft: $draft.mergeMessage,
+          commits: commits ?? [], commitFailure: commitFailure, patch: patch?.patch, reload: reload)
       }
       Section {
         reviewWithAI
@@ -248,8 +263,28 @@ struct Review<Overview: View, More: View>: View {
     restored = true
   }
 
+  private func loadCommits() async {
+    var result: [PullCommit] = []
+    var page = 1
+    do {
+      while true {
+        try Task.checkCancellation()
+        let batch = try await desk.pullCommits(item, project: project, page: page)
+        result += batch.items
+        if !batch.hasMore || result.count >= 250 { break }
+        page += 1
+      }
+      try Task.checkCancellation()
+      guard result.last?.id == item.revision else { throw ForgeError.changed }
+      commits = result
+      commitFailure = ""
+    } catch {
+      if !Task.isCancelled { commitFailure = "Couldn’t combine commit messages. \(error.localizedDescription)" }
+    }
+  }
+
   private func load() async {
-    failure = ""
+    patchFailure = ""
     loading = true
     defer { loading = false }
     do {
@@ -257,8 +292,14 @@ struct Review<Overview: View, More: View>: View {
         throw ForgeError.changed
       }
       try restoreDraft()
-      patch = try await desk.reviewPatch(item, project: project)
-    } catch { if !Task.isCancelled { failure = error.localizedDescription } }
+      let changes = try await desk.reviewPatch(item, project: project)
+      loadedRefresh = refresh
+      patch = changes
+      if counts == nil {
+        let totals = await Task.detached { LineCounts(changes) }.value
+        if !Task.isCancelled && counts == nil { counts = totals }
+      }
+    } catch { if !Task.isCancelled { patchFailure = error.localizedDescription } }
   }
 
   private func importDraft() {

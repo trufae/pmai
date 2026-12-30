@@ -52,15 +52,10 @@ struct LineCounts: Sendable {
     self.removed = removed
   }
 
-  private init(patch: String) {
-    let lines = WorkspaceChanges.parsePatch(patch).files.lazy.flatMap(\.lines)
+  init(_ changes: WorkspaceChanges) {
+    let lines = changes.files.lazy.flatMap(\.lines)
     added = lines.count { $0.kind == .addition }
     removed = lines.count { $0.kind == .deletion }
-  }
-
-  static func fromPatch(_ item: Ticket, forge: Forge) async throws -> Self {
-    try Task.checkCancellation()
-    return try await Self(patch: forge.diff(item))
   }
 
   var badge: some View {

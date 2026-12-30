@@ -5,7 +5,8 @@ struct PullActions: View {
   let project: Project
   let item: Ticket
   @Binding var draft: String?
-  let active: Bool
+  let commits: [PullCommit]
+  let commitFailure: String
   let patch: String?
   let reload: () -> Void
   @Environment(Desk.self) private var desk
@@ -16,10 +17,7 @@ struct PullActions: View {
   @State private var proposedMessage = ""
   @State private var ready = false
   @State private var method = PullMergeMethod.squash
-  @State private var commits: [PullCommit] = []
-  @State private var loaded = false
   @State private var failure = ""
-  @State private var commitFailure = ""
 
   private var combined: String {
     let title = "\(item.title) (#\(item.id))"
@@ -126,31 +124,6 @@ struct PullActions: View {
       }
     }
     .disabled(changing)
-    .task(id: active) {
-      guard active, !loaded, item.draft == false else { return }
-      await loadCommits()
-    }
-  }
-
-  private func loadCommits() async {
-    var result: [PullCommit] = []
-    var page = 1
-    do {
-      while true {
-        try Task.checkCancellation()
-        let batch = try await desk.pullCommits(item, project: project, page: page)
-        result += batch.items
-        if !batch.hasMore || result.count >= 250 { break }
-        page += 1
-      }
-      try Task.checkCancellation()
-      guard result.last?.id == item.revision else { throw ForgeError.changed }
-      commits = result
-      loaded = true
-      commitFailure = ""
-    } catch {
-      if !Task.isCancelled { commitFailure = "Couldn’t combine commit messages. \(error.localizedDescription)" }
-    }
   }
 
   private func markReady() {
