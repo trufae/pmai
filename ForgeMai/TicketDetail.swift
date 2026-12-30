@@ -52,14 +52,12 @@ struct TicketDetail: View {
           Text("Diff").tag(1)
           Text("Review").tag(2)
         }.pickerStyle(.segmented).padding(.horizontal).padding(.vertical, 6)
-      }
-      if part == 0 { overview.workspaceSwipes(.inbox) }
-      else {
-        Review(project: project, item: item, counts: counts, part: $part) {
+          .subtabSwipes($part, in: [0, 1, 2])
+        Review(project: project, item: item, counts: counts, part: $part, overview: overview) {
           part = 0
           Task { await load() }
         }.id(item.revision)
-      }
+      } else { overview.workspaceSwipes(.inbox) }
     }
     .syncing(loading || sending)
     .navigationTitle(item.id).navigationBarTitleDisplayMode(.inline)

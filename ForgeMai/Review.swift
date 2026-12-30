@@ -5,11 +5,12 @@ import MaiUI
 import MaiWorkspaceUI
 import SwiftUI
 
-struct Review: View {
+struct Review<Overview: View>: View {
   let project: Project
   let item: Ticket
   let counts: LineCounts?
   @Binding var part: Int
+  let overview: Overview
   let reload: () -> Void
   @Environment(Desk.self) private var desk
 
@@ -45,30 +46,39 @@ struct Review: View {
 
   var body: some View {
     VStack(spacing: 0) {
-      if !failure.isEmpty {
+      if part != 0 && !failure.isEmpty {
         Text(failure).font(.footnote).foregroundStyle(.red).padding(10).textSelection(.enabled)
         Button("Reload PR", action: reload)
       }
-      if part == 1 {
-        if let patch {
-          if patch.files.isEmpty { ContentUnavailableView("No diff", systemImage: "doc") }
-          else {
-            CodeDiff(patch, note: note, select: select)
-              .diffTitle { PullTitle(number: item.id, counts: counts) }
-          }
-        } else if loading { Color.clear.syncing(true) }
-      } else { form }
+      TabView(selection: $part) {
+        overview.tag(0)
+        Group {
+          if let patch {
+            if patch.files.isEmpty { ContentUnavailableView("No diff", systemImage: "doc") }
+            else {
+              CodeDiff(patch, note: note, select: select)
+                .diffTitle { PullTitle(number: item.id, counts: counts) }
+            }
+          } else { Color.clear.syncing(loading) }
+        }.tag(1)
+        form.tag(2)
+      }
+      .tabViewStyle(.page(indexDisplayMode: .never))
     }
     .toolbar {
       if part == 1 && patch?.files.isEmpty != false {
         ToolbarItem(placement: .principal) { PullTitle(number: item.id, counts: counts) }
       }
-      ToolbarItem(placement: .topBarTrailing) {
-        Button("Ask pmai about this diff", systemImage: "sparkles") { action = .review }
-          .disabled(patch == nil || sending)
+      if part != 0 {
+        ToolbarItem(placement: .topBarTrailing) {
+          Button("Ask pmai about this diff", systemImage: "sparkles") { action = .review }
+            .disabled(patch == nil || sending)
+        }
       }
     }
-    .task { if patch == nil { await load() } }
+    .task(id: part != 0) {
+      if part != 0 && patch == nil { await load() }
+    }
     .onChange(of: draft) { storeDraft() }
     .sheet(item: $edited) { note in
       EditNote(project: project, note: note) { text in
@@ -178,6 +188,7 @@ struct Review: View {
   }
 
   private func load() async {
+    failure = ""
     loading = true
     defer { loading = false }
     do {
@@ -192,7 +203,7 @@ struct Review: View {
           let diff = try await desk.forge(project).diff(item)
           return await Task.detached { WorkspaceChanges.parsePatch(diff) }.value
         }
-    } catch { failure = error.localizedDescription }
+    } catch { if !Task.isCancelled { failure = error.localizedDescription } }
   }
 
   private func importDraft() {
