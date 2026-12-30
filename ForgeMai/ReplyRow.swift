@@ -37,6 +37,7 @@ struct ReplyRow: View {
   let project: Project
   let ticket: Ticket
   let note: Reply
+  let reload: () -> Void
   let reply: () -> Void
   let saved: (Reply) -> Void
   @Environment(Desk.self) private var desk
@@ -44,6 +45,8 @@ struct ReplyRow: View {
   @State private var text = ""
   @State private var busy = false
   @State private var errorText = ""
+  @State private var selected: ReviewSuggestion?
+  @State private var applying = false
   @State private var reacting = false
   private var canReact: Bool {
     project.kind == .github && ticket.board != .advisories && (note.kind == .discussion || note.kind == .inline)
@@ -61,9 +64,13 @@ struct ReplyRow: View {
           text = note.body
           errorText = ""
           editing = true
-        }.buttonStyle(.borderless)
+        }.buttonStyle(.borderless).disabled(applying)
       }
       MarkdownBody(text: note.body)
+      if ticket.state == "open", let repo = ticket.headRepository, let branch = ticket.headBranch,
+        let revision = ticket.revision, note.suggestions.first?.revision == revision {
+        suggestionActions(target: "\(repo):\(branch)")
+      }
       if canReact {
         let reactions = CommentReaction.allCases.filter { (note.reactions[$0.rawValue] ?? 0) > 0 }
         if !reactions.isEmpty {
@@ -108,6 +115,37 @@ struct ReplyRow: View {
           }
         }
       }
+    }
+  }
+
+  private func suggestionActions(target: String) -> some View {
+    VStack(alignment: .leading) {
+      ForEach(note.suggestions.indices, id: \.self) { index in
+        let title = note.suggestions.count == 1 ? "Apply suggestion" : "Apply suggestion \(index + 1)"
+        Button(title, systemImage: "checkmark.circle") { selected = note.suggestions[index] }
+          .buttonStyle(.bordered).disabled(applying)
+      }
+      if applying { ProgressView("Committing suggestion…") }
+    }
+    .confirmationDialog("Commit to \(target)?", isPresented: Binding(
+      get: { selected != nil }, set: { if !$0 { selected = nil } }),
+      titleVisibility: .visible, presenting: selected
+    ) { suggestion in
+      Button("Commit suggestion") {
+        applying = true
+        Task {
+          defer { applying = false }
+          do {
+            try await desk.forge(project).applySuggestion(suggestion, from: note, on: ticket)
+            reload()
+          } catch { desk.failure = error.localizedDescription }
+        }
+      }
+    } message: { suggestion in
+      let range = suggestion.lines
+      let lines = range.lowerBound == range.upperBound ? String(range.lowerBound) : "\(range.lowerBound)–\(range.upperBound)"
+      let preview = suggestion.replacement.isEmpty ? "Delete selected lines" : suggestion.replacement.joined(separator: "\n")
+      Text(verbatim: "\(suggestion.path):\(lines)\n\n\(preview)")
     }
   }
 

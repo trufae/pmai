@@ -48,6 +48,8 @@ public struct Ticket: Identifiable, Hashable, Codable, Sendable {
   public let revision: String?
   public var nodeID: String? = nil
   public var draft: Bool? = nil
+  public var headRepository: String? = nil
+  public var headBranch: String? = nil
   public var baseBranch: String? = nil
   public let severity: String?
   public var labels: [String]?
@@ -65,6 +67,7 @@ public struct Reply: Identifiable, Sendable {
   public enum Kind: Sendable { case discussion, review, inline, readOnly }
   public let kind: Kind
   public var reactions: [String: Int] = [:]
+  public internal(set) var suggestions: [ReviewSuggestion] = []
   public var rootCommentID: String? = nil
   public let id: String
   public let author: String
@@ -251,22 +254,30 @@ public struct Forge: Sendable {
     return patch
   }
 
-  public func setPullDraft(_ item: Ticket, draft: Bool) async throws {
-    guard kind == .github, item.board == .pulls, item.state == "open", item.draft == !draft,
-      let id = item.nodeID, !id.isEmpty, let base = root.range(of: "/repos/", options: .backwards)
+  func graphQL(_ query: String, variables: Object) async throws -> Object {
+    guard kind == .github, let base = root.range(of: "/repos/", options: .backwards)
     else { throw ForgeError.unsupported }
     let origin = String(root[..<base.lowerBound])
     let graph = origin.hasSuffix("/api/v3") ? String(origin.dropLast(3)) : origin
     guard let url = URL(string: graph + "/graphql") else { throw ForgeError.invalidProject }
-    let field = draft ? "convertPullRequestToDraft" : "markPullRequestReadyForReview"
-    let query = "mutation($id: ID!) { \(field)(input: {pullRequestId: $id}) { pullRequest { id isDraft } } }"
     let data = try await Self.request(url, kind: kind, token: token, session: session, cli: cli, method: "POST",
-      body: ["query": query, "variables": ["id": id]])
+      body: ["query": query, "variables": variables])
     let response = try object(data)
     if let message = (response["errors"] as? [Object])?.first?["message"] as? String {
       throw GitHubActionError(message: message)
     }
-    guard let result = (response["data"] as? Object)?[field] as? Object, let pull = result["pullRequest"] as? Object,
+    guard let fields = response["data"] as? Object else { throw ForgeError.invalidResponse }
+    return fields
+  }
+
+  public func setPullDraft(_ item: Ticket, draft: Bool) async throws {
+    guard kind == .github, item.board == .pulls, item.state == "open", item.draft == !draft,
+      let id = item.nodeID, !id.isEmpty
+    else { throw ForgeError.unsupported }
+    let field = draft ? "convertPullRequestToDraft" : "markPullRequestReadyForReview"
+    let query = "mutation($id: ID!) { \(field)(input: {pullRequestId: $id}) { pullRequest { id isDraft } } }"
+    let fields = try await graphQL(query, variables: ["id": id])
+    guard let result = fields[field] as? Object, let pull = result["pullRequest"] as? Object,
       pull["id"] as? String == id, pull["isDraft"] as? Bool == draft else { throw ForgeError.invalidResponse }
   }
 
@@ -349,6 +360,8 @@ public struct Forge: Sendable {
       url: url?.scheme == "https" ? url : nil,
       revision: (head?["sha"] ?? row["sha"]) as? String,
       nodeID: row["node_id"] as? String, draft: row["draft"] as? Bool,
+      headRepository: (head?["repo"] as? Object)?["full_name"] as? String,
+      headBranch: head?["ref"] as? String,
       baseBranch: (row["base"] as? Object)?["ref"] as? String,
       severity: row["severity"] as? String,
       labels: row["labels"] as? [String] ?? (row["labels"] as? [Object])?.compactMap { $0["name"] as? String },
@@ -485,7 +498,7 @@ public struct Forge: Sendable {
     let person = contributor(row)
     let values = row["reactions"] as? Object
     let reactions = values?.compactMapValues { $0 as? Int } ?? [:]
-    return Reply(kind: row["system"] as? Bool == true ? .readOnly : .discussion, reactions: reactions, id: id.stringValue, author: person?.name ?? "", body: row["body"] as? String ?? "",
+    return Reply(kind: row["system"] as? Bool == true ? .readOnly : .discussion, reactions: reactions, suggestions: kind == .github ? ReviewSuggestion.parse(row) : [], id: id.stringValue, author: person?.name ?? "", body: row["body"] as? String ?? "",
       location: path.map { $0 + (line.map { ":\($0)" } ?? "") },
       date: ((row["submitted_at"] ?? row["created_at"]) as? String).flatMap(RepositoryActivity.date), avatar: person?.avatar_url)
   }
@@ -514,7 +527,8 @@ public struct Forge: Sendable {
     guard current.id == note.id, current.body == note.body else { throw ForgeError.edited }
     let updated = try reply(object(await send(path, method, ["body": body])))
     guard updated.id == note.id else { throw ForgeError.invalidResponse }
-    return Reply(kind: note.kind, reactions: updated.reactions, rootCommentID: note.rootCommentID, id: note.id, author: note.author, body: updated.body, location: note.location, date: note.date, avatar: updated.avatar ?? note.avatar)
+    return Reply(kind: note.kind, reactions: updated.reactions,
+      suggestions: note.kind == .inline ? updated.suggestions : [], rootCommentID: note.rootCommentID, id: note.id, author: note.author, body: updated.body, location: note.location, date: note.date, avatar: updated.avatar ?? note.avatar)
   }
 
   public func comment(_ item: Ticket, body: String) async throws {

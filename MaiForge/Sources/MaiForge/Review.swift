@@ -45,7 +45,8 @@ extension Forge {
     return Page(items: try values.map { row in
       let note = try reply(row)
       return Reply(kind: inline ? .inline : kind == .github ? .review : .readOnly,
-        reactions: note.reactions, rootCommentID: (row["in_reply_to_id"] as? NSNumber)?.stringValue, id: note.id, author: note.author, body: note.body,
+        reactions: note.reactions, suggestions: inline ? note.suggestions : [],
+        rootCommentID: (row["in_reply_to_id"] as? NSNumber)?.stringValue, id: note.id, author: note.author, body: note.body,
         location: note.location ?? row["state"] as? String, date: note.date, avatar: note.avatar)
     }, hasMore: values.count == 30)
   }

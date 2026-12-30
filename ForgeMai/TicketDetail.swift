@@ -59,13 +59,8 @@ struct TicketDetail: View {
         }.pickerStyle(.segmented).padding(.horizontal).padding(.vertical, 6)
           .subtabSwipes($part, in: [0, 1, 2])
         Review(project: project, item: item, counts: $counts, refresh: revision, part: $part,
-          editingMergeMessage: $editingMergeMessage, overview: overview, more: ticketActions) {
-          part = 0
-          desk.recent.invalidate(project)
-          revision = UUID()
-          changed()
-          Task { await load() }
-        }.id(item.revision)
+          editingMergeMessage: $editingMergeMessage, overview: overview, more: ticketActions,
+          reload: reloadPull).id(item.revision)
       } else { overview.workspaceSwipes(.inbox) }
     }
     .syncing(loading || sending)
@@ -137,6 +132,14 @@ struct TicketDetail: View {
     }
   }
 
+  private func reloadPull() {
+    part = 0
+    desk.recent.invalidate(project)
+    revision = UUID()
+    changed()
+    Task { await load() }
+  }
+
   private var overview: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 14) {
@@ -163,7 +166,7 @@ struct TicketDetail: View {
         if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
         if !isGHSA {
           Divider()
-          TicketTimeline(project: project, item: item, replies: $replies, moreActivity: moreActivity) { note in
+          TicketTimeline(project: project, item: item, replies: $replies, moreActivity: moreActivity, reload: reloadPull) { note in
             guard !sending else { return }
             replying = note
             writing = true

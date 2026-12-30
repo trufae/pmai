@@ -538,3 +538,44 @@ private func linkedForge(_ remote: GitHubCLI) throws -> Forge {
   #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
 }
 #endif
+
+@Test func inlineSuggestionCommitsOnlyReviewedLinesToPullBranch() async throws {
+  let comment = #"{"id":81,"commit_id":"abc","path":"src/a b","start_line":2,"line":3,"side":"RIGHT","body":"Try this\n```suggestion\n  new\n```"}"#
+  for head in ["abc", "def"] {
+    let cli = GitHubCLI(run: { _, args, stdin in
+      let response: String
+      switch args.last {
+      case "/repos/a/b/pulls/7/comments?page=1&per_page=30": response = "[\(comment)]"
+      case "/repos/a/b/pulls/7":
+        response = #"{"number":7,"title":"Fix","state":"open","head":{"sha":"\#(head)","ref":"fix","repo":{"full_name":"fork/b"}}}"#
+      case "/repos/a/b/pulls/comments/81": response = comment
+      case "/repos/a/b/contents/src/a%20b?ref=abc": response = "before\r\nold\r\nlines\r\nafter"
+      case "/graphql":
+        #expect(head == "abc")
+        let body = try JSONSerialization.jsonObject(with: Data((stdin ?? "").utf8)) as? Object
+        let input = try #require((body?["variables"] as? Object)?["input"] as? Object)
+        #expect(input["expectedHeadOid"] as? String == "abc")
+        #expect(input["branch"] as? [String: String] == ["repositoryNameWithOwner": "fork/b", "branchName": "fix"])
+        let changes = input["fileChanges"] as? Object
+        #expect(changes?["additions"] as? [[String: String]] ==
+          [["path": "src/a b", "contents": Data("before\r\n  new\r\nafter".utf8).base64EncodedString()]])
+        response = #"{"data":{"createCommitOnBranch":{"commit":{"oid":"123"}}}}"#
+      default: throw ForgeError.invalidResponse
+      }
+      return "inline:\(response.utf8.count):\(Data(response.utf8).base64EncodedString())"
+    }, transfer: { _, _, _ in throw ForgeError.invalidResponse })
+    let forge = try Forge(.github, server: "https://github.com", project: "a/b", cli: cli)
+    let pull = try forge.ticket(["number": 7, "title": "Fix", "state": "open",
+      "head": ["sha": "abc", "ref": "fix", "repo": ["full_name": "fork/b"]]], board: .pulls)
+    let history = try await forge.reviewHistory(pull, inline: true)
+    let note = try #require(history.items.first)
+    let suggestion = try #require(note.suggestions.first)
+    if head == "abc" {
+      try await forge.applySuggestion(suggestion, from: note, on: pull)
+    } else {
+      await #expect(throws: ForgeError.changed) {
+        try await forge.applySuggestion(suggestion, from: note, on: pull)
+      }
+    }
+  }
+}

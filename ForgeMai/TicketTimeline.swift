@@ -6,6 +6,7 @@ struct TicketTimeline: View {
   let item: Ticket
   @Binding var replies: [Reply]
   let moreActivity: UUID
+  let reload: () -> Void
   let reply: (Reply) -> Void
   @Environment(Desk.self) private var desk
 
@@ -59,7 +60,7 @@ struct TicketTimeline: View {
         case .commit(let commit):
           commitRow(commit)
         case .note(let note):
-          ReplyRow(project: project, ticket: item, note: note, reply: { reply(note) }) { updated in
+          ReplyRow(project: project, ticket: item, note: note, reload: reload, reply: { reply(note) }) { updated in
             desk.recent.invalidate(project)
             if let index = replies.firstIndex(where: { Event.note($0).id == event.id }) {
               replies[index] = updated

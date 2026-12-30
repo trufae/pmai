@@ -268,6 +268,12 @@ the original thread. Other replies quote the message in the discussion.
 Choose **React** on GitHub discussion or inline comments to add an emoji.
 Choose the same emoji again to remove your reaction.
 
+On an open GitHub PR, tap **Apply suggestion** under an inline comment in
+**Overview**. Check the branch, file, lines and replacement, then tap
+**Commit suggestion**. You need write access to the PR's source branch.
+ForgeMai only offers suggestions on the current revision and refreshes the
+PR after the commit.
+
 Tap **Edit** beside a description or comment to switch between source and
 preview. Server permissions determine which edits you can save. Read-only
 entries offer **Source**.
