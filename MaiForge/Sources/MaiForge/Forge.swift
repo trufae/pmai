@@ -63,6 +63,7 @@ public struct Reply: Identifiable, Sendable {
   public let author: String
   public let body: String
   public let location: String?
+  public var date: Date? = nil
   public var avatar: String? = nil
 }
 
@@ -367,7 +368,8 @@ public struct Forge: Sendable {
     let line = (row["line"] ?? position?["new_line"]) as? NSNumber
     let person = contributor(row)
     return Reply(kind: row["system"] as? Bool == true ? .readOnly : .discussion, id: id.stringValue, author: person?.name ?? "", body: row["body"] as? String ?? "",
-      location: path.map { $0 + (line.map { ":\($0)" } ?? "") }, avatar: person?.avatar_url)
+      location: path.map { $0 + (line.map { ":\($0)" } ?? "") },
+      date: ((row["submitted_at"] ?? row["created_at"]) as? String).flatMap(RepositoryActivity.date), avatar: person?.avatar_url)
   }
 
   public func updateReply(_ note: Reply, on item: Ticket, body: String) async throws -> Reply {
@@ -394,7 +396,7 @@ public struct Forge: Sendable {
     guard current.id == note.id, current.body == note.body else { throw ForgeError.edited }
     let updated = try reply(object(await send(path, method, ["body": body])))
     guard updated.id == note.id else { throw ForgeError.invalidResponse }
-    return Reply(kind: note.kind, id: note.id, author: note.author, body: updated.body, location: note.location, avatar: updated.avatar ?? note.avatar)
+    return Reply(kind: note.kind, id: note.id, author: note.author, body: updated.body, location: note.location, date: note.date, avatar: updated.avatar ?? note.avatar)
   }
 
   public func comment(_ item: Ticket, body: String) async throws {

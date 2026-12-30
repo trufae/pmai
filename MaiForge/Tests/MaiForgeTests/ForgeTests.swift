@@ -61,6 +61,8 @@ private final class Fixture: URLProtocol {
       body = #"[{"full_name":"a/demo"},{"full_name":"b/demo"}]"#
     case "https://api.github.com/repos/a/b/pulls?state=closed&page=1&per_page=30":
       body = #"[{"number":7,"title":"Declined","state":"closed","merged_at":null},{"number":8,"title":"Landed","state":"closed","merged_at":"2026-01-03T00:00:00Z"}]"#
+    case "https://api.github.com/repos/a/b/pulls/7/commits?page=1&per_page=30":
+      body = #"[{"sha":"abc","author":null,"commit":{"message":"Fix crash\n\nDetails","author":{"name":"Sam"},"committer":{"date":"2026-01-03T00:00:00Z"}}}]"#
     case "https://api.github.com/repos/a/b/pulls/7" where request.httpMethod == "PATCH":
       body = #"{"number":7,"title":"Updated","body":"New description","additions":14,"deletions":3}"#
     case "https://api.github.com/repos/a/b/pulls/7":
@@ -227,6 +229,16 @@ private func fixture(_ kind: ForgeKind, project: String = "a/b") throws -> Forge
   let next = try await forge.releases(since: new)
   #expect(next.first?.id == first.id)
   #expect(next.first?.read == true)
+}
+
+@Test func unlinkedPullCommit() async throws {
+  let forge = try fixture(.github)
+  let pull = try forge.ticket(["number": 7, "title": "Fix"], board: .pulls)
+  let commits = try await forge.pullCommits(pull)
+  let commit = try #require(commits.items.first)
+  #expect(commit.subject == "Fix crash")
+  #expect(commit.author == "Sam")
+  #expect(commit.date != nil)
 }
 
 @Test func githubCommitAuthors() async throws {
