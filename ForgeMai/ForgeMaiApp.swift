@@ -50,7 +50,19 @@ struct Credentials: Codable {
     var tasks: [CodingTask] = []
     var descriptions: [UUID: String]?
     var activity: [UUID: RepositoryActivity]?
-    var prompts: [String: String]?
+    var reactions: [UUID: [String: String]]?
+    func reaction(run: UUID, message: String) -> String? {
+    snapshot.reactions?[run]?[message]
+  }
+
+  func react(_ emoji: String, run: UUID, message: String) {
+    if snapshot.reactions == nil { snapshot.reactions = [:] }
+    let value = reaction(run: run, message: message) == emoji ? nil : emoji
+    snapshot.reactions?[run, default: [:]][message] = value
+    save()
+  }
+
+  var prompts: [String: String]?
     var marks: [UUID: [String: ItemMark]]?
     var seenRuns: [UUID: Date]?
   }
@@ -73,6 +85,7 @@ struct Credentials: Codable {
     guard !run.busy else { return }
     questions.removeValue(forKey: run.id)?.cancelAll()
     snapshot.seenRuns?[run.id] = nil
+    snapshot.reactions?[run.id] = nil
     snapshot.marks?[run.record.project]?["alert/" + run.id.uuidString] = nil
     runs.removeAll { $0.id == run.id }
     save()
@@ -357,6 +370,7 @@ struct Credentials: Codable {
     snapshot.activity?[project.id] = nil
     for run in runs where run.record.project == project.id {
       snapshot.seenRuns?[run.id] = nil
+      snapshot.reactions?[run.id] = nil
       questions.removeValue(forKey: run.id)?.cancelAll()
     }
     snapshot.descriptions?[project.id] = nil

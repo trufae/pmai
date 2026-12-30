@@ -363,25 +363,18 @@ struct RunDetail: View {
         LazyVStack(alignment: .leading, spacing: 8) {
           if run.transcript.isEmpty {
             if !run.record.prompt.isEmpty {
-              MarkdownBubble(role: "user", text: run.record.prompt).equatable()
-                .contextMenu { replyAction(run.record.prompt); Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = run.record.prompt } }
+              messageBubble("prompt", role: "user", body: run.record.prompt)
             }
             if !run.busy && !run.remoteActive && !run.record.result.isEmpty {
-              MarkdownBubble(role: "assistant", text: run.record.result).equatable()
-                .contextMenu { replyAction(run.record.result); copyResult }
+              messageBubble("result", role: "assistant", body: run.record.result)
             }
           }
           ForEach(run.transcript) { message in
             if message.toolID != nil {
               ToolRow(message: message).equatable()
             } else if message.role != "thought" && !message.text.isEmpty {
-              MarkdownBubble(role: message.role, text: message.text,
+              messageBubble(message.remoteID ?? message.id.uuidString, role: message.role, body: message.text,
                 streaming: (run.busy || run.remoteActive) && message.role == "assistant" && message.id == run.transcript.last?.id)
-                .equatable()
-                .contextMenu {
-                  replyAction(message.text)
-                  Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.text }
-                }
             }
           }
           if let failure = run.record.failure { Text(failure).foregroundStyle(.red).textSelection(.enabled) }
@@ -493,6 +486,21 @@ struct RunDetail: View {
             submit(replying.map { quoted($0, reply: text) } ?? text)
           }
         }
+      }
+    }
+  }
+
+  private func messageBubble(_ key: String, role: String, body: String, streaming: Bool = false) -> some View {
+    VStack(alignment: role == "user" ? .trailing : .leading, spacing: 2) {
+      MarkdownBubble(role: role, text: body, streaming: streaming).equatable()
+        .contextMenu {
+          replyAction(body)
+          ReactionMenu { desk.react($0.emoji, run: run.id, message: key) }
+          Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = body }
+        }
+      if let emoji = desk.reaction(run: run.id, message: key) {
+        Button(emoji) { desk.react(emoji, run: run.id, message: key) }
+          .buttonStyle(.bordered).accessibilityHint("Remove reaction")
       }
     }
   }
