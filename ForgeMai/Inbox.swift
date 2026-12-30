@@ -59,14 +59,7 @@ struct Inbox: View {
     .bottomSearch(text: $query, prompt: "Search loaded \(board.rawValue.lowercased())")
     .toolbar {
       ToolbarItemGroup(placement: .topBarTrailing) {
-        if project.kind == .github {
-          Menu {
-            Button("CI runs", systemImage: "play.rectangle") { showingCI = true }
-            Button("Releases", systemImage: "tag") { showingReleases = true }
-          } label: { Label("CI and releases", systemImage: "shippingbox") }
-        }
         if !isGHSA {
-          Button("Milestones", systemImage: "flag") { milestones = true }
           Menu {
             Picker("State", selection: $state) {
               Text("Open").tag(TicketState.open)
@@ -80,7 +73,26 @@ struct Inbox: View {
             }
           }
         }
-        if board != .pulls { Button("New", systemImage: "plus") { editing = true } }
+        Menu {
+          if board != .pulls {
+            Button(isGHSA ? "New advisory" : board == .advisories ? "New confidential issue" : "New issue", systemImage: "plus") { editing = true }
+          }
+          if !isGHSA { Button("Milestones", systemImage: "flag") { milestones = true } }
+          if project.kind == .github {
+            Button("CI runs", systemImage: "play.rectangle") { showingCI = true }
+            Button("Releases", systemImage: "tag") { showingReleases = true }
+            if project.server == ForgeKind.github.defaultServer && desk.githubAccounts.count > 1 {
+              Menu("GitHub account", systemImage: "person.crop.circle") {
+                ForEach(desk.githubAccounts) { account in
+                  Button { desk.selectAccount(account, for: project) } label: {
+                    if account.id == project.accountID { Label(account.name, systemImage: "checkmark") }
+                    else { Text(account.name) }
+                  }
+                }
+              }
+            }
+          }
+        } label: { Label("Inbox actions", systemImage: "ellipsis.circle") }
       }
     }
     .navigationDestination(isPresented: $showingCI) { ActionsView(project: project) }
@@ -124,19 +136,9 @@ struct Inbox: View {
 
   private var queue: some View {
     List {
-      if project.kind == .github && project.server == ForgeKind.github.defaultServer &&
-        desk.githubAccounts.count > 1 {
-        Menu {
-          ForEach(desk.githubAccounts) { account in
-            Button(account.name) { desk.selectAccount(account, for: project) }
-          }
-        } label: {
-          Label(desk.githubAccounts.first { $0.id == project.accountID }?.name ?? "Choose GitHub account",
-            systemImage: "person.crop.circle")
-        }
-      }
       Section {
-        ForEach(items.filter(matches)) { item in
+        let visible = items.filter(matches)
+        ForEach(visible) { item in
           if item.board != .advisories {
             link(item)
               .contextMenu {
@@ -154,7 +156,19 @@ struct Inbox: View {
         }
         if !failure.isEmpty {
           Text(failure).foregroundStyle(.secondary)
-        } else if !loading && !offline && items.isEmpty && next == nil { Text("Nothing here").foregroundStyle(.secondary) }
+        } else if !loading && !offline && visible.isEmpty {
+          if !query.isEmpty {
+            ContentUnavailableView.search(text: query).listRowSeparator(.hidden)
+          } else if next == nil {
+            ContentUnavailableView {
+              Label(isGHSA ? "No advisories" : "No " + state.rawValue.lowercased() + " " + (board == .advisories ? "private issues" : board.rawValue.lowercased()),
+                systemImage: isGHSA ? "shield" : "tray")
+            } actions: {
+              if !isGHSA && state != .open { Button("Show open") { state = .open } }
+              else if board == .issues { Button("New issue") { editing = true } }
+            }.listRowSeparator(.hidden)
+          }
+        }
         if let next, !loading { Button("Load more") { Task { await load(next) } } }
         if isGHSA && !loading && project.server == ForgeKind.github.defaultServer {
           DisclosureGroup("Missing private advisories?") {
@@ -197,38 +211,37 @@ struct Inbox: View {
 
   private func row(_ item: Ticket) -> some View {
     let runs = desk.conversations(for: item, in: project)
-    return HStack(alignment: .top, spacing: 9) {
-      ContributorAvatar(project: project, name: item.author, avatar: item.avatar).padding(.top, 5)
-      VStack(alignment: .leading, spacing: 6) {
-        HStack {
-          Label(item.id.hasPrefix("GHSA-") ? item.id : "#\(item.id)", systemImage: item.board == .advisories ? "lock.shield" :
-            item.board == .pulls ? "arrow.triangle.pull" : "circle.dotted")
-            .foregroundStyle(.tint)
-          Spacer()
-          TicketActivityBadge(runs: runs)
-          Text(item.state).foregroundStyle(.secondary)
-        }.font(.caption.weight(.medium))
+    let identifier = item.id.hasPrefix("GHSA-") ? item.id : "#\(item.id)"
+    return HStack(alignment: .top, spacing: 10) {
+      ContributorAvatar(project: project, name: item.author, avatar: item.avatar)
+      VStack(alignment: .leading, spacing: 5) {
         Text(item.title).font(.headline).lineLimit(3)
-        if let milestone = item.milestone {
-          Label(milestone.title, systemImage: "flag").font(.caption).foregroundStyle(.secondary)
-        }
-        if let labels = item.labels, !labels.isEmpty {
-          Label(labels.joined(separator: " · "), systemImage: "tag").font(.caption).foregroundStyle(.tint)
-        }
-        HStack {
-          Text(item.author)
-          Spacer()
+        HStack(spacing: 7) {
+          Text(identifier).monospacedDigit().layoutPriority(1)
+          Text(item.author).lineLimit(1)
+          Spacer(minLength: 0)
           if let comments = item.comments, comments > 0 {
             Label(String(comments), systemImage: "bubble.left")
           }
-          if item.board == .pulls, let stats = counts[item.id] {
-            stats.badge
-          }
+          if item.board == .pulls, let stats = counts[item.id] { stats.badge.fixedSize() }
           if let severity = item.severity { Text(severity.capitalized).foregroundStyle(.orange) }
-          if let head = item.revision { Text(String(head.prefix(7))).monospaced() }
         }.font(.caption).foregroundStyle(.secondary)
-      }.padding(.vertical, 4)
-    }
+        if item.milestone != nil || item.labels?.isEmpty == false {
+          HStack(spacing: 10) {
+            if let milestone = item.milestone { Label(milestone.title, systemImage: "flag") }
+            if let labels = item.labels, !labels.isEmpty {
+              Label(labels.joined(separator: " · "), systemImage: "tag")
+            }
+          }.lineLimit(1).font(.caption).foregroundStyle(.secondary)
+        }
+        if !runs.isEmpty || isGHSA {
+          HStack {
+            TicketActivityBadge(runs: runs)
+            if isGHSA { Text(item.state).foregroundStyle(.secondary) }
+          }.font(.caption.weight(.medium))
+        }
+      }
+    }.padding(.vertical, 4)
   }
 
   private func invalidate() {
