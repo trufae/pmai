@@ -251,17 +251,23 @@ commit title or pinned filename to jump between files or choose **Wrap** or
 **Scroll** for long lines. Pull down to refresh changes. The sparkles button in the title bar attaches the patch to a
 pmai task. Inspect the result, then use **Use draft** to populate
 the review. Review drafts are local to the project, request and head commit.
-**Import from gsadv** reads matching saved drafts on the paired host.
+Tap **Write a review** or **Continue review** to choose a decision and
+write a summary. **Import from gsadv** appends the latest unposted review
+for this PR on the paired host. Check the text and any line comments before
+tapping **Submit review**. For GitLab, submit one discussion, one comment
+or a standalone approval at a time. GitHub and Gitea support grouped reviews.
 
-Use **Review** to check the decision, summary and annotations before submitting.
-When the head changes, reopen the diff and review the new revision. For
-GitLab, submit one discussion, one comment or a standalone approval at a time.
-GitHub and Gitea support grouped review submissions.
+For open GitHub PRs, choose **Squash** or **Rebase** beside **Merge into**
+at the top of **Review**. Squash combines the PR title and commit messages
+on this device. Edit the text directly. The first line is the subject.
+Rebase preserves the original messages. Use **… → Convert to draft** to
+pause a PR or **Mark ready for review** to reopen it for review.
 
-For open GitHub PRs, **Review → Pull request** lets you convert to draft,
-mark ready for review or merge. Check the target branch and head. Squash
-and merge commits support a custom title and message. Rebase preserves
-the individual commit messages. Confirm the selected method to merge.
+**Generate with AI** sends the current squash draft, PR summary, a diff
+excerpt and available target-branch guidance from `AGENTS.md` and
+`CONTRIBUTING.md` to the selected provider. You can edit or undo the
+suggestion. Only confirming **Merge into** submits a merge.
+
 On a linked GitHub.com checkout, if the direct request returns HTTP 403
 for access, ForgeMai retries once as the machine’s signed-in `gh` account.
 It rechecks the PR head and target before merging. Rate limits and network
