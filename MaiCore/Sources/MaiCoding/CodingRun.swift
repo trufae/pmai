@@ -39,6 +39,8 @@ public struct CodingTask: Codable, Identifiable, Sendable {
   public private(set) var transcript: [ACPConversationMessage] = []
   public private(set) var permission: JSONValue?
   public private(set) var busy = false
+  public private(set) var canInject = false
+  public private(set) var injecting = false
   public private(set) var remoteActive = false
   public private(set) var following = false
   @ObservationIgnored private var restoring = false
@@ -96,7 +98,18 @@ public struct CodingTask: Codable, Identifiable, Sendable {
     }
   }
 
+  /// The host echoes accepted input through the transcript feed.
+  public func inject(_ text: String) async throws {
+    guard busy, canInject, !injecting, let client else {
+      throw JSONRPCError.invalidParams("This turn is no longer accepting messages.")
+    }
+    injecting = true
+    defer { injecting = false }
+    try await client.inject(text)
+  }
+
   public func stop() {
+    canInject = false
     guard busy else { return }
     let pending = operation
     let current = client
@@ -110,6 +123,7 @@ public struct CodingTask: Codable, Identifiable, Sendable {
   }
 
   private func detached() {
+    canInject = false
     disconnected = true
     respond(nil)
     observer?.resume(throwing: JSONRPCTransportError.closed)
@@ -247,6 +261,8 @@ public struct CodingTask: Codable, Identifiable, Sendable {
           record.failure = nil
           let messageID = UUID()
           transcript.append(.init(role: "user", text: prompt, remoteID: messageID.uuidString))
+          canInject = await session.injectionSupported()
+          defer { canInject = false }
           let stop = try await session.prompt(.init(text: prompt, clientMessageID: messageID)) { _ in }
           let current = transcript.reversed().prefix { $0.role != "user" }
           record.result = current.first(where: { $0.role == "assistant" })?.text ?? ""

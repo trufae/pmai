@@ -466,23 +466,25 @@ struct RunDetail: View {
     .userQuestions(desk.pending(run))
     .navigationTitle(run.record.title).navigationBarTitleDisplayMode(.inline)
     .safeAreaInset(edge: .bottom) {
-      if run.busy {
-        HStack {
-          ProgressView()
-          Text(run.record.state.rawValue)
-          Spacer()
-          Button("Stop", systemImage: "stop.circle", role: .destructive) { run.stop() }
-        }.padding().background(.bar)
-      } else if run.remoteActive {
-        Label("Live on another device", systemImage: "waveform")
-          .foregroundStyle(.green).frame(maxWidth: .infinity).padding().background(.bar)
-      } else if !project.hostName.isEmpty {
-        VStack {
+      VStack(spacing: 0) {
+        if run.busy {
+          HStack {
+            ProgressView().controlSize(.small)
+            Text(run.record.state.rawValue)
+            Spacer()
+            Button("Stop", systemImage: "stop.circle", role: .destructive) { run.stop() }
+          }.font(.subheadline).padding(.horizontal, 20).padding(.vertical, 6)
+        } else if run.remoteActive {
+          Label("Live on another device", systemImage: "waveform")
+            .font(.caption).foregroundStyle(.green)
+        }
+        if !project.hostName.isEmpty {
           if !followFailure.isEmpty { Text(followFailure).font(.caption).foregroundStyle(.red) }
           if let replying {
             ReplyPreview(author: "Replying to", text: replying) { self.replying = nil }
           }
-          ChatInput(project: project, text: $text, reply: replying) {
+          ChatInput(project: project, text: $text, reply: replying,
+            canSend: !submitting && !run.remoteActive && (!run.busy || run.canInject && !run.injecting)) {
             submit(replying.map { quoted($0, reply: text) } ?? text)
           }
         }
@@ -506,7 +508,7 @@ struct RunDetail: View {
   }
 
   @ViewBuilder private func replyAction(_ message: String) -> some View {
-    if !project.hostName.isEmpty && !run.busy && !run.remoteActive {
+    if !project.hostName.isEmpty {
       Button("Reply", systemImage: "arrowshape.turn.up.left") { replying = message }
     }
   }
@@ -515,12 +517,26 @@ struct RunDetail: View {
     Button("Copy result", systemImage: "doc.on.doc") { UIPasteboard.general.string = run.record.result }
   }
 
+  @State private var submitting = false
+
   private func submit(_ prompt: String?) {
+    guard !submitting, !run.remoteActive else { return }
+    let inFlight = run.busy
+    let draft = text
+    let quote = replying
+    submitting = true
     Task {
+      defer { submitting = false }
       do {
-        let host = try await desk.host(project)
-        run.run(on: host, prompt: prompt)
-        if prompt != nil { text = ""; replying = nil }
+        if inFlight {
+          guard let prompt else { return }
+          try await run.inject(prompt)
+        } else {
+          let host = try await desk.host(project)
+          guard !run.busy, !run.remoteActive else { return }
+          run.run(on: host, prompt: prompt)
+        }
+        if prompt != nil && text == draft && replying == quote { text = ""; replying = nil }
       } catch { desk.failure = error.localizedDescription }
     }
   }
@@ -531,6 +547,7 @@ private struct ChatInput: View {
   @Binding var text: String
   var newChat = false
   var reply: String? = nil
+  var canSend = true
   let send: () -> Void
   @FocusState private var focused: Bool
 
@@ -576,7 +593,7 @@ private struct ChatInput: View {
           .focused($focused).textFieldStyle(.plain).lineLimit(1...8).padding(.vertical, 11)
         Button("Send", systemImage: "arrow.up.circle.fill", action: send)
           .labelStyle(.iconOnly).font(.title).frame(width: 44, height: 44)
-          .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+          .disabled(!canSend || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
       }
       .padding(.horizontal, 4).padding(.vertical, 2)
       .frame(maxWidth: 640)
