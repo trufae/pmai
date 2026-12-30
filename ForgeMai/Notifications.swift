@@ -97,6 +97,7 @@ struct NotificationsView: View {
       }
       .tabViewStyle(.page(indexDisplayMode: .never))
     }
+    .onChange(of: desk.tabReselections[.notifications]) { category = .all }
     .navigationDestination(for: UUID.self) { id in
       if let entry = desk.notices.first(where: { $0.id == id }) {
         Group {

@@ -76,6 +76,7 @@ struct Workspace: View {
         } description: { Text(failure) }
       } else { Color.clear.syncing(true) }
     }
+    .onChange(of: desk.tabReselections[.code]) { if checkout == nil { page = .commits } }
     .navigationTitle(project.shortTitle).navigationBarTitleDisplayMode(.inline)
     .toolbar {
       if let connection {
