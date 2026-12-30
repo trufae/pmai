@@ -276,14 +276,13 @@ struct Editor: View {
 }
 
 private struct Changes: View {
+  @Environment(Desk.self) private var desk
   let connection: WorkspaceConnection
   let project: Project
   var commit: WorkspaceGitCommit? = nil
   @State private var changes: WorkspaceChanges?
   @State private var offline = false
-  @State private var loadedVersion: UUID?
   @State private var failure = ""
-  @State private var version = UUID()
   @State private var task = false
   @State private var selected: String?
   @State private var line: Int?
@@ -319,16 +318,62 @@ private struct Changes: View {
     .sheet(isPresented: $task) {
       TaskComposer(project: project, title: commit?.subject ?? "Review changes", source: changes?.patch ?? "", initial: .review)
     }
-    .task(id: version) { if !offline && loadedVersion != version { await load() } }
+    .task { if !offline && changes == nil { await load(refresh: false) } }
     .offlineIndicator(offline) { await load() }
   }
 
-  private func load() async {
-    let request = version
+  private func fetch() async throws -> WorkspaceChanges {
+    guard let commit, project.kind == .github, !project.repo.isEmpty else {
+      return try await WorkspaceChanges.load(on: connection, commit: commit, contextLines: 5)
+    }
+    // A slow host RPC can outlive cancellation. Return the winning read without joining it.
+    let (results, output) = AsyncStream<Result<WorkspaceChanges, Error>>.makeStream()
+    let (startHost, gate) = AsyncStream<Void>.makeStream()
+    let delay = Task {
+      try await Task.sleep(for: .milliseconds(350))
+      gate.finish()
+    }
+    let github = Task {
+      do {
+        let patch = try await desk.forge(project).githubCommitDiff(commit.id)
+        try Task.checkCancellation()
+        let parsed = await Task.detached { WorkspaceChanges.parsePatch(patch) }.value
+        output.yield(.success(parsed))
+      } catch {
+        gate.finish()
+        output.yield(.failure(error))
+      }
+    }
+    let host = Task {
+      for await _ in startHost {}
+      do {
+        try Task.checkCancellation()
+        output.yield(.success(try await WorkspaceChanges.load(on: connection, commit: commit, contextLines: 5)))
+      } catch { output.yield(.failure(error)) }
+    }
+    defer {
+      github.cancel()
+      host.cancel()
+      delay.cancel()
+      gate.finish()
+      output.finish()
+    }
+    var failed = false
+    for await result in results {
+      if failed { return try result.get() }
+      if case .success(let changes) = result { return changes }
+      failed = true
+    }
+    throw CancellationError()
+  }
+
+  private func load(refresh: Bool = true) async {
     do {
-      let result = try await WorkspaceChanges.load(on: connection, commit: commit, contextLines: 5)
-      guard !Task.isCancelled, request == version else { return }
-      loadedVersion = request
+      let result = try await desk.recent.read(commit.map { .commit($0.id) } ?? .changes, in: project,
+        for: .seconds(commit == nil ? 8 : 600), refresh: refresh, cost: RecentReads.patchCost) {
+          try await fetch()
+        }
+      try Task.checkCancellation()
       if changes?.patch != result.patch || changes?.root != result.root { changes = result }
       offline = false
       failure = ""
