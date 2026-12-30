@@ -974,13 +974,22 @@ struct TerminalOutputBuffer {
       if tools.isTransient { return [] }
       if tools == .icons {
         guard index == start else { return [] }
-        let icons = (start...frame.end).compactMap { member -> String? in
-          guard !isExcluded(member), let block = toolBlocks[member] else { return nil }
-          return ToolIcon.emoji(for: block.call?.name ?? "")
-        }.joined()
+        // Walk backwards so each new call stays visible, even in a narrow split.
+        var icons: [String] = []
+        var remaining = width
+        for member in (start...frame.end).reversed() {
+          guard !isExcluded(member), let block = toolBlocks[member] else { continue }
+          let icon = ToolIcon.emoji(for: block.call?.name ?? "")
+          let cells = TerminalLineEditor.displayWidth(of: icon)
+          if cells > remaining {
+            if remaining > 0 { icons.append("…") }
+            break
+          }
+          icons.append(icon)
+          remaining -= cells
+        }
         guard !icons.isEmpty else { return [] }
-        return [Row(position: Position(line: start, glyph: 0),
-          text: TerminalToolBlock.truncatedCall(icons, width: width))]
+        return [Row(position: Position(line: start, glyph: 0), text: icons.reversed().joined())]
       }
     }
     let decorated = width >= 6

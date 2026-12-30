@@ -58,7 +58,8 @@ func terminalTemporaryActivity() {
   }
   buffer.configureTools(.icons)
   #expect(buffer.visibleRows(width: 40, height: 10) == ["📖🩹", "answer", ""])
-  #expect(buffer.visibleRows(width: 3, height: 10).first == "📖…")
+  #expect(buffer.visibleRows(width: 3, height: 10).first == "…🩹")
+  #expect(buffer.visibleRows(width: 2, height: 10).first == "🩹")
 }
 
 @Test("Iconlog includes each call once across replies and ignores results and preview limits")
