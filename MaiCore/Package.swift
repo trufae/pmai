@@ -185,6 +185,9 @@ let package = Package(
     .executableTarget(
       name: "MaiCommand", dependencies: ["MaiCLI"],
       linkerSettings: [
+        // musl uses PT_GNU_STACK for new pthreads. Its default 128 KiB stack
+        // overflows when /remote serve opens Forwiroh on a Dispatch worker.
+        .unsafeFlags(["-Xlinker", "-z", "-Xlinker", "stack-size=2097152"], .when(platforms: [.linux])),
         .linkedLibrary("user32", .when(platforms: [.windows])),
         .unsafeFlags(["-Xlinker", "-sectcreate", "-Xlinker", "__TEXT", "-Xlinker", "__info_plist",
           "-Xlinker", URL(fileURLWithPath: #filePath).deletingLastPathComponent()
