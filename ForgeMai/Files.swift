@@ -28,6 +28,7 @@ struct Files: View {
   @State private var deleting: WorkspaceFileEntry?
   @State private var selecting = false
   @State private var selection = Set<String>()
+  @State private var confirmingBatch = false
   @State private var batch: FileBatch?
   @State private var terminal = false
   @State private var importing = false
@@ -218,12 +219,46 @@ struct Files: View {
       Button("Save to Files", systemImage: "square.and.arrow.down") {
         download(chosen)
       }.labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44).disabled(chosen.isEmpty)
+      if management {
+        Button("Delete files", systemImage: "trash", role: .destructive) {
+          confirmingBatch = true
+        }
+        .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44).disabled(chosen.isEmpty)
+        .confirmationDialog("Permanently delete \(chosen.count) files from \(project.hostName)?",
+          isPresented: $confirmingBatch, titleVisibility: .visible, presenting: chosen) { entries in
+          Button("Delete \(entries.count) files", role: .destructive) { delete(entries) }
+        } message: { entries in
+          Text(entries.prefix(8).map(\.name).joined(separator: "\n") +
+            (entries.count > 8 ? "\n…and \(entries.count - 8) more" : ""))
+        }
+      }
     }.padding(.horizontal, 16).background(.bar).disabled(busy)
   }
 
   private func finishSelection() {
     selection.removeAll()
     selecting = false
+  }
+
+  private func delete(_ entries: [WorkspaceFileEntry]) {
+    guard management, !entries.isEmpty else { return }
+    perform(reload: false) {
+      var removed = Set<String>()
+      for entry in entries {
+        do {
+          _ = try await connection.request(.init(.remove, path: entry.path, recursive: false))
+          removed.insert(entry.path)
+        } catch {
+          failure = "Deleted \(removed.count) of \(entries.count). \(entry.name): \(error.localizedDescription)"
+          break
+        }
+      }
+      desk.recent.invalidate(project)
+      selection.subtract(removed)
+      files.removeAll { removed.contains($0.path) }
+      if let offset { self.offset = max(0, offset - removed.count) }
+      if selection.isEmpty { finishSelection() }
+    }
   }
 
   private func download(_ entries: [WorkspaceFileEntry]) {
