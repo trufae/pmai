@@ -784,9 +784,47 @@ private struct ToolRow: View, Equatable {
   let message: ACPConversationMessage
   @State private var expanded = false
 
-  nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.message == rhs.message }
+  nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+    lhs.message.toolName == rhs.message.toolName && lhs.message.toolInput == rhs.message.toolInput
+      && lhs.message.text == rhs.message.text
+  }
 
-  private var name: String { message.toolName ?? "Tool" }
+  var body: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Button { expanded.toggle() } label: {
+        ToolHeading(name: message.toolName ?? "Tool", input: message.toolInput, expanded: expanded)
+          .equatable()
+      }
+      .buttonStyle(.plain)
+      .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+      if expanded {
+        VStack(alignment: .leading, spacing: 8) {
+          if let input = message.toolInput, input != .null {
+            Text(verbatim: input.compactJSONString).foregroundStyle(.secondary)
+          }
+          Text(verbatim: message.text)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .font(.caption.monospaced()).textSelection(.enabled)
+        .padding(.bottom, 10)
+      }
+    }
+    .multilineTextAlignment(.leading)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .padding(.horizontal, 10)
+    .background {
+      if expanded { RoundedRectangle(cornerRadius: 12).fill(.thinMaterial) }
+    }
+    .transaction { $0.animation = nil }
+  }
+}
+
+// Output and timing updates should not rebuild a collapsed command.
+private struct ToolHeading: View, Equatable {
+  let name: String
+  let input: JSONValue?
+  let expanded: Bool
+
   private var icon: String {
     switch name {
     case "run_shell": "terminal"
@@ -798,7 +836,7 @@ private struct ToolRow: View, Equatable {
   }
 
   private var summary: String? {
-    guard let input = message.toolInput else { return nil }
+    guard let input else { return nil }
     if let text = input.stringValue { return text }
     guard let fields = input.objectValue else { return nil }
     if name == "run_shell" {
@@ -814,29 +852,43 @@ private struct ToolRow: View, Equatable {
   }
 
   var body: some View {
-    DisclosureGroup(isExpanded: $expanded) {
-      VStack(alignment: .leading, spacing: 8) {
-        if let input = message.toolInput, input != .null {
-          Text(verbatim: input.compactJSONString).foregroundStyle(.secondary)
-        }
-        Text(verbatim: message.text)
-      }
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .font(.caption.monospaced()).textSelection(.enabled)
-    } label: {
-      HStack(alignment: .firstTextBaseline, spacing: 8) {
-        Image(systemName: icon).foregroundStyle(.secondary).accessibilityLabel(name)
+    HStack(alignment: .firstTextBaseline, spacing: 8) {
+      Image(systemName: icon).foregroundStyle(.secondary).accessibilityLabel(name)
+        .frame(width: 20)
+      Group {
         if let summary, !summary.isEmpty {
           Text(verbatim: summary).font(.caption.monospaced()).lineLimit(4)
         } else { Text(verbatim: name) }
       }
+      .multilineTextAlignment(.leading)
       .frame(maxWidth: .infinity, alignment: .leading)
+      Image(systemName: expanded ? "chevron.down" : "chevron.right")
+        .font(.caption.bold()).foregroundStyle(.secondary).accessibilityHidden(true)
     }
-    .multilineTextAlignment(.leading)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .font(.subheadline).padding(10)
-    .background {
-      if expanded { RoundedRectangle(cornerRadius: 12).fill(.thinMaterial) }
+    .font(.subheadline)
+    .padding(.vertical, 6)
+    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+    .contentShape(Rectangle())
+  }
+}
+
+#if DEBUG && targetEnvironment(simulator)
+struct PreviewToolRows: View {
+  @State private var tool = ACPConversationMessage(role: "tool", text: "Running", toolID: "preview",
+    status: "in_progress", toolName: "run_shell", toolInput: .object(["script": .string("git status\ngit diff --stat")]))
+  private let file = ACPConversationMessage(role: "tool", text: "Sample file", toolID: "file",
+    toolName: "files_read", toolInput: .object(["path": .string("README.md")]))
+
+  var body: some View {
+    ScrollView {
+      LazyVStack(alignment: .leading, spacing: 8) {
+        ForEach([file, tool]) { message in ToolRow(message: message).equatable() }
+        Button("Finish command") {
+          tool.text = "On branch main\nWorking tree clean"
+          tool.status = "completed"
+        }
+      }.padding(.horizontal, 12)
     }
   }
 }
+#endif

@@ -512,6 +512,7 @@ struct Credentials: Codable {
           case "releases": NavigationStack { Releases(project: SimulatorPreview.project) }
           case "details": NavigationStack { ProjectDetails(project: SimulatorPreview.project) }
           case "milestones": Milestones(project: SimulatorPreview.project) {}
+          case "tools": PreviewToolRows()
           case "conversation":
             NavigationStack { RunDetail(project: SimulatorPreview.project, run: desk.runs[0]) }
           case "advisory":
