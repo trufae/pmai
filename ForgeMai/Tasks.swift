@@ -84,18 +84,21 @@ struct TaskComposer: View {
       } else {
         Form {
           Section {
-            ScrollView(.horizontal, showsIndicators: false) {
-              HStack {
+            HStack {
+              Menu {
                 ForEach(Shortcut.allCases) { action in
                   Button(action.rawValue) { prompt = action.prompt; isolate = action == .fix }
                 }
                 if !custom.isEmpty { Button("Custom") { prompt = custom } }
-              }.buttonStyle(.bordered)
-            }
-            HStack {
-              TextField("Describe a coding task", text: $prompt, axis: .vertical).lineLimit(4...12)
-              EditorAI(project: project, field: "Task", text: $prompt)
-            }
+              } label: {
+                Label("Prompt presets", systemImage: "chevron.down")
+                  .labelStyle(.titleAndIcon)
+              }
+              Spacer()
+              EditorAI(project: project, field: "Task", text: $prompt).labelStyle(.iconOnly)
+            }.buttonStyle(.borderless)
+            TextField("Describe a coding task", text: $prompt, axis: .vertical)
+              .lineLimit(4...12).frame(maxWidth: .infinity, alignment: .leading)
             if !source.isEmpty {
               DisclosureGroup("Attached context · \(source.utf8.count) bytes") {
                 Text(source).font(.caption.monospaced()).textSelection(.enabled)
@@ -124,7 +127,7 @@ struct TaskComposer: View {
             }
           }
           DisclosureGroup("Custom action") {
-            HStack {
+            VStack(alignment: .leading) {
               TextField("Saved prompt", text: $custom, axis: .vertical).lineLimit(2...10)
               EditorAI(project: project, field: "Saved prompt", text: $custom)
             }
