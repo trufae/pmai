@@ -74,9 +74,11 @@ enum SimulatorPreview {
       let data: String
       switch url.lastPathComponent {
       case "pulls": data = SimulatorPreview.pulls
+      case "comments":
+        data = #"[{"id":11,"user":{"login":"sam"},"body":"Could we test **empty files** too?"}]"#
       case "42":
         data = request.value(forHTTPHeaderField: "Accept") == "application/vnd.github.diff"
-          ? SimulatorPreview.diff : #"{"number":42,"title":"Keep the cursor visible when switching files","head":{"sha":"abc1234"}}"#
+          ? SimulatorPreview.diff : ###"{"number":42,"title":"Keep the cursor visible when switching files","state":"open","user":{"login":"alex"},"body":"## Changes\n\nRestore the **cursor** when reopening a file.\n\n- Save each position\n- Clamp to `file.length`","head":{"sha":"abc1234"}}"###
       default: data = "[]"
       }
       client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: 200,
@@ -93,10 +95,21 @@ struct PreviewReview: View {
   var body: some View {
     NavigationStack {
       if let ticket {
-        Review(project: SimulatorPreview.project, item: ticket, part: $part, reload: {})
-          .navigationTitle(ticket.title).navigationBarTitleDisplayMode(.inline)
+        if SimulatorPreview.screen == "discussion" {
+          TicketDetail(project: SimulatorPreview.project, ticket: ticket) {}
+        } else if SimulatorPreview.screen == "edit" {
+          TicketForm(project: SimulatorPreview.project, board: .pulls, item: ticket) { _ in }
+        } else {
+          Review(project: SimulatorPreview.project, item: ticket, part: $part, reload: {})
+            .navigationTitle(ticket.title).navigationBarTitleDisplayMode(.inline)
+        }
       } else {
-        ProgressView().task { ticket = try? await SimulatorPreview.forge().list(.pulls).items.first }
+        ProgressView().task {
+          let forge = try? SimulatorPreview.forge()
+          if let item = try? await forge?.list(.pulls).items.first {
+            ticket = try? await forge?.detail(item)
+          }
+        }
       }
     }
   }

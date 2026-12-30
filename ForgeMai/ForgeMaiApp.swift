@@ -78,6 +78,7 @@ struct Credentials: Codable {
       snapshot = Snapshot(projects: [project], current: project.id)
       switch screen {
       case "tasks": tab = .tasks
+      case "chats": tab = .chats
       case "files":
         tab = .code
         let machine = Connection(kind: .machine, name: "Studio")
@@ -94,6 +95,7 @@ struct Credentials: Codable {
       }
       runs = ["Review cursor restoration", "Run editor tests", "Simplify the diff renderer"].enumerated().map { i, name in
         var task = CodingTask(project: project.id, title: name, cwd: project.cwd, prompt: name)
+        if SimulatorPreview.screen == "chats" { task.sessionID = "preview-\(i)" }
         task.state = i == 0 ? .draft : .done
         task.updated = Date().addingTimeInterval(-Double(i + 1) * 120)
         return makeRun(task)
@@ -303,7 +305,7 @@ struct Credentials: Codable {
       if let preview = SimulatorPreview.screen {
         Group {
           switch preview {
-          case "review": PreviewReview()
+          case "review", "discussion", "edit": PreviewReview()
           case "code", "markdown": PreviewCode()
           case "advisory":
             TicketForm(project: SimulatorPreview.project, board: .advisories, item: nil) { _ in }
