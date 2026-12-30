@@ -6,11 +6,13 @@ public struct DiffRow: View {
   let line: WorkspaceChanges.Line
   let language: String
   let numbers: Bool
+  let minWidth: CGFloat
 
-  public init(_ line: WorkspaceChanges.Line, language: String, numbers: Bool = false) {
+  public init(_ line: WorkspaceChanges.Line, language: String, numbers: Bool = false, minWidth: CGFloat = 0) {
     self.line = line
     self.language = language
     self.numbers = numbers
+    self.minWidth = minWidth
   }
 
   private var tint: Color {
@@ -38,7 +40,7 @@ public struct DiffRow: View {
     }
     .fixedSize(horizontal: true, vertical: false)
     .padding(.horizontal, 8)
-    .frame(maxWidth: .infinity, minHeight: numbers ? 25 : 18, alignment: .leading)
+    .frame(minWidth: minWidth, maxWidth: .infinity, minHeight: numbers ? 25 : 18, alignment: .leading)
     .background(tint)
     .contentShape(Rectangle())
   }
@@ -57,6 +59,7 @@ public struct CodeDiff: View {
   let select: (File, Line) -> Void
   @State private var folded = Set<Int>()
   @State private var size = 13.0
+  @State private var width: CGFloat = 0
   @State private var filter = ""
 
   public init(_ changes: WorkspaceChanges, note: @escaping (File, Line) -> String? = { _, _ in nil },
@@ -90,11 +93,11 @@ public struct CodeDiff: View {
                   ScrollView(.horizontal) {
                     LazyVStack(alignment: .leading, spacing: 0) {
                       ForEach(file.lines) { line in
-                        if line.kind != .fileHeader {
+                        if visible(file, line) {
                           row(file, line)
                         }
                       }
-                    }.frame(minWidth: 320, alignment: .leading)
+                    }
                   }
                 }
               } header: {
@@ -116,12 +119,21 @@ public struct CodeDiff: View {
           }
         }
       }
+      .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
     }
+  }
+
+  private func visible(_ file: File, _ line: Line) -> Bool {
+    if line.kind == .fileHeader { return false }
+    if line.kind == .metadata, file.path != nil, file.oldPath == file.newPath {
+      return !line.raw.hasPrefix("--- ") && !line.raw.hasPrefix("+++ ")
+    }
+    return true
   }
 
   @ViewBuilder private func row(_ file: File, _ line: Line) -> some View {
     let language = (file.path as NSString?)?.pathExtension ?? ""
-    DiffRow(line, language: language, numbers: true)
+    DiffRow(line, language: language, numbers: true, minWidth: width)
       .font(.system(size: size, design: .monospaced))
       .onTapGesture { if line.code != nil { select(file, line) } }
       .contextMenu {

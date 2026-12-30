@@ -39,15 +39,13 @@ struct Inbox: View {
         if let next, !loading { Button("Load more") { Task { await load(next) } } }
       }
     }
-    .navigationTitle("Inbox")
+    .navigationTitle(project.repo).navigationBarTitleDisplayMode(.inline)
+    .toolbarTitleMenu {
+      ForEach(desk.projects) { project in Button(project.repo) { desk.choose(project) } }
+      Button("Add project", systemImage: "plus") { desk.adding = true }
+    }
     .searchable(text: $query, prompt: "Search loaded \(board.rawValue.lowercased())")
     .toolbar {
-      ToolbarItem(placement: .topBarLeading) {
-        Menu {
-          ForEach(desk.projects) { project in Button(project.repo) { desk.choose(project) } }
-          Button("Add project", systemImage: "plus") { desk.adding = true }
-        } label: { Label(project.repo, systemImage: "point.3.connected.trianglepath.dotted").labelStyle(.titleAndIcon) }
-      }
       ToolbarItemGroup(placement: .topBarTrailing) {
         if !isGHSA {
           Button(closed ? "Show open" : "Show closed", systemImage: closed ? "archivebox.fill" : "archivebox") {
@@ -74,7 +72,7 @@ struct Inbox: View {
     let run = desk.runs.first { $0.record.project == project.id && $0.record.context == item.url?.absoluteString && item.url != nil }
     return VStack(alignment: .leading, spacing: 6) {
       HStack {
-        Label(item.id, systemImage: item.board == .advisories ? "lock.shield" :
+        Label(item.id.hasPrefix("GHSA-") ? item.id : "#\(item.id)", systemImage: item.board == .advisories ? "lock.shield" :
           item.board == .pulls ? "arrow.triangle.pull" : "circle.dotted")
           .foregroundStyle(.tint)
         Spacer()
