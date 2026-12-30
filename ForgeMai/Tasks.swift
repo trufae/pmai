@@ -338,6 +338,12 @@ struct Tasks: View {
   }
 }
 
+@MainActor @Observable final class ConversationInput {
+  var text = ""
+  var replying: String?
+  var submitting = false
+}
+
 struct RunDetail: View {
   let project: Project
   let run: CodingRun
@@ -345,8 +351,7 @@ struct RunDetail: View {
   @Environment(Desk.self) private var desk
   @Environment(\.dismiss) private var dismiss
   @Environment(\.scenePhase) private var phase
-  @State private var text = ""
-  @State private var replying: String?
+  private var input: ConversationInput { desk.input(for: run) }
   @State private var retrying = false
   @State private var followFailure = ""
   @State private var position = ScrollPosition(edge: .bottom)
@@ -358,6 +363,7 @@ struct RunDetail: View {
   }
 
   var body: some View {
+    @Bindable var input = self.input
     ScrollView {
       VStack(spacing: 0) {
         LazyVStack(alignment: .leading, spacing: 8) {
@@ -483,12 +489,12 @@ struct RunDetail: View {
         }
         if !project.hostName.isEmpty {
           if !followFailure.isEmpty { Text(followFailure).font(.caption).foregroundStyle(.red) }
-          if let replying {
-            ReplyPreview(author: "Replying to", text: replying) { self.replying = nil }
+          if let replying = input.replying {
+            ReplyPreview(author: "Replying to", text: replying) { input.replying = nil }
           }
-          ChatInput(project: project, text: $text, reply: replying,
-            canSend: !submitting && !run.remoteActive && (!run.busy || run.canInject && !run.injecting)) {
-            submit(replying.map { quoted($0, reply: text) } ?? text)
+          ChatInput(project: project, text: $input.text, reply: input.replying,
+            canSend: !input.submitting && !run.remoteActive && (!run.busy || run.canInject && !run.injecting)) {
+            submit(input.replying.map { quoted($0, reply: input.text) } ?? input.text)
           }
         }
       }
@@ -512,7 +518,7 @@ struct RunDetail: View {
 
   @ViewBuilder private func replyAction(_ message: String) -> some View {
     if !project.hostName.isEmpty {
-      Button("Reply", systemImage: "arrowshape.turn.up.left") { replying = message }
+      Button("Reply", systemImage: "arrowshape.turn.up.left") { input.replying = message }
     }
   }
 
@@ -520,16 +526,15 @@ struct RunDetail: View {
     Button("Copy result", systemImage: "doc.on.doc") { UIPasteboard.general.string = run.record.result }
   }
 
-  @State private var submitting = false
-
   private func submit(_ prompt: String?) {
-    guard !submitting, !run.remoteActive else { return }
+    let input = self.input
+    guard !input.submitting, !run.remoteActive else { return }
     let inFlight = run.busy
-    let draft = text
-    let quote = replying
-    submitting = true
+    let draft = input.text
+    let quote = input.replying
+    input.submitting = true
     Task {
-      defer { submitting = false }
+      defer { input.submitting = false }
       do {
         if inFlight {
           guard let prompt else { return }
@@ -539,7 +544,7 @@ struct RunDetail: View {
           guard !run.busy, !run.remoteActive else { return }
           run.run(on: host, prompt: prompt)
         }
-        if prompt != nil && text == draft && replying == quote { text = ""; replying = nil }
+        if prompt != nil && input.text == draft && input.replying == quote { input.text = ""; input.replying = nil }
       } catch { desk.failure = error.localizedDescription }
     }
   }

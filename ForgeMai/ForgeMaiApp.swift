@@ -69,6 +69,15 @@ struct Credentials: Codable {
   var current: Project? { projects.first { $0.id == snapshot.current } }
   var runs: [CodingRun] = []
   var lastOpenedChat: [UUID: [String: UUID]] = [:]
+  @ObservationIgnored private var inputs: [UUID: ConversationInput] = [:]
+
+  func input(for run: CodingRun) -> ConversationInput {
+    if let input = inputs[run.id] { return input }
+    let input = ConversationInput()
+    inputs[run.id] = input
+    return input
+  }
+
   private var questions: [UUID: UserQuestions] = [:]
   func pending(_ run: CodingRun) -> UserQuestions {
     if let existing = questions[run.id] { return existing }
@@ -79,6 +88,7 @@ struct Credentials: Codable {
 
   func forget(_ run: CodingRun) {
     guard !run.busy else { return }
+    inputs[run.id] = nil
     questions.removeValue(forKey: run.id)?.cancelAll()
     snapshot.seenRuns?[run.id] = nil
     snapshot.reactions?[run.id] = nil
@@ -401,6 +411,7 @@ struct Credentials: Codable {
     for run in runs where run.record.project == project.id {
       snapshot.seenRuns?[run.id] = nil
       snapshot.reactions?[run.id] = nil
+      inputs[run.id] = nil
       questions.removeValue(forKey: run.id)?.cancelAll()
     }
     lastOpenedChat[project.id] = nil
