@@ -125,6 +125,24 @@ with package, severity and version information and edit draft text. Use
 GitHub for publication. GitLab **Confidential** manages confidential issues.
 Gitea omits this queue. Private reports have no automatic model actions.
 
+## Configure a chat
+
+Tap **Chat settings** in a new chat or the sliders above the follow-up field
+between replies. Opening settings starts or resumes the remote session
+without sending your draft. The host can keep an empty conversation if you
+leave before sending.
+
+Choose the agent first. Switching agents keeps the conversation and loads
+the selected agent’s instructions, model and tools. Choose a provider to
+refresh its model list, then adjust effort or thinking budget if available.
+Use **Tools** to search and toggle individual tools. Changes apply to the
+next message in this chat.
+
+On pmai hosts with agent profiles, **System prompt** shows the current
+instructions. Hosts with chat-specific prompt editing let you save a
+replacement without modifying the shared agent. Switching agents replaces
+that override.
+
 ## Work on code
 
 - **Code → Chat** starts a conversation in the displayed checkout, including
