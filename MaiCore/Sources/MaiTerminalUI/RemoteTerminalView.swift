@@ -534,11 +534,22 @@ public struct WorkspaceTerminal: View {
 
 private struct TerminalStatus: View {
   @ObservedObject var controller: RemoteTerminalController
+  @State private var showOffline = false
   var body: some View {
+    VStack(spacing: 0) { status }
+      .task(id: controller.status) {
+        showOffline = false
+        guard controller.status == "Offline" else { return }
+        do { try await Task.sleep(for: .seconds(3)) } catch { return }
+        showOffline = true
+      }
+  }
+
+  @ViewBuilder private var status: some View {
     if let error = controller.error {
       Text(error).font(.caption2).foregroundStyle(.red).padding(4)
     } else if controller.status == "Offline" {
-      Label("Offline", systemImage: "wifi.slash").font(.caption).foregroundStyle(.orange).padding(4)
+      if showOffline { Label("Offline", systemImage: "wifi.slash").font(.caption).foregroundStyle(.orange).padding(4) }
     } else if controller.status != "Connected" {
       Text(controller.status).font(.caption2).foregroundStyle(.secondary).padding(2)
     }
