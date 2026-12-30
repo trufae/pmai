@@ -363,7 +363,6 @@ struct RunDetail: View {
   }
 
   var body: some View {
-    @Bindable var input = self.input
     ScrollView {
       VStack(spacing: 0) {
         LazyVStack(alignment: .leading, spacing: 8) {
@@ -472,31 +471,42 @@ struct RunDetail: View {
         }
       }
     }
-    .userQuestions(desk.pending(run))
     .navigationTitle(run.record.title).navigationBarTitleDisplayMode(.inline)
     .safeAreaInset(edge: .bottom) {
       VStack(spacing: 0) {
-        if run.busy {
-          HStack {
-            ProgressView().controlSize(.small)
-            Text(run.record.state.rawValue)
-            Spacer()
-            Button("Stop", systemImage: "stop.circle", role: .destructive) { run.stop() }
-          }.font(.subheadline).padding(.horizontal, 20).padding(.vertical, 6)
-        } else if run.remoteActive {
-          Label("Live on another device", systemImage: "waveform")
-            .font(.caption).foregroundStyle(.green)
+        if desk.pending(run).waiting {
+          PendingUserQuestion(desk.pending(run))
+            .frame(maxHeight: 310)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
+            .padding(.horizontal, 12)
+        } else {
+          composer
         }
-        if !project.hostName.isEmpty {
-          if !followFailure.isEmpty { Text(followFailure).font(.caption).foregroundStyle(.red) }
-          if let replying = input.replying {
-            ReplyPreview(author: "Replying to", text: replying) { input.replying = nil }
-          }
-          ChatInput(project: project, text: $input.text, reply: input.replying,
-            canSend: !input.submitting && !run.remoteActive && (!run.busy || run.canInject && !run.injecting)) {
-            submit(input.replying.map { quoted($0, reply: input.text) } ?? input.text)
-          }
-        }
+      }
+    }
+  }
+
+  @ViewBuilder private var composer: some View {
+    @Bindable var input = self.input
+    if run.busy {
+      HStack {
+        ProgressView().controlSize(.small)
+        Text(run.record.state.rawValue)
+        Spacer()
+        Button("Stop", systemImage: "stop.circle", role: .destructive) { run.stop() }
+      }.font(.subheadline).padding(.horizontal, 20).padding(.vertical, 6)
+    } else if run.remoteActive {
+      Label("Live on another device", systemImage: "waveform")
+        .font(.caption).foregroundStyle(.green)
+    }
+    if !project.hostName.isEmpty {
+      if !followFailure.isEmpty { Text(followFailure).font(.caption).foregroundStyle(.red) }
+      if let replying = input.replying {
+        ReplyPreview(author: "Replying to", text: replying) { input.replying = nil }
+      }
+      ChatInput(project: project, text: $input.text, reply: input.replying,
+        canSend: !input.submitting && !run.remoteActive && (!run.busy || run.canInject && !run.injecting)) {
+        submit(input.replying.map { quoted($0, reply: input.text) } ?? input.text)
       }
     }
   }

@@ -2,7 +2,13 @@ import MaiCore
 import SwiftUI
 
 @MainActor @Observable public final class UserQuestions {
-  fileprivate struct Pending {
+  @MainActor @Observable fileprivate final class Draft {
+    var choices: Set<Int> = []
+    var text = ""
+  }
+
+  @MainActor fileprivate struct Pending {
+    let draft = Draft()
     let id: UUID
     let question: UserQuestion
     let reply: CheckedContinuation<UserQuestion.Answer, Error>
@@ -36,20 +42,28 @@ import SwiftUI
 extension View {
   public func userQuestions(_ queue: UserQuestions) -> some View {
     sheet(isPresented: .constant(queue.waiting)) {
-      if let item = queue.pending.first {
-        QuestionForm(question: item.question) { queue.finish(item.id, $0) }
-          .id(item.id)
-          .interactiveDismissDisabled()
-      }
+      PendingUserQuestion(queue).interactiveDismissDisabled()
+    }
+  }
+}
+
+/// Can be embedded in a conversation so the user can navigate away while answering.
+public struct PendingUserQuestion: View {
+  private let queue: UserQuestions
+  public init(_ queue: UserQuestions) { self.queue = queue }
+
+  public var body: some View {
+    if let item = queue.pending.first {
+      QuestionForm(question: item.question, draft: item.draft) { queue.finish(item.id, $0) }
+        .id(item.id)
     }
   }
 }
 
 private struct QuestionForm: View {
   let question: UserQuestion
+  @Bindable var draft: UserQuestions.Draft
   let submit: (UserQuestion.Answer?) -> Void
-  @State private var choices: Set<Int> = []
-  @State private var text = ""
 
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
@@ -60,12 +74,12 @@ private struct QuestionForm: View {
           ForEach(question.choices.indices, id: \.self) { index in
             let option = question.choices[index]
             let multi = question.type == .multi
-            let selected = choices.contains(index)
+            let selected = draft.choices.contains(index)
             Button {
-              text = ""
-              if multi && selected { choices.remove(index) }
-              else if multi { choices.insert(index) }
-              else { choices = [index] }
+              draft.text = ""
+              if multi && selected { draft.choices.remove(index) }
+              else if multi { draft.choices.insert(index) }
+              else { draft.choices = [index] }
             } label: {
               HStack(alignment: .firstTextBaseline) {
                 Image(systemName: multi ? (selected ? "checkmark.square.fill" : "square")
@@ -80,9 +94,9 @@ private struct QuestionForm: View {
             }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
           }
           if question.type != .confirm {
-            TextField(question.type == .text ? "Your answer" : "Other", text: $text, axis: .vertical)
+            TextField(question.type == .text ? "Your answer" : "Other", text: $draft.text, axis: .vertical)
               .textFieldStyle(.roundedBorder)
-              .onChange(of: text) { if !text.isEmpty { choices.removeAll() } }
+              .onChange(of: draft.text) { if !draft.text.isEmpty { draft.choices.removeAll() } }
           }
         }.frame(maxWidth: .infinity, alignment: .leading)
       }
@@ -90,9 +104,9 @@ private struct QuestionForm: View {
         Button("Cancel run", role: .destructive) { submit(nil) }
         Spacer()
         Button("Skip") { submit(.skipped) }
-        Button("Submit") { submit(choices.isEmpty ? .text(text) : .selected(choices.sorted())) }
+        Button("Submit") { submit(draft.choices.isEmpty ? .text(draft.text) : .selected(draft.choices.sorted())) }
           .buttonStyle(.borderedProminent)
-          .disabled(choices.isEmpty && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+          .disabled(draft.choices.isEmpty && draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
       }
     }
     .padding()
