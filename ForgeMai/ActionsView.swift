@@ -18,7 +18,7 @@ struct ActionsView: View {
   var body: some View {
     List {
       if !artifacts.isEmpty || !artifactFailure.isEmpty {
-        Section("Artifacts") {
+        DisclosureGroup(artifactFailure.isEmpty ? "Artifacts (\(artifacts.count))" : "Artifacts unavailable") {
           if !artifactFailure.isEmpty { Text(artifactFailure).foregroundStyle(.red) }
           ForEach(artifacts) { artifact in
             if artifact.expired {
@@ -32,9 +32,13 @@ struct ActionsView: View {
         }
       }
       if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
-      if entries.isEmpty && !loading && failure.isEmpty { Text("No runs or jobs").foregroundStyle(.secondary) }
-      ForEach(entries.filter { query.isEmpty || title($0).localizedCaseInsensitiveContains(query)
-        || subtitle($0).localizedCaseInsensitiveContains(query) }) { entry in
+      let matches = entries.filter { query.isEmpty || String($0.id).contains(query) || title($0).localizedCaseInsensitiveContains(query)
+        || subtitle($0).localizedCaseInsensitiveContains(query) }
+      if matches.isEmpty && !loading && failure.isEmpty {
+        if query.isEmpty { Text(run == nil ? "No workflow runs" : "No jobs").foregroundStyle(.secondary) }
+        else { ContentUnavailableView.search(text: query).listRowSeparator(.hidden) }
+      }
+      ForEach(matches) { entry in
         HStack {
           NavigationLink {
             if run == nil { ActionsView(project: project, run: entry) }
@@ -46,12 +50,9 @@ struct ActionsView: View {
               }
               VStack(alignment: .leading, spacing: 5) {
                 Text(title(entry)).font(.headline).lineLimit(2)
-                Text(subtitle(entry)).font(.caption).foregroundStyle(.secondary)
+                if !subtitle(entry).isEmpty { Text(subtitle(entry)).font(.caption).foregroundStyle(.secondary) }
                 HStack {
-                  let state = entry.conclusion ?? entry.status
-                  Label(queued.contains(entry.id) ? "Retry requested" : state.replacingOccurrences(of: "_", with: " "),
-                    systemImage: state == "success" ? "checkmark.circle" : state == "failure" ? "xmark.circle" : "clock")
-                    .foregroundStyle(state == "success" ? Color.green : state == "failure" ? .red : .secondary)
+                  status(entry)
                   Spacer()
                   if let value = entry.started_at ?? entry.created_at, let date = try? Date(value, strategy: .iso8601) {
                     RelativeTime(date: date)
@@ -60,8 +61,14 @@ struct ActionsView: View {
               }
             }
           }
-          .contextMenu { if let url = entry.html_url { ShareLink(item: url) } }
-          if run != nil && entry.status == "completed" && !queued.contains(entry.id) {
+          .contextMenu {
+            Button("Copy ID #\(entry.id)", systemImage: "doc.on.doc") { UIPasteboard.general.string = String(entry.id) }
+            if let url = entry.html_url { ShareLink(item: url) }
+            if run != nil && entry.status == "completed" && !queued.contains(entry.id) {
+              Button("Retry job", systemImage: "arrow.clockwise") { retry = entry }
+            }
+          }
+          if run != nil && entry.status == "completed" && entry.conclusion != "success" && !queued.contains(entry.id) {
             Button("Retry job", systemImage: "arrow.clockwise") { retry = entry }
               .labelStyle(.iconOnly).buttonStyle(.borderless)
           }
@@ -94,9 +101,25 @@ struct ActionsView: View {
     } message: { job in Text(title(job)) }
   }
 
+  @ViewBuilder private func status(_ entry: ActionEntry) -> some View {
+    if queued.contains(entry.id) {
+      Label("Retry requested", systemImage: "clock").foregroundStyle(.secondary)
+    } else {
+      switch entry.conclusion ?? entry.status {
+      case "success": Label("Passed", systemImage: "checkmark.circle").foregroundStyle(.green)
+      case "failure", "timed_out":
+        Label(entry.conclusion == "timed_out" ? "Timed out" : "Failed", systemImage: "xmark.circle").foregroundStyle(.red)
+      case "in_progress": Label("Running", systemImage: "play.circle").foregroundStyle(.tint)
+      default:
+        Text((entry.conclusion ?? entry.status).replacingOccurrences(of: "_", with: " ").capitalized)
+          .foregroundStyle(.secondary)
+      }
+    }
+  }
+
   private func title(_ item: ActionEntry) -> String { item.display_title ?? item.name ?? "#\(item.id)" }
   private func subtitle(_ item: ActionEntry) -> String {
-    [run == nil ? item.name : nil, item.head_branch, "#\(item.id)"].compactMap { $0 }.joined(separator: " · ")
+    [run == nil && item.name != title(item) ? item.name : nil, item.head_branch].compactMap { $0 }.joined(separator: " · ")
   }
 
   private func loadArtifacts() async {
