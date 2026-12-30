@@ -8,10 +8,10 @@ Device builds need a signing team and a provisioning profile for
 
 ## Switch between views
 
-Swipe left from **Inbox** or a PR overview to **Code**, then left from the
-file list or a source file in reading mode to **Chats**. Swipe right to
-return. Start away from the screen edge to avoid the Back gesture. Use
-the bottom tabs while editing, reading unwrapped source or scrolling a wide diff. Pull down to
+Swipe left or right within **Inbox** to switch queues and within **Code**
+to move between Files, Changes and Commits. On wide diffs, swipe the
+segmented control to switch pages. Swiping the lines scrolls horizontally.
+Start away from the screen edge to preserve the Back gesture. Pull down to
 refresh the inbox or discussion. Tap the project title on a main tab to
 switch among pinned, active and recent projects.
 

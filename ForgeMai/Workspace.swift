@@ -18,6 +18,7 @@ struct Workspace: View {
     "\(cwd)-\(project.machineID?.uuidString ?? project.hostName)"
   }
   @State private var page = 0
+  @AppStorage("diff.wrapLines") private var wraps = false
   @State private var taskTree: String?
   private var tree: String? {
     get { checkout == nil ? desk.worktree : taskTree }
@@ -53,6 +54,7 @@ struct Workspace: View {
           Text("Changes").tag(1)
           Text("Commits").tag(2)
         }.pickerStyle(.segmented).padding(.horizontal)
+          .subtabSwipes($page, in: [0, 1, 2])
         Group {
           switch page {
           case 0: Files(connection: connection, project: scoped, path: cwd)
@@ -60,6 +62,7 @@ struct Workspace: View {
           default: Commits(connection: connection, project: scoped, head: repo?.currentWorktree?.commit)
           }
         }.id(cwd)
+          .subtabSwipes($page, in: [0, 1, 2], enabled: page != 1 || wraps)
       } else if !failure.isEmpty {
         ContentUnavailableView {
           Label("Host unavailable", systemImage: "wifi.exclamationmark")

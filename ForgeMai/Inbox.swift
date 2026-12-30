@@ -54,7 +54,7 @@ struct Inbox: View {
     .navigationTitle(project.repo).navigationBarTitleDisplayMode(.inline)
     .syncing(loading && items.isEmpty && !offline)
     .offlineIndicator(offline) { if !loading { await load(failedPage) } }
-    .workspaceSwipes(.inbox)
+    .subtabSwipes($board, in: boards)
     .modifier(FloatingSearch(text: $query, prompt: "Search loaded \(board.rawValue.lowercased())"))
     .toolbar {
       ToolbarItemGroup(placement: .topBarTrailing) {

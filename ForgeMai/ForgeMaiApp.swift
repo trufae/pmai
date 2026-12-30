@@ -513,19 +513,32 @@ extension View {
   func workspaceSwipes(_ tab: WorkTab, enabled: Bool = true) -> some View {
     modifier(WorkspaceSwipes(tab: tab, enabled: enabled))
   }
+
+  func subtabSwipes<T: Equatable>(_ selection: Binding<T>, in tabs: [T], enabled: Bool = true) -> some View {
+    modifier(WorkspaceSwipes(tab: nil, enabled: enabled) { step in
+      guard let index = tabs.firstIndex(of: selection.wrappedValue), tabs.indices.contains(index + step) else { return }
+      selection.wrappedValue = tabs[index + step]
+    })
+  }
 }
 
 private struct WorkspaceSwipes: ViewModifier {
   @Environment(Desk.self) private var desk
   @Environment(\.layoutDirection) private var direction
-  let tab: WorkTab
+  let tab: WorkTab?
   let enabled: Bool
+  var move: ((Int) -> Void)? = nil
 
   func body(content: Content) -> some View {
     content.simultaneousGesture(DragGesture(minimumDistance: 32).onEnded { drag in
       let dx = drag.translation.width * (direction == .leftToRight ? 1 : -1)
-      guard enabled, desk.tab == tab, drag.startLocation.x > 32,
+      guard enabled, drag.startLocation.x > 32,
         abs(dx) > 70, abs(dx) > abs(drag.translation.height) * 2 else { return }
+      if let move {
+        withAnimation(.snappy) { move(dx < 0 ? 1 : -1) }
+        return
+      }
+      guard let tab, desk.tab == tab else { return }
       let target: WorkTab
       switch (tab, dx < 0) {
       case (.inbox, true), (.chats, false): target = .code

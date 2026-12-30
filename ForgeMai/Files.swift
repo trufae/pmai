@@ -101,7 +101,6 @@ struct Files: View {
     }
     .syncing(((loading && files.isEmpty) || busy) && !offline)
     .offlineIndicator(offline) { if !loading && !busy { await load(failedOffset) } }
-    .workspaceSwipes(.code)
     .disabled(busy)
     .toolbar {
       if writable {
