@@ -182,6 +182,10 @@ refresh its model list, then adjust effort or thinking budget if available.
 Use **Tools** to search and toggle individual tools. Changes apply to the
 next message in this chat.
 
+The floating composer keeps the latest messages in view. When reading
+earlier messages, tap the down arrow to jump to the end. Shell rows show
+the command when the host supplies it. Expand a row for full inputs and output.
+
 On pmai hosts with agent profiles, **System prompt** shows the current
 instructions. Hosts with chat-specific prompt editing let you save a
 replacement without modifying the shared agent. Switching agents replaces
@@ -231,6 +235,19 @@ send, since the host may already have applied it.
   terminal. Tap a current line in an unstaged diff to open its file. Edit
   UTF-8 files up to 512 KiB. If the file changed on the host, copy your
   edits and reopen it before reconciling changes.
+
+### Recent reads
+
+ForgeMai keeps recent screens in memory, scoped to the project, checkout
+and account. It reuses file reads for 10 seconds, unstaged changes for
+8 seconds and Inbox pages and review data for 20 seconds. Pull down on a
+listing to refresh it. File saves still check the remote file version.
+
+Commit pages and diffs can be reused for 10 minutes by Git object ID.
+History comes from the checkout, including local commits. For GitHub
+projects, ForgeMai requests the patch directly from GitHub and also asks
+the paired host if GitHub is slow or cannot find the commit. The first
+successful response supplies the diff.
 
 ### Remote files
 
