@@ -113,6 +113,10 @@ struct Credentials: Codable {
         snapshot.projects[0].hostName = machine.name
         snapshot.projects[0].machineID = machine.id
       case "notifications": tab = .notifications
+      case "addProject":
+        let machine = Connection(kind: .machine, name: "Studio")
+        snapshot.projects[0].machineID = machine.id
+        snapshot.connections = [machine, Connection(kind: .machine, name: "Laptop"), Connection(kind: .github, name: "GitHub")]
       case "settings", "connections", "projects":
         settings = SettingsView.Page(rawValue: screen.capitalized) ?? .app
         snapshot.projects[0].pinned = true
@@ -468,6 +472,8 @@ struct Credentials: Codable {
           case "advisory":
             TicketForm(project: SimulatorPreview.project, board: .advisories, item: nil) { _ in }
           case "project": ProjectForm()
+          case "addProject": NavigationStack { AddProject() }
+          case "token": ConnectionForm(connection: Connection(kind: .github, name: ""))
           case "prompt":
             TaskComposer(project: Project(repo: "example/editor", cwd: "/src/editor", hostName: "Studio"),
               title: "Keep the cursor visible when switching files", source: SimulatorPreview.diff, initial: .review)

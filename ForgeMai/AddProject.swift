@@ -93,6 +93,13 @@ struct AddProject: View {
     guard loading.insert(machine.id).inserted else { return }
     defer { loading.remove(machine.id) }
     do {
+      #if DEBUG && targetEnvironment(simulator)
+      if SimulatorPreview.screen == "addProject" {
+        let names = machine.name == "Studio" ? ["editor", "documentation"] : ["website"]
+        folders[machine.id] = names.map { Project(cwd: "/src/" + $0, hostName: machine.name, machineID: machine.id) }
+        return
+      }
+      #endif
       let keys = try await desk.credentials(machine.id)
       let projects = try await machine.projects(using: keys)
       guard !Task.isCancelled else { return }
