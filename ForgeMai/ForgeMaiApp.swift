@@ -375,6 +375,8 @@ struct Credentials: Codable {
           case "worktrees":
             WorktreeList(connection: SimulatorPreview.files(), project: SimulatorPreview.project,
               repository: .constant(SimulatorPreview.repository), cwd: SimulatorPreview.project.cwd, select: { _ in }, create: {})
+          case "ci": NavigationStack { ActionsView(project: SimulatorPreview.project) }
+          case "releases": NavigationStack { Releases(project: SimulatorPreview.project) }
           case "details": NavigationStack { ProjectDetails(project: SimulatorPreview.project) }
           case "milestones": Milestones(project: SimulatorPreview.project) {}
           case "conversation":
