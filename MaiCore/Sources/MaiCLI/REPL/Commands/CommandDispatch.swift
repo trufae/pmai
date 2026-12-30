@@ -86,6 +86,9 @@ extension MaiCLI {
     if command.first == "/cat" {
       return "Use the Files tools for local files or web_fetch for URLs."
     }
+    if command.first == "/open" {
+      return "Only the person at the REPL can launch external applications."
+    }
     if command.first == "/cd" {
       return
         "Only the person at the REPL can change the working directory and implicit Files workspace."
@@ -472,6 +475,8 @@ extension MaiCLI {
       }
     case "/cat":
       await catDocument(argument, session: session, terminal: terminal)
+    case "/open":
+      await openDocument(argument, terminal: terminal)
     case "/attach":
       await attachDocument(
         argument,

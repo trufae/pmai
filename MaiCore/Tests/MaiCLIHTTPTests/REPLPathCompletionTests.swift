@@ -34,7 +34,7 @@ func replPathCompletion() throws {
     #expect(complete(prefix + "\"prompt s") == [prefix + "\"prompt space.txt\""])
     #expect(complete(prefix + "'prompt s") == [prefix + "'prompt space.txt'"])
   }
-  for prefix in ["/cat ", "/then /cat ", "/export --context md ", "/export word ",
+  for prefix in ["/cat ", "/open ", "/then /cat ", "/export --context md ", "/export word ",
     "/import ", "/attach ", "/attach source ", "/attach markdown ", "/attach copy ",
     "/copy ", "/copy 3 ", "/export markdown ", "/export archive ", "/image ocr ",
     "/vdb index ", "/vdb del ", "/path allow ", "/path deny ", "/path ask ", "/path del ",
@@ -49,6 +49,13 @@ func replPathCompletion() throws {
   }
   #expect(complete("/tools set files filesRoot nes") == ["/tools set files filesRoot nested folder/"])
   #expect(complete("/cat nested folder/in") == ["/cat nested folder/input.txt"])
+  #if !os(Windows)
+  let literal = "draft | final.txt"
+  try "fixture".write(to: root.appendingPathComponent(literal), atomically: true, encoding: .utf8)
+  let opened = try #require(complete("/open draft").first)
+  #expect(opened == "/open " + literal)
+  #expect(try REPLRedirectSyntax.parse(opened) == nil)
+  #endif
   #expect(complete(". nes") == [". " + spaceDirectory])
   #expect(complete(". " + nestedInput) == [". " + nestedFile])
   #expect(complete(". \"nested folder/in") == [". \"nested folder/input.txt\""])

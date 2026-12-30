@@ -22,6 +22,8 @@ struct REPLRedirectSyntax {
     let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
     guard trimmed.hasPrefix("/") else { return nil }
     let command = trimmed.split(maxSplits: 2, whereSeparator: \.isWhitespace)
+    // /open takes a literal path, including any | or > inserted by Tab.
+    if command.first == "/open" { return nil }
     if command.count >= 2, command[0] == "/remote", command[1].lowercased() == "run" { return nil }
     let bytes = Array(input.utf8)
     var quote: UInt8?

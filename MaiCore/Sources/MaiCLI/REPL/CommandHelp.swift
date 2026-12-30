@@ -359,6 +359,7 @@ extension MaiCLI {
       ("/alias [NAME [TEXT]]", "List, show, or save a global alias"),
       ("/app run --allow-exec --chat DIR [ARGS...]", "Run a chat app"),
       ("/cat PATH|URL", "Read a file or web page with Markdown rendering"),
+      ("/open PATH|URL", "Open a file, folder or web URL in the default application"),
       ("/attach [MODE] PATH", "Attach a file; /attach clear removes attachments"),
       ("/bad [INDEX|MESSAGE_ID]", "Rate an assistant reply negatively"),
       ("/baseurl [ID]", "Show an HTTP provider's effective URL"),

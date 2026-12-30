@@ -136,7 +136,7 @@ extension MaiCLI {
       "/set ui.tools live", "/set ui.tools working", "/set ui.tools ",
       "/set ui.toolcalls truncate", "/set ui.toolcalls first", "/set ui.toolcalls 5",
       "/set redact on", "/set redact off", "/set redact warn", "/edit redact",
-      "/cwd", "/pwd", "/cd ", "/plugins",
+      "/cwd", "/pwd", "/cd ", "/open ", "/plugins",
       "/path", "/path list", "/path allow ", "/path deny ", "/path ask ",
       "/path del ", "/path outside ask", "/path outside deny", "/help path",
       "/path sensitive ask", "/path sensitive deny", "/path sensitive allow",

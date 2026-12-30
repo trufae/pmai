@@ -490,6 +490,11 @@ uses the terminal renderer. HTML, Word (.docx), EPUB and PDF convert to Markdown
 JSON displays as an outline, and other text and source files display as written.
 Quote paths containing spaces, for example `/cat "project notes.html"`.
 
+`/open PATH|URL` opens a file, folder or web address in your default application
+using `open` on macOS, `xdg-open` on Linux or `start` on Windows. Press Tab to
+complete paths relative to the current directory. For example, `/open project notes.pdf`
+opens one file, and `/open .` opens the current directory.
+
 `/attach PATH` queues a document for the next message. Word files, EPUB books
 and PDFs are converted to Markdown (scanned PDF pages go through on-device OCR
 on Apple platforms), JSON files become an indented outline, and other text files are

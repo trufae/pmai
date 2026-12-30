@@ -23,7 +23,7 @@ enum REPLPathCompletion {
     (#"^(\s*/mcp\s+add\s+(?:.*?\s+)?--cwd\s+)(.*)$"#, true, true),
     (#"^(\s*/cd\s+)(.*)$"#, false, true),
     (#"^(\s*/attach\s+(?:source|markdown|copy)\s+)(.*)$"#, false, false),
-    (#"^(\s*/(?:cat|import|attach)\s+)(.*)$"#, false, false),
+    (#"^(\s*/(?:cat|open|import|attach)\s+)(.*)$"#, false, false),
     (#"^(\s*/copy\s+(?:[0-9]+\s+)?)(.*)$"#, false, false),
     (#"^(\s*/image\s+(?:tiny|small|medium|big|full|ocr)\s+)(.*)$"#, false, false),
     (#"^(\s*/vdb\s+(?:index|del)\s+)(.*)$"#, false, false),

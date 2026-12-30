@@ -191,6 +191,66 @@ extension MaiCLI {
     return path.hasPrefix("~") ? NSString(string: path).expandingTildeInPath : path
   }
 
+  static func openDocument(_ argument: String, terminal: TerminalWriter) async {
+    let path = documentPath(argument)
+    guard !path.isEmpty else {
+      await terminal.line("Usage: /open PATH|URL")
+      return
+    }
+    let target: String
+    if let url = URL(string: path), let scheme = url.scheme?.lowercased(),
+      ["http", "https"].contains(scheme), url.host != nil {
+      target = url.absoluteString
+    } else {
+      // Use an absolute path so a filename starting with "-" isn't an option.
+      let file = URL(fileURLWithPath: path)
+      target = file.withUnsafeFileSystemRepresentation { $0.map { String(cString: $0) } } ?? file.path
+      guard FileManager.default.fileExists(atPath: target) else {
+        await terminal.line("error: No such file or directory: \(path)", to: .standardError)
+        return
+      }
+    }
+    do {
+      #if os(Windows)
+        // Keep the target out of cmd's command text, including literal % and !.
+        let env = LocalProcess.mergedEnvironment(
+          ProcessInfo.processInfo.environment, overrides: ["PMAI_OPEN_TARGET": target])
+        let shell = try LocalExecutable.resolve(env["COMSPEC"] ?? "cmd.exe", environment: env)
+        let process = WindowsRunProcess(executable: URL(fileURLWithPath: shell),
+          arguments: ["/d", "/v:off", "/s", "/c", #"start "" "%PMAI_OPEN_TARGET%""#],
+          directory: URL(fileURLWithPath: FileManager.default.currentDirectoryPath),
+          environment: env, input: .nullDevice, output: .nullDevice, errors: .nullDevice,
+          parentHandles: [], manageProcessTree: false)
+        try process.run()
+        let status = process.waitForExit()
+        if status != 0 { await terminal.line("error: start exited with status \(status)", to: .standardError) }
+      #elseif os(macOS) || os(Linux)
+        #if os(macOS)
+          let opener = "open"
+        #else
+          let opener = "xdg-open"
+        #endif
+        let process = Process()
+        try LocalProcess.configure(process, command: opener, arguments: [target])
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        // xdg-open can stay alive for the lifetime of the viewer.
+        process.terminationHandler = { child in
+          let status = child.terminationStatus
+          if status != 0 {
+            Task { await terminal.line("error: \(opener) exited with status \(status)", to: .standardError) }
+          }
+        }
+        try process.run()
+      #else
+        await terminal.line("error: /open is unavailable on this platform.", to: .standardError)
+      #endif
+    } catch {
+      await terminal.line("error: \(error.localizedDescription)", to: .standardError)
+    }
+  }
+
   static func catDocument(_ argument: String, session: REPLSession, terminal: TerminalWriter) async {
     let path = documentPath(argument)
     guard !path.isEmpty else {
