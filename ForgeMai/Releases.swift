@@ -14,9 +14,13 @@ struct Releases: View {
   var body: some View {
     List {
       if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
-      if items.isEmpty && !loading && failure.isEmpty { Text("No releases") }
-      ForEach(items.filter { query.isEmpty || $0.tag_name.localizedCaseInsensitiveContains(query)
-        || $0.name?.localizedCaseInsensitiveContains(query) == true }) { release in
+      let matches = items.filter { query.isEmpty || $0.tag_name.localizedCaseInsensitiveContains(query)
+        || $0.name?.localizedCaseInsensitiveContains(query) == true }
+      if matches.isEmpty && !loading && failure.isEmpty {
+        if query.isEmpty { Text("No releases").foregroundStyle(.secondary) }
+        else { ContentUnavailableView.search(text: query).listRowSeparator(.hidden) }
+      }
+      ForEach(matches) { release in
         NavigationLink {
           ReleaseDetail(project: project, release: release) { updated in
             if let i = items.firstIndex(where: { $0.id == updated.id }) { items[i] = updated }
@@ -27,10 +31,18 @@ struct Releases: View {
               ContributorAvatar(project: project, name: author.name, avatar: author.avatar_url)
             }
             VStack(alignment: .leading) {
-              Label(release.name ?? release.tag_name, systemImage: "tag")
-              Text([release.name == nil ? nil : release.tag_name, release.draft ? "Draft" : release.prerelease ? "Pre-release" : nil,
-                release.assets.count == 1 ? "1 asset" : "\(release.assets.count) assets"].compactMap { $0 }.joined(separator: " · "))
-                .font(.caption).foregroundStyle(.secondary)
+              let title = release.name ?? ""
+              Text(title.isEmpty ? release.tag_name : title).font(.headline)
+              HStack(spacing: 10) {
+                if !title.isEmpty, title != release.tag_name {
+                  Label(release.tag_name, systemImage: "tag")
+                }
+                if release.draft { Text("Draft") }
+                else if release.prerelease { Text("Pre-release") }
+                if !release.assets.isEmpty {
+                  Label(release.assets.count == 1 ? "1 asset" : "\(release.assets.count) assets", systemImage: "arrow.down.circle")
+                }
+              }.font(.caption).foregroundStyle(.secondary)
             }
           }
         }
