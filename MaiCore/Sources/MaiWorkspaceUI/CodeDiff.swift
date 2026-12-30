@@ -71,19 +71,6 @@ public struct CodeDiff: View {
 
   public var body: some View {
     VStack(spacing: 0) {
-      HStack {
-        Menu {
-          Button("All files") { filter = "" }
-          ForEach(changes.files) { file in
-            if let path = file.path { Button(path) { filter = path } }
-          }
-        } label: {
-          Label(filter.isEmpty ? "\(changes.files.count) files" : filter, systemImage: "doc.on.doc")
-            .lineLimit(1).truncationMode(.middle)
-        }
-        Spacer()
-        Stepper("Text size", value: $size, in: 10...22).labelsHidden()
-      }.padding(.horizontal).padding(.vertical, 6)
       ScrollView(.vertical) {
         LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
           ForEach(changes.files) { file in
@@ -120,6 +107,19 @@ public struct CodeDiff: View {
         }
       }
       .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+      HStack {
+        Menu {
+          Button("All files") { filter = "" }
+          ForEach(changes.files) { file in
+            if let path = file.path { Button(path) { filter = path } }
+          }
+        } label: {
+          Label(filter.isEmpty ? "\(changes.files.count) files" : filter, systemImage: "doc.on.doc")
+            .lineLimit(1).truncationMode(.middle)
+        }
+        Spacer()
+        Stepper("Text size", value: $size, in: 10...22).labelsHidden()
+      }.padding(.horizontal).padding(.vertical, 6)
     }
   }
 
