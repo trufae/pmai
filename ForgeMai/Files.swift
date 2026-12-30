@@ -62,9 +62,14 @@ struct Files: View {
           }
         } label: {
           HStack(spacing: 6) {
-            Label(entry.name, systemImage: entry.isDirectory ? "folder.fill" : "doc.text")
-              .font(.system(.subheadline, design: .monospaced))
-              .foregroundStyle(status.first?.color ?? .primary)
+            Label {
+              Text(verbatim: entry.name)
+                .font(.system(.subheadline, design: .monospaced, weight: entry.isDirectory ? .semibold : .regular))
+                .foregroundStyle(entry.isDirectory ? Color.blue : status.first?.color ?? .primary)
+            } icon: {
+              Image(systemName: entry.symbol)
+                .foregroundStyle(entry.isDirectory ? Color.blue : status.first?.color ?? .secondary)
+            }
             Spacer(minLength: 0)
             ForEach(status, id: \.self) { change in
               Image(systemName: change.icon).font(.caption.bold()).foregroundStyle(change.color)
@@ -293,6 +298,39 @@ extension WorkspaceFileChange {
     case .unstaged: "pencil.circle"
     case .staged: "checkmark.circle.fill"
     case .untracked: "questionmark.circle"
+    }
+  }
+}
+
+private extension WorkspaceFileEntry {
+  var symbol: String {
+    if isDirectory { return isSymbolicLink ? "link" : "folder.fill" }
+    if isSymbolicLink { return "link" }
+    switch name.lowercased() {
+    case "license", "license.md", "copying": return "scroll"
+    case "readme", "readme.md", "readme.markdown": return "book.closed"
+    case "makefile", "dockerfile", "package.swift", "package.json", "cargo.toml": return "shippingbox"
+    case ".gitignore", ".gitattributes", ".editorconfig": return "slider.horizontal.3"
+    default: break
+    }
+    let ext = (name as NSString).pathExtension.lowercased()
+    if let type = UTType(filenameExtension: ext) {
+      if type.conforms(to: .image) { return "photo" }
+      if type.conforms(to: .movie) { return "film" }
+      if type.conforms(to: .audio) { return "waveform" }
+      if type.conforms(to: .archive) { return "doc.zipper" }
+    }
+    switch ext {
+    case "swift": return "swift"
+    case "md", "mdx", "markdown", "rst": return "doc.richtext"
+    case "sh", "zsh", "fish", "bash", "ps1": return "terminal"
+    case "yaml", "yml", "toml", "ini", "cfg", "plist", "conf": return "slider.horizontal.3"
+    case "json", "jsonl": return "curlybraces"
+    case "db", "sqlite", "sql": return "cylinder"
+    case "csv", "tsv", "xlsx": return "tablecells"
+    case "c", "h", "cpp", "cc", "rs", "m", "mm", "py", "go", "ts", "tsx", "js", "jsx", "rb", "java", "kt", "html", "css", "xml", "vue", "php": return "chevron.left.forwardslash.chevron.right"
+    case "txt", "log", "pdf": return "doc.text"
+    default: return "doc"
     }
   }
 }
