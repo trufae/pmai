@@ -349,24 +349,6 @@ struct Credentials: Codable {
     save()
   }
 
-  func useRemoteGH(_ enabled: Bool, for project: Project) {
-    guard project.supportsRemoteGH, let index = projects.firstIndex(where: { $0.id == project.id }) else { return }
-    snapshot.projects[index].useRemoteGH = enabled ? true : nil
-    snapshot.activity?[project.id] = nil
-    recent = RecentReads()
-    save()
-  }
-
-  func selectAccount(_ account: Connection, for project: Project) {
-    guard project.kind == .github, project.server == ForgeKind.github.defaultServer,
-      githubAccounts.contains(account), let index = projects.firstIndex(where: { $0.id == project.id }) else { return }
-    snapshot.projects[index].accountID = account.id
-    snapshot.projects[index].useRemoteGH = nil
-    snapshot.activity?[project.id] = nil
-    recent = RecentReads()
-    save()
-  }
-
   func description(for project: Project) -> String { snapshot.descriptions?[project.id] ?? "" }
 
   func setDescription(_ text: String, for project: Project) {

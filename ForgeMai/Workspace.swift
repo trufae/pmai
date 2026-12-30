@@ -83,7 +83,9 @@ struct Workspace: View {
         if page == .files {
           Button("Worktrees", systemImage: "arrow.triangle.branch") { choosingTree = true }
         } else if page == .commits {
-          workspaceActions(connection)
+          Menu("Workspace actions", systemImage: "ellipsis.circle") {
+            workspaceActions(connection)
+          }
         }
       }
     }
@@ -324,11 +326,9 @@ struct WorkspaceActions: View {
   @Binding var terminal: Bool
 
   var body: some View {
-    Menu("Workspace actions", systemImage: "ellipsis.circle") {
-      Button("Worktrees", systemImage: "arrow.triangle.branch") { choosingTree = true }
-      if case .remote = connection {
-        Button("Terminal", systemImage: "terminal") { terminal = true }
-      }
+    Button("Worktrees", systemImage: "arrow.triangle.branch") { choosingTree = true }
+    if case .remote = connection {
+      Button("Terminal", systemImage: "terminal") { terminal = true }
     }
   }
 }
@@ -382,9 +382,11 @@ struct Changes: View {
     .toolbar {
       ToolbarItemGroup(placement: .topBarTrailing) {
         if let commit, let url = project.commitURL(commit.id) { ShareLink(item: url) }
-        Button("Review with pmai", systemImage: "sparkles") { task = true }
-          .disabled(changes?.files.isEmpty != false)
-        more
+        Menu("Workspace actions", systemImage: "ellipsis.circle") {
+          Button("Review with pmai", systemImage: "sparkles") { task = true }
+            .disabled(changes?.files.isEmpty != false)
+          more
+        }
       }
     }
     .refreshable { await load() }

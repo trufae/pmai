@@ -4,7 +4,7 @@ import MaiForge
 import SwiftUI
 
 private extension Project {
-  var inboxBoards: [Board] { kind == .gitea ? [.pulls, .issues] : Board.allCases }
+  var inboxBoards: [Board] { kind == .gitlab ? Board.allCases : [.pulls, .issues] }
 }
 
 struct Inbox: View {
@@ -20,13 +20,14 @@ struct Inbox: View {
   @State private var showingCI = false
   @State private var showingReleases = false
   private var boards: [Board] { project.inboxBoards }
-  private var isGHSA: Bool { board == .advisories && project.kind == .github }
+  @State private var showingAdvisories = false
+  @State private var creatingAdvisory = false
 
   private func tabTitle(_ queue: Board) -> String {
     let name = switch queue {
     case .pulls: "PR"
     case .issues: "Issues"
-    case .advisories: project.kind == .gitlab ? "Private" : "Adv"
+    case .advisories: "Private"
     }
     let selected = filters[queue] ?? .open
     if let count = totals[queue]?[selected] { return "\(name) (\(count))" }
@@ -54,57 +55,39 @@ struct Inbox: View {
     .onChange(of: desk.tabReselections[.inbox]) { board = .pulls }
     .navigationTitle(project.shortTitle).navigationBarTitleDisplayMode(.inline)
     .toolbar {
-      ToolbarItemGroup(placement: .topBarTrailing) {
-        if !isGHSA {
-          Menu {
-            Picker("State", selection: Binding(get: { filters[board] ?? .open }, set: { filters[board] = $0 })) {
-              Text("Open").tag(TicketState.open)
-              Text("Closed").tag(TicketState.closed)
-              if board == .pulls { Text("Merged").tag(TicketState.merged) }
-            }
-          } label: {
-            HStack(spacing: 4) {
-              Text((filters[board] ?? .open).rawValue)
-              Image(systemName: "chevron.down").font(.caption2)
-            }
-          }
-        }
+      ToolbarItem(placement: .topBarTrailing) {
         Menu {
+          Picker("State", selection: Binding(get: { filters[board] ?? .open }, set: { filters[board] = $0 })) {
+            Text("Open").tag(TicketState.open)
+            Text("Closed").tag(TicketState.closed)
+            if board == .pulls { Text("Merged").tag(TicketState.merged) }
+          }.pickerStyle(.inline)
+          Divider()
           if board != .pulls {
-            Button(isGHSA ? "New advisory" : board == .advisories ? "New confidential issue" : "New issue", systemImage: "plus") { editing = true }
+            Button(board == .advisories ? "New confidential issue" : "New issue", systemImage: "plus") { editing = true }
           }
-          if !isGHSA { Button("Milestones", systemImage: "flag") { milestones = true } }
+          Button("Milestones", systemImage: "flag") { milestones = true }
           if project.kind == .github {
+            Button("Advisories", systemImage: "shield") { showingAdvisories = true }
             Button("CI runs", systemImage: "play.rectangle") { showingCI = true }
             Button("Releases", systemImage: "tag") { showingReleases = true }
-            if project.server == ForgeKind.github.defaultServer && (project.supportsRemoteGH || desk.githubAccounts.count > 1) {
-              Menu("GitHub account", systemImage: "person.crop.circle") {
-                if project.supportsRemoteGH {
-                  Button {
-                    desk.useRemoteGH(true, for: project)
-                  } label: {
-                    Label("gh on \(project.hostName)", systemImage: project.useRemoteGH == true ? "checkmark" : "terminal")
-                  }
-                  .disabled(project.useRemoteGH == true)
-                  if project.accountID == nil {
-                    Button { desk.useRemoteGH(false, for: project) } label: {
-                      Label("Project token or public", systemImage: project.useRemoteGH == true ? "key" : "checkmark")
-                    }
-                    .disabled(project.useRemoteGH != true)
-                  }
-                }
-                ForEach(desk.githubAccounts) { account in
-                  Button { desk.selectAccount(account, for: project) } label: {
-                    if project.useRemoteGH != true && account.id == project.accountID { Label(account.name, systemImage: "checkmark") }
-                    else { Text(account.name) }
-                  }
-                  .disabled(project.useRemoteGH != true && account.id == project.accountID)
-                }
-              }
-            }
           }
         } label: { Label("Repository actions", systemImage: "ellipsis.circle") }
       }
+    }
+    .navigationDestination(isPresented: $showingAdvisories) {
+      InboxQueue(project: project, board: .advisories, selected: true,
+        filters: $filters, totals: $totals, partial: $partial, refresh: $refresh, editing: $creatingAdvisory)
+        .navigationTitle("Advisories").navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+          Button("New advisory", systemImage: "plus") { creatingAdvisory = true }
+        }
+        .sheet(isPresented: $creatingAdvisory) {
+          TicketForm(project: project, board: .advisories, item: nil) { _ in
+            desk.recent.invalidate(project)
+            refresh[.advisories] = UUID()
+          }
+        }
     }
     .navigationDestination(isPresented: $showingCI) { ActionsView(project: project) }
     .navigationDestination(isPresented: $showingReleases) { Releases(project: project) }

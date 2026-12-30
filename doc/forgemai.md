@@ -26,7 +26,7 @@ In paginated lists, scroll to the bottom to fetch the next page or tap
 In **Code → Commits**, search loaded commits by subject, author, hash or
 private emoji. In **Changes** or an open commit, search for a file path
 to see the whole file diff or enter text to see matching lines. Opening a
-result uses the original line number. **Review with pmai** uses the full diff.
+result uses the original line number. Choose **… → Review with pmai** to review the full diff.
 
 ## Project details
 
@@ -76,7 +76,7 @@ Opening a pmai checkout in **Code** checks its Git origin. A GitHub.com
 origin adds **Repository** with pull requests, issues and advisories. ForgeMai
 uses a saved account already linked to that repository, or your only
 GitHub account. If several accounts could apply, choose one in
-**Repository → … → GitHub account**.
+**Edit project → Authentication**.
 Use **Edit project → Unlink repository** to stop automatic linking. Explicit links
 take precedence over origin detection.
 
@@ -89,14 +89,13 @@ credentials remain available to other projects.
 
 ### GitHub CLI on a paired machine
 
-For a GitHub.com project linked to a pmai checkout, choose **Repository → … →
-GitHub account → gh on [machine]**. You can also enable **Use GitHub CLI on
-this machine** in **Edit project**. The choice applies to this project.
+For a GitHub.com project linked to a pmai checkout, enable **Use GitHub CLI
+on this machine** in **Edit project**. The choice applies to this project.
 Sign in with `gh auth login` on the host as the user running pmai.
 The host needs a POSIX shell, `gh` on its PATH and `run_shell` enabled.
 ForgeMai runs `gh api` over ACP, including Forwiroh connections. Reads and
 writes use the host’s active GitHub account. If it disconnects, ForgeMai
-does not switch to a phone token. Switch back in the same menu.
+does not switch to a phone token. Switch back in **Edit project**.
 
 When GitHub denies a phone token access with HTTP 403, linked GitHub.com
 projects retry once through the paired host’s `gh` account for these actions.
@@ -248,9 +247,9 @@ change or remove it. You can also tap **Milestone** in the overview.
 
 ## Review a change
 
-The Repository tabs show totals for **PR**, **Issues** and **Adv** when available.
+The Repository tabs show totals for **PR** and **Issues** when available.
 Each queue keeps its own search and state filter as you swipe. A trailing
-**+** indicates a partial count. In **Repository → PR**, use the title bar menu to choose **Open**,
+**+** indicates a partial count. In **Repository → PR**, tap **…** to choose **Open**,
 **Closed** or **Merged**. Closed excludes merged pull requests. Green and
 red counts show lines added and removed in the list and the PR title bar.
 Activity indicators show linked pmai conversations running or waiting for
@@ -338,10 +337,10 @@ If the head or target changes, reload the PR before trying again.
 
 ## Manage issues and advisories
 
-Use the title bar menu to switch between open and closed issues. You can
+Tap **…** to switch between open and closed issues. You can
 create, edit, comment, close and reopen them. Search filters the loaded pages.
 
-GitHub **Adv** lists repository advisories. Create private drafts
+On GitHub, choose **Repository → … → Advisories**. Tap **+** to create private drafts
 with package, severity and version information and edit draft text. Use
 GitHub for publication. GitLab **Private** manages confidential issues.
 Gitea omits this queue. Private reports have no automatic model actions.
