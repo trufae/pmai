@@ -69,6 +69,7 @@ struct Credentials: Codable {
   var failure: String?
   var tab: WorkTab = .inbox
   var worktree: String?
+  var activeTicketRuns: [UUID: Date] = [:]
   var settings = false
   var profiles: [ConfiguredProvider] = []
   private var loaded = false
@@ -96,7 +97,9 @@ struct Credentials: Codable {
       default: tab = .inbox
       }
       runs = ["Review cursor restoration", "Run editor tests", "Simplify the diff renderer"].enumerated().map { i, name in
-        var task = CodingTask(project: project.id, title: name, cwd: project.cwd, prompt: name)
+        let linked = (screen == "inbox" || screen == "reviewForm") && i == 1
+        var task = CodingTask(project: project.id, title: name, cwd: project.cwd, prompt: name,
+          context: linked ? "https://github.com/example/editor/pull/42" : nil)
         task.state = i == 0 ? .draft : .done
         if screen == "chats" {
           task.sessionID = "preview-\(i)"
@@ -123,6 +126,7 @@ struct Credentials: Codable {
             """
         }
         task.updated = Date().addingTimeInterval(-Double(i + 1) * 120)
+        if linked { activeTicketRuns[task.id] = task.updated }
         return makeRun(task)
       }
       return
@@ -411,7 +415,8 @@ struct Home: View {
         TabView(selection: $desk.tab) {
           if !project.repo.isEmpty {
             Tab("Inbox", systemImage: "tray", value: WorkTab.inbox) {
-              NavigationStack { Inbox(project: project).modifier(ProjectTools(project: project)) }.id(project)
+              NavigationStack { Inbox(project: project).modifier(ProjectTools(project: project)) }
+                .modifier(TicketActivityMonitor(project: project)).id(project)
             }
           }
           Tab("Code", systemImage: "chevron.left.forwardslash.chevron.right", value: WorkTab.code) {
