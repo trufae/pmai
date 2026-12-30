@@ -10,13 +10,15 @@ struct TicketDetail: View {
   let changed: () -> Void
   @Environment(Desk.self) private var desk
   @State private var part: Int
+  @State private var counts: LineCounts?
   @State private var loading = false
   @State private var revision = UUID()
 
-  init(project: Project, ticket: Ticket, comments: Bool = false, changed: @escaping () -> Void) {
+  init(project: Project, ticket: Ticket, counts: LineCounts? = nil, comments: Bool = false, changed: @escaping () -> Void) {
     self.project = project
     self.ticket = ticket
     self.changed = changed
+    _counts = State(initialValue: LineCounts(ticket) ?? counts)
     _part = State(initialValue: comments && ticket.board == .pulls ? 3 : 0)
   }
 
@@ -72,13 +74,30 @@ struct TicketDetail: View {
     }
     .syncing(loading || sending)
     .navigationTitle(item.id).navigationBarTitleDisplayMode(.inline)
+    .task(id: detail?.revision) {
+      guard let detail, detail.board == .pulls, counts == nil else { return }
+      // Some forges only expose line totals through the patch.
+      if let stats = try? await LineCounts.fromPatch(detail, forge: desk.forge(project)), !Task.isCancelled {
+        counts = stats
+      }
+    }
     .toolbar {
-      Menu {
-        if let url = item.url { Link("Open in browser", destination: url) }
-        if item.board == .issues || (item.board == .advisories && !isGHSA) {
-          Button(toggleTitle) { confirming = true }
+      if item.board == .pulls {
+        ToolbarItem(placement: .principal) {
+          HStack(spacing: 10) {
+            Text("#" + item.id).font(.headline)
+            if let counts { counts.badge }
+          }.lineLimit(1).minimumScaleFactor(0.75)
         }
-      } label: { Image(systemName: "ellipsis.circle") }
+      }
+      ToolbarItem(placement: .topBarTrailing) {
+        Menu {
+          if let url = item.url { Link("Open in browser", destination: url) }
+          if item.board == .issues || (item.board == .advisories && !isGHSA) {
+            Button(toggleTitle) { confirming = true }
+          }
+        } label: { Image(systemName: "ellipsis.circle") }
+      }
     }
     .sheet(isPresented: $assigning) {
       Milestones(project: project, ticket: item) { changed(); Task { await load() } }
@@ -168,7 +187,12 @@ struct TicketDetail: View {
     defer { loading = false }
     do {
       let forge = try await desk.forge(project)
-      if page == 1 { detail = try await forge.detail(ticket) }
+      if page == 1 {
+        let latest = try await forge.detail(ticket)
+        if latest.revision != item.revision { counts = nil }
+        if let stats = LineCounts(latest) { counts = stats }
+        detail = latest
+      }
       if !isGHSA {
         let result = try await forge.replies(item, page: page)
         replies = page == 1 ? result.items : replies + result.items

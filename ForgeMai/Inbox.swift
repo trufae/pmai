@@ -68,7 +68,7 @@ struct Inbox: View {
       TicketForm(project: project, board: board, item: nil) { _ in refresh = UUID() }
     }
     .navigationDestination(item: $conversation) { item in
-      TicketDetail(project: project, ticket: item, comments: true) { refresh = UUID() }
+      TicketDetail(project: project, ticket: item, counts: counts[item.id], comments: true) { refresh = UUID() }
     }
     .sheet(item: $assigning) { item in
       Milestones(project: project, ticket: item) { refresh = UUID() }
@@ -152,7 +152,7 @@ struct Inbox: View {
 
   private func link(_ item: Ticket) -> some View {
     NavigationLink {
-      TicketDetail(project: project, ticket: item) { refresh = UUID() }
+      TicketDetail(project: project, ticket: item, counts: counts[item.id]) { refresh = UUID() }
     } label: { row(item) }
   }
 
@@ -253,43 +253,6 @@ struct Inbox: View {
       offline = connectionLost(error)
       failure = offline ? "" : error.localizedDescription
     }
-  }
-}
-
-private struct LineCounts {
-  let added: Int
-  let removed: Int
-
-  init?(_ item: Ticket) {
-    guard let added = item.additions, let removed = item.deletions else { return nil }
-    self.added = added
-    self.removed = removed
-  }
-
-  private init(patch: String) {
-    let lines = WorkspaceChanges.parsePatch(patch).files.lazy.flatMap(\.lines)
-    added = lines.count { $0.kind == .addition }
-    removed = lines.count { $0.kind == .deletion }
-  }
-
-  static func fetch(_ item: Ticket, from forge: Forge) async throws -> Self {
-    if forge.kind != .gitlab {
-      let detail = try await forge.detail(item)
-      guard detail.revision == item.revision else { throw ForgeError.changed }
-      if let stats = Self(detail) { return stats }
-    }
-    try Task.checkCancellation()
-    return try await Self(patch: forge.diff(item))
-  }
-
-  var badge: some View {
-    HStack(spacing: 5) {
-      Text("+\(added)").foregroundStyle(.green)
-      Text("−\(removed)").foregroundStyle(.red)
-    }
-    .font(.caption.monospacedDigit().weight(.semibold))
-    .accessibilityElement(children: .ignore)
-    .accessibilityLabel("\(added) additions, \(removed) deletions")
   }
 }
 
