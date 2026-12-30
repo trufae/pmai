@@ -58,10 +58,10 @@ private struct BottomSearch: View {
       }
       .padding(.leading, 16).padding(.trailing, 8).frame(minHeight: 48)
       .contentShape(Capsule()).onTapGesture { focused = true }
-      .searchSurface()
+      .floatingSurface()
       if focused || collapse != nil {
         Button("Cancel search", systemImage: "xmark") { text = ""; focused = false; collapse?() }
-          .labelStyle(.iconOnly).frame(width: 48, height: 48).searchSurface()
+          .labelStyle(.iconOnly).frame(width: 48, height: 48).floatingSurface()
       } else if let hiddenFiles {
         Menu {
           if let filter {
@@ -77,7 +77,7 @@ private struct BottomSearch: View {
         } label: {
           Label("File filters", systemImage: hiddenFiles.wrappedValue || (filter?.wrappedValue ?? .all) != .all ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
             .labelStyle(.iconOnly).font(.title2).frame(width: 48, height: 48)
-        }.searchSurface()
+        }.floatingSurface()
       }
     }
     .onAppear { if collapse != nil { focused = true } }
@@ -101,7 +101,7 @@ struct FloatingSearch: ViewModifier {
             expanded = true
           } label: {
             Image(systemName: "magnifyingglass").font(.title3)
-              .frame(width: 48, height: 48).searchSurface()
+              .frame(width: 48, height: 48).floatingSurface()
           }
           .buttonStyle(.plain)
           .accessibilityLabel(prompt)
@@ -116,12 +116,12 @@ struct FloatingSearch: ViewModifier {
   }
 }
 
-private extension View {
-  @ViewBuilder func searchSurface() -> some View {
+extension View {
+  @ViewBuilder func floatingSurface(radius: CGFloat = 24) -> some View {
     if #available(iOS 26, *) {
-      glassEffect(.regular, in: .capsule)
+      glassEffect(.regular, in: .rect(cornerRadius: radius))
     } else {
-      background(Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
+      background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: radius))
     }
   }
 }

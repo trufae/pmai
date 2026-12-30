@@ -29,7 +29,6 @@ struct TaskComposer: View {
   @Environment(Desk.self) private var desk
   @Environment(\.dismiss) private var dismiss
   @State private var prompt = ""
-  @FocusState private var composing: Bool
   @State private var isolate = false
   @State private var busy = false
   @State private var failure = ""
@@ -51,20 +50,14 @@ struct TaskComposer: View {
           Text(project.cwd).font(.caption.monospaced()).foregroundStyle(.secondary)
           if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
           Spacer()
-          HStack(alignment: .bottom) {
-            EditorAI(project: project, field: "Chat message", text: $prompt).labelStyle(.iconOnly)
-            TextField("Message pmai", text: $prompt, axis: .vertical)
-              .focused($composing).lineLimit(1...10).textFieldStyle(.roundedBorder)
-            Button("Send", systemImage: "arrow.up.circle.fill") { start() }
-              .labelStyle(.iconOnly).font(.title)
-              .disabled(prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-          }
         }
         .padding()
+        .safeAreaInset(edge: .bottom) {
+          ChatInput(project: project, text: $prompt, newChat: true) { start() }
+        }
         .disabled(busy)
         .interactiveDismissDisabled(busy)
         .navigationTitle("New chat").navigationBarTitleDisplayMode(.inline)
-        .onAppear { composing = true }
         .toolbar {
           ToolbarItem(placement: .principal) {
             ChatControls(title: "New chat", project: project, cwd: project.cwd, runID: draftID, sessionID: sessionID, options: options) {
@@ -435,13 +428,8 @@ struct RunDetail: View {
       } else if !project.hostName.isEmpty {
         VStack {
           if !followFailure.isEmpty { Text(followFailure).font(.caption).foregroundStyle(.red) }
-          HStack {
-            EditorAI(project: project, field: "Follow-up", text: $text).labelStyle(.iconOnly)
-            TextField("Follow up with pmai", text: $text, axis: .vertical).lineLimit(1...5)
-            Button("Send", systemImage: "arrow.up.circle.fill") { submit(text) }
-              .labelStyle(.iconOnly).font(.title).disabled(text.isEmpty)
-          }
-        }.padding().background(.bar)
+          ChatInput(project: project, text: $text) { submit(text) }
+        }
       }
     }
   }
@@ -454,5 +442,30 @@ struct RunDetail: View {
         if prompt != nil { text = "" }
       } catch { desk.failure = error.localizedDescription }
     }
+  }
+}
+
+private struct ChatInput: View {
+  let project: Project
+  @Binding var text: String
+  var newChat = false
+  let send: () -> Void
+  @FocusState private var focused: Bool
+
+  var body: some View {
+    HStack(alignment: .bottom, spacing: 8) {
+      EditorAI(project: project, field: "Chat message", text: $text)
+        .labelStyle(.iconOnly).frame(width: 44, height: 44)
+      TextField(newChat ? "Message pmai" : "Follow up with pmai", text: $text, axis: .vertical)
+        .focused($focused).textFieldStyle(.plain).lineLimit(1...8).padding(.vertical, 11)
+      Button("Send", systemImage: "arrow.up.circle.fill", action: send)
+        .labelStyle(.iconOnly).font(.title).frame(width: 44, height: 44)
+        .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }
+    .padding(.horizontal, 4).padding(.vertical, 2)
+    .frame(maxWidth: 640)
+    .floatingSurface()
+    .padding(.horizontal, 16).padding(.vertical, 6)
+    .onAppear { if newChat { focused = true } }
   }
 }
