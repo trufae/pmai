@@ -131,6 +131,10 @@ struct Inbox: View {
       guard !loading, loaded == queueKey else { return }
       await loadTotals()
     }
+    .task(id: loading ? nil : generation) {
+      guard !loading, loaded == queueKey, next != nil, board != .advisories else { return }
+      await loadPins()
+    }
     .task(id: queueKey) { if loaded != queueKey { await load(1, refresh: false) } }
   }
 
@@ -273,6 +277,26 @@ struct Inbox: View {
       counts[item.id] = stats
     } catch {
       // A missing or restricted patch must not hide an otherwise readable PR.
+    }
+  }
+
+  private func loadPins() async {
+    let prefix = project.markPrefix(board)
+    let request = generation
+    let missing = desk.marks(for: project).compactMap { key, mark in
+      mark.pinned && key.hasPrefix(prefix) ? String(key.dropFirst(prefix.count)) : nil
+    }.filter { id in !items.contains { $0.id == id } }
+    guard !missing.isEmpty, let forge = try? await desk.forge(project) else { return }
+    for id in missing.sorted() {
+      guard !Task.isCancelled, generation == request else { return }
+      let selected = board
+      guard let item = try? await desk.recent.read(.pinnedTicket(selected, id), in: project, fetch: {
+        try await forge.pinnedTicket(selected, id: id)
+      }), !Task.isCancelled, generation == request, desk.marks(for: project)[prefix + id]?.pinned == true else { continue }
+      let status = item.state == "opened" ? "open" : item.state
+      if status == state.rawValue.lowercased() && !items.contains(where: { $0.id == id }) {
+        items.append(item)
+      }
     }
   }
 

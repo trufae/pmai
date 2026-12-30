@@ -7,6 +7,7 @@ import MaiForge
   enum Resource: Hashable {
     case repository, history(String, Int), historyStats([String]), authors(String), commit(String), changes
     case folder(String, Bool, Int), text(String)
+    case pinnedTicket(Board, String)
     case board(Board, TicketState, Int), detail(Ticket), replies(Ticket, Int), reviews(Ticket, Bool, Int)
     case commitStats(String)
     case pullCommits(String, String?, Int)

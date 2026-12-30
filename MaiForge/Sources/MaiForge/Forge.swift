@@ -338,6 +338,14 @@ public struct Forge: Sendable {
     try ticket(object(await send(route(item.board, item.id))), board: item.board)
   }
 
+  public func pinnedTicket(_ board: Board, id: String) async throws -> Ticket {
+    let row = try object(await send(route(board, id)))
+    if board == .issues && (row["pull_request"] is Object || row["confidential"] as? Bool == true) {
+      throw ForgeError.unsupported
+    }
+    return try ticket(row, board: board)
+  }
+
   public func create(title: String, body: String, confidential: Bool = false) async throws -> Ticket {
     var fields: Object = ["title": title, gitlab ? "description" : "body": body]
     if confidential {

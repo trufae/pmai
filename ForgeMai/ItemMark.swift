@@ -33,9 +33,11 @@ struct ItemMark: Codable, Equatable {
 }
 
 extension Project {
-  func markKey(_ ticket: Ticket) -> String {
-    "\(kind.rawValue)/\(server)/\(repo)/\(ticket.board.rawValue)/\(ticket.id)"
+  func markPrefix(_ board: Board) -> String {
+    "\(kind.rawValue)/\(server)/\(repo)/\(board.rawValue)/"
   }
+
+  func markKey(_ ticket: Ticket) -> String { markPrefix(ticket.board) + ticket.id }
 }
 
 extension Array {
