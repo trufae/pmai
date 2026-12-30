@@ -9,12 +9,32 @@ import VisionKit
 struct TokenField: View {
   @Binding var token: String
   var github = true
+  @State private var access = Access.contributor
+
+  private enum Access: String, CaseIterable {
+    case read = "Read only", contributor = "Contributor", all = "All features"
+
+    var url: URL {
+      var form = URLComponents(string: "https://github.com/settings/personal-access-tokens/new")!
+      var permissions = ["issues", "pull_requests", "contents", "actions", "repository_advisories"]
+      if self == .all { permissions.append("administration") }
+      form.queryItems = [URLQueryItem(name: "name", value: "ForgeMai")] +
+        permissions.map { URLQueryItem(name: $0, value: self == .read ? "read" : "write") }
+      return form.url!
+    }
+  }
 
   var body: some View {
     Section {
       if github && token.isEmpty {
-        Link("Create token on GitHub", destination: URL(string:
-          "https://github.com/settings/personal-access-tokens/new?name=ForgeMai&issues=write&pull_requests=write&repository_advisories=read")!)
+        Picker("Access", selection: $access) {
+          ForEach(Access.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+        }
+        if access == .all {
+          Text("Editing the repository description requires Administration write access. This also allows changes to other repository settings.")
+            .font(.footnote).foregroundStyle(.secondary)
+        }
+        Link("Create token on GitHub", destination: access.url)
       }
       HStack {
         SecureField("Personal access token", text: $token)
@@ -25,9 +45,14 @@ struct TokenField: View {
         }
       }
       if !token.isEmpty { Button("Clear token", role: .destructive) { token = "" } }
+      if github {
+        Link("Manage existing tokens", destination: URL(string: "https://github.com/settings/personal-access-tokens")!)
+      }
     } footer: {
       if github && token.isEmpty {
-        Text("Select the owner and repositories on GitHub. Review access to issues, pull requests and advisories, then generate and paste the token.")
+        Text(access == .read
+          ? "Select the owner and repositories on GitHub, then generate and paste the read-only token."
+          : "Select the owner and repositories on GitHub. Review write access to issues, pull requests, contents, Actions and advisories, then generate and paste the token.")
       }
     }
   }

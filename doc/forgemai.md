@@ -96,13 +96,21 @@ account from Connections still uses a token.
 
 ### GitHub personal access token
 
-**Create token on GitHub** opens GitHub’s [fine-grained token form](https://github.com/settings/personal-access-tokens/new?name=ForgeMai&issues=write&pull_requests=write&repository_advisories=read).
-Choose the repository owner, then **Only select repositories** and pick the
-project. Review the prefilled read and write permissions for issues and pull
-requests and read access to **Repository security advisories**. Existing
-tokens can be updated in [GitHub token settings](https://github.com/settings/personal-access-tokens).
-Writing advisory drafts requires read and write access. Choose **Generate token**, copy the
-token, then return to ForgeMai and tap **Paste**. No app registration is needed.
+Choose **Access** before tapping **Create token on GitHub**. Select the
+repository owner and only the repositories you need, check the permissions,
+then generate and paste the token. No app registration is needed.
+
+- **Read only** requests read access to Issues, Pull requests, Contents,
+  Actions and Repository security advisories.
+- [**Contributor**](https://github.com/settings/personal-access-tokens/new?name=ForgeMai&issues=write&pull_requests=write&contents=write&actions=write&repository_advisories=write)
+  is the default. Write access to those five permissions covers issue and
+  PR management, merges, release notes, CI retries and advisory drafts.
+- **All features** adds Administration write access for editing the project
+  description. This also permits other repository settings changes.
+
+For a saved token, tap **Manage existing tokens** to change its repository
+selection and permissions on GitHub. Changing the preset only affects new
+tokens. GitHub still enforces account roles and organization policies.
 
 ### PocketMai providers
 
