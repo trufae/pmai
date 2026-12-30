@@ -1,5 +1,6 @@
 import MaiACP
 import MaiCoding
+import MaiForge
 import MaiStandardTools
 import MaiUI
 import MaiTerminalUI
@@ -407,6 +408,7 @@ private struct Commits: View {
   let connection: WorkspaceConnection
   let project: Project
   let head: String?
+  @State private var authors: [String: ForgeContributor] = [:]
   @State private var commits: [WorkspaceGitCommit] = []
   @State private var loadedHead: String?
   @State private var offline = false
@@ -419,9 +421,12 @@ private struct Commits: View {
         NavigationLink {
           Changes(connection: connection, project: project, commit: commit).navigationTitle(commit.subject)
         } label: {
-          VStack(alignment: .leading) {
-            Text(commit.subject)
-            Text("\(commit.id.prefix(8)) · \(commit.author)").font(.caption.monospaced()).foregroundStyle(.secondary)
+          HStack(alignment: .center, spacing: 9) {
+            ContributorAvatar(project: project, name: commit.author, avatar: authors[commit.id]?.avatar_url)
+            VStack(alignment: .leading) {
+              Text(commit.subject)
+              Text("\(commit.id.prefix(8)) · \(commit.author)").font(.caption.monospaced()).foregroundStyle(.secondary)
+            }
           }
         }
         .contextMenu { if let url = project.commitURL(commit.id) { ShareLink(item: url) } }
@@ -430,8 +435,23 @@ private struct Commits: View {
       if !errorText.isEmpty { Text(errorText) }
     }
     .syncing(syncing && commits.isEmpty && !offline)
+    .task(id: commits.last?.id) { await loadAuthors() }
     .task(id: head) { if !offline && (commits.isEmpty || loadedHead != head) { await load() } }
     .offlineIndicator(offline) { await load() }
+  }
+
+  private func loadAuthors() async {
+    guard project.kind == .github, !project.repo.isEmpty else { return }
+    // Git log can order merges differently from GitHub. Only attach exact SHA matches.
+    for offset in stride(from: 0, to: commits.count, by: 50) {
+      let sha = commits[offset].id
+      guard !Task.isCancelled else { return }
+      if let batch = try? await desk.recent.read(.authors(sha), in: project, for: .seconds(600), fetch: {
+        try await desk.forge(project).githubCommitAuthors(from: sha)
+      }), !Task.isCancelled {
+        authors.merge(batch) { _, latest in latest }
+      }
+    }
   }
 
   private func load() async {
@@ -445,7 +465,7 @@ private struct Commits: View {
         try await WorkspaceGitCommit.loadPage(head: head, offset: offset, on: connection)
       }
       try Task.checkCancellation()
-      if loadedHead != head { commits = []; loadedHead = head }
+      if loadedHead != head { commits = []; authors = [:]; loadedHead = head }
       offline = false
       commits += result.commits
       more = result.hasMore
