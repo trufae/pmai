@@ -32,7 +32,7 @@ struct Credentials: Codable {
   var current: Project? { projects.first { $0.id == snapshot.current } }
   var runs: [CodingRun] = []
   var failure: String?
-  var tab = 3
+  var tab = 0
   var adding = false
   var profiles: [ConfiguredProvider] = []
   private var loaded = false
@@ -44,6 +44,7 @@ struct Credentials: Codable {
         snapshot = try JSONDecoder().decode(Snapshot.self, from: Data(contentsOf: file))
       }
       runs = snapshot.tasks.map { makeRun($0) }
+      tab = current == nil ? 3 : 0
       loaded = true
     } catch { failure = error.localizedDescription }
   }
@@ -62,7 +63,7 @@ struct Credentials: Codable {
 
   func choose(_ project: Project) {
     snapshot.current = project.id
-    tab = 1
+    tab = 0
     save()
   }
 
@@ -138,6 +139,9 @@ struct Home: View {
     @Bindable var desk = desk
     TabView(selection: $desk.tab) {
       if let project = desk.current {
+        Tab("Inbox", systemImage: "tray", value: 0) {
+          NavigationStack { Inbox(project: project) }.id(project)
+        }
         Tab("Tasks", systemImage: "checklist", value: 1) {
           NavigationStack { Tasks(project: project) }.id(project)
         }.badge(desk.runs.filter { $0.record.project == project.id && $0.permission != nil }.count)

@@ -199,13 +199,15 @@ public struct Forge: Sendable {
     return try ticket(object(await send("issues", "POST", fields)), board: confidential ? .advisories : .issues)
   }
 
-  public func update(_ item: Ticket, title: String, body: String, closed: Bool? = nil) async throws {
+  public func update(_ item: Ticket, title: String, body: String) async throws {
     guard item.board != .advisories || gitlab else { throw ForgeError.unsupported }
-    var fields: Object = ["title": title, gitlab ? "description" : "body": body]
-    if let closed {
-      if gitlab { fields["state_event"] = closed ? "close" : "reopen" }
-      else { fields["state"] = closed ? "closed" : "open" }
-    }
+    let fields = ["title": title, gitlab ? "description" : "body": body]
+    _ = try await send(route(item.board, item.id), gitlab ? "PUT" : "PATCH", fields)
+  }
+
+  public func setClosed(_ closed: Bool, for item: Ticket) async throws {
+    guard item.board == .issues || (gitlab && item.board == .advisories) else { throw ForgeError.unsupported }
+    let fields = gitlab ? ["state_event": closed ? "close" : "reopen"] : ["state": closed ? "closed" : "open"]
     _ = try await send(route(item.board, item.id), gitlab ? "PUT" : "PATCH", fields)
   }
 

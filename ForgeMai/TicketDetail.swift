@@ -1,0 +1,135 @@
+import MaiACP
+import MaiCoding
+import MaiForge
+import SwiftUI
+
+struct TicketDetail: View {
+  let project: Project
+  let ticket: Ticket
+  let changed: () -> Void
+  @Environment(Desk.self) private var desk
+  @State private var detail: Ticket?
+  @State private var replies: [Reply] = []
+  @State private var next: Int?
+  @State private var editing = false
+  @State private var confirming = false
+  @State private var sending = false
+  @State private var failure = ""
+  @State private var comment = ""
+  @State private var action: Shortcut?
+
+  private var item: Ticket { detail ?? ticket }
+  private var isGHSA: Bool { item.board == .advisories && project.kind == .github }
+  private var closed: Bool { item.state == "closed" }
+  private var toggleTitle: String { closed ? "Reopen issue" : "Close issue" }
+  private var context: String {
+    ([item.url?.absoluteString ?? project.repo, item.title, item.body] +
+      replies.map { "\($0.author): \($0.body)" }).joined(separator: "\n\n")
+  }
+
+  var body: some View {
+    overview
+    .navigationTitle(item.id).navigationBarTitleDisplayMode(.inline)
+    .toolbar(.hidden, for: .tabBar)
+    .toolbar {
+      Menu {
+        if let url = item.url { Link("Open in browser", destination: url) }
+        if item.board != .pulls && (!isGHSA || item.state == "draft") {
+          Button("Edit", systemImage: "pencil") { editing = true }
+        }
+        if item.board == .issues || (item.board == .advisories && !isGHSA) {
+          Button(toggleTitle) { confirming = true }
+        }
+      } label: { Image(systemName: "ellipsis.circle") }
+    }
+    .sheet(isPresented: $editing) {
+      TicketForm(project: project, board: item.board, item: item) { _ in changed(); Task { await load() } }
+    }
+    .confirmationDialog(toggleTitle, isPresented: $confirming) {
+      Button(toggleTitle) { updateState() }
+    }
+    .sheet(item: $action) { action in
+      TaskComposer(project: project, title: item.title, context: item.url?.absoluteString,
+        source: context, initial: action) { comment = $0 }
+    }
+    .task { await load() }
+  }
+
+  private var overview: some View {
+    List {
+      Section {
+        Text(item.title).font(.title3.bold())
+        LabeledContent(item.author, value: item.state)
+        if let severity = item.severity { LabeledContent("Severity", value: severity) }
+        Text(item.body).textSelection(.enabled)
+      }
+      if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
+      if item.board != .advisories {
+        Section("Ask pmai") {
+          HStack {
+            ForEach([Shortcut.review, .explain, .fix]) { action in
+              Button(action.rawValue) { self.action = action }
+            }
+          }.buttonStyle(.bordered)
+          ForEach(desk.runs.filter { $0.record.project == project.id && item.url != nil &&
+            $0.record.context == item.url?.absoluteString }) { run in
+            NavigationLink(run.record.state.rawValue) {
+              RunDetail(project: project, run: run) { comment = $0 }
+            }
+          }
+        }
+      }
+      if !isGHSA {
+        Section("Discussion") {
+          ForEach(replies) { note in
+            VStack(alignment: .leading, spacing: 6) {
+              Text(note.author).font(.caption.bold()).foregroundStyle(.secondary)
+              if let location = note.location { Text(location).font(.caption.monospaced()) }
+              Text(note.body).textSelection(.enabled)
+            }
+          }
+          if let next { Button("More comments") { Task { await load(next) } } }
+          TextField("Write a comment", text: $comment, axis: .vertical).lineLimit(2...12)
+          Button("Post comment") { post() }.disabled(comment.isEmpty || sending)
+        }
+      }
+    }.refreshable { await load() }
+  }
+
+  private func load(_ page: Int = 1) async {
+    do {
+      let forge = try await desk.forge(project)
+      if page == 1 { detail = try await forge.detail(ticket) }
+      if !isGHSA {
+        let result = try await forge.replies(item, page: page)
+        replies = page == 1 ? result.items : replies + result.items
+        next = result.hasMore ? page + 1 : nil
+      }
+      failure = ""
+    } catch { failure = error.localizedDescription }
+  }
+
+  private func post() {
+    sending = true
+    Task {
+      defer { sending = false }
+      do {
+        let forge = try await desk.forge(project)
+        try await forge.comment(item, body: comment)
+        comment = ""
+        await load()
+      } catch { failure = error.localizedDescription }
+    }
+  }
+
+  private func updateState() {
+    Task {
+      do {
+        let forge = try await desk.forge(project)
+        try await forge.setClosed(!closed, for: item)
+        await load()
+        changed()
+      } catch { failure = error.localizedDescription }
+    }
+  }
+}

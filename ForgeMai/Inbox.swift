@@ -1,0 +1,183 @@
+import MaiCoding
+import MaiForge
+import SwiftUI
+
+struct Inbox: View {
+  let project: Project
+  @Environment(Desk.self) private var desk
+  @State private var board = Board.pulls
+  @State private var closed = false
+  @State private var query = ""
+  @State private var items: [Ticket] = []
+  @State private var next: Int?
+  @State private var loading = false
+  @State private var failure = ""
+  @State private var editing = false
+  @State private var generation = UUID()
+  @State private var refresh = UUID()
+  private var boards: [Board] { project.kind == .gitea ? [.pulls, .issues] : Board.allCases }
+  private var isGHSA: Bool { board == .advisories && project.kind == .github }
+
+  var body: some View {
+    List {
+      Picker("Queue", selection: $board) {
+        ForEach(boards, id: \.self) { board in
+          Text(board == .advisories && project.kind == .gitlab ? "Confidential" : board.rawValue).tag(board)
+        }
+      }.pickerStyle(.segmented).listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+      Section(isGHSA ? "Security advisories" : closed ? "Closed" : "Open") {
+        ForEach(items.filter(matches)) { item in
+          NavigationLink {
+            TicketDetail(project: project, ticket: item) { refresh = UUID() }
+          } label: { row(item) }
+        }
+        if loading { ProgressView() }
+        else if !failure.isEmpty {
+          Text(failure).foregroundStyle(.secondary)
+          Button("Retry") { refresh = UUID() }
+        } else if items.isEmpty { Text("Nothing here").foregroundStyle(.secondary) }
+        if let next, !loading { Button("Load more") { Task { await load(next) } } }
+      }
+    }
+    .navigationTitle("Inbox")
+    .searchable(text: $query, prompt: "Search loaded \(board.rawValue.lowercased())")
+    .toolbar {
+      ToolbarItem(placement: .topBarLeading) {
+        Menu {
+          ForEach(desk.projects) { project in Button(project.repo) { desk.choose(project) } }
+          Button("Add project", systemImage: "plus") { desk.adding = true }
+        } label: { Label(project.repo, systemImage: "point.3.connected.trianglepath.dotted").labelStyle(.titleAndIcon) }
+      }
+      ToolbarItemGroup(placement: .topBarTrailing) {
+        if !isGHSA {
+          Button(closed ? "Show open" : "Show closed", systemImage: closed ? "archivebox.fill" : "archivebox") {
+            closed.toggle()
+          }
+        }
+        if board != .pulls { Button("New", systemImage: "plus") { editing = true } }
+      }
+    }
+    .sheet(isPresented: $editing) {
+      TicketForm(project: project, board: board, item: nil) { _ in refresh = UUID() }
+    }
+    .onChange(of: board) { query = ""; closed = false }
+    .task(id: "\(board)-\(closed)-\(refresh)") { await load(1) }
+    .refreshable { await load(1) }
+  }
+
+  private func matches(_ item: Ticket) -> Bool {
+    query.isEmpty || [item.id, item.title, item.author, item.severity ?? "", item.state]
+      .contains { $0.localizedCaseInsensitiveContains(query) }
+  }
+
+  private func row(_ item: Ticket) -> some View {
+    let run = desk.runs.first { $0.record.project == project.id && $0.record.context == item.url?.absoluteString && item.url != nil }
+    return VStack(alignment: .leading, spacing: 6) {
+      HStack {
+        Label(item.id, systemImage: item.board == .advisories ? "lock.shield" :
+          item.board == .pulls ? "arrow.triangle.pull" : "circle.dotted")
+          .foregroundStyle(.tint)
+        Spacer()
+        Text(run?.record.state.rawValue ?? item.state).foregroundStyle(.secondary)
+      }.font(.caption.weight(.medium))
+      Text(item.title).font(.headline).lineLimit(3)
+      HStack {
+        Text(item.author)
+        Spacer()
+        if let severity = item.severity { Text(severity.capitalized).foregroundStyle(.orange) }
+        if let head = item.revision { Text(String(head.prefix(7))).monospaced() }
+      }.font(.caption).foregroundStyle(.secondary)
+    }.padding(.vertical, 4)
+  }
+
+  private func load(_ page: Int) async {
+    let request = UUID()
+    generation = request
+    let selected = board
+    let archived = closed
+    if page == 1 { items = []; next = nil }
+    loading = true
+    failure = ""
+    defer { if generation == request { loading = false } }
+    do {
+      let forge = try await desk.forge(project)
+      let result = try await forge.list(selected, page: page, closed: archived)
+      guard !Task.isCancelled, generation == request, selected == board, archived == closed else { return }
+      let ids = Set(items.map(\.id))
+      items += result.items.filter { !ids.contains($0.id) }
+      next = result.hasMore ? page + 1 : nil
+    } catch { if generation == request && !Task.isCancelled { failure = error.localizedDescription } }
+  }
+}
+
+struct TicketForm: View {
+  let project: Project
+  let board: Board
+  let item: Ticket?
+  let saved: (Ticket) -> Void
+  @Environment(Desk.self) private var desk
+  @Environment(\.dismiss) private var dismiss
+  @State private var title = ""
+  @State private var bodyText = ""
+  @State private var severity = "moderate"
+  @State private var package = ""
+  @State private var ecosystem = "other"
+  @State private var affected = ""
+  @State private var patched = ""
+  @State private var busy = false
+  @State private var failure = ""
+  private var isDraft: Bool { board == .advisories && project.kind == .github }
+  private var button: String {
+    if item != nil { return "Save" }
+    if isDraft { return "Create draft" }
+    return board == .advisories ? "Create confidential issue" : "Create issue"
+  }
+
+  var body: some View {
+    NavigationStack {
+      Form {
+        Section(project.repo) {
+          TextField("Title", text: $title, axis: .vertical)
+          TextEditor(text: $bodyText).font(.body.monospaced()).frame(minHeight: 180).autocorrectionDisabled()
+        }
+        if isDraft && item == nil {
+          Section("Affected package") {
+            TextField("Package", text: $package)
+            TextField("Ecosystem", text: $ecosystem).textInputAutocapitalization(.never)
+            Picker("Severity", selection: $severity) {
+              ForEach(["low", "moderate", "high", "critical"], id: \.self) { Text($0) }
+            }
+            TextField("Affected versions", text: $affected)
+            TextField("Patched versions", text: $patched)
+          }
+        }
+        if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
+        Button(button) { commit() }.disabled(title.isEmpty || (isDraft && bodyText.isEmpty))
+      }.disabled(busy)
+      .navigationTitle(board == .advisories ? "Private report" : "Issue")
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar { Button("Cancel") { dismiss() }.disabled(busy) }
+      .interactiveDismissDisabled(busy || title != (item?.title ?? "") || bodyText != (item?.body ?? ""))
+      .onAppear { title = item?.title ?? ""; bodyText = item?.body ?? ""; package = project.repo }
+    }
+  }
+
+  private func commit() {
+    busy = true
+    Task {
+      defer { busy = false }
+      do {
+        let forge = try await desk.forge(project)
+        if let item {
+          if board == .advisories { try await forge.editDraft(item, title: title, description: bodyText) }
+          else { try await forge.update(item, title: title, body: bodyText) }
+          saved(item)
+        } else if board == .advisories {
+          saved(try await forge.draftAdvisory(title: title, description: bodyText, severity: severity,
+            package: package, ecosystem: ecosystem, affected: affected, patched: patched))
+        } else { saved(try await forge.create(title: title, body: bodyText)) }
+        dismiss()
+      } catch { failure = error.localizedDescription }
+    }
+  }
+}
