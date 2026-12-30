@@ -8,6 +8,16 @@ public struct TicketActivity: Codable, Identifiable, Sendable {
   public var read: Bool
 }
 
+public struct ReleaseActivity: Codable, Identifiable, Sendable {
+  public let id: UUID
+  public let tag: String
+  public let name: String
+  public let date: Date
+  public let url: URL?
+  public let prerelease: Bool
+  public var read: Bool
+}
+
 public struct RepositoryActivity: Codable, Sendable {
   struct Version: Codable, Sendable {
     let head: String?
@@ -17,6 +27,7 @@ public struct RepositoryActivity: Codable, Sendable {
   private var versions: [String: Version] = [:]
   public private(set) var checked: Date?
   public var notices: [TicketActivity] = []
+  public var releases: [ReleaseActivity]?
 
   public init() {}
 
@@ -58,6 +69,27 @@ public struct RepositoryActivity: Codable, Sendable {
 }
 
 extension Forge {
+  /// An empty baseline is distinct from a repository we have never checked.
+  public func releases(since previous: [ReleaseActivity]?) async throws -> [ReleaseActivity] {
+    let path = kind == .gitea ? "releases?limit=30" : "releases?per_page=30"
+    let data = try await send(path)
+    guard let rows = try JSONSerialization.jsonObject(with: data) as? [Object] else {
+      throw ForgeError.invalidResponse
+    }
+    let now = Date()
+    return rows.compactMap { row in
+      guard row["draft"] as? Bool != true, let tag = row["tag_name"] as? String,
+        let stamp = row[gitlab ? "released_at" : "published_at"] as? String,
+        let date = RepositoryActivity.date(stamp), date <= now else { return nil }
+      let old = previous?.first { $0.tag == tag && $0.date == date }
+      let link = gitlab ? (row["_links"] as? Object)?["self"] : row["html_url"]
+      let url = (link as? String).flatMap(URL.init(string:))
+      return ReleaseActivity(id: old?.id ?? UUID(), tag: tag, name: row["name"] as? String ?? "",
+        date: date, url: url?.scheme == "https" ? url : nil, prerelease: row["prerelease"] as? Bool == true,
+        read: old?.read ?? (previous == nil))
+    }
+  }
+
   // GitHub's issues list includes PR discussion counts, while the pulls list supplies head SHAs.
   public func activity(since previous: RepositoryActivity = .init()) async throws -> RepositoryActivity {
     let now = Date()

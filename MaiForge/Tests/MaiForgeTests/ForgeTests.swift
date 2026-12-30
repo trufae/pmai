@@ -19,6 +19,8 @@ private final class Fixture: URLProtocol {
     case "https://api.github.com/repos/a/b/commits/0123456789012345678901234567890123456789"
       where request.value(forHTTPHeaderField: "Accept") == "application/vnd.github.diff":
       body = "diff --git a/test b/test"
+    case "https://api.github.com/repos/a/b/releases?per_page=30":
+      body = #"[{"tag_name":"v2","draft":true,"published_at":"2025-01-03T00:00:00Z"},{"tag_name":"v1","published_at":"2025-01-01T00:00:00Z"}]"#
     case "https://api.github.com/repos/a/b":
       body = request.httpMethod == "PATCH" ? #"{"description":"Updated"}"# :
         #"{"description":"Original","stargazers_count":12,"html_url":"https://github.com/a/b"}"#
@@ -198,6 +200,20 @@ private func fixture(_ kind: ForgeKind, project: String = "a/b") throws -> Forge
   let closed = try await forge.setClosed(true, for: release)
   #expect(closed.closed)
   try await forge.deleteMilestone(closed)
+}
+
+@Test func publishedReleaseNotifications() async throws {
+  let forge = try fixture(.github)
+  let baseline = try await forge.releases(since: nil)
+  #expect(baseline.map(\.tag) == ["v1"])
+  #expect(baseline.first?.read == true)
+  var new = try await forge.releases(since: [])
+  let first = try #require(new.first)
+  #expect(!first.read)
+  new[0].read = true
+  let next = try await forge.releases(since: new)
+  #expect(next.first?.id == first.id)
+  #expect(next.first?.read == true)
 }
 
 @Test func githubCommitDiff() async throws {
