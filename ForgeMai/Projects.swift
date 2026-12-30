@@ -26,7 +26,7 @@ struct ProjectLabel: View {
 struct SettingsView: View {
   enum Page: String, CaseIterable, Identifiable {
     var id: String { rawValue }
-    case app = "App", connections = "Connections", projects = "Projects"
+    case projects = "Projects", connections = "Connections", app = "App"
   }
 
   @State private var page: Page
