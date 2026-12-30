@@ -47,8 +47,13 @@ struct Workspace: View {
   var body: some View {
     VStack {
       if project.hostName.isEmpty && connection == nil {
-        ContentUnavailableView("Connect a pmai host", systemImage: "desktopcomputer",
-          description: Text("Add a machine in Settings, then edit this project to select its folder."))
+        ContentUnavailableView {
+          Label("Open a checkout", systemImage: "folder")
+        } description: {
+          Text("Link a project folder to browse files, changes and commits.")
+        } actions: {
+          LinkMachine(project: project)
+        }
       } else if let connection {
         Picker("Workspace", selection: $page) {
           Text("Files").tag(0)
@@ -70,7 +75,7 @@ struct Workspace: View {
         } description: { Text(failure) }
       } else { Color.clear.syncing(true) }
     }
-    .navigationTitle((cwd as NSString).lastPathComponent).navigationBarTitleDisplayMode(.inline)
+    .navigationTitle(cwd.isEmpty ? project.title : (cwd as NSString).lastPathComponent).navigationBarTitleDisplayMode(.inline)
     .toolbar {
       if let connection {
         Button("Chat", systemImage: "bubble.left") { chat = true }

@@ -37,6 +37,7 @@ struct ConnectionForm: View {
   @Environment(Desk.self) private var desk
   @Environment(\.dismiss) private var dismiss
   @State var connection: Connection
+  var select: ((Project) -> Void)? = nil
   @State private var token = ""
   @State private var link = ""
   @State private var scanning = false
@@ -100,7 +101,7 @@ struct ConnectionForm: View {
         }
       }
       .navigationDestination(isPresented: $saved) {
-        ConnectionBrowser(connection: connection, close: { dismiss() })
+        ConnectionBrowser(connection: connection, close: { dismiss() }, select: select)
       }
     }
   }

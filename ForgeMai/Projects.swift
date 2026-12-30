@@ -246,6 +246,17 @@ struct SettingsView: View {
   }
 }
 
+struct LinkMachine: View {
+  let project: Project
+  @State private var linking = false
+
+  var body: some View {
+    Button("Link a machine", systemImage: "desktopcomputer") { linking = true }
+      .buttonStyle(.borderedProminent)
+      .sheet(isPresented: $linking) { ProjectForm(project: project, linking: true) }
+  }
+}
+
 struct ProjectForm: View {
   @Environment(Desk.self) private var desk
   @Environment(\.dismiss) private var dismiss
@@ -262,6 +273,13 @@ struct ProjectForm: View {
   var body: some View {
     NavigationStack {
       Form {
+        if linking {
+          Section {
+            Text(project.title).font(.headline)
+          } footer: {
+            Text("Choose the folder for this repository on your machine, then save the link.")
+          }
+        }
         Section("Remote pmai") {
           if !project.hostName.isEmpty {
             LabeledContent("Machine", value: project.hostName)
@@ -278,71 +296,77 @@ struct ProjectForm: View {
             }
           }
           ForEach(desk.connections.filter { $0.kind == .machine }) { source in
-            Button("Choose folder on \(source.name)") { browsing = source }
+            Button("Choose folder on \(source.name)", systemImage: "folder") { browsing = source }
           }
-          if project.hostName.isEmpty && !desk.connections.contains(where: { $0.kind == .machine }) {
-            Text("Optional. Pair a machine in Settings to work with a checkout.").foregroundStyle(.secondary)
-          }
-        }
-        Section("Repository") {
-          if project.followsOrigin == true && !project.repo.isEmpty {
-            Text("Linked from Git origin").foregroundStyle(.secondary)
-            Button("Unlink repository") {
-              project.repo = ""
-              project.accountID = nil
-              project.followsOrigin = false
-            }
-          }
-          if project.repo.isEmpty && !project.hostName.isEmpty {
-            Toggle("Link GitHub from Git origin", isOn: Binding(get: { project.detectsOrigin },
-              set: { project.followsOrigin = $0 }))
-          }
-          if !hasRepo {
-            ForEach(desk.connections.filter { $0.kind == .github }) { source in
-              Button("Browse \(source.name)") { browsing = source }
-            }
-          }
-          Picker("Service", selection: $project.kind) {
-            ForEach(ForgeKind.allCases, id: \.self) { Text($0.rawValue) }
-          }
-          .disabled(hasRepo)
-          .onChange(of: project.kind) { project.server = project.kind.defaultServer }
-          TextField("HTTPS server", text: $project.server).keyboardType(.URL)
-            .disabled(hasRepo)
-            .onChange(of: project.server) { keys.token = ""; if !github { project.accountID = nil } }
-          TextField("owner/repository", text: $project.repo)
-            .disabled(hasRepo)
-          if github {
-            Picker("Authentication", selection: $project.accountID) {
-              Text("Project token or public").tag(nil as UUID?)
-              ForEach(desk.connections.filter { $0.kind == .github }) { Text($0.name).tag(Optional($0.id)) }
+          if project.hostName.isEmpty {
+            Button("Pair a pmai machine", systemImage: "qrcode.viewfinder") {
+              pairing = Connection(kind: .machine, name: "")
             }
           }
         }
-        if project.accountID == nil && !project.repo.isEmpty {
-          TokenField(token: $keys.token, github: github)
+        if !linking {
+          Section("Repository") {
+            if project.followsOrigin == true && !project.repo.isEmpty {
+              Text("Linked from Git origin").foregroundStyle(.secondary)
+              Button("Unlink repository") {
+                project.repo = ""
+                project.accountID = nil
+                project.followsOrigin = false
+              }
+            }
+            if project.repo.isEmpty && !project.hostName.isEmpty {
+              Toggle("Link GitHub from Git origin", isOn: Binding(get: { project.detectsOrigin },
+                set: { project.followsOrigin = $0 }))
+            }
+            if !hasRepo {
+              ForEach(desk.connections.filter { $0.kind == .github }) { source in
+                Button("Browse \(source.name)") { browsing = source }
+              }
+            }
+            Picker("Service", selection: $project.kind) {
+              ForEach(ForgeKind.allCases, id: \.self) { Text($0.rawValue) }
+            }
+            .disabled(hasRepo)
+            .onChange(of: project.kind) { project.server = project.kind.defaultServer }
+            TextField("HTTPS server", text: $project.server).keyboardType(.URL)
+              .disabled(hasRepo)
+              .onChange(of: project.server) { keys.token = ""; if !github { project.accountID = nil } }
+            TextField("owner/repository", text: $project.repo)
+              .disabled(hasRepo)
+            if github {
+              Picker("Authentication", selection: $project.accountID) {
+                Text("Project token or public").tag(nil as UUID?)
+                ForEach(desk.connections.filter { $0.kind == .github }) { Text($0.name).tag(Optional($0.id)) }
+              }
+            }
+          }
+          if project.accountID == nil && !project.repo.isEmpty {
+            TokenField(token: $keys.token, github: github)
+          }
         }
         if !errorText.isEmpty { Text(errorText).foregroundStyle(.red) }
       }
       .disabled(loading || saving)
       .textInputAutocapitalization(.never).autocorrectionDisabled()
-      .navigationTitle(editing ? "Edit project" : "New project").navigationBarTitleDisplayMode(.inline)
+      .navigationTitle(linking ? "Link a machine" : editing ? "Edit project" : "New project").navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(saving) }
         ToolbarItem(placement: .confirmationAction) {
-          Button("Save") { save() }.disabled(loading || saving || (project.repo.isEmpty && project.hostName.isEmpty))
+          Button("Save") { save() }.disabled(loading || saving || ((linking || project.repo.isEmpty) && project.hostName.isEmpty))
         }
       }
       .interactiveDismissDisabled(saving)
+      .sheet(item: $pairing) { source in
+        ConnectionForm(connection: source) { selected in
+          selectFolder(selected)
+          pairing = nil
+        }
+      }
       .sheet(item: $browsing) { source in
         NavigationStack {
           ConnectionBrowser(connection: source, close: { browsing = nil }) { selected in
             if source.kind == .machine {
-              project.machineID = source.id
-              project.hostName = source.name
-              project.cwd = selected.cwd
-              project.folderName = selected.folderName
-              keys.host = nil
+              selectFolder(selected)
             } else {
               project.kind = .github
               project.server = ForgeKind.github.defaultServer
@@ -360,6 +384,14 @@ struct ProjectForm: View {
         } catch { errorText = error.localizedDescription }
       }
     }
+  }
+
+  private func selectFolder(_ selected: Project) {
+    project.machineID = selected.machineID
+    project.hostName = selected.hostName
+    project.cwd = selected.cwd
+    project.folderName = selected.folderName
+    keys.host = nil
   }
 
   private func save() {
@@ -383,7 +415,9 @@ struct ProjectForm: View {
           project.followsOrigin = false
         }
         keys.token = project.accountID == nil ? keys.token.trimmingCharacters(in: .whitespacesAndNewlines) : ""
+        let previous = desk.tab
         try await desk.put(project, credentials: keys)
+        if linking { desk.tab = previous }
         dismiss()
       } catch { errorText = error.localizedDescription }
     }

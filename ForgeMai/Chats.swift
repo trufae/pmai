@@ -54,9 +54,16 @@ struct Chats: View {
           }
         }
       }
-      if !offline && !loading && local.isEmpty && remote.isEmpty {
-        ContentUnavailableView("No conversations", systemImage: "bubble.left.and.bubble.right",
-          description: Text(project.hostName.isEmpty ? "Link a machine in Settings to chat with pmai." : "Start a chat in this project."))
+      if !offline && !loading && failure.isEmpty && local.isEmpty && remote.isEmpty {
+        ContentUnavailableView {
+          Label("Project chats", systemImage: "bubble.left.and.bubble.right")
+        } description: {
+          if project.hostName.isEmpty { Text("Link a project folder to chat with pmai.") }
+        } actions: {
+          if project.hostName.isEmpty { LinkMachine(project: project) }
+          else { Button("Start a chat") { composing = true }.buttonStyle(.borderedProminent) }
+        }
+        .listRowSeparator(.hidden)
       }
     }
     .listStyle(.plain)

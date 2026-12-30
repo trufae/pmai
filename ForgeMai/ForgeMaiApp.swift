@@ -82,6 +82,7 @@ struct Credentials: Codable {
       if screen == "welcome" { return }
       snapshot = Snapshot(projects: [project], current: project.id)
       switch screen {
+      case "link": tab = .code
       case "tasks": tab = .tasks
       case "chats": tab = .chats
       case "files":
