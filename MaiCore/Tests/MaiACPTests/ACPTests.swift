@@ -1772,6 +1772,15 @@ func acpAgentProfiles() async throws {
       try await profiles(id, ["action": .string("save"), "creating": .bool(creating),
         "agent": try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(agent))])
     }
+    let edit: [String: JSONValue] = [
+      "action": .string("instructions"), "agentId": .string(main.id),
+      "previous": .string(main.instructions), "instructions": .string("Only in this chat"),
+    ]
+    #expect(try await profiles(id, edit).current.instructions == "Only in this chat")
+    #expect(try await profiles(id).current.instructions == "Only in this chat")
+    #expect(try await profiles(other).current == main)
+    #expect(try MaiConfiguration.load(from: url).agents.first { $0.id == main.id } == main)
+    await #expect(throws: JSONRPCError.self) { _ = try await profiles(id, edit) }
     var custom = main
     custom.id = "custom"
     custom.displayName = "Research"

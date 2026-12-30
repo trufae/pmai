@@ -1331,6 +1331,21 @@ public actor ACPServer {
     if action == "list" {
       document = try ConfigurationDocument(url: document.url, initialData: document.configuration.encoded())
       profileDocument = document
+    } else if action == "instructions" {
+      var definition = saved.definition ?? agent
+      guard fields["agentId"]?.stringValue == definition.id,
+        fields["previous"]?.stringValue == definition.instructions,
+        let instructions = fields["instructions"]?.stringValue else {
+        throw JSONRPCError.invalidParams("The agent or prompt changed. Reopen chat settings.")
+      }
+      definition.instructions = instructions
+      definition.systemPrompt = nil
+      let history = saved.transcript.drop(while: { $0.role == .system || $0.role == .developer })
+      saved.transcript = AgentChat.initialHistory(for: definition) + history
+      saved.definition = definition
+      saved.updatedAt = Date()
+      try await save(saved)
+      sessions[id]?.saved = saved
     } else {
       let previous = document.configuration
       var configuration = previous
@@ -1374,7 +1389,8 @@ public actor ACPServer {
         sessions[id]?.saved = saved
       }
     }
-    let snapshot = ACPAgentProfiles(agents: document.configuration.agents, current: saved.definition ?? agent)
+    let snapshot = ACPAgentProfiles(agents: document.configuration.agents, current: saved.definition ?? agent,
+      canEditSessionInstructions: true)
     let options = await configurationOptions(for: snapshot.current,
       toolsEnabled: saved.toolsEnabled ?? true, reviewTools: saved.reviewTools ?? false)
     return .object([

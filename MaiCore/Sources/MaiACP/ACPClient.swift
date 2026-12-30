@@ -796,6 +796,20 @@ public actor ACPClient {
       fields["action"] = .string("delete")
       fields["agentId"] = .string(id)
     }
+    return try await requestProfiles(peer, fields: fields)
+  }
+
+  public func setSessionInstructions(_ instructions: String, replacing agent: AgentDefinition) async throws -> ACPAgentProfiles {
+    guard supportsAgentProfiles, sessionLoaded, let sessionID, let peer else {
+      throw JSONRPCError.invalidParams("This host does not support editing agent profiles")
+    }
+    return try await requestProfiles(peer, fields: [
+      "sessionId": .string(sessionID), "action": .string("instructions"), "agentId": .string(agent.id),
+      "previous": .string(agent.instructions), "instructions": .string(instructions),
+    ])
+  }
+
+  private func requestProfiles(_ peer: JSONRPCPeer, fields: [String: JSONValue]) async throws -> ACPAgentProfiles {
     let result = try await peer.request("_pmai/session/profiles", params: .object(fields), timeout: 30)
     sessionOptions = RemoteSessionOption.parse(result.objectValue?["configOptions"])
     return try JSONDecoder().decode(ACPAgentProfiles.self,
