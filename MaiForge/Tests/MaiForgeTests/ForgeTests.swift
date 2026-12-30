@@ -207,6 +207,17 @@ private func fixture(_ kind: ForgeKind, project: String = "a/b") throws -> Forge
   try await forge.setLabel(RepositoryLabel(id: 1, name: "needs review/ui"), on: item, enabled: false)
 }
 
+@Test func postedTimeIgnoresLaterActivityAndPrivateDraftAge() throws {
+  let forge = try fixture(.github)
+  let issue = try forge.ticket(["number": 5, "title": "Crash", "created_at": "2026-01-01T10:00:00.000Z",
+    "updated_at": "2026-01-04T10:00:00Z"], board: .issues)
+  let report = try forge.ticket(["ghsa_id": "GHSA-2345-6789-cfgh", "summary": "Fix",
+    "created_at": "2025-12-01T10:00:00Z", "published_at": "2026-01-01T10:00:00Z"], board: .advisories)
+  let posted = try Date("2026-01-01T10:00:00Z", strategy: .iso8601)
+  #expect(issue.postedAt == posted)
+  #expect(report.postedAt == posted)
+}
+
 @Test func distinguishCommitsCommentsAndNewIssues() throws {
   let forge = try fixture(.github)
   func pr(_ revision: String, _ comments: Int) throws -> Ticket {

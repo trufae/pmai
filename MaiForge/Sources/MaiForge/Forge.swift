@@ -53,6 +53,8 @@ public struct Ticket: Identifiable, Hashable, Codable, Sendable {
   public var labels: [String]?
   public var milestone: Milestone? = nil
   public let createdAt: String?
+  public var publishedAt: Date? = nil
+  public var postedAt: Date? { publishedAt ?? createdAt.flatMap(RepositoryActivity.date) }
   public let updatedAt: String?
   public let comments: Int?
   public let additions: Int?
@@ -321,7 +323,9 @@ public struct Forge: Sendable {
       severity: row["severity"] as? String,
       labels: row["labels"] as? [String] ?? (row["labels"] as? [Object])?.compactMap { $0["name"] as? String },
       milestone: try (row["milestone"] as? Object).map(milestone),
-      createdAt: row["created_at"] as? String, updatedAt: row["updated_at"] as? String,
+      createdAt: row["created_at"] as? String,
+      publishedAt: advisory ? (row["published_at"] as? String).flatMap(RepositoryActivity.date) : nil,
+      updatedAt: row["updated_at"] as? String,
       comments: (row[gitlab ? "user_notes_count" : "comments"] as? Int).map {
         $0 + (board == .pulls && kind == .github ? row["review_comments"] as? Int ?? 0 : 0)
       },
