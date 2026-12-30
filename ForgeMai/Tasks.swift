@@ -52,6 +52,11 @@ struct TaskComposer: View {
               Button("Minimize conversation", systemImage: "chevron.down") { dismiss() }
             }
           }
+          .safeAreaInset(edge: .bottom, spacing: 0) {
+            KeyboardAccessory { typing in
+              if typing && desk.current != nil { ChatKeyboardTabs { dismiss() } }
+            }
+          }
       } else if chat {
         VStack(alignment: .leading, spacing: 12) {
           Label(project.hostName, systemImage: "desktopcomputer").font(.headline)
@@ -628,6 +633,39 @@ private struct ChatMessageContent: View, Equatable {
     } else {
       MarkdownBubble(role: role, text: text, streaming: streaming)
     }
+  }
+}
+
+private struct ChatKeyboardTabs: View {
+  @Environment(Desk.self) private var desk
+  let minimize: () -> Void
+
+  var body: some View {
+    HStack(spacing: 0) {
+      if desk.current?.repo.isEmpty == false {
+        shortcut(.inbox, "Repository", "book.closed")
+      }
+      shortcut(.code, "Code", "chevron.left.forwardslash.chevron.right")
+      shortcut(.chats, "Chats", "bubble.left.and.bubble.right")
+      shortcut(.notifications, "Alerts", "bell")
+    }
+    .labelStyle(.iconOnly)
+    .buttonStyle(.plain)
+    .frame(maxWidth: 420)
+    .floatingSurface()
+    .padding(.horizontal, 12).padding(.bottom, 4)
+  }
+
+  private func shortcut(_ tab: WorkTab, _ title: String, _ symbol: String) -> some View {
+    Button {
+      UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+      minimize()
+      desk.tab = tab
+    } label: {
+      Label(title, systemImage: symbol)
+        .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+        .foregroundStyle(desk.tab == tab ? Color.accentColor : Color.primary)
+    }.accessibilityIdentifier("chat.keyboard." + title)
   }
 }
 
