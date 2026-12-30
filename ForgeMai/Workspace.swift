@@ -164,6 +164,7 @@ struct Editor: View {
       if version != nil || dirty {
         ZStack {
           SourceText(text: $text, path: path, size: zoom.size, editing: editing && !saving && !preview, line: line)
+            .ignoresSafeArea(.container, edges: .vertical)
             .opacity(preview ? 0 : 1).allowsHitTesting(!preview).accessibilityHidden(preview)
           if preview { MarkdownFilePreview(text: text, size: zoom.size) }
         }
@@ -171,6 +172,8 @@ struct Editor: View {
       } else if failure.isEmpty { ProgressView("Loading file…") }
     }
     .navigationTitle((path as NSString).lastPathComponent).navigationBarTitleDisplayMode(.inline)
+    .toolbarBackground(.ultraThinMaterial, for: .navigationBar, .tabBar)
+    .toolbarBackground(.visible, for: .navigationBar, .tabBar)
     .workspaceSwipes(.code, enabled: !editing && !preview)
     .navigationBarBackButtonHidden(dirty || saving)
     .toolbar {

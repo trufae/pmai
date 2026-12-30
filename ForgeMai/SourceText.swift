@@ -27,6 +27,7 @@ struct SourceText: UIViewRepresentable {
     view.smartInsertDeleteType = .no
     view.spellCheckingType = .no
     view.isFindInteractionEnabled = true
+    view.contentInsetAdjustmentBehavior = .always
     view.keyboardDismissMode = .interactive
     view.textContainerInset = UIEdgeInsets(top: 12, left: 48, bottom: 20, right: 8)
     view.text = text
