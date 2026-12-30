@@ -95,9 +95,35 @@ A remote pmai session may use tools and retain history. A shared provider
 receives a text-only request. **Replace draft** applies the suggestion
 locally. Review your edits before saving, posting or sending.
 
+## GitHub CI, releases and sharing
+
+Open the box menu in **Inbox**, or open **Project Details**, to choose
+**CI runs** or **Releases**. Pick a workflow run to see its jobs and
+download available artifacts as ZIP files. Tap a job for its raw log.
+Search finds matching rows, with arrows for the previous and next hits.
+Pinch to resize. Repeated failures, warnings and XX markers are highlighted.
+Long lines are split into display chunks around 2 KiB. Searches stay within
+a chunk. The retry button asks before rerunning a job and its dependents.
+Use [Actions read access](https://docs.github.com/en/rest/actions/workflow-jobs)
+for private runs and logs and [Actions write access](https://docs.github.com/en/rest/actions/workflow-runs#re-run-a-job-from-a-workflow-run)
+for retries.
+
+Open a release to read its notes or save an asset to Files. Tap the pencil
+to write Markdown or append generated changes since an optional previous
+tag. Preview the combined text before saving. Generating notes only updates
+your draft. To save release notes, grant [Contents write access](https://docs.github.com/en/rest/releases/releases#update-a-release).
+
+Long press a PR, issue, commit or tracked file to share its link. PR and
+issue details also have Share in the menu. The commit and file viewers
+use the share icon. File links point to the checkout commit. Local edits
+are excluded and unpushed commits must reach GitHub before links work.
+
 ## Notifications, labels and milestones
 
-**Alerts** shows agent results from ForgeMai tasks across saved projects.
+**Alerts** shows activity across saved projects. Swipe or tap to filter
+by **Chats**, **Issues**, **PRs** or **Releases**. Chats shows completed
+and stopped ForgeMai tasks. Releases tracks the latest 30 releases from
+each repository, excluding drafts. The first check marks them as read.
 Open an entry to see the run or ticket. Tap the title to filter by project
 or use the filter button for **Unread only**. Tap the floating magnifier
 to search. The checkmark asks for confirmation before marking the matching
