@@ -1,0 +1,49 @@
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+import Testing
+@testable import MaiForge
+
+private final class Fixture: URLProtocol, @unchecked Sendable {
+  override class func canInit(with request: URLRequest) -> Bool { true }
+  override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+  override func stopLoading() {}
+  override func startLoading() {
+    let url = request.url!
+    let body: String
+    switch url.absoluteString {
+    case "https://api.github.com/repos/a/b/issues?state=open&page=1&per_page=30":
+      body = #"[{"number":1,"title":"Bug"},{"number":2,"title":"PR","pull_request":{}}]"#
+    case "https://example.org/api/v4/projects/a%2Fb%2Fc/issues?state=opened&confidential=true&page=1&per_page=30":
+      body = #"[{"iid":3,"title":"Private","confidential":true}]"#
+    case "https://example.org/api/v1/repos/a/b/pulls?state=open&page=1&limit=30":
+      body = #"[{"number":4,"title":"Patch","head":{"sha":"abc"}}]"#
+    default:
+      client?.urlProtocol(self, didFailWithError: ForgeError.invalidResponse)
+      return
+    }
+    client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: 200,
+      httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
+    client?.urlProtocol(self, didLoad: Data(body.utf8))
+    client?.urlProtocolDidFinishLoading(self)
+  }
+}
+
+private func fixture(_ kind: ForgeKind, project: String = "a/b") throws -> Forge {
+  let config = URLSessionConfiguration.ephemeral
+  config.protocolClasses = [Fixture.self]
+  return try Forge(kind, server: kind == .github ? kind.defaultServer : "https://example.org",
+    project: project, session: URLSession(configuration: config))
+}
+
+@Test func distinctQueues() async throws {
+  let issues = try await fixture(.github).list(.issues)
+  #expect(issues.items.map(\.id) == ["1"])
+  let reports = try await fixture(.gitlab, project: "a/b/c").list(.advisories)
+  #expect(reports.items.first?.id == "3")
+  let gitea = try fixture(.gitea)
+  #expect(!gitea.boards.contains(.advisories))
+  let pulls = try await gitea.list(.pulls)
+  #expect(pulls.items.first?.revision == "abc")
+}

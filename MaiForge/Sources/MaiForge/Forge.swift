@@ -1,0 +1,234 @@
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+public enum ForgeKind: String, Codable, CaseIterable, Sendable {
+  case github = "GitHub", gitlab = "GitLab", gitea = "Gitea"
+
+  public var defaultServer: String {
+    switch self {
+    case .github: "https://github.com"
+    case .gitlab: "https://gitlab.com"
+    case .gitea: "https://gitea.com"
+    }
+  }
+}
+
+public enum Board: String, Codable, CaseIterable, Sendable {
+  case pulls = "Pull requests", issues = "Issues", advisories = "Advisories"
+}
+
+public struct Ticket: Identifiable, Hashable, Codable, Sendable {
+  public let id: String
+  public let board: Board
+  public let title: String
+  public let body: String
+  public let author: String
+  public let state: String
+  public let url: URL?
+  public let revision: String?
+  public let severity: String?
+}
+
+public struct Reply: Identifiable, Sendable {
+  public let id: String
+  public let author: String
+  public let body: String
+  public let location: String?
+}
+
+public struct Page<Element: Sendable>: Sendable {
+  public let items: [Element]
+  public let hasMore: Bool
+}
+
+public enum ForgeError: LocalizedError {
+  case invalidProject, unsupported, invalidResponse, changed, http(Int)
+
+  public var errorDescription: String? {
+    switch self {
+    case .invalidProject: "Enter an HTTPS server and an owner/repository path."
+    case .unsupported: "This operation is unavailable on this server."
+    case .invalidResponse: "The server returned an unexpected response."
+    case .changed: "The pull request changed. Reload the diff before reviewing."
+    case .http(let code): "Forge request failed (HTTP \(code)). Check the project and token permissions."
+    }
+  }
+}
+
+private final class NoRedirect: NSObject, URLSessionTaskDelegate {
+  func urlSession(_ session: URLSession, task: URLSessionTask,
+    willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+    completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+    completionHandler(nil)
+  }
+}
+
+typealias Object = [String: Any]
+
+public struct Forge: Sendable {
+  public let kind: ForgeKind
+  public let project: String
+  private let root: String
+  private let token: String
+  private let session: URLSession
+  var gitlab: Bool { kind == .gitlab }
+  public var boards: [Board] { kind == .gitea ? [.pulls, .issues] : Board.allCases }
+
+  public init(_ kind: ForgeKind, server: String, project: String, token: String = "",
+    session: URLSession = .shared) throws {
+    let names = project.components(separatedBy: "/")
+    let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_."))
+    guard let parts = URLComponents(string: server), parts.scheme == "https",
+      let host = parts.host, !host.isEmpty, parts.user == nil, parts.password == nil,
+      parts.query == nil, parts.fragment == nil, parts.path == "" || parts.path == "/",
+      names.count >= 2, kind == .gitlab || names.count == 2,
+      names.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." &&
+        $0.rangeOfCharacter(from: allowed.inverted) == nil }),
+      let encoded = project.addingPercentEncoding(withAllowedCharacters: allowed)
+    else { throw ForgeError.invalidProject }
+    let origin = server.hasSuffix("/") ? String(server.dropLast()) : server
+    let path = encoded.replacingOccurrences(of: "%2F", with: "/")
+    switch kind {
+    case .github:
+      let api = origin == "https://github.com" ? "https://api.github.com" : origin + "/api/v3"
+      root = api + "/repos/" + path
+    case .gitlab: root = origin + "/api/v4/projects/" + encoded
+    case .gitea: root = origin + "/api/v1/repos/" + path
+    }
+    self.kind = kind
+    self.project = project
+    self.token = token
+    self.session = session
+  }
+
+  func route(_ board: Board, _ id: String? = nil) throws -> String {
+    guard boards.contains(board) else { throw ForgeError.unsupported }
+    let base = switch board {
+    case .issues: "issues"
+    case .pulls: gitlab ? "merge_requests" : "pulls"
+    case .advisories: gitlab ? "issues" : "security-advisories"
+    }
+    guard let id else { return base }
+    guard !id.isEmpty, id.utf8.allSatisfy({ (48...57).contains($0) ||
+      (board == .advisories && !gitlab && ((65...90).contains($0) || (97...122).contains($0) || $0 == 45)) })
+    else { throw ForgeError.invalidResponse }
+    return base + "/" + id
+  }
+
+  func send(_ path: String, _ method: String = "GET", _ body: Object? = nil,
+    accept: String = "application/json") async throws -> Data {
+    guard let url = URL(string: root + "/" + path) else { throw ForgeError.invalidProject }
+    var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+    request.httpMethod = method
+    request.httpShouldHandleCookies = false
+    request.setValue(accept, forHTTPHeaderField: "Accept")
+    if !token.isEmpty {
+      if gitlab { request.setValue(token, forHTTPHeaderField: "PRIVATE-TOKEN") }
+      else { request.setValue((kind == .gitea ? "token " : "Bearer ") + token, forHTTPHeaderField: "Authorization") }
+    }
+    if let body {
+      request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+      request.httpBody = try JSONSerialization.data(withJSONObject: body)
+    }
+    let (data, response) = try await session.data(for: request, delegate: NoRedirect())
+    guard let http = response as? HTTPURLResponse else { throw ForgeError.invalidResponse }
+    guard (200..<300).contains(http.statusCode) else { throw ForgeError.http(http.statusCode) }
+    return data
+  }
+
+  func object(_ data: Data) throws -> Object {
+    guard let value = try JSONSerialization.jsonObject(with: data) as? Object else { throw ForgeError.invalidResponse }
+    return value
+  }
+
+  func rows(_ path: String, page: Int) async throws -> [Object] {
+    let count = kind == .gitea ? "limit" : "per_page"
+    let join = path.contains("?") ? "&" : "?"
+    let data = try await send("\(path)\(join)page=\(max(1, page))&\(count)=30")
+    guard let rows = try JSONSerialization.jsonObject(with: data) as? [Object] else { throw ForgeError.invalidResponse }
+    return rows
+  }
+
+  func author(_ row: Object) -> String {
+    let user = (row["user"] ?? row["author"] ?? row["publisher"]) as? Object
+    return (user?["login"] ?? user?["username"]) as? String ?? ""
+  }
+
+  func ticket(_ row: Object, board: Board) throws -> Ticket {
+    let advisory = board == .advisories && !gitlab
+    let id = advisory ? row["ghsa_id"] as? String : (row[gitlab ? "iid" : "number"] as? NSNumber)?.stringValue
+    guard let id, let title = row[advisory ? "summary" : "title"] as? String else { throw ForgeError.invalidResponse }
+    _ = try route(board, id)
+    if gitlab && board == .advisories && row["confidential"] as? Bool != true { throw ForgeError.invalidResponse }
+    let url = (row[gitlab ? "web_url" : "html_url"] as? String).flatMap(URL.init(string:))
+    let head = row["head"] as? Object
+    return Ticket(id: id, board: board, title: title,
+      body: row[gitlab || advisory ? "description" : "body"] as? String ?? "",
+      author: author(row), state: row["state"] as? String ?? "",
+      url: url?.scheme == "https" ? url : nil,
+      revision: (head?["sha"] ?? row["sha"]) as? String, severity: row["severity"] as? String)
+  }
+
+  public func list(_ board: Board, page: Int = 1, closed: Bool = false) async throws -> Page<Ticket> {
+    var path = try route(board)
+    if board != .advisories || gitlab {
+      path += "?state=" + (closed ? "closed" : (gitlab ? "opened" : "open"))
+      if gitlab && board != .pulls { path += "&confidential=" + (board == .advisories ? "true" : "false") }
+      if kind == .gitea && board == .issues { path += "&type=issues" }
+    }
+    let values = try await rows(path, page: page)
+    let items = try values.compactMap { row -> Ticket? in
+      if board == .issues && (row["pull_request"] is Object || row["confidential"] as? Bool == true) { return nil }
+      return try ticket(row, board: board)
+    }
+    return Page(items: items, hasMore: values.count == 30)
+  }
+
+  public func detail(_ item: Ticket) async throws -> Ticket {
+    try ticket(object(await send(route(item.board, item.id))), board: item.board)
+  }
+
+  public func create(title: String, body: String, confidential: Bool = false) async throws -> Ticket {
+    var fields: Object = ["title": title, gitlab ? "description" : "body": body]
+    if confidential {
+      guard gitlab else { throw ForgeError.unsupported }
+      fields["confidential"] = true
+    }
+    return try ticket(object(await send("issues", "POST", fields)), board: confidential ? .advisories : .issues)
+  }
+
+  public func update(_ item: Ticket, title: String, body: String, closed: Bool? = nil) async throws {
+    guard item.board != .advisories || gitlab else { throw ForgeError.unsupported }
+    var fields: Object = ["title": title, gitlab ? "description" : "body": body]
+    if let closed {
+      if gitlab { fields["state_event"] = closed ? "close" : "reopen" }
+      else { fields["state"] = closed ? "closed" : "open" }
+    }
+    _ = try await send(route(item.board, item.id), gitlab ? "PUT" : "PATCH", fields)
+  }
+
+  func discussion(_ item: Ticket) throws -> String {
+    guard item.board != .advisories || gitlab else { throw ForgeError.unsupported }
+    return try route(gitlab ? item.board : .issues, item.id) + (gitlab ? "/notes" : "/comments")
+  }
+
+  public func replies(_ item: Ticket, page: Int = 1) async throws -> Page<Reply> {
+    let values = try await rows(discussion(item), page: page)
+    return Page(items: try values.map { try reply($0) }, hasMore: values.count == 30)
+  }
+
+  func reply(_ row: Object) throws -> Reply {
+    guard let id = row["id"] as? NSNumber else { throw ForgeError.invalidResponse }
+    let position = row["position"] as? Object
+    let path = (row["path"] ?? position?["new_path"]) as? String
+    let line = (row["line"] ?? position?["new_line"]) as? NSNumber
+    return Reply(id: id.stringValue, author: author(row), body: row["body"] as? String ?? "",
+      location: path.map { $0 + (line.map { ":\($0)" } ?? "") })
+  }
+
+  public func comment(_ item: Ticket, body: String) async throws {
+    _ = try await send(discussion(item), "POST", ["body": body])
+  }
+}
