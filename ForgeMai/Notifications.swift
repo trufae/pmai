@@ -138,12 +138,7 @@ struct NotificationsView: View {
       if let entry = desk.notices.first(where: { $0.id == id }) {
         Group {
           if let release = entry.release {
-            List {
-              Text(title(entry)).font(.title2.bold())
-              LabeledContent("Tag", value: release.tag)
-              LabeledContent("Published", value: release.date.formatted())
-              if let url = release.url { Link("Open release notes", destination: url) }
-            }.listStyle(.plain).navigationTitle(entry.project.title)
+            ReleaseFromAlert(project: entry.project, tag: release.tag, url: release.url)
           } else if let run = entry.run {
             RunDetail(project: entry.project, run: run)
           } else if let ticket = entry.ticket {

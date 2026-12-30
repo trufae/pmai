@@ -22,7 +22,7 @@ struct Releases: View {
       }
       ForEach(matches) { release in
         NavigationLink {
-          ReleaseDetail(project: project, release: release) { updated in
+          ReleaseDetail(project: project, release: ReleaseContent(release)) { updated in
             if let i = items.firstIndex(where: { $0.id == updated.id }) { items[i] = updated }
           }
         } label: {
@@ -72,10 +72,53 @@ struct Releases: View {
   }
 }
 
+struct ReleaseFromAlert: View {
+  let project: Project
+  let tag: String
+  let url: URL?
+  @Environment(Desk.self) private var desk
+  @State private var content: ReleaseContent?
+  @State private var failure = ""
+
+  var body: some View {
+    if let content {
+      ReleaseDetail(project: project, release: content, fallbackURL: url)
+    } else {
+      Group {
+        if failure.isEmpty { Color.clear.syncing(true) }
+        else {
+          ContentUnavailableView {
+            Label("Release unavailable", systemImage: "tag")
+          } description: {
+            Text(failure)
+          } actions: {
+            Button("Retry") { Task { await load() } }
+          }
+        }
+      }
+      .navigationTitle(tag).navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .topBarTrailing) {
+          if let url { ShareLink(item: url) }
+        }
+      }
+      .task { await load() }
+    }
+  }
+
+  private func load() async {
+    failure = ""
+    do {
+      content = try await desk.forge(project).release(tag: tag)
+    } catch { if !Task.isCancelled { failure = error.localizedDescription } }
+  }
+}
+
 private struct ReleaseDetail: View {
   let project: Project
-  @State var release: GitHubRelease
-  let saved: (GitHubRelease) -> Void
+  @State var release: ReleaseContent
+  var fallbackURL: URL? = nil
+  var saved: (GitHubRelease) -> Void = { _ in }
   @Environment(Desk.self) private var desk
   @State private var editing = false
   @State private var text = ""
@@ -86,26 +129,39 @@ private struct ReleaseDetail: View {
 
   var body: some View {
     List {
-      if let name = release.name { Text(name).font(.title2.bold()) }
-      if !release.assets.isEmpty {
-        Section("Assets") {
-          ForEach(release.assets) { asset in
+      if let name = release.name, !name.isEmpty, name != release.tag {
+        Text(name).font(.title2.bold())
+      }
+      if let date = release.published {
+        LabeledContent("Published", value: date.formatted(date: .abbreviated, time: .omitted))
+          .font(.subheadline).foregroundStyle(.secondary)
+      }
+      Section("Release notes") {
+        if let body = release.body, !body.isEmpty {
+          MarkdownBody(text: body, size: zoom.size).simultaneousGesture(zoom.gesture)
+        } else {
+          Button("Write release notes", systemImage: "pencil", action: edit)
+        }
+      }
+      let assets = release.github?.assets ?? []
+      if !assets.isEmpty || !release.downloads.isEmpty {
+        Section("Downloads") {
+          ForEach(assets) { asset in
             AssetDownload(project: project, name: asset.name, size: asset.size) { try await $0.assetDownload(asset) }
+          }
+          ForEach(release.downloads.indices, id: \.self) { i in
+            let download = release.downloads[i]
+            Link(destination: download.url) { Label(download.name, systemImage: "arrow.down.circle") }
           }
         }
       }
-      Section("Release notes") {
-        MarkdownBody(text: release.body ?? "", size: zoom.size).simultaneousGesture(zoom.gesture)
-      }
     }
     .listStyle(.plain)
-    .navigationTitle(release.tag_name).navigationBarTitleDisplayMode(.inline)
+    .navigationTitle(release.tag).navigationBarTitleDisplayMode(.inline)
     .toolbar {
-      if let url = release.html_url { ShareLink(item: url) }
-      Button("Edit release notes", systemImage: "pencil") {
-        text = release.body ?? ""
-        failure = ""
-        editing = true
+      ToolbarItemGroup(placement: .topBarTrailing) {
+        Button("Edit release notes", systemImage: "pencil", action: edit)
+        if let url = release.url ?? fallbackURL { ShareLink(item: url) }
       }
     }
     .sheet(isPresented: $editing) {
@@ -114,15 +170,17 @@ private struct ReleaseDetail: View {
           Section {
             MarkdownEditor(project: project, title: "Release notes", text: $text, minimum: 260)
           }
-          Section("Changelog") {
-            TextField("Previous tag (optional)", text: $previous)
-              .autocorrectionDisabled().textInputAutocapitalization(.never)
-            Button("Append generated notes", systemImage: "text.append") { update(generate: true) }
+          if release.github != nil {
+            Section("Changelog") {
+              TextField("Previous tag (optional)", text: $previous)
+                .autocorrectionDisabled().textInputAutocapitalization(.never)
+              Button("Append generated notes", systemImage: "text.append") { update(generate: true) }
+            }
           }
           if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
         }
         .disabled(busy).syncing(busy)
-        .navigationTitle(release.tag_name).navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(release.tag).navigationBarTitleDisplayMode(.inline)
         .interactiveDismissDisabled(busy || text != (release.body ?? ""))
         .toolbar {
           ToolbarItem(placement: .cancellationAction) { Button("Cancel") { editing = false }.disabled(busy) }
@@ -134,6 +192,12 @@ private struct ReleaseDetail: View {
     }
   }
 
+  private func edit() {
+    text = release.body ?? ""
+    failure = ""
+    editing = true
+  }
+
   private func update(generate: Bool) {
     guard !busy else { return }
     busy = true
@@ -143,11 +207,11 @@ private struct ReleaseDetail: View {
       do {
         let forge = try await desk.forge(project)
         if generate {
-          let notes = try await forge.generateNotes(tag: release.tag_name, previous: previous)
+          let notes = try await forge.generateNotes(tag: release.tag, previous: previous)
           text += (text.isEmpty ? "" : "\n\n") + notes
         } else {
           release = try await forge.updateNotes(release, text: text)
-          saved(release)
+          if let updated = release.github { saved(updated) }
           editing = false
         }
       } catch { failure = error.localizedDescription }

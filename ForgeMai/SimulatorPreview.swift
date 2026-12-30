@@ -92,6 +92,8 @@ enum SimulatorPreview {
       case "readme": data = "# Editor\n\nRestore **cursor positions** across files.\n\n## Build\n\n```sh\nswift build\n```"
       case "milestones":
         data = #"[{"number":1,"title":"Editor 1.1","state":"open","due_on":"2027-01-21T23:59:59Z"},{"number":2,"title":"Initial release","state":"closed"}]"#
+      case "v1.2":
+        data = #"{"id":12,"tag_name":"v1.2","html_url":"https://github.com/example/editor/releases/tag/v1.2","name":"Editor 1.2","published_at":"2026-02-01T10:00:00Z","draft":false,"prerelease":false,"assets":[{"id":3,"name":"Editor.zip","size":2109813}],"body":"**What’s new**\n\n- Restore cursor positions when reopening a file.\n- Preserve indentation when pasting code."}"#
       case "releases":
         data = #"[{"id":12,"tag_name":"v1.2","name":"Editor 1.2","published_at":"2026-02-01T10:00:00Z","draft":false,"prerelease":false,"assets":[{"id":3,"name":"Editor.zip","size":2109813}],"body":"**Changes**"}]"#
       case "runs":

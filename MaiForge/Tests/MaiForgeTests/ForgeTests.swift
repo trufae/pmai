@@ -23,6 +23,12 @@ private final class Fixture: URLProtocol {
       body = "diff --git a/test b/test"
     case "https://api.github.com/repos/a/b/commits/0123456789012345678901234567890123456789":
       body = #"{"stats":{"additions":27,"deletions":3,"total":30}}"#
+    case "https://api.github.com/repos/a/b/releases/tags/build%2Fv1":
+      body = #"{"id":7,"tag_name":"build/v1","body":"**Ready**","draft":false,"prerelease":false,"assets":[{"id":3,"name":"Editor.zip","size":1024}]}"#
+    case "https://example.org/api/v4/projects/a%2Fb/releases/v1":
+      body = #"{"tag_name":"v1","description":"Fixes","assets":{"links":[{"name":"Editor.zip","url":"https://example.org/editor.zip"}]}}"#
+    case "https://example.org/api/v1/repos/a/b/releases/tags/v1":
+      body = #"{"id":7,"tag_name":"v1","body":"Fixes","assets":[{"name":"Editor.zip","browser_download_url":"https://example.org/editor.zip"}]}"#
     case "https://api.github.com/repos/a/b/releases?per_page=30&page=1":
       body = #"[{"id":7,"tag_name":"v1","name":"First","body":"Original","draft":false,"prerelease":false,"assets":[]}]"#
     case "https://api.github.com/repos/a/b/releases/7" where request.httpMethod == "GET":
@@ -210,6 +216,17 @@ private func fixture(_ kind: ForgeKind, project: String = "a/b") throws -> Forge
   let closed = try await forge.setClosed(true, for: release)
   #expect(closed.closed)
   try await forge.deleteMilestone(closed)
+}
+
+@Test func releaseFromAlert() async throws {
+  let release = try await fixture(.github).release(tag: "build/v1")
+  #expect(release.body == "**Ready**")
+  #expect(release.github?.assets.first?.name == "Editor.zip")
+  for kind in [ForgeKind.gitlab, .gitea] {
+    let details = try await fixture(kind).release(tag: "v1")
+    #expect(details.body == "Fixes")
+    #expect(details.downloads.first?.url.absoluteString == "https://example.org/editor.zip")
+  }
 }
 
 @Test func preserveConcurrentReleaseEdit() async throws {
