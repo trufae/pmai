@@ -9,7 +9,17 @@ struct TicketDetail: View {
   let ticket: Ticket
   let changed: () -> Void
   @Environment(Desk.self) private var desk
-  @State private var part = 0
+  @State private var part: Int
+  @State private var loading = false
+  @State private var revision = UUID()
+
+  init(project: Project, ticket: Ticket, comments: Bool = false, changed: @escaping () -> Void) {
+    self.project = project
+    self.ticket = ticket
+    self.changed = changed
+    _part = State(initialValue: comments && ticket.board == .pulls ? 3 : 0)
+  }
+
   @State private var detail: Ticket?
   @State private var replies: [Reply] = []
   @State private var next: Int?
@@ -35,18 +45,32 @@ struct TicketDetail: View {
       if item.board == .pulls {
         Picker("Pull request", selection: $part) {
           Text("Overview").tag(0)
+          Text("Comments").tag(3)
           Text("Diff").tag(1)
           Text("Review").tag(2)
         }.pickerStyle(.segmented).padding(.horizontal).padding(.vertical, 6)
       }
       if part == 0 { overview.workspaceSwipes(.inbox) }
-      else {
+      else if part == 3 {
+        List {
+          if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
+          discussion
+          if project.kind != .gitlab {
+            ReviewHistory(project: project, item: item, inline: false).id("reviews-\(revision)")
+            if project.kind == .github {
+              ReviewHistory(project: project, item: item, inline: true).id("inline-\(revision)")
+            }
+          }
+        }
+        .refreshable { revision = UUID(); await load() }
+      } else {
         Review(project: project, item: item, part: $part) {
           part = 0
           Task { await load() }
         }.id(item.revision)
       }
     }
+    .syncing(loading || sending)
     .navigationTitle(item.id).navigationBarTitleDisplayMode(.inline)
     .toolbar {
       Menu {
@@ -67,7 +91,7 @@ struct TicketDetail: View {
     }
     .sheet(item: $action) { action in
       TaskComposer(project: project, title: item.title, context: item.url?.absoluteString,
-        source: context, initial: action) { comment = $0 }
+        source: context, initial: action) { comment = $0; if item.board == .pulls { part = 3 } }
     }
     .task { if detail == nil || !failure.isEmpty { await load() } }
   }
@@ -111,30 +135,37 @@ struct TicketDetail: View {
           ForEach(desk.runs.filter { $0.record.project == project.id && item.url != nil &&
             $0.record.context == item.url?.absoluteString }) { run in
             NavigationLink(run.record.state.rawValue) {
-              RunDetail(project: project, run: run) { comment = $0 }
+              RunDetail(project: project, run: run) { comment = $0; if item.board == .pulls { part = 3 } }
             }
           }
         }
       }
-      if !isGHSA {
-        Section("Discussion") {
-          ForEach(replies) { note in
-            ReplyRow(project: project, ticket: item, note: note) { updated in
-              if let index = replies.firstIndex(where: { $0.id == updated.id }) { replies[index] = updated }
-            }
-          }
-          if let next { Button("More comments") { Task { await load(next) } } }
-          HStack {
-            TextField("Write a comment", text: $comment, axis: .vertical).lineLimit(2...12).disabled(sending)
-            EditorAI(project: project, field: "Comment", text: $comment)
-          }.disabled(sending)
-          Button("Post comment") { post() }.disabled(comment.isEmpty || sending)
-        }
-      }
+      if item.board == .pulls {
+        Button("View conversation", systemImage: "bubble.left.and.bubble.right") { part = 3 }
+      } else if !isGHSA { discussion }
     }.refreshable { await load() }
   }
 
+  private var discussion: some View {
+    Section("Discussion") {
+      ForEach(replies) { note in
+        ReplyRow(project: project, ticket: item, note: note) { updated in
+          if let index = replies.firstIndex(where: { $0.id == updated.id }) { replies[index] = updated }
+        }
+      }
+      if let next { Button("More comments") { Task { await load(next) } } }
+      HStack {
+        TextField("Write a comment", text: $comment, axis: .vertical).lineLimit(2...12).disabled(sending)
+        EditorAI(project: project, field: "Comment", text: $comment)
+      }.disabled(sending)
+      Button("Post comment") { post() }.disabled(comment.isEmpty || sending)
+    }
+  }
+
   private func load(_ page: Int = 1) async {
+    guard !loading else { return }
+    loading = true
+    defer { loading = false }
     do {
       let forge = try await desk.forge(project)
       if page == 1 { detail = try await forge.detail(ticket) }

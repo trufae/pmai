@@ -74,6 +74,10 @@ enum SimulatorPreview {
       let data: String
       switch url.lastPathComponent {
       case "pulls": data = SimulatorPreview.pulls
+      case "reviews":
+        data = #"[{"id":21,"state":"APPROVED","user":{"login":"kim"},"body":"Looks good."}]"#
+      case "comments" where url.path.contains("/pulls/"):
+        data = #"[{"id":33,"path":"Sources/Editor.swift","line":44,"user":{"login":"sam"},"body":"Clamp the cursor here."}]"#
       case "comments":
         data = #"[{"id":11,"user":{"login":"sam"},"body":"Could we test **empty files** too?"}]"#
       case "42":
@@ -96,7 +100,7 @@ struct PreviewReview: View {
     NavigationStack {
       if let ticket {
         if SimulatorPreview.screen == "discussion" {
-          TicketDetail(project: SimulatorPreview.project, ticket: ticket) {}
+          TicketDetail(project: SimulatorPreview.project, ticket: ticket, comments: true) {}
         } else if SimulatorPreview.screen == "edit" {
           TicketForm(project: SimulatorPreview.project, board: .pulls, item: ticket) { _ in }
         } else {

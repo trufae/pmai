@@ -16,6 +16,7 @@ struct Inbox: View {
   @State private var failure = ""
   @State private var editing = false
   @State private var milestones = false
+  @State private var conversation: Ticket?
   @State private var renaming: Ticket?
   @State private var assigning: Ticket?
   @State private var labeling: Ticket?
@@ -63,6 +64,9 @@ struct Inbox: View {
     .sheet(isPresented: $editing) {
       TicketForm(project: project, board: board, item: nil) { _ in refresh = UUID() }
     }
+    .navigationDestination(item: $conversation) { item in
+      TicketDetail(project: project, ticket: item, comments: true) { refresh = UUID() }
+    }
     .sheet(item: $assigning) { item in
       Milestones(project: project, ticket: item) { refresh = UUID() }
     }
@@ -109,6 +113,7 @@ struct Inbox: View {
             link(item)
               .contextMenu {
                 if item.board == .pulls {
+                  Button("View conversation", systemImage: "bubble.left.and.bubble.right") { conversation = item }
                   Button("Edit title", systemImage: "pencil") { renaming = item }
                 }
                 Button("Milestone", systemImage: "flag") { assigning = item }
@@ -183,6 +188,9 @@ struct Inbox: View {
       HStack {
         Text(item.author)
         Spacer()
+        if let comments = item.comments, comments > 0 {
+          Label(String(comments), systemImage: "bubble.left")
+        }
         if item.board == .pulls, let stats = counts[item.id] {
           stats.badge
         }

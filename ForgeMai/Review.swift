@@ -20,16 +20,12 @@ struct Review: View {
   @State private var edited: Annotation?
   @State private var verdict = Verdict.comment
   @State private var patch: WorkspaceChanges?
-  @State private var history: [Reply] = []
-  @State private var inline: [Reply] = []
   @State private var action: Shortcut?
   @State private var failure = ""
   @State private var sending = false
   @State private var confirming = false
   @State private var sent = false
   @State private var loading = false
-  @State private var page: Int? = 1
-  @State private var inlinePage: Int? = 1
 
   private var file: URL {
     URL.applicationSupportDirectory.appending(path: "\(project.id)-\(item.id)-\(item.revision ?? "").json")
@@ -127,28 +123,12 @@ struct Review: View {
         }
       }
       if project.kind != .gitlab {
-        Section("Reviews") {
-          replies($history)
-          if page != nil { Button("Load reviews") { Task { await more(false) } } }
-        }
+        ReviewHistory(project: project, item: item, inline: false).id("reviews-\(sent)")
         if project.kind == .github {
-          Section("Inline comments") {
-            replies($inline)
-            if inlinePage != nil { Button("Load comments") { Task { await more(true) } } }
-          }
+          ReviewHistory(project: project, item: item, inline: true).id("inline-\(sent)")
         }
       }
     }.disabled(sending)
-  }
-
-  private func replies(_ values: Binding<[Reply]>) -> some View {
-    ForEach(values.wrappedValue) { reply in
-      ReplyRow(project: project, ticket: item, note: reply) { updated in
-        if let index = values.wrappedValue.firstIndex(where: { $0.id == updated.id }) {
-          values.wrappedValue[index] = updated
-        }
-      }
-    }
   }
 
   private func existing(_ file: CodeDiff.File, _ line: CodeDiff.Line) -> Annotation? {
@@ -189,19 +169,6 @@ struct Review: View {
       let forge = try await desk.forge(project)
       let diff = try await forge.diff(item)
       patch = await Task.detached { WorkspaceChanges.parsePatch(diff) }.value
-      if project.kind != .gitlab { await more(false) }
-      if project.kind == .github { await more(true) }
-    } catch { failure = error.localizedDescription }
-  }
-
-  private func more(_ isInline: Bool) async {
-    guard let number = isInline ? inlinePage : page else { return }
-    do {
-      let forge = try await desk.forge(project)
-      let result = try await forge.reviewHistory(item, inline: isInline, page: number)
-      let next = result.hasMore ? number + 1 : nil
-      if isInline { inline += result.items; inlinePage = next }
-      else { history += result.items; page = next }
     } catch { failure = error.localizedDescription }
   }
 
@@ -232,13 +199,7 @@ struct Review: View {
         storeDraft()
         sent = true
         verdict = .comment
-        history = []
-        inline = []
-        page = 1
-        inlinePage = 1
         failure = ""
-        if project.kind != .gitlab { await more(false) }
-        if project.kind == .github { await more(true) }
       } catch { failure = error.localizedDescription }
     }
   }
@@ -266,5 +227,47 @@ private struct EditNote: View {
         ToolbarItem(placement: .confirmationAction) { Button("Save") { save(text); dismiss() }.disabled(text.isEmpty) }
       }
     }.presentationDetents([.medium, .large])
+  }
+}
+
+struct ReviewHistory: View {
+  let project: Project
+  let item: Ticket
+  let inline: Bool
+  @Environment(Desk.self) private var desk
+  @State private var values: [Reply] = []
+  @State private var next: Int? = 1
+  @State private var loading = false
+  @State private var failure = ""
+
+  var body: some View {
+    Section(inline ? "Inline comments" : "Reviews") {
+      ForEach(values) { reply in
+        ReplyRow(project: project, ticket: item, note: reply) { updated in
+          if let index = values.firstIndex(where: { $0.id == updated.id }) { values[index] = updated }
+        }
+      }
+      if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
+      if next != nil && !loading && (next != 1 || !failure.isEmpty) {
+        Button(failure.isEmpty ? "Load more" : "Retry") { Task { await load() } }
+      } else if next == nil && values.isEmpty {
+        Text(inline ? "No inline comments" : "No reviews").foregroundStyle(.secondary)
+      }
+    }
+    .task { if next == 1 { await load() } }
+    .syncing(loading)
+  }
+
+  private func load() async {
+    guard !loading, let page = next else { return }
+    loading = true
+    defer { loading = false }
+    do {
+      let result = try await desk.forge(project).reviewHistory(item, inline: inline, page: page)
+      try Task.checkCancellation()
+      values += result.items
+      next = result.hasMore ? page + 1 : nil
+      failure = ""
+    } catch { if !Task.isCancelled { failure = error.localizedDescription } }
   }
 }
