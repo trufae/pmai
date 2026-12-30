@@ -7,12 +7,14 @@ public struct DiffRow: View {
   let language: String
   let numbers: Bool
   let minWidth: CGFloat
+  let wraps: Bool
 
-  public init(_ line: WorkspaceChanges.Line, language: String, numbers: Bool = false, minWidth: CGFloat = 0) {
+  public init(_ line: WorkspaceChanges.Line, language: String, numbers: Bool = false, minWidth: CGFloat = 0, wraps: Bool = false) {
     self.line = line
     self.language = language
     self.numbers = numbers
     self.minWidth = minWidth
+    self.wraps = wraps
   }
 
   private var changeColor: Color {
@@ -33,7 +35,7 @@ public struct DiffRow: View {
   }
 
   public var body: some View {
-    HStack(spacing: 0) {
+    HStack(alignment: wraps ? .firstTextBaseline : .center, spacing: 0) {
       if let code = line.code {
         HStack(spacing: 0) {
           if numbers {
@@ -42,6 +44,7 @@ public struct DiffRow: View {
           }
           Text(String(line.raw.prefix(line.raw.count - code.count))).bold().foregroundStyle(.primary)
         }
+        .fixedSize(horizontal: true, vertical: false)
         .padding(.leading, 8).padding(.trailing, 4)
         .frame(minHeight: numbers ? 25 : 18)
         .background(changeColor.opacity(0.17))
@@ -50,7 +53,7 @@ public struct DiffRow: View {
         Text(line.raw).foregroundStyle(line.kind == .fileHeader ? Color.accentColor : .secondary).padding(.leading, 8)
       }
     }
-    .fixedSize(horizontal: true, vertical: false)
+    .fixedSize(horizontal: !wraps, vertical: wraps)
     .padding(.trailing, 8)
     .frame(minWidth: minWidth, maxWidth: .infinity, minHeight: numbers ? 25 : 18, alignment: .leading)
     .background(tint)
@@ -72,6 +75,7 @@ public struct CodeDiff: View {
   let select: (File, Line) -> Void
   @State private var folded = Set<Int>()
   private var zoom = TextZoom(13)
+  @AppStorage("diff.wrapLines") private var wraps = false
   @State private var width: CGFloat = 0
   @State private var filter = ""
 
@@ -90,15 +94,8 @@ public struct CodeDiff: View {
             if filter.isEmpty || filter == file.path {
               Section {
                 if !folded.contains(file.id) {
-                  ScrollView(.horizontal) {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                      ForEach(file.lines) { line in
-                        if visible(file, line) {
-                          row(file, line)
-                        }
-                      }
-                    }
-                  }
+                  if wraps { lines(file) }
+                  else { ScrollView(.horizontal) { lines(file) } }
                 }
               } header: {
                 Button {
@@ -136,6 +133,14 @@ public struct CodeDiff: View {
     }
   }
 
+  private func lines(_ file: File) -> some View {
+    LazyVStack(alignment: .leading, spacing: 0) {
+      ForEach(file.lines) { line in
+        if visible(file, line) { row(file, line) }
+      }
+    }
+  }
+
   private func visible(_ file: File, _ line: Line) -> Bool {
     if line.kind == .fileHeader { return false }
     if line.kind == .metadata, file.path != nil, file.oldPath == file.newPath {
@@ -146,7 +151,7 @@ public struct CodeDiff: View {
 
   @ViewBuilder private func row(_ file: File, _ line: Line) -> some View {
     let language = (file.path as NSString?)?.pathExtension ?? ""
-    DiffRow(line, language: language, numbers: true, minWidth: width)
+    DiffRow(line, language: language, numbers: true, minWidth: wraps ? 0 : width, wraps: wraps)
       .font(.system(size: zoom.size, design: .monospaced))
       .onTapGesture { if line.code != nil { select(file, line) } }
       .contextMenu {
