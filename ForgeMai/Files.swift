@@ -8,6 +8,7 @@ struct Files: View {
   let connection: WorkspaceConnection
   let project: Project
   let path: String
+  var repository: WorkspaceGitRepository? = nil
   @State private var files: [WorkspaceFileEntry] = []
   @State var filter: FileFilter = .all
   @State private var changes: [String: Set<WorkspaceFileChange>]?
@@ -54,11 +55,12 @@ struct Files: View {
       }
       ForEach(matches) { entry in
         let status = WorkspaceFileChange.ordered.filter { changes?[entry.name]?.contains($0) == true }
+        let link = status.contains(.untracked) ? nil : project.fileURL(entry.path, in: repository, folder: entry.isDirectory)
         NavigationLink {
           if entry.isDirectory {
-            Files(connection: connection, project: project, path: entry.path, filter: filter).navigationTitle(entry.name)
+            Files(connection: connection, project: project, path: entry.path, repository: repository, filter: filter).navigationTitle(entry.name)
           } else {
-            Editor(connection: connection, project: project, path: entry.path, writable: writable)
+            Editor(connection: connection, project: project, path: entry.path, writable: writable, shareURL: link)
           }
         } label: {
           HStack(spacing: 6) {
@@ -78,6 +80,7 @@ struct Files: View {
           }
         }
         .contextMenu {
+          if let link { ShareLink(item: link) }
           if !status.isEmpty {
             Section(entry.isDirectory ? "Changes inside this folder" : "Git status") {
               ForEach(status, id: \.self) { change in

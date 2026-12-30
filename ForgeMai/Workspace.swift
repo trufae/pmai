@@ -57,8 +57,8 @@ struct Workspace: View {
           .subtabSwipes($page, in: [0, 1, 2])
         Group {
           switch page {
-          case 0: Files(connection: connection, project: scoped, path: cwd)
-          case 1: Changes(connection: connection, project: scoped)
+          case 0: Files(connection: connection, project: scoped, path: cwd, repository: repo)
+          case 1: Changes(connection: connection, project: scoped, repository: repo)
           default: Commits(connection: connection, project: scoped, head: repo?.currentWorktree?.commit)
           }
         }.id(cwd)
@@ -168,6 +168,7 @@ struct Editor: View {
   let path: String
   let writable: Bool
   var line: Int? = nil
+  var shareURL: URL? = nil
   @Environment(\.dismiss) private var dismiss
   @State private var offline = false
   @State private var original = ""
@@ -213,6 +214,7 @@ struct Editor: View {
       }
       if version != nil || dirty {
         ToolbarItemGroup(placement: .topBarTrailing) {
+          if let shareURL { ShareLink(item: shareURL) }
           EditorAI(project: project, field: path, text: $text, readOnly: !writable || version == nil)
             .labelStyle(.iconOnly).disabled(saving)
           Button("Ask pmai", systemImage: "bubble.left") { asking = true }
@@ -292,6 +294,7 @@ private struct Changes: View {
   let connection: WorkspaceConnection
   let project: Project
   var commit: WorkspaceGitCommit? = nil
+  var repository: WorkspaceGitRepository? = nil
   @State private var changes: WorkspaceChanges?
   @State private var offline = false
   @State private var failure = ""
@@ -326,7 +329,8 @@ private struct Changes: View {
     }
     .refreshable { await load() }
     .navigationDestination(item: $selected) { path in
-      Editor(connection: connection, project: project, path: path, writable: true, line: line)
+      Editor(connection: connection, project: project, path: path, writable: true, line: line,
+        shareURL: project.fileURL(path, in: repository))
     }
     .sheet(isPresented: $task) {
       TaskComposer(project: project, title: commit?.subject ?? "Review changes", source: changes?.patch ?? "", initial: .review)
