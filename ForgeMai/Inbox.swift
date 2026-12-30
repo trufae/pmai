@@ -75,10 +75,14 @@ struct Inbox: View {
       }
       Section {
         ForEach(items.filter(matches)) { item in
-          NavigationLink {
-            TicketDetail(project: project, ticket: item) { refresh = UUID() }
-          } label: { row(item) }
-          .task(id: item) { await loadCounts(item) }
+          if item.board == .pulls {
+            link(item)
+              .contextMenu {
+                Button("Copy title", systemImage: "doc.on.doc") { UIPasteboard.general.string = item.title }
+                if let url = item.url { ShareLink(item: url) }
+              } preview: { preview(item) }
+              .task(id: item) { await loadCounts(item) }
+          } else { link(item) }
         }
         if loading { ProgressView() }
         else if !failure.isEmpty {
@@ -102,6 +106,26 @@ struct Inbox: View {
   private func matches(_ item: Ticket) -> Bool {
     query.isEmpty || ([item.id, item.title, item.author, item.severity ?? "", item.state] + (item.labels ?? []))
       .contains { $0.localizedCaseInsensitiveContains(query) }
+  }
+
+  private func link(_ item: Ticket) -> some View {
+    NavigationLink {
+      TicketDetail(project: project, ticket: item) { refresh = UUID() }
+    } label: { row(item) }
+  }
+
+  private func preview(_ item: Ticket) -> some View {
+    let excerpt = String(item.body.trimmingCharacters(in: .whitespacesAndNewlines).prefix(600))
+    return VStack(alignment: .leading, spacing: 10) {
+      row(item)
+      if !excerpt.isEmpty {
+        Divider()
+        Text((try? AttributedString(markdown: excerpt, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+          ?? AttributedString(excerpt))
+          .font(.subheadline).lineLimit(6)
+      }
+    }
+    .padding().frame(width: 310, alignment: .leading)
   }
 
   private func row(_ item: Ticket) -> some View {
