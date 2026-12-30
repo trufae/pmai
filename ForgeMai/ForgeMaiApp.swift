@@ -35,6 +35,7 @@ struct Credentials: Codable {
 }
 
 @MainActor @Observable final class Desk {
+  @ObservationIgnored var recent = RecentReads()
   private struct Snapshot: Codable {
     var projects: [Project] = []
     var connections: [Connection]?
@@ -250,6 +251,7 @@ struct Credentials: Codable {
 
   func store(_ connection: Connection, keys: Credentials) async throws {
     try await DeviceKeychain.shared.setSecret(JSONEncoder().encode(keys), for: connection.id)
+    recent = RecentReads()
     snapshot.connections = connections.filter { $0.id != connection.id } + [connection]
     save()
   }
@@ -259,6 +261,7 @@ struct Credentials: Codable {
       throw JSONRPCError.invalidParams("Unlink or remove projects using this connection first.")
     }
     try await DeviceKeychain.shared.setSecret(nil, for: connection.id)
+    recent = RecentReads()
     snapshot.connections?.removeAll { $0.id == connection.id }
     save()
   }
@@ -279,6 +282,7 @@ struct Credentials: Codable {
 
   func put(_ project: Project, credentials: Credentials) async throws {
     try await DeviceKeychain.shared.setSecret(JSONEncoder().encode(credentials), for: project.id)
+    recent = RecentReads()
     if projects.first(where: { $0.id == project.id })?.repo != project.repo {
       snapshot.activity?[project.id] = nil
     }
@@ -293,6 +297,7 @@ struct Credentials: Codable {
       throw JSONRPCError.invalidParams("Stop the project's running tasks first.")
     }
     try await DeviceKeychain.shared.setSecret(nil, for: project.id)
+    recent = RecentReads()
     snapshot.projects.removeAll { $0.id == project.id }
     snapshot.activity?[project.id] = nil
     for run in runs where run.record.project == project.id {

@@ -1,0 +1,59 @@
+import Foundation
+import MaiACP
+import MaiForge
+
+/// Session-only snapshots. Each key includes the checkout, forge and credential identities.
+@MainActor final class RecentReads {
+  enum Resource: Hashable {
+    case repository, history(String, Int), commit(String), changes
+    case folder(String, Bool, Int), text(String)
+    case board(Board, TicketState), detail(Ticket), replies(Ticket), reviews(Ticket, Bool)
+    case patch(String, String, String?)
+  }
+
+  private struct Key: Hashable {
+    let project: Project
+    let resource: Resource
+  }
+  private struct Entry {
+    let value: Any
+    let expires: ContinuousClock.Instant
+    var used = ContinuousClock.now
+    let cost: Int
+  }
+  private var entries: [Key: Entry] = [:]
+  private var generation = UUID()
+
+  func invalidate(_ project: Project) {
+    generation = UUID()
+    entries = entries.filter { $0.key.project.id != project.id }
+  }
+
+  func read<T: Sendable>(_ resource: Resource, in project: Project, for age: Duration = .seconds(20),
+    refresh: Bool = false, cost: (T) -> Int = { _ in 128 * 1024 },
+    fetch: @MainActor () async throws -> T) async throws -> T {
+    let key = Key(project: project, resource: resource)
+    if !refresh, let entry = entries[key], entry.expires > .now, let hit = entry.value as? T {
+      entries[key]?.used = .now
+      return hit
+    }
+    let started = generation
+    let result = try await fetch()
+    try Task.checkCancellation()
+    guard started == generation else { return result }
+    entries = entries.filter { $0.value.expires > .now }
+    let bytes = cost(result)
+    entries[key] = bytes > 24 * 1024 * 1024 ? nil : Entry(value: result, expires: .now + age, cost: bytes)
+    var size = entries.values.reduce(0) { $0 + $1.cost }
+    while size > 24 * 1024 * 1024 || entries.count > 96 {
+      guard let first = entries.min(by: { $0.value.used < $1.value.used }) else { break }
+      size -= first.value.cost
+      entries[first.key] = nil
+    }
+    return result
+  }
+
+  static func patchCost(_ diff: WorkspaceChanges) -> Int {
+    diff.patch.utf8.count * 3 + diff.files.reduce(0) { $0 + $1.lines.count * 128 }
+  }
+}

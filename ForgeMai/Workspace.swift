@@ -124,7 +124,9 @@ struct Workspace: View {
         var delay = 2
         while !Task.isCancelled {
           do {
-            let git = try await WorkspaceGitRepository.load(on: next)
+            let git = try await desk.recent.read(.repository, in: scoped, for: .seconds(10)) {
+              try await WorkspaceGitRepository.load(on: next)
+            }
             try Task.checkCancellation()
             repo = git
             inspected = key
@@ -339,6 +341,7 @@ private struct Changes: View {
 }
 
 private struct Commits: View {
+  @Environment(Desk.self) private var desk
   let connection: WorkspaceConnection
   let project: Project
   let head: String?
@@ -374,7 +377,10 @@ private struct Commits: View {
     defer { syncing = false }
     guard let head else { errorText = "No checked-out commit."; return }
     do {
-      let result = try await WorkspaceGitCommit.loadPage(head: head, offset: loadedHead == head ? commits.count : 0, on: connection)
+      let offset = loadedHead == head ? commits.count : 0
+      let result = try await desk.recent.read(.history(head, offset), in: project, for: .seconds(600)) {
+        try await WorkspaceGitCommit.loadPage(head: head, offset: offset, on: connection)
+      }
       try Task.checkCancellation()
       if loadedHead != head { commits = []; loadedHead = head }
       offline = false
