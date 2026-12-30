@@ -656,7 +656,9 @@ private struct ToolRow: View, Equatable {
           Text(verbatim: input.compactJSONString).foregroundStyle(.secondary)
         }
         Text(verbatim: message.text)
-      }.font(.caption.monospaced()).textSelection(.enabled)
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .font(.caption.monospaced()).textSelection(.enabled)
     } label: {
       HStack(alignment: .firstTextBaseline, spacing: 8) {
         Image(systemName: icon).foregroundStyle(.secondary).accessibilityLabel(name)
@@ -664,7 +666,10 @@ private struct ToolRow: View, Equatable {
           Text(verbatim: summary).font(.caption.monospaced()).lineLimit(4)
         } else { Text(verbatim: name) }
       }
+      .frame(maxWidth: .infinity, alignment: .leading)
     }
+    .multilineTextAlignment(.leading)
+    .frame(maxWidth: .infinity, alignment: .leading)
     .font(.subheadline).padding(10)
     .background {
       if expanded { RoundedRectangle(cornerRadius: 12).fill(.thinMaterial) }
