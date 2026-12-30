@@ -77,7 +77,13 @@ struct Credentials: Codable {
       snapshot = Snapshot(projects: [project], current: project.id)
       switch screen {
       case "tasks": tab = 1
-      case "files": tab = 2
+      case "files":
+        tab = 2
+        let machine = Connection(kind: .machine, name: "Studio")
+        snapshot.connections = [machine, Connection(kind: .github, name: "GitHub")]
+        snapshot.projects[0].repo = ""
+        snapshot.projects[0].hostName = machine.name
+        snapshot.projects[0].machineID = machine.id
       case "notifications": tab = 4
       case "projects":
         tab = 3

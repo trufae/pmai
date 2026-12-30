@@ -95,6 +95,7 @@ struct Workspace: View {
       #if DEBUG && targetEnvironment(simulator)
       if SimulatorPreview.screen == "files" {
         connection = SimulatorPreview.files()
+        desk.bindOrigin(SimulatorPreview.project.repo, to: project)
         return
       }
       #endif
