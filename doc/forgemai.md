@@ -80,11 +80,13 @@ A remote pmai session may use tools and retain history. A shared provider
 receives a text-only request. **Replace draft** applies the suggestion
 locally. Review your edits before saving, posting or sending.
 
-## Notifications and labels
+## Notifications, labels and milestones
 
 **Alerts** shows agent results from ForgeMai tasks across saved projects.
-Open an entry to see the run or ticket. Filter by project, search, or enable
-**Unread only**. The checkmark marks the filtered results as read.
+Open an entry to see the run or ticket. Tap the title to filter by project
+or use the filter button for **Unread only**. Tap the floating magnifier
+to search. The checkmark asks for confirmation before marking the matching
+notifications as read.
 
 Visiting the tab or pulling to refresh checks open issues and pull requests
 in saved repositories. The first check establishes a baseline. Later checks
@@ -94,10 +96,15 @@ checks also include inline review comments. Each repository keeps its latest
 This is an in-app feed without background polling or push notifications.
 
 Use the magnifier at the bottom right of **Inbox** to filter loaded items
-by title, number, author or label. Tap **×** to clear and collapse search.
+by title, number, author, milestone or label. Tap **×** to clear and collapse search.
 Open an issue or pull request and tap **Labels**.
 Tap a label to apply or remove it. To create one, enter its name in search,
 choose **Create repository label**, then tap the new label to apply it.
+
+Tap the flag in **Inbox** to manage milestones. Tap **+** to create one
+or select a milestone to change its name, description, due date or closed
+state. Touch and hold a PR or issue and choose **Milestone** to assign,
+change or remove it. You can also tap **Milestone** in the overview.
 
 ## Review a change
 
@@ -106,7 +113,11 @@ In **Inbox → Pull requests**, use the title bar menu to choose **Open**,
 red counts show lines added and removed when available. Touch and hold a
 pull request to preview the description, edit its title or manage labels.
 
-Tap a pull or merge request to open it. The overview renders Markdown.
+Choose **View conversation** from the same menu or tap **Comments** in a
+pull request to read and reply without loading the diff. GitHub reviews
+and inline comments appear in separate sections below the discussion.
+
+The overview renders Markdown.
 Tap **Edit** beside a description or comment to switch between source and
 preview. Server permissions determine which edits you can save. Read-only
 entries offer **Source**.
