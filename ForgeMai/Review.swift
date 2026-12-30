@@ -77,7 +77,7 @@ struct Review: View {
       }
     }
     .sheet(item: $action) { action in
-      TaskComposer(project: project, title: item.title, context: item.url?.absoluteString,
+      TaskComposer(project: project, title: item.title, context: item.conversationKey(in: project),
         source: [item.url?.absoluteString, item.title, item.revision, item.body, patch?.patch]
           .compactMap { $0 }.joined(separator: "\n\n"), initial: action) { append($0) }
     }
@@ -115,13 +115,8 @@ struct Review: View {
       }
       Section("Drafts") {
         if !project.hostName.isEmpty { Button("Import from gsadv") { importDraft() } }
-        ForEach(desk.runs.filter { $0.record.project == project.id && item.url != nil &&
-          $0.record.context == item.url?.absoluteString && !$0.record.result.isEmpty }) { run in
-          Button { append(run.record.result) } label: {
-            Text(run.record.result).lineLimit(3)
-          }
-        }
       }
+      TicketConversations(project: project, item: item, use: append)
       if project.kind != .gitlab {
         ReviewHistory(project: project, item: item, inline: false).id("reviews-\(sent)")
         if project.kind == .github {

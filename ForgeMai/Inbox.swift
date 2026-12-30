@@ -188,14 +188,15 @@ struct Inbox: View {
   }
 
   private func row(_ item: Ticket) -> some View {
-    let run = desk.runs.first { $0.record.project == project.id && $0.record.context == item.url?.absoluteString && item.url != nil }
+    let runs = desk.conversations(for: item, in: project)
     return VStack(alignment: .leading, spacing: 6) {
       HStack {
         Label(item.id.hasPrefix("GHSA-") ? item.id : "#\(item.id)", systemImage: item.board == .advisories ? "lock.shield" :
           item.board == .pulls ? "arrow.triangle.pull" : "circle.dotted")
           .foregroundStyle(.tint)
         Spacer()
-        Text(run?.record.state.rawValue ?? item.state).foregroundStyle(.secondary)
+        TicketActivityBadge(runs: runs)
+        Text(item.state).foregroundStyle(.secondary)
       }.font(.caption.weight(.medium))
       Text(item.title).font(.headline).lineLimit(3)
       if let milestone = item.milestone {

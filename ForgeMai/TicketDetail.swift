@@ -111,7 +111,7 @@ struct TicketDetail: View {
       Button(toggleTitle) { updateState() }
     }
     .sheet(item: $action) { action in
-      TaskComposer(project: project, title: item.title, context: item.url?.absoluteString,
+      TaskComposer(project: project, title: item.title, context: item.conversationKey(in: project),
         source: context, initial: action) { comment = $0; if item.board == .pulls { part = 3 } }
     }
     .task { if detail == nil || !failure.isEmpty { await load() } }
@@ -153,12 +153,10 @@ struct TicketDetail: View {
               Button(action.rawValue) { self.action = action }
             }
           }.buttonStyle(.bordered)
-          ForEach(desk.runs.filter { $0.record.project == project.id && item.url != nil &&
-            $0.record.context == item.url?.absoluteString }) { run in
-            NavigationLink(run.record.state.rawValue) {
-              RunDetail(project: project, run: run) { comment = $0; if item.board == .pulls { part = 3 } }
-            }
-          }
+        }
+        TicketConversations(project: project, item: item) {
+          comment = $0
+          if item.board == .pulls { part = 3 }
         }
       }
       if item.board == .pulls {
