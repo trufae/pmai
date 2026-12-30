@@ -93,7 +93,7 @@ enum SimulatorPreview {
       case "milestones":
         data = #"[{"number":1,"title":"Editor 1.1","state":"open","due_on":"2027-01-21T23:59:59Z"},{"number":2,"title":"Initial release","state":"closed"}]"#
       case "releases":
-        data = #"[{"id":12,"tag_name":"v1.2","name":"Editor 1.2","published_at":"2026-02-01T10:00:00Z","draft":false,"prerelease":false,"assets":[{"id":3,"name":"Editor.zip","size":2109813}],"body":"## Changes"}]"#
+        data = #"[{"id":12,"tag_name":"v1.2","name":"Editor 1.2","published_at":"2026-02-01T10:00:00Z","draft":false,"prerelease":false,"assets":[{"id":3,"name":"Editor.zip","size":2109813}],"body":"**Changes**"}]"#
       case "runs":
         data = #"{"total_count":2,"workflow_runs":[{"id":4,"display_title":"Restore the cursor","name":"Tests","head_branch":"main","status":"completed","conclusion":"failure"},{"id":3,"display_title":"Update README","name":"Build","head_branch":"docs","status":"completed","conclusion":"success"}]}"#
       case "pulls": data = SimulatorPreview.pulls
