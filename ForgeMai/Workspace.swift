@@ -30,6 +30,8 @@ struct Workspace: View {
   @State private var chat = false
   @State private var newBranch = ""
   @State private var creating = false
+  @State private var choosingTree = false
+  @State private var pendingCreation = false
 
   private var cwd: String { tree ?? checkout ?? project.cwd }
 
@@ -74,15 +76,13 @@ struct Workspace: View {
               TerminalHost(project: scoped)
             }
           }
-        Menu {
-          ForEach(repo?.worktrees ?? []) { entry in
-            if entry.canBrowse {
-              Button(entry.branchLabel) { tree = entry.path }
-            }
+        Button("Worktrees", systemImage: "arrow.triangle.branch") { choosingTree = true }
+          .sheet(isPresented: $choosingTree, onDismiss: {
+            if pendingCreation { pendingCreation = false; creating = true }
+          }) {
+            WorktreeList(connection: connection, project: project, repository: $repo, cwd: cwd,
+              select: { tree = $0 }, create: { pendingCreation = true })
           }
-          Button("New worktree", systemImage: "plus") { creating = true }
-        } label: { Label(repo?.currentWorktree?.branchLabel ?? "Checkout", systemImage: "arrow.triangle.branch")
-            .labelStyle(.titleAndIcon) }
         .alert("New worktree from HEAD", isPresented: $creating) {
           TextField("Branch name", text: $newBranch).textInputAutocapitalization(.never).autocorrectionDisabled()
           Button("Create") {
