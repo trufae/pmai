@@ -5,7 +5,7 @@ import FoundationNetworking
 import Testing
 @testable import MaiForge
 
-private final class Fixture: URLProtocol, @unchecked Sendable {
+private final class Fixture: URLProtocol {
   override class func canInit(with request: URLRequest) -> Bool { true }
   override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
   override func stopLoading() {}
@@ -55,5 +55,16 @@ private func fixture(_ kind: ForgeKind, project: String = "a/b") throws -> Forge
   let item = try forge.ticket(["number": 7, "title": "Old", "head": ["sha": "abc"]], board: .pulls)
   await #expect(throws: ForgeError.changed) {
     try await forge.review(item, verdict: .approve, body: "")
+  }
+}
+
+@Test func neverFallbackToPublicIssue() async throws {
+  let forge = try fixture(.gitea)
+  await #expect(throws: ForgeError.unsupported) {
+    _ = try await forge.draftAdvisory(title: "Private", description: "", severity: "low", package: "demo")
+  }
+  let gitlab = try fixture(.gitlab)
+  #expect(throws: ForgeError.invalidResponse) {
+    _ = try gitlab.ticket(["iid": 3, "title": "Public"], board: .advisories)
   }
 }
