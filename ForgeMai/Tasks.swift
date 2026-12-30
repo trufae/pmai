@@ -615,11 +615,18 @@ struct RunDetail: View {
     @Bindable var input = self.input
     if run.busy {
       HStack {
-        ProgressView().controlSize(.small)
-        Text(run.record.state.rawValue)
+        HStack(spacing: 6) {
+          ProgressView().controlSize(.small)
+          Text(run.record.state.rawValue).font(.caption.weight(.medium))
+        }
+        .accessibilityElement(children: .combine)
+        .padding(.horizontal, 12).padding(.vertical, 7)
+        .floatingSurface()
         Spacer()
-        Button("Stop", systemImage: "stop.circle", role: .destructive) { run.stop() }
-      }.font(.subheadline).padding(.horizontal, 20).padding(.vertical, 6)
+        if project.hostName.isEmpty { StopRunButton(run: run) }
+      }
+      .frame(maxWidth: 640)
+      .padding(.horizontal, 16).padding(.vertical, 4)
     } else if run.remoteActive {
       Label("Live on another device", systemImage: "waveform")
         .font(.caption).foregroundStyle(.green)
@@ -629,7 +636,7 @@ struct RunDetail: View {
       if let replying = input.replying {
         ReplyPreview(author: "Replying to", text: replying) { input.replying = nil }
       }
-      ChatInput(project: project, text: $input.text, reply: input.replying,
+      ChatInput(project: project, text: $input.text, reply: input.replying, activeRun: run.busy ? run : nil,
         canSend: !input.submitting && !run.remoteActive && (!run.busy || run.canInject && !run.injecting)) {
         submit(input.replying.map { quoted($0, reply: input.text) } ?? input.text)
       }
@@ -709,11 +716,25 @@ private struct ChatMessageContent: View, Equatable {
   }
 }
 
+private struct StopRunButton: View {
+  let run: CodingRun
+
+  var body: some View {
+    Button(role: .destructive) { run.stop() } label: {
+      Label("Stop", systemImage: "stop.circle.fill")
+        .labelStyle(.iconOnly).font(.title)
+        .frame(width: 44, height: 44).contentShape(Circle())
+    }
+    .tint(.red)
+  }
+}
+
 private struct ChatInput: View {
   let project: Project
   @Binding var text: String
   var newChat = false
   var reply: String? = nil
+  var activeRun: CodingRun? = nil
   var canSend = true
   let send: () -> Void
   @FocusState private var focused: Bool
@@ -758,9 +779,13 @@ private struct ChatInput: View {
           .labelStyle(.iconOnly).frame(width: 44, height: 44)
         TextField(newChat ? "Message pmai" : "Follow up with pmai", text: $text, axis: .vertical)
           .focused($focused).textFieldStyle(.plain).lineLimit(1...8).padding(.vertical, 11)
-        Button("Send", systemImage: "arrow.up.circle.fill", action: send)
-          .labelStyle(.iconOnly).font(.title).frame(width: 44, height: 44)
-          .disabled(!canSend || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        let ready = canSend && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if activeRun == nil || ready {
+          Button("Send", systemImage: "arrow.up.circle.fill", action: send)
+            .labelStyle(.iconOnly).font(.title).frame(width: 44, height: 44)
+            .disabled(!ready)
+        }
+        if let activeRun { StopRunButton(run: activeRun) }
       }
       .padding(.horizontal, 4).padding(.vertical, 2)
       .frame(maxWidth: 640)
