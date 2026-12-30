@@ -19,6 +19,10 @@ private final class Fixture: URLProtocol {
     case "https://api.github.com/repos/a/b/commits/0123456789012345678901234567890123456789"
       where request.value(forHTTPHeaderField: "Accept") == "application/vnd.github.diff":
       body = "diff --git a/test b/test"
+    case "https://api.github.com/repos/a/b/releases?per_page=30&page=1":
+      body = #"[{"id":7,"tag_name":"v1","name":"First","body":"Original","draft":false,"prerelease":false,"assets":[]}]"#
+    case "https://api.github.com/repos/a/b/releases/7" where request.httpMethod == "GET":
+      body = #"{"id":7,"tag_name":"v1","body":"Newer","draft":false,"prerelease":false,"assets":[]}"#
     case "https://api.github.com/repos/a/b/releases?per_page=30":
       body = #"[{"tag_name":"v2","draft":true,"published_at":"2025-01-03T00:00:00Z"},{"tag_name":"v1","published_at":"2025-01-01T00:00:00Z"}]"#
     case "https://api.github.com/repos/a/b":
@@ -200,6 +204,13 @@ private func fixture(_ kind: ForgeKind, project: String = "a/b") throws -> Forge
   let closed = try await forge.setClosed(true, for: release)
   #expect(closed.closed)
   try await forge.deleteMilestone(closed)
+}
+
+@Test func preserveConcurrentReleaseEdit() async throws {
+  let forge = try fixture(.github)
+  let page = try await forge.githubReleases()
+  let release = try #require(page.items.first)
+  await #expect(throws: ForgeError.edited) { try await forge.updateNotes(release, text: "My notes") }
 }
 
 @Test func publishedReleaseNotifications() async throws {
