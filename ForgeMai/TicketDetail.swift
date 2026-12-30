@@ -66,7 +66,7 @@ struct TicketDetail: View {
             }
           }
         }
-        .refreshable { revision = UUID(); await load() }
+        .refreshable { desk.recent.invalidate(project); revision = UUID(); await load() }
       } else {
         Review(project: project, item: item, counts: counts, part: $part) {
           part = 0
@@ -112,7 +112,7 @@ struct TicketDetail: View {
       TaskComposer(project: project, title: item.title, context: item.conversationKey(in: project),
         source: context, initial: action) { comment = $0; if item.board == .pulls { part = 3 } }
     }
-    .task { if detail == nil || !failure.isEmpty { await load() } }
+    .task { if detail == nil || !failure.isEmpty { await load(refresh: false) } }
   }
 
   private var overview: some View {
@@ -167,6 +167,7 @@ struct TicketDetail: View {
     Section("Discussion") {
       ForEach(replies) { note in
         ReplyRow(project: project, ticket: item, note: note) { updated in
+          desk.recent.invalidate(project)
           if let index = replies.firstIndex(where: { $0.id == updated.id }) { replies[index] = updated }
         }
       }
@@ -179,20 +180,23 @@ struct TicketDetail: View {
     }
   }
 
-  private func load(_ page: Int = 1) async {
+  private func load(_ page: Int = 1, refresh: Bool = true) async {
     guard !loading else { return }
     loading = true
     defer { loading = false }
     do {
-      let forge = try await desk.forge(project)
       if page == 1 {
-        let latest = try await forge.detail(ticket)
+        let latest = try await desk.recent.read(.detail(ticket), in: project, refresh: refresh) {
+          try await desk.forge(project).detail(ticket)
+        }
         if latest.revision != item.revision { counts = nil }
         if let stats = LineCounts(latest) { counts = stats }
         detail = latest
       }
       if !isGHSA {
-        let result = try await forge.replies(item, page: page)
+        let result = try await desk.recent.read(.replies(item, page), in: project, refresh: refresh) {
+          try await desk.forge(project).replies(item, page: page)
+        }
         replies = page == 1 ? result.items : replies + result.items
         next = result.hasMore ? page + 1 : nil
       }
@@ -207,6 +211,7 @@ struct TicketDetail: View {
       do {
         let forge = try await desk.forge(project)
         try await forge.comment(item, body: comment)
+        desk.recent.invalidate(project)
         comment = ""
         await load()
       } catch { failure = error.localizedDescription }

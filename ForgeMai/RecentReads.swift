@@ -7,7 +7,7 @@ import MaiForge
   enum Resource: Hashable {
     case repository, history(String, Int), commit(String), changes
     case folder(String, Bool, Int), text(String)
-    case board(Board, TicketState), detail(Ticket), replies(Ticket), reviews(Ticket, Bool)
+    case board(Board, TicketState, Int), detail(Ticket), replies(Ticket, Int), reviews(Ticket, Bool, Int)
     case patch(String, String, String?)
   }
 

@@ -76,19 +76,20 @@ struct Inbox: View {
         if board != .pulls { Button("New", systemImage: "plus") { editing = true } }
       }
     }
-    .sheet(isPresented: $milestones) { Milestones(project: project) { refresh = UUID() } }
+    .sheet(isPresented: $milestones) { Milestones(project: project) { invalidate() } }
     .sheet(isPresented: $editing) {
       TicketForm(project: project, board: board, item: nil) { _ in refresh = UUID() }
     }
     .navigationDestination(item: $conversation) { item in
-      TicketDetail(project: project, ticket: item, counts: counts[item.id], opening: .comments) { refresh = UUID() }
+      TicketDetail(project: project, ticket: item, counts: counts[item.id], opening: .comments) { invalidate() }
     }
     .sheet(item: $assigning) { item in
-      Milestones(project: project, ticket: item) { refresh = UUID() }
+      Milestones(project: project, ticket: item) { invalidate() }
     }
     .sheet(item: $labeling) { item in
       NavigationStack {
         TicketLabels(project: project, ticket: item) { names in
+          desk.recent.invalidate(project)
           if let index = items.firstIndex(where: { $0.id == item.id }) { items[index].labels = names }
         }
         .navigationBarTitleDisplayMode(.inline)
@@ -99,6 +100,7 @@ struct Inbox: View {
     }
     .sheet(item: $renaming) { item in
       TicketForm(project: project, board: .pulls, item: item, titleOnly: true) { updated in
+        desk.recent.invalidate(project)
         if let index = items.firstIndex(where: { $0.id == updated.id }) {
           if updated.revision != item.revision { counts[item.id] = nil }
           items[index] = updated
@@ -111,7 +113,7 @@ struct Inbox: View {
       guard !loading, loaded == queueKey else { return }
       await loadTotals()
     }
-    .task(id: queueKey) { if loaded != queueKey { await load(1) } }
+    .task(id: queueKey) { if loaded != queueKey { await load(1, refresh: false) } }
   }
 
   private var queue: some View {
@@ -169,7 +171,7 @@ struct Inbox: View {
 
   private func link(_ item: Ticket) -> some View {
     NavigationLink {
-      TicketDetail(project: project, ticket: item, counts: counts[item.id]) { refresh = UUID() }
+      TicketDetail(project: project, ticket: item, counts: counts[item.id]) { invalidate() }
     } label: { row(item) }
   }
 
@@ -220,13 +222,26 @@ struct Inbox: View {
     }.padding(.vertical, 4)
   }
 
+  private func invalidate() {
+    desk.recent.invalidate(project)
+    refresh = UUID()
+  }
+
   private func loadCounts(_ item: Ticket) async {
     guard item.board == .pulls, counts[item.id] == nil else { return }
     let request = loaded
     do {
       let stats: LineCounts
       if let supplied = LineCounts(item) { stats = supplied }
-      else { stats = try await LineCounts.fetch(item, from: desk.forge(project)) }
+      else {
+        let forge = try await desk.forge(project)
+        if forge.kind != .gitlab {
+          let detail = try await desk.recent.read(.detail(item), in: project) { try await forge.detail(item) }
+          guard !Task.isCancelled, loaded == request, detail.revision == item.revision else { return }
+          if let supplied = LineCounts(detail) { counts[item.id] = supplied; return }
+        }
+        stats = try await LineCounts.fromPatch(item, forge: forge)
+      }
       guard !Task.isCancelled, loaded == request else { return }
       counts[item.id] = stats
     } catch {
@@ -247,7 +262,7 @@ struct Inbox: View {
     }
   }
 
-  private func load(_ page: Int) async {
+  private func load(_ page: Int, refresh: Bool = true) async {
     let request = UUID()
     generation = request
     let selected = board
@@ -257,15 +272,19 @@ struct Inbox: View {
     failure = ""
     defer { if generation == request { loading = false } }
     do {
-      let forge = try await desk.forge(project)
-      var cursor = page
-      var result = try await forge.list(selected, page: cursor, state: requestedState)
-      // A server page can contain only merged pulls, or only unmerged ones.
-      while result.items.isEmpty && result.hasMore && cursor < page + 4 {
-        guard !Task.isCancelled, generation == request else { return }
-        cursor += 1
-        result = try await forge.list(selected, page: cursor, state: requestedState)
-      }
+      let (result, cursor) = try await desk.recent.read(.board(selected, requestedState, page), in: project,
+        refresh: refresh, cost: { $0.0.items.reduce(0) { $0 + 2048 + $1.body.utf8.count } }) {
+          let forge = try await desk.forge(project)
+          var cursor = page
+          var result = try await forge.list(selected, page: cursor, state: requestedState)
+          // A server page can contain only merged pulls, or only unmerged ones.
+          while result.items.isEmpty && result.hasMore && cursor < page + 4 {
+            guard !Task.isCancelled, generation == request else { throw CancellationError() }
+            cursor += 1
+            result = try await forge.list(selected, page: cursor, state: requestedState)
+          }
+          return (result, cursor)
+        }
       guard !Task.isCancelled, generation == request, selected == board, requestedState == state else { return }
       offline = false
       if page == 1 {

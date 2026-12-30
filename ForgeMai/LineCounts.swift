@@ -18,15 +18,6 @@ struct LineCounts: Sendable {
     removed = lines.count { $0.kind == .deletion }
   }
 
-  static func fetch(_ item: Ticket, from forge: Forge) async throws -> Self {
-    if forge.kind != .gitlab {
-      let detail = try await forge.detail(item)
-      guard detail.revision == item.revision else { throw ForgeError.changed }
-      if let stats = Self(detail) { return stats }
-    }
-    return try await fromPatch(item, forge: forge)
-  }
-
   static func fromPatch(_ item: Ticket, forge: Forge) async throws -> Self {
     try Task.checkCancellation()
     return try await Self(patch: forge.diff(item))

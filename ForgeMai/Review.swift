@@ -189,9 +189,11 @@ struct Review: View {
       if FileManager.default.fileExists(atPath: file.path) {
         draft = try JSONDecoder().decode(Draft.self, from: Data(contentsOf: file))
       }
-      let forge = try await desk.forge(project)
-      let diff = try await forge.diff(item)
-      patch = await Task.detached { WorkspaceChanges.parsePatch(diff) }.value
+      patch = try await desk.recent.read(.patch(item.id, revision, item.updatedAt), in: project,
+        cost: RecentReads.patchCost) {
+          let diff = try await desk.forge(project).diff(item)
+          return await Task.detached { WorkspaceChanges.parsePatch(diff) }.value
+        }
     } catch { failure = error.localizedDescription }
   }
 
@@ -218,6 +220,7 @@ struct Review: View {
       do {
         let forge = try await desk.forge(project)
         try await forge.review(item, verdict: verdict, body: draft.text, notes: draft.notes)
+        desk.recent.invalidate(project)
         draft = Draft()
         storeDraft()
         sent = true
@@ -266,6 +269,7 @@ struct ReviewHistory: View {
     Section(inline ? "Inline comments" : "Reviews") {
       ForEach(values) { reply in
         ReplyRow(project: project, ticket: item, note: reply) { updated in
+          desk.recent.invalidate(project)
           if let index = values.firstIndex(where: { $0.id == updated.id }) { values[index] = updated }
         }
       }
@@ -285,7 +289,9 @@ struct ReviewHistory: View {
     loading = true
     defer { loading = false }
     do {
-      let result = try await desk.forge(project).reviewHistory(item, inline: inline, page: page)
+      let result = try await desk.recent.read(.reviews(item, inline, page), in: project) {
+        try await desk.forge(project).reviewHistory(item, inline: inline, page: page)
+      }
       try Task.checkCancellation()
       values += result.items
       next = result.hasMore ? page + 1 : nil
