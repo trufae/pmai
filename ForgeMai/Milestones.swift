@@ -20,6 +20,8 @@ struct Milestones: View {
   @State private var failure = ""
   @State private var editing: Milestone?
   @State private var creating = false
+  @State private var deleting: Milestone?
+  @State private var deleted = Set<Int>()
 
   private var matches: [Milestone] {
     milestones.filter { value in
@@ -43,13 +45,14 @@ struct Milestones: View {
         }.pickerStyle(.segmented).padding(.horizontal)
         List {
           if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
-          if let ticket, let current = ticket.milestone {
+          if let ticket, let current = ticket.milestone, !deleted.contains(current.id) {
             Section("Current milestone") {
               HStack {
                 row(milestones.first { $0.id == current.id } ?? current)
                 Spacer()
                 Button("Remove", role: .destructive) { assign(nil, to: ticket) }.buttonStyle(.borderless)
               }
+              .contextMenu { actions(milestones.first { $0.id == current.id } ?? current) }
             }
           }
           let visible = matches
@@ -66,7 +69,7 @@ struct Milestones: View {
               }.contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .contextMenu { Button("Edit milestone", systemImage: "pencil") { editing = milestone } }
+            .contextMenu { actions(milestone) }
           }
           if visible.isEmpty && !loading && failure.isEmpty && !offline {
             if query.isEmpty { Text("No milestones").foregroundStyle(.secondary) }
@@ -90,9 +93,44 @@ struct Milestones: View {
           Button("Create milestone", systemImage: "plus") { creating = true }.disabled(busy)
         }
       }
+      .confirmationDialog("Delete “\(deleting?.title ?? "")” from \(project.repo)?",
+        isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+        titleVisibility: .visible, presenting: deleting) { value in
+          Button("Delete milestone", role: .destructive) { change(value, delete: true) }
+        } message: { _ in
+          Text("This permanently removes the milestone from the repository and its issues and pull requests.")
+        }
       .sheet(isPresented: $creating) { MilestoneEditor(project: project, item: nil, saved: saved) }
       .sheet(item: $editing) { MilestoneEditor(project: project, item: $0, saved: saved) }
       .task { if !loaded { await load() } }
+    }
+  }
+
+  @ViewBuilder private func actions(_ value: Milestone) -> some View {
+    Button("Edit milestone", systemImage: "pencil") { editing = value }
+    Button(value.closed ? "Reopen milestone" : "Close milestone", systemImage: value.closed ? "arrow.uturn.backward" : "checkmark.circle") {
+      change(value, delete: false)
+    }
+    Button("Delete milestone", systemImage: "trash", role: .destructive) { deleting = value }
+  }
+
+  private func change(_ value: Milestone, delete: Bool) {
+    guard !busy else { return }
+    busy = true
+    Task {
+      defer { busy = false }
+      do {
+        let forge = try await desk.forge(project)
+        if delete {
+          try await forge.deleteMilestone(value)
+          deleted.insert(value.id)
+          milestones.removeAll { $0.id == value.id }
+          changed()
+        } else {
+          saved(try await forge.setClosed(!value.closed, for: value))
+        }
+        failure = ""
+      } catch { failure = error.localizedDescription }
     }
   }
 
@@ -138,13 +176,12 @@ struct Milestones: View {
         try Task.checkCancellation()
         let batch = result.items.filter { seen.insert($0.id).inserted }
         let existing = Set(milestones.map(\.id))
-        milestones += batch.filter { !existing.contains($0.id) }
+        milestones += batch.filter { !existing.contains($0.id) && !deleted.contains($0.id) }
         guard result.hasMore, !batch.isEmpty else { break }
         page += 1
       }
       loaded = true
       offline = false
-      failure = ""
     } catch {
       guard !Task.isCancelled else { return }
       offline = connectionLost(error)
