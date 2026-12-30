@@ -143,7 +143,11 @@ struct ConnectionBrowser: View {
 
   var body: some View {
     List {
-      ForEach(items.filter { $0.matches(query) }) { project in
+      let matches = items.filter { $0.matches(query) }
+      if !query.isEmpty && matches.isEmpty && !loading && !offline && error.isEmpty {
+        ContentUnavailableView.search(text: query).listRowSeparator(.hidden)
+      }
+      ForEach(matches) { project in
         HStack {
           Button {
             if let select { select(project) } else { open(project) }
@@ -157,7 +161,7 @@ struct ConnectionBrowser: View {
       }
       if !error.isEmpty {
         Text(error).foregroundStyle(.red)
-      } else if !loading && !offline && items.isEmpty { Text("No projects available.") }
+      } else if !loading && !offline && items.isEmpty && query.isEmpty { Text("No projects available.") }
       if let next, !loading { Button("Load more") { Task { await load(next) } } }
     }
     .listStyle(.plain)

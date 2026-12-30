@@ -50,8 +50,18 @@ struct Files: View {
       let matches = files.filter {
         (query.isEmpty || $0.name.localizedCaseInsensitiveContains(query)) && filter.matches(changes?[$0.name])
       }
-      if matches.isEmpty && !loading && filter != .all {
-        Button("Clear filter · " + filter.title) { filter = .all }
+      if matches.isEmpty && !loading && !offline && failure.isEmpty {
+        if filter != .all {
+          Button("Clear filter · " + filter.title) { filter = .all }
+        } else if !query.isEmpty {
+          ContentUnavailableView.search(text: query).listRowSeparator(.hidden)
+        } else if offset == nil && listedHidden != nil {
+          ContentUnavailableView {
+            Label("Empty folder", systemImage: "folder")
+          } actions: {
+            if !hidden { Button("Show hidden files") { hidden = true } }
+          }.listRowSeparator(.hidden)
+        }
       }
       ForEach(matches) { entry in
         let status = WorkspaceFileChange.ordered.filter { changes?[entry.name]?.contains($0) == true }
