@@ -102,57 +102,6 @@ struct Workspace: View {
   }
 }
 
-private struct Files: View {
-  let connection: WorkspaceConnection
-  let project: Project
-  let path: String
-  @State private var files: [WorkspaceFileEntry] = []
-  @State private var offset: Int?
-  @State private var query = ""
-  @State private var hidden = false
-  @State private var failure = ""
-  @State private var writable = false
-  @State private var loading = false
-
-  var body: some View {
-    List {
-      ForEach(files.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) }) { entry in
-        NavigationLink {
-          if entry.isDirectory {
-            Files(connection: connection, project: project, path: entry.path).navigationTitle(entry.name)
-          } else {
-            Editor(connection: connection, project: project, path: entry.path, writable: writable)
-          }
-        } label: {
-          Label(entry.name, systemImage: entry.isDirectory ? "folder.fill" : "doc.text")
-            .font(.system(.subheadline, design: .monospaced))
-        }
-      }
-      if let offset, !loading { Button("Load more") { Task { await load(offset) } } }
-      if loading { ProgressView() }
-      if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
-      Toggle("Show hidden files", isOn: $hidden)
-    }
-    .searchable(text: $query, prompt: "Filter files")
-    .task(id: hidden) { await load(0) }
-    .refreshable { await load(0) }
-  }
-
-  private func load(_ start: Int) async {
-    loading = true
-    defer { loading = false }
-    do {
-      guard let response = try await connection.request(.init(.list, path: path, offset: start,
-        limit: 200, showHidden: hidden)).listing else { throw WorkspaceFileError("No directory listing.") }
-      try Task.checkCancellation()
-      writable = response.writeEnabled
-      files = start == 0 ? response.entries : files + response.entries
-      offset = response.nextOffset
-      failure = ""
-    } catch { if !Task.isCancelled { failure = error.localizedDescription } }
-  }
-}
-
 struct Editor: View {
   let connection: WorkspaceConnection
   let project: Project
