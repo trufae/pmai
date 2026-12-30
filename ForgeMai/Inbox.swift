@@ -6,7 +6,7 @@ struct Inbox: View {
   let project: Project
   @Environment(Desk.self) private var desk
   @State private var board = Board.pulls
-  @State private var closed = false
+  @State private var state = TicketState.open
   @State private var query = ""
   @State private var items: [Ticket] = []
   @State private var next: Int?
@@ -16,7 +16,7 @@ struct Inbox: View {
   @State private var generation = UUID()
   @State private var refresh = UUID()
   @State private var loaded: String?
-  private var queueKey: String { "\(board)-\(closed)-\(refresh)" }
+  private var queueKey: String { "\(board)-\(state)-\(refresh)" }
   private var boards: [Board] { project.kind == .gitea ? [.pulls, .issues] : Board.allCases }
   private var isGHSA: Bool { board == .advisories && project.kind == .github }
 
@@ -35,8 +35,17 @@ struct Inbox: View {
     .toolbar {
       ToolbarItemGroup(placement: .topBarTrailing) {
         if !isGHSA {
-          Button(closed ? "Show open" : "Show closed", systemImage: closed ? "archivebox.fill" : "archivebox") {
-            closed.toggle()
+          Menu {
+            Picker("State", selection: $state) {
+              Text("Open").tag(TicketState.open)
+              Text("Closed").tag(TicketState.closed)
+              if board == .pulls { Text("Merged").tag(TicketState.merged) }
+            }
+          } label: {
+            HStack(spacing: 4) {
+              Text(state.rawValue)
+              Image(systemName: "chevron.down").font(.caption2)
+            }
           }
         }
         if board != .pulls { Button("New", systemImage: "plus") { editing = true } }
@@ -45,7 +54,7 @@ struct Inbox: View {
     .sheet(isPresented: $editing) {
       TicketForm(project: project, board: board, item: nil) { _ in refresh = UUID() }
     }
-    .onChange(of: board) { query = ""; closed = false }
+    .onChange(of: board) { query = ""; state = .open }
     .task(id: queueKey) { if loaded != queueKey { await load(1) } }
   }
 
@@ -62,7 +71,7 @@ struct Inbox: View {
             systemImage: "person.crop.circle")
         }
       }
-      Section(isGHSA ? "Security advisories" : closed ? "Closed" : "Open") {
+      Section {
         ForEach(items.filter(matches)) { item in
           NavigationLink {
             TicketDetail(project: project, ticket: item) { refresh = UUID() }
@@ -72,7 +81,7 @@ struct Inbox: View {
         else if !failure.isEmpty {
           Text(failure).foregroundStyle(.secondary)
           Button("Retry") { refresh = UUID() }
-        } else if items.isEmpty { Text("Nothing here").foregroundStyle(.secondary) }
+        } else if items.isEmpty && next == nil { Text("Nothing here").foregroundStyle(.secondary) }
         if let next, !loading { Button("Load more") { Task { await load(next) } } }
         if isGHSA && !loading && project.server == ForgeKind.github.defaultServer {
           DisclosureGroup("Missing private advisories?") {
@@ -119,19 +128,26 @@ struct Inbox: View {
     let request = UUID()
     generation = request
     let selected = board
-    let archived = closed
+    let requestedState = state
     if page == 1 { loaded = nil; items = []; next = nil }
     loading = true
     failure = ""
     defer { if generation == request { loading = false } }
     do {
       let forge = try await desk.forge(project)
-      let result = try await forge.list(selected, page: page, closed: archived)
-      guard !Task.isCancelled, generation == request, selected == board, archived == closed else { return }
+      var cursor = page
+      var result = try await forge.list(selected, page: cursor, state: requestedState)
+      // A server page can contain only merged pulls, or only unmerged ones.
+      while result.items.isEmpty && result.hasMore && cursor < page + 4 {
+        guard !Task.isCancelled, generation == request else { return }
+        cursor += 1
+        result = try await forge.list(selected, page: cursor, state: requestedState)
+      }
+      guard !Task.isCancelled, generation == request, selected == board, requestedState == state else { return }
       if page == 1 { loaded = queueKey }
       let ids = Set(items.map(\.id))
       items += result.items.filter { !ids.contains($0.id) }
-      next = result.hasMore ? page + 1 : nil
+      next = result.hasMore ? cursor + 1 : nil
     } catch { if generation == request && !Task.isCancelled { failure = error.localizedDescription } }
   }
 }

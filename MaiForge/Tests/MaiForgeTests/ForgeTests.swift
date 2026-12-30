@@ -24,6 +24,8 @@ private final class Fixture: URLProtocol {
     case "https://api.github.com/user/repos?sort=pushed&per_page=100&page=2"
       where request.value(forHTTPHeaderField: "Authorization") == "Bearer fixture":
       body = #"[{"full_name":"a/demo"},{"full_name":"b/demo"}]"#
+    case "https://api.github.com/repos/a/b/pulls?state=closed&page=1&per_page=30":
+      body = #"[{"number":7,"title":"Declined","state":"closed","merged_at":null},{"number":8,"title":"Landed","state":"closed","merged_at":"2026-01-03T00:00:00Z"}]"#
     case "https://api.github.com/repos/a/b/pulls/7":
       body = #"{"number":7,"title":"New","head":{"sha":"def"}}"#
     case "https://api.github.com/repos/a/b/issues?state=open&page=1&per_page=30":
@@ -59,6 +61,15 @@ private func fixture(_ kind: ForgeKind, project: String = "a/b") throws -> Forge
   #expect(!gitea.boards.contains(.advisories))
   let pulls = try await gitea.list(.pulls)
   #expect(pulls.items.first?.revision == "abc")
+}
+
+@Test func separateMergedPullsFromClosed() async throws {
+  let forge = try fixture(.github)
+  let closed = try await forge.list(.pulls, state: .closed)
+  let merged = try await forge.list(.pulls, state: .merged)
+  #expect(closed.items.map(\.id) == ["7"])
+  #expect(merged.items.map(\.id) == ["8"])
+  #expect(merged.items.first?.state == "merged")
 }
 
 @Test func refuseStaleReview() async throws {

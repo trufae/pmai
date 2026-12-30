@@ -19,6 +19,10 @@ public enum Board: String, Codable, CaseIterable, Sendable {
   case pulls = "Pull requests", issues = "Issues", advisories = "Advisories"
 }
 
+public enum TicketState: String, Sendable {
+  case open = "Open", closed = "Closed", merged = "Merged"
+}
+
 public struct Ticket: Identifiable, Hashable, Codable, Sendable {
   public let id: String
   public let board: Board
@@ -185,9 +189,11 @@ public struct Forge: Sendable {
     if gitlab && board == .advisories && row["confidential"] as? Bool != true { throw ForgeError.invalidResponse }
     let url = (row[gitlab ? "web_url" : "html_url"] as? String).flatMap(URL.init(string:))
     let head = row["head"] as? Object
+    let merged = board == .pulls && (row["merged_at"] is String || row["merged"] as? Bool == true ||
+      row["state"] as? String == "merged")
     return Ticket(id: id, board: board, title: title,
       body: row[gitlab || advisory ? "description" : "body"] as? String ?? "",
-      author: author(row), state: row["state"] as? String ?? "",
+      author: author(row), state: merged ? "merged" : row["state"] as? String ?? "",
       url: url?.scheme == "https" ? url : nil,
       revision: (head?["sha"] ?? row["sha"]) as? String, severity: row["severity"] as? String,
       labels: row["labels"] as? [String] ?? (row["labels"] as? [Object])?.compactMap { $0["name"] as? String },
@@ -195,17 +201,29 @@ public struct Forge: Sendable {
       comments: row[gitlab ? "user_notes_count" : "comments"] as? Int)
   }
 
-  public func list(_ board: Board, page: Int = 1, closed: Bool = false) async throws -> Page<Ticket> {
+  public func list(_ board: Board, page: Int = 1, closed: Bool) async throws -> Page<Ticket> {
+    try await list(board, page: page, state: closed ? .closed : .open)
+  }
+
+  public func list(_ board: Board, page: Int = 1, state: TicketState = .open) async throws -> Page<Ticket> {
+    guard state != .merged || board == .pulls else { throw ForgeError.unsupported }
     var path = try route(board)
     if board != .advisories || gitlab {
-      path += "?state=" + (closed ? "closed" : (gitlab ? "opened" : "open"))
+      switch state {
+      case .open: path += gitlab ? "?state=opened" : "?state=open"
+      case .closed: path += "?state=closed"
+      case .merged: path += gitlab ? "?state=merged" : "?state=closed"
+      }
       if gitlab && board != .pulls { path += "&confidential=" + (board == .advisories ? "true" : "false") }
       if kind == .gitea && board == .issues { path += "&type=issues" }
     }
     let values = try await rows(path, page: page)
     let items = try values.compactMap { row -> Ticket? in
       if board == .issues && (row["pull_request"] is Object || row["confidential"] as? Bool == true) { return nil }
-      return try ticket(row, board: board)
+      let item = try ticket(row, board: board)
+      // GitHub and Gitea include merged pulls in their closed pages.
+      if board == .pulls && (item.state == "merged") != (state == .merged) { return nil }
+      return item
     }
     return Page(items: items, hasMore: values.count == 30)
   }
