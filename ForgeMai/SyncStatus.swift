@@ -63,14 +63,15 @@ private struct OfflineIndicator: ViewModifier {
       .task(id: offline && phase == .active) {
         visible = false
         guard offline, phase == .active else { return }
-        do { try await Task.sleep(for: .seconds(2)) } catch { return }
-        guard let refresh else { visible = true; return }
-        var delay = 2
+        do { try await Task.sleep(for: .seconds(3)) } catch { return }
+        visible = true
+      }
+      .task(id: offline && phase == .active) {
+        guard offline, phase == .active, let refresh else { return }
+        var delay = 1
         while !Task.isCancelled {
-          await refresh()
-          guard !Task.isCancelled else { return }
-          visible = true
           do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+          await refresh()
           delay = min(delay * 2, 30)
         }
       }
