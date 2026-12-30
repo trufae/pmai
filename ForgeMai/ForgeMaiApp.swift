@@ -344,6 +344,9 @@ struct Credentials: Codable {
           switch preview {
           case "review", "discussion", "edit": PreviewReview()
           case "code", "markdown": PreviewCode()
+          case "worktrees":
+            WorktreeList(connection: SimulatorPreview.files(), project: SimulatorPreview.project,
+              repository: .constant(SimulatorPreview.repository), cwd: SimulatorPreview.project.cwd, select: { _ in }, create: {})
           case "details": NavigationStack { ProjectDetails(project: SimulatorPreview.project) }
           case "milestones": Milestones(project: SimulatorPreview.project) {}
           case "conversation":

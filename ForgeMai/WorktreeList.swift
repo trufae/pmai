@@ -78,6 +78,7 @@ struct WorktreeList: View {
   }
 
   private func load() async {
+    if case .local = connection { return }
     guard !loading else { return }
     loading = true
     defer { loading = false }

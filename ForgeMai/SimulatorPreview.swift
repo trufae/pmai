@@ -12,6 +12,18 @@ enum SimulatorPreview {
   private static let folder = URL.temporaryDirectory.resolvingSymlinksInPath().appending(path: "editor")
   static let project = Project(repo: "example/editor", cwd: screen == "files" ? folder.path : "/src/editor")
 
+  static let repository: WorkspaceGitRepository? = {
+    let source = """
+      {"root":"/src/editor","branches":[],"worktrees":[
+        {"path":"/src/editor","branch":{"ref":"refs/heads/main"},"commit":"8a4c82d7","isBare":false,"isLocked":false,"isPrunable":false},
+        {"path":"/src/editor-tests","branch":{"ref":"refs/heads/tests/restore"},"commit":"0c3e1bc1","isBare":false,"isLocked":true,"isPrunable":false},
+        {"path":"/src/review","commit":"3f11db8a","isBare":false,"isLocked":false,"isPrunable":false},
+        {"path":"/src/previous","branch":{"ref":"refs/heads/old"},"isBare":false,"isLocked":false,"isPrunable":true}
+      ]}
+      """
+    return try? JSONDecoder().decode(WorkspaceGitRepository.self, from: Data(source.utf8))
+  }()
+
   static func files() -> WorkspaceConnection {
     for name in ["Sources", "Tests", "Documentation"] {
       try? FileManager.default.createDirectory(at: folder.appending(path: name), withIntermediateDirectories: true)
