@@ -54,14 +54,22 @@ struct ProjectDetails: View {
             .contextMenu { Button("Copy URL", systemImage: "doc.on.doc") { UIPasteboard.general.url = url } }
           }
           if let homepage = info.homepage { Link(homepage.absoluteString, destination: homepage) }
-          if let branch = info.branch { LabeledContent("Default branch", value: branch) }
-          if let language = info.language { LabeledContent("Language", value: language) }
-          if let license = info.license { LabeledContent("License", value: license) }
-          if !info.topics.isEmpty { Text(info.topics.joined(separator: " · ")).foregroundStyle(.secondary) }
+          if info.branch != nil || info.language != nil || info.license != nil || !info.topics.isEmpty {
+            DisclosureGroup("Repository details") {
+              VStack(alignment: .leading, spacing: 10) {
+                if let branch = info.branch { LabeledContent("Default branch", value: branch) }
+                if let language = info.language { LabeledContent("Language", value: language) }
+                if let license = info.license { LabeledContent("License", value: license) }
+                if !info.topics.isEmpty { Text(info.topics.joined(separator: " · ")).foregroundStyle(.secondary) }
+              }.font(.subheadline).padding(.top, 8)
+            }
+          }
         }
         if !project.hostName.isEmpty {
-          LabeledContent("Machine", value: project.hostName)
-          Text(project.cwd).font(.callout.monospaced()).textSelection(.enabled)
+          DisclosureGroup {
+            Text(project.cwd).font(.callout.monospaced()).textSelection(.enabled)
+              .frame(maxWidth: .infinity, alignment: .leading)
+          } label: { Label(project.hostName, systemImage: "desktopcomputer") }
         }
         if !failure.isEmpty {
           Text(failure).foregroundStyle(.red)
