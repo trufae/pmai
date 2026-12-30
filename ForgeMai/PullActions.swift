@@ -13,6 +13,7 @@ struct PullActions: View {
   @State private var beforeGeneration: String?
   @State private var changing = false
   @State private var confirming = false
+  @State private var proposedMessage = ""
   @State private var ready = false
   @State private var method = PullMergeMethod.squash
   @State private var commits: [PullCommit] = []
@@ -53,6 +54,7 @@ struct PullActions: View {
         VStack(alignment: .leading, spacing: 14) {
           HStack(spacing: 10) {
             Button {
+              proposedMessage = message.wrappedValue
               confirming = true
             } label: {
               Text("Merge into \(base)").font(.headline).lineLimit(2)
@@ -160,7 +162,7 @@ struct PullActions: View {
 
   private func merge() {
     guard !changing else { return }
-    let text = message.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
+    let text = proposedMessage.trimmingCharacters(in: .whitespacesAndNewlines)
     let subject = String(text.prefix { !$0.isNewline })
     let body = String(text.dropFirst(subject.count)).trimmingCharacters(in: .whitespacesAndNewlines)
     changing = true
