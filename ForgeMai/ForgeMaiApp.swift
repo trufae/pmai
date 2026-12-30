@@ -489,7 +489,7 @@ struct Credentials: Codable {
           }
         }
         .environment(desk)
-        .allowsHitTesting(false)
+        .allowsHitTesting(ProcessInfo.processInfo.environment["FORGEMAI_INTERACTIVE_PREVIEW"] == "1")
         .onAppear {
           let marker = URL.documentsDirectory.appending(path: "preview-ready")
           try? Data(preview.utf8).write(to: marker, options: .atomic)
