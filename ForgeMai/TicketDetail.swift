@@ -37,6 +37,7 @@ struct TicketDetail: View {
   @State private var comment = ""
   @State private var replying: Reply?
   @FocusState private var writing: Bool
+  @FocusState private var editingMergeMessage: Bool
   @State private var action: Shortcut?
 
   private var item: Ticket { detail ?? ticket }
@@ -57,7 +58,8 @@ struct TicketDetail: View {
           Text("Review").tag(2)
         }.pickerStyle(.segmented).padding(.horizontal).padding(.vertical, 6)
           .subtabSwipes($part, in: [0, 1, 2])
-        Review(project: project, item: item, counts: $counts, refresh: revision, part: $part, overview: overview, more: ticketActions) {
+        Review(project: project, item: item, counts: $counts, refresh: revision, part: $part,
+          editingMergeMessage: $editingMergeMessage, overview: overview, more: ticketActions) {
           part = 0
           desk.recent.invalidate(project)
           revision = UUID()
@@ -68,7 +70,8 @@ struct TicketDetail: View {
     }
     .syncing(loading || sending)
     .navigationTitle(item.id).navigationBarTitleDisplayMode(.inline)
-    .toolbar(part == 1 ? .hidden : .automatic, for: .tabBar)
+    .onChange(of: part) { if part != 2 { editingMergeMessage = false } }
+    .toolbar(part == 1 || editingMergeMessage ? .hidden : .automatic, for: .tabBar)
     .toolbar {
       if item.board != .advisories && part != 1 {
         ToolbarItem(placement: .principal) {

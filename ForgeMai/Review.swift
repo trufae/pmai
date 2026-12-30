@@ -28,6 +28,7 @@ struct Review<Overview: View, More: View>: View {
   @Binding var counts: LineCounts?
   let refresh: UUID
   @Binding var part: Int
+  @FocusState.Binding var editingMergeMessage: Bool
   let overview: Overview
   let more: More
   let reload: () -> Void
@@ -190,7 +191,8 @@ struct Review<Overview: View, More: View>: View {
       if project.kind == .github && item.state == "open", let isDraft = item.draft,
         (isDraft && item.nodeID != nil) || (!isDraft && item.baseBranch != nil && item.revision != nil) {
         PullActions(project: project, item: item, draft: $draft.mergeMessage,
-          commits: commits ?? [], commitFailure: commitFailure, patch: patch?.patch, reload: reload)
+          editingMergeMessage: $editingMergeMessage, commits: commits ?? [],
+          commitFailure: commitFailure, patch: patch?.patch, reload: reload)
       }
       Section {
         reviewWithAI

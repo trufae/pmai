@@ -5,6 +5,7 @@ struct PullActions: View {
   let project: Project
   let item: Ticket
   @Binding var draft: String?
+  @FocusState.Binding var editingMergeMessage: Bool
   let commits: [PullCommit]
   let commitFailure: String
   let patch: String?
@@ -80,6 +81,7 @@ struct PullActions: View {
             if method == .squash {
               TextField("Commit message", text: message, axis: .vertical)
                 .lineLimit(2...7).textFieldStyle(.plain)
+                .focused($editingMergeMessage)
                 .accessibilityLabel("Commit message")
               HStack {
                 CommitMessageAI(project: project, item: item, patch: patch,
