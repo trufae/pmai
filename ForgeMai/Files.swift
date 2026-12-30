@@ -42,30 +42,26 @@ struct Files: View {
       if busy { ProgressView("Updating files…") }
       if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
       ForEach(files.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) }) { entry in
-        HStack {
-          NavigationLink {
-            if entry.isDirectory {
-              Files(connection: connection, project: project, path: entry.path).navigationTitle(entry.name)
-            } else {
-              Editor(connection: connection, project: project, path: entry.path, writable: writable)
-            }
-          } label: {
-            Label(entry.name, systemImage: entry.isDirectory ? "folder.fill" : "doc.text")
-              .font(.system(.subheadline, design: .monospaced))
+        NavigationLink {
+          if entry.isDirectory {
+            Files(connection: connection, project: project, path: entry.path).navigationTitle(entry.name)
+          } else {
+            Editor(connection: connection, project: project, path: entry.path, writable: writable)
           }
-          if management || !entry.isDirectory {
-            Menu {
-              if !entry.isDirectory {
-                Button("Save to Files", systemImage: "square.and.arrow.down") { download(entry) }
-              }
-              if management {
-                Button("Rename or move", systemImage: "pencil") {
-                  input = entry.name
-                  action = .move(entry)
-                }
-                Button("Delete", systemImage: "trash", role: .destructive) { deleting = entry }
-              }
-            } label: { Label("Actions for \(entry.name)", systemImage: "ellipsis.circle").labelStyle(.iconOnly) }
+        } label: {
+          Label(entry.name, systemImage: entry.isDirectory ? "folder.fill" : "doc.text")
+            .font(.system(.subheadline, design: .monospaced))
+        }
+        .contextMenu {
+          if !entry.isDirectory {
+            Button("Save to Files", systemImage: "square.and.arrow.down") { download(entry) }
+          }
+          if management {
+            Button("Rename or move", systemImage: "pencil") {
+              input = entry.name
+              action = .move(entry)
+            }
+            Button("Delete", systemImage: "trash", role: .destructive) { deleting = entry }
           }
         }
       }
