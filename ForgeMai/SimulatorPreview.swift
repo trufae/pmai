@@ -12,10 +12,10 @@ enum SimulatorPreview {
   static let project = Project(repo: "example/editor", cwd: "/src/editor")
   static let pulls = """
     [
-      {"number":42,"title":"Keep the cursor visible when switching files","state":"open","user":{"login":"alex"},"head":{"sha":"abc1234"}},
-      {"number":38,"title":"Preserve indentation when pasting code","state":"open","user":{"login":"sam"},"head":{"sha":"dd7c121"}},
-      {"number":35,"title":"Reduce allocations when rendering large diffs","state":"open","user":{"login":"marta"},"head":{"sha":"61fe7fc"}},
-      {"number":31,"title":"Add a keyboard shortcut to reopen the last tab","state":"open","user":{"login":"kai"},"head":{"sha":"c51df1b"}}
+      {"number":42,"title":"Keep the cursor visible when switching files","state":"open","updated_at":"2026-01-01T10:00:00Z","user":{"login":"alex"},"head":{"sha":"abc1234"}},
+      {"number":38,"title":"Preserve indentation when pasting code","state":"open","updated_at":"2026-01-01T10:00:00Z","user":{"login":"sam"},"head":{"sha":"dd7c121"}},
+      {"number":35,"title":"Reduce allocations when rendering large diffs","state":"open","updated_at":"2026-01-01T10:00:00Z","user":{"login":"marta"},"head":{"sha":"61fe7fc"}},
+      {"number":31,"title":"Add a keyboard shortcut to reopen the last tab","state":"open","updated_at":"2026-01-01T10:00:00Z","user":{"login":"kai"},"head":{"sha":"c51df1b"}}
     ]
     """
   static let diff = """
