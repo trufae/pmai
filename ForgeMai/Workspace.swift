@@ -113,6 +113,10 @@ struct Editor: View {
   @State private var text = ""
   @State private var version: String?
   @State private var editing = false
+  @State private var preview = false
+  private var markdown: Bool {
+    ["md", "mdx", "markdown", "mdown"].contains((path as NSString).pathExtension.lowercased())
+  }
   @State private var saving = false
   @State private var failure = ""
   @State private var discard = false
@@ -124,13 +128,23 @@ struct Editor: View {
     VStack(spacing: 0) {
       if !failure.isEmpty { Text(failure).foregroundStyle(.red).padding().textSelection(.enabled) }
       if version != nil || dirty {
-        SourceText(text: $text, path: path, size: size, editing: editing && !saving, line: line)
+        ZStack {
+          SourceText(text: $text, path: path, size: size, editing: editing && !saving && !preview, line: line)
+            .opacity(preview ? 0 : 1).allowsHitTesting(!preview).accessibilityHidden(preview)
+          if preview { MarkdownFilePreview(text: text, size: size) }
+        }
         HStack {
           Button("Ask pmai", systemImage: "sparkles") { asking = true }
+          if markdown {
+            Button(preview ? "Source" : "Preview", systemImage: preview ? "chevron.left.forwardslash.chevron.right" : "eye") {
+              preview.toggle()
+              editing = false
+            }.labelStyle(.iconOnly)
+          }
           Spacer()
           Stepper("Size", value: $size, in: 10...24).labelsHidden()
           if writable && version != nil {
-            Button(editing ? "Done" : "Edit") { editing.toggle() }.disabled(saving)
+            Button(editing ? "Done" : "Edit") { preview = false; editing.toggle() }.disabled(saving)
           }
         }.padding(.horizontal).padding(.vertical, 6)
       } else if failure.isEmpty { ProgressView("Loading file…") }
@@ -155,6 +169,7 @@ struct Editor: View {
       guard version == nil && !dirty else { return }
       do {
         let loaded = try await CodingWorkspace.open(path, on: connection)
+        preview = markdown && line == nil
         original = loaded.0
         text = loaded.0
         version = loaded.1

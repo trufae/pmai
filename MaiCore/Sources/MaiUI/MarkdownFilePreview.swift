@@ -1,0 +1,74 @@
+import MaiMarkdown
+import SwiftUI
+
+public struct MarkdownFilePreview: View {
+  private let blocks: [MarkdownBlock]
+  private let size: CGFloat
+
+  public init(text: String, size: CGFloat) {
+    self.blocks = MarkdownBlockParser.blocks(from: text.replacingOccurrences(of: "\r\n", with: "\n"))
+    self.size = size
+  }
+
+  public var body: some View {
+    ScrollView {
+      LazyVStack(alignment: .leading, spacing: 14) {
+        ForEach(blocks.indices, id: \.self) { index in block(blocks[index]) }
+      }
+      .font(.system(size: size))
+      .textSelection(.enabled)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .padding()
+    }
+  }
+
+  private func inline(_ text: String) -> Text {
+    let value = try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
+    return Text(value ?? AttributedString(text))
+  }
+
+  @ViewBuilder private func block(_ block: MarkdownBlock) -> some View {
+    switch block {
+    case .heading(let level, let text):
+      inline(text).font(.system(size: size + CGFloat(max(1, 4 - level)) * 4, weight: .bold))
+        .accessibilityAddTraits(.isHeader)
+    case .paragraph(let text): inline(text)
+    case .quote(let text):
+      inline(text).foregroundStyle(.secondary).padding(.leading, 12)
+        .overlay(alignment: .leading) { Rectangle().fill(.tertiary).frame(width: 3) }
+    case .rule: Divider()
+    case .code(let language, let code):
+      ScrollView(.horizontal) {
+        Text(SyntaxHighlighter.highlight(code, language: language))
+          .font(.system(size: size, design: .monospaced)).padding(12)
+      }.background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
+    case .bullets(let items):
+      ForEach(items.indices, id: \.self) { i in inline("•  " + items[i]) }
+    case .ordered(let items):
+      ForEach(items.indices, id: \.self) { i in inline(items[i].label + "  " + items[i].text) }
+    case .tasks(let items):
+      ForEach(items.indices, id: \.self) { i in
+        HStack(alignment: .firstTextBaseline) {
+          Image(systemName: items[i].checked ? "checkmark.square" : "square")
+          inline(items[i].text)
+        }
+      }
+    case .footnotes(let items):
+      ForEach(items.indices, id: \.self) { i in inline(items[i].key + "  " + items[i].text).font(.footnote) }
+    case .table(let table):
+      ScrollView(.horizontal) {
+        Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 8) {
+          GridRow {
+            ForEach(table.headers.indices, id: \.self) { i in inline(table.headers[i]).bold() }
+          }
+          Divider()
+          ForEach(table.rows.indices, id: \.self) { row in
+            GridRow {
+              ForEach(table.rows[row].indices, id: \.self) { column in inline(table.rows[row][column]) }
+            }
+          }
+        }
+      }
+    }
+  }
+}
