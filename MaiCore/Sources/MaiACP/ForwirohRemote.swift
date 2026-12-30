@@ -50,6 +50,31 @@ public struct ForwirohPeerSummary: Sendable {
 
 #if canImport(Forwiroh)
 
+  struct ForwirohServerLog {
+    private var lastWarning: ContinuousClock.Instant?
+    private var repeats = 0
+
+    mutating func message(stage: String, peer: String?, detail: String, now: ContinuousClock.Instant = .now) -> String? {
+      // The core repeats the same nested transport error on each anonymous retry.
+      if stage == "handshake", peer == nil, detail.hasPrefix("incoming handshake failed:"),
+        detail.hasSuffix("authentication failed")
+      {
+        if let lastWarning, now - lastWarning < .seconds(60) {
+          repeats += 1
+          return nil
+        }
+        let count = repeats > 0 ? " (\(repeats) earlier repeats suppressed)" : ""
+        repeats = 0
+        lastWarning = now
+        return "Incoming connection failed authentication during handshake\(count). Repeats limited to once a minute."
+      }
+      // Events can carry remote-controlled values. Log one bounded line without the raw payload.
+      let source = peer.map { " peer \($0)" } ?? ""
+      let line = "\(stage)\(source): \(detail)".split(whereSeparator: \.isNewline).joined(separator: " ")
+      return String(line.prefix(1024))
+    }
+  }
+
   /// Shared client endpoint; each ACP connection owns and closes its own TCP tunnel.
   /// Servers use a separate instance/state directory so client trust never grants hosting access.
   public actor ForwirohRemote {
@@ -64,6 +89,7 @@ public struct ForwirohPeerSummary: Sendable {
     private var invitationID: String?
     private var eventReader: Task<Void, Never>?
     private var reportServerError: (@Sendable (String) async -> Void)?
+    private var serverLog = ForwirohServerLog()
     private struct TunnelDiagnostics {
       var failure: ForwirohConnectionError?
     }
@@ -205,11 +231,11 @@ public struct ForwirohPeerSummary: Sendable {
       if ["connection_error", "stream_error", "tunnel_error"].contains(event.name),
         let reportServerError, let detail = payload["error"]?.string
       {
-        // Events can carry remote-controlled values. Log one bounded line without the raw payload.
-        let stage = payload["stage"]?.string ?? event.name
-        let peer = payload["peer"]?.string.map { " peer \($0)" } ?? ""
-        let line = "\(stage)\(peer): \(detail)".split(whereSeparator: \.isNewline).joined(separator: " ")
-        await reportServerError(String(line.prefix(1024)))
+        if let message = serverLog.message(
+          stage: payload["stage"]?.string ?? event.name, peer: payload["peer"]?.string, detail: detail)
+        {
+          await reportServerError(message)
+        }
       }
     }
 
@@ -383,6 +409,7 @@ public struct ForwirohPeerSummary: Sendable {
       eventReader = nil
       tunnelDiagnostics.removeAll()
       reportServerError = nil
+      serverLog = ForwirohServerLog()
       invitationID = nil
       let existing = core
       let startup = opening

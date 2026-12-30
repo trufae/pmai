@@ -70,6 +70,20 @@ import Testing
 #endif
 
 #if os(macOS) || os(iOS) || os(Linux) || os(Android)
+  @Test func forwirohHandshakeRetriesDoNotFloodTheTerminalOrMaskOtherErrors() throws {
+    var log = ForwirohServerLog()
+    let start = ContinuousClock.now
+    let detail = "incoming handshake failed: protocol compliance: authentication failed: authentication failed"
+    let warning = log.message(stage: "handshake", peer: nil, detail: detail, now: start)
+    let first = try #require(warning)
+    #expect(first.contains("authentication"))
+    #expect(!first.contains("protocol compliance"))
+    #expect(log.message(stage: "handshake", peer: nil, detail: detail, now: start + .seconds(1)) == nil)
+    #expect(log.message(stage: "handshake", peer: nil, detail: "timeout", now: start + .seconds(2)) != nil)
+    #expect(log.message(stage: "handshake", peer: "device", detail: detail, now: start + .seconds(3)) != nil)
+    #expect(log.message(stage: "handshake", peer: nil, detail: detail, now: start + .seconds(60)) != nil)
+  }
+
   private let peerID = String(repeating: "a", count: 64)
 
   @Test func forwirohConnectionProfileRoundTripsAndPersistsStableAddress() throws {
