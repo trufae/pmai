@@ -152,7 +152,8 @@ struct Review<Overview: View>: View {
         .disabled(!canSend)
         .listRowBackground(Color.clear).listRowInsets(EdgeInsets())
       }
-      if project.kind == .github && item.state == "open" {
+      if project.kind == .github && item.state == "open", let draft = item.draft,
+        item.nodeID != nil || (!draft && item.baseBranch != nil && item.revision != nil) {
         PullActions(project: project, item: item, reload: reload)
       }
       TicketConversations(project: project, item: item, use: append)
