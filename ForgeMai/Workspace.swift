@@ -233,7 +233,10 @@ struct Editor: View {
           }
         }.font(.system(size: size, design: .monospaced)).padding(.trailing)
       }
-      .onAppear { if let line { reader.scrollTo(line - 1, anchor: .center) } }
+      .defaultScrollAnchor(.topLeading)
+      .onAppear {
+        if let line { reader.scrollTo(line - 1, anchor: UnitPoint(x: 0, y: 0.5)) }
+      }
     }
   }
 
