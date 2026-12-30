@@ -1,6 +1,7 @@
 import MaiACP
 import MaiStandardTools
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct Files: View {
   let connection: WorkspaceConnection
@@ -18,6 +19,10 @@ struct Files: View {
   @State private var action: FileAction?
   @State private var input = ""
   @State private var deleting: WorkspaceFileEntry?
+  @State private var importing = false
+  @State private var export: TransferDocument?
+  @State private var exporting = false
+  @State private var exportName = ""
   @State private var created: String?
   @State private var busy = false
 
@@ -48,13 +53,18 @@ struct Files: View {
             Label(entry.name, systemImage: entry.isDirectory ? "folder.fill" : "doc.text")
               .font(.system(.subheadline, design: .monospaced))
           }
-          if management {
+          if management || !entry.isDirectory {
             Menu {
-              Button("Rename or move", systemImage: "pencil") {
-                input = entry.name
-                action = .move(entry)
+              if !entry.isDirectory {
+                Button("Save to Files", systemImage: "square.and.arrow.down") { download(entry) }
               }
-              Button("Delete", systemImage: "trash", role: .destructive) { deleting = entry }
+              if management {
+                Button("Rename or move", systemImage: "pencil") {
+                  input = entry.name
+                  action = .move(entry)
+                }
+                Button("Delete", systemImage: "trash", role: .destructive) { deleting = entry }
+              }
             } label: { Label("Actions for \(entry.name)", systemImage: "ellipsis.circle").labelStyle(.iconOnly) }
           }
         }
@@ -71,6 +81,7 @@ struct Files: View {
           if management {
             Button("New folder", systemImage: "folder.badge.plus") { input = ""; action = .folder }
           }
+          Button("Upload from Files", systemImage: "square.and.arrow.up") { importing = true }
         } label: { Label("Add file or folder", systemImage: "plus") }.disabled(busy)
       }
     }
@@ -94,12 +105,19 @@ struct Files: View {
       Text(entry.isDirectory && !entry.isSymbolicLink ? "This permanently deletes the folder and everything in it." :
         "This permanently deletes the remote file.")
     }
+    .fileImporter(isPresented: $importing, allowedContentTypes: [.data]) { result in
+      do { upload(try result.get()) } catch { failure = error.localizedDescription }
+    }
+    .fileExporter(isPresented: $exporting, document: export, contentType: .data, defaultFilename: exportName) { result in
+      export = nil
+      if case .failure(let error) = result { failure = error.localizedDescription }
+    }
     .searchable(text: $query, prompt: "Filter files")
     .task(id: hidden) { await load(0) }
     .refreshable { await load(0) }
   }
 
-  private func perform(_ operation: @escaping @MainActor () async throws -> Void) {
+  private func perform(reload: Bool = true, _ operation: @escaping @MainActor () async throws -> Void) {
     guard !busy else { return }
     busy = true
     failure = ""
@@ -107,7 +125,7 @@ struct Files: View {
       defer { busy = false }
       do {
         try await operation()
-        await load(0)
+        if reload { await load(0) }
       } catch { failure = error.localizedDescription }
     }
   }
@@ -136,6 +154,33 @@ struct Files: View {
     }
   }
 
+  private func upload(_ url: URL) {
+    perform {
+      let file = try destination(url.lastPathComponent)
+      let data = try await Task.detached {
+        let access = url.startAccessingSecurityScopedResource()
+        defer { if access { url.stopAccessingSecurityScopedResource() } }
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        guard try handle.seekToEnd() <= TransferDocument.limit else {
+          throw WorkspaceFileError("Choose a file up to 16 MiB.")
+        }
+        try handle.seek(toOffset: 0)
+        return try handle.readToEnd() ?? Data()
+      }.value
+      try await connection.write(file, data: data, overwrite: false)
+    }
+  }
+
+  private func download(_ entry: WorkspaceFileEntry) {
+    perform(reload: false) {
+      let data = try await connection.read(entry.path, maximumSize: TransferDocument.limit)
+      exportName = entry.name
+      export = TransferDocument(data: data)
+      exporting = true
+    }
+  }
+
   private func load(_ start: Int) async {
     loading = true
     defer { loading = false }
@@ -150,4 +195,16 @@ struct Files: View {
       failure = ""
     } catch { if !Task.isCancelled { failure = error.localizedDescription } }
   }
+}
+
+private struct TransferDocument: FileDocument {
+  static let limit = 16 * 1024 * 1024
+  static let readableContentTypes: [UTType] = [.data]
+  let data: Data
+  init(data: Data) { self.data = data }
+  init(configuration: ReadConfiguration) throws {
+    guard let data = configuration.file.regularFileContents else { throw CocoaError(.fileReadCorruptFile) }
+    self.data = data
+  }
+  func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { FileWrapper(regularFileWithContents: data) }
 }
