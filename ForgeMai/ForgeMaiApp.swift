@@ -50,6 +50,7 @@ struct Credentials: Codable {
     var tasks: [CodingTask] = []
     var descriptions: [UUID: String]?
     var activity: [UUID: RepositoryActivity]?
+    var marks: [UUID: [String: ItemMark]]?
     var seenRuns: [UUID: Date]?
   }
 
@@ -205,6 +206,16 @@ struct Credentials: Codable {
     return CodingRun(task, onQuestion: { try await queue.ask($0) }) { [weak self] in self?.save() }
   }
 
+  func marks(for project: Project) -> [String: ItemMark] {
+    snapshot.marks?[project.id] ?? [:]
+  }
+
+  func setMark(_ mark: ItemMark, for key: String, in project: Project) {
+    if snapshot.marks == nil { snapshot.marks = [:] }
+    snapshot.marks?[project.id, default: [:]][key] = mark == ItemMark() ? nil : mark
+    save()
+  }
+
   func save() {
     #if DEBUG && targetEnvironment(simulator)
     if SimulatorPreview.screen != nil { return }
@@ -333,6 +344,7 @@ struct Credentials: Codable {
       questions.removeValue(forKey: run.id)?.cancelAll()
     }
     snapshot.descriptions?[project.id] = nil
+    snapshot.marks?[project.id] = nil
     runs.removeAll { $0.record.project == project.id }
     if snapshot.current == project.id {
       worktree = nil

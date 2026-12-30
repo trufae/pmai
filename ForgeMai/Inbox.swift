@@ -137,11 +137,14 @@ struct Inbox: View {
   private var queue: some View {
     List {
       Section {
-        let visible = items.filter(matches)
+        let marks = desk.marks(for: project)
+        let visible = items.filter(matches).pinnedFirst { marks[project.markKey($0)]?.pinned == true }
         ForEach(visible) { item in
           if item.board != .advisories {
             link(item)
               .contextMenu {
+                ItemMarkMenu(project: project, key: project.markKey(item))
+                Divider()
                 if item.board == .pulls {
                   Button("Edit title", systemImage: "pencil") { renaming = item }
                 }
@@ -217,6 +220,7 @@ struct Inbox: View {
       VStack(alignment: .leading, spacing: 5) {
         Text(item.title).font(.headline).lineLimit(3)
         HStack(spacing: 7) {
+          desk.marks(for: project)[project.markKey(item)]?.badge
           Text(identifier).monospacedDigit().layoutPriority(1)
           Text(item.author).lineLimit(1)
           Spacer(minLength: 0)

@@ -96,6 +96,7 @@ struct TicketTimeline: View {
       VStack(alignment: .leading, spacing: 3) {
         Text(verbatim: commit.subject).font(.subheadline.weight(.medium))
         HStack {
+          desk.marks(for: project)[commit.id]?.badge
           Text(commit.author).lineLimit(1)
           if let date = commit.date { RelativeTime(date: date) }
         }.font(.caption).foregroundStyle(.secondary)
@@ -104,9 +105,13 @@ struct TicketTimeline: View {
       let short = String(commit.id.prefix(7))
       if let url = commit.url ?? project.commitURL(commit.id) {
         Link(short, destination: url).font(.caption.monospaced())
-          .contextMenu { ShareLink(item: url) }
       } else { Text(short).font(.caption.monospaced()) }
     }.padding(.horizontal, 12)
+    .contentShape(Rectangle())
+    .contextMenu {
+      ItemMarkMenu(project: project, key: commit.id)
+      if let url = commit.url ?? project.commitURL(commit.id) { ShareLink(item: url) }
+    }
   }
 
   private func load(_ source: Source) async {

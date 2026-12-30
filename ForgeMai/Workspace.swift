@@ -440,7 +440,8 @@ private struct Commits: View {
   @State private var errorText = ""
   var body: some View {
     List {
-      ForEach(commits) { commit in
+      let marks = desk.marks(for: project)
+      ForEach(commits.pinnedFirst { marks[$0.id]?.pinned == true }) { commit in
         NavigationLink {
           Changes(connection: connection, project: project, commit: commit).navigationTitle(commit.subject)
         } label: {
@@ -448,11 +449,17 @@ private struct Commits: View {
             ContributorAvatar(project: project, name: commit.author, avatar: authors[commit.id]?.avatar_url)
             VStack(alignment: .leading) {
               Text(commit.subject)
-              Text("\(commit.id.prefix(8)) · \(commit.author)").font(.caption.monospaced()).foregroundStyle(.secondary)
+              HStack(spacing: 5) {
+                marks[commit.id]?.badge
+                Text("\(commit.id.prefix(8)) · \(commit.author)").font(.caption.monospaced()).foregroundStyle(.secondary)
+              }
             }
           }
         }
-        .contextMenu { if let url = project.commitURL(commit.id) { ShareLink(item: url) } }
+        .contextMenu {
+          ItemMarkMenu(project: project, key: commit.id)
+          if let url = project.commitURL(commit.id) { ShareLink(item: url) }
+        }
       }
       if more { Button("Load more") { Task { await load() } } }
       if !errorText.isEmpty { Text(errorText) }
