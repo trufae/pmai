@@ -152,6 +152,7 @@ struct Credentials: Codable {
         } else if ["conversation", "dock", "question"].contains(screen) {
           task.state = .done
           task.prompt = "How do I keep the cursor visible when switching files?"
+          if screen == "dock" { task.prompt += referenceSeparator + SimulatorPreview.diff }
           task.result = """
             ## Restore the selection
             Save the **cursor position** for each file before switching.
