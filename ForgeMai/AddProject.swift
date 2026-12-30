@@ -6,7 +6,6 @@ struct AddProject: View {
   @State private var failures: [UUID: String] = [:]
   @State private var loading: Set<UUID> = []
   @State private var query = ""
-  @State private var source: Connection?
   @State private var manual = false
   @State private var error = ""
 
@@ -55,27 +54,24 @@ struct AddProject: View {
         !folders.values.contains(where: { $0.contains { $0.matches(query) } }) {
         ContentUnavailableView.search(text: query)
       }
-      if query.isEmpty {
-        Section {
-          Button("Pair pmai machine", systemImage: "qrcode.viewfinder") {
-            source = Connection(kind: .machine, name: "")
-          }
-          ForEach(desk.githubAccounts) { account in
-            Button("GitHub repositories · \(account.name)", systemImage: "book.closed") { source = account }
-          }
-          Button("Add repository manually", systemImage: "pencil") { manual = true }
-        }
+    }
+    .overlay {
+      if machines.isEmpty {
+        ContentUnavailableView("No paired machines", systemImage: "desktopcomputer",
+          description: Text("Pair a pmai machine in Settings → Connections or enter a repository manually above."))
       }
     }
     .navigationTitle("Add project").navigationBarTitleDisplayMode(.inline)
+    .toolbar {
+      ToolbarItem(placement: .topBarTrailing) {
+        Button("Manual") { manual = true }
+          .accessibilityLabel("Add repository manually")
+      }
+    }
     .bottomSearch(text: $query, prompt: "Search remote projects")
     .task(id: machines.map(\.id)) { await refresh() }
     .refreshable { await refresh() }
     .sheet(isPresented: $manual) { ProjectForm() }
-    .sheet(item: $source) { connection in
-      if connection.kind == .machine { ConnectionForm(connection: connection) }
-      else { NavigationStack { ConnectionBrowser(connection: connection, close: { source = nil }) } }
-    }
     .alert("Couldn’t open project", isPresented: Binding(get: { !error.isEmpty }, set: { if !$0 { error = "" } })) {
       Button("OK") { error = "" }
     } message: { Text(error) }
