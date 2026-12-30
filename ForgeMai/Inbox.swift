@@ -3,32 +3,23 @@ import MaiCoding
 import MaiForge
 import SwiftUI
 
+private extension Project {
+  var inboxBoards: [Board] { kind == .gitea ? [.pulls, .issues] : Board.allCases }
+}
+
 struct Inbox: View {
   let project: Project
   @Environment(Desk.self) private var desk
   @State private var board = Board.pulls
-  @State private var state = TicketState.open
-  @State private var query = ""
-  @State private var items: [Ticket] = []
+  @State private var filters: [Board: TicketState] = [:]
   @State private var totals: [Board: [TicketState: Int]] = [:]
-  @State private var counts: [String: LineCounts] = [:]
-  @State private var next: Int?
-  @State private var loading = false
-  @State private var offline = false
-  @State private var failedPage = 1
-  @State private var failure = ""
+  @State private var partial: [Board: Int] = [:]
+  @State private var refresh: [Board: UUID] = [:]
   @State private var editing = false
   @State private var milestones = false
   @State private var showingCI = false
   @State private var showingReleases = false
-  @State private var renaming: Ticket?
-  @State private var assigning: Ticket?
-  @State private var labeling: Ticket?
-  @State private var generation = UUID()
-  @State private var refresh = UUID()
-  @State private var loaded: String?
-  private var queueKey: String { "\(board)-\(state)-\(refresh)" }
-  private var boards: [Board] { project.kind == .gitea ? [.pulls, .issues] : Board.allCases }
+  private var boards: [Board] { project.inboxBoards }
   private var isGHSA: Bool { board == .advisories && project.kind == .github }
 
   private func tabTitle(_ queue: Board) -> String {
@@ -37,9 +28,9 @@ struct Inbox: View {
     case .issues: "Issues"
     case .advisories: project.kind == .gitlab ? "Private" : "Adv"
     }
-    let selected = queue == board ? state : .open
+    let selected = filters[queue] ?? .open
     if let count = totals[queue]?[selected] { return "\(name) (\(count))" }
-    if queue == board && loaded == queueKey && next != nil { return "\(name) (\(items.count)+)" }
+    if let count = partial[queue] { return "\(name) (\(count)+)" }
     return name
   }
 
@@ -50,25 +41,29 @@ struct Inbox: View {
           Text(tabTitle(board)).tag(board)
         }
       }.pickerStyle(.segmented).padding(.horizontal)
-      queue
+        .subtabSwipes($board, in: boards)
+      TabView(selection: $board) {
+        ForEach(boards, id: \.self) { queue in
+          InboxQueue(project: project, board: queue, selected: board == queue,
+            filters: $filters, totals: $totals, partial: $partial, refresh: $refresh, editing: $editing)
+            .tag(queue)
+        }
+      }
+      .tabViewStyle(.page(indexDisplayMode: .never))
     }
     .navigationTitle(project.repo).navigationBarTitleDisplayMode(.inline)
-    .syncing(loading && items.isEmpty && !offline)
-    .offlineIndicator(offline) { if !loading { await load(failedPage) } }
-    .subtabSwipes($board, in: boards)
-    .bottomSearch(text: $query, prompt: "Search loaded \(board.rawValue.lowercased())")
     .toolbar {
       ToolbarItemGroup(placement: .topBarTrailing) {
         if !isGHSA {
           Menu {
-            Picker("State", selection: $state) {
+            Picker("State", selection: Binding(get: { filters[board] ?? .open }, set: { filters[board] = $0 })) {
               Text("Open").tag(TicketState.open)
               Text("Closed").tag(TicketState.closed)
               if board == .pulls { Text("Merged").tag(TicketState.merged) }
             }
           } label: {
             HStack(spacing: 4) {
-              Text(state.rawValue)
+              Text((filters[board] ?? .open).rawValue)
               Image(systemName: "chevron.down").font(.caption2)
             }
           }
@@ -97,45 +92,84 @@ struct Inbox: View {
     }
     .navigationDestination(isPresented: $showingCI) { ActionsView(project: project) }
     .navigationDestination(isPresented: $showingReleases) { Releases(project: project) }
-    .sheet(isPresented: $milestones) { Milestones(project: project) { invalidate() } }
-    .sheet(isPresented: $editing) {
-      TicketForm(project: project, board: board, item: nil) { _ in refresh = UUID() }
-    }
-    .sheet(item: $assigning) { item in
-      Milestones(project: project, ticket: item) { invalidate() }
-    }
-    .sheet(item: $labeling) { item in
-      NavigationStack {
-        TicketLabels(project: project, ticket: item) { names in
-          desk.recent.invalidate(project)
-          if let index = items.firstIndex(where: { $0.id == item.id }) { items[index].labels = names }
-        }
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-          ToolbarItem(placement: .confirmationAction) { Button("Done") { labeling = nil } }
-        }
-      }
-    }
-    .sheet(item: $renaming) { item in
-      TicketForm(project: project, board: .pulls, item: item, titleOnly: true) { updated in
+    .sheet(isPresented: $milestones) {
+      Milestones(project: project) {
         desk.recent.invalidate(project)
-        if let index = items.firstIndex(where: { $0.id == updated.id }) {
-          if updated.revision != item.revision { counts[item.id] = nil }
-          items[index] = updated
+        for queue in boards { refresh[queue] = UUID() }
+      }
+    }
+    .sheet(isPresented: $editing) {
+      TicketForm(project: project, board: board, item: nil) { _ in desk.recent.invalidate(project); refresh[board] = UUID() }
+    }
+  }
+}
+
+private struct InboxQueue: View {
+  let project: Project
+  let board: Board
+  let selected: Bool
+  @Binding var filters: [Board: TicketState]
+  @Binding var totals: [Board: [TicketState: Int]]
+  @Binding var partial: [Board: Int]
+  @Binding var refresh: [Board: UUID]
+  @Binding var editing: Bool
+  @Environment(Desk.self) private var desk
+  @State private var query = ""
+  @State private var items: [Ticket] = []
+  @State private var counts: [String: LineCounts] = [:]
+  @State private var next: Int?
+  @State private var loading = false
+  @State private var offline = false
+  @State private var failedPage = 1
+  @State private var failure = ""
+  @State private var renaming: Ticket?
+  @State private var assigning: Ticket?
+  @State private var labeling: Ticket?
+  @State private var generation = UUID()
+  @State private var loaded: String?
+  private var state: TicketState { filters[board] ?? .open }
+  private var queueKey: String { "\(state)-\(refresh[board]?.uuidString ?? "")" }
+  private var isGHSA: Bool { board == .advisories && project.kind == .github }
+
+  var body: some View {
+    queue
+      .syncing(selected && loading && items.isEmpty && !offline)
+      .offlineIndicator(selected && offline) { if !loading { await load(failedPage) } }
+      .bottomSearch(text: $query, prompt: "Search loaded \(board.rawValue.lowercased())")
+      .sheet(item: $assigning) { item in
+        Milestones(project: project, ticket: item) { invalidate() }
+      }
+      .sheet(item: $labeling) { item in
+        NavigationStack {
+          TicketLabels(project: project, ticket: item) { names in
+            desk.recent.invalidate(project)
+            if let index = items.firstIndex(where: { $0.id == item.id }) { items[index].labels = names }
+          }
+          .navigationBarTitleDisplayMode(.inline)
+          .toolbar {
+            ToolbarItem(placement: .confirmationAction) { Button("Done") { labeling = nil } }
+          }
         }
       }
-      .presentationDetents([.medium, .large])
-    }
-    .onChange(of: board) { query = ""; state = .open }
-    .task(id: loading ? nil : generation) {
-      guard !loading, loaded == queueKey else { return }
-      await loadTotals()
-    }
-    .task(id: loading ? nil : generation) {
-      guard !loading, loaded == queueKey, next != nil, board != .advisories else { return }
-      await loadPins()
-    }
-    .task(id: queueKey) { if loaded != queueKey { await load(1, refresh: false) } }
+      .sheet(item: $renaming) { item in
+        TicketForm(project: project, board: .pulls, item: item, titleOnly: true) { updated in
+          desk.recent.invalidate(project)
+          if let index = items.firstIndex(where: { $0.id == updated.id }) {
+            if updated.revision != item.revision { counts[item.id] = nil }
+            items[index] = updated
+          }
+        }
+        .presentationDetents([.medium, .large])
+      }
+      .task(id: !selected || loading ? nil : generation) {
+        guard selected, !loading, loaded == queueKey else { return }
+        await loadTotals()
+      }
+      .task(id: loading ? nil : generation) {
+        guard !loading, loaded == queueKey, next != nil, board != .advisories else { return }
+        await loadPins()
+      }
+      .task(id: queueKey) { if loaded != queueKey { await load(1, refresh: false) } }
   }
 
   private var queue: some View {
@@ -172,7 +206,7 @@ struct Inbox: View {
               Label(isGHSA ? "No advisories" : "No " + state.rawValue.lowercased() + " " + (board == .advisories ? "private issues" : board.rawValue.lowercased()),
                 systemImage: isGHSA ? "shield" : "tray")
             } actions: {
-              if !isGHSA && state != .open { Button("Show open") { state = .open } }
+              if !isGHSA && state != .open { Button("Show open") { filters[board] = .open } }
               else if board == .issues { Button("New issue") { editing = true } }
             }.listRowSeparator(.hidden)
           }
@@ -255,7 +289,7 @@ struct Inbox: View {
 
   private func invalidate() {
     desk.recent.invalidate(project)
-    refresh = UUID()
+    refresh[board] = UUID()
   }
 
   private func loadCounts(_ item: Ticket) async {
@@ -302,8 +336,8 @@ struct Inbox: View {
 
   private func loadTotals() async {
     guard let forge = try? await desk.forge(project) else { return }
-    for queue in boards {
-      let selected = queue == board ? state : .open
+    for queue in project.inboxBoards {
+      let selected = filters[queue] ?? .open
       if queue == board && next == nil { continue }
       if queue != board && totals[queue]?[selected] != nil { continue }
       guard !Task.isCancelled else { return }
@@ -318,7 +352,7 @@ struct Inbox: View {
     generation = request
     let selected = board
     let requestedState = state
-    if page == 1 && loaded != queueKey { items = []; counts = [:]; next = nil }
+    if page == 1 && loaded != queueKey { items = []; counts = [:]; next = nil; partial[board] = nil }
     loading = true
     failure = ""
     defer { if generation == request { loading = false } }
@@ -348,6 +382,7 @@ struct Inbox: View {
       let ids = Set(items.map(\.id))
       items += result.items.filter { !ids.contains($0.id) }
       next = result.hasMore ? cursor + 1 : nil
+      partial[board] = next == nil ? nil : items.count
       if next == nil { totals[selected, default: [:]][requestedState] = items.count }
     } catch {
       guard generation == request, !Task.isCancelled else { return }
