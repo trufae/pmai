@@ -113,7 +113,10 @@ struct ChatSettings: View {
     } else if let selected = option.currentValue.stringValue, !option.choices.isEmpty {
       Picker(option.id == "reasoning" ? "Effort" : option.name,
         selection: Binding(get: { selected }, set: { apply(option, .string($0)) })) {
-        ForEach(option.choices) { choice in Text(choice.name).tag(choice.id) }
+        ForEach(option.choices) { choice in
+          let generic = choice.name.hasPrefix(choice.id + " · ") || choice.name == "OpenAI-compatible"
+          Text(verbatim: option.id == "provider" && generic ? choice.id : choice.name).tag(choice.id)
+        }
       }
     }
   }
