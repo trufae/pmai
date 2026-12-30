@@ -125,11 +125,15 @@ private final class RemoteTerminalController: ObservableObject {
           prompt()
         }
       } catch {
-        if !closed && !Task.isCancelled { self.error = error.localizedDescription; status = "Disconnected" }
+        let lost = !(error is JSONRPCError) && RemoteConnectionRecovery.shouldRetry(error)
+        if !closed && !Task.isCancelled {
+          self.error = lost ? nil : error.localizedDescription
+          status = lost ? "Offline" : "Disconnected"
+        }
         await workspace?.close()
         workspace = nil
         shell = nil
-        if !offline && !closed && !Task.isCancelled {
+        if lost && !offline && !closed && !Task.isCancelled {
           retry?.cancel()
           retry = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(2)) } catch { return }
@@ -474,7 +478,6 @@ public struct WorkspaceTerminal: View {
             if let active { Task { await deck.remove(active, offline: offline) } }
           }.disabled(active == nil || offline)
           Divider()
-          Button("Reconnect", systemImage: "arrow.clockwise") { active?.reconnect(offline: offline) }
           Button(keyboardVisible ? "Hide Keyboard" : "Show Keyboard", systemImage: "keyboard") {
             guard let view = active?.view else { return }
             if keyboardVisible { _ = view.resignFirstResponder() } else { _ = view.becomeFirstResponder() }
@@ -534,6 +537,8 @@ private struct TerminalStatus: View {
   var body: some View {
     if let error = controller.error {
       Text(error).font(.caption2).foregroundStyle(.red).padding(4)
+    } else if controller.status == "Offline" {
+      Label("Offline", systemImage: "wifi.slash").font(.caption).foregroundStyle(.orange).padding(4)
     } else if controller.status != "Connected" {
       Text(controller.status).font(.caption2).foregroundStyle(.secondary).padding(2)
     }
