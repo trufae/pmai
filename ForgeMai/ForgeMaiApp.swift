@@ -1,0 +1,149 @@
+import MaiACP
+import MaiCoding
+import MaiCore
+import MaiForge
+import MaiUI
+import SwiftUI
+
+struct Project: Codable, Identifiable, Hashable {
+  var id = UUID()
+  var kind = ForgeKind.github
+  var server = ForgeKind.github.defaultServer
+  var repo = ""
+  var cwd = ""
+  var hostName = ""
+}
+
+struct Credentials: Codable {
+  var token = ""
+  var host: RemoteHostConnection?
+}
+
+@MainActor @Observable final class Desk {
+  private struct Snapshot: Codable {
+    var projects: [Project] = []
+    var current: UUID?
+    var tasks: [CodingTask] = []
+  }
+
+  private let file = URL.applicationSupportDirectory.appending(path: "desk.json")
+  private var snapshot = Snapshot()
+  var projects: [Project] { snapshot.projects }
+  var current: Project? { projects.first { $0.id == snapshot.current } }
+  var runs: [CodingRun] = []
+  var failure: String?
+  var tab = 3
+  var adding = false
+  var profiles: [ConfiguredProvider] = []
+  private var loaded = false
+
+  init() {
+    do {
+      try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+      if FileManager.default.fileExists(atPath: file.path) {
+        snapshot = try JSONDecoder().decode(Snapshot.self, from: Data(contentsOf: file))
+      }
+      runs = snapshot.tasks.map { makeRun($0) }
+      loaded = true
+    } catch { failure = error.localizedDescription }
+  }
+
+  func makeRun(_ task: CodingTask) -> CodingRun {
+    CodingRun(task) { [weak self] in self?.save() }
+  }
+
+  func save() {
+    guard loaded else { failure = "Could not load your saved projects."; return }
+    do {
+      snapshot.tasks = runs.map(\.record)
+      try JSONEncoder().encode(snapshot).write(to: file, options: [.atomic, .completeFileProtection])
+    } catch { failure = error.localizedDescription }
+  }
+
+  func choose(_ project: Project) {
+    snapshot.current = project.id
+    tab = 3
+    save()
+  }
+
+  func put(_ project: Project, credentials: Credentials) async throws {
+    try await DeviceKeychain.shared.setSecret(JSONEncoder().encode(credentials), for: project.id)
+    snapshot.projects.removeAll { $0.id == project.id }
+    snapshot.projects.insert(project, at: 0)
+    choose(project)
+  }
+
+  func remove(_ project: Project) async throws {
+    guard !runs.contains(where: { $0.record.project == project.id && $0.busy }) else {
+      throw JSONRPCError.invalidParams("Stop the project's running tasks first.")
+    }
+    try await DeviceKeychain.shared.setSecret(nil, for: project.id)
+    snapshot.projects.removeAll { $0.id == project.id }
+    runs.removeAll { $0.record.project == project.id }
+    if snapshot.current == project.id { snapshot.current = projects.first?.id }
+    save()
+  }
+
+  func credentials(_ project: Project) async throws -> Credentials {
+    guard let data = try await DeviceKeychain.shared.secret(project.id) else {
+      throw JSONRPCError.invalidParams("Reconnect this project in Projects.")
+    }
+    return try JSONDecoder().decode(Credentials.self, from: data)
+  }
+
+  func forge(_ project: Project) async throws -> Forge {
+    let credentials = try await credentials(project)
+    return try Forge(project.kind, server: project.server, project: project.repo, token: credentials.token)
+  }
+
+  func host(_ project: Project) async throws -> RemoteHostConnection {
+    guard var host = try await credentials(project).host else {
+      throw JSONRPCError.invalidParams("Add a pmai connection in Projects first.")
+    }
+    host.cwd = project.cwd
+    return host
+  }
+}
+
+@main struct ForgeMaiApp: App {
+  @State private var desk = Desk()
+  @Environment(\.scenePhase) private var phase
+
+  var body: some Scene {
+    WindowGroup {
+      Home().environment(desk)
+        .onChange(of: phase, initial: true) {
+          if phase == .active {
+            Task {
+              do { desk.profiles = try await DeviceKeychain.shared.profiles() }
+              catch { desk.profiles = []; desk.failure = error.localizedDescription }
+            }
+          } else if phase == .background {
+            desk.profiles = []
+            desk.save()
+          }
+        }
+        .task {
+          do { try await ForwirohRemote.shared.configure(
+            directory: URL.applicationSupportDirectory.appending(path: "Forwiroh"), name: "ForgeMai") }
+          catch { desk.failure = error.localizedDescription }
+        }
+    }
+  }
+}
+
+struct Home: View {
+  @Environment(Desk.self) private var desk
+  var body: some View {
+    @Bindable var desk = desk
+    TabView(selection: $desk.tab) {
+      Tab("Projects", systemImage: "folder", value: 3) {
+        NavigationStack { Projects() }
+      }
+    }
+    .sheet(isPresented: $desk.adding) { ProjectForm() }
+    .alert("ForgeMai", isPresented: Binding(get: { desk.failure != nil }, set: { if !$0 { desk.failure = nil } })) {
+      Button("OK") { desk.failure = nil }
+    } message: { Text(desk.failure ?? "") }
+  }
+}

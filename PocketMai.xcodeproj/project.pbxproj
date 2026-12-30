@@ -26,6 +26,13 @@
 		D0000000000000000000000E /* PocketMaiShareExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = D00000000000000000000002 /* PocketMaiShareExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		E10000000000000000000001 /* SwiftTerm in Frameworks */ = {isa = PBXBuildFile; productRef = E10000000000000000000002 /* SwiftTerm */; };
 		A40000000000000000000001 /* MaiWorkspaceUI in Frameworks */ = {isa = PBXBuildFile; productRef = A40000000000000000000002 /* MaiWorkspaceUI */; };
+		AC000000000000000000001E /* MaiCore in Frameworks */ = {isa = PBXBuildFile; productRef = AC0000000000000000000014 /* MaiCore */; };
+		AC000000000000000000001F /* MaiUI in Frameworks */ = {isa = PBXBuildFile; productRef = AC0000000000000000000015 /* MaiUI */; };
+		AC0000000000000000000020 /* MaiACP in Frameworks */ = {isa = PBXBuildFile; productRef = AC0000000000000000000016 /* MaiACP */; };
+		AC0000000000000000000021 /* MaiStandardTools in Frameworks */ = {isa = PBXBuildFile; productRef = AC0000000000000000000017 /* MaiStandardTools */; };
+		AC0000000000000000000022 /* MaiCoding in Frameworks */ = {isa = PBXBuildFile; productRef = AC0000000000000000000018 /* MaiCoding */; };
+		AC0000000000000000000023 /* MaiWorkspaceUI in Frameworks */ = {isa = PBXBuildFile; productRef = AC0000000000000000000019 /* MaiWorkspaceUI */; };
+		AC0000000000000000000024 /* MaiForge in Frameworks */ = {isa = PBXBuildFile; productRef = AC000000000000000000001A /* MaiForge */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -75,6 +82,7 @@
 		F10000000000000000000002 /* pmai.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = pmai.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		F10000000000000000000003 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		F10000000000000000000004 /* MaiMac.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = MaiMac.entitlements; sourceTree = "<group>"; };
+		AC0000000000000000000002 /* ForgeMai.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ForgeMai.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -147,6 +155,7 @@
 			path = MaiCore/Sources/MaiMac;
 			sourceTree = "<group>";
 		};
+		AC0000000000000000000003 /* ForgeMai */ = {isa = PBXFileSystemSynchronizedRootGroup; path = ForgeMai; sourceTree = "<group>"; };
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -195,6 +204,15 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		AC0000000000000000000006 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (
+				AC000000000000000000001E /* MaiCore in Frameworks */,
+				AC000000000000000000001F /* MaiUI in Frameworks */,
+				AC0000000000000000000020 /* MaiACP in Frameworks */,
+				AC0000000000000000000021 /* MaiStandardTools in Frameworks */,
+				AC0000000000000000000022 /* MaiCoding in Frameworks */,
+				AC0000000000000000000023 /* MaiWorkspaceUI in Frameworks */,
+				AC0000000000000000000024 /* MaiForge in Frameworks */,
+			); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -202,6 +220,7 @@
 			isa = PBXGroup;
 			children = (
 				A0000000000000000000000B /* PocketMai */,
+				AC0000000000000000000003 /* ForgeMai */,
 				F10000000000000000000006 /* MaiMac */,
 				F10000000000000000000005 /* Mac sources */,
 				A0000000000000000000000D /* Shared */,
@@ -217,6 +236,7 @@
 			isa = PBXGroup;
 			children = (
 				A00000000000000000000007 /* PocketMai.app */,
+				AC0000000000000000000002 /* ForgeMai.app */,
 				F10000000000000000000002 /* pmai.app */,
 				B00000000000000000000002 /* PocketMaiTests.xctest */,
 				C00000000000000000000002 /* PocketMaiWidgetsExtension.appex */,
@@ -365,6 +385,27 @@
 			productReference = F10000000000000000000002 /* pmai.app */;
 			productType = "com.apple.product-type.application";
 		};
+		AC0000000000000000000001 /* ForgeMai */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = AC0000000000000000000009;
+			buildPhases = (AC0000000000000000000004, AC0000000000000000000006, AC0000000000000000000005, );
+			buildRules = ();
+			dependencies = ();
+			fileSystemSynchronizedGroups = (AC0000000000000000000003, );
+			name = ForgeMai;
+			packageProductDependencies = (
+				AC0000000000000000000014 /* MaiCore */,
+				AC0000000000000000000015 /* MaiUI */,
+				AC0000000000000000000016 /* MaiACP */,
+				AC0000000000000000000017 /* MaiStandardTools */,
+				AC0000000000000000000018 /* MaiCoding */,
+				AC0000000000000000000019 /* MaiWorkspaceUI */,
+				AC000000000000000000001A /* MaiForge */,
+			);
+			productName = ForgeMai;
+			productReference = AC0000000000000000000002 /* ForgeMai.app */;
+			productType = "com.apple.product-type.application";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -413,6 +454,7 @@
 			mainGroup = A00000000000000000000010;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
+				AC0000000000000000000008 /* MaiForge */,
 				A20000000000000000000021 /* XCLocalSwiftPackageReference "MaiCore" */,
 				A10000000000000000000021 /* XCRemoteSwiftPackageReference "mlx-swift" */,
 				A10000000000000000000022 /* XCRemoteSwiftPackageReference "mlx-swift-lm" */,
@@ -426,6 +468,7 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
+				AC0000000000000000000001 /* ForgeMai */,
 				A00000000000000000000009 /* PocketMai */,
 				F10000000000000000000001 /* MaiMac */,
 				B00000000000000000000005 /* PocketMaiTests */,
@@ -464,6 +507,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		AC0000000000000000000005 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
@@ -515,6 +559,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		AC0000000000000000000004 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -925,6 +970,50 @@
 			};
 			name = Release;
 		};
+		AC000000000000000000000A /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = ForgeMai/ForgeMai.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Connect to your pmai workstations.";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight UIInterfaceOrientationPortraitUpsideDown";
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.trufae.forgemai;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		AC000000000000000000000B /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = ForgeMai/ForgeMai.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Connect to your pmai workstations.";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight UIInterfaceOrientationPortraitUpsideDown";
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.trufae.forgemai;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -982,6 +1071,7 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
 		};
+		AC0000000000000000000009 = {isa = XCConfigurationList; buildConfigurations = (AC000000000000000000000A, AC000000000000000000000B, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
@@ -989,6 +1079,7 @@
 			isa = XCLocalSwiftPackageReference;
 			relativePath = MaiCore;
 		};
+		AC0000000000000000000008 /* MaiForge */ = {isa = XCLocalSwiftPackageReference; relativePath = MaiForge; };
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCRemoteSwiftPackageReference section */
@@ -1123,6 +1214,13 @@
 			productName = SwiftTerm;
 		};
 		A40000000000000000000002 /* MaiWorkspaceUI */ = {isa = XCSwiftPackageProductDependency; package = A20000000000000000000021; productName = MaiWorkspaceUI; };
+		AC0000000000000000000014 /* MaiCore */ = {isa = XCSwiftPackageProductDependency; package = A20000000000000000000021; productName = MaiCore; };
+		AC0000000000000000000015 /* MaiUI */ = {isa = XCSwiftPackageProductDependency; package = A20000000000000000000021; productName = MaiUI; };
+		AC0000000000000000000016 /* MaiACP */ = {isa = XCSwiftPackageProductDependency; package = A20000000000000000000021; productName = MaiACP; };
+		AC0000000000000000000017 /* MaiStandardTools */ = {isa = XCSwiftPackageProductDependency; package = A20000000000000000000021; productName = MaiStandardTools; };
+		AC0000000000000000000018 /* MaiCoding */ = {isa = XCSwiftPackageProductDependency; package = A20000000000000000000021; productName = MaiCoding; };
+		AC0000000000000000000019 /* MaiWorkspaceUI */ = {isa = XCSwiftPackageProductDependency; package = A20000000000000000000021; productName = MaiWorkspaceUI; };
+		AC000000000000000000001A /* MaiForge */ = {isa = XCSwiftPackageProductDependency; package = AC0000000000000000000008; productName = MaiForge; };
 /* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = A00000000000000000000004 /* Project object */;

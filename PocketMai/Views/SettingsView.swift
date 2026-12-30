@@ -425,8 +425,8 @@ struct SettingsView: View {
     Section {
       SettingsLazyDisclosureGroup {
         endpointContent
-        NavigationLink("Share providers with MaiCode") {
-          MaiCodeSharing(endpoints: store.settings.openAIEndpoints)
+        NavigationLink("Share providers with ForgeMai") {
+          ForgeMaiSharing(endpoints: store.settings.openAIEndpoints)
         }
       } label: {
         Label("Providers", systemImage: "network")

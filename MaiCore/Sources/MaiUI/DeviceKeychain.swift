@@ -29,7 +29,7 @@ public actor DeviceKeychain {
 
   private func query(_ account: String, shared: Bool) -> [CFString: Any] {
     var fields: [CFString: Any] = [kSecClass: kSecClassGenericPassword,
-      kSecAttrService: "io.github.trufae.maicode", kSecAttrAccount: account]
+      kSecAttrService: "io.github.trufae.forgemai", kSecAttrAccount: account]
     if shared { fields[kSecAttrAccessGroup] = group }
     return fields
   }

@@ -8,7 +8,7 @@ public enum CodingWorkspace {
     if profile.requiresApproval == true {
       let client = ACPClient(configuration: .init(command: profile.name, webSocketURL: profile.url,
         bearerToken: profile.token, forwirohInvitation: profile.forwirohInvitation))
-      profile.token = try await client.requestPairing(clientID: id.uuidString.lowercased(), name: "MaiCode")
+      profile.token = try await client.requestPairing(clientID: id.uuidString.lowercased(), name: "ForgeMai")
       profile.requiresApproval = false
       profile.forwirohInvitation = nil
     }

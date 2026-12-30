@@ -2,7 +2,7 @@ import MaiCore
 import MaiUI
 import SwiftUI
 
-struct MaiCodeSharing: View {
+struct ForgeMaiSharing: View {
   let endpoints: [OpenAIEndpoint]
   @State private var selected = Set<String>()
   @State private var status = ""
@@ -40,7 +40,7 @@ struct MaiCodeSharing: View {
       }
     }
     .disabled(busy)
-    .navigationTitle("MaiCode")
+    .navigationTitle("ForgeMai")
     .task {
       defer { busy = false }
       do { selected = Set(try await DeviceKeychain.shared.profiles().map(\.id)) }
