@@ -76,7 +76,7 @@ struct Workspace: View {
         } description: { Text(failure) }
       } else { Color.clear.syncing(true) }
     }
-    .navigationTitle(cwd.isEmpty ? project.title : (cwd as NSString).lastPathComponent).navigationBarTitleDisplayMode(.inline)
+    .navigationTitle(project.shortTitle).navigationBarTitleDisplayMode(.inline)
     .toolbar {
       if let connection {
         if page == .files {

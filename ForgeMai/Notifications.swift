@@ -111,7 +111,7 @@ struct NotificationsView: View {
         .onAppear { if !entry.read { desk.markRead([entry]) } }
       }
     }
-    .navigationTitle(projects.first(where: { $0.id == projectID })?.title ?? "All projects")
+    .navigationTitle(projects.first(where: { $0.id == projectID })?.shortTitle ?? "All projects")
     .navigationBarTitleDisplayMode(.inline).syncing(loading && offlineProjects.isEmpty && entries.isEmpty)
     .offlineIndicator(projects.contains { offlineProjects.contains($0.id) }) { await refresh(onlyOffline: true) }
     .toolbarTitleMenu {

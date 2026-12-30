@@ -51,7 +51,7 @@ struct Inbox: View {
       }
       .tabViewStyle(.page(indexDisplayMode: .never))
     }
-    .navigationTitle(project.repo).navigationBarTitleDisplayMode(.inline)
+    .navigationTitle(project.shortTitle).navigationBarTitleDisplayMode(.inline)
     .toolbar {
       ToolbarItemGroup(placement: .topBarTrailing) {
         if !isGHSA {

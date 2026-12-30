@@ -21,7 +21,7 @@ struct ChatWorkspace: View {
       }
       .tabViewStyle(.page(indexDisplayMode: .never))
     }
-    .navigationTitle(page == .tasks || folder.cwd.isEmpty ? project.title : (folder.cwd as NSString).lastPathComponent)
+    .navigationTitle(project.shortTitle)
     .navigationBarTitleDisplayMode(.inline)
     #if DEBUG && targetEnvironment(simulator)
     .onAppear { if SimulatorPreview.screen == "tasks" { page = .tasks } }

@@ -31,6 +31,7 @@ struct Project: Codable, Identifiable, Hashable {
   }
 
   var title: String { repo.isEmpty ? folderName ?? (cwd as NSString).lastPathComponent : repo }
+  var shortTitle: String { title.split(separator: "/").last.map(String.init) ?? title }
 }
 
 struct Connection: Codable, Identifiable, Hashable {
