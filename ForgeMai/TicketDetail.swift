@@ -47,7 +47,6 @@ struct TicketDetail: View {
       }
     }
     .navigationTitle(item.id).navigationBarTitleDisplayMode(.inline)
-    .toolbar(.hidden, for: .tabBar)
     .toolbar {
       Menu {
         if let url = item.url { Link("Open in browser", destination: url) }

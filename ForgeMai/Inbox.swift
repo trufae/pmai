@@ -58,13 +58,6 @@ struct Inbox: View {
       }
     }
     .navigationTitle(project.repo).navigationBarTitleDisplayMode(.inline)
-    .toolbarTitleMenu {
-      let active = Set(desk.runs.filter(\.busy).map { $0.record.project }).union([project.id])
-      let unpinned = desk.projects.filter { $0.pinned != true }
-      projectChoices("Pinned", desk.projects.filter { $0.pinned == true })
-      projectChoices("Active", unpinned.filter { active.contains($0.id) })
-      projectChoices("Recent", Array(unpinned.filter { !active.contains($0.id) }.prefix(6)))
-    }
     .bottomSearch(text: $query, prompt: "Search loaded \(board.rawValue.lowercased())")
     .toolbar {
       ToolbarItemGroup(placement: .topBarTrailing) {
@@ -82,22 +75,6 @@ struct Inbox: View {
     .onChange(of: board) { query = ""; closed = false }
     .task(id: "\(board)-\(closed)-\(refresh)") { await load(1) }
     .refreshable { await load(1) }
-  }
-
-  @ViewBuilder private func projectChoices(_ title: String, _ choices: [Project]) -> some View {
-    if !choices.isEmpty {
-      Section(title) {
-        ForEach(choices) { choice in
-          Button {
-            desk.choose(choice)
-            if !choice.repo.isEmpty { desk.tab = 0 }
-          } label: {
-            let name = choice.hostName.isEmpty ? choice.title : "\(choice.title) · \(choice.hostName)"
-            Label(name, systemImage: choice.id == project.id ? "checkmark" : choice.repo.isEmpty ? "folder" : "tray")
-          }
-        }
-      }
-    }
   }
 
   private func matches(_ item: Ticket) -> Bool {

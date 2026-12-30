@@ -66,7 +66,8 @@ struct Credentials: Codable {
     save()
   }
   var failure: String?
-  var tab = 0
+  var tab: WorkTab = .inbox
+  var settings = false
   var profiles: [ConfiguredProvider] = []
   private var loaded = false
 
@@ -76,20 +77,20 @@ struct Credentials: Codable {
       let project = SimulatorPreview.project
       snapshot = Snapshot(projects: [project], current: project.id)
       switch screen {
-      case "tasks": tab = 1
+      case "tasks": tab = .tasks
       case "files":
-        tab = 2
+        tab = .code
         let machine = Connection(kind: .machine, name: "Studio")
         snapshot.connections = [machine, Connection(kind: .github, name: "GitHub")]
         snapshot.projects[0].repo = ""
         snapshot.projects[0].hostName = machine.name
         snapshot.projects[0].machineID = machine.id
-      case "notifications": tab = 4
+      case "notifications": tab = .notifications
       case "projects":
-        tab = 3
+        settings = true
         snapshot.projects[0].pinned = true
         snapshot.connections = [Connection(kind: .machine, name: "Studio"), Connection(kind: .github, name: "GitHub")]
-      default: tab = 0
+      default: tab = .inbox
       }
       runs = ["Review cursor restoration", "Run editor tests", "Simplify the diff renderer"].enumerated().map { i, name in
         var task = CodingTask(project: project.id, title: name, cwd: project.cwd, prompt: name)
@@ -106,7 +107,7 @@ struct Credentials: Codable {
         snapshot = try JSONDecoder().decode(Snapshot.self, from: Data(contentsOf: file))
       }
       runs = snapshot.tasks.map { makeRun($0) }
-      tab = 3
+      tab = current?.repo.isEmpty == true ? .code : .inbox
       loaded = true
     } catch { failure = error.localizedDescription }
   }
@@ -160,7 +161,8 @@ struct Credentials: Codable {
     let selected = snapshot.projects.remove(at: index)
     snapshot.projects.insert(selected, at: 0)
     snapshot.current = project.id
-    tab = project.repo.isEmpty || project.followsOrigin == true ? 2 : 0
+    settings = false
+    tab = project.repo.isEmpty || project.followsOrigin == true ? .code : .inbox
     save()
   }
 
@@ -257,13 +259,17 @@ struct Credentials: Codable {
       questions.removeValue(forKey: run.id)?.cancelAll()
     }
     runs.removeAll { $0.record.project == project.id }
-    if snapshot.current == project.id { snapshot.current = projects.first?.id }
+    if snapshot.current == project.id {
+      snapshot.current = projects.first?.id
+      tab = current?.repo.isEmpty == true ? .code : .inbox
+      if current == nil { settings = false }
+    }
     save()
   }
 
   func credentials(_ id: UUID) async throws -> Credentials {
     guard let data = try await DeviceKeychain.shared.secret(id) else {
-      throw JSONRPCError.invalidParams("Reconnect in Connections.")
+      throw JSONRPCError.invalidParams("Reconnect in Settings.")
     }
     return try JSONDecoder().decode(Credentials.self, from: data)
   }
@@ -280,7 +286,7 @@ struct Credentials: Codable {
 
   func host(_ project: Project) async throws -> RemoteHostConnection {
     guard var host = try await credentials(project.machineID ?? project.id).host else {
-      throw JSONRPCError.invalidParams("Add a pmai connection in Connections first.")
+      throw JSONRPCError.invalidParams("Pair a pmai machine in Settings first.")
     }
     host.cwd = project.cwd
     return host
@@ -342,36 +348,93 @@ struct Credentials: Codable {
   }
 }
 
+enum WorkTab: Hashable {
+  case inbox, code, chats, tasks, notifications
+}
+
 struct Home: View {
   @Environment(Desk.self) private var desk
+
   var body: some View {
     @Bindable var desk = desk
-    TabView(selection: $desk.tab) {
+    Group {
       if let project = desk.current {
-        if !project.repo.isEmpty {
-          Tab("Inbox", systemImage: "tray", value: 0) {
-            NavigationStack { Inbox(project: project) }.id(project)
+        TabView(selection: $desk.tab) {
+          if !project.repo.isEmpty {
+            Tab("Inbox", systemImage: "tray", value: WorkTab.inbox) {
+              NavigationStack { Inbox(project: project).modifier(ProjectTools(project: project)) }.id(project)
+            }
           }
+          Tab("Code", systemImage: "chevron.left.forwardslash.chevron.right", value: WorkTab.code) {
+            NavigationStack { Workspace(project: project).modifier(ProjectTools(project: project)) }.id(project.id)
+          }
+          Tab("Chats", systemImage: "bubble.left.and.bubble.right", value: WorkTab.chats) {
+            NavigationStack { Chats(project: project).modifier(ProjectTools(project: project)) }.id(project.id)
+          }
+          Tab("Tasks", systemImage: "checklist", value: WorkTab.tasks) {
+            NavigationStack { Tasks(project: project).modifier(ProjectTools(project: project)) }.id(project)
+          }.badge(desk.runs.filter { $0.record.project == project.id && ($0.permission != nil || desk.pending($0).waiting) }.count)
+          Tab("Alerts", systemImage: "bell", value: WorkTab.notifications) {
+            NavigationStack { NotificationsView().toolbar { settingsButton } }
+          }.badge(desk.notices.filter { !$0.read }.count)
         }
-        Tab("Chats", systemImage: "bubble.left.and.bubble.right", value: 5) {
-          NavigationStack { Chats(project: project) }.id(project.id)
-        }
-        Tab("Tasks", systemImage: "checklist", value: 1) {
-          NavigationStack { Tasks(project: project) }.id(project)
-        }.badge(desk.runs.filter { $0.record.project == project.id && ($0.permission != nil || desk.pending($0).waiting) }.count)
-        Tab("Code", systemImage: "chevron.left.forwardslash.chevron.right", value: 2) {
-          NavigationStack { Workspace(project: project) }.id(project.id)
-        }
-      }
-      Tab("Notifications", systemImage: "bell", value: 4) {
-        NavigationStack { NotificationsView() }
-      }.badge(desk.notices.filter { !$0.read }.count)
-      Tab("Connections", systemImage: "network", value: 3) {
+      } else {
         NavigationStack { Connections() }
+      }
+    }
+    .sheet(isPresented: $desk.settings) {
+      NavigationStack {
+        Connections().toolbar {
+          ToolbarItem(placement: .confirmationAction) { Button("Done") { desk.settings = false } }
+        }
       }
     }
     .alert("ForgeMai", isPresented: Binding(get: { desk.failure != nil }, set: { if !$0 { desk.failure = nil } })) {
       Button("OK") { desk.failure = nil }
     } message: { Text(desk.failure ?? "") }
+  }
+
+  private var settingsButton: some ToolbarContent {
+    ToolbarItem(placement: .topBarLeading) {
+      Button("Settings", systemImage: "gearshape") { desk.settings = true }
+    }
+  }
+}
+
+private struct ProjectTools: ViewModifier {
+  @Environment(Desk.self) private var desk
+  let project: Project
+
+  func body(content: Content) -> some View {
+    content
+      .toolbar {
+        ToolbarItem(placement: .topBarLeading) {
+          Button("Settings", systemImage: "gearshape") { desk.settings = true }
+        }
+      }
+      .toolbarTitleMenu {
+        let active = Set(desk.runs.filter(\.busy).map { $0.record.project }).union([project.id])
+        let unpinned = desk.projects.filter { $0.pinned != true }
+        projectChoices("Pinned", desk.projects.filter { $0.pinned == true })
+        projectChoices("Active", unpinned.filter { active.contains($0.id) })
+        projectChoices("Recent", Array(unpinned.filter { !active.contains($0.id) }.prefix(6)))
+      }
+  }
+
+  @ViewBuilder private func projectChoices(_ title: String, _ choices: [Project]) -> some View {
+    if !choices.isEmpty {
+      Section(title) {
+        ForEach(choices) { choice in
+          Button {
+            let previous = desk.tab
+            desk.choose(choice)
+            if previous != .inbox || !choice.repo.isEmpty { desk.tab = previous }
+          } label: {
+            let name = choice.hostName.isEmpty ? choice.title : "\(choice.title) · \(choice.hostName)"
+            Label(name, systemImage: choice.id == project.id ? "checkmark" : choice.repo.isEmpty ? "folder" : "tray")
+          }
+        }
+      }
+    }
   }
 }

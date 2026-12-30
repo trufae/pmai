@@ -8,7 +8,7 @@ Device builds need a signing team and a provisioning profile for
 
 ## Projects and connections
 
-Open **Connections** to see pinned and recent projects. Search by name, machine
+Open **Settings → Connections** to manage machines and accounts. Use the project title to see pinned and recent projects. Search by name, machine
 or checkout path. Tap the pin next to a project to keep it at the top.
 Opening a project saves it locally. Browsing a connection does not import
 its whole list.
@@ -62,7 +62,7 @@ tools that require forge access need their own workstation configuration.
 
 ## Notifications and labels
 
-**Notifications** shows agent results from ForgeMai tasks across saved projects.
+**Alerts** shows agent results from ForgeMai tasks across saved projects.
 Open an entry to see the run or ticket. Filter by project, search, or enable
 **Unread only**. The checkmark marks the filtered results as read.
 
@@ -103,7 +103,7 @@ Gitea omits this queue. Private reports have no automatic model actions.
 ## Work on code
 
 - **Code → Chat** starts a conversation in the displayed checkout, including
-  a selected worktree. Return to it in **Tasks → ForgeMai runs**.
+  a selected worktree. Return to it in **Chats**.
 - **Tasks** separates chats, runs and drafts saved on this device from the
   connected machine’s pmai to-dos for the project. Changing a to-do updates
   the list on that machine. Start from a preset,
