@@ -12,6 +12,8 @@ struct Notice: Identifiable {
   var ticket: Ticket?
   var release: ReleaseActivity?
 
+  var markKey: String { "alert/" + id.uuidString }
+
   var icon: String {
     if release != nil { return "tag" }
     if run != nil { return "bubble.left.and.bubble.right" }
@@ -129,7 +131,9 @@ struct NotificationsView: View {
               }.padding(.vertical, 3)
             }
           }
+          .markedRow(desk.marks(for: entry.project)[entry.markKey])
           .contextMenu {
+            ItemMarkMenu(project: entry.project, key: entry.markKey, allowsPin: false)
             Button(entry.read ? "Mark as unread" : "Mark as read", systemImage: entry.read ? "envelope" : "envelope.open") {
               desk.markRead([entry], read: !entry.read)
             }

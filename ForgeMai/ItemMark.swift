@@ -69,13 +69,16 @@ struct ItemMarkMenu: View {
   @Environment(Desk.self) private var desk
   let project: Project
   let key: String
+  var allowsPin = true
 
   var body: some View {
     let mark = desk.marks(for: project)[key] ?? ItemMark()
-    Button(mark.pinned ? "Unpin" : "Pin", systemImage: mark.pinned ? "pin.slash" : "pin") {
-      var updated = mark
-      updated.pinned.toggle()
-      desk.setMark(updated, for: key, in: project)
+    if allowsPin {
+      Button(mark.pinned ? "Unpin" : "Pin", systemImage: mark.pinned ? "pin.slash" : "pin") {
+        var updated = mark
+        updated.pinned.toggle()
+        desk.setMark(updated, for: key, in: project)
+      }
     }
     Menu("Color", systemImage: "paintpalette") {
       Picker("Color", selection: Binding(get: { mark.tint }, set: { tint in

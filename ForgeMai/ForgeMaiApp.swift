@@ -73,6 +73,7 @@ struct Credentials: Codable {
     guard !run.busy else { return }
     questions.removeValue(forKey: run.id)?.cancelAll()
     snapshot.seenRuns?[run.id] = nil
+    snapshot.marks?[run.record.project]?["alert/" + run.id.uuidString] = nil
     runs.removeAll { $0.id == run.id }
     save()
   }
