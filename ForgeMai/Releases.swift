@@ -24,8 +24,8 @@ struct Releases: View {
         } label: {
           VStack(alignment: .leading) {
             Label(release.name ?? release.tag_name, systemImage: "tag")
-            Text([release.tag_name, release.draft ? "Draft" : release.prerelease ? "Pre-release" : nil,
-              "\(release.assets.count) assets"].compactMap { $0 }.joined(separator: " · "))
+            Text([release.name == nil ? nil : release.tag_name, release.draft ? "Draft" : release.prerelease ? "Pre-release" : nil,
+              release.assets.count == 1 ? "1 asset" : "\(release.assets.count) assets"].compactMap { $0 }.joined(separator: " · "))
               .font(.caption).foregroundStyle(.secondary)
           }
         }
