@@ -69,6 +69,13 @@ private struct ReleaseDetail: View {
   var body: some View {
     List {
       if let name = release.name { Text(name).font(.title2.bold()) }
+      if !release.assets.isEmpty {
+        Section("Assets") {
+          ForEach(release.assets) { asset in
+            AssetDownload(project: project, asset: asset)
+          }
+        }
+      }
       Section("Release notes") {
         MarkdownBody(text: release.body ?? "", size: zoom.size).simultaneousGesture(zoom.gesture)
       }
@@ -127,4 +134,74 @@ private struct ReleaseDetail: View {
       } catch { failure = error.localizedDescription }
     }
   }
+}
+
+private struct AssetDownload: View {
+  let project: Project
+  let asset: GitHubRelease.Asset
+  @Environment(Desk.self) private var desk
+  @State private var downloading = false
+  @State private var failure = ""
+
+  var body: some View {
+    VStack(alignment: .leading) {
+      Button {
+        downloading.toggle()
+      } label: {
+        HStack {
+          Label(asset.name, systemImage: downloading ? "stop.circle" : "arrow.down.circle")
+          Spacer()
+          Text(ByteCountFormatter.string(fromByteCount: asset.size, countStyle: .file)).font(.caption)
+        }
+      }
+      if !failure.isEmpty { Text(failure).font(.caption).foregroundStyle(.red) }
+    }
+    .task(id: downloading) {
+      guard downloading else { return }
+      failure = ""
+      do {
+        let file = try await desk.forge(project).assetDownload(asset)
+        defer { try? FileManager.default.removeItem(at: file) }
+        try Task.checkCancellation()
+        let picker = try ExportedAsset(file: file, name: asset.name)
+        destination = picker
+      } catch {
+        if !Task.isCancelled { failure = error.localizedDescription }
+      }
+      if !Task.isCancelled { downloading = false }
+    }
+    .sheet(item: $destination) { item in
+      AssetPicker(asset: item)
+    }
+  }
+
+  @State private var destination: ExportedAsset?
+}
+
+private final class ExportedAsset: Identifiable {
+  let url: URL
+
+  init(file: URL, name: String) throws {
+    guard !name.isEmpty, name != ".", name != "..", !name.contains("/"), !name.contains("\\") else {
+      throw ForgeError.invalidResponse
+    }
+    let folder = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    url = folder.appendingPathComponent(name)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+    do { try FileManager.default.moveItem(at: file, to: url) }
+    catch {
+      try? FileManager.default.removeItem(at: folder)
+      throw error
+    }
+  }
+
+  deinit { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+}
+
+private struct AssetPicker: UIViewControllerRepresentable {
+  let asset: ExportedAsset
+  func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+    UIDocumentPickerViewController(forExporting: [asset.url], asCopy: true)
+  }
+  func updateUIViewController(_ controller: UIDocumentPickerViewController, context: Context) {}
 }
