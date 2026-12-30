@@ -2604,8 +2604,13 @@ struct ChatView: View {
   private func remoteStartupStatus(hosts: HostNavigationStore) -> some View {
     VStack(spacing: 12) {
       if hosts.waitingApproval {
-        Text("Approve this device on the remote host to start chatting.")
-          .font(.caption).foregroundStyle(.secondary)
+        if let emoji = hosts.pairingEmoji {
+          Text(emoji)
+          Text("Accept only if the host shows the same emoji in order.").font(.caption)
+        } else {
+          Text("Approve this device on the remote host to start chatting.")
+            .font(.caption).foregroundStyle(.secondary)
+        }
       } else if hosts.loading {
         ProgressView("Loading conversations…").font(.caption)
       } else if let error = hosts.error {

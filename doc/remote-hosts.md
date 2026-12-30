@@ -18,9 +18,12 @@ project with:
 
 In PocketMai, open **Hosts → +**, choose **pmai**, tap **Scan Host QR**, name the
 host, and tap **Add**. Manual import and connection fields are under **Advanced**.
-Approve the Forwiroh device request
-and then the ACP chat request on the host with `/remote accept`, then browse its
-projects, continue a chat, or open its files.
+Compare the eight emoji on the connecting device and the host before approving
+the Forwiroh request. Use `/remote pending` to see them again on the host.
+If any emoji differ or appear in a different order, use `/remote reject`.
+If they match, use `/remote accept` for the device and then approve the separate
+ACP chat request. The emoji identify the pair of public device IDs and stay the
+same when the same devices pair again. Each device keeps its own private key.
 The serving REPL stays usable; `/remote stop` or exiting it ends the server.
 
 Forwiroh is the default and needs no external tunnel command. For direct LAN

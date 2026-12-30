@@ -517,7 +517,7 @@ actor RemoteREPLServer {
   }
 
   private static func deviceRequest(_ peer: ForwirohPeerSummary) -> RemoteHostingRequest {
-    .init(id: "fw-" + peer.id, name: peer.name, kind: "Forwiroh device", source: "")
+    .init(id: "fw-" + peer.id, name: peer.name, kind: "Forwiroh device", source: "", pairingEmoji: peer.pairingEmoji)
   }
 
   func resolvePairing(_ code: String?, allow: Bool) async throws -> String {

@@ -38,7 +38,10 @@ final class HostNavigationStore {
   private var draftConversation: RemoteAgentConversation?
   private var initialPrompt: (conversationID: UUID, text: String)?
   private(set) var loading = false
-  private(set) var waitingApproval = false
+  private(set) var waitingApproval = false {
+    didSet { if !waitingApproval { pairingEmoji = nil } }
+  }
+  private(set) var pairingEmoji: String?
   private(set) var error: String?
   private(set) var supportsDiscovery = true
   private var operation: Task<Void, Never>?
@@ -442,7 +445,11 @@ final class HostNavigationStore {
           self.client = pairingClient
           token = try await pairingClient.requestPairing(
             clientID: host.id.uuidString.lowercased(),
-            name: UIDevice.current.name + " · PocketMai")
+            name: UIDevice.current.name + " · PocketMai"
+          ) { @MainActor [weak self] emoji in
+            guard let self, generation == attempt, !Task.isCancelled else { return }
+            pairingEmoji = emoji
+          }
           guard generation == attempt, !Task.isCancelled else { return }
           try await remotes.acceptPairing(host, token: token)
           guard generation == attempt, !Task.isCancelled else { return }

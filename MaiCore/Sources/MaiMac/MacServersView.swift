@@ -57,6 +57,10 @@ struct MacServersView: View {
             ForEach(server.snapshot.requests) { request in
               HStack {
                 VStack(alignment: .leading, spacing: 4) {
+                  if let emoji = request.pairingEmoji {
+                    Text(emoji).fixedSize(horizontal: false, vertical: true)
+                    Text("Accept only if the emoji match the device.").font(.caption)
+                  }
                   Text(request.name).font(.headline)
                   Text([request.kind, request.id, request.source].filter { !$0.isEmpty }.joined(separator: " · "))
                     .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)

@@ -1,3 +1,4 @@
+import Crypto
 import Foundation
 import MaiCore
 
@@ -44,6 +45,7 @@ public struct ForwirohPeerSummary: Sendable {
   public let id: String
   public let name: String
   public var connected: Bool = false
+  public var pairingEmoji: String?
 }
 
 #if canImport(Forwiroh)
@@ -153,7 +155,18 @@ public struct ForwirohPeerSummary: Sendable {
       return peer
     }
 
-    public func pair(url: URL, invitation: String?) async throws {
+    // Keep the alphabet and host/client order stable across platforms and releases.
+    private static let symbols = Array("🐶🐱🐭🐰🦊🐻🐼🐨🐯🦁🐮🐷🐸🐵🐔🐧🐢🐙🐠🐬🐘🦋🐝🐞🌵🌲🌻🌈🔥🌙⭐💧🍎🍋🍇🍉🍓🍒🥕🌽🍕🍔🍩🎂🍪🍿🎸🎺🎲🎯⚽🏀🚗🚀🚂🚲💡🔑🔔🎁💎📚⏰⚓")
+
+    private static func pairingEmoji(host: String, client: String) -> String {
+      let input = "pmai/forwiroh/v1/\(host)/\(client)"
+      return SHA256.hash(data: Data(input.utf8)).prefix(8)
+        .map { String(symbols[Int($0 & 63)]) }.joined(separator: " ")
+    }
+
+    public func pair(url: URL, invitation: String?,
+      onVerification: (@Sendable (String) async -> Void)? = nil
+    ) async throws {
       let id = try Self.peerID(in: url)
       guard let invitation, !invitation.isEmpty else {
         if try await endpoint().status().peers.contains(where: { $0.id == id }) { return }
@@ -161,6 +174,10 @@ public struct ForwirohPeerSummary: Sendable {
       }
       try Self.checkInvitation(invitation, for: id)
       let node = try await endpoint()
+      if let onVerification {
+        let client = try await node.status().id
+        await onVerification(Self.pairingEmoji(host: id, client: client))
+      }
       try await withTaskCancellationHandler {
         try Task.checkCancellation()
         let paired = try await node.pair(invitation: invitation, device: "pmai")
@@ -317,7 +334,13 @@ public struct ForwirohPeerSummary: Sendable {
       return invitation.uri
     }
     public func pending() async throws -> [ForwirohPeerSummary] {
-      try await endpoint().pendingPairings().map { .init(id: $0.id, name: $0.name) }
+      let node = try await endpoint()
+      let requests = try await node.pendingPairings()
+      guard !requests.isEmpty else { return [] }
+      let host = try await node.status().id
+      return requests.map {
+        .init(id: $0.id, name: $0.name, pairingEmoji: Self.pairingEmoji(host: host, client: $0.peer))
+      }
     }
     public func approve(id: String, accept: Bool) async throws {
       try await endpoint().approve(id: id, accept: accept)
@@ -435,7 +458,9 @@ public struct ForwirohPeerSummary: Sendable {
     }
     public func configure(directory: URL, identity: Data? = nil, name: String? = nil) throws {}
     public static func peerID(in url: URL) throws -> String { throw unavailable }
-    public func pair(url: URL, invitation: String?) async throws { throw Self.unavailable }
+    public func pair(url: URL, invitation: String?,
+      onVerification: (@Sendable (String) async -> Void)? = nil
+    ) async throws { throw Self.unavailable }
     public struct Tunnel: Sendable {
       public let url: URL
       func failure() async -> ForwirohConnectionError? { nil }

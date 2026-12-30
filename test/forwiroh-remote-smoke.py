@@ -45,6 +45,11 @@ def run():
             client = remote.REPL(local, client_home, client_config, root / "client.log")
             client.send(f'/remote pair "{profile_file}"')
             server.wait("Forwiroh pairing:")
+            def verification(repl):
+                emoji = repl.path.read_text().split("Verify device: ", 1)[1].split(" · ", 1)[0].split()
+                assert len(emoji) == 8
+                return emoji
+            assert verification(client) == verification(server), "Device verification differs before approval"
             assert not (client_home / "remotes/hosts.json").exists()
             server.send("/remote accept")
             server.wait("Pairing request ")

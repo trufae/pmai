@@ -59,6 +59,7 @@ final class MacWorkspace {
   var sidebarSection: MacSidebarSection? = .folders
   var showArchived = false
   var busy = false
+  private(set) var pairingEmoji: String?
   var isRefreshing: Bool { refreshRequest != nil }
   var error: String?
   var showConnection = false
@@ -564,7 +565,7 @@ final class MacWorkspace {
   func pair(_ invitation: String, name: String) async throws {
     guard !busy else { return }
     busy = true
-    defer { busy = false }
+    defer { busy = false; pairingEmoji = nil }
     var profile: RemoteHostConnection
     if let link = try? OpenCodePairingLink.parse(invitation) {
       profile = .init(try await link.redeem())
@@ -574,7 +575,9 @@ final class MacWorkspace {
       if parsed.requiresApproval == true {
         let client = try parsedClient(parsed)
         do {
-          profile.token = try await client.requestPairing(clientID: UUID().uuidString, name: "pmai for Mac")
+          profile.token = try await client.requestPairing(clientID: UUID().uuidString, name: "pmai for Mac") { @MainActor [weak self] emoji in
+            self?.pairingEmoji = emoji
+          }
         } catch { await client.disconnect(); throw error }
         await client.disconnect()
         profile.requiresApproval = false

@@ -4115,6 +4115,9 @@ extension MaiCLI {
       case .remotePairing(let request):
         guard !loop.exiting, !loop.readerEnded else { return false }
         guard canShowPicker else {
+          if let emoji = request.pairingEmoji {
+            await terminal.line("Verify device: \(emoji) · Reject if the emoji differ.")
+          }
           let description = request.id.hasPrefix("fw-")
             ? "Forwiroh pairing: \(request.name)"
             : "Pairing request \(request.id): \(request.name) from \(request.source)."
@@ -5781,7 +5784,11 @@ extension MaiCLI {
                 webSocketURL: invitation.url, bearerToken: invitation.token,
                 forwirohInvitation: invitation.forwirohInvitation))
               await terminal.line("Waiting for \(invitation.name) to accept this client with /remote accept…")
-              do { return Optional(try await client.requestPairing(clientID: clientID, name: ProcessInfo.processInfo.hostName)) }
+              do {
+                return Optional(try await client.requestPairing(clientID: clientID, name: ProcessInfo.processInfo.hostName) { emoji in
+                  await terminal.line("Verify device: \(emoji) · Accept only if the host shows the same emoji.")
+                })
+              }
               catch { await client.disconnect(); await terminal.line("error: \(error.localizedDescription)", to: .standardError); return String?.none }
             }
             guard let token = pairing.value, !pairing.interrupted else {
@@ -5823,6 +5830,7 @@ extension MaiCLI {
           }
         case "pending":
           let waiting = try await remoteServer.pendingRequests().map { request in
+            if let emoji = request.pairingEmoji { return "\(emoji) · \(request.id) · \(request.name) (Forwiroh)" }
             let transport = request.id.hasPrefix("fw-") ? "Forwiroh" : "ACP"
             return "\(request.id) · \(request.name) (\(transport))"
           }

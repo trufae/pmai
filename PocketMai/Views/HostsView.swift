@@ -206,9 +206,15 @@ struct RemoteFoldersView: View, Equatable {
           .sidebarRow()
       }
       if hosts.waitingApproval {
-        Text("Accept this PocketMai client in the serving REPL with /remote accept.")
-          .font(.footnote).foregroundStyle(.secondary)
-          .sidebarRow()
+        VStack(alignment: .leading, spacing: 6) {
+          if let emoji = hosts.pairingEmoji {
+            Text(emoji)
+            Text("Use /remote accept only if the host shows the same emoji in order.")
+              .font(.footnote)
+          } else {
+            Text("Accept this PocketMai client in the serving REPL with /remote accept.").font(.footnote)
+          }
+        }.sidebarRow()
       }
       if let error = hosts.error { Text(error).foregroundStyle(.red).font(.callout).sidebarRow() }
       if !hosts.supportsDiscovery {

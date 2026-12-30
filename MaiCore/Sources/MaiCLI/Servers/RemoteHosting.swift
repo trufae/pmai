@@ -14,8 +14,11 @@ public struct RemoteHostingRequest: Sendable, Identifiable {
   public let kind: String
   public let source: String
 
+  public var pairingEmoji: String?
+
   var label: String {
-    "\(kind) · \(name)" + (source.isEmpty ? "" : " from \(source)")
+    if let pairingEmoji { return "Check \(pairingEmoji) · \(kind) · \(name)" }
+    return "\(kind) · \(name)" + (source.isEmpty ? "" : " from \(source)")
   }
 }
 

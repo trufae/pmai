@@ -207,7 +207,12 @@ struct MacConnectionSheet: View {
       TextField("Name (optional)", text: $name)
       SecureField("Pairing link or profile", text: $invitation)
       if connecting {
-        HStack { ProgressView().controlSize(.small); Text("Connecting… Approve the device on your host if requested.") }
+        if let emoji = workspace.pairingEmoji {
+          Text(emoji).font(.title2)
+          Text("Accept the device only if the host shows the same emoji in order.")
+        } else {
+          HStack { ProgressView().controlSize(.small); Text("Connecting… Approve the device on your host if requested.") }
+        }
       }
       if let error { Text(error).foregroundStyle(.red).textSelection(.enabled) }
       HStack {

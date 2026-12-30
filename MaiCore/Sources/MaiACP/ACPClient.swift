@@ -565,7 +565,9 @@ public actor ACPClient {
 
   /// Redeems a server's pairing invitation. Invitations cannot initialize ACP
   /// or access files/chats; the server operator must approve this request.
-  public func requestPairing(clientID: String, name: String) async throws -> String {
+  public func requestPairing(clientID: String, name: String,
+    onVerification: (@Sendable (String) async -> Void)? = nil
+  ) async throws -> String {
     guard !busy, let url = configuration.webSocketURL else {
       throw JSONRPCError.invalidParams("Pairing requires an idle WebSocket client")
     }
@@ -574,7 +576,11 @@ public actor ACPClient {
     await disconnect()
     try Task.checkCancellation()
     guard !internetAccess.isOffline else { throw InternetAccessError.offline }
-    let transport = try await remoteTransport(url: url, pairing: true)
+    if url.scheme == "forwiroh" {
+      try await ForwirohRemote.shared.pair(
+        url: url, invitation: configuration.forwirohInvitation, onVerification: onVerification)
+    }
+    let transport = try await remoteTransport(url: url)
     let peer = JSONRPCPeer(transport: transport)
     self.transport = transport
     self.peer = peer
@@ -916,7 +922,7 @@ public actor ACPClient {
     }
   }
 
-  private func remoteTransport(url: URL, pairing: Bool = false) async throws
+  private func remoteTransport(url: URL) async throws
     -> any JSONRPCTransport
   {
     if url.scheme != "forwiroh" {
@@ -929,9 +935,6 @@ public actor ACPClient {
         }
       #endif
       return try WebSocketJSONRPCTransport(url: url, bearerToken: configuration.bearerToken)
-    }
-    if pairing {
-      try await ForwirohRemote.shared.pair(url: url, invitation: configuration.forwirohInvitation)
     }
     let tunnel = try await ForwirohRemote.shared.connect(url: url)
     do {

@@ -184,6 +184,7 @@ struct RemoteAgentConnectionView: View {
   @State private var advertisedIP: (url: URL, address: String)?
   @State private var repairHostID: UUID?
   @State private var repairDevicePaired = false
+  @State private var pairingEmoji: String?
 
   private enum HostType: String, CaseIterable { case pocketMai = "PocketMai", webSocketACP = "WebSocketACP", openCode = "OpenCode" }
   private var hostType: HostType {
@@ -243,6 +244,10 @@ struct RemoteAgentConnectionView: View {
               .font(.footnote).foregroundStyle(.secondary)
           }
           if importing {
+            if let pairingEmoji {
+              Text(pairingEmoji)
+              Text("Accept only if the host shows the same emoji in order.").font(.footnote)
+            }
             ProgressView(backend == .openCode ? "Pairing with OpenCode…" : "Approve this repair with /remote accept…")
           }
         }
@@ -557,7 +562,10 @@ struct RemoteAgentConnectionView: View {
     guard !appStore.settings.isOffline else { throw InternetAccessError.offline }
     let store = RemoteAgentStore.shared
     if !repairDevicePaired {
-      try await ForwirohRemote.shared.pair(url: host.url, invitation: profile.forwirohInvitation)
+      defer { pairingEmoji = nil }
+      try await ForwirohRemote.shared.pair(url: host.url, invitation: profile.forwirohInvitation) { @MainActor emoji in
+        pairingEmoji = emoji
+      }
       repairDevicePaired = true
     }
     let repaired = try await store.authorizeForwirohRepair(
