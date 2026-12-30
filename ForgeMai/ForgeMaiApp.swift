@@ -250,7 +250,7 @@ struct Credentials: Codable {
         Group {
           switch preview {
           case "review": PreviewReview()
-          case "code": PreviewCode()
+          case "code", "markdown": PreviewCode()
           case "advisory":
             TicketForm(project: SimulatorPreview.project, board: .advisories, item: nil) { _ in }
           case "project": ProjectForm()

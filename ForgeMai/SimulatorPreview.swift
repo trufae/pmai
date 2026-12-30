@@ -92,6 +92,7 @@ struct PreviewReview: View {
 }
 
 struct PreviewCode: View {
+  private let markdown = SimulatorPreview.screen == "markdown"
   @State private var file: URL?
   @State private var failure = ""
 
@@ -100,11 +101,11 @@ struct PreviewCode: View {
       if let file {
         let files = MaiWorkspaceFiles(configuration: .init(rootURL: file.deletingLastPathComponent()))
         Editor(connection: .local(files),
-          project: SimulatorPreview.project, path: file.path, writable: true, line: 12)
+          project: SimulatorPreview.project, path: file.path, writable: true, line: markdown ? nil : 12)
       } else {
         Text(failure.isEmpty ? "Loading…" : failure).task {
           do {
-            let path = URL.temporaryDirectory.resolvingSymlinksInPath().appending(path: "Editor.swift")
+            let path = URL.temporaryDirectory.resolvingSymlinksInPath().appending(path: markdown ? "README.md" : "Editor.swift")
             let code = """
               import Foundation
 
@@ -132,7 +133,23 @@ struct PreviewCode: View {
                 }
               }
               """
-            try code.write(to: path, atomically: true, encoding: .utf8)
+            let readme = """
+              # Editor
+              A small **Swift** editor that remembers your place in each file.
+
+              ## Getting started
+              Open a document with `open(_:)` to restore its cursor position.
+
+              ```swift
+              let editor = Editor()
+              editor.open(file)
+              ```
+
+              ## Release checklist
+              - [x] Restore cursor positions
+              - [ ] Add keyboard shortcuts
+              """
+            try (markdown ? readme : code).write(to: path, atomically: true, encoding: .utf8)
             file = path
           } catch { failure = error.localizedDescription }
         }
