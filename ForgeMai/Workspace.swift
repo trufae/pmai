@@ -148,6 +148,7 @@ struct Editor: View {
   let writable: Bool
   var line: Int? = nil
   @Environment(\.dismiss) private var dismiss
+  @State private var offline = false
   @State private var original = ""
   @State private var text = ""
   @State private var version: String?
@@ -176,7 +177,7 @@ struct Editor: View {
           if preview { MarkdownFilePreview(text: text, size: zoom.size) }
         }
         .simultaneousGesture(zoom.gesture)
-      } else if failure.isEmpty { Color.clear.syncing(true) }
+      } else if failure.isEmpty { Color.clear.syncing(!offline) }
     }
     .navigationTitle((path as NSString).lastPathComponent).navigationBarTitleDisplayMode(.inline)
     .toolbarBackground(.ultraThinMaterial, for: .navigationBar, .tabBar)
@@ -218,15 +219,26 @@ struct Editor: View {
       Button("Discard changes", role: .destructive) { dismiss() }
     }
     .sheet(isPresented: $asking) { TaskComposer(project: project, title: path, source: path + "\n" + text) }
-    .task {
+    .offlineIndicator(offline) { await openFile() }
+    .task { if !offline { await openFile() } }
+  }
+
+  private func openFile() async {
+    guard version == nil && !dirty else { return }
+    do {
+      let loaded = try await CodingWorkspace.open(path, on: connection)
+      try Task.checkCancellation()
       guard version == nil && !dirty else { return }
-      do {
-        let loaded = try await CodingWorkspace.open(path, on: connection)
-        preview = markdown && line == nil
-        original = loaded.0
-        text = loaded.0
-        version = loaded.1
-      } catch { failure = error.localizedDescription }
+      offline = false
+      failure = ""
+      preview = markdown && line == nil
+      original = loaded.0
+      text = loaded.0
+      version = loaded.1
+    } catch {
+      guard !Task.isCancelled else { return }
+      offline = connectionLost(error)
+      failure = offline ? "" : error.localizedDescription
     }
   }
 
@@ -251,6 +263,8 @@ private struct Changes: View {
   let project: Project
   var commit: WorkspaceGitCommit? = nil
   @State private var changes: WorkspaceChanges?
+  @State private var offline = false
+  @State private var loadedVersion: UUID?
   @State private var failure = ""
   @State private var version = UUID()
   @State private var task = false
@@ -269,8 +283,8 @@ private struct Changes: View {
           }
           Button("Review with pmai", systemImage: "sparkles") { task = true }.buttonStyle(.bordered)
         }
-      } else if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
-      else { Color.clear.syncing(true) }
+      } else if failure.isEmpty { Color.clear.syncing(!offline) }
+      if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
     }
     .toolbar { Button("Refresh", systemImage: "arrow.clockwise") { version = UUID() } }
     .navigationDestination(item: $selected) { path in
@@ -279,11 +293,23 @@ private struct Changes: View {
     .sheet(isPresented: $task) {
       TaskComposer(project: project, title: commit?.subject ?? "Review changes", source: changes?.patch ?? "", initial: .review)
     }
-    .task(id: version) {
-      changes = nil
+    .task(id: version) { if !offline && loadedVersion != version { await load() } }
+    .offlineIndicator(offline) { await load() }
+  }
+
+  private func load() async {
+    let request = version
+    do {
+      let result = try await WorkspaceChanges.load(on: connection, commit: commit, contextLines: 5)
+      guard !Task.isCancelled, request == version else { return }
+      loadedVersion = request
+      if changes?.patch != result.patch || changes?.root != result.root { changes = result }
+      offline = false
       failure = ""
-      do { changes = try await WorkspaceChanges.load(on: connection, commit: commit, contextLines: 5) }
-      catch { if !Task.isCancelled { failure = error.localizedDescription } }
+    } catch {
+      guard !Task.isCancelled else { return }
+      offline = connectionLost(error)
+      failure = offline ? "" : error.localizedDescription
     }
   }
 }
@@ -293,6 +319,8 @@ private struct Commits: View {
   let project: Project
   let head: String?
   @State private var commits: [WorkspaceGitCommit] = []
+  @State private var loadedHead: String?
+  @State private var offline = false
   @State private var more = false
   @State private var syncing = false
   @State private var errorText = ""
@@ -310,7 +338,10 @@ private struct Commits: View {
       }
       if more { Button("Load more") { Task { await load() } } }
       if !errorText.isEmpty { Text(errorText) }
-    }.syncing(syncing).task(id: head) { commits = []; await load() }
+    }
+    .syncing(syncing && commits.isEmpty && !offline)
+    .task(id: head) { if !offline && (commits.isEmpty || loadedHead != head) { await load() } }
+    .offlineIndicator(offline) { await load() }
   }
 
   private func load() async {
@@ -319,11 +350,18 @@ private struct Commits: View {
     defer { syncing = false }
     guard let head else { errorText = "No checked-out commit."; return }
     do {
-      let result = try await WorkspaceGitCommit.loadPage(head: head, offset: commits.count, on: connection)
+      let result = try await WorkspaceGitCommit.loadPage(head: head, offset: loadedHead == head ? commits.count : 0, on: connection)
+      try Task.checkCancellation()
+      if loadedHead != head { commits = []; loadedHead = head }
+      offline = false
       commits += result.commits
       more = result.hasMore
       errorText = ""
-    } catch { errorText = error.localizedDescription }
+    } catch {
+      guard !Task.isCancelled else { return }
+      offline = connectionLost(error)
+      errorText = offline ? "" : error.localizedDescription
+    }
   }
 }
 
