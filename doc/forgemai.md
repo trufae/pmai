@@ -148,8 +148,8 @@ Gitea omits this queue. Private reports have no automatic model actions.
 ### Remote files
 
 In **Code → Files**, tap **+** to create a file or folder or upload from
-the iOS Files picker. Use the menu beside an entry to rename, move or
-delete it, or save a copy to Files. Enter a relative path such as
+the iOS Files picker. Touch and hold a file or folder to rename, move or
+delete it. For files, choose **Save to Files** to download a copy. Enter a relative path such as
 `docs/guide.md` to move and rename in one step. The destination folder
 must already exist. Uploads and downloads support files up to 16 MiB.
 Uploads preserve existing files. Folder deletion includes the contents
