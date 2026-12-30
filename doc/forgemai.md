@@ -47,9 +47,12 @@ On first launch, choose **Pair a pmai machine** for files and chats,
 you know its name. You can read public repositories without a token.
 
 Later, open **Settings → Connections** to browse machines and accounts.
-Tap **+** to add another connection. Use **Settings → Projects** to add a
-repository manually. Search saved projects by name, machine or checkout
-path. Tap the pin next to a project to keep it at the top.
+Tap **+** to add another connection. In **Settings → Projects**, tap
+**Add project** to see folders from all paired pmai machines. Search by
+name, machine or checkout path. A checkmark identifies a saved folder.
+Tap a folder to open it, or pull down to refresh the list. You can also
+browse GitHub repositories or enter a repository manually here.
+Tap the pin next to a saved project to keep it at the top.
 Opening a project saves it locally. Browsing a connection does not import
 its whole list.
 

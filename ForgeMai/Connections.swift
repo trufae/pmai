@@ -152,6 +152,24 @@ struct ConnectionForm: View {
   }
 }
 
+extension Connection {
+  func projects(using keys: Credentials) async throws -> [Project] {
+    guard let host = keys.host, case .remote(let client, _) = try host.workspace() else {
+      throw JSONRPCError.invalidParams("Pair this machine again.")
+    }
+    var folders: [ACPWorkspaceFolder]
+    do { folders = try await client.workspace()?.folders ?? [] }
+    catch { await client.disconnect(); throw error }
+    await client.disconnect()
+    if !folders.contains(where: { $0.cwd == host.cwd }) {
+      folders.insert(.init(cwd: host.cwd, name: (host.cwd as NSString).lastPathComponent), at: 0)
+    }
+    return folders.map {
+      Project(cwd: $0.cwd, hostName: name, machineID: id, folderName: $0.name)
+    }
+  }
+}
+
 struct ConnectionBrowser: View {
   let connection: Connection
   let close: () -> Void
@@ -215,19 +233,7 @@ struct ConnectionBrowser: View {
     do {
       let keys = try await desk.credentials(connection.id)
       if machine {
-        guard let host = keys.host, case .remote(let client, _) = try host.workspace() else {
-          throw JSONRPCError.invalidParams("Pair this machine again.")
-        }
-        var folders: [ACPWorkspaceFolder]
-        do { folders = try await client.workspace()?.folders ?? [] }
-        catch { await client.disconnect(); throw error }
-        await client.disconnect()
-        if !folders.contains(where: { $0.cwd == host.cwd }) {
-          folders.insert(.init(cwd: host.cwd, name: (host.cwd as NSString).lastPathComponent), at: 0)
-        }
-        items = folders.map {
-          Project(cwd: $0.cwd, hostName: connection.name, machineID: connection.id, folderName: $0.name)
-        }
+        items = try await connection.projects(using: keys)
       } else {
         let result = try await Forge.githubRepositories(token: keys.token, page: page)
         if page == 1 { items = [] }

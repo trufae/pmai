@@ -30,6 +30,7 @@ struct SettingsView: View {
   }
 
   @State private var page: Page
+  @State private var adding = false
   @State private var connectionQuery = ""
 
   init(initial: Page = .app) {
@@ -74,19 +75,12 @@ struct SettingsView: View {
           NavigationLink { preferences.navigationTitle("App settings") } label: {
             Label("App settings", systemImage: "gearshape")
           }
-        } else {
-          switch page {
-          case .app: EmptyView()
-          case .connections:
-            if !desk.connections.isEmpty { Menu("Add connection", systemImage: "plus") { addConnection } }
-          case .projects:
-            if !desk.projects.isEmpty {
-              Button("Add repository manually", systemImage: "plus") { editing = Project() }
-            }
-          }
+        } else if page == .connections && !desk.connections.isEmpty {
+          Menu("Add connection", systemImage: "plus") { addConnection }
         }
       }
     }
+    .navigationDestination(isPresented: $adding) { AddProject() }
     .sheet(item: $connecting) { ConnectionForm(connection: $0) }
     .sheet(item: $browsing) { source in
       NavigationStack { ConnectionBrowser(connection: source, close: { browsing = nil }) }
@@ -214,6 +208,11 @@ struct SettingsView: View {
 
   private var projects: some View {
     List {
+      Button { adding = true } label: {
+        Label("Add project", systemImage: "plus").font(.headline)
+          .frame(maxWidth: .infinity, minHeight: 32)
+      }
+      .listRowBackground(Color.accentColor.opacity(0.13))
       let matches = desk.projects.filter { $0.matches(query) }
       let pinned = matches.filter { $0.pinned == true }
       let others = matches.filter { $0.pinned != true }
@@ -222,14 +221,6 @@ struct SettingsView: View {
         Section("Projects") { rows(others) }
       }
       if !query.isEmpty && matches.isEmpty { Text("No matching saved projects.") }
-      if desk.projects.isEmpty && query.isEmpty {
-        ContentUnavailableView {
-          Label("No saved projects", systemImage: "folder")
-        } actions: {
-          Button("Browse connections") { page = .connections }
-          Button("Add repository manually") { editing = Project() }
-        }
-      }
     }
     .bottomSearch(text: $query, prompt: "Search projects")
   }
