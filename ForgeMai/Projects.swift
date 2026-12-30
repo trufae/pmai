@@ -23,7 +23,7 @@ struct ProjectLabel: View {
   }
 }
 
-struct Projects: View {
+struct Connections: View {
   @Environment(Desk.self) private var desk
   @State private var editing: Project?
   @State private var removing: Project?
@@ -48,7 +48,7 @@ struct Projects: View {
         }
       }
       if !query.isEmpty && matches.isEmpty { Text("No matching saved projects.") }
-      Section("Connections") {
+      Section("Machines and accounts") {
         ForEach(desk.connections.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) }) { source in
           Button { browsing = source } label: {
             Label(source.name, systemImage: source.kind == .machine ? "desktopcomputer" : "chevron.left.forwardslash.chevron.right")
@@ -80,7 +80,7 @@ struct Projects: View {
         }
       }
     }
-    .navigationTitle("Projects")
+    .navigationTitle("Connections")
     .bottomSearch(text: $query, prompt: "Search projects and connections")
     .sheet(item: $connecting) { ConnectionForm(connection: $0) }
     .sheet(item: $browsing) { source in
@@ -152,7 +152,7 @@ struct ProjectForm: View {
             Button("Choose folder on \(source.name)") { browsing = source }
           }
           if project.hostName.isEmpty && !desk.connections.contains(where: { $0.kind == .machine }) {
-            Text("Optional. Pair a machine in Projects to work with a checkout.").foregroundStyle(.secondary)
+            Text("Optional. Pair a machine in Connections to work with a checkout.").foregroundStyle(.secondary)
           }
         }
         Section("Repository") {

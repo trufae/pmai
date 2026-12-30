@@ -42,7 +42,7 @@ struct Inbox: View {
     .navigationTitle(project.repo).navigationBarTitleDisplayMode(.inline)
     .toolbarTitleMenu {
       ForEach(desk.projects.filter { $0.pinned == true }) { project in Button(project.title) { desk.choose(project) } }
-      Button("All projects", systemImage: "folder") { desk.tab = 3 }
+      Button("Connections", systemImage: "network") { desk.tab = 3 }
     }
     .bottomSearch(text: $query, prompt: "Search loaded \(board.rawValue.lowercased())")
     .toolbar {

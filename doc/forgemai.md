@@ -8,7 +8,7 @@ Device builds need a signing team and a provisioning profile for
 
 ## Projects and connections
 
-Open **Projects** to see pinned and recent projects. Search by name, machine
+Open **Connections** to see pinned and recent projects. Search by name, machine
 or checkout path. Tap the pin next to a project to keep it at the top.
 Opening a project saves it locally. Browsing a connection does not import
 its whole list.

@@ -216,7 +216,7 @@ struct Credentials: Codable {
 
   func credentials(_ id: UUID) async throws -> Credentials {
     guard let data = try await DeviceKeychain.shared.secret(id) else {
-      throw JSONRPCError.invalidParams("Reconnect in Projects.")
+      throw JSONRPCError.invalidParams("Reconnect in Connections.")
     }
     return try JSONDecoder().decode(Credentials.self, from: data)
   }
@@ -233,7 +233,7 @@ struct Credentials: Codable {
 
   func host(_ project: Project) async throws -> RemoteHostConnection {
     guard var host = try await credentials(project.machineID ?? project.id).host else {
-      throw JSONRPCError.invalidParams("Add a pmai connection in Projects first.")
+      throw JSONRPCError.invalidParams("Add a pmai connection in Connections first.")
     }
     host.cwd = project.cwd
     return host
@@ -316,8 +316,8 @@ struct Home: View {
       Tab("Notifications", systemImage: "bell", value: 4) {
         NavigationStack { NotificationsView() }
       }.badge(desk.notices.filter { !$0.read }.count)
-      Tab("Projects", systemImage: "folder", value: 3) {
-        NavigationStack { Projects() }
+      Tab("Connections", systemImage: "network", value: 3) {
+        NavigationStack { Connections() }
       }
     }
     .alert("ForgeMai", isPresented: Binding(get: { desk.failure != nil }, set: { if !$0 { desk.failure = nil } })) {
