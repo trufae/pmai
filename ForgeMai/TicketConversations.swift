@@ -43,6 +43,7 @@ struct TicketConversations: View {
   let project: Project
   let item: Ticket
   let use: (String) -> Void
+  @State private var opened: CodingRun?
   @Environment(Desk.self) private var desk
 
   var body: some View {
@@ -53,9 +54,7 @@ struct TicketConversations: View {
     if !runs.isEmpty {
       Section("pmai conversations") {
         ForEach(runs) { run in
-          NavigationLink {
-            RunDetail(project: project, run: run, onResult: use)
-          } label: {
+          Button { opened = run } label: {
             VStack(alignment: .leading, spacing: 5) {
               Text(verbatim: String(run.record.prompt.prefix(140))).lineLimit(2)
               HStack {
@@ -66,8 +65,11 @@ struct TicketConversations: View {
                 RelativeTime(date: run.record.updated)
               }.font(.caption).foregroundStyle(.secondary)
             }
-          }
+          }.buttonStyle(.plain)
         }
+      }
+      .sheet(item: $opened) { run in
+        TaskComposer(project: project, title: run.record.title, resumed: run, onResult: use)
       }
     }
   }

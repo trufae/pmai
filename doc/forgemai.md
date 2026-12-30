@@ -286,6 +286,14 @@ Gitea omits this queue. Private reports have no automatic model actions.
 
 ## Configure a chat
 
+Pull down a conversation sheet or tap its down arrow to minimize it.
+The conversation stays below the tabs while you browse. Tap the bar to
+resume, or tap the count to choose another minimized conversation. The
+× removes a shortcut without stopping the agent. For a chat opened from
+a list, choose **… → Minimize conversation**. Unsent messages, reply quotes
+and unfinished answers stay with their chat during this app session.
+Minimizing never submits an answer or approves a tool request.
+
 In **Chats → Conversations**, touch and hold a saved pmai session to pin,
 unpin or delete it on the host. Deletion affects other devices and removes
 the associated local task. Active sessions must finish or stop first.

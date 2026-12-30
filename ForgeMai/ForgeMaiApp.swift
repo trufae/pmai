@@ -68,6 +68,8 @@ struct Credentials: Codable {
   var connections: [Connection] { snapshot.connections ?? [] }
   var current: Project? { projects.first { $0.id == snapshot.current } }
   var runs: [CodingRun] = []
+  var docked: [DockedChat] = []
+  var reopened: DockedChat?
   var lastOpenedChat: [UUID: [String: UUID]] = [:]
   @ObservationIgnored private var inputs: [UUID: ConversationInput] = [:]
 
@@ -88,6 +90,7 @@ struct Credentials: Codable {
 
   func forget(_ run: CodingRun) {
     guard !run.busy else { return }
+    undock(run.id)
     inputs[run.id] = nil
     questions.removeValue(forKey: run.id)?.cancelAll()
     snapshot.seenRuns?[run.id] = nil
@@ -145,7 +148,7 @@ struct Credentials: Codable {
           task.sessionID = "preview-\(i)"
           if i == 1 { task.state = .stopped }
           if i == 2 { task.cwd = "/src/another-project" }
-        } else if screen == "conversation" {
+        } else if ["conversation", "dock", "question"].contains(screen) {
           task.state = .done
           task.prompt = "How do I keep the cursor visible when switching files?"
           task.result = """
@@ -168,6 +171,20 @@ struct Credentials: Codable {
         task.updated = Date().addingTimeInterval(-Double(i + 1) * 120)
         if linked { activeTicketRuns[task.id] = task.updated }
         return makeRun(task)
+      }
+      if screen == "dock" || screen == "question" {
+        var remote = project
+        remote.hostName = "Studio"
+        reopened = DockedChat(project: remote, run: runs[0], onResult: nil)
+        if screen == "question" {
+          let queue = pending(runs[0])
+          Task {
+            let data = Data(#"{"question":"Which file should I check?","type":"text"}"#.utf8)
+            if let question = try? JSONDecoder().decode(UserQuestion.self, from: data) {
+              _ = try? await queue.ask(question)
+            }
+          }
+        }
       }
       if screen == "chats" { lastOpenedChat[project.id] = [project.cwd: runs[1].record.id] }
       return
@@ -411,6 +428,7 @@ struct Credentials: Codable {
     for run in runs where run.record.project == project.id {
       snapshot.seenRuns?[run.id] = nil
       snapshot.reactions?[run.id] = nil
+      undock(run.id)
       inputs[run.id] = nil
       questions.removeValue(forKey: run.id)?.cancelAll()
     }
@@ -543,7 +561,7 @@ struct Home: View {
 
   var body: some View {
     @Bindable var desk = desk
-    Group {
+    VStack(spacing: 0) {
       if let project = desk.current {
         TabView(selection: Binding(get: { desk.tab }, set: { selected in
           if selected == desk.tab { desk.tabReselections[selected, default: 0] += 1 }
@@ -571,6 +589,10 @@ struct Home: View {
       } else {
         NavigationStack { SettingsView(initial: .connections) }
       }
+      ChatDock()
+    }
+    .sheet(item: $desk.reopened) { chat in
+      TaskComposer(project: chat.project, title: chat.run.record.title, resumed: chat.run, onResult: chat.onResult)
     }
     .sheet(item: $desk.settings) { settingsPage in
       NavigationStack {

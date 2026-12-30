@@ -25,6 +25,7 @@ struct TaskComposer: View {
   var source = ""
   var initial: Shortcut? = nil
   var chat = false
+  var resumed: CodingRun? = nil
   var onResult: ((String) -> Void)? = nil
   @Environment(Desk.self) private var desk
   @Environment(\.dismiss) private var dismiss
@@ -33,6 +34,7 @@ struct TaskComposer: View {
   @State private var busy = false
   @State private var failure = ""
   @State private var active: CodingRun?
+  @State private var finished = false
   @State private var providerID = ""
   @State private var draftID = UUID()
   @State private var sessionID: String?
@@ -41,9 +43,13 @@ struct TaskComposer: View {
 
   var body: some View {
     NavigationStack {
-      if let active {
-        RunDetail(project: project, run: active, onResult: onResult)
-          .toolbar { Button("Done") { dismiss() } }
+      if let run = active ?? resumed {
+        RunDetail(project: project, run: run, onResult: onResult, closeSheet: finish)
+          .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+              Button("Minimize conversation", systemImage: "chevron.down") { dismiss() }
+            }
+          }
       } else if chat {
         VStack(alignment: .leading, spacing: 12) {
           Label(project.hostName, systemImage: "desktopcomputer").font(.headline)
@@ -132,6 +138,16 @@ struct TaskComposer: View {
         }
       }
     }
+    .presentationDragIndicator(.visible)
+    .onDisappear {
+      guard !finished, let run = active ?? resumed else { return }
+      desk.minimize(DockedChat(project: project, run: run, onResult: onResult))
+    }
+  }
+
+  private func finish() {
+    finished = true
+    dismiss()
   }
 
   private func start() {
@@ -348,6 +364,7 @@ struct RunDetail: View {
   let project: Project
   let run: CodingRun
   var onResult: ((String) -> Void)? = nil
+  var closeSheet: (() -> Void)? = nil
   @Environment(Desk.self) private var desk
   @Environment(\.dismiss) private var dismiss
   @Environment(\.scenePhase) private var phase
@@ -398,7 +415,10 @@ struct RunDetail: View {
             }
           }
           if let onResult, !run.busy && !run.remoteActive && !run.record.result.isEmpty {
-            Button("Use draft") { onResult(run.record.result); dismiss() }.buttonStyle(.bordered)
+            Button("Use draft") {
+              onResult(run.record.result)
+              if let closeSheet { closeSheet() } else { dismiss() }
+            }.buttonStyle(.bordered)
           }
         }
         .padding(.horizontal, 12).padding(.vertical, 8)
@@ -433,6 +453,14 @@ struct RunDetail: View {
       ToolbarItem(placement: .topBarTrailing) {
         Menu {
           Text(run.remoteActive ? "Live" : run.record.state.rawValue)
+          if let closeSheet {
+            Button("Close conversation", systemImage: "xmark", action: closeSheet)
+          } else {
+            Button("Minimize conversation", systemImage: "chevron.down") {
+              desk.minimize(DockedChat(project: project, run: run, onResult: onResult))
+              dismiss()
+            }
+          }
           if !run.busy && !run.remoteActive && !run.record.result.isEmpty { copyResult }
           if !project.hostName.isEmpty {
             NavigationLink("Open checkout") { Workspace(project: project, checkout: run.record.cwd) }
