@@ -96,8 +96,31 @@ struct Credentials: Codable {
       }
       runs = ["Review cursor restoration", "Run editor tests", "Simplify the diff renderer"].enumerated().map { i, name in
         var task = CodingTask(project: project.id, title: name, cwd: project.cwd, prompt: name)
-        if SimulatorPreview.screen == "chats" { task.sessionID = "preview-\(i)" }
         task.state = i == 0 ? .draft : .done
+        if screen == "chats" {
+          task.sessionID = "preview-\(i)"
+          if i == 1 { task.state = .stopped }
+          if i == 2 { task.cwd = "/src/another-project" }
+        } else if screen == "conversation" {
+          task.state = .done
+          task.prompt = "How do I keep the cursor visible when switching files?"
+          task.result = """
+            ## Restore the selection
+            Save the **cursor position** for each file before switching.
+
+            1. Load the new buffer.
+            2. Clamp the offset to its length.
+            3. Scroll to the restored selection.
+
+            ```swift
+            let end = text.utf16.count
+            let index = min(offset, end)
+            view.selectedRange = NSRange(
+              location: index, length: 0
+            )
+            ```
+            """
+        }
         task.updated = Date().addingTimeInterval(-Double(i + 1) * 120)
         return makeRun(task)
       }
@@ -311,6 +334,8 @@ struct Credentials: Codable {
           switch preview {
           case "review", "discussion", "edit": PreviewReview()
           case "code", "markdown": PreviewCode()
+          case "conversation":
+            NavigationStack { RunDetail(project: SimulatorPreview.project, run: desk.runs[0]) }
           case "advisory":
             TicketForm(project: SimulatorPreview.project, board: .advisories, item: nil) { _ in }
           case "project": ProjectForm()
