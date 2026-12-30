@@ -14,6 +14,7 @@ struct ChatSettings: View {
   @State private var connectedID: String?
   @State private var options: [RemoteSessionOption] = []
   @State private var loading = true
+  @State private var offline = false
   @State private var saving = false
   @State private var failure = ""
   @State private var query = ""
@@ -33,7 +34,7 @@ struct ChatSettings: View {
       List {
         if options.isEmpty && !loading {
           if client != nil { Text("This host has no chat settings.") }
-          else { Button("Retry") { Task { await connect() } } }
+          else if !offline && !failure.isEmpty { Text(failure).foregroundStyle(.secondary) }
         } else {
           if let agent = options.first(where: { $0.id == "agent" }) {
             Section {
@@ -63,7 +64,11 @@ struct ChatSettings: View {
         }
       }
       .disabled(saving)
-      .navigationTitle("Chat settings").syncing(loading).navigationBarTitleDisplayMode(.inline)
+      .offlineIndicator(offline) {
+        // Only resume a known session. A lost session/new reply may already have created one.
+        if !loading && !saving && (connectedID ?? sessionID) != nil { await connect() }
+      }
+      .navigationTitle("Chat settings").syncing(loading && !offline && options.isEmpty).navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .confirmationAction) {
           Button("Done") { dismiss() }.disabled(saving)
@@ -124,14 +129,17 @@ struct ChatSettings: View {
       let id = try await session.connect()
       try Task.checkCancellation()
       connectedID = id
-      configured(id, [])
+      if options.isEmpty { configured(id, []) }
       options = try await session.configurationOptions()
       if let acp = session as? ACPClient { profilesSupported = await acp.agentProfilesSupported() }
       configured(id, options)
+      offline = false
     } catch {
       await client?.disconnect()
       client = nil
-      if !Task.isCancelled { failure = error.localizedDescription }
+      guard !Task.isCancelled else { return }
+      offline = connectionLost(error)
+      failure = offline ? "" : error.localizedDescription
     }
   }
 
