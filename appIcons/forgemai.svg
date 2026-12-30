@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 120 120">
+  <defs>
+    <linearGradient id="ember" x2="0.35" y2="1">
+      <stop stop-color="#ffce69"/>
+      <stop offset=".55" stop-color="#ff803b"/>
+      <stop offset="1" stop-color="#ff4c34"/>
+    </linearGradient>
+    <linearGradient id="ink" x2="0" y2="1">
+      <stop stop-color="#30243b"/>
+      <stop offset="1" stop-color="#110f20"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#ember)" d="M0 0H120V120H0Z"/>
+  <!-- Cat outline from mai-logo-noai.svg, centered on the icon. -->
+  <g stroke-linejoin="round" stroke-linecap="round">
+    <path transform="translate(-8 -89)" fill="url(#ink)" stroke="url(#ink)" stroke-width="4.5"
+      d="M 27.225,138.40483 27.20999,176.715 c 0,0 1.195746,11.42829 14.617514,12.1275 10.96251,0.57109 41.517274,0.98997 53.459998,0 7.186518,-0.59572 12.123288,-3.36914 13.292508,-12.51741 0.0291,-12.94871 -0.33915,-38.05336 -0.33915,-38.05336 0,0 -3.77654,-15.22658 -7.15418,-25.70914 -1.317867,-4.09002 -4.104983,-4.95258 -6.145037,-3.0751 C 93.148016,111.13818 77.638332,130.51 77.638332,130.51 h -19.1175 c 0,0 -11.109093,-12.24333 -18.357498,-19.91083 -1.983349,-2.09803 -4.878446,-1.2283 -5.940002,2.475 -2.530239,8.82689 -6.998332,25.33066 -6.998332,25.33066 z"/>
+    <g fill="none">
+      <g stroke-width="2.5">
+        <path stroke="#905065" d="M27 48h12m5 0h5m29 0h9M32 88h13m19 0h6"/>
+        <path stroke="#be6449" d="M55 48h17M50 88h9m16 0h11"/>
+        <path stroke="#533950" d="M32 54h8m38 0h13M27 82h9m45 0h8M27 94h7m5 0h14"/>
+      </g>
+      <g stroke-width="6">
+        <path stroke="#fff9ed" d="M45 58 33 68 45 78M75 58 87 68 75 78"/>
+        <path stroke="url(#ember)" d="M65 55 55 81"/>
+      </g>
+    </g>
+  </g>
+</svg>
