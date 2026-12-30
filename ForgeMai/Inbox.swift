@@ -21,6 +21,35 @@ struct Inbox: View {
   private var isGHSA: Bool { board == .advisories && project.kind == .github }
 
   var body: some View {
+    VStack {
+      Picker("Queue", selection: $board) {
+        ForEach(boards, id: \.self) { board in
+          Text(board == .advisories && project.kind == .gitlab ? "Confidential" : board.rawValue).tag(board)
+        }
+      }.pickerStyle(.segmented).padding(.horizontal)
+      queue
+    }
+    .navigationTitle(project.repo).navigationBarTitleDisplayMode(.inline)
+    .workspaceSwipes(.inbox)
+    .bottomSearch(text: $query, prompt: "Search loaded \(board.rawValue.lowercased())")
+    .toolbar {
+      ToolbarItemGroup(placement: .topBarTrailing) {
+        if !isGHSA {
+          Button(closed ? "Show open" : "Show closed", systemImage: closed ? "archivebox.fill" : "archivebox") {
+            closed.toggle()
+          }
+        }
+        if board != .pulls { Button("New", systemImage: "plus") { editing = true } }
+      }
+    }
+    .sheet(isPresented: $editing) {
+      TicketForm(project: project, board: board, item: nil) { _ in refresh = UUID() }
+    }
+    .onChange(of: board) { query = ""; closed = false }
+    .task(id: queueKey) { if loaded != queueKey { await load(1) } }
+  }
+
+  private var queue: some View {
     List {
       if project.kind == .github && project.server == ForgeKind.github.defaultServer &&
         desk.githubAccounts.count > 1 {
@@ -33,11 +62,6 @@ struct Inbox: View {
             systemImage: "person.crop.circle")
         }
       }
-      Picker("Queue", selection: $board) {
-        ForEach(boards, id: \.self) { board in
-          Text(board == .advisories && project.kind == .gitlab ? "Confidential" : board.rawValue).tag(board)
-        }
-      }.pickerStyle(.segmented).listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
       Section(isGHSA ? "Security advisories" : closed ? "Closed" : "Open") {
         ForEach(items.filter(matches)) { item in
           NavigationLink {
@@ -59,24 +83,7 @@ struct Inbox: View {
         }
       }
     }
-    .navigationTitle(project.repo).navigationBarTitleDisplayMode(.inline)
-    .workspaceSwipes(.inbox)
-    .bottomSearch(text: $query, prompt: "Search loaded \(board.rawValue.lowercased())")
-    .toolbar {
-      ToolbarItemGroup(placement: .topBarTrailing) {
-        if !isGHSA {
-          Button(closed ? "Show open" : "Show closed", systemImage: closed ? "archivebox.fill" : "archivebox") {
-            closed.toggle()
-          }
-        }
-        if board != .pulls { Button("New", systemImage: "plus") { editing = true } }
-      }
-    }
-    .sheet(isPresented: $editing) {
-      TicketForm(project: project, board: board, item: nil) { _ in refresh = UUID() }
-    }
-    .onChange(of: board) { query = ""; closed = false }
-    .task(id: queueKey) { if loaded != queueKey { await load(1) } }
+    .contentMargins(.top, 0, for: .scrollContent)
     .refreshable { await load(1) }
   }
 
