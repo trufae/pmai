@@ -124,3 +124,47 @@ extension View {
     }
   }
 }
+
+extension View {
+  func loadAtBottom(_ action: @escaping @MainActor () async -> Void) -> some View {
+    modifier(BottomPaging(load: action))
+  }
+}
+
+private struct BottomPaging: ViewModifier {
+  let load: @MainActor () async -> Void
+  @State private var armed = false
+  @State private var request: UUID?
+
+  func body(content: Content) -> some View {
+    content
+      .onScrollPhaseChange { _, phase, context in
+        if phase == .interacting { armed = true }
+        if phase == .idle {
+          let geometry = context.geometry
+          if geometry.contentOffset.y > -geometry.contentInsets.top && Self.nearEnd(geometry) { trigger() }
+          armed = false
+        }
+      }
+      .onScrollGeometryChange(for: Bool.self) { geometry in
+        geometry.contentOffset.y > -geometry.contentInsets.top + 2 && Self.nearEnd(geometry)
+      } action: { _, near in
+        if near { trigger() }
+      }
+      .task(id: request) {
+        guard request != nil else { return }
+        defer { request = nil }
+        await load()
+      }
+  }
+
+  private nonisolated static func nearEnd(_ geometry: ScrollGeometry) -> Bool {
+    geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height + geometry.contentInsets.bottom - 44
+  }
+
+  private func trigger() {
+    guard armed, request == nil else { return }
+    armed = false
+    request = UUID()
+  }
+}

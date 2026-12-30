@@ -477,6 +477,7 @@ private struct Commits: View {
       if !errorText.isEmpty { Text(errorText) }
     }
     .listStyle(.plain)
+    .loadAtBottom { if more && !syncing && !offline { await load() } }
     .syncing(syncing && commits.isEmpty && !offline)
     .task(id: commits.last?.id) { await loadAuthors() }
     .task(id: commits.last?.id) { await loadPins() }

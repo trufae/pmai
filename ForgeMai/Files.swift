@@ -113,6 +113,7 @@ struct Files: View {
       if let offset, !loading { Button("Load more") { Task { await load(offset) } } }
     }
     .listStyle(.plain)
+    .loadAtBottom { if let offset, !loading && !busy && !offline { await load(offset) } }
     .syncing(((loading && files.isEmpty) || busy) && !offline)
     .offlineIndicator(offline) { if !loading && !busy { await load(failedOffset) } }
     .disabled(busy)

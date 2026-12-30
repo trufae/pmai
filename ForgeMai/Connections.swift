@@ -165,6 +165,7 @@ struct ConnectionBrowser: View {
       if let next, !loading { Button("Load more") { Task { await load(next) } } }
     }
     .listStyle(.plain)
+    .loadAtBottom { if let next, !loading && !offline { await load(next) } }
     .navigationTitle(connection.name).syncing(loading && !offline && items.isEmpty)
     .offlineIndicator(offline) { await load(failedPage) }
     .navigationBarTitleDisplayMode(.inline)

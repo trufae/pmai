@@ -5,6 +5,7 @@ struct TicketTimeline: View {
   let project: Project
   let item: Ticket
   @Binding var replies: [Reply]
+  let moreActivity: UUID
   let reply: (Reply) -> Void
   @Environment(Desk.self) private var desk
 
@@ -95,6 +96,11 @@ struct TicketTimeline: View {
       guard project.kind == .github else { return }
       login = try? await desk.recent.read(.githubLogin, in: project, for: .seconds(600), cost: { _ in 256 }) {
         try await desk.forge(project).githubLogin()
+      }
+    }
+    .onChange(of: moreActivity) {
+      for source in sources where next[source] != nil && failures[source] == nil {
+        Task { await load(source) }
       }
     }
     .task { if sources.contains(.commits), extra[.commits] == nil { await load(.commits) } }

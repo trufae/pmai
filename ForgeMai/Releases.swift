@@ -50,6 +50,7 @@ struct Releases: View {
       if let next { Button("Load more") { Task { await load(next) } } }
     }
     .listStyle(.plain)
+    .loadAtBottom { if let next, !loading { await load(next) } }
     .navigationTitle("Releases").navigationBarTitleDisplayMode(.inline).syncing(loading)
     .bottomSearch(text: $query, prompt: "Find releases")
     .task { if items.isEmpty { await load(1) } }

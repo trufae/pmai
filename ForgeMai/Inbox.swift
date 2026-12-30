@@ -222,6 +222,7 @@ private struct InboxQueue: View {
       }
     }
     .listStyle(.plain)
+    .loadAtBottom { if let next, selected && !loading && !offline { await load(next) } }
     .contentMargins(.top, 0, for: .scrollContent)
     .refreshable { await load(1) }
   }

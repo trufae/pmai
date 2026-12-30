@@ -14,6 +14,7 @@ struct TicketDetail: View {
   @State private var counts: LineCounts?
   @State private var loading = false
   @State private var revision = UUID()
+  @State private var moreActivity = UUID()
 
   init(project: Project, ticket: Ticket, counts: LineCounts? = nil, opening: Opening = .overview,
     changed: @escaping () -> Void) {
@@ -135,7 +136,7 @@ struct TicketDetail: View {
         if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
         if !isGHSA {
           Divider()
-          TicketTimeline(project: project, item: item, replies: $replies) { note in
+          TicketTimeline(project: project, item: item, replies: $replies, moreActivity: moreActivity) { note in
             guard !sending else { return }
             replying = note
             writing = true
@@ -148,6 +149,11 @@ struct TicketDetail: View {
       }
       .frame(maxWidth: .infinity, alignment: .leading)
       .padding(.horizontal, 14).padding(.vertical, 10)
+    }
+    .loadAtBottom {
+      guard !loading, !sending else { return }
+      moreActivity = UUID()
+      if let next { await load(next) }
     }
     .scrollDismissesKeyboard(.interactively)
     .refreshable {
