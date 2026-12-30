@@ -48,6 +48,13 @@ struct Inbox: View {
           Button("Retry") { refresh = UUID() }
         } else if items.isEmpty { Text("Nothing here").foregroundStyle(.secondary) }
         if let next, !loading { Button("Load more") { Task { await load(next) } } }
+        if isGHSA && !loading && project.server == ForgeKind.github.defaultServer {
+          DisclosureGroup("Missing private advisories?") {
+            Text("Check that your GitHub account can access these advisories and that its token includes this repository with Repository security advisories set to Read. Choose Read and write to edit drafts.")
+              .font(.footnote)
+            Link("Manage GitHub tokens", destination: URL(string: "https://github.com/settings/personal-access-tokens")!)
+          }
+        }
       }
     }
     .navigationTitle(project.repo).navigationBarTitleDisplayMode(.inline)

@@ -14,7 +14,7 @@ struct TokenField: View {
     Section {
       if github && token.isEmpty {
         Link("Create token on GitHub", destination: URL(string:
-          "https://github.com/settings/personal-access-tokens/new?name=ForgeMai&issues=write&pull_requests=write")!)
+          "https://github.com/settings/personal-access-tokens/new?name=ForgeMai&issues=write&pull_requests=write&repository_advisories=read")!)
       }
       HStack {
         SecureField("Personal access token", text: $token)
@@ -27,7 +27,7 @@ struct TokenField: View {
       if !token.isEmpty { Button("Clear token", role: .destructive) { token = "" } }
     } footer: {
       if github && token.isEmpty {
-        Text("Select the owner and repositories on GitHub, generate the token, then paste it here.")
+        Text("Select the owner and repositories on GitHub. Review access to issues, pull requests and advisories, then generate and paste the token.")
       }
     }
   }

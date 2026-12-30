@@ -38,11 +38,12 @@ credentials remain available to other projects.
 
 ### GitHub personal access token
 
-**Create token on GitHub** opens GitHub’s [fine-grained token form](https://github.com/settings/personal-access-tokens/new?name=ForgeMai&issues=write&pull_requests=write).
+**Create token on GitHub** opens GitHub’s [fine-grained token form](https://github.com/settings/personal-access-tokens/new?name=ForgeMai&issues=write&pull_requests=write&repository_advisories=read).
 Choose the repository owner, then **Only select repositories** and pick the
 project. Review the prefilled read and write permissions for issues and pull
-requests. For private advisory drafts, also grant read and write access to
-**Repository security advisories**. Choose **Generate token**, copy the
+requests and read access to **Repository security advisories**. Existing
+tokens can be updated in [GitHub token settings](https://github.com/settings/personal-access-tokens).
+Writing advisory drafts requires read and write access. Choose **Generate token**, copy the
 token, then return to ForgeMai and tap **Paste**. No app registration is needed.
 
 ### PocketMai providers
