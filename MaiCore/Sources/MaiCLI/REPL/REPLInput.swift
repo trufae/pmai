@@ -239,6 +239,10 @@ final class REPLInputReader: @unchecked Sendable {
       }
       let promptID = editor.submittedPromptID
       let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+      if editor.submittedShellInput {
+        continuation.yield(.line(line, heredoc: false, promptID: promptID, deferredEcho: editor.deferredMessageEcho))
+        continue
+      }
       if promptID == nil, trimmed.hasPrefix("<<!") {
         let command = trimmed.dropFirst(3).trimmingCharacters(in: .whitespaces)
         continuation.yield(.editInput("", command: command.isEmpty ? nil : command))

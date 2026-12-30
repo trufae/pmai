@@ -21,6 +21,7 @@ enum TerminalHistoryPage: Sendable {
 }
 
 final class TerminalConversation {
+  weak var shell: LocalShell?
   var transcript = TerminalOutputBuffer(framesActivity: true)
   var messageLines: [(String, Int)] = []
   var historyWindow: ChatHistoryWindow?

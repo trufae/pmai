@@ -267,12 +267,21 @@ final class TerminalLineEditor {
   }
 
   private let historyURL: URL?
-  private var history: [HistoryEntry]
+  private var savedHistory: [HistoryEntry]
+  private var shellHistory: [HistoryEntry] = []
+  private var history: [HistoryEntry] {
+    get { activePrompt.shell ? shellHistory : savedHistory }
+    set {
+      if activePrompt.shell { shellHistory = newValue }
+      else { savedHistory = newValue }
+    }
+  }
   private let maximumHistory = 500
   private var ui = ConfiguredTerminalUI()
   private(set) var wasInterrupted = false
   private(set) var wasParked = false
   private(set) var wantsExternalEditor = false
+  var submittedShellInput: Bool { activePrompt.shell }
   private(set) var submittedPromptID: String?
   private(set) var deferredMessageEcho = false
   private(set) var submittedPasteBytes = IndexSet()
@@ -313,7 +322,7 @@ final class TerminalLineEditor {
 
   init(historyURL: URL? = nil) {
     self.historyURL = historyURL
-    history = Self.loadHistory(from: historyURL)
+    savedHistory = Self.loadHistory(from: historyURL)
   }
 
   func configure(ui: ConfiguredTerminalUI) {
@@ -1134,7 +1143,7 @@ final class TerminalLineEditor {
           drawSeparator(separator)
           redraw(prompt: prompt, bytes: bytes, cursor: cursor)
         case 13:  // Enter submits the whole input
-          if !acceptEmptyInput, !activePrompt.isModal,
+          if !acceptEmptyInput, !activePrompt.isModal, !activePrompt.shell,
             String(decoding: bytes, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
           { continue }
           renderSubmittedLine(prompt: prompt, bytes: bytes)
@@ -2249,6 +2258,7 @@ final class TerminalLineEditor {
     if history.count > maximumHistory {
       history.removeFirst(history.count - maximumHistory)
     }
+    guard !activePrompt.shell else { return }
     do {
       try saveHistory(history)
     } catch {

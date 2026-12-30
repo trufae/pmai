@@ -617,7 +617,8 @@ extension MaiCLI {
       $NAME [TEXT]        Run a named prompt or skill shortcut; $ lists names
       !COMMAND            Run a system shell command (interactive programs work)
       /shell [auto|live|cmd]  Shell on the active chat host (local for local chats)
-      /shell local        Always open a local shell; exit returns to pmai
+      /shell local        Open a local shell tab in buffer mode. exit or Ctrl+D closes it.
+      /shell live         Hand the terminal to the shell for full-screen programs
       /remote shell HOST [auto|live|cmd]  Live shell or command/result prompt
 
     Redirect slash-command output:

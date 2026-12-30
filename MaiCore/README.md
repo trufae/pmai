@@ -1632,11 +1632,14 @@ every line starts in the paired directory with a fresh environment. `exit`,
 available for transfers or switching hosts, and `/quit` exits pmai.
 
 `/shell` follows the active chat: a chat opened with `/remote connect HOST`
-uses that host's shell, while a local chat opens a local interactive shell.
-`/shell live` requires a live remote PTY; `/shell cmd` forces command/result
-mode. `/shell local` always opens a local shell, even from a remote chat.
-`!COMMAND` always runs locally. Local shell changes persist until `exit`
-returns to pmai; they do not change pmai's own directory or environment.
+uses that host's shell. Use `/shell local` to stay on this machine.
+In buffer mode on macOS, Linux and Android, a local shell opens in its own
+tab. Enter commands at the `$` prompt. Switch tabs while a command runs
+and return to its output, directory and environment. Use Ctrl+C to interrupt
+a command or `exit` or Ctrl+D to close the tab. For full-screen programs,
+`/shell live` gives the shell the terminal until you exit.
+On a remote host, `/shell live` requires a live PTY and `/shell cmd` forces
+command/result mode. `!COMMAND` always runs locally.
 
 OpenCode hosts use the same file and shell commands. Run `opencode pair --remote`
 on the host, then pair its printed link (or saved QR image) with an explicit name

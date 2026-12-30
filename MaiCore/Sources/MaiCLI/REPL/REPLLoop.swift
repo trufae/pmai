@@ -322,6 +322,7 @@ extension MaiCLI {
     private lazy var screen = TerminalScreen()
     private var supervisorFeed: Task<Void, Never>?
     private var remoteReturnChatID: UUID?
+    private var shellTabs: [UUID: LocalShell] = [:]
     private var remoteShell: ACPRemoteHost?
     private let remoteChat = RemoteREPLChat()
     private var agentsMarkdownChoice: (directory: URL, mode: AgentsMDMode, approved: Bool)?
@@ -602,6 +603,7 @@ extension MaiCLI {
       exitDeadline?.cancel()
       loop.beginExit()
       reader.stop()
+      for shell in shellTabs.values { await shell.stop() }
       screen?.deactivate()
       try? await AwakeController.shared.setEnabled(false)
       await stopVoice()
@@ -1384,6 +1386,11 @@ extension MaiCLI {
         else { await selectChatTab(tabs[index == tabs.count - 1 ? index - 1 : index + 1]) }
         await refreshChatIdentity()
       }
+      if let shell = shellTabs.removeValue(forKey: closed) {
+        await shell.stop()
+        screen?.removeShellTab(closed)
+        workspace.removeChat(id: closed)
+      }
       tabs.remove(at: index)
       finishedTabs.remove(closed)
       loop.tabTitles[closed] = nil
@@ -1691,6 +1698,10 @@ extension MaiCLI {
         return prompt
       }
       let prompt: String
+      if shellTabs[session.id] != nil {
+        return TerminalPrompt(text: "$ ", conversationID: "chat:\(session.id)",
+          historyScope: "shell:\(session.id)", hasMultipleTabs: tabs.count > 1, shell: true)
+      }
       if let remoteShell {
         prompt = "\(remoteShell.name)> "
       } else if configuration?.ui.broadcast == true {
@@ -1806,6 +1817,7 @@ extension MaiCLI {
       let completionOffline = await runtime.internetAccessPolicy().isOffline
       let completionCache = REPLCompletionCache()
       let shellMode = remoteShell != nil
+      let localShell = shellTabs[session.id] != nil
       let focusedMessages: [AgentMessage]?
       if case .agent(let pid) = loop.inputFocus {
         let messages = await runtime.supervisor.transcript(pid)
@@ -1820,6 +1832,7 @@ extension MaiCLI {
           // or every subsequent input handoff.
           completions: [],
           additionalCompletions: { [aliases, services, runtime, plugins] line in
+            if localShell { return ["exit", "/tab ", "/view ", "/shell"] }
             if shellMode { return ["exit", "/remote shell off", "/remote ls ", "/remote get ", "/remote put "] }
             if line.hasPrefix("/msg unpin ") {
               // Paged histories may have pins outside the visible window.
@@ -4444,6 +4457,11 @@ extension MaiCLI {
     private func handleInterrupt(_ cancelledOperation: REPLInterruptID?, endedInput: Bool) async {
       aliasLines.removeAll()
       if endedInput { loop.readerParked = true }
+      if let shell = shellTabs[session.id], cancelledOperation == nil {
+        try? shell.send(Data([3]))
+        await releaseIfIdle(workspace: workspace)
+        return
+      }
       if let rewind = loop.chatRewind, cancelledOperation == rewind.interrupt {
         await closeChatRewind()
         await refreshStatus()
@@ -4758,6 +4776,23 @@ extension MaiCLI {
           await releaseIfIdle(workspace: workspace)
           return false
         }
+      }
+      if let shell = shellTabs[session.id], modalPrompt(for: session.id) == nil {
+        echoInput()
+        let parts = typed.split(maxSplits: 1, whereSeparator: \.isWhitespace)
+        let argument = parts.count > 1 ? String(parts[1]) : ""
+        switch parts.first {
+        case "/tab": await handleTabCommand(argument)
+        case "/view": await handleViewCommand(argument)
+        case "/shell": await openShell(argument)
+        case "/quit": return await requestExit()
+        case "exit" where argument.isEmpty, "/exit": await switchChatTab(.close(nil))
+        default:
+          do { try shell.send(Data((raw + "\n").utf8)) }
+          catch { await terminal.note("Shell input failed: \(error.localizedDescription). Ctrl+D closes the tab.") }
+        }
+        await releaseIfIdle(workspace: workspace)
+        return false
       }
       if !heredoc, typed.hasPrefix("@") {
         do {
@@ -5604,6 +5639,24 @@ extension MaiCLI {
           }
           try await openRemoteShell(host, mode: mode)
         } catch { await terminal.line("error: \(error.localizedDescription)", to: .standardError) }
+      } else if mode != "live", let screen, screen.isBufferMode, LocalShell.supported {
+        guard canChangeTab() else {
+          await terminal.note("Finish the current prompt before opening a shell.")
+          await releaseIfIdle(workspace: workspace)
+          return
+        }
+        await newChatTab()
+        let id = session.id
+        do {
+          shellTabs[id] = try screen.openShellTab(id)
+          loop.tabTitles[id] = "shell"
+          await refreshChatIdentity()
+          await refreshStatus()
+          screen.focusPrompt()
+        } catch {
+          await switchChatTab(.close(nil))
+          await terminal.line("Could not start shell: \(error.localizedDescription)", to: .standardError)
+        }
       } else if mode == "cmd" {
         await terminal.line("Use !COMMAND for local command/result execution.")
       } else if isatty(STDIN_FILENO) == 0 || isatty(STDOUT_FILENO) == 0 {
@@ -6370,7 +6423,7 @@ extension MaiCLI {
         redirection = isCommand ? nil : loop.pendingQueueRedirection
         // A queued line's redirection belongs to its eventual execution.
         let command = raw.split(whereSeparator: \Character.isWhitespace).first
-        let shellInput = remoteShell != nil && modalPrompt(for: session.id) == nil && command != "/remote" && command != "/tab"
+        let shellInput = shellTabs[session.id] != nil || remoteShell != nil && modalPrompt(for: session.id) == nil && command != "/remote" && command != "/tab"
         let aliasInput = command == "/alias"
           || (command.map { (try? aliases.load()[String($0.dropFirst())]) != nil } ?? false)
         if !heredoc, isCommand, command != "/then", command != "/hey", command != "/fork", command != "/thread", !aliasInput, !shellInput {

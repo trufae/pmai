@@ -11,6 +11,7 @@ struct TerminalPrompt: Equatable, Sendable {
   var choices: [String] = []
   var submitOnChoice = false
   var hasMultipleTabs = false
+  var shell = false
   var decision: UserQuestion?
 
   var isModal: Bool { id != nil }

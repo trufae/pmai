@@ -81,7 +81,9 @@ public final class RemotePTY: @unchecked Sendable {
   private var closed: [CheckedContinuation<Void, Never>] = []
   private static let capacity = 256 * 1024
 
-  public init(cwd: URL, columns: Int, rows: Int) throws {
+  public enum Presentation: Sendable { case login, transcript, split }
+
+  public init(cwd: URL, columns: Int, rows: Int, presentation: Presentation = .login) throws {
     var master: Int32 = -1, slave: Int32 = -1
     var size = winsize(ws_row: UInt16(rows), ws_col: UInt16(columns), ws_xpixel: 0, ws_ypixel: 0)
     guard openpty(&master, &slave, nil, nil, &size) == 0 else { throw Self.error() }
@@ -111,8 +113,41 @@ public final class RemotePTY: @unchecked Sendable {
     }
     let shell = environment["SHELL"].flatMap(resolveShell) ?? Self.accountShell().flatMap(resolveShell) ?? fallback
     environment["SHELL"] = shell
+    if presentation != .login {
+      // Retained line buffers have no addressable terminal grid.
+      environment["TERM"] = "dumb"
+      environment.removeValue(forKey: "COLORTERM")
+      environment["PROMPT_EOL_MARK"] = ""
+      if presentation == .transcript {
+        // The REPL supplies the prompt, line editor and command echo.
+        environment["PS1"] = ""
+        var attributes = termios()
+        guard tcgetattr(slave, &attributes) == 0 else {
+          let error = Self.error()
+          _ = close(master)
+          throw error
+        }
+        attributes.c_lflag &= ~tcflag_t(ECHO)
+        guard tcsetattr(slave, TCSANOW, &attributes) == 0 else {
+          let error = Self.error()
+          _ = close(master)
+          throw error
+        }
+      }
+    }
     // A leading dash in argv[0] tells the shell to load its login startup files.
-    let loginName = "-" + (shell as NSString).lastPathComponent
+    let loginName = (presentation == .login ? "-" : "") + (shell as NSString).lastPathComponent
+    var arguments = [loginName, "-i"]
+    if presentation == .transcript {
+      // These shells otherwise re-enable echo and draw a second prompt.
+      switch loginName {
+      case "zsh": arguments = [loginName, "-if", "+Z", "-o", "NO_PROMPT_SP"]
+      case "bash": arguments = [loginName, "--norc", "--noediting", "-i"]
+      default: break
+      }
+    }
+    let argv = arguments.map { strdup($0) } + [nil]
+    defer { for pointer in argv { free(pointer) } }
     let env = environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
     defer { for pointer in env { free(pointer) } }
     var wakeDescriptors: [Int32] = [-1, -1]
@@ -129,7 +164,7 @@ public final class RemotePTY: @unchecked Sendable {
         throw error
       }
     }
-    let child = mai_terminal_shell(master, slave, shell, loginName, cwd.path, env)
+    let child = mai_terminal_shell(master, slave, shell, argv, cwd.path, env)
     guard child >= 0 else {
       let error = Self.error()
       for descriptor in wakeDescriptors { _ = close(descriptor) }

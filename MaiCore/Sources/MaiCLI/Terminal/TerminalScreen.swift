@@ -373,6 +373,30 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     }
   }
 
+  func openShellTab(_ tab: UUID) throws -> LocalShell {
+    let id = "chat:\(tab)"
+    return try lock.withLock {
+      let shell = try LocalShell(split: false, columns: outputColumns, rows: max(1, outputHeight)) {
+        [weak self] text in
+        self?.appendShellOutput(text, to: id)
+      }
+      TerminalConversationScope.$id.withValue(id) { outputConversation.shell = shell }
+      return shell
+    }
+  }
+
+  private func appendShellOutput(_ text: String, to id: String) {
+    lock.withLock {
+      guard let conversation = conversations[id] else { return }
+      conversation.transcript.append(text)
+      if active, selectedConversation == id { requestScrollDraw() }
+    }
+  }
+
+  func removeShellTab(_ tab: UUID) {
+    lock.withLock { conversations["chat:\(tab)"] = nil }
+  }
+
   func activateConversation(_ id: String) {
     lock.withLock { _ = archivedConversations.remove(id) }
   }
@@ -2590,6 +2614,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
       if textSelection?.inView == false { textSelection = nil }
       return
     }
+    conversations[selectedConversation]?.shell?.resize(columns: outputColumns, rows: outputHeight)
     var width = outputColumns
     var lines = TerminalConversationScope.$id.withValue(nil) {
       let selection = viewHeight > 0 ? view?.source.selection : nil
