@@ -14,6 +14,8 @@ struct Notice: Identifiable {
 
   var markKey: String { "alert/" + id.uuidString }
 
+  var usesIcon: Bool { ticket == nil && release?.author == nil }
+
   var icon: String {
     if release != nil { return "tag" }
     if run != nil { return "bubble.left.and.bubble.right" }
@@ -109,7 +111,13 @@ struct NotificationsView: View {
         ForEach(entries) { entry in
           NavigationLink(value: entry.id) {
             HStack(alignment: .center, spacing: 9) {
-              if let ticket = entry.ticket {
+              if entry.usesIcon {
+                Image(systemName: entry.icon)
+                  .font(.subheadline).foregroundStyle(.tint)
+                  .frame(width: 26, height: 26)
+                  .background(.tint.opacity(0.12), in: Circle())
+                  .accessibilityLabel(entry.run == nil ? "Release" : "Chat")
+              } else if let ticket = entry.ticket {
                 ContributorAvatar(project: entry.project, name: ticket.author, avatar: ticket.avatar)
               } else if let author = entry.release?.author {
                 ContributorAvatar(project: entry.project, name: author.name, avatar: author.avatar_url)
@@ -126,7 +134,11 @@ struct NotificationsView: View {
                 }.font(.caption).foregroundStyle(.secondary)
                 Text(title(entry)).font(.headline).lineLimit(2)
                 if projectID == nil {
-                  Label(entry.message, systemImage: entry.icon).font(.caption).foregroundStyle(.secondary)
+                  Group {
+                    if entry.usesIcon {
+                      Text(entry.message)
+                    } else { Label(entry.message, systemImage: entry.icon) }
+                  }.font(.caption).foregroundStyle(.secondary)
                 }
               }.padding(.vertical, 3)
             }
