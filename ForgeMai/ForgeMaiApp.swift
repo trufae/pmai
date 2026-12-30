@@ -334,6 +334,7 @@ struct Credentials: Codable {
           switch preview {
           case "review", "discussion", "edit": PreviewReview()
           case "code", "markdown": PreviewCode()
+          case "milestones": Milestones(project: SimulatorPreview.project) {}
           case "conversation":
             NavigationStack { RunDetail(project: SimulatorPreview.project, run: desk.runs[0]) }
           case "advisory":

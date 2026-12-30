@@ -73,6 +73,8 @@ enum SimulatorPreview {
       }
       let data: String
       switch url.lastPathComponent {
+      case "milestones":
+        data = #"[{"number":1,"title":"Editor 1.1","state":"open","due_on":"2027-01-21T23:59:59Z"},{"number":2,"title":"Initial release","state":"closed"}]"#
       case "pulls": data = SimulatorPreview.pulls
       case "reviews":
         data = #"[{"id":21,"state":"APPROVED","user":{"login":"kim"},"body":"Looks good."}]"#
