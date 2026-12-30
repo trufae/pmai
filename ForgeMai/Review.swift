@@ -21,6 +21,8 @@ struct Review<Overview: View, More: View>: View {
     var decision: String?
   }
   @State private var draft = Draft()
+  @State private var writing = false
+  @State private var restored = false
   @State private var edited: Annotation?
   @State private var importing = false
   @State private var importError = ""
@@ -99,24 +101,13 @@ struct Review<Overview: View, More: View>: View {
         source: [item.url?.absoluteString, item.title, item.revision, item.body, patch?.patch]
           .compactMap { $0 }.joined(separator: "\n\n"), initial: action) { append($0) }
     }
-    .confirmationDialog("\(verdict.rawValue) on \(project.repo) #\(item.id)?", isPresented: $confirming,
-      titleVisibility: .visible) {
-      Button(verdict.rawValue) { submit() }
-    }
   }
 
-  private var guidance: String {
-    if project.kind == .gitlab { return "Submit one line comment, one summary or a standalone approval at a time." }
-    switch verdict {
-    case .approve: return "Approve these changes. A summary is optional."
-    case .changes: return "Explain what needs to change before this can be merged."
-    case .comment: return "Write a summary or tap a line in Diff to comment."
-    }
-  }
+  private var hasReview: Bool { !draft.text.isEmpty || !draft.notes.isEmpty }
 
-  private var form: some View {
-    Form {
-      Section {
+  private var reviewEditor: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      HStack {
         Picker("Decision", selection: Binding(get: { verdict }, set: {
           draft.decision = $0.rawValue
           sent = false
@@ -124,13 +115,62 @@ struct Review<Overview: View, More: View>: View {
           ForEach(Verdict.allCases.filter { project.kind != .gitlab || $0 != .changes }, id: \.self) {
             Text($0.rawValue).tag($0)
           }
+        }.pickerStyle(.menu).labelsHidden()
+        Spacer()
+        Button("Collapse review", systemImage: "chevron.up") { writing = false }
+          .labelStyle(.iconOnly).foregroundStyle(.secondary)
+      }
+      TextField(verdict == .approve ? "Optional comment" : "Write a review…", text: $draft.text, axis: .vertical)
+        .lineLimit(3...10).textFieldStyle(.plain)
+      HStack {
+        if !project.hostName.isEmpty {
+          Button(importing ? "Importing…" : "Import from gsadv", systemImage: "square.and.arrow.down") { importDraft() }
+            .font(.subheadline).disabled(importing)
         }
-        MarkdownEditor(project: project, title: "Review summary", text: $draft.text, minimum: 92)
-          .onChange(of: draft.text) { if !draft.text.isEmpty { sent = false } }
-      } footer: {
-        Text(guidance)
+        Spacer(minLength: 4)
+        Button("Submit review") { confirming = true }
+          .buttonStyle(.borderedProminent)
+          .disabled(!canSend || importing)
+          .confirmationDialog("\(verdict.rawValue) on \(project.repo) #\(item.id)?", isPresented: $confirming,
+            titleVisibility: .visible) {
+            Button(verdict.rawValue) { submit() }
+          }
+      }
+      if !importError.isEmpty { Text(importError).font(.footnote).foregroundStyle(.secondary) }
+      if project.kind == .gitlab {
+        Text("Submit one line comment, one summary or a standalone approval at a time.")
+          .font(.footnote).foregroundStyle(.secondary)
+      }
+    }
+    .buttonStyle(.borderless)
+    .padding(.vertical, 4)
+  }
+
+  private var form: some View {
+    Form {
+      if project.kind == .github && item.state == "open", let draft = item.draft,
+        item.nodeID != nil || (!draft && item.baseBranch != nil && item.revision != nil) {
+        PullActions(project: project, item: item, reload: reload)
       }
       Section {
+        if writing {
+          reviewEditor
+        } else {
+          Button {
+            sent = false
+            writing = true
+          } label: {
+            HStack {
+              Label(hasReview ? "Continue review" : sent ? "Review submitted" : "Write a review",
+                systemImage: sent ? "checkmark.circle" : "square.and.pencil")
+              Spacer()
+              if !draft.notes.isEmpty {
+                Label("\(draft.notes.count)", systemImage: "text.bubble").font(.caption)
+              }
+              Image(systemName: "chevron.down").font(.caption.bold())
+            }
+          }
+        }
         ForEach(draft.notes) { note in
           Button { edited = note } label: {
             VStack(alignment: .leading) {
@@ -139,33 +179,8 @@ struct Review<Overview: View, More: View>: View {
             }
           }
         }.onDelete { draft.notes.remove(atOffsets: $0) }
-        Button("Add a comment in Diff", systemImage: "text.bubble") { part = 1 }
-      } header: {
-        if !draft.notes.isEmpty { Text("Line comments (\(draft.notes.count))") }
-      } footer: {
-        if !draft.notes.isEmpty || !draft.text.isEmpty {
-          Label("Draft on this device", systemImage: "doc.badge.clock")
-        }
-      }
-      Section {
-        Button { confirming = true } label: {
-          Label(sent ? "Submitted" : "Submit review", systemImage: sent ? "checkmark.circle" : "paperplane")
-            .frame(maxWidth: .infinity)
-        }
-        .buttonStyle(.borderedProminent)
-        .disabled(!canSend)
-        .listRowBackground(Color.clear).listRowInsets(EdgeInsets())
-      }
-      if project.kind == .github && item.state == "open", let draft = item.draft,
-        item.nodeID != nil || (!draft && item.baseBranch != nil && item.revision != nil) {
-        PullActions(project: project, item: item, reload: reload)
       }
       TicketConversations(project: project, item: item, use: append)
-      if !project.hostName.isEmpty {
-        Button(importing ? "Importing…" : "Import from gsadv", systemImage: "square.and.arrow.down") { importDraft() }
-          .disabled(importing)
-        if !importError.isEmpty { Text(importError).font(.footnote).foregroundStyle(.secondary) }
-      }
     }
     .contentMargins(.top, 0, for: .scrollContent)
     .scrollDismissesKeyboard(.interactively)
@@ -189,6 +204,7 @@ struct Review<Overview: View, More: View>: View {
   private func append(_ text: String) {
     draft.text += (draft.text.isEmpty ? "" : "\n\n") + text
     part = 2
+    writing = true
     sent = false
   }
 
@@ -205,9 +221,10 @@ struct Review<Overview: View, More: View>: View {
       guard let revision = item.revision, revision.allSatisfy(\.isHexDigit), !revision.isEmpty else {
         throw ForgeError.changed
       }
-      if FileManager.default.fileExists(atPath: file.path) {
+      if !restored && FileManager.default.fileExists(atPath: file.path) {
         draft = try JSONDecoder().decode(Draft.self, from: Data(contentsOf: file))
       }
+      restored = true
       patch = try await desk.recent.read(.patch(item.id, revision, item.updatedAt), in: project,
         cost: RecentReads.patchCost) {
           let diff = try await desk.forge(project).diff(item)
@@ -250,6 +267,8 @@ struct Review<Overview: View, More: View>: View {
         desk.recent.invalidate(project)
         draft = Draft()
         storeDraft()
+        writing = false
+        importError = ""
         sent = true
         failure = ""
       } catch { failure = error.localizedDescription }
