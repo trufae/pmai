@@ -11,8 +11,16 @@ struct Chats: View {
   @State private var loading = false
   @State private var failure = ""
 
+  private func sameFolder(_ path: String) -> Bool {
+    if path == project.cwd { return true }
+    guard let folder = RemoteWorkspacePath.resolve(project.cwd, relativeTo: project.cwd) else { return false }
+    return RemoteWorkspacePath.resolve(path, relativeTo: path) == folder
+  }
+
   private var local: [CodingRun] {
-    desk.runs.filter { $0.record.project == project.id && ($0.record.sessionID != nil || $0.busy) }
+    desk.runs.filter {
+      $0.record.project == project.id && sameFolder($0.record.cwd) && ($0.record.sessionID != nil || $0.busy)
+    }
       .sorted { $0.record.updated > $1.record.updated }
   }
 
@@ -28,19 +36,19 @@ struct Chats: View {
       if !failure.isEmpty { Text(failure).foregroundStyle(.secondary) }
       if !local.isEmpty {
         Section("ForgeMai") {
-          ForEach(local.filter { matches($0.record.title, $0.record.cwd) }) { run in
+          ForEach(local.filter { matches($0.record.title) }) { run in
             NavigationLink {
               RunDetail(project: project, run: run).workspaceSwipes(.chats)
                 .task { await resume(run) }
-            } label: { row(run.record.title, run.record.cwd, run.record.updated) }
+            } label: { row(run.record.title, run.record.updated) }
           }
         }
       }
       if !remote.isEmpty {
         Section(project.hostName) {
-          ForEach(remote.filter { matches($0.title, $0.cwd) }) { session in
+          ForEach(remote.filter { matches($0.title) }) { session in
             NavigationLink(value: session.id) {
-              row(session.title, session.cwd, session.updatedAt)
+              row(session.title, session.updatedAt)
             }
           }
         }
@@ -68,18 +76,15 @@ struct Chats: View {
     .refreshable { await load() }
   }
 
-  private func matches(_ title: String, _ path: String) -> Bool {
-    query.isEmpty || title.localizedCaseInsensitiveContains(query) || path.localizedCaseInsensitiveContains(query)
+  private func matches(_ title: String) -> Bool {
+    query.isEmpty || title.localizedCaseInsensitiveContains(query)
   }
 
-  private func row(_ title: String, _ path: String, _ date: Date?) -> some View {
-    VStack(alignment: .leading, spacing: 5) {
+  private func row(_ title: String, _ date: Date?) -> some View {
+    HStack {
       Text(title).font(.headline).lineLimit(2)
-      HStack {
-        Text(path).lineLimit(1).truncationMode(.middle)
-        Spacer()
-        if let date { RelativeTime(date: date) }
-      }.font(.caption).foregroundStyle(.secondary)
+      Spacer()
+      if let date { RelativeTime(date: date).font(.caption).foregroundStyle(.secondary) }
     }
   }
 
@@ -100,9 +105,9 @@ struct Chats: View {
       let connection = try await desk.host(project).workspace()
       defer { Task { await connection.close() } }
       if let git = try await connection.gitContext(includeConversations: true), git.repository != nil {
-        sessions = git.conversations
+        sessions = git.conversations.filter { sameFolder($0.cwd) }
       } else if case .remote(let client, _) = connection {
-        sessions = try await client.workspace()?.sessions.filter { $0.cwd == project.cwd } ?? []
+        sessions = try await client.workspace()?.sessions.filter { sameFolder($0.cwd) } ?? []
       }
       failure = ""
     } catch { if !Task.isCancelled { failure = error.localizedDescription } }
