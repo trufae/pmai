@@ -10,6 +10,13 @@ struct Notice: Identifiable {
   let read: Bool
   var run: CodingRun?
   var ticket: Ticket?
+  var release: ReleaseActivity?
+
+  var icon: String {
+    if release != nil { return "tag" }
+    if run != nil { return "bubble.left.and.bubble.right" }
+    return ticket?.board == .pulls ? "arrow.triangle.pull" : "circle.dotted"
+  }
 }
 
 extension Desk {
@@ -17,6 +24,13 @@ extension Desk {
     var entries = projects.flatMap { project in
       (activity[project.id]?.notices ?? []).map {
         Notice(id: $0.id, project: project, date: $0.date, message: $0.message, read: $0.read, ticket: $0.ticket)
+      }
+    }
+    for project in projects {
+      for release in activity[project.id]?.releases ?? [] {
+        entries.append(Notice(id: release.id, project: project, date: release.date,
+          message: (release.prerelease ? "Pre-release · " : "Release · ") + release.tag,
+          read: release.read, release: release))
       }
     }
     for run in runs {
@@ -33,6 +47,21 @@ extension Desk {
 
 struct NotificationsView: View {
   @Environment(Desk.self) private var desk
+  private enum Category: String, CaseIterable {
+    case all = "All", chats = "Chats", issues = "Issues", pulls = "PRs", releases = "Releases"
+
+    func includes(_ entry: Notice) -> Bool {
+      switch self {
+      case .all: true
+      case .chats: entry.run != nil
+      case .issues: entry.ticket?.board == .issues
+      case .pulls: entry.ticket?.board == .pulls
+      case .releases: entry.release != nil
+      }
+    }
+  }
+  @State private var category = Category.all
+  @State private var releaseFailures: [UUID: String] = [:]
   @State private var projectID: UUID?
   @State private var unread = false
   @State private var pending: [Notice] = []
@@ -46,40 +75,54 @@ struct NotificationsView: View {
 
   var body: some View {
     let entries = desk.notices.filter { entry in
-      (projectID == nil || projectID == entry.project.id) && (!unread || !entry.read) &&
+      category.includes(entry) && (projectID == nil || projectID == entry.project.id) && (!unread || !entry.read) &&
         (query.isEmpty || entry.project.matches(query) || entry.message.localizedCaseInsensitiveContains(query)
           || title(entry).localizedCaseInsensitiveContains(query))
     }
-    List {
-      ForEach(projects) { project in
-        if let message = failures[project.id] {
-          Text("\(project.title) · \(message)").font(.footnote).foregroundStyle(.red)
+    VStack {
+      Picker("Notifications", selection: $category) {
+        ForEach(Category.allCases, id: \.self) { tab in Text(tab.rawValue).tag(tab) }
+      }.pickerStyle(.segmented).padding(.horizontal)
+      List {
+        ForEach(projects) { project in
+          if category == .releases, let message = releaseFailures[project.id] {
+            Text("\(project.title) · \(message)").font(.footnote).foregroundStyle(.red)
+          } else if category != .chats && category != .releases, let message = failures[project.id] {
+            Text("\(project.title) · \(message)").font(.footnote).foregroundStyle(.red)
+          }
         }
-      }
-      if entries.isEmpty && !loading {
-        ContentUnavailableView("No notifications", systemImage: "bell")
-      }
-      ForEach(entries) { entry in
-        NavigationLink(value: entry.id) {
-          VStack(alignment: .leading, spacing: 5) {
-            HStack {
-              if !entry.read { Image(systemName: "circle.fill").font(.caption2).foregroundStyle(.tint) }
-              Text(entry.project.title).lineLimit(1)
-              Spacer()
-              RelativeTime(date: entry.date)
-            }.font(.caption).foregroundStyle(.secondary)
-            Text(title(entry)).font(.headline).lineLimit(2)
-            Label(entry.message, systemImage: entry.run != nil ? "checklist" :
-              entry.ticket?.board == .pulls ? "arrow.triangle.pull" : "circle.dotted")
-              .font(.subheadline).foregroundStyle(.tint)
-          }.padding(.vertical, 3)
+        if entries.isEmpty && !loading {
+          ContentUnavailableView("No notifications", systemImage: "bell")
+        }
+        ForEach(entries) { entry in
+          NavigationLink(value: entry.id) {
+            VStack(alignment: .leading, spacing: 5) {
+              HStack {
+                if !entry.read { Image(systemName: "circle.fill").font(.caption2).foregroundStyle(.tint) }
+                Text(entry.project.title).lineLimit(1)
+                Spacer()
+                RelativeTime(date: entry.date)
+              }.font(.caption).foregroundStyle(.secondary)
+              Text(title(entry)).font(.headline).lineLimit(2)
+              Label(entry.message, systemImage: entry.icon)
+                .font(.subheadline).foregroundStyle(.tint)
+            }.padding(.vertical, 3)
+          }
         }
       }
     }
+    .subtabSwipes($category, in: Category.allCases)
     .navigationDestination(for: UUID.self) { id in
       if let entry = desk.notices.first(where: { $0.id == id }) {
         Group {
-          if let run = entry.run {
+          if let release = entry.release {
+            List {
+              Text(title(entry)).font(.title2.bold())
+              LabeledContent("Tag", value: release.tag)
+              LabeledContent("Published", value: release.date.formatted())
+              if let url = release.url { Link("Open release notes", destination: url) }
+            }.navigationTitle(entry.project.title)
+          } else if let run = entry.run {
             RunDetail(project: entry.project, run: run)
           } else if let ticket = entry.ticket {
             TicketDetail(project: entry.project, ticket: ticket) {}
@@ -127,6 +170,7 @@ struct NotificationsView: View {
   }
 
   private func title(_ entry: Notice) -> String {
+    if let release = entry.release { return release.name.isEmpty ? release.tag : release.name }
     if let ticket = entry.ticket { return "#\(ticket.id) \(ticket.title)" }
     return entry.run?.record.title ?? ""
   }
@@ -135,7 +179,9 @@ struct NotificationsView: View {
     guard !loading else { return }
     loading = true
     defer { loading = false }
-    for project in projects where !project.repo.isEmpty && (!onlyOffline || offlineProjects.contains(project.id)) {
+    let selected = projects.filter { !$0.repo.isEmpty && (!onlyOffline || offlineProjects.contains($0.id)) }
+    async let releases: Void = refreshReleases(selected)
+    for project in selected {
       guard !Task.isCancelled else { return }
       do {
         try await desk.refresh(project)
@@ -150,6 +196,20 @@ struct NotificationsView: View {
           offlineProjects.remove(project.id)
           failures[project.id] = error.localizedDescription
         }
+      }
+    }
+    await releases
+  }
+
+  private func refreshReleases(_ selected: [Project]) async {
+    for project in selected {
+      guard !Task.isCancelled else { return }
+      do {
+        try await desk.refreshReleases(project)
+        releaseFailures[project.id] = nil
+      } catch {
+        guard !Task.isCancelled else { return }
+        releaseFailures[project.id] = error.localizedDescription
       }
     }
   }

@@ -92,6 +92,7 @@ enum SimulatorPreview {
       case "readme": data = "# Editor\n\nRestore **cursor positions** across files.\n\n## Build\n\n```sh\nswift build\n```"
       case "milestones":
         data = #"[{"number":1,"title":"Editor 1.1","state":"open","due_on":"2027-01-21T23:59:59Z"},{"number":2,"title":"Initial release","state":"closed"}]"#
+      case "releases": data = #"[{"tag_name":"v1.2","name":"Editor 1.2","published_at":"2026-02-01T10:00:00Z"}]"#
       case "pulls": data = SimulatorPreview.pulls
       case "reviews":
         data = #"[{"id":21,"state":"APPROVED","user":{"login":"kim"},"body":"Looks good."}]"#

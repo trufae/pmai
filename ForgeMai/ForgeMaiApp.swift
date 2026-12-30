@@ -152,10 +152,28 @@ struct Credentials: Codable {
     for entry in entries where !entry.read {
       if entry.run != nil {
         snapshot.seenRuns?[entry.id] = entry.date
+      } else if entry.release != nil {
+        if let index = activity[entry.project.id]?.releases?.firstIndex(where: { $0.id == entry.id }) {
+          snapshot.activity?[entry.project.id]?.releases?[index].read = true
+        }
       } else if let index = snapshot.activity?[entry.project.id]?.notices.firstIndex(where: { $0.id == entry.id }) {
         snapshot.activity?[entry.project.id]?.notices[index].read = true
       }
     }
+    save()
+  }
+
+  func refreshReleases(_ project: Project) async throws {
+    let previous = activity[project.id]?.releases
+    var releases = try await forge(project).releases(since: previous)
+    try Task.checkCancellation()
+    guard projects.contains(project) else { return }
+    var latest = activity[project.id] ?? RepositoryActivity()
+    let read = Set(latest.releases?.filter(\.read).map(\.id) ?? [])
+    for i in releases.indices where read.contains(releases[i].id) { releases[i].read = true }
+    latest.releases = releases
+    if snapshot.activity == nil { snapshot.activity = [:] }
+    snapshot.activity?[project.id] = latest
     save()
   }
 
@@ -167,6 +185,7 @@ struct Credentials: Codable {
     let read = Set(activity[project.id]?.notices.filter(\.read).map(\.id) ?? [])
     for i in result.notices.indices where read.contains(result.notices[i].id) { result.notices[i].read = true }
     if snapshot.activity == nil { snapshot.activity = [:] }
+    result.releases = activity[project.id]?.releases
     snapshot.activity?[project.id] = result
     save()
   }
