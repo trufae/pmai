@@ -532,6 +532,9 @@ private struct ChatInput: View {
 
 private struct ToolRow: View, Equatable {
   let message: ACPConversationMessage
+  @State private var expanded = false
+
+  static func == (lhs: Self, rhs: Self) -> Bool { lhs.message == rhs.message }
 
   private var name: String { message.toolName ?? "Tool" }
   private var icon: String {
@@ -561,7 +564,7 @@ private struct ToolRow: View, Equatable {
   }
 
   var body: some View {
-    DisclosureGroup {
+    DisclosureGroup(isExpanded: $expanded) {
       VStack(alignment: .leading, spacing: 8) {
         if let input = message.toolInput, input != .null {
           Text(verbatim: input.compactJSONString).foregroundStyle(.secondary)
@@ -576,6 +579,9 @@ private struct ToolRow: View, Equatable {
         } else { Text(verbatim: name) }
       }
     }
-    .font(.subheadline).padding(10).background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+    .font(.subheadline).padding(10)
+    .background {
+      if expanded { RoundedRectangle(cornerRadius: 12).fill(.thinMaterial) }
+    }
   }
 }
