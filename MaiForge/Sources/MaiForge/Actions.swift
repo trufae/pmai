@@ -61,3 +61,42 @@ extension Forge {
     try await downloadGitHub("actions/artifacts/\(artifact.id)/zip", accept: "application/vnd.github+json")
   }
 }
+
+public enum PullCheck: Sendable {
+  case failed, passed, notRun, running
+}
+
+extension Forge {
+  /// Fetch checks and legacy commit statuses together, keyed by the commit they describe.
+  public func pullChecks(_ items: [Ticket]) async throws -> [String: PullCheck] {
+    guard kind == .github else { throw ForgeError.unsupported }
+    let ids = items.filter { $0.board == .pulls }.compactMap(\.nodeID)
+    guard !ids.isEmpty else { return [:] }
+    let fields = try await graphQL("""
+      query($ids: [ID!]!) {
+        nodes(ids: $ids) {
+          ... on PullRequest {
+            commits(last: 1) { nodes { commit { oid statusCheckRollup { state } } } }
+          }
+        }
+      }
+      """, variables: ["ids": ids])
+    guard let nodes = fields["nodes"] as? [Any] else { throw ForgeError.invalidResponse }
+    var checks: [String: PullCheck] = [:]
+    for case let pull as Object in nodes {
+      guard let commits = pull["commits"] as? Object, let latest = (commits["nodes"] as? [Object])?.first,
+        let commit = latest["commit"] as? Object, let sha = commit["oid"] as? String else { continue }
+      if commit["statusCheckRollup"] is NSNull {
+        checks[sha] = .notRun
+        continue
+      }
+      switch (commit["statusCheckRollup"] as? Object)?["state"] as? String {
+      case "FAILURE", "ERROR": checks[sha] = .failed
+      case "SUCCESS": checks[sha] = .passed
+      case "PENDING", "EXPECTED": checks[sha] = .running
+      default: continue
+      }
+    }
+    return checks
+  }
+}

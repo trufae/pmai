@@ -262,6 +262,11 @@ available as you scroll. Choose **Ask pmai** in the **…** menu for help.
 Swipe to move between **Overview**, **Diff** and **Review**. On a wide
 diff, swipe the segmented control to leave horizontal scrolling to the code.
 The bubble count includes inline review comments when GitHub provides them.
+In the PR list, the sparkles count shows linked AI conversations, including
+completed ones. The date appears below the author beside the line counts.
+On GitHub, a dot under the avatar shows CI for the latest commit. Green means
+passed, red means failed, orange means pending or running, and grey means
+no checks ran. The dot stays hidden when the status is unavailable.
 
 Touch and hold a comment to reply. Replies to GitHub inline comments go to
 the original thread. Other replies quote the message in the discussion.

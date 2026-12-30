@@ -132,6 +132,7 @@ private struct InboxQueue: View {
   @Environment(Desk.self) private var desk
   @State private var query = ""
   @State private var items: [Ticket] = []
+  @State private var checks: [String: PullCheck] = [:]
   @State private var counts: [String: LineCounts] = [:]
   @State private var comments: [String: Int] = [:]
   @State private var next: Int?
@@ -147,6 +148,10 @@ private struct InboxQueue: View {
   private var state: TicketState { filters[board] ?? .open }
   private var queueKey: String { "\(state)-\(refresh[board]?.uuidString ?? "")" }
   private var isGHSA: Bool { board == .advisories && project.kind == .github }
+  private var checkRevisions: [String] {
+    guard selected, !loading, board == .pulls, project.kind == .github else { return [] }
+    return items.compactMap(\.revision)
+  }
 
   var body: some View {
     queue
@@ -185,6 +190,9 @@ private struct InboxQueue: View {
       .task(id: loading ? nil : generation) {
         guard !loading, loaded == queueKey, next != nil, board != .advisories else { return }
         await loadPins()
+      }
+      .task(id: checkRevisions) {
+        if !checkRevisions.isEmpty { await loadChecks() }
       }
       .task(id: queueKey) { if loaded != queueKey { await load(1, refresh: false) } }
   }
@@ -274,26 +282,38 @@ private struct InboxQueue: View {
     let runs = desk.conversations(for: item, in: project)
     let identifier = item.id.hasPrefix("GHSA-") ? item.id : "#\(item.id)"
     return HStack(alignment: .top, spacing: 10) {
-      ContributorAvatar(project: project, name: item.author, avatar: item.avatar)
+      VStack(spacing: 5) {
+        ContributorAvatar(project: project, name: item.author, avatar: item.avatar)
+        if item.board == .pulls, let sha = item.revision, let check = checks[sha] {
+          check.dot
+        }
+      }
       VStack(alignment: .leading, spacing: 5) {
         Text(item.title).font(.headline).lineLimit(3)
-        let metadata = HStack(spacing: 7) {
-          desk.marks(for: project)[project.markKey(item)]?.badge
-          Text(identifier).monospacedDigit().layoutPriority(1)
-          if !item.author.isEmpty { Text(item.author).lineLimit(1) }
-          Spacer(minLength: 0)
-          if let count = comments[item.id] ?? item.comments, count > 0 { CommentCount(count: count) }
-          if item.board == .pulls, let stats = counts[item.id] { stats.badge.fixedSize() }
-          if let severity = item.severity { Text(severity.capitalized).foregroundStyle(.orange) }
-        }
-        ViewThatFits(in: .horizontal) {
+        VStack(alignment: .leading, spacing: 3) {
           HStack(spacing: 7) {
-            metadata
-            TicketTime(ticket: item)
+            desk.marks(for: project)[project.markKey(item)]?.badge
+            Text(identifier).monospacedDigit().layoutPriority(1)
+            if !item.author.isEmpty { Text(item.author).lineLimit(1) }
+            Spacer(minLength: 0)
+            if item.board == .pulls {
+              HStack(spacing: 3) {
+                Image(systemName: "sparkles")
+                Text(String(runs.count)).monospacedDigit()
+              }
+              .fixedSize()
+              .accessibilityElement(children: .ignore)
+              .accessibilityLabel(runs.count == 1 ? "1 AI conversation" : "\(runs.count) AI conversations")
+            }
+            if let count = comments[item.id] ?? item.comments, count > 0 { CommentCount(count: count) }
+            if let severity = item.severity { Text(severity.capitalized).foregroundStyle(.orange) }
           }
-          VStack(alignment: .leading, spacing: 3) {
-            metadata
+          HStack(spacing: 7) {
             TicketTime(ticket: item)
+            if item.board == .pulls, let stats = counts[item.id] {
+              Spacer(minLength: 0)
+              stats.badge.fixedSize()
+            }
           }
         }.font(.caption).foregroundStyle(.secondary)
         if item.milestone != nil || item.labels?.isEmpty == false {
@@ -317,6 +337,21 @@ private struct InboxQueue: View {
   private func invalidate() {
     desk.recent.invalidate(project)
     refresh[board] = UUID()
+  }
+
+  private func loadChecks() async {
+    guard let forge = try? await desk.forge(project) else { return }
+    var pending = items.filter { checks[$0.revision ?? ""] == nil || checks[$0.revision ?? ""] == .running }
+    while !pending.isEmpty {
+      for start in stride(from: 0, to: pending.count, by: 50) {
+        let batch = Array(pending.dropFirst(start).prefix(50))
+        guard let results = try? await forge.pullChecks(batch), !Task.isCancelled else { return }
+        checks.merge(results) { _, latest in latest }
+      }
+      pending = items.filter { checks[$0.revision ?? ""] == .running }
+      guard !pending.isEmpty else { return }
+      do { try await Task.sleep(for: .seconds(60)) } catch { return }
+    }
   }
 
   private func loadCounts(_ item: Ticket) async {
@@ -407,6 +442,7 @@ private struct InboxQueue: View {
       if page == 1 {
         let unchanged = Set(items).intersection(result.items)
         let retained = Set(unchanged.map(\.id))
+        checks = [:]
         counts = counts.filter { retained.contains($0.key) }
         comments = comments.filter { retained.contains($0.key) }
         loaded = queueKey
@@ -423,6 +459,19 @@ private struct InboxQueue: View {
       offline = connectionLost(error)
       failure = offline ? "" : error.localizedDescription
     }
+  }
+}
+
+private extension PullCheck {
+  var dot: some View {
+    let (color, label): (Color, String) = switch self {
+    case .failed: (.red, "CI failed")
+    case .passed: (.green, "CI passed")
+    case .notRun: (.gray, "CI not run")
+    case .running: (.orange, "CI running")
+    }
+    return Circle().fill(color).frame(width: 8, height: 8)
+      .accessibilityLabel(label)
   }
 }
 

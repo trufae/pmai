@@ -579,3 +579,20 @@ private func linkedForge(_ remote: GitHubCLI) throws -> Forge {
     }
   }
 }
+
+@Test func pullChecksDistinguishMissingRunsFromFailuresAndPendingChecks() async throws {
+  let cli = GitHubCLI(run: { _, args, _ in
+    #expect(args.last == "/graphql")
+    let nodes: [Object] = ["FAILURE", "ERROR", "SUCCESS", "PENDING", "EXPECTED", "none"].map { state in
+      let rollup: Any = state == "none" ? NSNull() : ["state": state] as Any
+      return ["commits": ["nodes": [["commit": ["oid": state, "statusCheckRollup": rollup]]]]]
+    }
+    let data = try JSONSerialization.data(withJSONObject: ["data": ["nodes": nodes]])
+    return "inline:\(data.count):\(data.base64EncodedString())"
+  }, transfer: { _, _, _ in throw ForgeError.invalidResponse })
+  let forge = try Forge(.github, server: "https://github.com", project: "a/b", cli: cli)
+  let pulls = try (1...6).map { try forge.ticket(["number": $0, "title": "Fix", "node_id": "P\($0)"], board: .pulls) }
+  let checks = try await forge.pullChecks(pulls)
+  #expect(checks == ["FAILURE": .failed, "ERROR": .failed, "SUCCESS": .passed,
+    "PENDING": .running, "EXPECTED": .running, "none": .notRun])
+}
