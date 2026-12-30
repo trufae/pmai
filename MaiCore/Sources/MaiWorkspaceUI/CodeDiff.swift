@@ -78,6 +78,7 @@ public struct CodeDiff: View {
   @AppStorage("diff.wrapLines") private var wraps = false
   @State private var width: CGFloat = 0
   @State private var filter = ""
+  private var title: AnyView?
 
   public init(_ changes: WorkspaceChanges, note: @escaping (File, Line) -> String? = { _, _ in nil },
     select: @escaping (File, Line) -> Void) {
@@ -86,62 +87,81 @@ public struct CodeDiff: View {
     self.select = select
   }
 
+  /// Use the same options on the navigation title and pinned file headers.
+  public func diffTitle<Title: View>(@ViewBuilder _ content: () -> Title) -> Self {
+    var copy = self
+    copy.title = AnyView(content())
+    return copy
+  }
+
   public var body: some View {
-    VStack(spacing: 0) {
-      ScrollView(.vertical) {
-        LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
-          ForEach(changes.files) { file in
-            if filter.isEmpty || filter == file.path {
-              Section {
-                if !folded.contains(file.id) {
-                  if wraps { lines(file) }
-                  else { ScrollView(.horizontal) { lines(file) } }
-                }
-              } header: {
-                Button {
-                  if !folded.insert(file.id).inserted { folded.remove(file.id) }
-                } label: {
-                  HStack {
-                    Image(systemName: folded.contains(file.id) ? "chevron.right" : "chevron.down")
-                    Text(file.path ?? "Patch").lineLimit(1).truncationMode(.middle)
-                    Spacer()
-                    Text("+\(file.lines.count { $0.kind == .addition })").foregroundStyle(.green)
-                    Text("−\(file.lines.count { $0.kind == .deletion })").foregroundStyle(.red)
-                  }
-                  .font(.system(.footnote, design: .monospaced).weight(.semibold))
-                  .padding(10).background(.regularMaterial)
-                }.buttonStyle(.plain)
+    ScrollView(.vertical) {
+      LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
+        ForEach(changes.files) { file in
+          if filter.isEmpty || filter == file.path {
+            Section {
+              if !folded.contains(file.id) {
+                if wraps { lines(file) }
+                else { ScrollView(.horizontal) { lines(file) } }
               }
+            } header: {
+              Button {
+                if !folded.insert(file.id).inserted { folded.remove(file.id) }
+              } label: {
+                HStack {
+                  Image(systemName: folded.contains(file.id) ? "chevron.right" : "chevron.down")
+                  Text(file.path ?? "Patch").lineLimit(1).truncationMode(.middle)
+                  Spacer()
+                  Text("+\(file.lines.count { $0.kind == .addition })").foregroundStyle(.green)
+                  Text("−\(file.lines.count { $0.kind == .deletion })").foregroundStyle(.red)
+                }
+                .font(.system(.footnote, design: .monospaced).weight(.semibold))
+                .padding(10).background(.regularMaterial)
+              }
+              .buttonStyle(.plain)
+              .contextMenu { options }
+              .accessibilityHint("Tap to fold or expand. Touch and hold for files and line wrapping.")
             }
           }
         }
       }
-      .simultaneousGesture(zoom.gesture)
-      .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-      HStack {
-        Menu {
-          Button("All files") { filter = "" }
-          ForEach(changes.files) { file in
-            if let path = file.path { Button(path) { filter = path } }
-          }
-        } label: {
-          Label(filter.isEmpty ? "\(changes.files.count) files" : filter, systemImage: "doc.on.doc")
-            .lineLimit(1).truncationMode(.middle)
-        }
-        Spacer()
-        Menu {
-          Picker("Long lines", selection: $wraps) {
-            Label("Wrap lines", systemImage: "text.wrap").tag(true)
-            Label("Scroll horizontally", systemImage: "arrow.left.and.right").tag(false)
-          }
-        } label: {
-          Label(wraps ? "Wrap" : "Scroll", systemImage: wraps ? "text.wrap" : "arrow.left.and.right")
-            .fixedSize()
-        }
-        .accessibilityLabel("Long lines")
-        .accessibilityValue(wraps ? "Wrap lines" : "Scroll horizontally")
-      }.padding(.horizontal).padding(.vertical, 6)
     }
+    .simultaneousGesture(zoom.gesture)
+    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+    .toolbar {
+      if let title {
+        ToolbarItem(placement: .principal) {
+          title
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+            .contextMenu { options }
+            .accessibilityHint("Touch and hold for files and line wrapping.")
+        }
+      }
+    }
+    .onChange(of: changes.patch) {
+      if !filter.isEmpty && !changes.files.contains(where: { $0.path == filter }) { filter = "" }
+    }
+  }
+
+  @ViewBuilder private var options: some View {
+    Menu {
+      Picker("Files", selection: $filter) {
+        Text("All files").tag("")
+        ForEach(changes.files) { file in
+          if let path = file.path { Text(verbatim: path).tag(path) }
+        }
+      }.pickerStyle(.inline)
+    } label: {
+      Label("\(changes.files.count) files", systemImage: "doc.on.doc")
+    }
+    if !filter.isEmpty {
+      Button("Show all files", systemImage: "line.3.horizontal.decrease.circle") { filter = "" }
+    }
+    Picker("Long lines", selection: $wraps) {
+      Label("Wrap lines", systemImage: "text.wrap").tag(true)
+      Label("Scroll horizontally", systemImage: "arrow.left.and.right").tag(false)
+    }.pickerStyle(.inline)
   }
 
   private func lines(_ file: File) -> some View {

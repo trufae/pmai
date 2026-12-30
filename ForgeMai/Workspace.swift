@@ -291,11 +291,14 @@ private struct Changes: View {
       if let changes {
         if changes.files.isEmpty { ContentUnavailableView("No unstaged changes", systemImage: "checkmark.circle") }
         else {
-          CodeDiff(changes) { file, row in
+          let diff = CodeDiff(changes) { file, row in
             guard commit == nil, let path = file.newPath, let number = row.newNumber else { return }
             line = number
             selected = RemoteWorkspacePath.resolve(path, relativeTo: changes.root)
           }
+          if let commit {
+            diff.diffTitle { Text(verbatim: commit.subject).font(.headline).lineLimit(1) }
+          } else { diff }
           Button("Review with pmai", systemImage: "sparkles") { task = true }.buttonStyle(.bordered)
         }
       } else if failure.isEmpty { Color.clear.syncing(!offline) }

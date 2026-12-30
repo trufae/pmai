@@ -8,6 +8,7 @@ import SwiftUI
 struct Review: View {
   let project: Project
   let item: Ticket
+  let counts: LineCounts?
   @Binding var part: Int
   let reload: () -> Void
   @Environment(Desk.self) private var desk
@@ -51,11 +52,17 @@ struct Review: View {
       if part == 1 {
         if let patch {
           if patch.files.isEmpty { ContentUnavailableView("No diff", systemImage: "doc") }
-          else { CodeDiff(patch, note: note, select: select) }
+          else {
+            CodeDiff(patch, note: note, select: select)
+              .diffTitle { PullTitle(number: item.id, counts: counts) }
+          }
         } else if loading { Color.clear.syncing(true) }
       } else { form }
     }
     .toolbar {
+      if part == 1 && patch?.files.isEmpty != false {
+        ToolbarItem(placement: .principal) { PullTitle(number: item.id, counts: counts) }
+      }
       ToolbarItem(placement: .topBarTrailing) {
         Button("Ask pmai about this diff", systemImage: "sparkles") { action = .review }
           .disabled(patch == nil || sending)

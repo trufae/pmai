@@ -68,7 +68,7 @@ struct TicketDetail: View {
         }
         .refreshable { revision = UUID(); await load() }
       } else {
-        Review(project: project, item: item, part: $part) {
+        Review(project: project, item: item, counts: counts, part: $part) {
           part = 0
           Task { await load() }
         }.id(item.revision)
@@ -84,12 +84,9 @@ struct TicketDetail: View {
       }
     }
     .toolbar {
-      if item.board == .pulls {
+      if item.board == .pulls && part != 1 {
         ToolbarItem(placement: .principal) {
-          HStack(spacing: 10) {
-            Text("#" + item.id).font(.headline)
-            if let counts { counts.badge }
-          }.lineLimit(1).minimumScaleFactor(0.75)
+          PullTitle(number: item.id, counts: counts)
         }
       }
       ToolbarItem(placement: .topBarTrailing) {
@@ -297,5 +294,17 @@ struct TicketLabels: View {
         changed(selected.sorted())
       } catch { failure = error.localizedDescription }
     }
+  }
+}
+
+struct PullTitle: View {
+  let number: String
+  let counts: LineCounts?
+
+  var body: some View {
+    HStack(spacing: 10) {
+      Text("#" + number).font(.headline)
+      if let counts { counts.badge }
+    }.lineLimit(1).minimumScaleFactor(0.75)
   }
 }
