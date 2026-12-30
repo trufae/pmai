@@ -235,23 +235,31 @@ struct TicketDetail: View {
     loading = true
     defer { loading = false }
     do {
+      // Replies are addressed by issue number and do not depend on the detail response.
+      let requested = item
+      async let discussion: Void = loadReplies(requested, page: page, refresh: refresh)
       if page == 1 {
         let latest = try await desk.recent.read(.detail(ticket), in: project, refresh: refresh) {
           try await desk.forge(project).detail(ticket)
         }
+        try Task.checkCancellation()
         if latest.revision != item.revision { counts = nil }
         if let stats = LineCounts(latest) { counts = stats }
         detail = latest
       }
-      if !isGHSA {
-        let result = try await desk.recent.read(.replies(item, page), in: project, refresh: refresh) {
-          try await desk.forge(project).replies(item, page: page)
-        }
-        replies = page == 1 ? result.items : replies + result.items
-        next = result.hasMore ? page + 1 : nil
-      }
+      try await discussion
       failure = ""
-    } catch { failure = error.localizedDescription }
+    } catch { if !Task.isCancelled { failure = error.localizedDescription } }
+  }
+
+  private func loadReplies(_ requested: Ticket, page: Int, refresh: Bool) async throws {
+    guard !isGHSA else { return }
+    let result = try await desk.recent.read(.replies(requested, page), in: project, refresh: refresh) {
+      try await desk.forge(project).replies(requested, page: page)
+    }
+    try Task.checkCancellation()
+    replies = page == 1 ? result.items : replies + result.items
+    next = result.hasMore ? page + 1 : nil
   }
 
   private func post() {
