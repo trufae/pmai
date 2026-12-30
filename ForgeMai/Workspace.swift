@@ -167,22 +167,7 @@ struct Editor: View {
             .opacity(preview ? 0 : 1).allowsHitTesting(!preview).accessibilityHidden(preview)
           if preview { MarkdownFilePreview(text: text, size: size) }
         }
-        HStack {
-          EditorAI(project: project, field: path, text: $text, readOnly: !writable || version == nil)
-            .disabled(saving)
-          Button("Ask pmai", systemImage: "bubble.left") { asking = true }.labelStyle(.iconOnly)
-          if markdown {
-            Button(preview ? "Source" : "Preview", systemImage: preview ? "chevron.left.forwardslash.chevron.right" : "eye") {
-              preview.toggle()
-              editing = false
-            }.labelStyle(.iconOnly)
-          }
-          Spacer()
-          Stepper("Size", value: $size, in: 10...24).labelsHidden()
-          if writable && version != nil {
-            Button(editing ? "Done" : "Edit") { preview = false; editing.toggle() }.disabled(saving)
-          }
-        }.padding(.horizontal).padding(.vertical, 6)
+        Stepper("Size", value: $size, in: 10...24).labelsHidden()
       } else if failure.isEmpty { ProgressView("Loading file…") }
     }
     .navigationTitle((path as NSString).lastPathComponent).navigationBarTitleDisplayMode(.inline)
@@ -190,11 +175,32 @@ struct Editor: View {
     .navigationBarBackButtonHidden(dirty || saving)
     .toolbar {
       if dirty {
-        ToolbarItem(placement: .cancellationAction) {
-          Button("Discard") { discard = true }.disabled(saving)
+        ToolbarItem(placement: .topBarLeading) {
+          Button("Discard", systemImage: "xmark") { discard = true }.disabled(saving)
         }
-        ToolbarItem(placement: .confirmationAction) {
-          Button(saving ? "Saving…" : "Save") { save() }.disabled(saving || version == nil)
+      }
+      if version != nil || dirty {
+        ToolbarItemGroup(placement: .topBarTrailing) {
+          EditorAI(project: project, field: path, text: $text, readOnly: !writable || version == nil)
+            .labelStyle(.iconOnly).disabled(saving)
+          Button("Ask pmai", systemImage: "bubble.left") { asking = true }
+          if markdown {
+            Button(preview ? "Source" : "Preview", systemImage: preview ? "chevron.left.forwardslash.chevron.right" : "eye") {
+              preview.toggle()
+              editing = false
+            }
+          }
+          if writable && version != nil {
+            if dirty {
+              Button("Save", systemImage: "checkmark") { save() }.disabled(saving)
+            }
+            if !dirty || !editing {
+              Button(editing ? "Done" : "Edit", systemImage: editing ? "checkmark" : "pencil") {
+                preview = false
+                editing.toggle()
+              }.disabled(saving)
+            }
+          }
         }
       }
     }
