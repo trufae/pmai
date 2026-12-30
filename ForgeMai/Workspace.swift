@@ -79,30 +79,37 @@ struct Workspace: View {
     .navigationTitle(cwd.isEmpty ? project.title : (cwd as NSString).lastPathComponent).navigationBarTitleDisplayMode(.inline)
     .toolbar {
       if let connection {
-        Button("Terminal", systemImage: "terminal") { terminal = true }
-          .fullScreenCover(isPresented: $terminal) {
+        if page == .files {
+          Button("Worktrees", systemImage: "arrow.triangle.branch") { choosingTree = true }
+        } else {
+          Menu("Workspace actions", systemImage: "ellipsis.circle") {
+            Button("Worktrees", systemImage: "arrow.triangle.branch") { choosingTree = true }
             if case .remote = connection {
-              TerminalHost(project: scoped)
+              Button("Terminal", systemImage: "terminal") { terminal = true }
             }
           }
-        Button("Worktrees", systemImage: "arrow.triangle.branch") { choosingTree = true }
-          .sheet(isPresented: $choosingTree, onDismiss: {
-            if pendingCreation { pendingCreation = false; creating = true }
-          }) {
-            WorktreeList(connection: connection, project: project, repository: $repo, cwd: cwd,
-              select: { tree = $0 }, create: { pendingCreation = true })
-          }
-        .alert("New worktree from HEAD", isPresented: $creating) {
-          TextField("Branch name", text: $newBranch).textInputAutocapitalization(.never).autocorrectionDisabled()
-          Button("Create") {
-            Task {
-              do { tree = try await connection.createWorktree(name: newBranch); newBranch = "" }
-              catch { desk.failure = error.localizedDescription }
-            }
-          }
-          Button("Cancel", role: .cancel) {}
         }
       }
+    }
+    .fullScreenCover(isPresented: $terminal) { TerminalHost(project: scoped) }
+    .sheet(isPresented: $choosingTree, onDismiss: {
+      if pendingCreation { pendingCreation = false; creating = true }
+    }) {
+      if let connection {
+        WorktreeList(connection: connection, project: project, repository: $repo, cwd: cwd,
+          select: { tree = $0 }, create: { pendingCreation = true })
+      }
+    }
+    .alert("New worktree from HEAD", isPresented: $creating) {
+      TextField("Branch name", text: $newBranch).textInputAutocapitalization(.never).autocorrectionDisabled()
+      Button("Create") {
+        guard let connection else { return }
+        Task {
+          do { tree = try await connection.createWorktree(name: newBranch); newBranch = "" }
+          catch { desk.failure = error.localizedDescription }
+        }
+      }
+      Button("Cancel", role: .cancel) {}
     }
     .task(id: workspaceKey) {
       let key = workspaceKey
@@ -550,7 +557,7 @@ private struct Commits: View {
   }
 }
 
-private struct TerminalHost: View {
+struct TerminalHost: View {
   let project: Project
   @Environment(Desk.self) private var desk
   @Environment(\.dismiss) private var dismiss

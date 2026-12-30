@@ -26,6 +26,7 @@ struct Files: View {
   @State private var action: FileAction?
   @State private var input = ""
   @State private var deleting: WorkspaceFileEntry?
+  @State private var terminal = false
   @State private var importing = false
   @State private var export: TransferDocument?
   @State private var exporting = false
@@ -118,16 +119,20 @@ struct Files: View {
     .offlineIndicator(offline) { if !loading && !busy { await load(failedOffset) } }
     .disabled(busy)
     .toolbar {
-      if writable {
-        Menu {
+      Menu("File actions", systemImage: "ellipsis.circle") {
+        if writable {
           Button("New file", systemImage: "doc.badge.plus") { input = ""; action = .file }
           if management {
             Button("New folder", systemImage: "folder.badge.plus") { input = ""; action = .folder }
           }
           Button("Upload from Files", systemImage: "square.and.arrow.up") { importing = true }
-        } label: { Label("Add file or folder", systemImage: "plus") }.disabled(busy)
-      }
+        }
+        if case .remote = connection {
+          Button("Terminal", systemImage: "terminal") { terminal = true }
+        }
+      }.disabled(busy)
     }
+    .fullScreenCover(isPresented: $terminal) { TerminalHost(project: project) }
     .navigationDestination(item: $created) { file in
       Editor(connection: connection, project: project, path: file, writable: writable)
     }
