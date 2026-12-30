@@ -151,7 +151,7 @@ struct Review<Overview: View, More: View>: View {
     Form {
       if project.kind == .github && item.state == "open", let isDraft = item.draft,
         (isDraft && item.nodeID != nil) || (!isDraft && item.baseBranch != nil && item.revision != nil) {
-        PullActions(project: project, item: item, draft: $draft.mergeMessage, active: part == 2, reload: reload)
+        PullActions(project: project, item: item, draft: $draft.mergeMessage, active: part == 2, patch: patch?.patch, reload: reload)
       }
       Section {
         if writing {

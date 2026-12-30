@@ -32,3 +32,23 @@ extension Forge {
     return Page(items: commits, hasMore: batch.count == 30)
   }
 }
+
+extension Forge {
+  /// Use the target branch's guidelines, never instructions added by the proposed change.
+  public func commitGuidelines(branch: String) async throws -> String {
+    guard kind == .github, !branch.isEmpty,
+      let ref = branch.addingPercentEncoding(withAllowedCharacters: .alphanumerics) else {
+      throw ForgeError.invalidProject
+    }
+    func read(_ path: String) async throws -> String {
+      do {
+        let data = try await send("contents/\(path)?ref=\(ref)", accept: "application/vnd.github.raw+json")
+        return String(String(decoding: data, as: UTF8.self).prefix(8000))
+      } catch ForgeError.http(404) { return "" }
+    }
+    async let agents = read("AGENTS.md")
+    var contributing = try await read("CONTRIBUTING.md")
+    if contributing.isEmpty { contributing = try await read(".github/CONTRIBUTING.md") }
+    return try await [agents, contributing].filter { !$0.isEmpty }.joined(separator: "\n\n")
+  }
+}

@@ -6,8 +6,11 @@ struct PullActions: View {
   let item: Ticket
   @Binding var draft: String?
   let active: Bool
+  let patch: String?
   let reload: () -> Void
   @Environment(Desk.self) private var desk
+  @State private var generating = false
+  @State private var beforeGeneration: String?
   @State private var changing = false
   @State private var confirming = false
   @State private var ready = false
@@ -56,7 +59,7 @@ struct PullActions: View {
                 .frame(maxWidth: .infinity, minHeight: 34)
             }
             .buttonStyle(.borderedProminent).tint(.blue)
-            .disabled(method == .squash && message.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            .disabled(generating || (method == .squash && message.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
             .confirmationDialog("\(method == .squash ? "Squash" : "Rebase") #\(item.id) into \(project.repo) · \(base)?",
               isPresented: $confirming, titleVisibility: .visible) {
               Button("Merge into \(base)") { merge() }
@@ -70,16 +73,28 @@ struct PullActions: View {
             Picker("Merge method", selection: $method) {
               Text("Squash").tag(PullMergeMethod.squash)
               Text("Rebase").tag(PullMergeMethod.rebase)
-            }.labelsHidden().pickerStyle(.menu).fixedSize()
+            }.labelsHidden().pickerStyle(.menu).fixedSize().disabled(generating)
           }
           if method == .squash {
             TextField("Commit message", text: message, axis: .vertical)
               .lineLimit(2...7).textFieldStyle(.plain)
               .accessibilityLabel("Commit message")
-            if draft != nil && !commits.isEmpty && draft != combined {
-              Button("Combine commits", systemImage: "text.badge.plus") { draft = combined }
-                .font(.subheadline).buttonStyle(.borderless)
-            }
+            HStack {
+              CommitMessageAI(project: project, item: item, patch: patch,
+                text: Binding(get: { message.wrappedValue }, set: {
+                  beforeGeneration = message.wrappedValue
+                  draft = $0
+                }), generating: $generating)
+              Spacer()
+              if let beforeGeneration {
+                Button("Undo", systemImage: "arrow.uturn.backward") {
+                  draft = beforeGeneration
+                  self.beforeGeneration = nil
+                }.disabled(generating)
+              } else if draft != nil && !commits.isEmpty && draft != combined {
+                Button("Combine commits") { draft = combined }.disabled(generating)
+              }
+            }.font(.subheadline).buttonStyle(.borderless)
           } else {
             DisclosureGroup("Keep original messages (\(commits.count))") {
               ForEach(commits) { commit in
