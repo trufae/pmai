@@ -261,6 +261,8 @@ struct ProjectForm: View {
   @Environment(Desk.self) private var desk
   @Environment(\.dismiss) private var dismiss
   @State var project = Project()
+  var linking = false
+  @State private var pairing: Connection?
   @State private var keys = Credentials()
   @State private var browsing: Connection?
   @State private var errorText = ""
