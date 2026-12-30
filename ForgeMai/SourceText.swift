@@ -12,7 +12,14 @@ struct SourceText: UIViewRepresentable {
   func makeCoordinator() -> Coordinator { Coordinator(self) }
 
   func makeUIView(context: Context) -> UITextView {
-    let view = NumberedTextView(usingTextLayoutManager: false)
+    // Use the designated initializer so Swift initializes the gutter before UIKit lays it out.
+    let storage = NSTextStorage()
+    let layout = NSLayoutManager()
+    storage.addLayoutManager(layout)
+    let container = NSTextContainer(size: CGSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
+    container.widthTracksTextView = true
+    layout.addTextContainer(container)
+    let view = NumberedTextView(frame: .zero, textContainer: container)
     view.autocorrectionType = .no
     view.autocapitalizationType = .none
     view.smartQuotesType = .no
