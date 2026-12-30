@@ -13,6 +13,7 @@ struct Workspace: View {
   @State private var connection: WorkspaceConnection?
   @State private var failure = ""
   @State private var opened: String?
+  @State private var inspected: String?
   private var workspaceKey: String {
     "\(cwd)-\(project.machineID?.uuidString ?? project.hostName)"
   }
@@ -97,7 +98,7 @@ struct Workspace: View {
     }
     .task(id: workspaceKey) {
       let key = workspaceKey
-      guard opened != key || connection == nil else { return }
+      guard inspected != key || connection == nil else { return }
       #if DEBUG && targetEnvironment(simulator)
       if SimulatorPreview.screen == "files" {
         connection = SimulatorPreview.files()
@@ -105,26 +106,40 @@ struct Workspace: View {
         return
       }
       #endif
-      let previous = connection
-      connection = nil
-      repo = nil
-      failure = ""
-      await previous?.close()
-      guard !project.hostName.isEmpty, !Task.isCancelled else { return }
       do {
-        let host = try await desk.host(project)
-        try Task.checkCancellation()
-        let next = try host.workspace(cwd: cwd)
-        connection = next
-        let git = try? await WorkspaceGitRepository.load(on: next)
-        guard !Task.isCancelled else { return }
-        repo = git
-        opened = key
-        if let git, project.detectsOrigin, checkout == nil, tree == nil {
-          if let origin = git.origin {
-            desk.bindOrigin(origin.github, to: project)
-          } else if let name = await legacyOrigin(on: next), !Task.isCancelled {
-            desk.bindOrigin(name, to: project)
+        if opened != key || connection == nil {
+          let previous = connection
+          connection = nil
+          repo = nil
+          inspected = nil
+          failure = ""
+          await previous?.close()
+          guard !project.hostName.isEmpty, !Task.isCancelled else { return }
+          let host = try await desk.host(project)
+          try Task.checkCancellation()
+          connection = try host.workspace(cwd: cwd)
+          opened = key
+        }
+        guard let next = connection else { return }
+        var delay = 2
+        while !Task.isCancelled {
+          do {
+            let git = try await WorkspaceGitRepository.load(on: next)
+            try Task.checkCancellation()
+            repo = git
+            inspected = key
+            if let git, project.detectsOrigin, checkout == nil, tree == nil {
+              if let origin = git.origin {
+                desk.bindOrigin(origin.github, to: project)
+              } else if let name = await legacyOrigin(on: next), !Task.isCancelled {
+                desk.bindOrigin(name, to: project)
+              }
+            }
+            return
+          } catch {
+            guard connectionLost(error) else { return }
+            try await Task.sleep(for: .seconds(delay))
+            delay = min(30, delay * 2)
           }
         }
       } catch { if !Task.isCancelled { failure = error.localizedDescription } }
