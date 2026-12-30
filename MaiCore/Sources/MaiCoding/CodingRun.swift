@@ -39,15 +39,22 @@ public struct CodingTask: Codable, Identifiable, Sendable {
   public private(set) var permission: JSONValue?
   public private(set) var busy = false
   public private(set) var options: [RemoteSessionOption] = []
+  public typealias QuestionHandler = @Sendable (UserQuestion) async throws -> UserQuestion.Answer
+  @ObservationIgnored private let onQuestion: QuestionHandler?
+  @ObservationIgnored private var disconnected = false
+  @ObservationIgnored private var runningOnHost = false
+  @ObservationIgnored private var hostState: CodingTask.State?
+  @ObservationIgnored private var observer: CheckedContinuation<Void, Error>?
   @ObservationIgnored private var answer: CheckedContinuation<String?, Never>?
   @ObservationIgnored private var operation: Task<Void, Never>?
   @ObservationIgnored private var client: (any RemoteSessionClient)?
   @ObservationIgnored private let save: @MainActor () -> Void
 
-  public init(_ task: CodingTask, save: @escaping @MainActor () -> Void) {
+  public init(_ task: CodingTask, onQuestion: QuestionHandler? = nil, save: @escaping @MainActor () -> Void) {
     id = task.id
     record = task
     self.save = save
+    self.onQuestion = onQuestion
     if task.state == .running || task.state == .waiting { record.state = .interrupted }
   }
 
@@ -75,13 +82,43 @@ public struct CodingTask: Codable, Identifiable, Sendable {
   }
 
   public func stop() {
-    operation?.cancel()
+    guard busy else { return }
+    let pending = operation
+    let current = client
+    Task {
+      await current?.cancel()
+      pending?.cancel()
+      guard client === current else { return }
+      detached()
+      await current?.disconnect()
+    }
+  }
+
+  private func detached() {
+    disconnected = true
     respond(nil)
-    if let client { Task { await client.cancel(); await client.disconnect() } }
+    observer?.resume(throwing: JSONRPCTransportError.closed)
+    observer = nil
   }
 
   private func receive(_ update: JSONValue) {
-    ACPConversationTranscript.apply(update, to: &transcript)
+    guard let object = update.objectValue, object["sessionUpdate"]?.stringValue == "_pmai/session_state",
+      let running = object["running"]?.boolValue else {
+      ACPConversationTranscript.apply(update, to: &transcript)
+      return
+    }
+    runningOnHost = running
+    hostState = switch object["lastTurn"]?.objectValue?["outcome"]?.stringValue {
+    case "succeeded": .done
+    case "interrupted": .interrupted
+    case "failed": .failed
+    default: nil
+    }
+    record.failure = object["replyError"]?.stringValue
+    if !running {
+      observer?.resume()
+      observer = nil
+    }
   }
 
   /// A nil prompt restores the server transcript without replaying a turn.
@@ -89,6 +126,9 @@ public struct CodingTask: Codable, Identifiable, Sendable {
     model: String? = nil) {
     guard !busy, prompt != nil || record.sessionID != nil else { return }
     busy = true
+    disconnected = false
+    runningOnHost = false
+    hostState = nil
     record.failure = nil
     if let prompt { record.prompt = prompt }
     let previous = record.state
@@ -104,33 +144,44 @@ public struct CodingTask: Codable, Identifiable, Sendable {
         }
         try Task.checkCancellation()
         transcript = []
-        let session = try host.makeSession(cwd: record.cwd, sessionID: record.sessionID,
+        let session = try host.makeSession(cwd: record.cwd, sessionID: record.sessionID, resumeID: id.uuidString,
           onUpdate: { [weak self] update in await self?.receive(update) },
+          onQuestion: onQuestion,
           onPermission: { [weak self] request in await self?.ask(request) },
-          onDisconnect: { [weak self] in await self?.respond(nil) })
+          onDisconnect: { [weak self] in await self?.detached() })
         client = session
         record.sessionID = try await session.connect()
         save()
         options = try await session.configurationOptions()
+        try Task.checkCancellation()
+        guard !disconnected else { throw JSONRPCTransportError.closed }
+        if runningOnHost {
+          guard prompt == nil else { throw JSONRPCError.invalidParams("This host is busy. Reload the session to follow its progress.") }
+          try await withCheckedThrowingContinuation { observer = $0 }
+        }
         if let model {
           options = try await session.setConfigurationOption(id: "model", value: .string(model))
         }
         try Task.checkCancellation()
         if let prompt {
+          hostState = nil
+          record.failure = nil
           let messageID = UUID()
           transcript.append(.init(role: "user", text: prompt, remoteID: messageID.uuidString))
           let stop = try await session.prompt(.init(text: prompt, clientMessageID: messageID)) { _ in }
-          record.result = transcript.last(where: { $0.role == "assistant" })?.text ?? ""
-          mark(Task.isCancelled || stop == .cancelled ? .stopped : .done)
+          let current = transcript.reversed().prefix { $0.role != "user" }
+          record.result = current.first(where: { $0.role == "assistant" })?.text ?? ""
+          mark(Task.isCancelled || stop == .cancelled ? .stopped : hostState ?? .done)
         } else {
           record.result = transcript.last(where: { $0.role == "assistant" })?.text ?? record.result
-          mark(previous)
+          mark(Task.isCancelled ? .stopped : hostState ?? previous)
         }
       } catch {
         if !Task.isCancelled { record.failure = error.localizedDescription }
-        mark(Task.isCancelled ? .stopped : .failed)
+        mark(Task.isCancelled ? .stopped : (runningOnHost ? .interrupted : .failed))
       }
       await client?.disconnect()
+      detached()
       client = nil
       operation = nil
       busy = false

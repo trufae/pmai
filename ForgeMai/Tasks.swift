@@ -2,6 +2,7 @@ import MaiACP
 import MaiCoding
 import MaiCore
 import SwiftUI
+import MaiUI
 
 enum Shortcut: String, CaseIterable, Identifiable {
   case review = "Review", simplify = "Simplify", tests = "Check tests", fix = "Implement", explain = "Explain"
@@ -135,7 +136,7 @@ struct Tasks: View {
             VStack(alignment: .leading, spacing: 5) {
               Text(run.record.title).font(.headline).lineLimit(2)
               HStack {
-                Text(run.record.state.rawValue).foregroundStyle(run.permission == nil ? Color.secondary : .orange)
+                Text(desk.pending(run).waiting ? "Needs input" : run.record.state.rawValue).foregroundStyle(run.permission == nil ? Color.secondary : .orange)
                 Spacer()
                 Text(run.record.updated, style: .relative)
               }.font(.caption)
@@ -145,7 +146,7 @@ struct Tasks: View {
           .swipeActions {
             if run.busy { Button("Stop", role: .destructive) { run.stop() } }
             else {
-              Button("Remove", role: .destructive) { desk.runs.removeAll { $0.id == run.id }; desk.save() }
+              Button("Remove", role: .destructive) { desk.forget(run) }
             }
           }
         }
@@ -256,6 +257,7 @@ struct RunDetail: View {
         if let onResult { Button("Use draft") { onResult(run.record.result); dismiss() } }
       }
     }
+    .userQuestions(desk.pending(run))
     .navigationTitle(run.record.title).navigationBarTitleDisplayMode(.inline)
     .safeAreaInset(edge: .bottom) {
       if !run.busy && !project.hostName.isEmpty {

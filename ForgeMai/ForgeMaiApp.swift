@@ -31,6 +31,20 @@ struct Credentials: Codable {
   var projects: [Project] { snapshot.projects }
   var current: Project? { projects.first { $0.id == snapshot.current } }
   var runs: [CodingRun] = []
+  private var questions: [UUID: UserQuestions] = [:]
+  func pending(_ run: CodingRun) -> UserQuestions {
+    if let existing = questions[run.id] { return existing }
+    let queue = UserQuestions()
+    questions[run.id] = queue
+    return queue
+  }
+
+  func forget(_ run: CodingRun) {
+    guard !run.busy else { return }
+    questions.removeValue(forKey: run.id)?.cancelAll()
+    runs.removeAll { $0.id == run.id }
+    save()
+  }
   var failure: String?
   var tab = 0
   var adding = false
@@ -50,7 +64,9 @@ struct Credentials: Codable {
   }
 
   func makeRun(_ task: CodingTask) -> CodingRun {
-    CodingRun(task) { [weak self] in self?.save() }
+    let queue = UserQuestions()
+    questions[task.id] = queue
+    return CodingRun(task, onQuestion: { try await queue.ask($0) }) { [weak self] in self?.save() }
   }
 
   func save() {
@@ -80,6 +96,7 @@ struct Credentials: Codable {
     }
     try await DeviceKeychain.shared.setSecret(nil, for: project.id)
     snapshot.projects.removeAll { $0.id == project.id }
+    for run in runs where run.record.project == project.id { questions.removeValue(forKey: run.id)?.cancelAll() }
     runs.removeAll { $0.record.project == project.id }
     if snapshot.current == project.id { snapshot.current = projects.first?.id }
     save()
@@ -144,7 +161,7 @@ struct Home: View {
         }
         Tab("Tasks", systemImage: "checklist", value: 1) {
           NavigationStack { Tasks(project: project) }.id(project)
-        }.badge(desk.runs.filter { $0.record.project == project.id && $0.permission != nil }.count)
+        }.badge(desk.runs.filter { $0.record.project == project.id && ($0.permission != nil || desk.pending($0).waiting) }.count)
         Tab("Code", systemImage: "chevron.left.forwardslash.chevron.right", value: 2) {
           NavigationStack { Workspace(project: project) }.id(project)
         }
