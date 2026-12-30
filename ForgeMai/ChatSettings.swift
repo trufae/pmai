@@ -32,6 +32,7 @@ struct ChatSettings: View {
   var body: some View {
     NavigationStack {
       List {
+        Section { QuietActivityToggle() }
         if options.isEmpty && !loading {
           if client != nil { Text("This host has no chat settings.") }
           else if !offline && !failure.isEmpty { Text(failure).foregroundStyle(.secondary) }

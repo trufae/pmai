@@ -351,6 +351,13 @@ Gitea omits this queue. Private reports have no automatic model actions.
 
 ## Configure a chat
 
+By default, tap a tool in the conversation to inspect its input and output.
+Tap **Reasoning** to read the full text when the host provides it.
+Turn on **Quiet tools and reasoning** in **Settings → App** or in the
+conversation’s **…** menu to show a single **Working…** entry until the
+reply starts. This applies to all chats on this device. Approval requests
+stay visible. Turn the option off to see the activity again.
+
 Pull down a conversation sheet or tap its down arrow to minimize it.
 The conversation stays below the tabs while you browse. Tap the bar to
 resume, or tap the count to choose another minimized conversation. The

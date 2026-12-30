@@ -452,7 +452,16 @@ struct Tasks: View {
   var submitting = false
 }
 
+struct QuietActivityToggle: View {
+  @AppStorage("chat.quietActivity") private var quiet = false
+
+  var body: some View {
+    Toggle("Quiet tools and reasoning", isOn: $quiet)
+  }
+}
+
 struct RunDetail: View {
+  @AppStorage("chat.quietActivity") private var quiet = false
   let project: Project
   let run: CodingRun
   var onResult: DraftAction? = nil
@@ -487,12 +496,21 @@ struct RunDetail: View {
             messageBubble("result", role: "assistant", body: run.record.result)
           }
           ForEach(run.transcript.dropFirst(startsWithPrompt ? 1 : 0)) { message in
-            if message.toolID != nil {
-              ToolRow(message: message).equatable()
-            } else if message.role != "thought" && !message.text.isEmpty {
+            if message.toolID != nil || message.role == "tool" {
+              if !quiet { ToolRow(message: message).equatable() }
+            } else if message.role == "thought" {
+              if !quiet && !message.text.isEmpty {
+                ReasoningRow(text: message.text)
+              }
+            } else if !message.text.isEmpty {
               messageBubble(message.remoteID ?? message.id.uuidString, role: message.role, body: message.text,
                 streaming: (run.busy || run.remoteActive) && message.role == "assistant" && message.id == run.transcript.last?.id)
             }
+          }
+          if quiet && (run.busy || run.remoteActive), run.permission == nil,
+             !desk.pending(run).waiting, run.record.failure == nil,
+             run.transcript.last?.role != "assistant" || run.transcript.last?.text.isEmpty == true {
+            WorkingRow()
           }
           if let failure = run.record.failure { Text(failure).foregroundStyle(.red).textSelection(.enabled) }
           if let request = run.permission {
@@ -564,6 +582,7 @@ struct RunDetail: View {
               } label: { Label("Browse project code", systemImage: "chevron.left.forwardslash.chevron.right") }
             }
           }
+          Section { QuietActivityToggle() }
           if !run.busy && !run.remoteActive {
             Section {
               if !run.record.result.isEmpty { copyResult }
@@ -632,7 +651,7 @@ struct RunDetail: View {
 
   @ViewBuilder private var composer: some View {
     @Bindable var input = self.input
-    if run.busy {
+    if run.busy && !quiet {
       HStack {
         HStack(spacing: 6) {
           ProgressView().controlSize(.small)
@@ -646,7 +665,9 @@ struct RunDetail: View {
       }
       .frame(maxWidth: 640)
       .padding(.horizontal, 16).padding(.vertical, 4)
-    } else if run.remoteActive {
+    } else if run.busy && project.hostName.isEmpty {
+      StopRunButton(run: run)
+    } else if run.remoteActive && !quiet {
       Label("Live on another device", systemImage: "waveform")
         .font(.caption).foregroundStyle(.green)
     }
@@ -824,19 +845,54 @@ private struct ChatInput: View {
   }
 }
 
+private struct WorkingRow: View {
+  var body: some View {
+    HStack {
+      ProgressView().controlSize(.small)
+      Text("Working…")
+    }.font(.subheadline).foregroundStyle(.secondary).padding(10)
+  }
+}
+
+private struct ReasoningRow: View {
+  let text: String
+  @State private var expanded = false
+
+  var body: some View {
+    DisclosureGroup(isExpanded: $expanded) {
+      Text(verbatim: text).textSelection(.enabled)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    } label: {
+      VStack(alignment: .leading, spacing: 4) {
+        Label("Reasoning", systemImage: "brain").fontWeight(.medium)
+        if !expanded {
+          Text(verbatim: String(text.prefix(240))).lineLimit(2).foregroundStyle(.secondary)
+        }
+      }
+    }.font(.subheadline).padding(.horizontal, 10)
+  }
+}
+
 private struct ToolRow: View, Equatable {
   let message: ACPConversationMessage
   @State private var expanded = false
 
+  // Live ACP chunks start with the tool title. Saved snapshots contain just the result.
+  private var output: String {
+    guard message.remoteID == nil, let name = message.toolName else { return message.text }
+    if message.text == name { return "" }
+    return message.text.hasPrefix(name + "\n") ? String(message.text.dropFirst(name.count + 1)) : message.text
+  }
+
   nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-    lhs.message.toolName == rhs.message.toolName && lhs.message.toolInput == rhs.message.toolInput
-      && lhs.message.text == rhs.message.text
+    lhs.message == rhs.message
   }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
       Button { expanded.toggle() } label: {
-        ToolHeading(name: message.toolName ?? "Tool", input: message.toolInput, expanded: expanded)
+        ToolHeading(name: message.toolName ?? "Tool", input: message.toolInput, activity: message.toolActivity,
+          status: message.status, expanded: expanded)
           .equatable()
       }
       .buttonStyle(.plain)
@@ -844,9 +900,14 @@ private struct ToolRow: View, Equatable {
       if expanded {
         VStack(alignment: .leading, spacing: 8) {
           if let input = message.toolInput, input != .null {
-            Text(verbatim: input.compactJSONString).foregroundStyle(.secondary)
+            Text("Input").bold().foregroundStyle(.secondary)
+            Text(verbatim: input.compactJSONString)
           }
-          Text(verbatim: message.text)
+          let result = output
+          if !result.isEmpty {
+            Text(message.status == "failed" ? "Error" : "Output").bold().foregroundStyle(.secondary)
+            Text(verbatim: result)
+          }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .font(.caption.monospaced()).textSelection(.enabled)
@@ -867,15 +928,30 @@ private struct ToolRow: View, Equatable {
 private struct ToolHeading: View, Equatable {
   let name: String
   let input: JSONValue?
+  let activity: String?
+  let status: String?
   let expanded: Bool
 
-  private var icon: String {
+  private var action: (title: String, icon: String) {
     switch name {
-    case "run_shell": "terminal"
-    case "files_read", "files_read_range": "doc.text"
-    case "files_list": "folder"
-    case "files_write", "files_edit": "pencil"
-    default: name.contains("search") ? "magnifyingglass" : "wrench.and.screwdriver"
+    case "run_shell": ("Run command", "terminal")
+    case "files_read", "files_read_range": ("Read file", "doc.text")
+    case "files_list": ("List folder", "folder")
+    case "files_find": ("Find files", "magnifyingglass")
+    case "files_grep": ("Search contents", "magnifyingglass")
+    case "files_write": ("Write file", "pencil")
+    case "files_edit", "files_patch", "files_replace_range": ("Edit file", "pencil")
+    case "files_delete": ("Delete path", "trash")
+    case "web_fetch": ("Fetch page", "globe")
+    default: (name.replacingOccurrences(of: "_", with: " "), "wrench.and.screwdriver")
+    }
+  }
+
+  private var state: String {
+    switch status {
+    case "in_progress": "Running"
+    case "completed": "Done"
+    default: status?.capitalized ?? ""
     }
   }
 
@@ -889,7 +965,10 @@ private struct ToolHeading: View, Equatable {
       let args = fields["args"]?.arrayValue?.map { $0.stringValue ?? $0.compactJSONString } ?? []
       return ([script].compactMap { $0 } + args).joined(separator: " ")
     }
-    for key in ["path", "file", "query", "pattern", "url", "command"] {
+    if let pattern = fields["pattern"]?.stringValue, let path = fields["path"]?.stringValue {
+      return "\(pattern) in \(path)"
+    }
+    for key in ["query", "pattern", "path", "file", "url", "command"] {
       if let value = fields[key]?.stringValue { return value }
     }
     return nil
@@ -897,12 +976,21 @@ private struct ToolHeading: View, Equatable {
 
   var body: some View {
     HStack(alignment: .firstTextBaseline, spacing: 8) {
-      Image(systemName: icon).foregroundStyle(.secondary).accessibilityLabel(name)
+      Image(systemName: action.icon).foregroundStyle(.secondary).accessibilityHidden(true)
         .frame(width: 20)
-      Group {
+      VStack(alignment: .leading, spacing: 3) {
+        HStack {
+          Text(verbatim: action.title).fontWeight(.medium)
+          Spacer()
+          Text(verbatim: state).font(.caption)
+            .foregroundStyle(status == "failed" ? Color.red : Color.secondary)
+        }
+        if let activity, !activity.isEmpty {
+          Text(verbatim: activity).font(.caption).foregroundStyle(.secondary)
+        }
         if let summary, !summary.isEmpty {
           Text(verbatim: summary).font(.caption.monospaced()).lineLimit(4)
-        } else { Text(verbatim: name) }
+        }
       }
       .multilineTextAlignment(.leading)
       .frame(maxWidth: .infinity, alignment: .leading)
@@ -918,15 +1006,26 @@ private struct ToolHeading: View, Equatable {
 
 #if DEBUG && targetEnvironment(simulator)
 struct PreviewToolRows: View {
+  @AppStorage("chat.quietActivity") private var quiet = false
   @State private var tool = ACPConversationMessage(role: "tool", text: "Running", toolID: "preview",
     status: "in_progress", toolName: "run_shell", toolInput: .object(["script": .string("git status\ngit diff --stat")]))
   private let file = ACPConversationMessage(role: "tool", text: "Sample file", toolID: "file",
-    toolName: "files_read", toolInput: .object(["path": .string("README.md")]))
+    status: "completed", toolName: "files_read", toolInput: .object(["path": .string("README.md")]),
+    toolActivity: "Check setup instructions")
 
   var body: some View {
     ScrollView {
       LazyVStack(alignment: .leading, spacing: 8) {
-        ForEach([file, tool]) { message in ToolRow(message: message).equatable() }
+        QuietActivityToggle()
+        if !quiet {
+          ReasoningRow(text: "I’ll check the setup instructions and inspect the working tree.")
+          ForEach([file, tool]) { message in ToolRow(message: message).equatable() }
+        }
+        if tool.status == "completed" {
+          MarkdownBubble(role: "assistant", text: "The working tree is clean.")
+        } else if quiet {
+          WorkingRow()
+        }
         Button("Finish command") {
           tool.text = "On branch main\nWorking tree clean"
           tool.status = "completed"
