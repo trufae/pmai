@@ -140,7 +140,8 @@ struct Credentials: Codable {
       default: tab = .inbox
       }
       runs = ["Review cursor restoration", "Run editor tests", "Simplify the diff renderer"].enumerated().map { i, name in
-        let linked = (screen == "inbox" || screen == "reviewForm") && i == 1
+        let linked = ((screen == "inbox" || screen == "reviewForm") && i == 1) ||
+          ((screen == "dock" || screen == "question") && i == 0)
         var task = CodingTask(project: project.id, title: name, cwd: project.cwd, prompt: name,
           context: linked ? "https://github.com/example/editor/pull/42" : nil)
         task.state = i == 0 ? .draft : .done

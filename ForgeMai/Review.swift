@@ -5,6 +5,17 @@ import MaiUI
 import MaiWorkspaceUI
 import SwiftUI
 
+extension Desk {
+  func reviewPatch(_ item: Ticket, project: Project) async throws -> WorkspaceChanges {
+    guard let revision = item.revision, !revision.isEmpty else { throw ForgeError.changed }
+    return try await recent.read(.patch(item.id, revision, item.updatedAt), in: project,
+      cost: RecentReads.patchCost) {
+        let diff = try await self.forge(project).diff(item)
+        return await Task.detached { WorkspaceChanges.parsePatch(diff) }.value
+      }
+  }
+}
+
 struct Review<Overview: View, More: View>: View {
   let project: Project
   let item: Ticket
@@ -226,11 +237,7 @@ struct Review<Overview: View, More: View>: View {
         draft = try JSONDecoder().decode(Draft.self, from: Data(contentsOf: file))
       }
       restored = true
-      patch = try await desk.recent.read(.patch(item.id, revision, item.updatedAt), in: project,
-        cost: RecentReads.patchCost) {
-          let diff = try await desk.forge(project).diff(item)
-          return await Task.detached { WorkspaceChanges.parsePatch(diff) }.value
-        }
+      patch = try await desk.reviewPatch(item, project: project)
     } catch { if !Task.isCancelled { failure = error.localizedDescription } }
   }
 

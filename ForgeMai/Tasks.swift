@@ -452,6 +452,11 @@ struct RunDetail: View {
       }
       ToolbarItem(placement: .topBarTrailing) {
         Menu {
+          if let number = project.pullNumber(for: run.record.context) {
+            NavigationLink {
+              ChatPullDiff(project: project, number: number)
+            } label: { Label("View PR diff", systemImage: "plus.forwardslash.minus") }
+          }
           Text(run.remoteActive ? "Live" : run.record.state.rawValue)
           if let closeSheet {
             Button("Close conversation", systemImage: "xmark", action: closeSheet)
