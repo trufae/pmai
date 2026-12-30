@@ -24,7 +24,6 @@
 		A30000000000000000000001 /* MaiUI in Frameworks */ = {isa = PBXBuildFile; productRef = A30000000000000000000002 /* MaiUI */; };
 		C0000000000000000000000E /* PocketMaiWidgetsExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = C00000000000000000000002 /* PocketMaiWidgetsExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		D0000000000000000000000E /* PocketMaiShareExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = D00000000000000000000002 /* PocketMaiShareExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
-		E10000000000000000000001 /* SwiftTerm in Frameworks */ = {isa = PBXBuildFile; productRef = E10000000000000000000002 /* SwiftTerm */; };
 		A40000000000000000000001 /* MaiWorkspaceUI in Frameworks */ = {isa = PBXBuildFile; productRef = A40000000000000000000002 /* MaiWorkspaceUI */; };
 		AC000000000000000000001E /* MaiCore in Frameworks */ = {isa = PBXBuildFile; productRef = AC0000000000000000000014 /* MaiCore */; };
 		AC000000000000000000001F /* MaiUI in Frameworks */ = {isa = PBXBuildFile; productRef = AC0000000000000000000015 /* MaiUI */; };
@@ -33,6 +32,8 @@
 		AC0000000000000000000022 /* MaiCoding in Frameworks */ = {isa = PBXBuildFile; productRef = AC0000000000000000000018 /* MaiCoding */; };
 		AC0000000000000000000023 /* MaiWorkspaceUI in Frameworks */ = {isa = PBXBuildFile; productRef = AC0000000000000000000019 /* MaiWorkspaceUI */; };
 		AC0000000000000000000024 /* MaiForge in Frameworks */ = {isa = PBXBuildFile; productRef = AC000000000000000000001A /* MaiForge */; };
+		A400000000000000000000B1 /* MaiTerminalUI in Frameworks */ = {isa = PBXBuildFile; productRef = A400000000000000000000B0; };
+		AC00000000000000000000B1 /* MaiTerminalUI in Frameworks */ = {isa = PBXBuildFile; productRef = AC00000000000000000000B0; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -165,6 +166,7 @@
 			files = (
 				A30000000000000000000001 /* MaiUI in Frameworks */,
 				A40000000000000000000001 /* MaiWorkspaceUI in Frameworks */,
+				A400000000000000000000B1 /* MaiTerminalUI in Frameworks */,
 				A20000000000000000000001 /* MaiCore in Frameworks */,
 				A20000000000000000000002 /* MaiOpenAI in Frameworks */,
 				A20000000000000000000007 /* MaiLocalProviders in Frameworks */,
@@ -173,7 +175,6 @@
 				A20000000000000000000005 /* MaiDocuments in Frameworks */,
 				A20000000000000000000009 /* MaiMarkdown in Frameworks */,
 				A20000000000000000000006 /* MaiACP in Frameworks */,
-				E10000000000000000000001 /* SwiftTerm in Frameworks */,
 				A10000000000000000000001 /* MLX in Frameworks */,
 				A10000000000000000000002 /* MLXLLM in Frameworks */,
 				A10000000000000000000003 /* MLXLMCommon in Frameworks */,
@@ -211,6 +212,7 @@
 				AC0000000000000000000021 /* MaiStandardTools in Frameworks */,
 				AC0000000000000000000022 /* MaiCoding in Frameworks */,
 				AC0000000000000000000023 /* MaiWorkspaceUI in Frameworks */,
+				AC00000000000000000000B1 /* MaiTerminalUI in Frameworks */,
 				AC0000000000000000000024 /* MaiForge in Frameworks */,
 			); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXFrameworksBuildPhase section */
@@ -281,6 +283,7 @@
 			packageProductDependencies = (
 				A30000000000000000000002 /* MaiUI */,
 				A40000000000000000000002 /* MaiWorkspaceUI */,
+				A400000000000000000000B0 /* MaiTerminalUI */,
 				A20000000000000000000011 /* MaiCore */,
 				A20000000000000000000012 /* MaiOpenAI */,
 				A20000000000000000000017 /* MaiLocalProviders */,
@@ -289,7 +292,6 @@
 				A20000000000000000000015 /* MaiDocuments */,
 				A20000000000000000000019 /* MaiMarkdown */,
 				A20000000000000000000016 /* MaiACP */,
-				E10000000000000000000002 /* SwiftTerm */,
 				A10000000000000000000011 /* MLX */,
 				A10000000000000000000012 /* MLXLLM */,
 				A10000000000000000000013 /* MLXLMCommon */,
@@ -400,6 +402,7 @@
 				AC0000000000000000000017 /* MaiStandardTools */,
 				AC0000000000000000000018 /* MaiCoding */,
 				AC0000000000000000000019 /* MaiWorkspaceUI */,
+				AC00000000000000000000B0 /* MaiTerminalUI */,
 				AC000000000000000000001A /* MaiForge */,
 			);
 			productName = ForgeMai;
@@ -461,7 +464,6 @@
 				A10000000000000000000023 /* XCRemoteSwiftPackageReference "swift-hf-api-mlx" */,
 				A10000000000000000000024 /* XCRemoteSwiftPackageReference "swift-tokenizers-mlx" */,
 				A10000000000000000000025 /* XCRemoteSwiftPackageReference "beautiful-mermaid-swift" */,
-				E10000000000000000000003 /* XCRemoteSwiftPackageReference "SwiftTerm" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = A00000000000000000000011 /* Products */;
@@ -1123,14 +1125,6 @@
 				kind = branch;
 			};
 		};
-		E10000000000000000000003 /* XCRemoteSwiftPackageReference "SwiftTerm" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/migueldeicaza/SwiftTerm";
-			requirement = {
-				kind = exactVersion;
-				version = 1.99.5;
-			};
-		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -1208,11 +1202,6 @@
 			isa = XCSwiftPackageProductDependency;
 			productName = MaiUI;
 		};
-		E10000000000000000000002 /* SwiftTerm */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = E10000000000000000000003 /* XCRemoteSwiftPackageReference "SwiftTerm" */;
-			productName = SwiftTerm;
-		};
 		A40000000000000000000002 /* MaiWorkspaceUI */ = {isa = XCSwiftPackageProductDependency; package = A20000000000000000000021; productName = MaiWorkspaceUI; };
 		AC0000000000000000000014 /* MaiCore */ = {isa = XCSwiftPackageProductDependency; package = A20000000000000000000021; productName = MaiCore; };
 		AC0000000000000000000015 /* MaiUI */ = {isa = XCSwiftPackageProductDependency; package = A20000000000000000000021; productName = MaiUI; };
@@ -1221,6 +1210,8 @@
 		AC0000000000000000000018 /* MaiCoding */ = {isa = XCSwiftPackageProductDependency; package = A20000000000000000000021; productName = MaiCoding; };
 		AC0000000000000000000019 /* MaiWorkspaceUI */ = {isa = XCSwiftPackageProductDependency; package = A20000000000000000000021; productName = MaiWorkspaceUI; };
 		AC000000000000000000001A /* MaiForge */ = {isa = XCSwiftPackageProductDependency; package = AC0000000000000000000008; productName = MaiForge; };
+		A400000000000000000000B0 /* MaiTerminalUI */ = {isa = XCSwiftPackageProductDependency; package = A20000000000000000000021; productName = MaiTerminalUI; };
+		AC00000000000000000000B0 /* MaiTerminalUI */ = {isa = XCSwiftPackageProductDependency; package = A20000000000000000000021; productName = MaiTerminalUI; };
 /* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = A00000000000000000000004 /* Project object */;

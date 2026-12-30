@@ -2,6 +2,7 @@ import MaiACP
 import MaiCoding
 import MaiStandardTools
 import MaiUI
+import MaiTerminalUI
 import MaiWorkspaceUI
 import SwiftUI
 
@@ -15,6 +16,7 @@ struct Workspace: View {
   @State private var page = 0
   @State private var tree: String?
   @State private var repo: WorkspaceGitRepository?
+  @State private var terminal = false
   @State private var newBranch = ""
   @State private var creating = false
 
@@ -53,6 +55,12 @@ struct Workspace: View {
     .navigationTitle((cwd as NSString).lastPathComponent).navigationBarTitleDisplayMode(.inline)
     .toolbar {
       if let connection {
+        Button("Terminal", systemImage: "terminal") { terminal = true }
+          .fullScreenCover(isPresented: $terminal) {
+            if case .remote = connection {
+              TerminalHost(project: scoped)
+            }
+          }
         Menu {
           ForEach(repo?.worktrees ?? []) { entry in
             if entry.canBrowse {
@@ -319,5 +327,29 @@ private struct Commits: View {
       more = result.hasMore
       errorText = ""
     } catch { errorText = error.localizedDescription }
+  }
+}
+
+private struct TerminalHost: View {
+  let project: Project
+  @Environment(Desk.self) private var desk
+  @Environment(\.dismiss) private var dismiss
+  @State private var host: RemoteHostConnection?
+  @State private var failure = ""
+
+  var body: some View {
+    Group {
+      if let host {
+        WorkspaceTerminal(hostID: project.id, endpoint: host.url, name: host.name, cwd: project.cwd) { id in
+          try host.workspace(cwd: project.cwd, resumeID: id)
+        }
+      } else if !failure.isEmpty {
+        Text(failure)
+        Button("Done") { dismiss() }
+      } else { ProgressView() }
+    }.task {
+      do { host = try await desk.host(project) }
+      catch { failure = error.localizedDescription }
+    }
   }
 }
