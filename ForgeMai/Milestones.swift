@@ -8,59 +8,91 @@ struct Milestones: View {
   @Environment(Desk.self) private var desk
   @Environment(\.dismiss) private var dismiss
   @State private var milestones: [Milestone] = []
-  @State private var next: Int?
+  private enum Scope: String, CaseIterable { case open = "Open", closed = "Closed", all = "All" }
+  private enum Order: String, CaseIterable { case newest = "Newest first", due = "Due soonest", title = "Name" }
+  @State private var scope = Scope.open
+  @AppStorage("milestoneOrder") private var order = Order.newest
+  @State private var query = ""
+  @State private var loading = false
+  @State private var offline = false
+  @State private var loaded = false
   @State private var busy = false
   @State private var failure = ""
   @State private var editing: Milestone?
   @State private var creating = false
 
+  private var matches: [Milestone] {
+    milestones.filter { value in
+      (scope == .all || value.closed == (scope == .closed)) &&
+        (query.isEmpty || value.title.localizedCaseInsensitiveContains(query) ||
+          value.description.localizedCaseInsensitiveContains(query) || value.dueDay?.contains(query) == true)
+    }.sorted { a, b in
+      switch order {
+      case .due where a.dueDay != b.dueDay: return (a.dueDay ?? "~") < (b.dueDay ?? "~")
+      case .title where a.title != b.title: return a.title.localizedStandardCompare(b.title) == .orderedAscending
+      default: return a.id > b.id
+      }
+    }
+  }
+
   var body: some View {
     NavigationStack {
-      List {
-        if !failure.isEmpty {
-          Text(failure).foregroundStyle(.red)
-          Button("Retry") { Task { await load(1) } }
-        }
-        if let ticket {
-          Section("Current milestone") {
-            if let current = ticket.milestone {
-              row(milestones.first { $0.id == current.id } ?? current)
-              Button("Remove milestone", role: .destructive) { assign(nil, to: ticket) }
-            } else { Text("None").foregroundStyle(.secondary) }
-          }
-        }
-        ForEach([false, true], id: \.self) { closed in
-          Section(closed ? "Closed" : "Open") {
-            ForEach(milestones.filter { $0.closed == closed }) { milestone in
-              if let ticket {
-                Button { assign(milestone, to: ticket) } label: {
-                  HStack {
-                    row(milestone)
-                    Spacer()
-                    if ticket.milestone?.id == milestone.id { Image(systemName: "checkmark") }
-                  }
-                }
-                .contextMenu { Button("Edit milestone", systemImage: "pencil") { editing = milestone } }
-              } else {
-                Button { editing = milestone } label: { row(milestone) }
+      VStack {
+        Picker("Milestones", selection: $scope) {
+          ForEach(Scope.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+        }.pickerStyle(.segmented).padding(.horizontal)
+        List {
+          if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
+          if let ticket, let current = ticket.milestone {
+            Section("Current milestone") {
+              HStack {
+                row(milestones.first { $0.id == current.id } ?? current)
+                Spacer()
+                Button("Remove", role: .destructive) { assign(nil, to: ticket) }.buttonStyle(.borderless)
               }
             }
           }
+          let visible = matches
+          ForEach(visible) { milestone in
+            Button {
+              if let ticket { assign(milestone, to: ticket) }
+              else { editing = milestone }
+            } label: {
+              HStack {
+                row(milestone)
+                Spacer()
+                if ticket?.milestone?.id == milestone.id { Image(systemName: "checkmark").foregroundStyle(.tint) }
+                if scope == .all && milestone.closed { Text("Closed").font(.caption).foregroundStyle(.secondary) }
+              }.contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .contextMenu { Button("Edit milestone", systemImage: "pencil") { editing = milestone } }
+          }
+          if visible.isEmpty && !loading && failure.isEmpty && !offline {
+            if query.isEmpty { Text("No milestones").foregroundStyle(.secondary) }
+            else { ContentUnavailableView.search(text: query) }
+          }
         }
-        if let next { Button("Load more") { Task { await load(next) } } }
-        if milestones.isEmpty && !busy && failure.isEmpty { Text("No milestones").foregroundStyle(.secondary) }
+        .contentMargins(.top, 0, for: .scrollContent)
+        .modifier(FloatingSearch(text: $query, prompt: "Search milestones"))
+        .disabled(busy)
       }
-      .disabled(busy)
-      .navigationTitle("Milestones").navigationBarTitleDisplayMode(.inline).syncing(busy)
+      .navigationTitle("Milestones").navigationBarTitleDisplayMode(.inline).syncing(busy || (loading && !offline))
+      .offlineIndicator(offline) { await load() }
       .toolbar {
         ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
-        ToolbarItem(placement: .primaryAction) {
+        ToolbarItemGroup(placement: .topBarTrailing) {
+          Menu("Sort milestones", systemImage: "arrow.up.arrow.down") {
+            Picker("Sort", selection: $order) {
+              ForEach(Order.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+          }
           Button("Create milestone", systemImage: "plus") { creating = true }.disabled(busy)
         }
       }
       .sheet(isPresented: $creating) { MilestoneEditor(project: project, item: nil, saved: saved) }
       .sheet(item: $editing) { MilestoneEditor(project: project, item: $0, saved: saved) }
-      .task { await load(1) }
+      .task { if !loaded { await load() } }
     }
   }
 
@@ -89,20 +121,35 @@ struct Milestones: View {
   private func saved(_ value: Milestone) {
     milestones.removeAll { $0.id == value.id }
     milestones.insert(value, at: 0)
+    if creating { scope = .open; query = "" }
     changed()
   }
 
-  private func load(_ page: Int) async {
-    busy = true
-    defer { busy = false }
+  private func load() async {
+    guard !loading else { return }
+    loading = true
+    defer { loading = false }
     do {
-      let result = try await desk.forge(project).milestones(page: page)
-      if page == 1 { milestones = [] }
-      let existing = Set(milestones.map(\.id))
-      milestones += result.items.filter { !existing.contains($0.id) }
-      next = result.hasMore ? page + 1 : nil
+      let forge = try await desk.forge(project)
+      var page = 1
+      var seen = Set<Int>()
+      while true {
+        let result = try await forge.milestones(page: page)
+        try Task.checkCancellation()
+        let batch = result.items.filter { seen.insert($0.id).inserted }
+        let existing = Set(milestones.map(\.id))
+        milestones += batch.filter { !existing.contains($0.id) }
+        guard result.hasMore, !batch.isEmpty else { break }
+        page += 1
+      }
+      loaded = true
+      offline = false
       failure = ""
-    } catch { if !Task.isCancelled { failure = error.localizedDescription } }
+    } catch {
+      guard !Task.isCancelled else { return }
+      offline = connectionLost(error)
+      failure = offline ? "" : error.localizedDescription
+    }
   }
 }
 
