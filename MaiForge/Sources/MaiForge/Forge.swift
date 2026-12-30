@@ -153,15 +153,15 @@ public struct Forge: Sendable {
     return try await Self.request(url, kind: kind, token: token, session: session, method: method, body: body, accept: accept)
   }
 
-  private func validateGitHubCommit(_ sha: String) throws {
-    guard kind == .github else { throw ForgeError.unsupported }
+  private func validateCommit(_ sha: String) throws {
     guard [40, 64].contains(sha.utf8.count), sha.utf8.allSatisfy({
       (48...57).contains($0) || (97...102).contains($0)
     }) else { throw ForgeError.invalidProject }
   }
 
   public func githubCommitAuthors(from sha: String) async throws -> [String: ForgeContributor] {
-    try validateGitHubCommit(sha)
+    guard kind == .github else { throw ForgeError.unsupported }
+    try validateCommit(sha)
     let data = try await send("commits?sha=\(sha)&per_page=50")
     struct Entry: Decodable {
       let sha: String
@@ -175,8 +175,25 @@ public struct Forge: Sendable {
     return authors
   }
 
+  public func commitStats(_ sha: String) async throws -> (added: Int, removed: Int) {
+    try validateCommit(sha)
+    let path = switch kind {
+    case .github: "commits/\(sha)"
+    case .gitlab: "repository/commits/\(sha)?stats=true"
+    case .gitea: "git/commits/\(sha)?stat=true"
+    }
+    struct Response: Decodable {
+      struct Stats: Decodable { let additions: Int; let deletions: Int }
+      let stats: Stats
+    }
+    let data = try await send(path)
+    let stats = try JSONDecoder().decode(Response.self, from: data).stats
+    return (stats.additions, stats.deletions)
+  }
+
   public func githubCommitDiff(_ sha: String) async throws -> String {
-    try validateGitHubCommit(sha)
+    guard kind == .github else { throw ForgeError.unsupported }
+    try validateCommit(sha)
     let data = try await send("commits/\(sha)", accept: "application/vnd.github.diff")
     let patch = String(decoding: data, as: UTF8.self)
     guard patch.isEmpty || patch.hasPrefix("diff --git ") else { throw ForgeError.invalidResponse }

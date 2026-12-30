@@ -29,6 +29,7 @@ struct TicketTimeline: View {
     }
   }
 
+  @State private var counts: [String: LineCounts] = [:]
   @State private var extra: [Source: [Event]] = [:]
   @State private var next: [Source: Int] = [:]
   @State private var failures: [Source: String] = [:]
@@ -99,6 +100,7 @@ struct TicketTimeline: View {
           desk.marks(for: project)[commit.id]?.badge
           Text(commit.author).lineLimit(1)
           if let date = commit.date { RelativeTime(date: date) }
+          if let stats = counts[commit.id] { stats.badge.fixedSize() }
         }.font(.caption).foregroundStyle(.secondary)
       }
       Spacer(minLength: 0)
@@ -109,6 +111,13 @@ struct TicketTimeline: View {
     }.padding(.horizontal, 12)
     .background(desk.marks(for: project)[commit.id]?.tint?.color.opacity(0.09) ?? .clear,
       in: RoundedRectangle(cornerRadius: 10))
+    .task(id: commit.id) {
+      guard counts[commit.id] == nil else { return }
+      counts[commit.id] = try? await desk.recent.read(.commitStats(commit.id), in: project, for: .seconds(600), cost: { _ in 160 }) {
+        let stats = try await desk.forge(project).commitStats(commit.id)
+        return LineCounts(added: stats.added, removed: stats.removed)
+      }
+    }
     .contentShape(Rectangle())
     .contextMenu {
       ItemMarkMenu(project: project, key: commit.id)

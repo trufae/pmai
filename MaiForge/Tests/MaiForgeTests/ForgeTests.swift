@@ -21,6 +21,8 @@ private final class Fixture: URLProtocol {
     case "https://api.github.com/repos/a/b/commits/0123456789012345678901234567890123456789"
       where request.value(forHTTPHeaderField: "Accept") == "application/vnd.github.diff":
       body = "diff --git a/test b/test"
+    case "https://api.github.com/repos/a/b/commits/0123456789012345678901234567890123456789":
+      body = #"{"stats":{"additions":27,"deletions":3,"total":30}}"#
     case "https://api.github.com/repos/a/b/releases?per_page=30&page=1":
       body = #"[{"id":7,"tag_name":"v1","name":"First","body":"Original","draft":false,"prerelease":false,"assets":[]}]"#
     case "https://api.github.com/repos/a/b/releases/7" where request.httpMethod == "GET":
@@ -245,6 +247,13 @@ private func fixture(_ kind: ForgeKind, project: String = "a/b") throws -> Forge
   let profiles = try await fixture(.github).githubCommitAuthors(from: "0123456789012345678901234567890123456789")
   #expect(profiles["b"]?.avatar_url == "https://avatars.githubusercontent.com/u/2")
   #expect(profiles["a"]?.name == "kim")
+}
+
+@Test func commitStats() async throws {
+  let forge = try fixture(.github)
+  let stats = try await forge.commitStats("0123456789012345678901234567890123456789")
+  #expect(stats.added == 27 && stats.removed == 3)
+  await #expect(throws: ForgeError.self) { try await forge.commitStats("../main") }
 }
 
 @Test func githubCommitDiff() async throws {
