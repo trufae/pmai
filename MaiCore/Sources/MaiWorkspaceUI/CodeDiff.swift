@@ -154,7 +154,7 @@ public struct CodeDiff: View {
         ShareLink(item: line.raw)
       }
     if let body = note(file, line) {
-      Text(body).font(.callout).padding(10).frame(width: 300, alignment: .leading)
+      MarkdownBody(text: body, size: 15).padding(10).frame(width: 300, alignment: .leading)
         .background(.blue.opacity(0.12), in: RoundedRectangle(cornerRadius: 12)).padding(8)
         .onTapGesture { select(file, line) }
     }

@@ -1,6 +1,7 @@
 import MaiACP
 import MaiCoding
 import MaiForge
+import MaiUI
 import SwiftUI
 
 struct TicketDetail: View {
@@ -87,7 +88,7 @@ struct TicketDetail: View {
             LabeledContent("Labels", value: item.labels?.isEmpty == false ? (item.labels ?? []).joined(separator: ", ") : "Add labels")
           }
         }
-        Text(item.body).textSelection(.enabled)
+        MarkdownBody(text: item.body)
       }
       if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
       if item.board != .advisories {
@@ -111,7 +112,7 @@ struct TicketDetail: View {
             VStack(alignment: .leading, spacing: 6) {
               Text(note.author).font(.caption.bold()).foregroundStyle(.secondary)
               if let location = note.location { Text(location).font(.caption.monospaced()) }
-              Text(note.body).textSelection(.enabled)
+              MarkdownBody(text: note.body)
             }
           }
           if let next { Button("More comments") { Task { await load(next) } } }

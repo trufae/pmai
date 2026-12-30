@@ -2,24 +2,43 @@ import MaiMarkdown
 import SwiftUI
 
 public struct MarkdownFilePreview: View {
-  private let blocks: [MarkdownBlock]
-  private let size: CGFloat
+  private let content: MarkdownBody
 
   public init(text: String, size: CGFloat) {
-    self.blocks = MarkdownBlockParser.blocks(from: text.replacingOccurrences(of: "\r\n", with: "\n"))
-    self.size = size
+    content = MarkdownBody(text: text, size: size)
   }
 
   public var body: some View {
-    ScrollView {
-      LazyVStack(alignment: .leading, spacing: 14) {
-        ForEach(blocks.indices, id: \.self) { index in block(blocks[index]) }
+    ScrollView { content.padding() }
+  }
+}
+
+public struct MarkdownBody: View {
+  @ScaledMetric private var bodySize: CGFloat = 16
+  private let blocks: [MarkdownBlock]
+  private let fixedSize: CGFloat?
+  private var size: CGFloat { fixedSize ?? bodySize }
+
+  public init(text: String, size: CGFloat? = nil) {
+    self.blocks = MarkdownBlockParser.blocks(from: text.replacingOccurrences(of: "\r\n", with: "\n"))
+    fixedSize = size
+  }
+
+  public var body: some View {
+    Group {
+      if fixedSize != nil {
+        LazyVStack(alignment: .leading, spacing: 12) { content }
+      } else {
+        VStack(alignment: .leading, spacing: 12) { content }
       }
-      .font(.system(size: size))
-      .textSelection(.enabled)
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .padding()
     }
+    .font(.system(size: size))
+    .textSelection(.enabled)
+    .frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  private var content: some View {
+    ForEach(blocks.indices, id: \.self) { index in block(blocks[index]) }
   }
 
   private func inline(_ text: String) -> Text {

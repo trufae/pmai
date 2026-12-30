@@ -1,6 +1,7 @@
 import MaiACP
 import MaiCoding
 import MaiForge
+import MaiUI
 import MaiWorkspaceUI
 import SwiftUI
 
@@ -108,7 +109,7 @@ struct Review: View {
           Button { edited = note } label: {
             VStack(alignment: .leading) {
               Text("\(note.path):\(note.newLine ?? note.oldLine ?? 0)").font(.caption.monospaced())
-              Text(note.body).foregroundStyle(.primary)
+              MarkdownBody(text: note.body).foregroundStyle(.primary)
             }
           }
         }.onDelete { draft.notes.remove(atOffsets: $0) }
@@ -141,7 +142,7 @@ struct Review: View {
     ForEach(values) { reply in
       VStack(alignment: .leading) {
         Text([reply.author, reply.location].compactMap { $0 }.joined(separator: " · ")).font(.caption.bold())
-        Text(reply.body).textSelection(.enabled)
+        MarkdownBody(text: reply.body)
       }
     }
   }
