@@ -51,13 +51,12 @@ private struct OfflineIndicator: ViewModifier {
 
   func body(content: Content) -> some View {
     content
-      .overlay(alignment: .top) {
+      .toolbar {
         if visible && offline {
-          Label("Offline", systemImage: "wifi.slash")
-            .font(.caption.weight(.medium)).foregroundStyle(.orange)
-            .padding(.horizontal, 10).padding(.vertical, 4)
-            .background(.regularMaterial, in: Capsule())
-            .allowsHitTesting(false)
+          ToolbarItem(placement: .topBarLeading) {
+            Image(systemName: "wifi.slash").foregroundStyle(.orange)
+              .accessibilityLabel("Offline").accessibilityHint("Reconnecting automatically")
+          }
         }
       }
       .task(id: offline && phase == .active) {
