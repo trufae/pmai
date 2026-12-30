@@ -11,6 +11,7 @@
 - [Workspaces, branches, and forks](workspaces.md) for the CLI and remote Apple apps.
 - [Project boxes](boxes.md): Docker/Podman workspaces, shared or private settings, and reviewing changes.
 - [PocketMai on iOS](pocketmai.md): sharing conversations, location, voice setup and privacy, and CarPlay.
+- [ForgeMai on iOS](forgemai.md) for pull requests, issues, private reports and remote coding tasks.
 - [PocketMai CarPlay](carplay.md): setup, entitlements, signing, testing, and usage.
 
 ## Models, agents, and context

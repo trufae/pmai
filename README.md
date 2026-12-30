@@ -38,6 +38,7 @@ model, keep conversations by project, and use your workstation from your phone.
 | **PocketMai for GNOME** | Linux | [Build and run](MaiGNOME/README.md) |
 | **pmai for Mac** | Native macOS app | [Releases](https://github.com/trufae/pmai/releases) · [Build guide](doc/mac-app.md) |
 | **PocketMai for iOS** | iPhone and iPad, iOS 18+ | [App Store](https://apps.apple.com/es/app/pocketmai/id6764296742) |
+| **ForgeMai** | iPhone and iPad, iOS 18+ | [Build and connect a repository](doc/forgemai.md) |
 | **PocketMai for Android** | Native Kotlin/Compose app, arm64 | [Download APK](https://trufae.github.io/pmai/downloads/PocketMai-Android.apk) · [Android guide](PocketMaiKotlin/README.md) |
 
 Local models and device features depend on OS and hardware support. See the
