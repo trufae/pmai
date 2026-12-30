@@ -178,7 +178,6 @@ struct TicketLabels: View {
 
   var body: some View {
     List {
-      if busy { ProgressView() }
       if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
       ForEach(labels.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) }) { label in
         Button {
@@ -199,7 +198,7 @@ struct TicketLabels: View {
       }
     }
     .disabled(busy)
-    .navigationTitle("Labels")
+    .navigationTitle("Labels").syncing(busy)
     .bottomSearch(text: $query, prompt: "Find or create a label")
     .task { selected = Set(ticket.labels ?? []); await load() }
     .refreshable { await load() }

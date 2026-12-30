@@ -234,12 +234,12 @@ struct Tasks: View {
               }
             }
           }
-          if busy { ProgressView() }
           if !todoError.isEmpty { Text(todoError).foregroundStyle(.secondary) }
         }
         .disabled(busy)
       }
     }
+    .syncing(busy)
     .navigationTitle(project.title).navigationBarTitleDisplayMode(.inline)
     .confirmationDialog("Delete this to-do from \(project.hostName)?",
       isPresented: Binding(get: { deletion != nil }, set: { if !$0 { deletion = nil } }),

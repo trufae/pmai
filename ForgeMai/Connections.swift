@@ -152,14 +152,13 @@ struct ConnectionBrowser: View {
           }
         }
       }
-      if loading { ProgressView() }
-      else if !error.isEmpty {
+      if !error.isEmpty {
         Text(error).foregroundStyle(.red)
         Button("Retry") { Task { await load(next ?? 1) } }
-      } else if items.isEmpty { Text("No projects available.") }
+      } else if !loading && items.isEmpty { Text("No projects available.") }
       if let next, !loading { Button("Load more") { Task { await load(next) } } }
     }
-    .navigationTitle(connection.name)
+    .navigationTitle(connection.name).syncing(loading)
     .navigationBarTitleDisplayMode(.inline)
     .bottomSearch(text: $query, prompt: machine ? "Search projects" : "Search loaded repositories")
     .toolbar { Button("Done") { close() } }

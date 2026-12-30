@@ -34,7 +34,6 @@ struct Chats: View {
 
   var body: some View {
     List {
-      if loading { ProgressView("Checking pmai history…") }
       if !failure.isEmpty { Text(failure).foregroundStyle(.secondary) }
       if !local.isEmpty {
         Section("ForgeMai") {
@@ -66,6 +65,7 @@ struct Chats: View {
     }
     .navigationTitle(project.cwd.isEmpty ? project.title : (project.cwd as NSString).lastPathComponent).navigationBarTitleDisplayMode(.inline)
     .workspaceSwipes(.chats)
+    .syncing(loading)
     .bottomSearch(text: $query, prompt: "Search conversations")
     .toolbar {
       if !project.hostName.isEmpty {
@@ -147,7 +147,7 @@ private struct SavedChat: View {
   var body: some View {
     Group {
       if let active { RunDetail(project: project, run: active).workspaceSwipes(.chats) }
-      else { ProgressView("Loading conversation…") }
+      else { Color.clear.syncing(true) }
     }
     .onAppear {
       guard active == nil else { return }

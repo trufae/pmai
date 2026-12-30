@@ -62,7 +62,7 @@ struct Workspace: View {
         ContentUnavailableView {
           Label("Host unavailable", systemImage: "wifi.exclamationmark")
         } description: { Text(failure) } actions: { Button("Reconnect") { retry = UUID() } }
-      } else { ProgressView("Opening checkout…") }
+      } else { Color.clear.syncing(true) }
     }
     .navigationTitle((cwd as NSString).lastPathComponent).navigationBarTitleDisplayMode(.inline)
     .toolbar {
@@ -178,7 +178,7 @@ struct Editor: View {
           if preview { MarkdownFilePreview(text: text, size: zoom.size) }
         }
         .simultaneousGesture(zoom.gesture)
-      } else if failure.isEmpty { ProgressView("Loading file…") }
+      } else if failure.isEmpty { Color.clear.syncing(true) }
     }
     .navigationTitle((path as NSString).lastPathComponent).navigationBarTitleDisplayMode(.inline)
     .toolbarBackground(.ultraThinMaterial, for: .navigationBar, .tabBar)
@@ -272,7 +272,7 @@ private struct Changes: View {
           Button("Review with pmai", systemImage: "sparkles") { task = true }.buttonStyle(.bordered)
         }
       } else if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
-      else { ProgressView("Loading changes…") }
+      else { Color.clear.syncing(true) }
     }
     .toolbar { Button("Refresh", systemImage: "arrow.clockwise") { version = UUID() } }
     .navigationDestination(item: $selected) { path in
@@ -296,6 +296,7 @@ private struct Commits: View {
   let head: String?
   @State private var commits: [WorkspaceGitCommit] = []
   @State private var more = false
+  @State private var syncing = false
   @State private var errorText = ""
   var body: some View {
     List {
@@ -311,10 +312,13 @@ private struct Commits: View {
       }
       if more { Button("Load more") { Task { await load() } } }
       if !errorText.isEmpty { Text(errorText) }
-    }.task(id: head) { commits = []; await load() }
+    }.syncing(syncing).task(id: head) { commits = []; await load() }
   }
 
   private func load() async {
+    guard !syncing else { return }
+    syncing = true
+    defer { syncing = false }
     guard let head else { errorText = "No checked-out commit."; return }
     do {
       let result = try await WorkspaceGitCommit.loadPage(head: head, offset: commits.count, on: connection)

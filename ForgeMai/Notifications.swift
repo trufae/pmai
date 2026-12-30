@@ -57,7 +57,6 @@ struct NotificationsView: View {
       } footer: {
         Text("Open issues and pull requests update when you visit this tab or pull to refresh. The first check marks existing items as read.")
       }
-      if loading { ProgressView("Checking projects…") }
       ForEach(projects) { project in
         if let message = failures[project.id] {
           Text("\(project.title) · \(message)").font(.footnote).foregroundStyle(.red)
@@ -95,7 +94,7 @@ struct NotificationsView: View {
         .onAppear { if !entry.read { desk.markRead([entry]) } }
       }
     }
-    .navigationTitle("Notifications")
+    .navigationTitle("Notifications").syncing(loading)
     .bottomSearch(text: $query, prompt: "Search notifications")
     .toolbar {
       Button("Mark visible as read", systemImage: "checkmark.circle") { desk.markRead(entries) }

@@ -53,7 +53,7 @@ struct Review: View {
         if let patch {
           if patch.files.isEmpty { ContentUnavailableView("No diff", systemImage: "doc") }
           else { CodeDiff(patch, note: note, select: select) }
-        } else if loading { ProgressView("Loading diff…") }
+        } else if loading { Color.clear.syncing(true) }
       } else { form }
     }
     .safeAreaInset(edge: .bottom) {

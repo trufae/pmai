@@ -31,8 +31,7 @@ struct ChatSettings: View {
   var body: some View {
     NavigationStack {
       List {
-        if loading { ProgressView("Loading chat settings…") }
-        else if options.isEmpty {
+        if options.isEmpty && !loading {
           if client != nil { Text("This host has no chat settings.") }
           else { Button("Retry") { Task { await connect() } } }
         } else {
@@ -64,7 +63,7 @@ struct ChatSettings: View {
         }
       }
       .disabled(saving)
-      .navigationTitle("Chat settings").navigationBarTitleDisplayMode(.inline)
+      .navigationTitle("Chat settings").syncing(loading).navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .confirmationAction) {
           Button("Done") { dismiss() }.disabled(saving)
@@ -206,11 +205,11 @@ private struct ChatInstructions: View {
             Text(editable ? "Only this conversation changes. Switching agents replaces these instructions." :
               "Update pmai on the host to edit instructions for this chat.")
           }
-        } else if failure.isEmpty { ProgressView("Loading instructions…") }
+        }
         if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
       }
       .disabled(saving)
-      .navigationTitle("System prompt").navigationBarTitleDisplayMode(.inline)
+      .navigationTitle("System prompt").syncing(agent == nil && failure.isEmpty).navigationBarTitleDisplayMode(.inline)
       .interactiveDismissDisabled(saving || (agent != nil && text != agent?.instructions))
       .toolbar {
         ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() }.disabled(saving) }

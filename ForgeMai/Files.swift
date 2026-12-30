@@ -39,7 +39,6 @@ struct Files: View {
 
   var body: some View {
     List {
-      if busy { ProgressView("Updating files…") }
       if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
       ForEach(files.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) }) { entry in
         NavigationLink {
@@ -66,8 +65,8 @@ struct Files: View {
         }
       }
       if let offset, !loading { Button("Load more") { Task { await load(offset) } } }
-      if loading { ProgressView() }
     }
+    .syncing(loading || busy)
     .workspaceSwipes(.code)
     .disabled(busy)
     .toolbar {

@@ -34,6 +34,7 @@ struct Inbox: View {
       queue
     }
     .navigationTitle(project.repo).navigationBarTitleDisplayMode(.inline)
+    .syncing(loading)
     .workspaceSwipes(.inbox)
     .modifier(InboxSearch(text: $query, prompt: "Search loaded \(board.rawValue.lowercased())"))
     .toolbar {
@@ -109,11 +110,10 @@ struct Inbox: View {
               .task(id: item) { await loadCounts(item) }
           } else { link(item) }
         }
-        if loading { ProgressView() }
-        else if !failure.isEmpty {
+        if !failure.isEmpty {
           Text(failure).foregroundStyle(.secondary)
           Button("Retry") { refresh = UUID() }
-        } else if items.isEmpty && next == nil { Text("Nothing here").foregroundStyle(.secondary) }
+        } else if !loading && items.isEmpty && next == nil { Text("Nothing here").foregroundStyle(.secondary) }
         if let next, !loading { Button("Load more") { Task { await load(next) } } }
         if isGHSA && !loading && project.server == ForgeKind.github.defaultServer {
           DisclosureGroup("Missing private advisories?") {
@@ -198,7 +198,7 @@ struct Inbox: View {
     generation = request
     let selected = board
     let requestedState = state
-    if page == 1 { loaded = nil; items = []; counts = [:]; next = nil }
+    if page == 1 && loaded != queueKey { items = []; counts = [:]; next = nil }
     loading = true
     failure = ""
     defer { if generation == request { loading = false } }
@@ -213,7 +213,7 @@ struct Inbox: View {
         result = try await forge.list(selected, page: cursor, state: requestedState)
       }
       guard !Task.isCancelled, generation == request, selected == board, requestedState == state else { return }
-      if page == 1 { loaded = queueKey }
+      if page == 1 { loaded = queueKey; items = []; counts = [:] }
       let ids = Set(items.map(\.id))
       items += result.items.filter { !ids.contains($0.id) }
       next = result.hasMore ? cursor + 1 : nil
