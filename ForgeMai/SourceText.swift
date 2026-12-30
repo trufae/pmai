@@ -54,7 +54,12 @@ struct SourceText: UIViewRepresentable {
     if view.markedTextRange == nil && !view.text.utf8.elementsEqual(text.utf8) {
       view.text = text
       coordinator.paint(view)
-    } else if resize { coordinator.paint(view) }
+    } else if resize {
+      let font = UIFont.monospacedSystemFont(ofSize: size, weight: .regular)
+      view.textStorage.addAttribute(.font, value: font, range: NSRange(location: 0, length: view.textStorage.length))
+      view.typingAttributes[.font] = font
+      view.setNeedsLayout()
+    }
     if view.isEditable != editing { view.isEditable = editing }
     if focus { view.becomeFirstResponder() }
     if !editing && view.isFirstResponder { view.resignFirstResponder() }

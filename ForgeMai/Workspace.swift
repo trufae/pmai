@@ -155,7 +155,7 @@ struct Editor: View {
   @State private var failure = ""
   @State private var discard = false
   @State private var asking = false
-  @State private var size = 14.0
+  private var zoom = TextZoom(14)
   private var dirty: Bool { !text.utf8.elementsEqual(original.utf8) }
 
   var body: some View {
@@ -163,11 +163,11 @@ struct Editor: View {
       if !failure.isEmpty { Text(failure).foregroundStyle(.red).padding().textSelection(.enabled) }
       if version != nil || dirty {
         ZStack {
-          SourceText(text: $text, path: path, size: size, editing: editing && !saving && !preview, line: line)
+          SourceText(text: $text, path: path, size: zoom.size, editing: editing && !saving && !preview, line: line)
             .opacity(preview ? 0 : 1).allowsHitTesting(!preview).accessibilityHidden(preview)
-          if preview { MarkdownFilePreview(text: text, size: size) }
+          if preview { MarkdownFilePreview(text: text, size: zoom.size) }
         }
-        Stepper("Size", value: $size, in: 10...24).labelsHidden()
+        .simultaneousGesture(zoom.gesture)
       } else if failure.isEmpty { ProgressView("Loading file…") }
     }
     .navigationTitle((path as NSString).lastPathComponent).navigationBarTitleDisplayMode(.inline)
