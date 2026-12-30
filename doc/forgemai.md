@@ -134,6 +134,21 @@ and **… → Share** in the file viewer. File links point to the checkout
 commit. Local edits are excluded and unpushed commits must reach GitHub
 before links work.
 
+## Pins and colors
+
+Touch and hold a PR, issue or commit. Choose **Pin** to keep it at the
+top of its list, or **Color** to tint its row. Choose **Unpin** or
+**Color → None** to clear either mark independently. Marks are private
+to this project on this device. They leave shared labels unchanged.
+
+Inbox pins follow the current state and search filters. **Code → Commits**
+includes pinned commits available in the checkout, even from other branches.
+PR timelines keep their chronological order and show the same marks.
+
+Green and red numbers show lines added and removed. History uses the first
+parent for merge commits. The counts appear as they load and stay hidden
+when the host or forge cannot provide them.
+
 ## Notifications, labels and milestones
 
 **Alerts** shows activity across saved projects. Swipe or tap to filter
