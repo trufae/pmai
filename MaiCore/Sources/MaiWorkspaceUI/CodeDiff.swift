@@ -129,6 +129,17 @@ public struct CodeDiff: View {
             .lineLimit(1).truncationMode(.middle)
         }
         Spacer()
+        Menu {
+          Picker("Long lines", selection: $wraps) {
+            Label("Wrap lines", systemImage: "text.wrap").tag(true)
+            Label("Scroll horizontally", systemImage: "arrow.left.and.right").tag(false)
+          }
+        } label: {
+          Label(wraps ? "Wrap" : "Scroll", systemImage: wraps ? "text.wrap" : "arrow.left.and.right")
+            .fixedSize()
+        }
+        .accessibilityLabel("Long lines")
+        .accessibilityValue(wraps ? "Wrap lines" : "Scroll horizontally")
       }.padding(.horizontal).padding(.vertical, 6)
     }
   }
