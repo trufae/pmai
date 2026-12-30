@@ -134,6 +134,8 @@ struct ConnectionBrowser: View {
   @State private var query = ""
   @State private var items: [Project] = []
   @State private var loading = false
+  @State private var offline = false
+  @State private var failedPage = 1
   @State private var error = ""
   @State private var next: Int?
   private var machine: Bool { connection.kind == .machine }
@@ -154,11 +156,11 @@ struct ConnectionBrowser: View {
       }
       if !error.isEmpty {
         Text(error).foregroundStyle(.red)
-        Button("Retry") { Task { await load(next ?? 1) } }
-      } else if !loading && items.isEmpty { Text("No projects available.") }
+      } else if !loading && !offline && items.isEmpty { Text("No projects available.") }
       if let next, !loading { Button("Load more") { Task { await load(next) } } }
     }
-    .navigationTitle(connection.name).syncing(loading)
+    .navigationTitle(connection.name).syncing(loading && !offline && items.isEmpty)
+    .offlineIndicator(offline) { await load(failedPage) }
     .navigationBarTitleDisplayMode(.inline)
     .bottomSearch(text: $query, prompt: machine ? "Search projects" : "Search loaded repositories")
     .toolbar { Button("Done") { close() } }
@@ -201,6 +203,12 @@ struct ConnectionBrowser: View {
         items += result.items.filter { !existing.contains($0) }.map { Project(repo: $0, accountID: connection.id) }
         next = result.hasMore ? page + 1 : nil
       }
-    } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+      offline = false
+    } catch {
+      guard !Task.isCancelled else { return }
+      failedPage = page
+      offline = connectionLost(error)
+      self.error = offline ? "" : error.localizedDescription
+    }
   }
 }
