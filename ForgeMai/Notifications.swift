@@ -92,7 +92,17 @@ struct NotificationsView: View {
           }
         }
         if entries.isEmpty && !loading {
-          ContentUnavailableView("No notifications", systemImage: "bell")
+          if !query.isEmpty {
+            ContentUnavailableView.search(text: query).listRowSeparator(.hidden)
+          } else if unread {
+            ContentUnavailableView {
+              Label("No unread alerts", systemImage: "checkmark.circle")
+            } actions: {
+              Button("Show all alerts") { unread = false }
+            }.listRowSeparator(.hidden)
+          } else {
+            ContentUnavailableView("No alerts yet", systemImage: "bell").listRowSeparator(.hidden)
+          }
         }
         ForEach(entries) { entry in
           NavigationLink(value: entry.id) {
@@ -104,14 +114,18 @@ struct NotificationsView: View {
               }
               VStack(alignment: .leading, spacing: 5) {
                 HStack {
-                  if !entry.read { Image(systemName: "circle.fill").font(.caption2).foregroundStyle(.tint) }
-                  Text(entry.project.title).lineLimit(1)
+                  if !entry.read {
+                    Circle().fill(.tint).frame(width: 7, height: 7).accessibilityLabel("Unread")
+                  }
+                  if projectID == nil { Text(entry.project.title).lineLimit(1) }
+                  else { Text(entry.message).lineLimit(1) }
                   Spacer()
                   RelativeTime(date: entry.date)
                 }.font(.caption).foregroundStyle(.secondary)
                 Text(title(entry)).font(.headline).lineLimit(2)
-                Label(entry.message, systemImage: entry.icon)
-                  .font(.subheadline).foregroundStyle(.tint)
+                if projectID == nil {
+                  Label(entry.message, systemImage: entry.icon).font(.caption).foregroundStyle(.secondary)
+                }
               }.padding(.vertical, 3)
             }
           }
@@ -159,16 +173,17 @@ struct NotificationsView: View {
         Label("Unread only", systemImage: unread ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
       }
       .accessibilityValue(unread ? "On" : "Off")
-      Button("Mark visible as read", systemImage: "checkmark.circle") {
-        pending = entries.filter { !$0.read }
-        confirming = true
-      }
+      if entries.contains(where: { !$0.read }) {
+        Button("Mark visible as read", systemImage: "checkmark.circle") {
+          pending = entries.filter { !$0.read }
+          confirming = true
+        }
         .confirmationDialog("Mark \(pending.count) notifications as read?", isPresented: $confirming,
           titleVisibility: .visible) {
           Button("Mark as read") { desk.markRead(pending); pending = [] }
           Button("Cancel", role: .cancel) { pending = [] }
         }
-        .disabled(!entries.contains { !$0.read })
+      }
     }
     .onChange(of: desk.projects) {
       if let projectID, !desk.projects.contains(where: { $0.id == projectID }) { self.projectID = nil }
