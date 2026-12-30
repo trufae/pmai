@@ -558,6 +558,21 @@ enum WorkTab: Hashable {
   case inbox, code, chats, notifications
 }
 
+struct KeyboardAccessory<Content: View>: View {
+  @State private var visible = false
+  @ViewBuilder let content: (Bool) -> Content
+
+  var body: some View {
+    VStack(spacing: 0) { content(visible) }
+      .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+        visible = true
+      }
+      .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+        visible = false
+      }
+  }
+}
+
 struct Home: View {
   @Environment(Desk.self) private var desk
 
@@ -591,7 +606,12 @@ struct Home: View {
       } else {
         NavigationStack { SettingsView(initial: .connections) }
       }
-      ChatDock()
+      KeyboardAccessory { typing in
+        if typing {
+          // Keep the native tab bar inside the keyboard safe area.
+          Color.clear.frame(height: 4)
+        } else { ChatDock() }
+      }
     }
     .sheet(item: $desk.reopened) { chat in
       TaskComposer(project: chat.project, title: chat.run.record.title, resumed: chat.run, onResult: chat.onResult)
