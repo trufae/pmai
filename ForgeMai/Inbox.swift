@@ -294,7 +294,7 @@ private struct InboxQueue: View {
         }
         if !runs.isEmpty || isGHSA {
           HStack {
-            TicketActivityBadge(runs: runs)
+            TicketActivityBadge(states: runs.map { desk.conversationStatus($0) })
             if isGHSA { Text(item.state).foregroundStyle(.secondary) }
           }.font(.caption.weight(.medium))
         }

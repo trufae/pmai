@@ -24,11 +24,10 @@ extension Desk {
 }
 
 struct TicketActivityBadge: View {
-  let runs: [CodingRun]
-  @Environment(Desk.self) private var desk
+  // Context menu previews have a separate host without the app's Desk environment.
+  let states: [CodingTask.State]
 
   var body: some View {
-    let states = runs.map { desk.conversationStatus($0) }
     let waiting = states.count { $0 == .waiting }
     let running = states.count { $0 == .running }
     if waiting > 0 {
@@ -60,7 +59,7 @@ struct TicketConversations: View {
             VStack(alignment: .leading, spacing: 5) {
               Text(verbatim: String(run.record.prompt.prefix(140))).lineLimit(2)
               HStack {
-                if priority(run) < 2 { TicketActivityBadge(runs: [run]) }
+                if priority(run) < 2 { TicketActivityBadge(states: [desk.conversationStatus(run)]) }
                 else { Text(desk.conversationStatus(run).rawValue) }
                 if let agent = run.record.agent { Text(agent).lineLimit(1) }
                 Spacer()
