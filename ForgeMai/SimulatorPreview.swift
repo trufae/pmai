@@ -130,7 +130,10 @@ struct PreviewReview: View {
   var body: some View {
     NavigationStack {
       if let ticket {
-        if SimulatorPreview.screen == "discussion" {
+        if SimulatorPreview.screen == "prompt" {
+          TaskComposer(project: Project(repo: "example/editor", cwd: "/src/editor", hostName: "Studio"),
+            title: ticket.title, context: ticket.url?.absoluteString, source: SimulatorPreview.diff, pull: ticket, initial: .review)
+        } else if SimulatorPreview.screen == "discussion" {
           TicketDetail(project: SimulatorPreview.project, ticket: ticket) {}
         } else if SimulatorPreview.screen == "edit" {
           TicketForm(project: SimulatorPreview.project, board: .pulls, item: ticket) { _ in }

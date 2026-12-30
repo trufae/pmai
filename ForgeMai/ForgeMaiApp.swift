@@ -519,9 +519,7 @@ struct Credentials: Codable {
           case "project": ProjectForm()
           case "addProject": NavigationStack { AddProject() }
           case "token": ConnectionForm(connection: Connection(kind: .github, name: ""))
-          case "prompt":
-            TaskComposer(project: Project(repo: "example/editor", cwd: "/src/editor", hostName: "Studio"),
-              title: "Keep the cursor visible when switching files", source: SimulatorPreview.diff, initial: .review)
+          case "prompt": PreviewReview()
           default: Home()
           }
         }

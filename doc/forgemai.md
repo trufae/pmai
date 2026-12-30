@@ -262,7 +262,25 @@ sections, adjust the font or tap a source line to save a comment. Long press the
 commit title or pinned filename to jump between files or choose **Wrap** or
 **Scroll** for long lines. Pull down to refresh changes. Choose **Review with AI** in the
 **…** menu or above **Write a review** on the **Review** tab to attach
-the patch to a pmai task. Inspect the result, then use **Use draft** to populate
+the patch to a pmai task. In **New task**, choose **Diff + description** or
+**PR URL only**. URL-only mode sends the link with your prompt and lets
+the agent retrieve the PR if it has access.
+
+For a linked GitHub.com project, **Checkout** controls where pmai runs.
+
+- **Current checkout** keeps the existing files and branch.
+- **New PR worktree** checks out the reviewed commit in a separate folder.
+- **New PR branch** creates a local branch at the PR head and switches the
+  existing checkout after confirmation. Commit or stash local changes first.
+- **Rebase in new worktree** replays the PR commits on the latest remote
+  master, main or PR base branch in a separate folder. A conflict stops
+  the task and leaves the folder available for inspection.
+
+These actions use Git access on the paired host and never push. The checkout
+must have a matching GitHub origin and the host must support workspace Git
+and `run_shell`. Use **… → Open terminal** in the chat to run tests there.
+
+Inspect the result, then use **Use draft** to populate
 the review. Review drafts are local to the project, request and head commit.
 Tap **Write a review** or **Continue review** to choose a decision and
 write a summary. **Import from gsadv** appends the latest unposted review

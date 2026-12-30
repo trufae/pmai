@@ -36,6 +36,9 @@ struct TaskComposer: View {
   @State private var prompt = ""
   @State private var isolate = false
   @State private var includePatch = true
+  @State private var checkout = PullCheckout.current
+  @State private var rebaseTarget = ""
+  @State private var confirmSwitch = false
   @State private var busy = false
   @State private var failure = ""
   @State private var active: CodingRun?
@@ -124,8 +127,12 @@ struct TaskComposer: View {
               if desk.profiles.isEmpty {
                 Label(project.hostName, systemImage: "desktopcomputer").font(.subheadline)
               }
-              Text(project.cwd).font(.caption.monospaced()).foregroundStyle(.secondary)
-              Toggle("New worktree from HEAD", isOn: $isolate)
+              if canPreparePull {
+                checkoutPicker
+              } else {
+                Text(project.cwd).font(.caption.monospaced()).foregroundStyle(.secondary)
+                Toggle("New worktree from HEAD", isOn: $isolate)
+              }
             } else if !providerID.isEmpty {
               Text("Send the prompt and attached text to this provider for a draft. No remote tools.")
                 .font(.footnote).foregroundStyle(.secondary)
@@ -150,7 +157,13 @@ struct TaskComposer: View {
         .toolbar {
           ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(busy) }
           ToolbarItem(placement: .confirmationAction) {
-            Button(busy ? "Starting…" : "Run") { start() }
+            Button(busy ? "Starting…" : "Run") {
+              if canPreparePull && checkout == .branch { confirmSwitch = true }
+              else { start() }
+            }
+              .confirmationDialog("Switch \(project.cwd) to a new PR branch?", isPresented: $confirmSwitch, titleVisibility: .visible) {
+                Button("Switch branch and run") { start() }
+              }
               .disabled(busy || prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
                 (providerID.isEmpty && project.hostName.isEmpty))
           }
@@ -162,6 +175,34 @@ struct TaskComposer: View {
       guard !finished, let run = active ?? resumed else { return }
       desk.minimize(DockedChat(project: project, run: run, onResult: onResult))
     }
+  }
+
+  private var canPreparePull: Bool { pull != nil && project.supportsRemoteGH && providerID.isEmpty }
+
+  private var target: String {
+    if !rebaseTarget.isEmpty { return rebaseTarget }
+    return pull?.baseBranch == "main" ? "main" : "master"
+  }
+
+  @ViewBuilder private var checkoutPicker: some View {
+    Picker("Checkout", selection: $checkout) {
+      ForEach(PullCheckout.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+    }.pickerStyle(.menu)
+    if checkout == .rebase {
+      Picker("Rebase onto", selection: Binding(get: { target }, set: { rebaseTarget = $0 })) {
+        Text("master").tag("master")
+        Text("main").tag("main")
+        if let base = pull?.baseBranch, !["master", "main"].contains(base) { Text(base).tag(base) }
+      }
+    }
+    Group {
+      switch checkout {
+      case .current: Text(verbatim: project.cwd)
+      case .branch: Text("Switch this checkout to a new local branch at the PR head. Requires a clean working directory.")
+      case .worktree: Text("Check out the PR in a separate folder on \(project.hostName).")
+      case .rebase: Text("Replay the PR commits on origin/\(target) in a separate folder. Nothing is pushed.")
+      }
+    }.font(.caption).foregroundStyle(.secondary)
   }
 
   private func finish() {
@@ -190,8 +231,15 @@ struct TaskComposer: View {
         var record = CodingTask(project: project.id, title: name, cwd: project.cwd, prompt: input, context: context, id: draftID)
         record.sessionID = sessionID
         var host: RemoteHostConnection?
-        if providerID.isEmpty { host = try await desk.host(project) }
-        else {
+        if providerID.isEmpty {
+          var remote = try await desk.host(project)
+          if canPreparePull, let pull, checkout != .current {
+            record.cwd = try await checkout.prepare(pull, project: project, host: remote, target: target)
+            remote.cwd = record.cwd
+            desk.recent.invalidate(project)
+          }
+          host = remote
+        } else {
           guard let profile = desk.profiles.first(where: { $0.id == providerID }) else {
             throw JSONRPCError.invalidParams("Select an available profile.")
           }
@@ -204,7 +252,7 @@ struct TaskComposer: View {
         desk.runs.insert(run, at: 0)
         desk.save()
         active = run
-        if let host { run.run(on: host, prompt: input, newWorktree: isolate) }
+        if let host { run.run(on: host, prompt: input, newWorktree: !canPreparePull && isolate) }
       } catch { failure = error.localizedDescription }
     }
   }
