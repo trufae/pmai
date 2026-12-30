@@ -26,6 +26,8 @@ private final class Fixture: URLProtocol {
       body = #"[{"full_name":"a/demo"},{"full_name":"b/demo"}]"#
     case "https://api.github.com/repos/a/b/pulls?state=closed&page=1&per_page=30":
       body = #"[{"number":7,"title":"Declined","state":"closed","merged_at":null},{"number":8,"title":"Landed","state":"closed","merged_at":"2026-01-03T00:00:00Z"}]"#
+    case "https://api.github.com/repos/a/b/pulls/7" where request.httpMethod == "PATCH":
+      body = #"{"number":7,"title":"Updated","body":"New description","additions":14,"deletions":3}"#
     case "https://api.github.com/repos/a/b/pulls/7":
       body = #"{"number":7,"title":"New","head":{"sha":"def"}}"#
     case "https://api.github.com/repos/a/b/issues?state=open&page=1&per_page=30":
@@ -70,6 +72,15 @@ private func fixture(_ kind: ForgeKind, project: String = "a/b") throws -> Forge
   #expect(closed.items.map(\.id) == ["7"])
   #expect(merged.items.map(\.id) == ["8"])
   #expect(merged.items.first?.state == "merged")
+}
+
+@Test func renamePullFromList() async throws {
+  let forge = try fixture(.github)
+  let item = try forge.ticket(["number": 7, "title": "New"], board: .pulls)
+  let updated = try await forge.renamePull(item, title: "Updated")
+  #expect(updated.title == "Updated")
+  #expect(updated.additions == 14 && updated.deletions == 3)
+  await #expect(throws: ForgeError.edited) { _ = try await forge.renamePull(updated, title: "Again") }
 }
 
 @Test func refuseStaleReview() async throws {

@@ -244,6 +244,13 @@ public struct Forge: Sendable {
     return try ticket(object(await send("issues", "POST", fields)), board: confidential ? .advisories : .issues)
   }
 
+  public func renamePull(_ item: Ticket, title: String) async throws -> Ticket {
+    guard item.board == .pulls else { throw ForgeError.unsupported }
+    guard try await detail(item).title == item.title else { throw ForgeError.edited }
+    let response = try await send(route(.pulls, item.id), gitlab ? "PUT" : "PATCH", ["title": title])
+    return try ticket(object(response), board: .pulls)
+  }
+
   public func update(_ item: Ticket, title: String, body: String) async throws {
     guard item.board != .advisories || gitlab else { throw ForgeError.unsupported }
     let current = try await detail(item)

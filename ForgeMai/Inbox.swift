@@ -15,6 +15,7 @@ struct Inbox: View {
   @State private var loading = false
   @State private var failure = ""
   @State private var editing = false
+  @State private var renaming: Ticket?
   @State private var generation = UUID()
   @State private var refresh = UUID()
   @State private var loaded: String?
@@ -56,6 +57,15 @@ struct Inbox: View {
     .sheet(isPresented: $editing) {
       TicketForm(project: project, board: board, item: nil) { _ in refresh = UUID() }
     }
+    .sheet(item: $renaming) { item in
+      TicketForm(project: project, board: .pulls, item: item, titleOnly: true) { updated in
+        if let index = items.firstIndex(where: { $0.id == updated.id }) {
+          if updated.revision != item.revision { counts[item.id] = nil }
+          items[index] = updated
+        }
+      }
+      .presentationDetents([.medium, .large])
+    }
     .onChange(of: board) { query = ""; state = .open }
     .task(id: queueKey) { if loaded != queueKey { await load(1) } }
   }
@@ -78,6 +88,7 @@ struct Inbox: View {
           if item.board == .pulls {
             link(item)
               .contextMenu {
+                Button("Edit title", systemImage: "pencil") { renaming = item }
                 Button("Copy title", systemImage: "doc.on.doc") { UIPasteboard.general.string = item.title }
                 if let url = item.url { ShareLink(item: url) }
               } preview: { preview(item) }
@@ -237,6 +248,7 @@ struct TicketForm: View {
   let project: Project
   let board: Board
   let item: Ticket?
+  var titleOnly = false
   let saved: (Ticket) -> Void
   @Environment(Desk.self) private var desk
   @Environment(\.dismiss) private var dismiss
@@ -265,7 +277,9 @@ struct TicketForm: View {
             TextField("Title", text: $title, axis: .vertical)
             EditorAI(project: project, field: "Title", text: $title)
           }
-          MarkdownEditor(project: project, title: "Description", text: $bodyText, minimum: 180)
+          if !titleOnly {
+            MarkdownEditor(project: project, title: "Description", text: $bodyText, minimum: 180)
+          }
         }
         if isDraft && item == nil {
           Section("Affected package") {
@@ -279,9 +293,10 @@ struct TicketForm: View {
           }
         }
         if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
-        Button(button) { commit() }.disabled(title.isEmpty || (isDraft && bodyText.isEmpty))
+        Button(button) { commit() }.disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+          (titleOnly && title == item?.title) || (isDraft && bodyText.isEmpty))
       }.disabled(busy)
-      .navigationTitle(board == .advisories ? "Private report" : board == .pulls ? "Edit pull request" : "Issue")
+      .navigationTitle(titleOnly ? "Edit title" : board == .advisories ? "Private report" : board == .pulls ? "Edit pull request" : "Issue")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar { Button("Cancel") { dismiss() }.disabled(busy) }
       .interactiveDismissDisabled(busy || title != (item?.title ?? "") || bodyText != (item?.body ?? ""))
@@ -301,7 +316,9 @@ struct TicketForm: View {
       defer { busy = false }
       do {
         let forge = try await desk.forge(project)
-        if let item {
+        if titleOnly, let item {
+          saved(try await forge.renamePull(item, title: title))
+        } else if let item {
           if board == .advisories { try await forge.editDraft(item, title: title, description: bodyText) }
           else { try await forge.update(item, title: title, body: bodyText) }
           saved(item)
