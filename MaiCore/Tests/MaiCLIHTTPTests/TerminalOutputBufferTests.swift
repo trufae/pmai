@@ -748,8 +748,8 @@ func terminalBufferScrollingActivity() throws {
   buffer.configureThinking(.activity)
   buffer.configureToolGroups(true)
   buffer.configureTools(.all)
-  func rows() -> [String] {
-    buffer.visibleTextRows(width: 40, height: 6, pinToolGroups: true).map(\.text)
+  func rows(height: Int = 6) -> [String] {
+    buffer.visibleTextRows(width: 40, height: height, pinToolGroups: true).map(\.text)
   }
   buffer.append("prompt\n")
   buffer.appendTool(call: ToolCall(id: "1", name: "files_read", arguments: .object([:])),
@@ -780,7 +780,7 @@ func terminalBufferScrollingActivity() throws {
   buffer.follow()
   #expect(rows().last == "answer")
   #expect(buffer.toggleActivityFrame(row: 0) == true)
-  let folded = rows()
+  let folded = rows(height: 10)
   #expect(folded.joined().contains("▸ Activity · 2 tool calls · ") && folded.last == "answer")
   #expect(folded.joined().contains("last detail"))
   #expect(!folded.joined().contains("first detail") && !buffer.hasBlockScrollbar)
