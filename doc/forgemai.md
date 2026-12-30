@@ -108,6 +108,23 @@ Gitea omits this queue. Private reports have no automatic model actions.
   UTF-8 files up to 512 KiB. If the file changed on the host, copy your
   edits and reopen it before reconciling changes.
 
+### Remote files
+
+In **Code → Files**, tap **+** to create a file or folder or upload from
+the iOS Files picker. Use the menu beside an entry to rename, move or
+delete it, or save a copy to Files. Enter a relative path such as
+`docs/guide.md` to move and rename in one step. The destination folder
+must already exist. Uploads and downloads support files up to 16 MiB.
+Uploads preserve existing files. Folder deletion includes the contents
+and requires confirmation. Write actions depend on host permissions.
+
+Open a text file and tap **Edit**. File extensions select syntax colors
+for source, configuration, markup and diff files. **Done** leaves editing
+mode with changes still pending. Tap **Save** to write them to the host.
+Markdown opens rendered. Use the code and eye buttons to switch between
+source and preview, including unsaved edits. Opening a line from a diff
+takes you to the source.
+
 ## Modules
 
 `MaiForge` is a standalone Swift package. Run its offline API tests with
