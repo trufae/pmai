@@ -90,15 +90,24 @@ struct TaskComposer: View {
             }
           } header: { Text(title) }
           Section {
-            Picker("Run with", selection: $providerID) {
-              Text("pmai · \(project.hostName)").tag("")
-              ForEach(desk.profiles) { p in Text(p.displayName ?? p.id).tag(p.id) }
+            if !desk.profiles.isEmpty {
+              Picker("Run with", selection: $providerID) {
+                Text(project.hostName.isEmpty ? "Choose a provider" : "pmai · \(project.hostName)").tag("")
+                ForEach(desk.profiles) { p in Text(p.displayName ?? p.id).tag(p.id) }
+              }
             }
-            if providerID.isEmpty {
-              Text(project.cwd).font(.caption.monospaced())
+            if providerID.isEmpty && !project.hostName.isEmpty {
+              if desk.profiles.isEmpty {
+                Label(project.hostName, systemImage: "desktopcomputer").font(.subheadline)
+              }
+              Text(project.cwd).font(.caption.monospaced()).foregroundStyle(.secondary)
               Toggle("New worktree from HEAD", isOn: $isolate)
-            } else {
+            } else if !providerID.isEmpty {
               Text("Send the prompt and attached text to this provider for a draft. No remote tools.")
+                .font(.footnote).foregroundStyle(.secondary)
+            } else if desk.profiles.isEmpty {
+              Text("Link a machine from Code or share a provider from PocketMai to run this task.")
+                .font(.subheadline).foregroundStyle(.secondary)
             }
           }
           DisclosureGroup("Custom action") {
@@ -117,7 +126,8 @@ struct TaskComposer: View {
           ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(busy) }
           ToolbarItem(placement: .confirmationAction) {
             Button(busy ? "Starting…" : "Run") { start() }
-              .disabled(busy || prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+              .disabled(busy || prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+                (providerID.isEmpty && project.hostName.isEmpty))
           }
         }
       }
@@ -170,9 +180,18 @@ struct Tasks: View {
 
   var body: some View {
     List {
+      let runs = desk.runs.filter { $0.record.project == project.id && !$0.record.prompt.isEmpty &&
+        (filter.isEmpty || $0.record.title.localizedCaseInsensitiveContains(filter)) }
+      if runs.isEmpty && filter.isEmpty && project.hostName.isEmpty && desk.profiles.isEmpty {
+        LinkMachine(project: project)
+          .frame(maxWidth: .infinity).listRowSeparator(.hidden)
+      }
+      if !filter.isEmpty && runs.isEmpty && !reading && !offline &&
+        todos?.items.contains(where: { $0.title.localizedCaseInsensitiveContains(filter) }) != true {
+        ContentUnavailableView.search(text: filter).listRowSeparator(.hidden)
+      }
       Section {
-        ForEach(desk.runs.filter { $0.record.project == project.id && !$0.record.prompt.isEmpty &&
-          (filter.isEmpty || $0.record.title.localizedCaseInsensitiveContains(filter)) }) { run in
+        ForEach(runs) { run in
           NavigationLink { RunDetail(project: project, run: run) } label: {
             VStack(alignment: .leading, spacing: 5) {
               Text(run.record.title).font(.headline).lineLimit(2)
@@ -224,7 +243,7 @@ struct Tasks: View {
                 }
               }
             }
-            if todos.canAdd {
+            if todos.canAdd && filter.isEmpty {
               HStack {
                 TextField("Add to-do", text: $todo).onSubmit {
                   if !todo.isEmpty { update(.init(.add, title: todo)) }
@@ -248,7 +267,11 @@ struct Tasks: View {
         Button("Delete", role: .destructive) { update(request) }
       }
     .bottomSearch(text: $filter, prompt: "Search runs and to-dos")
-    .toolbar { Button("New task", systemImage: "plus") { adding = true } }
+    .toolbar {
+      if !project.hostName.isEmpty || !desk.profiles.isEmpty {
+        Button("New task", systemImage: "plus") { adding = true }
+      }
+    }
     .sheet(isPresented: $adding) { TaskComposer(project: project, title: "") }
     .sheet(isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } })) {
       TaskComposer(project: project, title: pending ?? "", source: pending ?? "", initial: .fix)
