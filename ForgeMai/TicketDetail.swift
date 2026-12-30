@@ -92,7 +92,10 @@ struct TicketDetail: View {
       }
       ToolbarItem(placement: .topBarTrailing) {
         Menu {
-          if let url = item.url { Link("Open in browser", destination: url) }
+          if let url = item.url ?? ticket.url {
+            ShareLink(item: url)
+            Link("Open in browser", destination: url)
+          }
           if item.board == .issues || (item.board == .advisories && !isGHSA) {
             Button(toggleTitle) { confirming = true }
           }
