@@ -2,7 +2,8 @@ import Foundation
 
 public struct PullCommit: Identifiable, Sendable {
   public let id: String
-  public let subject: String
+  public let message: String
+  public var subject: String { String(message.prefix { !$0.isNewline }) }
   public let author: String
   public let avatar: String?
   public let date: Date?
@@ -23,7 +24,7 @@ extension Forge {
         let message = (info["message"] ?? info["title"]) as? String else { throw ForgeError.invalidResponse }
       let stamp = info["committed_date"] ?? committer?["date"] ?? author?["date"]
       let link = (row[gitlab ? "web_url" : "html_url"] as? String).flatMap(URL.init(string:))
-      return PullCommit(id: sha, subject: String(message.prefix { !$0.isNewline }),
+      return PullCommit(id: sha, message: message,
         author: (author?["name"] ?? info["author_name"]) as? String ?? profile?.name ?? "",
         avatar: profile?.avatar_url, date: (stamp as? String).flatMap(RepositoryActivity.date),
         url: link?.scheme == "https" ? link : nil)

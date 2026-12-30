@@ -358,6 +358,7 @@ private func fixture(_ kind: ForgeKind, project: String = "a/b") throws -> Forge
   let commits = try await forge.pullCommits(pull)
   let commit = try #require(commits.items.first)
   #expect(commit.subject == "Fix crash")
+  #expect(commit.message == "Fix crash\n\nDetails")
   #expect(commit.author == "Sam")
   #expect(commit.date != nil)
 }

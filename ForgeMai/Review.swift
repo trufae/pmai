@@ -19,6 +19,7 @@ struct Review<Overview: View, More: View>: View {
     var text = ""
     var notes: [Annotation] = []
     var decision: String?
+    var mergeMessage: String?
   }
   @State private var draft = Draft()
   @State private var writing = false
@@ -148,9 +149,9 @@ struct Review<Overview: View, More: View>: View {
 
   private var form: some View {
     Form {
-      if project.kind == .github && item.state == "open", let draft = item.draft,
-        item.nodeID != nil || (!draft && item.baseBranch != nil && item.revision != nil) {
-        PullActions(project: project, item: item, reload: reload)
+      if project.kind == .github && item.state == "open", let isDraft = item.draft,
+        (isDraft && item.nodeID != nil) || (!isDraft && item.baseBranch != nil && item.revision != nil) {
+        PullActions(project: project, item: item, draft: $draft.mergeMessage, active: part == 2, reload: reload)
       }
       Section {
         if writing {
@@ -265,7 +266,7 @@ struct Review<Overview: View, More: View>: View {
         let forge = try await desk.forge(project)
         try await forge.review(item, verdict: verdict, body: draft.text, notes: draft.notes)
         desk.recent.invalidate(project)
-        draft = Draft()
+        draft = Draft(mergeMessage: draft.mergeMessage)
         storeDraft()
         writing = false
         importError = ""

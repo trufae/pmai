@@ -31,6 +31,7 @@ struct TicketDetail: View {
   @State private var editing = false
   @State private var assigning = false
   @State private var confirming = false
+  @State private var converting = false
   @State private var sending = false
   @State private var failure = ""
   @State private var comment = ""
@@ -100,6 +101,18 @@ struct TicketDetail: View {
     .confirmationDialog(toggleTitle, isPresented: $confirming) {
       Button(toggleTitle) { updateState() }
     }
+    .confirmationDialog("Convert #\(item.id) to draft?", isPresented: $converting, titleVisibility: .visible) {
+      Button("Convert to draft") {
+        Task {
+          do {
+            try await desk.forge(project).setPullDraft(item, draft: true)
+            desk.recent.invalidate(project)
+            changed()
+            await load()
+          } catch { desk.failure = error.localizedDescription }
+        }
+      }
+    }
     .sheet(item: $action) { action in
       TaskComposer(project: project, title: item.title, context: item.conversationKey(in: project),
         source: context, initial: action) { comment = $0; part = 0 }
@@ -112,6 +125,9 @@ struct TicketDetail: View {
       if let url = item.url ?? ticket.url {
         ShareLink(item: url)
         Link("Open in browser", destination: url)
+      }
+      if item.board == .pulls && item.state == "open" && item.draft == false && item.nodeID != nil && project.kind == .github {
+        Button("Convert to draft", systemImage: "pencil") { converting = true }
       }
       if item.board == .issues || (item.board == .advisories && !isGHSA) {
         Button(toggleTitle) { confirming = true }
