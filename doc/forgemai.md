@@ -266,7 +266,7 @@ send, since the host may already have applied it.
   The host limits this list to shared paths.
 
 - **Code → Chat** starts a conversation in the displayed checkout, including
-  a selected worktree. **Chats** shows conversations for the exact folder
+  a selected worktree. **Chats → Conversations** shows conversations for the exact folder
   selected in Code. Switch worktrees there to change the chat list. Search
   by title. Each row shows activity when the host reports it, and relative
   times refresh once a minute.
@@ -277,7 +277,7 @@ send, since the host may already have applied it.
   turn ends, send a follow-up when the host releases the session. With
   older hosts, use **Reload remote session** to refresh saved messages.
   Update the pmai host and ForgeMai for live viewing.
-- **Tasks** separates chats, runs and drafts saved on this device from the
+- Swipe left in **Chats** to open **Tasks**. It separates chats, runs and drafts saved on this device from the
   connected machine’s pmai to-dos for the project. Changing a to-do updates
   the list on that machine. Swipe left to delete a local run, stop an active
   run or confirm deletion of a remote to-do. Touch and hold a row for

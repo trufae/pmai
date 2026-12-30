@@ -278,7 +278,6 @@ struct Tasks: View {
     .listStyle(.plain)
     .syncing(reading && todos == nil && !offline)
     .offlineIndicator(offline) { await perform(.init(.list)) }
-    .navigationTitle(project.title).navigationBarTitleDisplayMode(.inline)
     .confirmationDialog("Delete this to-do from \(project.hostName)?",
       isPresented: Binding(get: { deletion != nil }, set: { if !$0 { deletion = nil } }),
       titleVisibility: .visible, presenting: deletion) { request in

@@ -2,7 +2,34 @@ import MaiACP
 import MaiCoding
 import SwiftUI
 
-struct Chats: View {
+struct ChatWorkspace: View {
+  let project: Project
+  let folder: Project
+  private enum Page: String, CaseIterable { case conversations = "Conversations", tasks = "Tasks" }
+  @State private var page = Page.conversations
+
+  var body: some View {
+    VStack {
+      Picker("Chats", selection: $page) {
+        ForEach(Page.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+      }
+      .pickerStyle(.segmented).padding(.horizontal)
+      .subtabSwipes($page, in: Page.allCases)
+      TabView(selection: $page) {
+        Chats(project: folder).tag(Page.conversations)
+        Tasks(project: project).tag(Page.tasks)
+      }
+      .tabViewStyle(.page(indexDisplayMode: .never))
+    }
+    .navigationTitle(page == .tasks || folder.cwd.isEmpty ? project.title : (folder.cwd as NSString).lastPathComponent)
+    .navigationBarTitleDisplayMode(.inline)
+    #if DEBUG && targetEnvironment(simulator)
+    .onAppear { if SimulatorPreview.screen == "tasks" { page = .tasks } }
+    #endif
+  }
+}
+
+private struct Chats: View {
   let project: Project
   @Environment(Desk.self) private var desk
   @State private var sessions: [ACPSessionInfo] = []
@@ -81,8 +108,6 @@ struct Chats: View {
         SavedChat(project: project, session: session)
       }
     }
-    .navigationTitle(project.cwd.isEmpty ? project.title : (project.cwd as NSString).lastPathComponent).navigationBarTitleDisplayMode(.inline)
-    .workspaceSwipes(.chats)
     .syncing(loading && !offline)
     .offlineIndicator(offline) { await load(silent: true) }
     .bottomSearch(text: $query, prompt: "Search conversations")

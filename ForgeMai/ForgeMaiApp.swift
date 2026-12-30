@@ -95,8 +95,7 @@ struct Credentials: Codable {
         snapshot.marks = [project.id: [prefix + "42": ItemMark(pinned: true, tint: .blue),
                                        prefix + "35": ItemMark(tint: .orange)]]
       case "link": tab = .code
-      case "tasks": tab = .tasks
-      case "chats": tab = .chats
+      case "tasks", "chats": tab = .chats
       case "files":
         tab = .code
         let machine = Connection(kind: .machine, name: "Studio")
@@ -450,7 +449,7 @@ struct Credentials: Codable {
 }
 
 enum WorkTab: Hashable {
-  case inbox, code, chats, tasks, notifications
+  case inbox, code, chats, notifications
 }
 
 struct Home: View {
@@ -472,10 +471,9 @@ struct Home: View {
           }
           Tab("Chats", systemImage: "bubble.left.and.bubble.right", value: WorkTab.chats) {
             let folder = chatFolder(project)
-            NavigationStack { Chats(project: folder).modifier(ProjectTools(project: project)) }.id(folder.navigationIdentity)
-          }
-          Tab("Tasks", systemImage: "checklist", value: WorkTab.tasks) {
-            NavigationStack { Tasks(project: project).modifier(ProjectTools(project: project)) }.id(project.navigationIdentity)
+            NavigationStack {
+              ChatWorkspace(project: project, folder: folder).modifier(ProjectTools(project: project))
+            }.id(folder.navigationIdentity)
           }.badge(desk.runs.filter { $0.record.project == project.id && ($0.permission != nil || desk.pending($0).waiting) }.count)
           Tab("Alerts", systemImage: "bell", value: WorkTab.notifications) {
             NavigationStack { NotificationsView().toolbar { settingsButton } }
