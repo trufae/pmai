@@ -275,13 +275,7 @@ private struct InboxQueue: View {
     return HStack(alignment: .top, spacing: 10) {
       ContributorAvatar(project: project, name: item.author, avatar: item.avatar)
       VStack(alignment: .leading, spacing: 5) {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-          Text(item.title).font(.headline).lineLimit(3)
-          if item.board != .advisories {
-            Spacer(minLength: 0)
-            TicketStatus(item: item)
-          }
-        }
+        Text(item.title).font(.headline).lineLimit(3)
         let metadata = HStack(spacing: 7) {
           desk.marks(for: project)[project.markKey(item)]?.badge
           Text(identifier).monospacedDigit().layoutPriority(1)
