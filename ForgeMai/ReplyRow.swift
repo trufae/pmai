@@ -11,10 +11,13 @@ struct MarkdownEditor: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
-      Picker("Markdown", selection: $preview) {
-        Text("Source").tag(false)
-        Text("Preview").tag(true)
-      }.pickerStyle(.segmented)
+      HStack {
+        Picker("Markdown", selection: $preview) {
+          Text("Source").tag(false)
+          Text("Preview").tag(true)
+        }.pickerStyle(.segmented)
+        EditorAI(project: project, field: title, text: $text)
+      }
       if preview {
         if text.isEmpty { Text("Nothing to preview").foregroundStyle(.secondary) }
         else { MarkdownBody(text: text) }

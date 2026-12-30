@@ -154,7 +154,10 @@ struct TicketForm: View {
     NavigationStack {
       Form {
         Section(project.repo) {
-          TextField("Title", text: $title, axis: .vertical)
+          HStack {
+            TextField("Title", text: $title, axis: .vertical)
+            EditorAI(project: project, field: "Title", text: $title)
+          }
           MarkdownEditor(project: project, title: "Description", text: $bodyText, minimum: 180)
         }
         if isDraft && item == nil {

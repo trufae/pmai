@@ -99,7 +99,10 @@ struct Review: View {
             Text($0.rawValue).tag($0)
           }
         }
-        TextField("Review summary", text: $draft.text, axis: .vertical).lineLimit(4...16)
+        HStack {
+          TextField("Review summary", text: $draft.text, axis: .vertical).lineLimit(4...16)
+          EditorAI(project: project, field: "Review summary", text: $draft.text)
+        }
           .onChange(of: draft.text) { if !draft.text.isEmpty { sent = false } }
         if project.kind == .gitlab {
           Text("Submit one line discussion, one general comment or a standalone approval at a time.")

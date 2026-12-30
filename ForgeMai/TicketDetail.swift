@@ -117,7 +117,10 @@ struct TicketDetail: View {
             }
           }
           if let next { Button("More comments") { Task { await load(next) } } }
-          TextField("Write a comment", text: $comment, axis: .vertical).lineLimit(2...12).disabled(sending)
+          HStack {
+            TextField("Write a comment", text: $comment, axis: .vertical).lineLimit(2...12).disabled(sending)
+            EditorAI(project: project, field: "Comment", text: $comment)
+          }.disabled(sending)
           Button("Post comment") { post() }.disabled(comment.isEmpty || sending)
         }
       }
