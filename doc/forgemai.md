@@ -15,6 +15,11 @@ Start away from the screen edge to preserve the Back gesture. Pull down to
 refresh the inbox or discussion. Tap the project title on a main tab to
 switch among pinned, active and recent projects.
 
+Tap the floating magnifier at the bottom right to search or filter a list
+or find text in a job log. Tap the outer **×** to clear the query and
+collapse the field. In Files, Git status and hidden-file settings stay
+active when search closes. A tinted magnifier indicates an active filter.
+
 ## Project details
 
 Tap the project title and choose **Project details**, or use the info button
