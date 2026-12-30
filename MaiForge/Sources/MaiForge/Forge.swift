@@ -29,6 +29,10 @@ public struct Ticket: Identifiable, Hashable, Codable, Sendable {
   public let url: URL?
   public let revision: String?
   public let severity: String?
+  public let labels: [String]?
+  public let createdAt: String?
+  public let updatedAt: String?
+  public let comments: Int?
 }
 
 public struct Reply: Identifiable, Sendable {
@@ -182,7 +186,10 @@ public struct Forge: Sendable {
       body: row[gitlab || advisory ? "description" : "body"] as? String ?? "",
       author: author(row), state: row["state"] as? String ?? "",
       url: url?.scheme == "https" ? url : nil,
-      revision: (head?["sha"] ?? row["sha"]) as? String, severity: row["severity"] as? String)
+      revision: (head?["sha"] ?? row["sha"]) as? String, severity: row["severity"] as? String,
+      labels: row["labels"] as? [String] ?? (row["labels"] as? [Object])?.compactMap { $0["name"] as? String },
+      createdAt: row["created_at"] as? String, updatedAt: row["updated_at"] as? String,
+      comments: row[gitlab ? "user_notes_count" : "comments"] as? Int)
   }
 
   public func list(_ board: Board, page: Int = 1, closed: Bool = false) async throws -> Page<Ticket> {

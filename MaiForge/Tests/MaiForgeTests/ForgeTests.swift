@@ -13,6 +13,8 @@ private final class Fixture: URLProtocol {
     let url = request.url!
     let body: String
     switch url.absoluteString {
+    case "https://api.github.com/repos/a/b/issues/7/labels/needs%20review%2Fui" where request.httpMethod == "DELETE":
+      body = "[]"
     case "https://api.github.com/user/repos?sort=pushed&per_page=100&page=2"
       where request.value(forHTTPHeaderField: "Authorization") == "Bearer fixture":
       body = #"[{"full_name":"a/demo"},{"full_name":"b/demo"}]"#
@@ -78,4 +80,11 @@ private func fixture(_ kind: ForgeKind, project: String = "a/b") throws -> Forge
   let page = try await Forge.githubRepositories(token: "fixture", page: 2, session: URLSession(configuration: config))
   #expect(page.items == ["a/demo", "b/demo"])
   #expect(!page.hasMore)
+}
+
+@Test func removeOnlyChosenPullRequestLabel() async throws {
+  let forge = try fixture(.github)
+  let item = try forge.ticket(["number": 7, "title": "Fix", "labels": [["name": "needs review/ui"]]], board: .pulls)
+  #expect(item.labels == ["needs review/ui"])
+  try await forge.setLabel(RepositoryLabel(id: 1, name: "needs review/ui"), on: item, enabled: false)
 }

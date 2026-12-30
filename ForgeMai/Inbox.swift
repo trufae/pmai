@@ -64,7 +64,7 @@ struct Inbox: View {
   }
 
   private func matches(_ item: Ticket) -> Bool {
-    query.isEmpty || [item.id, item.title, item.author, item.severity ?? "", item.state]
+    query.isEmpty || ([item.id, item.title, item.author, item.severity ?? "", item.state] + (item.labels ?? []))
       .contains { $0.localizedCaseInsensitiveContains(query) }
   }
 
@@ -79,6 +79,9 @@ struct Inbox: View {
         Text(run?.record.state.rawValue ?? item.state).foregroundStyle(.secondary)
       }.font(.caption.weight(.medium))
       Text(item.title).font(.headline).lineLimit(3)
+      if let labels = item.labels, !labels.isEmpty {
+        Label(labels.joined(separator: " · "), systemImage: "tag").font(.caption).foregroundStyle(.tint)
+      }
       HStack {
         Text(item.author)
         Spacer()

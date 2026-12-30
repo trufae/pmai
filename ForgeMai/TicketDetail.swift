@@ -77,6 +77,16 @@ struct TicketDetail: View {
         Text(item.title).font(.title3.bold())
         LabeledContent(item.author, value: item.state)
         if let severity = item.severity { LabeledContent("Severity", value: severity) }
+        if item.board != .advisories {
+          NavigationLink {
+            TicketLabels(project: project, ticket: item) {
+              changed()
+              Task { await load() }
+            }
+          } label: {
+            LabeledContent("Labels", value: item.labels?.isEmpty == false ? (item.labels ?? []).joined(separator: ", ") : "Add labels")
+          }
+        }
         Text(item.body).textSelection(.enabled)
       }
       if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
@@ -144,6 +154,80 @@ struct TicketDetail: View {
         let forge = try await desk.forge(project)
         try await forge.setClosed(!closed, for: item)
         await load()
+        changed()
+      } catch { failure = error.localizedDescription }
+    }
+  }
+}
+
+private struct TicketLabels: View {
+  let project: Project
+  let ticket: Ticket
+  let changed: () -> Void
+  @Environment(Desk.self) private var desk
+  @State private var labels: [RepositoryLabel] = []
+  @State private var selected = Set<String>()
+  @State private var query = ""
+  @State private var busy = false
+  @State private var failure = ""
+
+  var body: some View {
+    List {
+      if busy { ProgressView() }
+      if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
+      ForEach(labels.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) }) { label in
+        Button {
+          update(label)
+        } label: {
+          HStack {
+            Text(label.name)
+            Spacer()
+            if selected.contains(label.name) { Image(systemName: "checkmark") }
+          }
+        }
+      }
+      let name = query.trimmingCharacters(in: .whitespacesAndNewlines)
+      if !name.isEmpty && !labels.contains(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) {
+        Button("Create repository label “\(name)”") {
+          Task { await load(create: name) }
+        }
+      }
+    }
+    .disabled(busy)
+    .navigationTitle("Labels")
+    .searchable(text: $query, prompt: "Find or create a label")
+    .task { selected = Set(ticket.labels ?? []); await load() }
+    .refreshable { await load() }
+  }
+
+  private func load(create name: String? = nil) async {
+    busy = true
+    defer { busy = false }
+    do {
+      let forge = try await desk.forge(project)
+      if let name { try await forge.createLabel(name) }
+      var result: [RepositoryLabel] = []
+      var page = 1
+      while true {
+        let batch = try await forge.labels(page: page)
+        result += batch.items
+        guard batch.hasMore else { break }
+        page += 1
+      }
+      labels = result
+      failure = ""
+    } catch { failure = error.localizedDescription }
+  }
+
+  private func update(_ label: RepositoryLabel) {
+    busy = true
+    Task {
+      defer { busy = false }
+      do {
+        let add = !selected.contains(label.name)
+        try await desk.forge(project).setLabel(label, on: ticket, enabled: add)
+        if add { selected.insert(label.name) } else { selected.remove(label.name) }
+        failure = ""
         changed()
       } catch { failure = error.localizedDescription }
     }
