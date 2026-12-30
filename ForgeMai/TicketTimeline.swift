@@ -167,9 +167,7 @@ struct TicketTimeline: View {
       let entries: [Event]
       let more: Bool
       if source == .commits {
-        let result = try await desk.recent.read(.pullCommits(item.id, item.revision, page), in: project) {
-          try await desk.forge(project).pullCommits(item, page: page)
-        }
+        let result = try await desk.pullCommits(item, project: project, page: page)
         entries = result.items.map(Event.commit)
         more = result.hasMore
       } else {

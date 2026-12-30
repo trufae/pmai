@@ -6,9 +6,15 @@ import MaiWorkspaceUI
 import SwiftUI
 
 extension Desk {
+  func pullCommits(_ item: Ticket, project: Project, page: Int) async throws -> Page<PullCommit> {
+    try await recent.sharedRead(.pullCommits(item.id, item.revision, page), in: project) {
+      try await self.forge(project).pullCommits(item, page: page)
+    }
+  }
+
   func reviewPatch(_ item: Ticket, project: Project) async throws -> WorkspaceChanges {
     guard let revision = item.revision, !revision.isEmpty else { throw ForgeError.changed }
-    return try await recent.read(.patch(item.id, revision, item.updatedAt), in: project,
+    return try await recent.sharedRead(.patch(item.id, revision, item.updatedAt), in: project,
       cost: RecentReads.patchCost) {
         let diff = try await self.forge(project).diff(item)
         return await Task.detached { WorkspaceChanges.parsePatch(diff) }.value

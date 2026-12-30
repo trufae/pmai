@@ -28,9 +28,33 @@ import MaiForge
   }
   private var entries: [Key: Entry] = [:]
   private var generation = UUID()
+  private var pending: [Key: (id: UUID, task: Any)] = [:]
+
+  /// A PR can have several readers before the first response reaches the cache.
+  func sharedRead<T: Sendable>(_ resource: Resource, in project: Project,
+    cost: @escaping (T) -> Int = { _ in 128 * 1024 },
+    fetch: @escaping @MainActor () async throws -> T) async throws -> T {
+    try Task.checkCancellation()
+    let key = Key(project: project.navigationIdentity, resource: resource)
+    let task: Task<T, Error>
+    if let current = pending[key]?.task as? Task<T, Error> {
+      task = current
+    } else {
+      let id = UUID()
+      task = Task { @MainActor in
+        defer { if pending[key]?.id == id { pending[key] = nil } }
+        return try await read(resource, in: project, cost: cost, fetch: fetch)
+      }
+      pending[key] = (id, task)
+    }
+    let value = try await task.value
+    try Task.checkCancellation()
+    return value
+  }
 
   func invalidate(_ project: Project) {
     generation = UUID()
+    pending = pending.filter { $0.key.project.id != project.id }
     // Ticket changes do not change the repository label catalog or account identity.
     entries = entries.filter {
       $0.key.project.id != project.id || $0.key.resource == .labels || $0.key.resource == .githubLogin

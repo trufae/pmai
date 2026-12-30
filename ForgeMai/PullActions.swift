@@ -138,10 +138,7 @@ struct PullActions: View {
     do {
       while true {
         try Task.checkCancellation()
-        let number = page
-        let batch = try await desk.recent.read(.pullCommits(item.id, item.revision, number), in: project) {
-          try await desk.forge(project).pullCommits(item, page: number)
-        }
+        let batch = try await desk.pullCommits(item, project: project, page: page)
         result += batch.items
         if !batch.hasMore || result.count >= 250 { break }
         page += 1
