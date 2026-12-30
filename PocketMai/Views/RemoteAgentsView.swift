@@ -1,6 +1,6 @@
-import AVFoundation
 import MaiACP
 import MaiCore
+import MaiWorkspaceUI
 import Network
 import SwiftUI
 import VisionKit
@@ -292,7 +292,8 @@ struct RemoteAgentConnectionView: View {
         FloatingActionIcon(
           systemImage: "qrcode.viewfinder", accessibilityLabel: "Scan Host QR", isActive: true
         ) {
-          Task { await scan() }
+          error = nil
+          scanning = true
         }
         .disabled(importing || !DataScannerViewController.isSupported)
         .padding(16)
@@ -309,21 +310,13 @@ struct RemoteAgentConnectionView: View {
         }
       }
       .sheet(isPresented: $scanning) {
-        NavigationStack {
-          GatewayQRScanner(
-            onCode: { text in
-              scanning = false
-              apply(text)
-            },
-            onFailure: { message in
-              scanning = false
-              error = message
-            }
-          )
-          .navigationTitle("Scan Host QR")
-          .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button("Cancel") { scanning = false } }
-          }
+        HostQRScanner { text in
+          scanning = false
+          apply(text)
+        } onFailure: { message in
+          scanning = false
+          advanced = true
+          error = message
         }
       }
       .modifier(
@@ -442,22 +435,6 @@ struct RemoteAgentConnectionView: View {
           supportsOpacity: false)
       }
     }
-  }
-
-  private func scan() async {
-    let allowed = await AVCaptureDevice.requestAccess(for: .video)
-    guard allowed else {
-      advanced = true
-      error = "Allow camera access for PocketMai in iOS Settings to scan a host QR."
-      return
-    }
-    guard DataScannerViewController.isAvailable else {
-      advanced = true
-      error = "Camera scanning is currently unavailable. Paste the connection in Advanced instead."
-      return
-    }
-    error = nil
-    scanning = true
   }
 
   private func apply(_ text: String) {
@@ -597,62 +574,5 @@ struct RemoteAgentConnectionView: View {
     try await store.setAgentAccess(agentAccess, for: savedID)
     dismiss()
     onAdded?(savedID)
-  }
-}
-
-private struct GatewayQRScanner: UIViewControllerRepresentable {
-  let onCode: (String) -> Void
-  let onFailure: (String) -> Void
-
-  func makeCoordinator() -> Coordinator { Coordinator(onCode: onCode, onFailure: onFailure) }
-  func makeUIViewController(context: Context) -> DataScannerViewController {
-    let controller = DataScannerViewController(
-      recognizedDataTypes: [.barcode(symbologies: [.qr])],
-      qualityLevel: .balanced, recognizesMultipleItems: false, isGuidanceEnabled: true,
-      isHighlightingEnabled: true)
-    controller.delegate = context.coordinator
-    let coordinator = context.coordinator
-    Task { @MainActor in
-      do { try controller.startScanning() } catch {
-        coordinator.onFailure(error.localizedDescription)
-      }
-    }
-    return controller
-  }
-  func updateUIViewController(_ controller: DataScannerViewController, context: Context) {}
-  static func dismantleUIViewController(
-    _ controller: DataScannerViewController, coordinator: Coordinator
-  ) {
-    controller.stopScanning()
-  }
-  final class Coordinator: NSObject, DataScannerViewControllerDelegate {
-    let onCode: (String) -> Void
-    let onFailure: (String) -> Void
-    var delivered = false
-    init(onCode: @escaping (String) -> Void, onFailure: @escaping (String) -> Void) {
-      self.onCode = onCode
-      self.onFailure = onFailure
-    }
-    func dataScanner(
-      _ scanner: DataScannerViewController,
-      becameUnavailableWithError error: DataScannerViewController.ScanningUnavailable
-    ) {
-      scanner.stopScanning()
-      onFailure(error.localizedDescription)
-    }
-    func dataScanner(
-      _ scanner: DataScannerViewController, didAdd addedItems: [RecognizedItem],
-      allItems: [RecognizedItem]
-    ) {
-      guard !delivered else { return }
-      for case .barcode(let barcode) in addedItems {
-        if let text = barcode.payloadStringValue {
-          delivered = true
-          scanner.stopScanning()
-          onCode(text)
-          return
-        }
-      }
-    }
   }
 }

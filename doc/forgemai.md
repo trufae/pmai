@@ -10,23 +10,23 @@ Device builds need a signing team and a provisioning profile for
 
 1. Open **Projects → +**. Choose GitHub, GitLab or Gitea, enter the HTTPS
    server origin and a repository like `owner/repo`. GitLab subgroups work too.
-2. Paste a token for the selected server, use **Sign in with GitHub**
-   on github.com, or leave the token empty for anonymous reads.
+2. Leave the token blank for public reads, paste an existing personal access
+   token for the selected server, or tap **Create token on GitHub** for github.com.
 3. For coding tasks, run `/remote serve --path .` inside pmai on the
-   workstation. Paste its `pmai-acp://connect/…` link into ForgeMai. Approve
-   the device on the workstation. Use an absolute checkout path or keep the
-   shared folder. Check that the selected repository matches that checkout.
-4. Save the project. You can add the remote later with **Projects → Edit**.
+   workstation. Tap **Scan host QR code** and scan the displayed QR, or paste
+   the `pmai-acp://connect/…` link. Check the host name and use an absolute
+   checkout path or keep the shared folder.
+4. Tap **Save**. If prompted on the workstation, approve ForgeMai with
+   `/remote accept`. You can add the remote later with **Projects → Edit**.
 
-### GitHub sign-in
+### GitHub personal access token
 
-Use the public client ID of a [registered OAuth app](https://github.com/settings/developers)
-with Device Flow enabled. The client ID is remembered on the phone.
-Choose public repositories or include private repositories, copy the displayed
-code, open GitHub, check the permissions and authorize. Return to ForgeMai
-to finish and save the project. No client secret is needed. A token with
-narrower permissions can also be used. To revoke access, use GitHub's
-authorized applications settings.
+**Create token on GitHub** opens GitHub’s [fine-grained token form](https://github.com/settings/personal-access-tokens/new?name=ForgeMai&issues=write&pull_requests=write).
+Choose the repository owner, then **Only select repositories** and pick the
+project. Review the prefilled read and write permissions for issues and pull
+requests. For private advisory drafts, also grant read and write access to
+**Repository security advisories**. Choose **Generate token**, copy the
+token, then return to ForgeMai and tap **Paste**. No app registration is needed.
 
 ### PocketMai providers
 

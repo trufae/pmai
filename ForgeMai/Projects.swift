@@ -2,7 +2,9 @@ import MaiACP
 import MaiCoding
 import MaiCore
 import MaiForge
+import MaiWorkspaceUI
 import SwiftUI
+import VisionKit
 
 struct Projects: View {
   @Environment(Desk.self) private var desk
@@ -59,7 +61,12 @@ struct ProjectForm: View {
   @State private var errorText = ""
   @State private var loading: Bool
   @State private var saving = false
-  @State private var signingIn = false
+  @State private var scanning = false
+
+  private var github: Bool {
+    project.kind == .github && project.server == ForgeKind.github.defaultServer
+  }
+
   private let editing: Bool
 
   init(existing: Project? = nil) {
@@ -81,22 +88,44 @@ struct ProjectForm: View {
             .onChange(of: project.server) { keys.token = "" }
           TextField("owner/repository", text: $project.repo).disabled(editing)
         }
-        Section("Authentication") {
-          if project.kind == .github && project.server == ForgeKind.github.defaultServer {
-            Button("Sign in with GitHub", systemImage: "person.badge.key") { signingIn = true }
+        Section {
+          if github && keys.token.isEmpty {
+            Link("Create token on GitHub", destination: URL(string:
+              "https://github.com/settings/personal-access-tokens/new?name=ForgeMai&issues=write&pull_requests=write")!)
           }
-          SecureField("Access token (optional for public repos)", text: $keys.token)
+          HStack {
+            SecureField("Personal access token", text: $keys.token)
+            if keys.token.isEmpty {
+              PasteButton(payloadType: String.self) { values in
+                keys.token = values.first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+              }
+            }
+          }
           if !keys.token.isEmpty { Button("Clear token", role: .destructive) { keys.token = "" } }
+        } header: { Text("Authentication") } footer: {
+          if github && keys.token.isEmpty {
+            Text("For public reads, leave this blank. To manage issues and pull requests, select the owner and repository on GitHub, generate the token, then paste it here.")
+          } else if keys.token.isEmpty {
+            Text("Optional for public repositories.")
+          }
         }
         Section {
           if let host = keys.host {
             LabeledContent("Paired with", value: host.name)
             Button("Disconnect", role: .destructive) { keys.host = nil; project.cwd = "" }
           }
-          SecureField("Paste pmai-acp:// connection link", text: $link)
+          if DataScannerViewController.isSupported {
+            Button("Scan host QR code", systemImage: "qrcode.viewfinder") { scanning = true }
+          }
+          if let host = try? ACPRemoteConnection.parse(link) {
+            LabeledContent("Ready to pair", value: host.name)
+            Button("Clear connection link") { link = "" }
+          } else {
+            SecureField("Paste pmai-acp:// connection link", text: $link)
+          }
           TextField("Remote checkout (optional)", text: $project.cwd)
         } header: { Text("Remote pmai") } footer: {
-          Text("Run /remote serve --path . in pmai. Paste the connection link, then approve ForgeMai on the host. Leave the path blank to use the shared folder.")
+          Text("Run /remote serve --path . in pmai. Scan the QR code or paste the link. Tap Save, then approve ForgeMai with /remote accept on the host. Leave the path blank to use the shared folder.")
         }
         if saving { ProgressView("Saving project…") }
         if !errorText.isEmpty { Text(errorText).foregroundStyle(.red) }
@@ -111,7 +140,20 @@ struct ProjectForm: View {
         }
       }
       .interactiveDismissDisabled(saving)
-      .sheet(isPresented: $signingIn) { GitHubSignIn(token: $keys.token) }
+      .sheet(isPresented: $scanning) {
+        HostQRScanner { code in
+          scanning = false
+          guard (try? ACPRemoteConnection.parse(code)) != nil else {
+            errorText = "Scan the connection QR code from /remote serve."
+            return
+          }
+          errorText = ""
+          link = code
+        } onFailure: { message in
+          scanning = false
+          errorText = message
+        }
+      }
       .task {
         guard editing else { return }
         do { keys = try await desk.credentials(project); loading = false }
@@ -125,6 +167,7 @@ struct ProjectForm: View {
     Task {
       defer { saving = false }
       do {
+        keys.token = keys.token.trimmingCharacters(in: .whitespacesAndNewlines)
         project.repo = project.repo.trimmingCharacters(in: .whitespacesAndNewlines)
         _ = try Forge(project.kind, server: project.server, project: project.repo)
         if !link.isEmpty {
@@ -141,59 +184,6 @@ struct ProjectForm: View {
         try await desk.put(project, credentials: keys)
         dismiss()
       } catch { errorText = error.localizedDescription }
-    }
-  }
-}
-
-private struct GitHubSignIn: View {
-  @Environment(\.dismiss) private var dismiss
-  @Binding var token: String
-  @AppStorage("githubClientID") private var clientID = ""
-  @State private var includePrivate = false
-  @State private var challenge: GitHubLogin.Challenge?
-  @State private var active = false
-  @State private var errorText = ""
-
-  var body: some View {
-    NavigationStack {
-      Form {
-        Section {
-          TextField("OAuth app client ID", text: $clientID)
-            .textInputAutocapitalization(.never).autocorrectionDisabled()
-          Toggle("Include private repositories", isOn: $includePrivate)
-          Link("GitHub OAuth app settings", destination: URL(string: "https://github.com/settings/developers")!)
-        } footer: { Text("Enable Device Flow for the OAuth app. Never enter a client secret.") }
-        .disabled(active)
-        if let challenge {
-          Section("Enter this code on GitHub") {
-            Text(challenge.code).font(.title.monospaced().bold()).textSelection(.enabled)
-            Button("Copy code") { UIPasteboard.general.string = challenge.code }
-            Link("Open GitHub in browser", destination: challenge.verificationURL)
-            ProgressView("Waiting for authorization…")
-          }
-        } else {
-          Button("Continue with GitHub") { active = true }.disabled(clientID.isEmpty || active)
-        }
-        if !errorText.isEmpty { Text(errorText).foregroundStyle(.red) }
-      }
-      .navigationTitle("Sign in with GitHub").navigationBarTitleDisplayMode(.inline)
-      .toolbar { Button("Cancel") { dismiss() } }
-      .task(id: active) {
-        guard active else { return }
-        do {
-          let login = GitHubLogin(clientID: clientID)
-          let code = try await login.start(privateRepos: includePrivate)
-          challenge = code
-          let value = try await login.authorize(code)
-          try Task.checkCancellation()
-          token = value
-          dismiss()
-        } catch {
-          challenge = nil
-          active = false
-          errorText = error.localizedDescription
-        }
-      }
     }
   }
 }
