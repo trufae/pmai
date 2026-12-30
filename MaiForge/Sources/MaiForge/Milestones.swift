@@ -48,6 +48,15 @@ extension Forge {
     return try milestone(object(await send(path, method, fields)))
   }
 
+  public func setClosed(_ closed: Bool, for milestone: Milestone) async throws -> Milestone {
+    let fields = gitlab ? ["state_event": closed ? "close" : "activate"] : ["state": closed ? "closed" : "open"]
+    return try self.milestone(object(await send("milestones/\(milestone.id)", gitlab ? "PUT" : "PATCH", fields)))
+  }
+
+  public func deleteMilestone(_ milestone: Milestone) async throws {
+    _ = try await send("milestones/\(milestone.id)", "DELETE")
+  }
+
   public func setMilestone(_ value: Milestone?, on item: Ticket) async throws {
     guard item.board != .advisories else { throw ForgeError.unsupported }
     let path = try route(gitlab ? item.board : .issues, item.id)

@@ -18,6 +18,10 @@ private final class Fixture: URLProtocol {
         #"{"description":"Original","stargazers_count":12,"html_url":"https://github.com/a/b"}"#
     case "https://api.github.com/repos/a/b/readme" where request.value(forHTTPHeaderField: "Accept") == "application/vnd.github.raw+json":
       body = "# Hello"
+    case "https://api.github.com/repos/a/b/milestones/3" where request.httpMethod == "PATCH":
+      body = #"{"number":3,"title":"Release","state":"closed"}"#
+    case "https://api.github.com/repos/a/b/milestones/3" where request.httpMethod == "DELETE":
+      body = ""
     case "https://api.github.com/repos/a/b/milestones?state=all&page=1&per_page=30":
       body = #"[{"id":999,"number":3,"title":"Release","due_on":"2027-01-03T23:59:59Z"}]"#
     case "https://api.github.com/repos/a/b/issues/7" where request.httpMethod == "PATCH":
@@ -180,4 +184,12 @@ private func fixture(_ kind: ForgeKind, project: String = "a/b") throws -> Forge
     _ = try await forge.updateDescription("Updated", replacing: "Stale")
   }
   #expect(try await forge.updateDescription("Updated", replacing: info.description).description == "Updated")
+}
+
+@Test func closeAndDeleteMilestoneByNumber() async throws {
+  let forge = try fixture(.github)
+  let release = try #require(try await forge.milestones().items.first)
+  let closed = try await forge.setClosed(true, for: release)
+  #expect(closed.closed)
+  try await forge.deleteMilestone(closed)
 }
