@@ -278,7 +278,11 @@ struct Editor: View {
         original = snapshot
         failure = self.version == nil ? "Saved. Reopen to edit again." : ""
         editing = false
-      } catch { failure = error.localizedDescription }
+      } catch {
+        // A version conflict must reopen the host copy even inside the file cache window.
+        desk.recent.invalidate(project)
+        failure = error.localizedDescription
+      }
     }
   }
 }
