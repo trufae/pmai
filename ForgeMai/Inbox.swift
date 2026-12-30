@@ -15,6 +15,7 @@ struct Inbox: View {
   @State private var loading = false
   @State private var failure = ""
   @State private var editing = false
+  @State private var milestones = false
   @State private var renaming: Ticket?
   @State private var labeling: Ticket?
   @State private var generation = UUID()
@@ -40,6 +41,7 @@ struct Inbox: View {
     .toolbar {
       ToolbarItemGroup(placement: .topBarTrailing) {
         if !isGHSA {
+          Button("Milestones", systemImage: "flag") { milestones = true }
           Menu {
             Picker("State", selection: $state) {
               Text("Open").tag(TicketState.open)
@@ -56,6 +58,7 @@ struct Inbox: View {
         if board != .pulls { Button("New", systemImage: "plus") { editing = true } }
       }
     }
+    .sheet(isPresented: $milestones) { Milestones(project: project) { refresh = UUID() } }
     .sheet(isPresented: $editing) {
       TicketForm(project: project, board: board, item: nil) { _ in refresh = UUID() }
     }
