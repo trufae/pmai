@@ -57,7 +57,7 @@ struct TicketDetail: View {
           Text("Review").tag(2)
         }.pickerStyle(.segmented).padding(.horizontal).padding(.vertical, 6)
           .subtabSwipes($part, in: [0, 1, 2])
-        Review(project: project, item: item, counts: counts, part: $part, overview: overview, more: ticketMenu) {
+        Review(project: project, item: item, counts: counts, part: $part, overview: overview, more: ticketActions) {
           part = 0
           desk.recent.invalidate(project)
           changed()
@@ -81,15 +81,12 @@ struct TicketDetail: View {
           PullTitle(number: item.id, counts: counts)
         }
       }
-      ToolbarItemGroup(placement: .topBarTrailing) {
-        if part == 0 && item.board != .advisories {
+      if item.board != .pulls {
+        ToolbarItem(placement: .topBarTrailing) {
           Menu {
-            ForEach([Shortcut.review, .explain, .fix]) { shortcut in
-              Button(shortcut.rawValue) { action = shortcut }
-            }
-          } label: { Label("Ask pmai", systemImage: "sparkles") }
+            ticketActions
+          } label: { Label("More actions", systemImage: "ellipsis.circle") }
         }
-        if part == 0 { ticketMenu }
       }
     }
     .sheet(isPresented: $assigning) {
@@ -120,19 +117,27 @@ struct TicketDetail: View {
     .task { if detail == nil || !failure.isEmpty { await load(refresh: false) } }
   }
 
-  private var ticketMenu: some View {
-    Menu {
-      if let url = item.url ?? ticket.url {
-        ShareLink(item: url)
-        Link("Open in browser", destination: url)
+  @ViewBuilder private var ticketActions: some View {
+    if part == 0 && item.board != .advisories {
+      Menu("Ask pmai", systemImage: "sparkles") {
+        if item.board == .issues {
+          Button(Shortcut.review.rawValue) { action = .review }
+        }
+        ForEach([Shortcut.explain, .fix]) { shortcut in
+          Button(shortcut.rawValue) { action = shortcut }
+        }
       }
-      if item.board == .pulls && item.state == "open" && item.draft == false && item.nodeID != nil && project.kind == .github {
-        Button("Convert to draft", systemImage: "pencil") { converting = true }
-      }
-      if item.board == .issues || (item.board == .advisories && !isGHSA) {
-        Button(toggleTitle) { confirming = true }
-      }
-    } label: { Label("More actions", systemImage: "ellipsis.circle") }
+    }
+    if let url = item.url ?? ticket.url {
+      ShareLink(item: url)
+      Link("Open in browser", destination: url)
+    }
+    if item.board == .pulls && item.state == "open" && item.draft == false && item.nodeID != nil && project.kind == .github {
+      Button("Convert to draft", systemImage: "pencil") { converting = true }
+    }
+    if item.board == .issues || (item.board == .advisories && !isGHSA) {
+      Button(toggleTitle) { confirming = true }
+    }
   }
 
   private var overview: some View {

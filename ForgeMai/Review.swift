@@ -43,6 +43,7 @@ struct Review<Overview: View, More: View>: View {
   }
   @State private var patch: WorkspaceChanges?
   @State private var action: Shortcut?
+  @State private var reviewRequested = false
   @State private var failure = ""
   @State private var sending = false
   @State private var confirming = false
@@ -63,7 +64,7 @@ struct Review<Overview: View, More: View>: View {
 
   var body: some View {
     VStack(spacing: 0) {
-      if part != 0 && !failure.isEmpty {
+      if !failure.isEmpty {
         Text(failure).font(.footnote).foregroundStyle(.red).padding(10).textSelection(.enabled)
         Button("Reload PR", action: reload)
       }
@@ -86,16 +87,19 @@ struct Review<Overview: View, More: View>: View {
       if part == 1 && patch?.files.isEmpty != false {
         ToolbarItem(placement: .principal) { PullTitle(number: item.id, counts: counts) }
       }
-      if part != 0 {
-        ToolbarItemGroup(placement: .topBarTrailing) {
-          Button("Ask pmai about this diff", systemImage: "sparkles") { action = .review }
-            .disabled(patch == nil || sending)
+      ToolbarItem(placement: .topBarTrailing) {
+        Menu {
+          reviewWithAI
           more
-        }
+        } label: { Label("More actions", systemImage: "ellipsis.circle") }
       }
     }
-    .task(id: part != 0) {
-      if part != 0 && patch == nil { await load() }
+    .syncing(reviewRequested && loading)
+    .task(id: part != 0 || reviewRequested) {
+      if (part != 0 || reviewRequested) && patch == nil { await load() }
+      guard !Task.isCancelled, reviewRequested else { return }
+      reviewRequested = false
+      if patch != nil { action = .review }
     }
     .onChange(of: draft) { storeDraft() }
     .sheet(item: $edited) { note in
@@ -113,6 +117,14 @@ struct Review<Overview: View, More: View>: View {
         source: [item.url?.absoluteString, item.title, item.revision, item.body, patch?.patch]
           .compactMap { $0 }.joined(separator: "\n\n"), initial: action) { append($0) }
     }
+  }
+
+  private var reviewWithAI: some View {
+    Button("Review with AI", systemImage: "sparkles") {
+      if patch != nil { action = .review }
+      else { reviewRequested = true }
+    }
+    .disabled(loading || sending || (part != 0 && patch == nil))
   }
 
   private var hasReview: Bool { !draft.text.isEmpty || !draft.notes.isEmpty }
@@ -165,6 +177,7 @@ struct Review<Overview: View, More: View>: View {
         PullActions(project: project, item: item, draft: $draft.mergeMessage, active: part == 2, patch: patch?.patch, reload: reload)
       }
       Section {
+        reviewWithAI
         if writing {
           reviewEditor
         } else {

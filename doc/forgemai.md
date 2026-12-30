@@ -231,7 +231,7 @@ pull request to preview the description, edit its title or manage labels.
 Open a pull request to see the Markdown description followed by commits,
 comments, reviews and inline feedback in date order. Tap a short commit ID
 to open it or hold it to share its link. The floating reply field stays
-available as you scroll. Use the sparkles menu to ask pmai for help.
+available as you scroll. Choose **Ask pmai** in the **…** menu for help.
 Swipe to move between **Overview**, **Diff** and **Review**. On a wide
 diff, swipe the segmented control to leave horizontal scrolling to the code.
 The bubble count includes inline review comments when GitHub provides them.
@@ -248,8 +248,9 @@ entries offer **Source**.
 Choose **Diff** to see additions in green and removals in red. Filter files, collapse
 sections, adjust the font or tap a source line to save a comment. Long press the PR number,
 commit title or pinned filename to jump between files or choose **Wrap** or
-**Scroll** for long lines. Pull down to refresh changes. The sparkles button in the title bar attaches the patch to a
-pmai task. Inspect the result, then use **Use draft** to populate
+**Scroll** for long lines. Pull down to refresh changes. Choose **Review with AI** in the
+**…** menu or above **Write a review** on the **Review** tab to attach
+the patch to a pmai task. Inspect the result, then use **Use draft** to populate
 the review. Review drafts are local to the project, request and head commit.
 Tap **Write a review** or **Continue review** to choose a decision and
 write a summary. **Import from gsadv** appends the latest unposted review
