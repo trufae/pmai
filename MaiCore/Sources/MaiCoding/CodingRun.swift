@@ -222,7 +222,7 @@ public struct CodingTask: Codable, Identifiable, Sendable {
     if let prompt { record.prompt = prompt }
     let previous = record.state
     mark(.running)
-    operation = Task {
+    operation = Task { [self] in
       do {
         if newWorktree && record.sessionID == nil {
           let workspace = try host.workspace(cwd: record.cwd)
