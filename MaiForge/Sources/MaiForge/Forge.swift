@@ -33,7 +33,7 @@ public struct Ticket: Identifiable, Hashable, Codable, Sendable {
   public let url: URL?
   public let revision: String?
   public let severity: String?
-  public let labels: [String]?
+  public var labels: [String]?
   public let createdAt: String?
   public let updatedAt: String?
   public let comments: Int?

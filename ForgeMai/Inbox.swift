@@ -16,6 +16,7 @@ struct Inbox: View {
   @State private var failure = ""
   @State private var editing = false
   @State private var renaming: Ticket?
+  @State private var labeling: Ticket?
   @State private var generation = UUID()
   @State private var refresh = UUID()
   @State private var loaded: String?
@@ -57,6 +58,17 @@ struct Inbox: View {
     .sheet(isPresented: $editing) {
       TicketForm(project: project, board: board, item: nil) { _ in refresh = UUID() }
     }
+    .sheet(item: $labeling) { item in
+      NavigationStack {
+        TicketLabels(project: project, ticket: item) { names in
+          if let index = items.firstIndex(where: { $0.id == item.id }) { items[index].labels = names }
+        }
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+          ToolbarItem(placement: .confirmationAction) { Button("Done") { labeling = nil } }
+        }
+      }
+    }
     .sheet(item: $renaming) { item in
       TicketForm(project: project, board: .pulls, item: item, titleOnly: true) { updated in
         if let index = items.firstIndex(where: { $0.id == updated.id }) {
@@ -89,6 +101,8 @@ struct Inbox: View {
             link(item)
               .contextMenu {
                 Button("Edit title", systemImage: "pencil") { renaming = item }
+                Button("Edit labels", systemImage: "tag") { labeling = item }
+                Divider()
                 Button("Copy title", systemImage: "doc.on.doc") { UIPasteboard.general.string = item.title }
                 if let url = item.url { ShareLink(item: url) }
               } preview: { preview(item) }

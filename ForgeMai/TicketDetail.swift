@@ -83,7 +83,7 @@ struct TicketDetail: View {
         if let severity = item.severity { LabeledContent("Severity", value: severity) }
         if item.board != .advisories {
           NavigationLink {
-            TicketLabels(project: project, ticket: item) {
+            TicketLabels(project: project, ticket: item) { _ in
               changed()
               Task { await load() }
             }
@@ -165,10 +165,10 @@ struct TicketDetail: View {
   }
 }
 
-private struct TicketLabels: View {
+struct TicketLabels: View {
   let project: Project
   let ticket: Ticket
-  let changed: () -> Void
+  let changed: ([String]) -> Void
   @Environment(Desk.self) private var desk
   @State private var labels: [RepositoryLabel] = []
   @State private var selected = Set<String>()
@@ -233,7 +233,7 @@ private struct TicketLabels: View {
         try await desk.forge(project).setLabel(label, on: ticket, enabled: add)
         if add { selected.insert(label.name) } else { selected.remove(label.name) }
         failure = ""
-        changed()
+        changed(selected.sorted())
       } catch { failure = error.localizedDescription }
     }
   }
