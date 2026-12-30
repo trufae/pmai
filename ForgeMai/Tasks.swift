@@ -181,11 +181,14 @@ struct Tasks: View {
               if !run.record.cwd.isEmpty { Text(run.record.cwd).font(.caption.monospaced()).lineLimit(1) }
             }
           }
-          .swipeActions {
-            if run.busy { Button("Stop", role: .destructive) { run.stop() } }
-            else {
-              Button("Remove", role: .destructive) { desk.forget(run) }
+          .swipeActions { runAction(run) }
+          .contextMenu {
+            Button("Copy prompt", systemImage: "doc.on.doc") { UIPasteboard.general.string = run.record.prompt }
+            if !run.record.result.isEmpty {
+              Button("Copy result", systemImage: "doc.on.clipboard") { UIPasteboard.general.string = run.record.result }
             }
+            Divider()
+            runAction(run)
           }
         }
       } header: {
@@ -236,6 +239,14 @@ struct Tasks: View {
     }
     .task { if !project.hostName.isEmpty { await perform(.init(.list)) } }
     .refreshable { if !project.hostName.isEmpty { await perform(.init(.list)) } }
+  }
+
+  @ViewBuilder private func runAction(_ run: CodingRun) -> some View {
+    if run.busy {
+      Button("Stop", systemImage: "stop.circle", role: .destructive) { run.stop() }
+    } else {
+      Button("Delete local run", systemImage: "trash", role: .destructive) { desk.forget(run) }
+    }
   }
 
   @State private var pending: String?
