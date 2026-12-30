@@ -309,14 +309,24 @@ def pairing_picker(root, config):
         assert json.loads(reply)["result"]["token"] != token
         approved.close()
 
-        send("/remote accept\r")
-        wait("Accept a pairing request")
+        send("/remote\r")
+        wait("Remote connections")
+        wait("Pending requests (1)")
+        send("/pending\r")
         wait("› Chat access · Picker Alpha")
         send("\r")
+        wait("› Keep pending")
+        send("/accept\r")
         wait("Accepted Picker Alpha.")
         _, reply = pending.receive()
         assert json.loads(reply)["result"]["token"] != token
         pending.close()
+        send("/remote\r")
+        wait("Approved clients (2)")
+        send("/stop\r")
+        wait("› Keep running")
+        send("/stop\r")
+        wait("Remote server stopped.")
         send("/quit\r")
         deadline = time.monotonic() + 30
         while process.poll() is None:

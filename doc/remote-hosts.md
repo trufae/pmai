@@ -2,6 +2,13 @@
 
 # Bring your workstation to your phone
 
+In the pmai REPL's buffer mode, type `/remote` to open **Remote connections**.
+Use the arrow keys or type `/` to filter, Enter to select, and Esc to go back.
+You can start or stop sharing, show the QR code, review pairing requests,
+revoke clients, and connect to saved hosts. The start menu shares all indexed
+projects for ACP. Use `/remote serve --path` to limit sharing. In classic mode
+or with piped input, `/remote` prints the same summary as `/remote list`.
+
 Forwiroh is pmai's built-in Iroh transport. In the host's pmai REPL, share a
 project with:
 

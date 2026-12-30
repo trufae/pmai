@@ -4820,7 +4820,7 @@ extension MaiCLI {
         await releaseIfIdle(workspace: workspace)
         return false
       }
-      if let host = remoteShell, modalPrompt(for: session.id) == nil, typed != "/quit",
+      if let host = remoteShell, modalPrompt(for: session.id) == nil, typed != "/quit", typed != "/remote",
         !typed.hasPrefix("/remote ") || typed == "/remote shell off" {
         echoInput()
         if ["exit", "/exit", "/remote shell off"].contains(typed) {
@@ -5634,7 +5634,18 @@ extension MaiCLI {
     private func handleRemote(_ argument: String) async {
       do {
         let isRun = argument.split(whereSeparator: \.isWhitespace).first?.lowercased() == "run"
-        let fields = try shellWords(argument, remainderAfter: isRun ? 2 : .max)
+        var fields = try shellWords(argument, remainderAfter: isRun ? 2 : .max)
+        if fields.isEmpty, canShowPicker {
+          let picker = try await REPLRemotePicker(server: remoteServer.snapshot(), hosts: remoteServer.hosts.hosts(),
+            provider: session.profile.provider.rawValue, shell: remoteShell)
+          guard let selection = await presentDialog({ editor, screen, cancelled in
+            picker.read(editor: editor, screen: screen, cancelled: cancelled)
+          }) else {
+            await releaseIfIdle(workspace: workspace)
+            return
+          }
+          fields = selection
+        }
         let action = fields.first?.lowercased() ?? "list"
         let arguments: [String]
         let hosts = remoteServer.hosts

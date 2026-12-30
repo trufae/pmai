@@ -154,6 +154,7 @@ extension MaiCLI {
     """
 
   static let remoteHelp: String = """
+    /remote                Manage remote connections in buffer mode, or list them in classic mode
     /remote serve          Share all indexed pmai projects over Forwiroh; prints a pairing QR
     /remote serve --protocol openai  Serve OpenAI-compatible chat and audio on localhost:11435
     /remote serve --protocol openai --tools  Include the selected agent's configured tools
