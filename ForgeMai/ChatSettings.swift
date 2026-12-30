@@ -1,0 +1,170 @@
+import MaiACP
+import MaiCore
+import SwiftUI
+
+struct ChatSettings: View {
+  let project: Project
+  let cwd: String
+  let runID: UUID
+  let sessionID: String?
+  let configured: (String, [RemoteSessionOption]) -> Void
+  @Environment(Desk.self) private var desk
+  @Environment(\.dismiss) private var dismiss
+  @State private var client: (any RemoteSessionClient)?
+  @State private var connectedID: String?
+  @State private var options: [RemoteSessionOption] = []
+  @State private var loading = true
+  @State private var saving = false
+  @State private var failure = ""
+  @State private var query = ""
+
+  private var tools: [RemoteSessionOption] {
+    options.filter { $0.category?.hasPrefix("tools/") == true || $0.id.hasPrefix("tools.tool.") }
+  }
+
+  private var toolsEnabled: Bool {
+    options.first { $0.id == "tools.enabled" }?.currentValue.boolValue ?? true
+  }
+
+  var body: some View {
+    NavigationStack {
+      List {
+        if loading { ProgressView("Loading chat settings…") }
+        else if options.isEmpty {
+          if client != nil { Text("This host has no chat settings.") }
+          else { Button("Retry") { Task { await connect() } } }
+        } else {
+          if let agent = options.first(where: { $0.id == "agent" }) {
+            Section {
+              control(agent)
+            } footer: {
+              Text("Switching agents loads the agent’s instructions, model and tools for the next message.")
+            }
+          }
+          Section {
+            ForEach(options.filter { $0.id != "agent" && !$0.id.hasPrefix("tools.") && $0.category?.hasPrefix("tools/") != true }) {
+              control($0)
+            }
+          }
+          Section {
+            ForEach(options.filter { $0.id == "tools.enabled" || $0.id == "tools.review" }) { control($0) }
+            if !tools.isEmpty {
+              NavigationLink {
+                toolList
+              } label: {
+                LabeledContent("Tools", value: String(tools.filter { $0.currentValue.boolValue == true }.count))
+              }.disabled(!toolsEnabled)
+            }
+          }
+        }
+      }
+      .disabled(saving)
+      .navigationTitle("Chat settings").navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .confirmationAction) {
+          Button("Done") { dismiss() }.disabled(saving)
+        }
+      }
+    }
+    .interactiveDismissDisabled(saving)
+    .alert("Chat settings", isPresented: Binding(get: { !failure.isEmpty }, set: { if !$0 { failure = "" } })) {
+      Button("OK") { failure = "" }
+    } message: { Text(failure) }
+    .task { await connect() }
+    .onDisappear {
+      if let client { Task { await client.disconnect() } }
+    }
+  }
+
+  private var toolList: some View {
+    let matches = tools.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) }
+    let groups = Dictionary(grouping: matches) { option in
+      option.category?.hasPrefix("tools/") == true ? String((option.category ?? "").dropFirst(6)) : "Other"
+    }
+    return List {
+      ForEach(groups.keys.sorted(), id: \.self) { group in
+        Section(group) {
+          ForEach(groups[group] ?? []) { option in control(option) }
+        }
+      }
+    }
+    .disabled(saving)
+    .navigationTitle("Tools")
+    .bottomSearch(text: $query, prompt: "Search tools")
+  }
+
+  @ViewBuilder private func control(_ option: RemoteSessionOption) -> some View {
+    if let enabled = option.currentValue.boolValue {
+      Toggle(option.name, isOn: Binding(get: { enabled }, set: { apply(option, .bool($0)) }))
+    } else if let selected = option.currentValue.stringValue, !option.choices.isEmpty {
+      Picker(option.id == "reasoning" ? "Effort" : option.name,
+        selection: Binding(get: { selected }, set: { apply(option, .string($0)) })) {
+        ForEach(option.choices) { choice in Text(choice.name).tag(choice.id) }
+      }
+    }
+  }
+
+  private func connect() async {
+    loading = true
+    defer { loading = false }
+    do {
+      let host = try await desk.host(project)
+      try Task.checkCancellation()
+      let session = try host.makeSession(cwd: cwd, sessionID: connectedID ?? sessionID, resumeID: runID.uuidString)
+      client = session
+      let id = try await session.connect()
+      try Task.checkCancellation()
+      connectedID = id
+      configured(id, [])
+      options = try await session.configurationOptions()
+      configured(id, options)
+    } catch {
+      await client?.disconnect()
+      client = nil
+      if !Task.isCancelled { failure = error.localizedDescription }
+    }
+  }
+
+  private func apply(_ option: RemoteSessionOption, _ value: JSONValue) {
+    guard !saving, let client, let connectedID, option.currentValue != value else { return }
+    saving = true
+    Task {
+      defer { saving = false }
+      do {
+        options = try await client.setConfigurationOption(id: option.id, value: value)
+        configured(connectedID, options)
+      } catch { failure = error.localizedDescription }
+    }
+  }
+}
+
+
+struct ChatControls: View {
+  let project: Project
+  let cwd: String
+  let runID: UUID
+  let sessionID: String?
+  let options: [RemoteSessionOption]
+  let configured: (String, [RemoteSessionOption]) -> Void
+  @State private var showing = false
+
+  private var summary: String {
+    let labels = ["agent", "model", "reasoning"].compactMap { key -> String? in
+      guard let option = options.first(where: { $0.id == key }) else { return nil }
+      return option.choices.first { $0.id == option.currentValue.stringValue }?.name
+    }
+    return labels.isEmpty ? "Chat settings" : labels.joined(separator: " · ")
+  }
+
+  var body: some View {
+    Button { showing = true } label: {
+      Label(summary, systemImage: "slider.horizontal.3")
+        .font(.subheadline).lineLimit(1).truncationMode(.middle)
+    }
+    .accessibilityLabel("Chat settings")
+    .accessibilityValue(summary)
+    .sheet(isPresented: $showing) {
+      ChatSettings(project: project, cwd: cwd, runID: runID, sessionID: sessionID, configured: configured)
+    }
+  }
+}

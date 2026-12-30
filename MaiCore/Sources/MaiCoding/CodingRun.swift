@@ -23,8 +23,8 @@ public struct CodingTask: Codable, Identifiable, Sendable {
   public var failure: String?
   public var updated = Date()
 
-  public init(project: UUID, title: String, cwd: String, prompt: String, context: String? = nil) {
-    id = UUID()
+  public init(project: UUID, title: String, cwd: String, prompt: String, context: String? = nil, id: UUID = UUID()) {
+    self.id = id
     self.project = project
     self.title = title
     self.cwd = cwd
@@ -62,6 +62,14 @@ public struct CodingTask: Codable, Identifiable, Sendable {
   private func mark(_ state: CodingTask.State) {
     record.state = state
     record.updated = Date()
+    save()
+  }
+
+  /// Opening settings can create a session before the first prompt is sent.
+  public func configured(sessionID: String, options: [RemoteSessionOption]) {
+    guard !busy, record.sessionID == nil || record.sessionID == sessionID else { return }
+    record.sessionID = sessionID
+    self.options = options
     save()
   }
 

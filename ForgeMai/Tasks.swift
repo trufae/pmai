@@ -35,6 +35,9 @@ struct TaskComposer: View {
   @State private var failure = ""
   @State private var active: CodingRun?
   @State private var providerID = ""
+  @State private var draftID = UUID()
+  @State private var sessionID: String?
+  @State private var options: [RemoteSessionOption] = []
   @AppStorage("customAction") private var custom = ""
 
   var body: some View {
@@ -46,7 +49,10 @@ struct TaskComposer: View {
         VStack(alignment: .leading, spacing: 12) {
           Label(project.hostName, systemImage: "desktopcomputer").font(.headline)
           Text(project.cwd).font(.caption.monospaced()).foregroundStyle(.secondary)
-          Text("Open Chats to continue a previous conversation.").font(.footnote).foregroundStyle(.secondary)
+          ChatControls(project: project, cwd: project.cwd, runID: draftID, sessionID: sessionID, options: options) {
+            sessionID = $0
+            options = $1
+          }
           if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
           Spacer()
           HStack(alignment: .bottom) {
@@ -129,7 +135,8 @@ struct TaskComposer: View {
     Task {
       defer { busy = false }
       do {
-        var record = CodingTask(project: project.id, title: name, cwd: project.cwd, prompt: input, context: context)
+        var record = CodingTask(project: project.id, title: name, cwd: project.cwd, prompt: input, context: context, id: draftID)
+        record.sessionID = sessionID
         var host: RemoteHostConnection?
         if providerID.isEmpty { host = try await desk.host(project) }
         else {
@@ -286,7 +293,6 @@ struct RunDetail: View {
   @Environment(Desk.self) private var desk
   @Environment(\.dismiss) private var dismiss
   @State private var text = ""
-  @State private var model = ""
 
   var body: some View {
     List {
@@ -338,12 +344,10 @@ struct RunDetail: View {
     .safeAreaInset(edge: .bottom) {
       if !run.busy && !project.hostName.isEmpty {
         VStack {
-          if let option = run.options.first(where: { $0.id == "model" }), !option.choices.isEmpty {
-            Picker("Model", selection: $model) {
-              Text("Host default").tag("")
-              ForEach(option.choices) { Text($0.name).tag($0.id) }
+          ChatControls(project: project, cwd: run.record.cwd, runID: run.id,
+            sessionID: run.record.sessionID, options: run.options) { id, options in
+              run.configured(sessionID: id, options: options)
             }
-          }
           HStack {
             EditorAI(project: project, field: "Follow-up", text: $text).labelStyle(.iconOnly)
             TextField("Follow up with pmai", text: $text, axis: .vertical).lineLimit(1...5)
@@ -359,8 +363,8 @@ struct RunDetail: View {
     Task {
       do {
         let host = try await desk.host(project)
-        run.run(on: host, prompt: prompt, model: prompt == nil || model.isEmpty ? nil : model)
-        text = ""
+        run.run(on: host, prompt: prompt)
+        if prompt != nil { text = "" }
       } catch { desk.failure = error.localizedDescription }
     }
   }
