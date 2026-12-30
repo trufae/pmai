@@ -20,6 +20,8 @@ Tap the floating magnifier at the bottom right to search or filter a list
 or find text in a job log. Tap the outer **×** to clear the query and
 collapse the field. In Files, Git status and hidden-file settings stay
 active when search closes. A tinted magnifier indicates an active filter.
+In paginated lists, scroll to the bottom to fetch the next page or tap
+**Load more**.
 
 ## Project details
 
@@ -123,8 +125,10 @@ Use [Actions read access](https://docs.github.com/en/rest/actions/workflow-jobs)
 for private runs and logs and [Actions write access](https://docs.github.com/en/rest/actions/workflow-runs#re-run-a-job-from-a-workflow-run)
 for retries.
 
-Open a release to read its notes or save an asset to Files. Tap the pencil
-to write Markdown or append generated changes since an optional previous
+Open a release from **Alerts** or **Repository** to see its notes and downloads.
+Share its link from the top right. GitHub assets open a Files picker. GitLab
+and Gitea downloads use the links published with each release. Tap the pencil
+to write Markdown or, on GitHub, append generated changes since an optional previous
 tag. Preview the combined text before saving. Generating notes only updates
 your draft. To save release notes, grant [Contents write access](https://docs.github.com/en/rest/releases/releases#update-a-release).
 
@@ -158,7 +162,8 @@ each repository, excluding drafts. The first check marks them as read.
 Open an entry to see the run or ticket. Tap the title to filter by project
 or use the filter button for **Unread only**. Tap the floating magnifier
 to search. The checkmark asks for confirmation before marking the matching
-notifications as read.
+notifications as read. Touch and hold a row for **Mark as unread**,
+**Mark as read** or **Color**. Alert colors are independent of ticket colors.
 
 Visiting the tab or pulling to refresh checks open issues and pull requests
 in saved repositories. The first check establishes a baseline. Later checks
@@ -172,6 +177,7 @@ by title, number, author, milestone or label. Tap **×** to clear and collapse s
 Open an issue or pull request and tap **Labels**.
 Tap a label to apply or remove it. To create one, enter its name in search,
 choose **Create repository label**, then tap the new label to apply it.
+The label list is cached for ten minutes. Pull down to refresh sooner.
 
 Choose **Repository → … → Milestones** to manage milestones. Tap **+** to create one
 or select a milestone to change its name, description, due date or closed
@@ -198,7 +204,14 @@ Open a pull request to see the Markdown description followed by commits,
 comments, reviews and inline feedback in date order. Tap a short commit ID
 to open it or hold it to share its link. The floating reply field stays
 available as you scroll. Use the sparkles menu to ask pmai for help.
-**Diff** and **Review** remain available above the overview.
+Swipe to move between **Overview**, **Diff** and **Review**. On a wide
+diff, swipe the segmented control to leave horizontal scrolling to the code.
+The bubble count includes inline review comments when GitHub provides them.
+
+Touch and hold a comment to reply. Replies to GitHub inline comments go to
+the original thread. Other replies quote the message in the discussion.
+Choose **React** on GitHub discussion or inline comments to add an emoji.
+Choose the same emoji again to remove your reaction.
 
 Tap **Edit** beside a description or comment to switch between source and
 preview. Server permissions determine which edits you can save. Read-only
@@ -217,6 +230,12 @@ When the head changes, reopen the diff and review the new revision. For
 GitLab, submit one discussion, one comment or a standalone approval at a time.
 GitHub and Gitea support grouped review submissions.
 
+For open GitHub PRs, **Review → Pull request** lets you convert to draft,
+mark ready for review or merge. Check the target branch and head. Squash
+and merge commits support a custom title and message. Rebase preserves
+the individual commit messages. Confirm the selected method to merge.
+If the head or target changes, reload the PR before trying again.
+
 ## Manage issues and advisories
 
 Use the title bar menu to switch between open and closed issues. You can
@@ -228,6 +247,21 @@ GitHub for publication. GitLab **Private** manages confidential issues.
 Gitea omits this queue. Private reports have no automatic model actions.
 
 ## Configure a chat
+
+In **Chats → Conversations**, touch and hold a saved pmai session to pin,
+unpin or delete it on the host. Deletion affects other devices and removes
+the associated local task. Active sessions must finish or stop first.
+Hold a message to quote it in a reply or attach a personal emoji. Chat
+emoji are saved on this device. Tap the emoji to remove it.
+
+In **Settings → App → Chat prompts**, save a name and instructions.
+For example, name a prompt `tests` and enter “Suggest regression tests for
+these edits.” Type `/te` in a new or existing chat, then tap `/tests` to
+insert the text. Edit it before sending.
+
+On hosts that support live input, send another message while a tool runs.
+If another device controls the turn, you can draft a reply and send it
+when that turn ends.
 
 Tap the chat title to open **Chat settings** before sending a message or
 between replies. Opening settings starts or resumes the remote session
@@ -260,7 +294,7 @@ send, since the host may already have applied it.
 
 ## Work on code
 
-- Tap the branch icon in **Code** to see worktrees. Opening this list
+- Tap the branch icon in **Code → Files** or choose **… → Worktrees** in Commits or Changes. Opening this list
   refreshes it. Search by branch, path or commit prefix. A checkmark marks
   the current checkout. Missing and bare checkouts cannot be opened.
   The host limits this list to shared paths.
@@ -317,11 +351,16 @@ staged file shows both icons.
 Touch and hold a changed row for an explanation. Pull down to refresh.
 Git status requires an updated pmai host and a Git checkout.
 
-Tap **+** to create a file or folder or upload from
+Tap **…** in Files to open Terminal, create a file or folder, or upload from
 the iOS Files picker. Touch and hold a file or folder to rename, move or
 delete it. For files, choose **Save to Files** to download a copy. Enter a relative path such as
 `docs/guide.md` to move and rename in one step. The destination folder
 must already exist. Uploads and downloads support files up to 16 MiB.
+Touch and hold a file and choose **Select files**. Tap more files in the
+same folder, then use the bottom bar to save copies together or confirm
+deletion. Each file has the same 16 MiB download limit. Folders are
+excluded from multi-selection.
+
 Uploads preserve existing files. Folder deletion includes the contents
 and requires confirmation. Write actions depend on host permissions.
 
