@@ -118,14 +118,23 @@ choose **Create repository label**, then tap the new label to apply it.
 
 Tap the flag in **Inbox** to manage milestones. Tap **+** to create one
 or select a milestone to change its name, description, due date or closed
-state. Touch and hold a PR or issue and choose **Milestone** to assign,
+state. Open milestones appear newest first by default. Switch to **Closed**
+or **All**, sort by name or due date, or search across pages. Touch and
+hold a milestone to close, reopen or permanently delete it. Deletion asks
+for confirmation. Touch and hold a PR or issue and choose **Milestone** to assign,
 change or remove it. You can also tap **Milestone** in the overview.
 
 ## Review a change
 
-In **Inbox → Pull requests**, use the title bar menu to choose **Open**,
+The Inbox tabs show totals for **PR**, **Issues** and **Adv** when available.
+The selected tab follows its state filter. A trailing **+** indicates a
+partial count. In **Inbox → PR**, use the title bar menu to choose **Open**,
 **Closed** or **Merged**. Closed excludes merged pull requests. Green and
-red counts show lines added and removed when available. Touch and hold a
+red counts show lines added and removed in the list and the PR title bar.
+Activity indicators show linked pmai conversations running or waiting for
+input. Local activity updates immediately. While Inbox is visible, ForgeMai
+checks the host once a minute for activity on linked sessions known to
+this device. Open a conversation from **Overview** or **Review**. Touch and hold a
 pull request to preview the description, edit its title or manage labels.
 
 Choose **View conversation** from the same menu or tap **Comments** in a
@@ -138,8 +147,10 @@ preview. Server permissions determine which edits you can save. Read-only
 entries offer **Source**.
 
 Choose **Diff** to see additions in green and removals in red. Filter files, collapse
-sections, adjust the font or tap a source line to save a comment. **Ask pmai**
-attaches the patch. Inspect the result, then use **Use draft** to populate
+sections, adjust the font or tap a source line to save a comment. Choose
+**Wrap** or **Scroll** next to the file picker to set how long lines display
+across diffs. The sparkles button in the title bar attaches the patch to a
+pmai task. Inspect the result, then use **Use draft** to populate
 the review. Review drafts are local to the project, request and head commit.
 **Import from gsadv** reads matching saved drafts on the paired host.
 
@@ -153,9 +164,9 @@ GitHub and Gitea support grouped review submissions.
 Use the title bar menu to switch between open and closed issues. You can
 create, edit, comment, close and reopen them. Search filters the loaded pages.
 
-GitHub **Advisories** lists repository advisories. Create private drafts
+GitHub **Adv** lists repository advisories. Create private drafts
 with package, severity and version information and edit draft text. Use
-GitHub for publication. GitLab **Confidential** manages confidential issues.
+GitHub for publication. GitLab **Private** manages confidential issues.
 Gitea omits this queue. Private reports have no automatic model actions.
 
 ## Configure a chat
@@ -225,8 +236,9 @@ send, since the host may already have applied it.
 
 In **Code → Files**, use the filter next to search to show all uncommitted
 changes or just one status. Orange marks unstaged edits, green marks staged
-changes, purple marks untracked files and red marks conflicts. A partially
-staged file shows both icons. Folder icons summarize changes inside.
+changes, purple marks untracked files and red marks conflicts. Blue folders
+show status icons for changes inside. A partially
+staged file shows both icons.
 Touch and hold a changed row for an explanation. Pull down to refresh.
 Git status requires an updated pmai host and a Git checkout.
 
