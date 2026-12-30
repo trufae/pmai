@@ -363,3 +363,26 @@ public struct Forge: Sendable {
     _ = try await send(discussion(item), "POST", ["body": body])
   }
 }
+
+extension Forge {
+  // Keep the API credential on the original request. Storage URLs are signed separately.
+  func downloadGitHub(_ path: String, accept: String) async throws -> URL {
+    guard kind == .github, let url = URL(string: root + "/" + path) else { throw ForgeError.unsupported }
+    var request = URLRequest(url: url)
+    request.httpShouldHandleCookies = false
+    request.setValue(accept, forHTTPHeaderField: "Accept")
+    if !token.isEmpty { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
+    for hop in 0...1 {
+      let (file, response) = try await session.download(for: request, delegate: NoRedirect())
+      guard let http = response as? HTTPURLResponse else { throw ForgeError.invalidResponse }
+      if http.statusCode == 200 { return file }
+      try? FileManager.default.removeItem(at: file)
+      guard hop == 0, http.statusCode == 302, let value = http.value(forHTTPHeaderField: "Location"),
+        let location = URL(string: value), location.scheme == "https", location.host != nil,
+        location.user == nil, location.password == nil else { throw ForgeError.http(http.statusCode) }
+      request = URLRequest(url: location, cachePolicy: .reloadIgnoringLocalCacheData)
+      request.httpShouldHandleCookies = false
+    }
+    throw ForgeError.invalidResponse
+  }
+}

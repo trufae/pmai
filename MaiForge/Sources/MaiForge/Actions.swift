@@ -1,0 +1,38 @@
+import Foundation
+
+public struct ActionEntry: Decodable, Identifiable, Sendable {
+  public let id: Int
+  public let name: String?
+  public let display_title: String?
+  public let head_branch: String?
+  public let status: String
+  public let conclusion: String?
+  public let html_url: URL?
+  public let created_at: String?
+  public let started_at: String?
+}
+
+extension Forge {
+  public func actions(run: Int? = nil, page: Int = 1) async throws -> Page<ActionEntry> {
+    guard kind == .github else { throw ForgeError.unsupported }
+    let path = run.map { "runs/\($0)/jobs" } ?? "runs"
+    let data = try await send("actions/\(path)?per_page=30&page=\(max(page, 1))")
+    struct Response: Decodable {
+      let workflow_runs: [ActionEntry]?
+      let jobs: [ActionEntry]?
+      let total_count: Int
+    }
+    let response = try JSONDecoder().decode(Response.self, from: data)
+    guard let items = run == nil ? response.workflow_runs : response.jobs else { throw ForgeError.invalidResponse }
+    return Page(items: items, hasMore: !items.isEmpty && page * 30 < response.total_count)
+  }
+
+  public func retryJob(_ job: Int) async throws {
+    guard kind == .github else { throw ForgeError.unsupported }
+    _ = try await send("actions/jobs/\(job)/rerun", "POST")
+  }
+
+  public func jobLog(_ job: Int) async throws -> URL {
+    try await downloadGitHub("actions/jobs/\(job)/logs", accept: "application/vnd.github+json")
+  }
+}
