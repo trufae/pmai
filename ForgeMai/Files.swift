@@ -71,7 +71,6 @@ struct Files: View {
       }
       if let offset, !loading { Button("Load more") { Task { await load(offset) } } }
       if loading { ProgressView() }
-      Toggle("Show hidden files", isOn: $hidden)
     }
     .disabled(busy)
     .toolbar {
@@ -112,7 +111,7 @@ struct Files: View {
       export = nil
       if case .failure(let error) = result { failure = error.localizedDescription }
     }
-    .searchable(text: $query, prompt: "Filter files")
+    .bottomSearch(text: $query, prompt: "Filter files", hiddenFiles: $hidden)
     .task(id: hidden) { await load(0) }
     .refreshable { await load(0) }
   }
