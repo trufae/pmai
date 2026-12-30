@@ -42,7 +42,7 @@ struct TicketActivityBadge: View {
 struct TicketConversations: View {
   let project: Project
   let item: Ticket
-  let use: (String) -> Void
+  let use: DraftAction
   @State private var opened: CodingRun?
   @Environment(Desk.self) private var desk
 

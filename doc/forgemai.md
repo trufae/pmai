@@ -289,11 +289,14 @@ entries offer **Source**.
 Choose **Diff** to see additions in green and removals in red. Filter files, collapse
 sections, adjust the font or tap a source line to save a comment. Long press the PR number,
 commit title or pinned filename to jump between files or choose **Wrap** or
-**Scroll** for long lines. Pull down to refresh changes. Choose **Review with AI** in the
-**…** menu or above **Write a review** on the **Review** tab to attach
-the patch to a pmai task. In **New task**, choose **Diff + description** or
-**PR URL only**. URL-only mode sends the link with your prompt and lets
-the agent retrieve the PR if it has access.
+**Scroll** for long lines. Pull down to refresh changes.
+
+On **Overview**, the sparkles appear once you start typing a comment.
+They help edit that comment. To review the code, choose **Draft review with AI**
+on the **Review** tab or in the **…** menu. Leave the focus blank to check
+for bugs, regressions and missing tests, or add a specific question. Choose
+**Diff + description** to include the changes. **PR URL only** sends the link
+and relies on the agent having access. Tap **Start** to draft the review.
 
 For a linked GitHub.com project, **Checkout** controls where pmai runs.
 
@@ -309,8 +312,9 @@ These actions use Git access on the paired host and never push. The checkout
 must have a matching GitHub origin and the host must support workspace Git
 and `run_shell`. Use **… → Open terminal** in the chat to run tests there.
 
-Inspect the result, then use **Use draft** to populate
-the review. Review drafts are local to the project, request and head commit.
+Inspect the result, then tap **Add to review** to append it to the local draft.
+In conversations opened from **Overview**, **Use as comment** fills the comment field instead.
+Neither action posts anything. Review drafts are local to the project, request and head commit.
 Tap **Write a review** or **Continue review** to choose a decision and
 write a summary. **Import from gsadv** appends the latest unposted review
 for this PR on the paired host. Check the text and any line comments before
@@ -318,12 +322,12 @@ tapping **Submit review**. For GitLab, submit one discussion, one comment
 or a standalone approval at a time. GitHub and Gitea support grouped reviews.
 
 For open GitHub PRs, choose **Squash** or **Rebase** beside **Merge**
-at the top of **Review**. Squash combines the PR title and commit messages
+below the review editor. Squash combines the PR title and commit messages
 on this device. Edit the text directly. The first line is the subject.
 Rebase preserves the original messages. Use **… → Convert to draft** to
 pause a PR or **Mark ready for review** to reopen it for review.
 
-**Generate with AI** sends the current squash draft, PR summary, a diff
+**Draft commit message** sends the current squash draft, PR summary, a diff
 excerpt and available target-branch guidance from `AGENTS.md` and
 `CONTRIBUTING.md` to the selected provider. You can edit or undo the
 suggestion. For targets other than `main` or `master`, the merge button names the branch.

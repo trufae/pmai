@@ -104,9 +104,14 @@ struct TicketDetail: View {
     }
     .sheet(item: $action) { action in
       TaskComposer(project: project, title: item.title, context: item.conversationKey(in: project),
-        source: item.board == .pulls ? "" : context, pull: item.board == .pulls ? item : nil, initial: action) { comment = $0; part = 0 }
+        source: item.board == .pulls ? "" : context, pull: item.board == .pulls ? item : nil, initial: action,
+        onResult: commentDraft)
     }
     .task { if detail == nil || !failure.isEmpty { await load(refresh: false) } }
+  }
+
+  private var commentDraft: DraftAction {
+    DraftAction(title: "Use as comment") { comment = $0; part = 0 }
   }
 
   @ViewBuilder private var ticketActions: some View {
@@ -174,7 +179,7 @@ struct TicketDetail: View {
           if let next { Button("More comments") { Task { await load(next) } } }
         }
         if item.board != .advisories {
-          TicketConversations(project: project, item: item) { comment = $0 }
+          TicketConversations(project: project, item: item, use: commentDraft)
         }
       }
       .frame(maxWidth: .infinity, alignment: .leading)
@@ -198,7 +203,9 @@ struct TicketDetail: View {
             ReplyPreview(author: replying.author, text: replying.body) { self.replying = nil }
           }
           HStack(spacing: 8) {
-            EditorAI(project: project, field: "Comment", text: $comment).labelStyle(.iconOnly)
+            if item.board != .pulls || !comment.isEmpty {
+              EditorAI(project: project, field: "Comment", text: $comment).labelStyle(.iconOnly)
+            }
             TextField("Write a comment", text: $comment, axis: .vertical)
               .focused($writing).textFieldStyle(.plain).lineLimit(1...8).padding(.vertical, 10)
             Button("Post comment", systemImage: "arrow.up.circle.fill") { post() }

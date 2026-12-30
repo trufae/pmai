@@ -4,7 +4,7 @@ import SwiftUI
 struct DockedChat: Identifiable {
   let project: Project
   let run: CodingRun
-  let onResult: ((String) -> Void)?
+  let onResult: DraftAction?
   var id: UUID { run.id }
 }
 

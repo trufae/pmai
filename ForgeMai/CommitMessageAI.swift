@@ -32,7 +32,7 @@ struct CommitMessageAI: View {
             Text("Send the message, PR summary, diff excerpt and contribution guidelines to the selected provider.")
           }
         } label: {
-          Label("Generate with AI", systemImage: "sparkles")
+          Label("Draft commit message", systemImage: "sparkles")
         }
         .menuOrder(.fixed)
       }

@@ -57,7 +57,7 @@ struct Review<Overview: View, More: View>: View {
   private var preparesMerge: Bool {
     project.kind == .github && item.state == "open" && item.draft == false && item.revision != nil
   }
-  @State private var action: Shortcut?
+  @State private var reviewing = false
   @State private var failure = ""
   @State private var sending = false
   @State private var confirming = false
@@ -128,17 +128,19 @@ struct Review<Overview: View, More: View>: View {
         sent = false
       }
     }
-    .sheet(item: $action) { action in
+    .sheet(isPresented: $reviewing) {
       TaskComposer(project: project, title: item.title, context: item.conversationKey(in: project),
-        source: patch?.patch ?? "", pull: item, initial: action) { append($0) }
+        source: patch?.patch ?? "", pull: item, initial: .review, onResult: reviewDraft)
     }
   }
 
+  private var reviewDraft: DraftAction { DraftAction(title: "Add to review", apply: append) }
+
   private var reviewWithAI: some View {
-    Button("Review with AI", systemImage: "sparkles") {
+    Button("Draft review with AI", systemImage: "sparkles") {
       do {
         try restoreDraft()
-        action = .review
+        reviewing = true
       } catch { failure = error.localizedDescription }
     }.disabled(sending)
   }
@@ -188,12 +190,6 @@ struct Review<Overview: View, More: View>: View {
 
   private var form: some View {
     Form {
-      if project.kind == .github && item.state == "open", let isDraft = item.draft,
-        (isDraft && item.nodeID != nil) || (!isDraft && item.baseBranch != nil && item.revision != nil) {
-        PullActions(project: project, item: item, draft: $draft.mergeMessage,
-          editingMergeMessage: $editingMergeMessage, commits: commits ?? [],
-          commitFailure: commitFailure, patch: patch?.patch, reload: reload)
-      }
       Section {
         reviewWithAI
         if writing {
@@ -223,7 +219,13 @@ struct Review<Overview: View, More: View>: View {
           }
         }.onDelete { draft.notes.remove(atOffsets: $0) }
       }
-      TicketConversations(project: project, item: item, use: append)
+      if project.kind == .github && item.state == "open", let isDraft = item.draft,
+        (isDraft && item.nodeID != nil) || (!isDraft && item.baseBranch != nil && item.revision != nil) {
+        PullActions(project: project, item: item, draft: $draft.mergeMessage,
+          editingMergeMessage: $editingMergeMessage, commits: commits ?? [],
+          commitFailure: commitFailure, patch: patch?.patch, reload: reload)
+      }
+      TicketConversations(project: project, item: item, use: reviewDraft)
     }
     .listSectionSpacing(12)
     .contentMargins(.horizontal, 16, for: .scrollContent)
