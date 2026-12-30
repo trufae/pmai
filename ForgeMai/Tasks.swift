@@ -307,6 +307,9 @@ struct RunDetail: View {
   @State private var text = ""
   @State private var retrying = false
   @State private var followFailure = ""
+  @State private var position = ScrollPosition(edge: .bottom)
+  @State private var awayFromBottom = false
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   private var watchedID: String? {
     phase != .background && !run.busy && !project.hostName.isEmpty ? run.record.sessionID : nil
@@ -358,6 +361,23 @@ struct RunDetail: View {
         }
       }
       .padding(.horizontal, 12).padding(.vertical, 8)
+    }
+    .scrollPosition($position)
+    .onScrollGeometryChange(for: Bool.self) { geometry in
+      geometry.contentSize.height + geometry.contentInsets.bottom
+        - geometry.contentOffset.y - geometry.containerSize.height > 24
+    } action: { _, away in
+      awayFromBottom = away
+    }
+    .overlay(alignment: .bottomTrailing) {
+      if awayFromBottom {
+        Button("Jump to latest message", systemImage: "arrow.down") {
+          withAnimation(reduceMotion ? nil : .snappy) { position.scrollTo(edge: .bottom) }
+        }
+        .labelStyle(.iconOnly).font(.headline)
+        .frame(width: 44, height: 44).contentShape(Circle()).floatingSurface()
+        .padding(.trailing, 16).padding(.bottom, 6)
+      }
     }
     .defaultScrollAnchor(.bottom)
     .defaultScrollAnchor(.top, for: .alignment)
