@@ -15,12 +15,19 @@ public struct DiffRow: View {
     self.minWidth = minWidth
   }
 
+  private var changeColor: Color {
+    switch line.kind {
+    case .addition: .green
+    case .deletion: .red
+    default: .clear
+    }
+  }
+
   private var tint: Color {
     switch line.kind {
     case .fileHeader: .accentColor.opacity(0.10)
     case .hunk: .blue.opacity(0.12)
-    case .addition: .green.opacity(0.16)
-    case .deletion: .red.opacity(0.16)
+    case .addition, .deletion: changeColor.opacity(0.23)
     default: .clear
     }
   }
@@ -28,20 +35,26 @@ public struct DiffRow: View {
   public var body: some View {
     HStack(spacing: 0) {
       if let code = line.code {
-        if numbers {
-          number(line.oldNumber)
-          number(line.newNumber)
+        HStack(spacing: 0) {
+          if numbers {
+            number(line.oldNumber)
+            number(line.newNumber)
+          }
+          Text(String(line.raw.prefix(line.raw.count - code.count))).bold().foregroundStyle(.primary)
         }
-        Text(String(line.raw.prefix(line.raw.count - code.count))).foregroundStyle(.secondary)
+        .padding(.leading, 8).padding(.trailing, 4)
+        .frame(minHeight: numbers ? 25 : 18)
+        .background(changeColor.opacity(0.17))
         Text(SyntaxHighlighter.highlight(code, language: language))
       } else {
-        Text(line.raw).foregroundStyle(line.kind == .fileHeader ? Color.accentColor : .secondary)
+        Text(line.raw).foregroundStyle(line.kind == .fileHeader ? Color.accentColor : .secondary).padding(.leading, 8)
       }
     }
     .fixedSize(horizontal: true, vertical: false)
-    .padding(.horizontal, 8)
+    .padding(.trailing, 8)
     .frame(minWidth: minWidth, maxWidth: .infinity, minHeight: numbers ? 25 : 18, alignment: .leading)
     .background(tint)
+    .overlay(alignment: .leading) { changeColor.frame(width: 3) }
     .contentShape(Rectangle())
   }
 
