@@ -79,6 +79,7 @@ struct Credentials: Codable {
     #if DEBUG && targetEnvironment(simulator)
     if let screen = SimulatorPreview.screen {
       let project = SimulatorPreview.project
+      if screen == "welcome" { return }
       snapshot = Snapshot(projects: [project], current: project.id)
       switch screen {
       case "tasks": tab = .tasks

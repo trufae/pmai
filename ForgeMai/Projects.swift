@@ -48,28 +48,42 @@ struct SettingsView: View {
   @AppStorage("diff.wrapLines") private var wrapDiffs = false
   @AppStorage("files.wrapLines") private var wrapFiles = true
 
+  private var starting: Bool { desk.projects.isEmpty && desk.connections.isEmpty }
+
   var body: some View {
     VStack(spacing: 0) {
-      Picker("Settings", selection: $page) {
-        ForEach(Page.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-      }
-      .pickerStyle(.segmented).padding(.horizontal).padding(.vertical, 8)
-      switch page {
-      case .app: preferences
-      case .connections: connections
-      case .projects: projects
+      if starting {
+        welcome
+      } else {
+        Picker("Settings", selection: $page) {
+          ForEach(Page.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+        }
+        .pickerStyle(.segmented).padding(.horizontal).padding(.vertical, 8)
+        switch page {
+        case .app: preferences
+        case .connections: connections
+        case .projects: projects
+        }
       }
     }
     .navigationDestination(item: $details) { ProjectDetails(project: $0) }
-    .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
+    .navigationTitle(starting ? "" : "Settings").navigationBarTitleDisplayMode(.inline)
     .toolbar {
       ToolbarItem(placement: .topBarLeading) {
-        switch page {
-        case .app: EmptyView()
-        case .connections:
-          Menu("Add connection", systemImage: "plus") { addConnection }
-        case .projects:
-          Button("Add repository manually", systemImage: "plus") { editing = Project() }
+        if starting {
+          NavigationLink { preferences.navigationTitle("App settings") } label: {
+            Label("App settings", systemImage: "gearshape")
+          }
+        } else {
+          switch page {
+          case .app: EmptyView()
+          case .connections:
+            if !desk.connections.isEmpty { Menu("Add connection", systemImage: "plus") { addConnection } }
+          case .projects:
+            if !desk.projects.isEmpty {
+              Button("Add repository manually", systemImage: "plus") { editing = Project() }
+            }
+          }
         }
       }
     }
@@ -92,6 +106,46 @@ struct SettingsView: View {
           Task { do { try await desk.remove(project) } catch { desk.failure = error.localizedDescription } }
         }
       }
+  }
+
+  private var welcome: some View {
+    ScrollView {
+      VStack(spacing: 24) {
+        VStack(spacing: 10) {
+          if let icon = UIImage(named: "AppIcon60x60") {
+            Image(uiImage: icon).resizable().frame(width: 76, height: 76)
+              .clipShape(RoundedRectangle(cornerRadius: 17)).accessibilityHidden(true)
+          }
+          Text("ForgeMai").font(.largeTitle.bold())
+          Text("Choose how to open your first project.").foregroundStyle(.secondary)
+        }.multilineTextAlignment(.center)
+        VStack(spacing: 12) {
+          startOption("Pair a pmai machine", "Scan a QR code to work with files, chats and tasks.", "qrcode.viewfinder") {
+            connecting = Connection(kind: .machine, name: "")
+          }
+          startOption("Connect GitHub", "Use a token to browse repositories, issues and pull requests.", "key") {
+            connecting = Connection(kind: .github, name: "")
+          }
+          startOption("Open a repository", "Enter a GitHub, GitLab or Gitea project by name.", "folder") {
+            editing = Project()
+          }
+        }
+      }.frame(maxWidth: 480).padding(.horizontal, 20).padding(.vertical, 30)
+        .frame(maxWidth: .infinity)
+    }
+  }
+
+  private func startOption(_ title: String, _ detail: String, _ icon: String, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      HStack(spacing: 14) {
+        Image(systemName: icon).font(.title2).foregroundStyle(.tint).frame(width: 28)
+        VStack(alignment: .leading, spacing: 4) {
+          Text(title).font(.headline)
+          Text(detail).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }.frame(maxWidth: .infinity, alignment: .leading)
+        Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
+      }.padding(16).background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18))
+    }.buttonStyle(.plain)
   }
 
   private var preferences: some View {
