@@ -26,6 +26,9 @@ struct Files: View {
   @State private var action: FileAction?
   @State private var input = ""
   @State private var deleting: WorkspaceFileEntry?
+  @State private var selecting = false
+  @State private var selection = Set<String>()
+  @State private var batch: FileBatch?
   @State private var terminal = false
   @State private var importing = false
   @State private var export: TransferDocument?
@@ -67,13 +70,7 @@ struct Files: View {
       ForEach(matches) { entry in
         let status = WorkspaceFileChange.ordered.filter { changes?[entry.name]?.contains($0) == true }
         let link = status.contains(.untracked) ? nil : project.fileURL(entry.path, in: repository, folder: entry.isDirectory)
-        NavigationLink {
-          if entry.isDirectory {
-            Files(connection: connection, project: project, path: entry.path, repository: repository, filter: filter).navigationTitle(entry.name)
-          } else {
-            Editor(connection: connection, project: project, path: entry.path, writable: writable, shareURL: link)
-          }
-        } label: {
+        let label =
           HStack(spacing: 6) {
             Label {
               Text(verbatim: entry.name)
@@ -89,25 +86,51 @@ struct Files: View {
                 .accessibilityLabel(change.title)
             }
           }
-        }
-        .contextMenu {
-          if let link { ShareLink(item: link) }
-          if !status.isEmpty {
-            Section(entry.isDirectory ? "Changes inside this folder" : "Git status") {
-              ForEach(status, id: \.self) { change in
-                Label(change.explanation, systemImage: change.icon)
+        if selecting {
+          Button {
+            if !selection.insert(entry.path).inserted { selection.remove(entry.path) }
+          } label: {
+            HStack {
+              Image(systemName: selection.contains(entry.path) ? "checkmark.circle.fill" : "circle")
+                .foregroundStyle(selection.contains(entry.path) ? Color.accentColor : .secondary)
+              label
+            }.contentShape(Rectangle())
+          }
+          .disabled(entry.isDirectory)
+          .accessibilityValue(selection.contains(entry.path) ? "Selected" : "")
+        } else {
+          NavigationLink {
+            if entry.isDirectory {
+              Files(connection: connection, project: project, path: entry.path, repository: repository, filter: filter).navigationTitle(entry.name)
+            } else {
+              Editor(connection: connection, project: project, path: entry.path, writable: writable, shareURL: link)
+            }
+          } label: {
+            label
+          }
+          .contextMenu {
+            if let link { ShareLink(item: link) }
+            if !status.isEmpty {
+              Section(entry.isDirectory ? "Changes inside this folder" : "Git status") {
+                ForEach(status, id: \.self) { change in
+                  Label(change.explanation, systemImage: change.icon)
+                }
               }
             }
-          }
-          if !entry.isDirectory {
-            Button("Save to Files", systemImage: "square.and.arrow.down") { download(entry) }
-          }
-          if management {
-            Button("Rename or move", systemImage: "pencil") {
-              input = entry.name
-              action = .move(entry)
+            if !entry.isDirectory {
+              Button("Select files", systemImage: "checkmark.circle") {
+                selection = [entry.path]
+                selecting = true
+              }
+              Button("Save to Files", systemImage: "square.and.arrow.down") { download(entry) }
             }
-            Button("Delete", systemImage: "trash", role: .destructive) { deleting = entry }
+            if management {
+              Button("Rename or move", systemImage: "pencil") {
+                input = entry.name
+                action = .move(entry)
+              }
+              Button("Delete", systemImage: "trash", role: .destructive) { deleting = entry }
+            }
           }
         }
       }
@@ -118,9 +141,23 @@ struct Files: View {
     .syncing(((loading && files.isEmpty) || busy) && !offline)
     .offlineIndicator(offline) { if !loading && !busy { await load(failedOffset) } }
     .disabled(busy)
+    .bottomSearch(text: $query, prompt: filter == .all ? "Filter files" : filter.title,
+      hiddenFiles: $hidden, filter: changes == nil ? nil : $filter)
+    .safeAreaInset(edge: .bottom) {
+      if selecting { selectionBar }
+    }
+    .sheet(item: $batch) { batch in
+      BatchPicker(batch: batch) { success in
+        if success { finishSelection() }
+        self.batch = nil
+      }
+    }
     .toolbar {
       Menu("File actions", systemImage: "ellipsis.circle") {
-        if writable {
+        if !selecting {
+          Button("Select files", systemImage: "checkmark.circle") { selecting = true }
+        }
+        if writable && !selecting {
           Button("New file", systemImage: "doc.badge.plus") { input = ""; action = .file }
           if management {
             Button("New folder", systemImage: "folder.badge.plus") { input = ""; action = .folder }
@@ -160,13 +197,44 @@ struct Files: View {
       export = nil
       if case .failure(let error) = result { failure = error.localizedDescription }
     }
-    .bottomSearch(text: $query, prompt: filter == .all ? "Filter files" : filter.title,
-      hiddenFiles: $hidden, filter: changes == nil ? nil : $filter)
     .task(id: hidden) {
       if listedHidden == hidden && files.count > 200 { return }
       await load(0, refresh: false)
     }
     .refreshable { await load(0) }
+  }
+
+  private var selectedFiles: [WorkspaceFileEntry] {
+    files.filter { !$0.isDirectory && selection.contains($0.path) }
+  }
+
+  private var selectionBar: some View {
+    let chosen = selectedFiles
+    return HStack {
+      Button("Cancel") { finishSelection() }
+      Spacer()
+      Text("\(chosen.count) selected").font(.subheadline.monospacedDigit())
+      Spacer()
+      Button("Save to Files", systemImage: "square.and.arrow.down") {
+        download(chosen)
+      }.labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44).disabled(chosen.isEmpty)
+    }.padding(.horizontal, 16).background(.bar).disabled(busy)
+  }
+
+  private func finishSelection() {
+    selection.removeAll()
+    selecting = false
+  }
+
+  private func download(_ entries: [WorkspaceFileEntry]) {
+    perform(reload: false) {
+      let staged = try FileBatch()
+      for entry in entries {
+        let data = try await connection.read(entry.path, maximumSize: TransferDocument.limit)
+        try await staged.add(data, name: entry.name)
+      }
+      batch = staged
+    }
   }
 
   private func perform(reload: Bool = true, _ operation: @escaping @MainActor () async throws -> Void) {
@@ -265,6 +333,7 @@ struct Files: View {
       listedHidden = hidden
       if start != 0 { files += response.entries }
       else if files != response.entries { files = response.entries }
+      if start == 0 { selection.formIntersection(files.map(\.path)) }
       offset = response.nextOffset
       failure = ""
     } catch {
