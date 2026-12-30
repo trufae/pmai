@@ -276,14 +276,24 @@ private struct InboxQueue: View {
       ContributorAvatar(project: project, name: item.author, avatar: item.avatar)
       VStack(alignment: .leading, spacing: 5) {
         Text(item.title).font(.headline).lineLimit(3)
-        HStack(spacing: 7) {
+        let metadata = HStack(spacing: 7) {
           desk.marks(for: project)[project.markKey(item)]?.badge
           Text(identifier).monospacedDigit().layoutPriority(1)
-          Text(item.author).lineLimit(1)
+          if !item.author.isEmpty { Text(item.author).lineLimit(1) }
           Spacer(minLength: 0)
           if let count = comments[item.id] ?? item.comments, count > 0 { CommentCount(count: count) }
           if item.board == .pulls, let stats = counts[item.id] { stats.badge.fixedSize() }
           if let severity = item.severity { Text(severity.capitalized).foregroundStyle(.orange) }
+        }
+        ViewThatFits(in: .horizontal) {
+          HStack(spacing: 7) {
+            metadata
+            TicketTime(ticket: item)
+          }
+          VStack(alignment: .leading, spacing: 3) {
+            metadata
+            TicketTime(ticket: item)
+          }
         }.font(.caption).foregroundStyle(.secondary)
         if item.milestone != nil || item.labels?.isEmpty == false {
           HStack(spacing: 10) {

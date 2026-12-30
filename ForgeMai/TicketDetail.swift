@@ -141,9 +141,14 @@ struct TicketDetail: View {
         Text(item.title).font(.title2.bold()).textSelection(.enabled)
         HStack(spacing: 7) {
           ContributorAvatar(project: project, name: item.author, avatar: item.avatar)
-          Text(item.author).font(.subheadline.weight(.semibold)).lineLimit(1)
-          Text(item.state.capitalized).font(.caption.bold())
-            .foregroundStyle(item.state == "merged" ? Color.purple : closed ? .secondary : .green)
+          VStack(alignment: .leading, spacing: 2) {
+            HStack {
+              if !item.author.isEmpty { Text(item.author).font(.subheadline.weight(.semibold)).lineLimit(1) }
+              Text(item.state.capitalized).font(.caption.bold())
+                .foregroundStyle(item.state == "merged" ? Color.purple : closed ? .secondary : .green)
+            }
+            TicketTime(ticket: item.postedAt == nil ? ticket : item, detail: true)
+          }
           Spacer(minLength: 0)
           if let count = item.comments, count > 0 { CommentCount(count: count) }
           if !isGHSA || item.state == "draft" {
