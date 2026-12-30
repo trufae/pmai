@@ -45,12 +45,13 @@ struct WorktreeList: View {
                 }
                 Text(entry.path).font(.caption.monospaced()).foregroundStyle(.secondary)
                 HStack {
-                  if let commit = entry.commit { Text(String(commit.prefix(8))).monospaced() }
+                  if entry.branch != nil, let commit = entry.commit { Text(String(commit.prefix(8))).monospaced() }
                   if entry.isLocked { Label("Locked", systemImage: "lock") }
                   if entry.isPrunable { Text("Missing checkout") }
                 }.font(.caption).foregroundStyle(.secondary)
               }.foregroundStyle(.primary).contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
             .disabled(!entry.canBrowse)
           }
         } footer: {
