@@ -50,9 +50,6 @@ struct TicketDetail: View {
     .toolbar {
       Menu {
         if let url = item.url { Link("Open in browser", destination: url) }
-        if item.board != .pulls && (!isGHSA || item.state == "draft") {
-          Button("Edit", systemImage: "pencil") { editing = true }
-        }
         if item.board == .issues || (item.board == .advisories && !isGHSA) {
           Button(toggleTitle) { confirming = true }
         }
@@ -75,7 +72,14 @@ struct TicketDetail: View {
     List {
       Section {
         Text(item.title).font(.title3.bold())
-        LabeledContent(item.author, value: item.state)
+        HStack {
+          Text(item.author + " · " + item.state).foregroundStyle(.secondary)
+          Spacer()
+          if !isGHSA || item.state == "draft" {
+            Button("Edit", systemImage: "pencil") { editing = true }
+              .buttonStyle(.borderless).disabled(detail == nil)
+          }
+        }
         if let severity = item.severity { LabeledContent("Severity", value: severity) }
         if item.board != .advisories {
           NavigationLink {
@@ -108,14 +112,12 @@ struct TicketDetail: View {
       if !isGHSA {
         Section("Discussion") {
           ForEach(replies) { note in
-            VStack(alignment: .leading, spacing: 6) {
-              Text(note.author).font(.caption.bold()).foregroundStyle(.secondary)
-              if let location = note.location { Text(location).font(.caption.monospaced()) }
-              MarkdownBody(text: note.body)
+            ReplyRow(project: project, ticket: item, note: note) { updated in
+              if let index = replies.firstIndex(where: { $0.id == updated.id }) { replies[index] = updated }
             }
           }
           if let next { Button("More comments") { Task { await load(next) } } }
-          TextField("Write a comment", text: $comment, axis: .vertical).lineLimit(2...12)
+          TextField("Write a comment", text: $comment, axis: .vertical).lineLimit(2...12).disabled(sending)
           Button("Post comment") { post() }.disabled(comment.isEmpty || sending)
         }
       }

@@ -71,7 +71,7 @@ struct Review: View {
     .task { await load() }
     .onChange(of: draft) { storeDraft() }
     .sheet(item: $edited) { note in
-      EditNote(note: note) { text in
+      EditNote(project: project, note: note) { text in
         draft.notes.removeAll { $0.id == note.id }
         if !text.isEmpty {
           draft.notes.append(Annotation(oldPath: note.oldPath, path: note.path,
@@ -125,12 +125,12 @@ struct Review: View {
       }
       if project.kind != .gitlab {
         Section("Reviews") {
-          replies(history)
+          replies($history)
           if page != nil { Button("Load reviews") { Task { await more(false) } } }
         }
         if project.kind == .github {
           Section("Inline comments") {
-            replies(inline)
+            replies($inline)
             if inlinePage != nil { Button("Load comments") { Task { await more(true) } } }
           }
         }
@@ -138,11 +138,12 @@ struct Review: View {
     }.disabled(sending)
   }
 
-  private func replies(_ values: [Reply]) -> some View {
-    ForEach(values) { reply in
-      VStack(alignment: .leading) {
-        Text([reply.author, reply.location].compactMap { $0 }.joined(separator: " · ")).font(.caption.bold())
-        MarkdownBody(text: reply.body)
+  private func replies(_ values: Binding<[Reply]>) -> some View {
+    ForEach(values.wrappedValue) { reply in
+      ReplyRow(project: project, ticket: item, note: reply) { updated in
+        if let index = values.wrappedValue.firstIndex(where: { $0.id == updated.id }) {
+          values.wrappedValue[index] = updated
+        }
       }
     }
   }
@@ -241,6 +242,8 @@ struct Review: View {
 }
 
 private struct EditNote: View {
+  let project: Project
+  @State private var initialized = false
   let note: Annotation
   let save: (String) -> Void
   @Environment(\.dismiss) private var dismiss
@@ -249,11 +252,12 @@ private struct EditNote: View {
     NavigationStack {
       Form {
         Text("\(note.path):\(note.newLine ?? note.oldLine ?? 0)").font(.footnote.monospaced())
-        TextEditor(text: $text).frame(minHeight: 140)
+        MarkdownEditor(project: project, title: "Inline comment", text: $text)
         if !note.body.isEmpty { Button("Remove", role: .destructive) { save(""); dismiss() } }
       }
       .navigationTitle("Inline comment").navigationBarTitleDisplayMode(.inline)
-      .onAppear { text = note.body }
+      .interactiveDismissDisabled(text != note.body)
+      .onAppear { if !initialized { text = note.body; initialized = true } }
       .toolbar {
         ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
         ToolbarItem(placement: .confirmationAction) { Button("Save") { save(text); dismiss() }.disabled(text.isEmpty) }

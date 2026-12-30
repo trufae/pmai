@@ -134,6 +134,7 @@ struct TicketForm: View {
   @Environment(Desk.self) private var desk
   @Environment(\.dismiss) private var dismiss
   @State private var title = ""
+  @State private var initialized = false
   @State private var bodyText = ""
   @State private var severity = "moderate"
   @State private var package = ""
@@ -154,7 +155,7 @@ struct TicketForm: View {
       Form {
         Section(project.repo) {
           TextField("Title", text: $title, axis: .vertical)
-          TextEditor(text: $bodyText).font(.body.monospaced()).frame(minHeight: 180).autocorrectionDisabled()
+          MarkdownEditor(project: project, title: "Description", text: $bodyText, minimum: 180)
         }
         if isDraft && item == nil {
           Section("Affected package") {
@@ -170,11 +171,17 @@ struct TicketForm: View {
         if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
         Button(button) { commit() }.disabled(title.isEmpty || (isDraft && bodyText.isEmpty))
       }.disabled(busy)
-      .navigationTitle(board == .advisories ? "Private report" : "Issue")
+      .navigationTitle(board == .advisories ? "Private report" : board == .pulls ? "Edit pull request" : "Issue")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar { Button("Cancel") { dismiss() }.disabled(busy) }
       .interactiveDismissDisabled(busy || title != (item?.title ?? "") || bodyText != (item?.body ?? ""))
-      .onAppear { title = item?.title ?? ""; bodyText = item?.body ?? ""; package = project.repo }
+      .onAppear {
+        guard !initialized else { return }
+        initialized = true
+        title = item?.title ?? ""
+        bodyText = item?.body ?? ""
+        package = project.repo
+      }
     }
   }
 
