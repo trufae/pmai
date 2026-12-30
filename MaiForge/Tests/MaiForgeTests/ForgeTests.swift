@@ -12,6 +12,7 @@ private final class Fixture: URLProtocol {
   override func startLoading() {
     let url = request.url!
     let body: String
+    var status = 200
     switch url.absoluteString {
     case _ where url.host == "api.github.com" && url.path == "/search/issues" &&
       URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first?.value == "repo:a/b is:pr is:closed -is:merged":
@@ -64,6 +65,9 @@ private final class Fixture: URLProtocol {
       body = #"{"data":{"convertPullRequestToDraft":{"pullRequest":{"id":"P9","isDraft":true}}}}"#
     case "https://api.github.com/repos/a/b/pulls/9":
       body = #"{"number":9,"node_id":"P9","title":"Ready","state":"open","draft":false,"base":{"ref":"main"},"head":{"sha":"abc"}}"#
+    case "https://api.github.com/repos/a/b/pulls/9/merge" where request.httpMethod == "PUT" && request.value(forHTTPHeaderField: "Authorization") == "Bearer fixture":
+      status = 403
+      body = #"{"message":"Resource not accessible by personal access token"}"#
     case "https://api.github.com/repos/a/b/pulls/9/merge" where request.httpMethod == "PUT":
       let stream = request.httpBodyStream
       stream?.open()
@@ -119,7 +123,7 @@ private final class Fixture: URLProtocol {
       client?.urlProtocol(self, didFailWithError: ForgeError.invalidResponse)
       return
     }
-    client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: 200,
+    client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: status,
       httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
     client?.urlProtocol(self, didLoad: Data(body.utf8))
     client?.urlProtocolDidFinishLoading(self)
@@ -224,6 +228,37 @@ private func fixture(_ kind: ForgeKind, project: String = "a/b") throws -> Forge
   retargeted.baseBranch = "other"
   await #expect(throws: ForgeError.changed) {
     try await forge.mergePull(retargeted, method: .merge, title: "Ship", message: "")
+  }
+}
+
+@Test func forbiddenMergeRechecksHeadBeforeUsingRemoteCLI() async throws {
+  let config = URLSessionConfiguration.ephemeral
+  config.protocolClasses = [Fixture.self]
+  let forge = try Forge(.github, server: "https://github.com", project: "a/b", token: "fixture",
+    session: URLSession(configuration: config))
+  let original = try forge.ticket(["number": 9, "title": "Ready"], board: .pulls)
+  let pull = try await forge.detail(original)
+  for head in ["abc", "different"] {
+    let remote = GitHubCLI(run: { _, args, stdin in
+      let response: String
+      if args.last == "/repos/a/b/pulls/9" {
+        response = #"{"number":9,"node_id":"P9","title":"Ready","state":"open","draft":false,"base":{"ref":"main"},"head":{"sha":"\#(head)"}}"#
+      } else {
+        #expect(head == "abc")
+        #expect(args.last == "/repos/a/b/pulls/9/merge")
+        let fields = try JSONDecoder().decode([String: String].self, from: Data((stdin ?? "").utf8))
+        #expect(fields == ["sha":"abc", "merge_method":"squash", "commit_title":"Ship", "commit_message":"Notes"])
+        response = #"{"merged":true}"#
+      }
+      return "inline:\(response.utf8.count):\(Data(response.utf8).base64EncodedString())"
+    }, transfer: { _, _, _ in throw ForgeError.invalidResponse })
+    do {
+      try await forge.mergePull(pull, method: .squash, title: "Ship", message: "Notes", fallback: { remote })
+      #expect(head == "abc")
+    } catch {
+      #expect(head == "different")
+      #expect(error.localizedDescription.contains(ForgeError.changed.localizedDescription))
+    }
   }
 }
 

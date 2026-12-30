@@ -55,6 +55,11 @@ private struct MergePull: View {
   @State private var merging = false
   @State private var failure = ""
 
+  private var fallback: (@Sendable () async throws -> GitHubCLI)? {
+    guard project.supportsRemoteGH, project.useRemoteGH != true else { return nil }
+    return { [desk, project] in try await desk.remoteCLI(project) }
+  }
+
   private var action: String {
     switch method {
     case .squash: "Squash and merge"
@@ -86,13 +91,29 @@ private struct MergePull: View {
             MarkdownEditor(project: project, title: "Commit message", text: $message)
           } header: { Text("Commit message") }
         }
-        if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
+        if !failure.isEmpty {
+          Section {
+            Text(failure).foregroundStyle(.red).textSelection(.enabled)
+            if failure.contains("403"), project.useRemoteGH != true && project.server == ForgeKind.github.defaultServer {
+              Text("Merging requires write access to Contents on the target repository. Check the token’s repository selection and any branch rules.")
+                .font(.footnote)
+              Link("Manage GitHub tokens", destination: URL(string: "https://github.com/settings/personal-access-tokens")!)
+            }
+            if let url = item.url { Link("View pull request on GitHub", destination: url) }
+          }
+        }
         Button(action) { confirming = true }
           .disabled(method != .rebase && (title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
             title.contains(where: \.isNewline)))
           .confirmationDialog("\(action) #\(item.id) into \(project.repo) · \(item.baseBranch ?? "")?",
             isPresented: $confirming, titleVisibility: .visible) {
             Button(action) { merge() }
+          } message: {
+            if fallback != nil {
+              Text("If GitHub denies access, ForgeMai will retry with the gh account on \(project.hostName).")
+            } else if project.useRemoteGH == true {
+              Text("Using the gh account on \(project.hostName).")
+            }
           }
       }
       .disabled(merging).interactiveDismissDisabled(merging)
@@ -110,7 +131,7 @@ private struct MergePull: View {
     Task {
       defer { merging = false }
       do {
-        try await desk.forge(project).mergePull(item, method: method, title: title, message: message)
+        try await desk.forge(project).mergePull(item, method: method, title: title, message: message, fallback: fallback)
         dismiss()
         reload()
       } catch { failure = error.localizedDescription }

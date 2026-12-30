@@ -262,6 +262,10 @@ For open GitHub PRs, **Review → Pull request** lets you convert to draft,
 mark ready for review or merge. Check the target branch and head. Squash
 and merge commits support a custom title and message. Rebase preserves
 the individual commit messages. Confirm the selected method to merge.
+On a linked GitHub.com checkout, if the direct request returns HTTP 403
+for access, ForgeMai retries once as the machine’s signed-in `gh` account.
+It rechecks the PR head and target before merging. Rate limits and network
+timeouts do not trigger this fallback. The selected account stays unchanged.
 If the head or target changes, reload the PR before trying again.
 
 ## Manage issues and advisories

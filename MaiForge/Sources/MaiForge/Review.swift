@@ -114,7 +114,26 @@ public enum PullMergeMethod: String, CaseIterable, Sendable {
 }
 
 extension Forge {
-  public func mergePull(_ item: Ticket, method: PullMergeMethod, title: String, message: String) async throws {
+  public func mergePull(_ item: Ticket, method: PullMergeMethod, title: String, message: String,
+    fallback: (@Sendable () async throws -> GitHubCLI)? = nil) async throws {
+    do {
+      try await mergeReviewedPull(item, method: method, title: title, message: message)
+    } catch ForgeError.githubForbidden(let reason, false) {
+      guard canUseRemoteFallback, let fallback else {
+        throw ForgeError.githubForbidden(message: reason, rateLimited: false)
+      }
+      // A definitive refusal is safe to retry once. Revalidate the original PR under the host identity.
+      try Task.checkCancellation()
+      do {
+        let remote = try await Forge(.github, server: ForgeKind.github.defaultServer, project: project, cli: fallback())
+        try await remote.mergeReviewedPull(item, method: method, title: title, message: message)
+      } catch {
+        throw PullActionError(message: "GitHub (HTTP 403) · \(reason)\nRemote gh · \(error.localizedDescription)")
+      }
+    }
+  }
+
+  private func mergeReviewedPull(_ item: Ticket, method: PullMergeMethod, title: String, message: String) async throws {
     guard kind == .github, item.board == .pulls, item.state == "open", item.draft == false,
       let sha = item.revision, !sha.isEmpty, let base = item.baseBranch, !base.isEmpty else { throw ForgeError.unsupported }
     let fresh = try await detail(item)
@@ -127,6 +146,7 @@ extension Forge {
       body["commit_title"] = subject
       body["commit_message"] = message
     }
+    try Task.checkCancellation()
     let result = try object(await send(route(.pulls, item.id) + "/merge", "PUT", body))
     guard result["merged"] as? Bool == true else {
       throw PullActionError(message: result["message"] as? String ?? "GitHub did not merge this pull request.")

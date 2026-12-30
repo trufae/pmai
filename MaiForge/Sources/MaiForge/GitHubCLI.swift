@@ -30,8 +30,11 @@ public struct GitHubCLI: Sendable {
     tmp=$(mktemp -d)
     trap 'rm -f "$tmp/data" "$tmp/error"; rmdir "$tmp"' EXIT
     if ! GH_PROMPT_DISABLED=1 GH_PAGER=cat gh api --hostname github.com "$@" >"$tmp/data" 2>"$tmp/error"; then
-      printf 'failed '
-      sed -n 's/.*HTTP \([0-9][0-9][0-9]\).*/\1/p' "$tmp/error" | head -1
+      status=$(sed -n 's/.*HTTP \([0-9][0-9][0-9]\).*/\1/p' "$tmp/error" | head -1)
+      printf 'failed %s:' "$status"
+      if [ "$status" = 403 ]; then
+        head -c 8192 "$tmp/data" | base64 | tr -d '\r\n'
+      fi
       exit 0
     fi
     size=$(wc -c <"$tmp/data" | tr -d '[:space:]')
@@ -58,7 +61,14 @@ public struct GitHubCLI: Sendable {
     let result = try await run(Self.script, args, request.httpBody.map { String(decoding: $0, as: UTF8.self) })
     if result == "missing" { throw Failure("Install gh on the pmai host and sign in with gh auth login.") }
     if result.hasPrefix("failed") {
-      if let status = Int(result.dropFirst(7)) { throw ForgeError.http(status) }
+      let fields = result.dropFirst(7).split(separator: ":", omittingEmptySubsequences: false)
+      if let first = fields.first, let status = Int(first) {
+        if status == 403 {
+          let data = fields.count == 2 ? Data(base64Encoded: String(fields[1])) : nil
+          throw ForgeError.forbidden(data ?? Data())
+        }
+        throw ForgeError.http(status)
+      }
       throw Failure("GitHub CLI failed. Check gh auth status and network access on the pmai host.")
     }
     let parts = result.split(separator: ":", omittingEmptySubsequences: false)

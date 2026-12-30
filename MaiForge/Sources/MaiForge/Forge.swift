@@ -79,6 +79,15 @@ public struct Page<Element: Sendable>: Sendable {
 
 public enum ForgeError: LocalizedError, Equatable {
   case invalidProject, unsupported, invalidResponse, changed, edited, http(Int)
+  case githubForbidden(message: String, rateLimited: Bool)
+
+  static func forbidden(_ data: Data, limited: Bool = false) -> Self {
+    struct Response: Decodable { let message: String }
+    let message = (try? JSONDecoder().decode(Response.self, from: data))?.message ?? ""
+    let rateLimited = limited || message.localizedCaseInsensitiveContains("rate limit")
+    let fallback = rateLimited ? "API rate limit reached. Try again later." : "Access denied."
+    return .githubForbidden(message: message.isEmpty ? fallback : String(message.prefix(600)), rateLimited: rateLimited)
+  }
 
   public var errorDescription: String? {
     switch self {
@@ -87,6 +96,7 @@ public enum ForgeError: LocalizedError, Equatable {
     case .invalidResponse: "The server returned an unexpected response."
     case .edited: "This text changed on the server. Copy your edits and reload before saving."
     case .changed: "The pull request changed. Reload the diff before reviewing."
+    case .githubForbidden(let message, _): "GitHub (HTTP 403) · \(message)"
     case .http(let code): "Forge request failed (HTTP \(code)). Check the project and token permissions."
     }
   }
@@ -109,6 +119,7 @@ public struct Forge: Sendable {
   private let token: String
   private let cli: GitHubCLI?
   private let session: URLSession
+  var canUseRemoteFallback: Bool { cli == nil && root.hasPrefix("https://api.github.com/repos/") }
   var gitlab: Bool { kind == .gitlab }
   public var boards: [Board] { kind == .gitea ? [.pulls, .issues] : Board.allCases }
 
@@ -261,6 +272,10 @@ public struct Forge: Sendable {
     if let cli { return try await cli.send(request) }
     let (data, response) = try await session.data(for: request, delegate: NoRedirect())
     guard let http = response as? HTTPURLResponse else { throw ForgeError.invalidResponse }
+    if kind == .github && http.statusCode == 403 {
+      throw ForgeError.forbidden(data, limited: http.value(forHTTPHeaderField: "X-RateLimit-Remaining") == "0" ||
+        http.value(forHTTPHeaderField: "Retry-After") != nil)
+    }
     guard (200..<300).contains(http.statusCode) else { throw ForgeError.http(http.statusCode) }
     return data
   }

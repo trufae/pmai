@@ -429,17 +429,21 @@ struct Credentials: Codable {
     guard project.accountID == nil || (project.kind == .github && project.server == ForgeKind.github.defaultServer)
     else { throw ForgeError.invalidProject }
     if project.useRemoteGH == true {
-      guard project.supportsRemoteGH else { throw ForgeError.invalidProject }
-      let key = project.machineID ?? project.id
-      if remoteGitHub[key] == nil {
-        let connection = try await host(project)
-        if remoteGitHub[key] == nil { remoteGitHub[key] = try RemoteGitHub(connection) }
-      }
-      guard let remote = remoteGitHub[key] else { throw ForgeError.invalidProject }
-      return try Forge(project.kind, server: project.server, project: project.repo, cli: remote.transport(cwd: project.cwd))
+      return try await Forge(project.kind, server: project.server, project: project.repo, cli: remoteCLI(project))
     }
     let credentials = try await credentials(project.accountID ?? project.id)
     return try Forge(project.kind, server: project.server, project: project.repo, token: credentials.token)
+  }
+
+  func remoteCLI(_ project: Project) async throws -> GitHubCLI {
+    guard project.supportsRemoteGH else { throw ForgeError.invalidProject }
+    let key = project.machineID ?? project.id
+    if remoteGitHub[key] == nil {
+      let connection = try await host(project)
+      if remoteGitHub[key] == nil { remoteGitHub[key] = try RemoteGitHub(connection) }
+    }
+    guard let remote = remoteGitHub[key] else { throw ForgeError.invalidProject }
+    return remote.transport(cwd: project.cwd)
   }
 
   func host(_ project: Project) async throws -> RemoteHostConnection {
