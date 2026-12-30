@@ -295,54 +295,80 @@ struct RunDetail: View {
   @State private var text = ""
 
   var body: some View {
-    List {
-      Section {
-        LabeledContent(run.record.state.rawValue, value: run.record.agent ?? project.hostName)
-        Text(run.record.cwd).font(.caption.monospaced()).textSelection(.enabled)
+    ScrollView {
+      LazyVStack(alignment: .leading, spacing: 8) {
+        if run.transcript.isEmpty {
+          if !run.record.prompt.isEmpty {
+            MarkdownBubble(role: "user", text: run.record.prompt).equatable()
+          }
+          if !run.busy && !run.record.result.isEmpty {
+            MarkdownBubble(role: "assistant", text: run.record.result).equatable()
+          }
+        }
+        ForEach(run.transcript) { message in
+          if message.toolID != nil {
+            DisclosureGroup(message.toolName ?? "Tool") {
+              Text(verbatim: message.text).font(.caption.monospaced()).textSelection(.enabled)
+            }
+            .font(.subheadline).padding(10).background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+          } else if message.role != "thought" && !message.text.isEmpty {
+            MarkdownBubble(role: message.role, text: message.text,
+              streaming: run.busy && message.role == "assistant" && message.id == run.transcript.last?.id)
+              .equatable()
+              .contextMenu {
+                Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.text }
+              }
+          }
+        }
+        if let failure = run.record.failure { Text(failure).foregroundStyle(.red).textSelection(.enabled) }
+        if let request = run.permission {
+          Section("Needs approval") {
+            Text(request.objectValue?["toolCall"]?.objectValue?["title"]?.stringValue ?? "Tool request")
+            if let data = try? JSONEncoder().encode(request.objectValue?["toolCall"]) {
+              Text(String(decoding: data, as: UTF8.self)).font(.caption.monospaced()).textSelection(.enabled)
+            }
+            ForEach(Array((request.objectValue?["options"]?.arrayValue ?? []).enumerated()), id: \.offset) { _, option in
+              if let id = option.objectValue?["optionId"]?.stringValue {
+                Button(option.objectValue?["name"]?.stringValue ?? id) { run.respond(id) }
+              }
+            }
+            Button("Dismiss", role: .cancel) { run.respond(nil) }
+          }
+        }
+        if !run.busy && !run.record.result.isEmpty {
+          HStack {
+            Button("Copy result", systemImage: "doc.on.doc") { UIPasteboard.general.string = run.record.result }
+            if let onResult { Button("Use draft") { onResult(run.record.result); dismiss() } }
+          }.font(.subheadline)
+        }
+      }
+      .padding(.horizontal, 12).padding(.vertical, 8)
+    }
+    .defaultScrollAnchor(.bottom)
+    .defaultScrollAnchor(.top, for: .alignment)
+    .scrollDismissesKeyboard(.interactively)
+    .toolbar {
+      Menu {
+        Text(run.record.state.rawValue)
         if !project.hostName.isEmpty {
           NavigationLink("Open checkout") { Workspace(project: project, checkout: run.record.cwd) }
         }
-        if let failure = run.record.failure { Text(failure).foregroundStyle(.red) }
-        if run.busy {
-          Button("Stop task", role: .destructive) { run.stop() }
-        } else if run.record.sessionID != nil {
+        if !run.busy && run.record.sessionID != nil {
           Button("Reload remote session", systemImage: "arrow.clockwise") { submit(nil) }
         }
-      }
-      if let request = run.permission {
-        Section("Needs approval") {
-          Text(request.objectValue?["toolCall"]?.objectValue?["title"]?.stringValue ?? "Tool request")
-          if let data = try? JSONEncoder().encode(request.objectValue?["toolCall"]) {
-            Text(String(decoding: data, as: UTF8.self)).font(.caption.monospaced()).textSelection(.enabled)
-          }
-          ForEach(Array((request.objectValue?["options"]?.arrayValue ?? []).enumerated()), id: \.offset) { _, option in
-            if let id = option.objectValue?["optionId"]?.stringValue {
-              Button(option.objectValue?["name"]?.stringValue ?? id) { run.respond(id) }
-            }
-          }
-          Button("Dismiss", role: .cancel) { run.respond(nil) }
-        }
-      }
-      if run.transcript.isEmpty {
-        DisclosureGroup("Prompt") { Text(run.record.prompt).textSelection(.enabled) }
-        if !run.record.result.isEmpty { Text(run.record.result).textSelection(.enabled) }
-      }
-      ForEach(run.transcript) { message in
-        if message.toolID != nil {
-          DisclosureGroup(message.toolName ?? "Tool") { Text(message.text).font(.caption.monospaced()) }
-        } else if message.role != "thought" {
-          Section(message.role) { Text(message.text).textSelection(.enabled) }
-        }
-      }
-      if !run.busy && !run.record.result.isEmpty {
-        Button("Copy result", systemImage: "doc.on.doc") { UIPasteboard.general.string = run.record.result }
-        if let onResult { Button("Use draft") { onResult(run.record.result); dismiss() } }
-      }
+      } label: { Label("Conversation actions", systemImage: "ellipsis.circle") }
     }
     .userQuestions(desk.pending(run))
     .navigationTitle(run.record.title).navigationBarTitleDisplayMode(.inline)
     .safeAreaInset(edge: .bottom) {
-      if !run.busy && !project.hostName.isEmpty {
+      if run.busy {
+        HStack {
+          ProgressView()
+          Text(run.record.state.rawValue)
+          Spacer()
+          Button("Stop", systemImage: "stop.circle", role: .destructive) { run.stop() }
+        }.padding().background(.bar)
+      } else if !project.hostName.isEmpty {
         VStack {
           ChatControls(project: project, cwd: run.record.cwd, runID: run.id,
             sessionID: run.record.sessionID, options: run.options) { id, options in
