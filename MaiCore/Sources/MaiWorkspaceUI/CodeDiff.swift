@@ -71,7 +71,7 @@ public struct CodeDiff: View {
   let note: (File, Line) -> String?
   let select: (File, Line) -> Void
   @State private var folded = Set<Int>()
-  @State private var size = 13.0
+  private var zoom = TextZoom(13)
   @State private var width: CGFloat = 0
   @State private var filter = ""
 
@@ -119,6 +119,7 @@ public struct CodeDiff: View {
           }
         }
       }
+      .simultaneousGesture(zoom.gesture)
       .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
       HStack {
         Menu {
@@ -131,7 +132,6 @@ public struct CodeDiff: View {
             .lineLimit(1).truncationMode(.middle)
         }
         Spacer()
-        Stepper("Text size", value: $size, in: 10...22).labelsHidden()
       }.padding(.horizontal).padding(.vertical, 6)
     }
   }
@@ -147,14 +147,14 @@ public struct CodeDiff: View {
   @ViewBuilder private func row(_ file: File, _ line: Line) -> some View {
     let language = (file.path as NSString?)?.pathExtension ?? ""
     DiffRow(line, language: language, numbers: true, minWidth: width)
-      .font(.system(size: size, design: .monospaced))
+      .font(.system(size: zoom.size, design: .monospaced))
       .onTapGesture { if line.code != nil { select(file, line) } }
       .contextMenu {
         if line.code != nil { Button("Select line") { select(file, line) } }
         ShareLink(item: line.raw)
       }
     if let body = note(file, line) {
-      MarkdownBody(text: body, size: 15).padding(10).frame(width: 300, alignment: .leading)
+      MarkdownBody(text: body, size: zoom.size + 2).padding(10).frame(width: 300, alignment: .leading)
         .background(.blue.opacity(0.12), in: RoundedRectangle(cornerRadius: 12)).padding(8)
         .onTapGesture { select(file, line) }
     }
