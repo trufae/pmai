@@ -13,6 +13,8 @@ struct Inbox: View {
   @State private var counts: [String: LineCounts] = [:]
   @State private var next: Int?
   @State private var loading = false
+  @State private var offline = false
+  @State private var failedPage = 1
   @State private var failure = ""
   @State private var editing = false
   @State private var milestones = false
@@ -37,7 +39,8 @@ struct Inbox: View {
       queue
     }
     .navigationTitle(project.repo).navigationBarTitleDisplayMode(.inline)
-    .syncing(loading)
+    .syncing(loading && items.isEmpty && !offline)
+    .offlineIndicator(offline) { if !loading { await load(failedPage) } }
     .workspaceSwipes(.inbox)
     .modifier(FloatingSearch(text: $query, prompt: "Search loaded \(board.rawValue.lowercased())"))
     .toolbar {
@@ -127,8 +130,7 @@ struct Inbox: View {
         }
         if !failure.isEmpty {
           Text(failure).foregroundStyle(.secondary)
-          Button("Retry") { refresh = UUID() }
-        } else if !loading && items.isEmpty && next == nil { Text("Nothing here").foregroundStyle(.secondary) }
+        } else if !loading && !offline && items.isEmpty && next == nil { Text("Nothing here").foregroundStyle(.secondary) }
         if let next, !loading { Button("Load more") { Task { await load(next) } } }
         if isGHSA && !loading && project.server == ForgeKind.github.defaultServer {
           DisclosureGroup("Missing private advisories?") {
@@ -234,11 +236,23 @@ struct Inbox: View {
         result = try await forge.list(selected, page: cursor, state: requestedState)
       }
       guard !Task.isCancelled, generation == request, selected == board, requestedState == state else { return }
-      if page == 1 { loaded = queueKey; items = []; counts = [:] }
+      offline = false
+      if page == 1 {
+        let unchanged = Set(items).intersection(result.items)
+        let retained = Set(unchanged.map(\.id))
+        counts = counts.filter { retained.contains($0.key) }
+        loaded = queueKey
+        items = []
+      }
       let ids = Set(items.map(\.id))
       items += result.items.filter { !ids.contains($0.id) }
       next = result.hasMore ? cursor + 1 : nil
-    } catch { if generation == request && !Task.isCancelled { failure = error.localizedDescription } }
+    } catch {
+      guard generation == request, !Task.isCancelled else { return }
+      failedPage = page
+      offline = connectionLost(error)
+      failure = offline ? "" : error.localizedDescription
+    }
   }
 }
 
