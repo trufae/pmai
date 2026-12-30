@@ -23,7 +23,18 @@ struct ProjectLabel: View {
   }
 }
 
-struct Connections: View {
+struct SettingsView: View {
+  enum Page: String, CaseIterable {
+    case app = "App", connections = "Connections", projects = "Projects"
+  }
+
+  @State private var page: Page
+  @State private var connectionQuery = ""
+
+  init(initial: Page = .app) {
+    _page = State(initialValue: initial)
+  }
+
   @Environment(Desk.self) private var desk
   @State private var editing: Project?
   @State private var removing: Project?
@@ -37,59 +48,29 @@ struct Connections: View {
   @AppStorage("files.wrapLines") private var wrapFiles = true
 
   var body: some View {
-    List {
-      let matches = desk.projects.filter { $0.matches(query) }
-      let pinned = matches.filter { $0.pinned == true }
-      let others = matches.filter { $0.pinned != true }
-      if !pinned.isEmpty { Section("Pinned") { rows(pinned) } }
-      if !others.isEmpty {
-        Section(query.isEmpty && !all ? "Recent" : "Projects") {
-          rows(query.isEmpty && !all ? Array(others.prefix(5)) : others)
-          if query.isEmpty && others.count > 5 {
-            Button(all ? "Show recent" : "Show all projects") { all.toggle() }
-          }
-        }
+    VStack(spacing: 0) {
+      Picker("Settings", selection: $page) {
+        ForEach(Page.allCases, id: \.self) { Text($0.rawValue).tag($0) }
       }
-      if !query.isEmpty && matches.isEmpty { Text("No matching saved projects.") }
-      Section("Connections") {
-        ForEach(desk.connections.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) }) { source in
-          Button { browsing = source } label: {
-            Label(source.name, systemImage: source.kind == .machine ? "desktopcomputer" : "chevron.left.forwardslash.chevron.right")
-          }
-          .swipeActions {
-            Button("Remove", role: .destructive) { disconnecting = source }
-            Button(source.kind == .machine ? "Pair again" : "Update token") { connecting = source }
-          }
-        }
-        if query.isEmpty {
-          Button("Pair pmai machine", systemImage: "qrcode.viewfinder") {
-            connecting = Connection(kind: .machine, name: "")
-          }
-          Button("Add GitHub account", systemImage: "key") {
-            connecting = Connection(kind: .github, name: "")
-          }
+      .pickerStyle(.segmented).padding(.horizontal).padding(.vertical, 8)
+      switch page {
+      case .app: preferences
+      case .connections: connections
+      case .projects: projects
+      }
+    }
+    .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
+    .toolbar {
+      ToolbarItem(placement: .topBarLeading) {
+        switch page {
+        case .app: EmptyView()
+        case .connections:
+          Menu("Add connection", systemImage: "plus") { addConnection }
+        case .projects:
           Button("Add repository manually", systemImage: "plus") { editing = Project() }
         }
       }
-      if query.isEmpty {
-        Section("Text wrapping") {
-          Toggle("Source files", isOn: $wrapFiles)
-          Toggle("Diffs", isOn: $wrapDiffs)
-          Toggle("Markdown code blocks", isOn: $wrapCode)
-        }
-        DisclosureGroup("PocketMai providers") {
-          ForEach(desk.profiles) { profile in
-            LabeledContent(profile.displayName ?? profile.id, value: profile.defaultModel ?? "")
-          }
-          if desk.profiles.isEmpty {
-            Text("Share compatible profiles in PocketMai → Settings → Providers. Remote agents use their host’s model.")
-              .font(.footnote).foregroundStyle(.secondary)
-          }
-        }
-      }
     }
-    .navigationTitle(desk.current == nil ? "Connections" : "Settings")
-    .bottomSearch(text: $query, prompt: "Search projects and connections")
     .sheet(item: $connecting) { ConnectionForm(connection: $0) }
     .sheet(item: $browsing) { source in
       NavigationStack { ConnectionBrowser(connection: source, close: { browsing = nil }) }
@@ -109,6 +90,88 @@ struct Connections: View {
           Task { do { try await desk.remove(project) } catch { desk.failure = error.localizedDescription } }
         }
       }
+  }
+
+  private var preferences: some View {
+    List {
+      Section("Text wrapping") {
+        Toggle("Source files", isOn: $wrapFiles)
+        Toggle("Diffs", isOn: $wrapDiffs)
+        Toggle("Markdown code blocks", isOn: $wrapCode)
+      }
+      DisclosureGroup("PocketMai providers") {
+        ForEach(desk.profiles) { profile in
+          LabeledContent(profile.displayName ?? profile.id, value: profile.defaultModel ?? "")
+        }
+        if desk.profiles.isEmpty {
+          Text("Share compatible profiles in PocketMai → Settings → Providers. Remote agents use their host’s model.")
+            .font(.footnote).foregroundStyle(.secondary)
+        }
+      }
+    }
+  }
+
+  @ViewBuilder private var addConnection: some View {
+    Button("Pair pmai machine", systemImage: "qrcode.viewfinder") {
+      connecting = Connection(kind: .machine, name: "")
+    }
+    Button("Add GitHub account", systemImage: "key") {
+      connecting = Connection(kind: .github, name: "")
+    }
+  }
+
+  @ViewBuilder private var connections: some View {
+    if desk.connections.isEmpty {
+      ContentUnavailableView {
+        Label("No connections", systemImage: "network")
+      } actions: {
+        addConnection
+      }
+    } else {
+      List {
+        let matches = desk.connections.filter {
+          connectionQuery.isEmpty || $0.name.localizedCaseInsensitiveContains(connectionQuery)
+        }
+        if matches.isEmpty { ContentUnavailableView.search(text: connectionQuery) }
+        ForEach(matches) { source in
+          Button { browsing = source } label: {
+            Label(source.name, systemImage: source.kind == .machine ? "desktopcomputer" : "chevron.left.forwardslash.chevron.right")
+          }
+          .swipeActions {
+            Button("Remove", role: .destructive) { disconnecting = source }
+            Button(source.kind == .machine ? "Pair again" : "Update token") { connecting = source }
+          }
+        }
+      }
+      .bottomSearch(text: $connectionQuery, prompt: "Search connections")
+    }
+  }
+
+  private var projects: some View {
+    List {
+      let matches = desk.projects.filter { $0.matches(query) }
+      let pinned = matches.filter { $0.pinned == true }
+      let others = matches.filter { $0.pinned != true }
+      if !pinned.isEmpty { Section("Pinned") { rows(pinned) } }
+      if !others.isEmpty {
+        Section(query.isEmpty && !all ? "Recent" : "Projects") {
+          rows(query.isEmpty && !all ? Array(others.prefix(5)) : others)
+          if query.isEmpty && others.count > 5 {
+            Button(all ? "Show recent" : "Show all projects") { all.toggle() }
+          }
+        }
+      }
+      if !query.isEmpty && matches.isEmpty { Text("No matching saved projects.") }
+      if desk.projects.isEmpty && query.isEmpty {
+        ContentUnavailableView {
+          Label("No saved projects", systemImage: "folder")
+        } actions: {
+          Button("Browse connections") { page = .connections }
+          Button("Add repository manually") { editing = Project() }
+        }
+      }
+    }
+    .bottomSearch(text: $query, prompt: "Search projects")
   }
 
   private func rows(_ projects: [Project]) -> some View {

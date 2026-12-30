@@ -381,12 +381,12 @@ struct Home: View {
           }.badge(desk.notices.filter { !$0.read }.count)
         }
       } else {
-        NavigationStack { Connections() }
+        NavigationStack { SettingsView(initial: .connections) }
       }
     }
     .sheet(isPresented: $desk.settings) {
       NavigationStack {
-        Connections().toolbar {
+        SettingsView().toolbar {
           ToolbarItem(placement: .confirmationAction) { Button("Done") { desk.settings = false } }
         }
       }
