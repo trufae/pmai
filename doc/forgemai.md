@@ -11,14 +11,16 @@ Device builds need a signing team and a provisioning profile for
 Swipe left from **Inbox** or a PR overview to **Code**, then left from the
 file list or a source file in reading mode to **Chats**. Swipe right to
 return. Start away from the screen edge to avoid the Back gesture. Use
-the bottom tabs while editing or scrolling a wide diff. Pull down to
+the bottom tabs while editing, reading unwrapped source or scrolling a wide diff. Pull down to
 refresh the inbox or discussion. Tap the project title on a main tab to
 switch among pinned, active and recent projects.
 
 ## Projects and connections
 
-Open **Settings → Connections** to manage machines and accounts. Search by name, machine
-or checkout path. Tap the pin next to a project to keep it at the top.
+Open **Settings → Connections** to browse machines and accounts. Tap **+**
+to pair a machine or add GitHub. Under **Projects**, tap **+** to add a
+repository manually. Search saved projects by name, machine or checkout
+path. Tap the pin next to a project to keep it at the top.
 Opening a project saves it locally. Browsing a connection does not import
 its whole list.
 
@@ -131,7 +133,9 @@ Gitea omits this queue. Private reports have no automatic model actions.
   or path and open a session to resume without sending the original prompt again.
 - **Tasks** separates chats, runs and drafts saved on this device from the
   connected machine’s pmai to-dos for the project. Changing a to-do updates
-  the list on that machine. Start from a preset,
+  the list on that machine. Swipe left to delete a local run, stop an active
+  run or confirm deletion of a remote to-do. Touch and hold a row for
+  additional actions. Start from a preset,
   edit the prompt, or save a custom action. An isolated worktree starts
   at the current HEAD. Opening a PR does not check out its branch.
 - Different tasks can run concurrently. Use separate worktrees when changing
@@ -155,9 +159,14 @@ must already exist. Uploads and downloads support files up to 16 MiB.
 Uploads preserve existing files. Folder deletion includes the contents
 and requires confirmation. Write actions depend on host permissions.
 
-Open a text file and tap **Edit**. File extensions select syntax colors
-for source, configuration, markup and diff files. **Done** leaves editing
-mode with changes still pending. Tap **Save** to write them to the host.
+Pinch to resize text in files, Markdown, diffs and terminals. Under
+**Settings → App → Text wrapping**, choose whether source files, diffs
+and Markdown code blocks wrap independently.
+
+Use the sparkle, chat and pencil buttons next to the filename for AI
+assistance, chat and editing. File extensions select syntax colors for
+source, configuration, markup and diff files. After editing, tap the
+checkmark to save to the host or **×** to discard changes.
 Markdown opens rendered. Use the code and eye buttons to switch between
 source and preview, including unsaved edits. Opening a line from a diff
 takes you to the source.
