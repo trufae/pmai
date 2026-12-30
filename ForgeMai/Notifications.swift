@@ -73,7 +73,7 @@ struct NotificationsView: View {
               if !entry.read { Image(systemName: "circle.fill").font(.caption2).foregroundStyle(.tint) }
               Text(entry.project.title).lineLimit(1)
               Spacer()
-              Text(entry.date, style: .relative)
+              RelativeTime(date: entry.date)
             }.font(.caption).foregroundStyle(.secondary)
             Text(title(entry)).font(.headline).lineLimit(2)
             Label(entry.message, systemImage: entry.run != nil ? "checklist" :

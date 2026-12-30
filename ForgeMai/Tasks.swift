@@ -180,7 +180,7 @@ struct Tasks: View {
               HStack {
                 Text(desk.pending(run).waiting ? "Needs input" : run.record.state.rawValue).foregroundStyle(run.permission == nil ? Color.secondary : .orange)
                 Spacer()
-                Text(run.record.updated, style: .relative)
+                RelativeTime(date: run.record.updated)
               }.font(.caption)
             }
           }

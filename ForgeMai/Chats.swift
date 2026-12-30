@@ -78,7 +78,7 @@ struct Chats: View {
       HStack {
         Text(path).lineLimit(1).truncationMode(.middle)
         Spacer()
-        if let date { Text(date, style: .relative) }
+        if let date { RelativeTime(date: date) }
       }.font(.caption).foregroundStyle(.secondary)
     }
   }
