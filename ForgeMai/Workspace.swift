@@ -184,6 +184,7 @@ struct Editor: View {
   @State private var failure = ""
   @State private var discard = false
   @State private var asking = false
+  @State private var writing = false
   private var zoom = TextZoom(14)
   @AppStorage("files.wrapLines") private var wrapFiles = true
   private var dirty: Bool { !text.utf8.elementsEqual(original.utf8) }
@@ -208,36 +209,44 @@ struct Editor: View {
     .workspaceSwipes(.code, enabled: wrapFiles && !editing && !preview)
     .navigationBarBackButtonHidden(dirty || saving)
     .toolbar {
-      if dirty {
-        ToolbarItem(placement: .topBarLeading) {
-          Button("Discard", systemImage: "xmark") { discard = true }.disabled(saving)
-        }
-      }
       if version != nil || dirty {
-        ToolbarItemGroup(placement: .topBarTrailing) {
-          if let shareURL { ShareLink(item: shareURL) }
-          EditorAI(project: project, field: path, text: $text, readOnly: !writable || version == nil)
-            .labelStyle(.iconOnly).disabled(saving)
-          Button("Ask pmai", systemImage: "bubble.left") { asking = true }
-          if markdown {
-            Button(preview ? "Source" : "Preview", systemImage: preview ? "chevron.left.forwardslash.chevron.right" : "eye") {
-              preview.toggle()
-              editing = false
+        ToolbarItem(placement: .topBarTrailing) {
+          Menu {
+            if writable && version != nil {
+              if dirty { Button("Save", systemImage: "checkmark") { save() } }
+              if !dirty || !editing {
+                Button(editing ? "Done" : "Edit", systemImage: editing ? "checkmark" : "pencil") {
+                  preview = false
+                  editing.toggle()
+                }
+              }
             }
-          }
-          if writable && version != nil {
+            if markdown {
+              Button(preview ? "Source" : "Preview", systemImage: preview ? "chevron.left.forwardslash.chevron.right" : "eye") {
+                preview.toggle()
+                editing = false
+              }
+            }
+            if let shareURL { ShareLink(item: shareURL) }
+            Section {
+              Button("AI assistance", systemImage: "sparkles") { writing = true }
+              Button("Ask pmai", systemImage: "bubble.left") { asking = true }
+            }
             if dirty {
-              Button("Save", systemImage: "checkmark") { save() }.disabled(saving)
+              Section {
+                Button("Discard changes", systemImage: "trash", role: .destructive) { discard = true }
+              }
             }
-            if !dirty || !editing {
-              Button(editing ? "Done" : "Edit", systemImage: editing ? "checkmark" : "pencil") {
-                preview = false
-                editing.toggle()
-              }.disabled(saving)
-            }
+          } label: {
+            Label("File actions", systemImage: "ellipsis.circle")
           }
+          .menuOrder(.fixed)
+          .disabled(saving)
         }
       }
+    }
+    .sheet(isPresented: $writing) {
+      WritingSheet(project: project, field: path, text: $text, readOnly: !writable || version == nil)
     }
     .confirmationDialog("Discard edits?", isPresented: $discard) {
       Button("Discard changes", role: .destructive) { dismiss() }

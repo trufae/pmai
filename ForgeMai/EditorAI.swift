@@ -18,7 +18,7 @@ struct EditorAI: View {
   }
 }
 
-private struct WritingSheet: View {
+struct WritingSheet: View {
   let project: Project
   let field: String
   @Binding var text: String

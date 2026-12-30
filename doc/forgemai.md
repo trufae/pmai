@@ -119,9 +119,10 @@ tag. Preview the combined text before saving. Generating notes only updates
 your draft. To save release notes, grant [Contents write access](https://docs.github.com/en/rest/releases/releases#update-a-release).
 
 Long press a PR, issue, commit or tracked file to share its link. PR and
-issue details also have Share in the menu. The commit and file viewers
-use the share icon. File links point to the checkout commit. Local edits
-are excluded and unpushed commits must reach GitHub before links work.
+issue details also have Share in the menu. Use the share icon on commits
+and **… → Share** in the file viewer. File links point to the checkout
+commit. Local edits are excluded and unpushed commits must reach GitHub
+before links work.
 
 ## Notifications, labels and milestones
 
@@ -303,12 +304,12 @@ Pinch to resize text in files, Markdown, diffs and terminals. Under
 **Settings → App → Text wrapping**, choose whether source files, diffs
 and Markdown code blocks wrap independently.
 
-Use the sparkle, chat and pencil buttons next to the filename for AI
-assistance, chat and editing. File extensions select syntax colors for
-source, configuration, markup and diff files. After editing, tap the
-checkmark to save to the host or **×** to discard changes.
-Markdown opens rendered. Use the code and eye buttons to switch between
-source and preview, including unsaved edits. Opening a line from a diff
+Tap **…** next to the filename for **Edit**, **AI assistance** and
+**Ask pmai**. File extensions select syntax colors for source, configuration,
+markup and diff files. After editing, open **…** to **Save** to the host
+or **Discard changes**. Discarding requires confirmation.
+Markdown opens rendered. Choose **Source** or **Preview** from the same
+menu to switch views, including unsaved edits. Opening a line from a diff
 takes you to the source.
 
 ## Modules
