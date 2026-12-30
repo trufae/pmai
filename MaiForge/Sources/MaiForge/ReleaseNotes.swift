@@ -8,6 +8,7 @@ public struct GitHubRelease: Decodable, Identifiable, Sendable {
   }
 
   public let id: Int
+  public let author: ForgeContributor?
   public let tag_name: String
   public let name: String?
   public let html_url: URL?

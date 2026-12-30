@@ -23,12 +23,26 @@ public enum TicketState: String, Sendable {
   case open = "Open", closed = "Closed", merged = "Merged"
 }
 
+public struct ForgeContributor: Codable, Hashable, Sendable {
+  public let login: String?
+  public let username: String?
+  public let avatar_url: String?
+  public var name: String { login ?? username ?? "" }
+
+  init(_ row: Object) {
+    login = row["login"] as? String
+    username = row["username"] as? String
+    avatar_url = row["avatar_url"] as? String
+  }
+}
+
 public struct Ticket: Identifiable, Hashable, Codable, Sendable {
   public let id: String
   public let board: Board
   public let title: String
   public let body: String
   public let author: String
+  public var avatar: String? = nil
   public let state: String
   public let url: URL?
   public let revision: String?
@@ -49,6 +63,7 @@ public struct Reply: Identifiable, Sendable {
   public let author: String
   public let body: String
   public let location: String?
+  public var avatar: String? = nil
 }
 
 public struct Page<Element: Sendable>: Sendable {
@@ -190,9 +205,11 @@ public struct Forge: Sendable {
     return rows
   }
 
-  func author(_ row: Object) -> String {
-    let user = (row["user"] ?? row["author"] ?? row["publisher"]) as? Object
-    return (user?["login"] ?? user?["username"]) as? String ?? ""
+  func contributor(_ row: Object) -> ForgeContributor? {
+    for key in ["user", "author", "publisher"] {
+      if let user = row[key] as? Object { return ForgeContributor(user) }
+    }
+    return nil
   }
 
   func ticket(_ row: Object, board: Board) throws -> Ticket {
@@ -205,9 +222,10 @@ public struct Forge: Sendable {
     let head = row["head"] as? Object
     let merged = board == .pulls && (row["merged_at"] is String || row["merged"] as? Bool == true ||
       row["state"] as? String == "merged")
+    let person = contributor(row)
     return Ticket(id: id, board: board, title: title,
       body: row[gitlab || advisory ? "description" : "body"] as? String ?? "",
-      author: author(row), state: merged ? "merged" : row["state"] as? String ?? "",
+      author: person?.name ?? "", avatar: person?.avatar_url, state: merged ? "merged" : row["state"] as? String ?? "",
       url: url?.scheme == "https" ? url : nil,
       revision: (head?["sha"] ?? row["sha"]) as? String, severity: row["severity"] as? String,
       labels: row["labels"] as? [String] ?? (row["labels"] as? [Object])?.compactMap { $0["name"] as? String },
@@ -328,8 +346,9 @@ public struct Forge: Sendable {
     let position = row["position"] as? Object
     let path = (row["path"] ?? position?["new_path"]) as? String
     let line = (row["line"] ?? position?["new_line"]) as? NSNumber
-    return Reply(kind: row["system"] as? Bool == true ? .readOnly : .discussion, id: id.stringValue, author: author(row), body: row["body"] as? String ?? "",
-      location: path.map { $0 + (line.map { ":\($0)" } ?? "") })
+    let person = contributor(row)
+    return Reply(kind: row["system"] as? Bool == true ? .readOnly : .discussion, id: id.stringValue, author: person?.name ?? "", body: row["body"] as? String ?? "",
+      location: path.map { $0 + (line.map { ":\($0)" } ?? "") }, avatar: person?.avatar_url)
   }
 
   public func updateReply(_ note: Reply, on item: Ticket, body: String) async throws -> Reply {
@@ -356,7 +375,7 @@ public struct Forge: Sendable {
     guard current.id == note.id, current.body == note.body else { throw ForgeError.edited }
     let updated = try reply(object(await send(path, method, ["body": body])))
     guard updated.id == note.id else { throw ForgeError.invalidResponse }
-    return Reply(kind: note.kind, id: note.id, author: note.author, body: updated.body, location: note.location)
+    return Reply(kind: note.kind, id: note.id, author: note.author, body: updated.body, location: note.location, avatar: updated.avatar ?? note.avatar)
   }
 
   public func comment(_ item: Ticket, body: String) async throws {

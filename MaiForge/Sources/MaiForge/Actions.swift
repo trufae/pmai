@@ -3,6 +3,7 @@ import Foundation
 public struct ActionEntry: Decodable, Identifiable, Sendable {
   public let id: Int
   public let name: String?
+  public let actor: ForgeContributor?
   public let display_title: String?
   public let head_branch: String?
   public let status: String
