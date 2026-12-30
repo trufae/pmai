@@ -130,7 +130,12 @@ func acpClientAirplaneMode() async throws {
       """
     let client = ACPClient(
       configuration: .init(command: "/usr/bin/python3", arguments: ["-u", "-c", script]))
-    let workspace = try #require(try await client.workspace())
+    // Two newly visible pages can discover the workspace on a cold client.
+    async let first = client.workspace()
+    async let second = client.workspace()
+    let (a, b) = try await (first, second)
+    let workspace = try #require(a)
+    #expect(b?.sessions.first?.sessionID == "windows-project")
     let date = try Date.ISO8601FormatStyle().parse("2026-10-16T12:00:00Z")
     #expect(workspace.folders.map(\.updatedAt) == [date, date.addingTimeInterval(0.5), nil, nil, nil])
     #expect(workspace.folders.last?.cwd == "C:/work/project")

@@ -409,9 +409,6 @@ public actor ACPClient {
   public func files(cwd: String, request: WorkspaceFileRequest) async throws
     -> WorkspaceFileResponse
   {
-    guard !busy else { throw JSONRPCError.invalidParams("An ACP operation is already running") }
-    busy = true
-    defer { busy = false }
     let peer = try await connectedPeer()
     guard supportsFiles else {
       throw JSONRPCError.invalidParams("Update the remote pmai host to browse and transfer files.")
@@ -462,9 +459,6 @@ public actor ACPClient {
   /// Runs one enabled host tool without opening an ACP chat session. The
   /// caller chooses `cwd`; the server validates it against its served roots.
   public func runTool(cwd: String, call: ToolCall) async throws -> ToolResult {
-    guard !busy else { throw JSONRPCError.invalidParams("An ACP operation is already running") }
-    busy = true
-    defer { busy = false }
     let peer = try await connectedPeer()
     let result = try await peer.request(
       ACP.Method.sessionRunTool,
@@ -611,9 +605,6 @@ public actor ACPClient {
   /// Discovers host work without creating a conversation. Nil means the agent
   /// predates session discovery; callers can still use its configured workspace.
   public func workspace() async throws -> ACPWorkspaceSnapshot? {
-    guard !busy else { throw JSONRPCError.invalidParams("An ACP operation is already running") }
-    busy = true
-    defer { busy = false }
     let peer = try await connectedPeer()
     guard supportsList else { return nil }
     var snapshot = ACPWorkspaceSnapshot()
@@ -784,9 +775,6 @@ public actor ACPClient {
   public func agentProfilesSupported() -> Bool { supportsAgentProfiles }
 
   public func newChatAgents() async throws -> [RemoteChatAgent] {
-    guard !busy else { throw JSONRPCError.invalidParams("An ACP operation is already running") }
-    busy = true
-    defer { busy = false }
     let peer = try await connectedPeer()
     guard supportsAgentCatalog else { return [] }
     let cwd = configuration.remoteWorkingDirectory ?? configuration.workingDirectory?.path ?? AgentExecutionScope.directory.path
@@ -973,9 +961,46 @@ public actor ACPClient {
 
   // MARK: - Connection
 
+  // Sessionless requests have independent JSON-RPC IDs. They may overlap after
+  // initialization, but must never see a partially negotiated transport.
+  private var initializing = false
+  private var waitingForPeer: [UUID: CheckedContinuation<JSONRPCPeer, Error>] = [:]
+
   private func connectedPeer() async throws -> JSONRPCPeer {
     try Task.checkCancellation()
+    if initializing {
+      let id = UUID()
+      do {
+        let ready = try await withTaskCancellationHandler {
+          try await withCheckedThrowingContinuation { waitingForPeer[id] = $0 }
+        } onCancel: { Task { await self.cancelPeerWait(id) } }
+        try Task.checkCancellation()
+        return ready
+      } catch is CancellationError {
+        // A disappearing page may have owned initialization. No request has
+        // been sent by this caller yet, so another live page can take over.
+        try Task.checkCancellation()
+        return try await connectedPeer()
+      }
+    }
     if let peer, transport?.isRunning == true { return peer }
+    initializing = true
+    defer { initializing = false; waitingForPeer.removeAll() }
+    do {
+      let ready = try await initializePeer()
+      for waiter in waitingForPeer.values { waiter.resume(returning: ready) }
+      return ready
+    } catch {
+      for waiter in waitingForPeer.values { waiter.resume(throwing: error) }
+      throw error
+    }
+  }
+
+  private func cancelPeerWait(_ id: UUID) {
+    waitingForPeer.removeValue(forKey: id)?.resume(throwing: CancellationError())
+  }
+
+  private func initializePeer() async throws -> JSONRPCPeer {
     await disconnect()
     try Task.checkCancellation()
     guard configuration.webSocketURL == nil || !internetAccess.isOffline else {
