@@ -36,25 +36,34 @@ struct Chats: View {
   var body: some View {
     List {
       if !failure.isEmpty { Text(failure).foregroundStyle(.secondary) }
-      if !local.isEmpty {
-        Section("ForgeMai") {
-          ForEach(local.filter { matches($0.record.title) }) { run in
+      let here = local.filter { matches($0.record.title) }
+      let elsewhere = remote.filter { matches($0.title) }
+      if !query.isEmpty && here.isEmpty && elsewhere.isEmpty && !loading && failure.isEmpty {
+        ContentUnavailableView.search(text: query).listRowSeparator(.hidden)
+      }
+      if !here.isEmpty {
+        Section {
+          ForEach(here) { run in
             NavigationLink {
               RunDetail(project: project, run: run).workspaceSwipes(.chats)
             } label: { row(run.record.title, run.record.updated, status(run)) }
           }
+        } header: {
+          if !elsewhere.isEmpty { Text("ForgeMai") }
         }
       }
-      if !remote.isEmpty {
-        Section(project.hostName) {
-          ForEach(remote.filter { matches($0.title) }) { session in
+      if !elsewhere.isEmpty {
+        Section {
+          ForEach(elsewhere) { session in
             NavigationLink(value: session.id) {
               row(session.title, session.updatedAt, remoteStatus(session.id))
             }
           }
+        } header: {
+          if !here.isEmpty { Text(project.hostName) }
         }
       }
-      if !offline && !loading && failure.isEmpty && local.isEmpty && remote.isEmpty {
+      if query.isEmpty && !offline && !loading && failure.isEmpty && here.isEmpty && elsewhere.isEmpty {
         ContentUnavailableView {
           Label("Project chats", systemImage: "bubble.left.and.bubble.right")
         } description: {
@@ -78,7 +87,7 @@ struct Chats: View {
     .offlineIndicator(offline) { await load(silent: true) }
     .bottomSearch(text: $query, prompt: "Search conversations")
     .toolbar {
-      if !project.hostName.isEmpty {
+      if !project.hostName.isEmpty && (!local.isEmpty || !remote.isEmpty || offline || !failure.isEmpty) {
         Button("New chat", systemImage: "square.and.pencil") { composing = true }
       }
     }
@@ -113,15 +122,7 @@ struct Chats: View {
     VStack(alignment: .leading, spacing: 5) {
       Text(title).font(.headline).lineLimit(2)
       HStack {
-        switch state {
-        case .running: Label("Active", systemImage: "waveform").foregroundStyle(.green)
-        case .waiting: Label("Needs input", systemImage: "hand.raised.fill").foregroundStyle(.orange)
-        case .stopped: Label("Stopped", systemImage: "stop.circle")
-        case .failed: Label("Failed", systemImage: "exclamationmark.circle").foregroundStyle(.red)
-        case .interrupted: Label("Interrupted", systemImage: "pause.circle")
-        case .done, .draft: Label("Idle", systemImage: "circle")
-        case nil: Label("Status unavailable", systemImage: "questionmark.circle")
-        }
+        RunStatus(state: state, chat: true)
         Spacer()
         if let date { RelativeTime(date: date) }
       }.font(.caption).foregroundStyle(.secondary)

@@ -164,6 +164,24 @@ struct TaskComposer: View {
   }
 }
 
+struct RunStatus: View {
+  let state: CodingTask.State?
+  var chat = false
+
+  var body: some View {
+    switch state {
+    case .running: Label(chat ? "Active" : "Running", systemImage: "waveform").foregroundStyle(.green)
+    case .waiting: Label("Needs input", systemImage: "hand.raised.fill").foregroundStyle(.orange)
+    case .stopped: Label("Stopped", systemImage: "stop.circle")
+    case .failed: Label("Failed", systemImage: "exclamationmark.circle").foregroundStyle(.red)
+    case .interrupted: Label("Interrupted", systemImage: "pause.circle")
+    case .done: Text(chat ? "Idle" : "Done")
+    case .draft: Text(chat ? "Idle" : "Draft")
+    case nil: Text("Status unavailable")
+    }
+  }
+}
+
 struct Tasks: View {
   let project: Project
   @Environment(Desk.self) private var desk
@@ -196,7 +214,7 @@ struct Tasks: View {
             VStack(alignment: .leading, spacing: 5) {
               Text(run.record.title).font(.headline).lineLimit(2)
               HStack {
-                Text(desk.pending(run).waiting ? "Needs input" : run.record.state.rawValue).foregroundStyle(run.permission == nil ? Color.secondary : .orange)
+                RunStatus(state: desk.conversationStatus(run)).foregroundStyle(.secondary)
                 Spacer()
                 RelativeTime(date: run.record.updated)
               }.font(.caption)
