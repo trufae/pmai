@@ -364,9 +364,11 @@ struct RunDetail: View {
           if run.transcript.isEmpty {
             if !run.record.prompt.isEmpty {
               MarkdownBubble(role: "user", text: run.record.prompt).equatable()
+                .contextMenu { Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = run.record.prompt } }
             }
             if !run.busy && !run.remoteActive && !run.record.result.isEmpty {
               MarkdownBubble(role: "assistant", text: run.record.result).equatable()
+                .contextMenu { copyResult }
             }
           }
           ForEach(run.transcript) { message in
@@ -396,11 +398,8 @@ struct RunDetail: View {
               Button("Dismiss", role: .cancel) { run.respond(nil) }
             }
           }
-          if !run.busy && !run.remoteActive && !run.record.result.isEmpty {
-            HStack {
-              Button("Copy result", systemImage: "doc.on.doc") { UIPasteboard.general.string = run.record.result }
-              if let onResult { Button("Use draft") { onResult(run.record.result); dismiss() } }
-            }.font(.subheadline)
+          if let onResult, !run.busy && !run.remoteActive && !run.record.result.isEmpty {
+            Button("Use draft") { onResult(run.record.result); dismiss() }.buttonStyle(.bordered)
           }
         }
         .padding(.horizontal, 12).padding(.vertical, 8)
@@ -435,6 +434,7 @@ struct RunDetail: View {
       ToolbarItem(placement: .topBarTrailing) {
         Menu {
           Text(run.remoteActive ? "Live" : run.record.state.rawValue)
+          if !run.busy && !run.remoteActive && !run.record.result.isEmpty { copyResult }
           if !project.hostName.isEmpty {
             NavigationLink("Open checkout") { Workspace(project: project, checkout: run.record.cwd) }
           }
@@ -489,6 +489,10 @@ struct RunDetail: View {
         }
       }
     }
+  }
+
+  private var copyResult: some View {
+    Button("Copy result", systemImage: "doc.on.doc") { UIPasteboard.general.string = run.record.result }
   }
 
   private func submit(_ prompt: String?) {
