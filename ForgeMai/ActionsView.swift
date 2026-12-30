@@ -1,0 +1,89 @@
+import MaiForge
+import SwiftUI
+
+struct ActionsView: View {
+  let project: Project
+  var run: ActionEntry? = nil
+  @Environment(Desk.self) private var desk
+  @State private var entries: [ActionEntry] = []
+  @State private var loading = false
+  @State private var failure = ""
+  @State private var next: Int?
+  @State private var query = ""
+  @State private var retry: ActionEntry?
+  @State private var queued = Set<Int>()
+
+  var body: some View {
+    List {
+      if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
+      if entries.isEmpty && !loading && failure.isEmpty { Text("No runs or jobs").foregroundStyle(.secondary) }
+      ForEach(entries.filter { query.isEmpty || title($0).localizedCaseInsensitiveContains(query)
+        || subtitle($0).localizedCaseInsensitiveContains(query) }) { entry in
+        HStack {
+          NavigationLink {
+            if run == nil { ActionsView(project: project, run: entry) }
+            else { JobLogView(project: project, job: entry) }
+          } label: {
+            VStack(alignment: .leading, spacing: 5) {
+              Text(title(entry)).font(.headline).lineLimit(2)
+              Text(subtitle(entry)).font(.caption).foregroundStyle(.secondary)
+              HStack {
+                let state = entry.conclusion ?? entry.status
+                Label(queued.contains(entry.id) ? "Retry requested" : state.replacingOccurrences(of: "_", with: " "),
+                  systemImage: state == "success" ? "checkmark.circle" : state == "failure" ? "xmark.circle" : "clock")
+                  .foregroundStyle(state == "success" ? Color.green : state == "failure" ? .red : .secondary)
+                Spacer()
+                if let value = entry.started_at ?? entry.created_at, let date = try? Date(value, strategy: .iso8601) {
+                  RelativeTime(date: date)
+                }
+              }.font(.caption)
+            }
+          }
+          .contextMenu { if let url = entry.html_url { ShareLink(item: url) } }
+          if run != nil && entry.status == "completed" && !queued.contains(entry.id) {
+            Button("Retry job", systemImage: "arrow.clockwise") { retry = entry }
+              .labelStyle(.iconOnly).buttonStyle(.borderless)
+          }
+        }
+      }
+      if let next { Button("Load more") { Task { await load(next) } }.disabled(loading) }
+    }
+    .navigationTitle(run?.name ?? "CI runs").navigationBarTitleDisplayMode(.inline)
+    .syncing(loading).modifier(FloatingSearch(text: $query, prompt: run == nil ? "Find runs" : "Find jobs"))
+    .task { if entries.isEmpty { await load(1) } }
+    .refreshable { await load(1) }
+    .alert("Retry job and dependent jobs?", isPresented: Binding(get: { retry != nil },
+      set: { if !$0 { retry = nil } }), presenting: retry) { job in
+      Button("Retry") {
+        queued.insert(job.id)
+        Task {
+          do {
+            try await desk.forge(project).retryJob(job.id)
+            failure = ""
+          } catch { failure = error.localizedDescription; queued.remove(job.id) }
+        }
+      }
+      Button("Cancel", role: .cancel) {}
+    } message: { job in Text(title(job)) }
+  }
+
+  private func title(_ item: ActionEntry) -> String { item.display_title ?? item.name ?? "#\(item.id)" }
+  private func subtitle(_ item: ActionEntry) -> String {
+    [run == nil ? item.name : nil, item.head_branch, "#\(item.id)"].compactMap { $0 }.joined(separator: " · ")
+  }
+
+  private func load(_ page: Int) async {
+    guard !loading else { return }
+    loading = true
+    defer { loading = false }
+    do {
+      let result = try await desk.forge(project).actions(run: run?.id, page: page)
+      try Task.checkCancellation()
+      if page == 1 { entries = [] }
+      let ids = Set(entries.map(\.id))
+      entries += result.items.filter { !ids.contains($0.id) }
+      next = result.hasMore ? page + 1 : nil
+      failure = ""
+    } catch { if !Task.isCancelled { failure = error.localizedDescription } }
+  }
+}

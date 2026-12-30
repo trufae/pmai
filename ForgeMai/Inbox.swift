@@ -58,6 +58,9 @@ struct Inbox: View {
     .modifier(FloatingSearch(text: $query, prompt: "Search loaded \(board.rawValue.lowercased())"))
     .toolbar {
       ToolbarItemGroup(placement: .topBarTrailing) {
+        if project.kind == .github {
+          NavigationLink { ActionsView(project: project) } label: { Label("CI runs", systemImage: "play.rectangle") }
+        }
         if !isGHSA {
           Button("Milestones", systemImage: "flag") { milestones = true }
           Menu {

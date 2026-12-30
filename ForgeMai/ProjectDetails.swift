@@ -29,6 +29,9 @@ struct ProjectDetails: View {
             if info.archived { Text("Archived") }
           }.font(.subheadline).foregroundStyle(.secondary)
         }
+        if !local && project.kind == .github {
+          NavigationLink { ActionsView(project: project) } label: { Label("CI runs", systemImage: "play.rectangle") }
+        }
         if local || info != nil {
           HStack {
             Text(local ? "Description on this device" : "Description").font(.headline)
