@@ -346,6 +346,7 @@ struct RunDetail: View {
   @Environment(\.dismiss) private var dismiss
   @Environment(\.scenePhase) private var phase
   @State private var text = ""
+  @State private var replying: String?
   @State private var retrying = false
   @State private var followFailure = ""
   @State private var position = ScrollPosition(edge: .bottom)
@@ -363,11 +364,11 @@ struct RunDetail: View {
           if run.transcript.isEmpty {
             if !run.record.prompt.isEmpty {
               MarkdownBubble(role: "user", text: run.record.prompt).equatable()
-                .contextMenu { Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = run.record.prompt } }
+                .contextMenu { replyAction(run.record.prompt); Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = run.record.prompt } }
             }
             if !run.busy && !run.remoteActive && !run.record.result.isEmpty {
               MarkdownBubble(role: "assistant", text: run.record.result).equatable()
-                .contextMenu { copyResult }
+                .contextMenu { replyAction(run.record.result); copyResult }
             }
           }
           ForEach(run.transcript) { message in
@@ -378,6 +379,7 @@ struct RunDetail: View {
                 streaming: (run.busy || run.remoteActive) && message.role == "assistant" && message.id == run.transcript.last?.id)
                 .equatable()
                 .contextMenu {
+                  replyAction(message.text)
                   Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.text }
                 }
             }
@@ -484,9 +486,20 @@ struct RunDetail: View {
       } else if !project.hostName.isEmpty {
         VStack {
           if !followFailure.isEmpty { Text(followFailure).font(.caption).foregroundStyle(.red) }
-          ChatInput(project: project, text: $text) { submit(text) }
+          if let replying {
+            ReplyPreview(author: "Replying to", text: replying) { self.replying = nil }
+          }
+          ChatInput(project: project, text: $text, reply: replying) {
+            submit(replying.map { quoted($0, reply: text) } ?? text)
+          }
         }
       }
+    }
+  }
+
+  @ViewBuilder private func replyAction(_ message: String) -> some View {
+    if !project.hostName.isEmpty && !run.busy && !run.remoteActive {
+      Button("Reply", systemImage: "arrowshape.turn.up.left") { replying = message }
     }
   }
 
@@ -499,7 +512,7 @@ struct RunDetail: View {
       do {
         let host = try await desk.host(project)
         run.run(on: host, prompt: prompt)
-        if prompt != nil { text = "" }
+        if prompt != nil { text = ""; replying = nil }
       } catch { desk.failure = error.localizedDescription }
     }
   }
@@ -509,6 +522,7 @@ private struct ChatInput: View {
   let project: Project
   @Binding var text: String
   var newChat = false
+  var reply: String? = nil
   let send: () -> Void
   @FocusState private var focused: Bool
 
@@ -570,6 +584,7 @@ private struct ChatInput: View {
     }
     .padding(.horizontal, 16).padding(.vertical, 6)
     .onAppear { if newChat { focused = true } }
+    .onChange(of: reply) { if reply != nil { focused = true } }
   }
 }
 
