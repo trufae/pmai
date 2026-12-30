@@ -59,7 +59,7 @@ public struct WorkspaceChanges: Sendable {
     return parsePatch(String(decoding: data[(separator + 1)...], as: UTF8.self), root: String(root.dropLast()))
   }
 
-  private static func parsePatch(_ patch: String, root: String) -> Self {
+  public static func parsePatch(_ patch: String, root: String = "") -> Self {
     var files: [File] = []
     var file = File(id: 0)
     var hunk: Hunk?

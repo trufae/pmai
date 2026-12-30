@@ -110,6 +110,7 @@ let package = Package(
     .library(name: "MaiDocuments", targets: ["MaiDocuments"]),
     .library(name: "MaiMarkdown", targets: ["MaiMarkdown"]),
     .library(name: "MaiUI", targets: ["MaiUI"]),
+    .library(name: "MaiCoding", targets: ["MaiCoding"]),
     .library(name: "MaiACP", targets: ["MaiACP"]),
     .library(name: "MaiFixturePlugin", type: .dynamic, targets: ["MaiFixturePlugin"]),
     .executable(name: "pmai", targets: ["MaiCommand"]),
@@ -126,6 +127,7 @@ let package = Package(
     .target(name: "MaiVoice", dependencies: ["MaiCore", "MaiOpenAI"]),
     .target(name: "MaiMarkdown", dependencies: ["MaiMeters"]),
     .target(name: "MaiUI", dependencies: ["MaiCore", "MaiMarkdown"]),
+    .target(name: "MaiCoding", dependencies: ["MaiCore", "MaiACP", "MaiOpenAI", "MaiStandardTools"]),
     .target(name: "MaiOpenAI", dependencies: [
       "MaiCore", .product(name: "Crypto", package: "swift-crypto"),
       .product(name: "CryptoExtras", package: "swift-crypto"),
