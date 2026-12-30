@@ -121,7 +121,7 @@ struct PreviewReview: View {
         } else if SimulatorPreview.screen == "edit" {
           TicketForm(project: SimulatorPreview.project, board: .pulls, item: ticket) { _ in }
         } else {
-          TicketDetail(project: SimulatorPreview.project, ticket: ticket, opening: .diff) {}
+          TicketDetail(project: SimulatorPreview.project, ticket: ticket, opening: SimulatorPreview.screen == "reviewForm" ? .review : .diff) {}
         }
       } else {
         ProgressView().task {

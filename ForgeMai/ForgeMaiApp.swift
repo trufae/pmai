@@ -342,7 +342,7 @@ struct Credentials: Codable {
       if let preview = SimulatorPreview.screen {
         Group {
           switch preview {
-          case "review", "discussion", "edit": PreviewReview()
+          case "review", "reviewForm", "discussion", "edit": PreviewReview()
           case "code", "markdown": PreviewCode()
           case "worktrees":
             WorktreeList(connection: SimulatorPreview.files(), project: SimulatorPreview.project,

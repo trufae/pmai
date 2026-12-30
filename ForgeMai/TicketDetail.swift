@@ -9,7 +9,7 @@ struct TicketDetail: View {
   let ticket: Ticket
   let changed: () -> Void
   @Environment(Desk.self) private var desk
-  enum Opening: Int { case overview = 0, diff = 1, comments = 3 }
+  enum Opening: Int { case overview = 0, diff = 1, review = 2, comments = 3 }
   @State private var part: Int
   @State private var counts: LineCounts?
   @State private var loading = false
