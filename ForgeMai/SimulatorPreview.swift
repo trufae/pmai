@@ -100,8 +100,12 @@ enum SimulatorPreview {
       case "runs":
         data = #"{"total_count":2,"workflow_runs":[{"id":4,"display_title":"Restore the cursor","name":"Tests","head_branch":"main","status":"completed","conclusion":"failure"},{"id":3,"display_title":"Update README","name":"Build","head_branch":"docs","status":"completed","conclusion":"success"}]}"#
       case "pulls": data = SimulatorPreview.pulls
+      case "abc1234567890123456789012345678901234567":
+        data = request.value(forHTTPHeaderField: "Accept") == "application/vnd.github.diff"
+          ? String(SimulatorPreview.diff.components(separatedBy: "diff --git a/Tests/")[0])
+          : #"{"stats":{"additions":3,"deletions":1}}"#
       case "commits":
-        data = #"[{"sha":"abc1234","author":{"login":"alex"},"commit":{"message":"Remember cursor offsets by file","author":{"name":"Alex"},"committer":{"date":"2026-01-01T10:00:00Z"}}}]"#
+        data = #"[{"sha":"abc1234567890123456789012345678901234567","author":{"login":"alex"},"commit":{"message":"Remember cursor offsets by file","author":{"name":"Alex"},"committer":{"date":"2026-01-01T10:00:00Z"}}}]"#
       case "reviews":
         data = #"[{"id":21,"state":"APPROVED","user":{"login":"kim"},"body":"Looks good."}]"#
       case "comments" where url.path.contains("/pulls/"):

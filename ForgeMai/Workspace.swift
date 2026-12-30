@@ -65,7 +65,7 @@ struct Workspace: View {
           }.tag(Page.commits)
           Files(connection: connection, project: scoped, path: cwd, repository: repo)
             .tag(Page.files)
-          Changes(connection: connection, project: scoped, repository: repo, more: workspaceActions(connection))
+          Changes(project: scoped, source: .workspace(connection, nil), repository: repo, more: workspaceActions(connection))
             .tag(Page.changes)
         }
         .tabViewStyle(.page(indexDisplayMode: .never))
@@ -318,7 +318,7 @@ struct Editor: View {
   }
 }
 
-private struct WorkspaceActions: View {
+struct WorkspaceActions: View {
   let connection: WorkspaceConnection
   @Binding var choosingTree: Bool
   @Binding var terminal: Bool
@@ -333,11 +333,21 @@ private struct WorkspaceActions: View {
   }
 }
 
-private struct Changes: View {
+struct Changes: View {
+  enum Source {
+    case workspace(WorkspaceConnection, WorkspaceGitCommit?)
+    case pullCommit(PullCommit)
+  }
+
   @Environment(Desk.self) private var desk
-  let connection: WorkspaceConnection
   let project: Project
-  var commit: WorkspaceGitCommit? = nil
+  let source: Source
+  private var commit: (id: String, subject: String)? {
+    switch source {
+    case .workspace(_, let entry): entry.map { ($0.id, $0.subject) }
+    case .pullCommit(let entry): (entry.id, entry.subject)
+    }
+  }
   var repository: WorkspaceGitRepository? = nil
   var more: WorkspaceActions? = nil
   @State private var changes: WorkspaceChanges?
@@ -375,8 +385,10 @@ private struct Changes: View {
     }
     .refreshable { await load() }
     .navigationDestination(item: $selected) { path in
-      Editor(connection: connection, project: project, path: path, writable: true, line: line,
-        shareURL: project.fileURL(path, in: repository))
+      if case .workspace(let connection, nil) = source {
+        Editor(connection: connection, project: project, path: path, writable: true, line: line,
+          shareURL: project.fileURL(path, in: repository))
+      }
     }
     .sheet(isPresented: $task) {
       TaskComposer(project: project, title: commit?.subject ?? "Review changes", source: changes?.patch ?? "", initial: .review)
@@ -385,7 +397,19 @@ private struct Changes: View {
     .offlineIndicator(offline) { await load() }
   }
 
+  private func githubChanges(_ id: String) async throws -> WorkspaceChanges {
+    let patch = try await desk.forge(project).githubCommitDiff(id)
+    try Task.checkCancellation()
+    return await Task.detached { WorkspaceChanges.parsePatch(patch) }.value
+  }
+
   private func fetch() async throws -> WorkspaceChanges {
+    let connection: WorkspaceConnection
+    let commit: WorkspaceGitCommit?
+    switch source {
+    case .pullCommit(let entry): return try await githubChanges(entry.id)
+    case .workspace(let host, let entry): (connection, commit) = (host, entry)
+    }
     guard let commit, project.kind == .github, !project.repo.isEmpty else {
       return try await WorkspaceChanges.load(on: connection, commit: commit, contextLines: 5)
     }
@@ -398,10 +422,7 @@ private struct Changes: View {
     }
     let github = Task {
       do {
-        let patch = try await desk.forge(project).githubCommitDiff(commit.id)
-        try Task.checkCancellation()
-        let parsed = await Task.detached { WorkspaceChanges.parsePatch(patch) }.value
-        output.yield(.success(parsed))
+        output.yield(.success(try await githubChanges(commit.id)))
       } catch {
         gate.finish()
         output.yield(.failure(error))
@@ -479,7 +500,7 @@ private struct Commits: View {
       let marks = desk.marks(for: project)
       ForEach(history.pinnedFirst { marks[$0.id]?.pinned == true }) { commit in
         NavigationLink {
-          Changes(connection: connection, project: project, commit: commit).navigationTitle(commit.subject)
+          Changes(project: project, source: .workspace(connection, commit)).navigationTitle(commit.subject)
         } label: {
           HStack(alignment: .center, spacing: 9) {
             ContributorAvatar(project: project, name: commit.author, avatar: authors[commit.id]?.avatar_url)

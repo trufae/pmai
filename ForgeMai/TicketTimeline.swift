@@ -110,7 +110,7 @@ struct TicketTimeline: View {
 
   private func commitRow(_ commit: PullCommit) -> some View {
     let mark = desk.marks(for: project)[commit.id]
-    return HStack(spacing: 9) {
+    let row = HStack(spacing: 9) {
       ContributorAvatar(project: project, name: commit.author, avatar: commit.avatar, size: 22)
       VStack(alignment: .leading, spacing: 3) {
         Text(verbatim: commit.subject).font(.subheadline.weight(.medium))
@@ -122,11 +122,20 @@ struct TicketTimeline: View {
         }.font(.caption).foregroundStyle(.secondary)
       }
       Spacer(minLength: 0)
-      let short = String(commit.id.prefix(7))
-      if let url = commit.url ?? project.commitURL(commit.id) {
-        Link(short, destination: url).font(.caption.monospaced())
-      } else { Text(short).font(.caption.monospaced()) }
-    }.padding(.horizontal, 12)
+      Text(commit.id.prefix(7)).font(.caption.monospaced()).foregroundStyle(.tint)
+      Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary)
+    }
+    .padding(.horizontal, 12).frame(minHeight: 44).contentShape(Rectangle())
+    return Group {
+      if project.kind == .github {
+        NavigationLink {
+          Changes(project: project, source: .pullCommit(commit)).navigationTitle(commit.subject)
+        } label: { row }
+      } else if let url = commit.url {
+        Link(destination: url) { row }
+      } else { row }
+    }
+    .buttonStyle(.plain)
     .background {
       ItemMarkBackground(tint: mark?.tint)
         .clipShape(RoundedRectangle(cornerRadius: 10))
@@ -143,7 +152,10 @@ struct TicketTimeline: View {
     .contentShape(Rectangle())
     .contextMenu {
       ItemMarkMenu(project: project, key: commit.id)
-      if let url = commit.url ?? project.commitURL(commit.id) { ShareLink(item: url) }
+      if let url = commit.url ?? project.commitURL(commit.id) {
+        Link("Open in browser", destination: url)
+        ShareLink(item: url)
+      }
     }
   }
 
