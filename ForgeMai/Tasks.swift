@@ -50,6 +50,7 @@ struct TaskComposer: View {
           if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
           Spacer()
           HStack(alignment: .bottom) {
+            EditorAI(project: project, field: "Chat message", text: $prompt).labelStyle(.iconOnly)
             TextField("Message pmai", text: $prompt, axis: .vertical)
               .focused($composing).lineLimit(1...10).textFieldStyle(.roundedBorder)
             Button("Send", systemImage: "arrow.up.circle.fill") { start() }
@@ -76,7 +77,10 @@ struct TaskComposer: View {
                 if !custom.isEmpty { Button("Custom") { prompt = custom } }
               }.buttonStyle(.bordered)
             }
-            TextField("Describe a coding task", text: $prompt, axis: .vertical).lineLimit(4...12)
+            HStack {
+              TextField("Describe a coding task", text: $prompt, axis: .vertical).lineLimit(4...12)
+              EditorAI(project: project, field: "Task", text: $prompt)
+            }
             if !source.isEmpty {
               DisclosureGroup("Attached context · \(source.utf8.count) bytes") {
                 Text(source).font(.caption.monospaced()).textSelection(.enabled)
@@ -96,7 +100,10 @@ struct TaskComposer: View {
             }
           }
           DisclosureGroup("Custom action") {
-            TextField("Saved prompt", text: $custom, axis: .vertical).lineLimit(2...10)
+            HStack {
+              TextField("Saved prompt", text: $custom, axis: .vertical).lineLimit(2...10)
+              EditorAI(project: project, field: "Saved prompt", text: $custom)
+            }
           }
           if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
         }
@@ -202,8 +209,11 @@ struct Tasks: View {
               }
             }
             if todos.canAdd {
-              TextField("Add to-do", text: $todo).onSubmit {
-                if !todo.isEmpty { update(.init(.add, title: todo)) }
+              HStack {
+                TextField("Add to-do", text: $todo).onSubmit {
+                  if !todo.isEmpty { update(.init(.add, title: todo)) }
+                }
+                EditorAI(project: project, field: "To-do", text: $todo).labelStyle(.iconOnly)
               }
             }
           }
@@ -312,6 +322,7 @@ struct RunDetail: View {
             }
           }
           HStack {
+            EditorAI(project: project, field: "Follow-up", text: $text).labelStyle(.iconOnly)
             TextField("Follow up with pmai", text: $text, axis: .vertical).lineLimit(1...5)
             Button("Send", systemImage: "arrow.up.circle.fill") { submit(text) }
               .labelStyle(.iconOnly).font(.title).disabled(text.isEmpty)
