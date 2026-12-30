@@ -19,6 +19,8 @@ struct Inbox: View {
   @State private var failure = ""
   @State private var editing = false
   @State private var milestones = false
+  @State private var showingCI = false
+  @State private var showingReleases = false
   @State private var conversation: Ticket?
   @State private var renaming: Ticket?
   @State private var assigning: Ticket?
@@ -60,8 +62,8 @@ struct Inbox: View {
       ToolbarItemGroup(placement: .topBarTrailing) {
         if project.kind == .github {
           Menu {
-            NavigationLink { ActionsView(project: project) } label: { Label("CI runs", systemImage: "play.rectangle") }
-            NavigationLink { Releases(project: project) } label: { Label("Releases", systemImage: "tag") }
+            Button("CI runs", systemImage: "play.rectangle") { showingCI = true }
+            Button("Releases", systemImage: "tag") { showingReleases = true }
           } label: { Label("CI and releases", systemImage: "shippingbox") }
         }
         if !isGHSA {
@@ -82,6 +84,8 @@ struct Inbox: View {
         if board != .pulls { Button("New", systemImage: "plus") { editing = true } }
       }
     }
+    .navigationDestination(isPresented: $showingCI) { ActionsView(project: project) }
+    .navigationDestination(isPresented: $showingReleases) { Releases(project: project) }
     .sheet(isPresented: $milestones) { Milestones(project: project) { invalidate() } }
     .sheet(isPresented: $editing) {
       TicketForm(project: project, board: board, item: nil) { _ in refresh = UUID() }
