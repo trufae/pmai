@@ -161,7 +161,7 @@ struct ConnectionBrowser: View {
     }
     .navigationTitle(connection.name)
     .navigationBarTitleDisplayMode(.inline)
-    .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: machine ? "Search projects" : "Search loaded repositories")
+    .bottomSearch(text: $query, prompt: machine ? "Search projects" : "Search loaded repositories")
     .toolbar { Button("Done") { close() } }
     .task { if items.isEmpty { await load(1) } }
     .refreshable { await load(1) }

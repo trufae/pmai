@@ -96,7 +96,7 @@ struct NotificationsView: View {
       }
     }
     .navigationTitle("Notifications")
-    .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search notifications")
+    .bottomSearch(text: $query, prompt: "Search notifications")
     .toolbar {
       Button("Mark visible as read", systemImage: "checkmark.circle") { desk.markRead(entries) }
         .disabled(!entries.contains { !$0.read })

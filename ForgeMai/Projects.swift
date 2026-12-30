@@ -81,7 +81,7 @@ struct Projects: View {
       }
     }
     .navigationTitle("Projects")
-    .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search projects and connections")
+    .bottomSearch(text: $query, prompt: "Search projects and connections")
     .sheet(item: $connecting) { ConnectionForm(connection: $0) }
     .sheet(item: $browsing) { source in
       NavigationStack { ConnectionBrowser(connection: source, close: { browsing = nil }) }

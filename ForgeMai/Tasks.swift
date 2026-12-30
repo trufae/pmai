@@ -178,7 +178,7 @@ struct Tasks: View {
       }
     }
     .navigationTitle(project.title).navigationBarTitleDisplayMode(.inline)
-    .searchable(text: $filter, prompt: "Search coding tasks")
+    .bottomSearch(text: $filter, prompt: "Search coding tasks")
     .toolbar { Button("New task", systemImage: "plus") { adding = true } }
     .sheet(isPresented: $adding) { TaskComposer(project: project, title: "") }
     .sheet(isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } })) {

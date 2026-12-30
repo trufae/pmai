@@ -195,7 +195,7 @@ private struct TicketLabels: View {
     }
     .disabled(busy)
     .navigationTitle("Labels")
-    .searchable(text: $query, prompt: "Find or create a label")
+    .bottomSearch(text: $query, prompt: "Find or create a label")
     .task { selected = Set(ticket.labels ?? []); await load() }
     .refreshable { await load() }
   }
