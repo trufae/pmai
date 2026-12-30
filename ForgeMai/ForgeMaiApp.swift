@@ -51,18 +51,7 @@ struct Credentials: Codable {
     var descriptions: [UUID: String]?
     var activity: [UUID: RepositoryActivity]?
     var reactions: [UUID: [String: String]]?
-    func reaction(run: UUID, message: String) -> String? {
-    snapshot.reactions?[run]?[message]
-  }
-
-  func react(_ emoji: String, run: UUID, message: String) {
-    if snapshot.reactions == nil { snapshot.reactions = [:] }
-    let value = reaction(run: run, message: message) == emoji ? nil : emoji
-    snapshot.reactions?[run, default: [:]][message] = value
-    save()
-  }
-
-  var prompts: [String: String]?
+    var prompts: [String: String]?
     var marks: [UUID: [String: ItemMark]]?
     var seenRuns: [UUID: Date]?
   }
@@ -226,6 +215,17 @@ struct Credentials: Codable {
     let queue = UserQuestions()
     questions[task.id] = queue
     return CodingRun(task, onQuestion: { try await queue.ask($0) }) { [weak self] in self?.save() }
+  }
+
+  func reaction(run: UUID, message: String) -> String? {
+    snapshot.reactions?[run]?[message]
+  }
+
+  func react(_ emoji: String, run: UUID, message: String) {
+    if snapshot.reactions == nil { snapshot.reactions = [:] }
+    let value = reaction(run: run, message: message) == emoji ? nil : emoji
+    snapshot.reactions?[run, default: [:]][message] = value
+    save()
   }
 
   var prompts: [String: String] { snapshot.prompts ?? [:] }
