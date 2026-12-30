@@ -5,12 +5,13 @@ import MaiUI
 import MaiWorkspaceUI
 import SwiftUI
 
-struct Review<Overview: View>: View {
+struct Review<Overview: View, More: View>: View {
   let project: Project
   let item: Ticket
   let counts: LineCounts?
   @Binding var part: Int
   let overview: Overview
+  let more: More
   let reload: () -> Void
   @Environment(Desk.self) private var desk
 
@@ -70,9 +71,10 @@ struct Review<Overview: View>: View {
         ToolbarItem(placement: .principal) { PullTitle(number: item.id, counts: counts) }
       }
       if part != 0 {
-        ToolbarItem(placement: .topBarTrailing) {
+        ToolbarItemGroup(placement: .topBarTrailing) {
           Button("Ask pmai about this diff", systemImage: "sparkles") { action = .review }
             .disabled(patch == nil || sending)
+          more
         }
       }
     }

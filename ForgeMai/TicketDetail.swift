@@ -56,7 +56,7 @@ struct TicketDetail: View {
           Text("Review").tag(2)
         }.pickerStyle(.segmented).padding(.horizontal).padding(.vertical, 6)
           .subtabSwipes($part, in: [0, 1, 2])
-        Review(project: project, item: item, counts: counts, part: $part, overview: overview) {
+        Review(project: project, item: item, counts: counts, part: $part, overview: overview, more: ticketMenu) {
           part = 0
           desk.recent.invalidate(project)
           changed()
@@ -88,15 +88,7 @@ struct TicketDetail: View {
             }
           } label: { Label("Ask pmai", systemImage: "sparkles") }
         }
-        Menu {
-          if let url = item.url ?? ticket.url {
-            ShareLink(item: url)
-            Link("Open in browser", destination: url)
-          }
-          if item.board == .issues || (item.board == .advisories && !isGHSA) {
-            Button(toggleTitle) { confirming = true }
-          }
-        } label: { Image(systemName: "ellipsis.circle") }
+        if part == 0 { ticketMenu }
       }
     }
     .sheet(isPresented: $assigning) {
@@ -113,6 +105,18 @@ struct TicketDetail: View {
         source: context, initial: action) { comment = $0; part = 0 }
     }
     .task { if detail == nil || !failure.isEmpty { await load(refresh: false) } }
+  }
+
+  private var ticketMenu: some View {
+    Menu {
+      if let url = item.url ?? ticket.url {
+        ShareLink(item: url)
+        Link("Open in browser", destination: url)
+      }
+      if item.board == .issues || (item.board == .advisories && !isGHSA) {
+        Button(toggleTitle) { confirming = true }
+      }
+    } label: { Label("More actions", systemImage: "ellipsis.circle") }
   }
 
   private var overview: some View {
