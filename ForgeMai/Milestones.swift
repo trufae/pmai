@@ -56,7 +56,7 @@ struct Milestones: View {
             }
           }
           let visible = matches
-          ForEach(visible) { milestone in
+          ForEach(visible.filter { $0.id != ticket?.milestone?.id }) { milestone in
             Button {
               if let ticket { assign(milestone, to: ticket) }
               else { editing = milestone }
@@ -64,7 +64,6 @@ struct Milestones: View {
               HStack {
                 row(milestone)
                 Spacer()
-                if ticket?.milestone?.id == milestone.id { Image(systemName: "checkmark").foregroundStyle(.tint) }
                 if scope == .all && milestone.closed { Text("Closed").font(.caption).foregroundStyle(.secondary) }
               }.contentShape(Rectangle())
             }
@@ -72,7 +71,7 @@ struct Milestones: View {
             .contextMenu { actions(milestone) }
           }
           if visible.isEmpty && !loading && failure.isEmpty && !offline {
-            if query.isEmpty { Text("No milestones").foregroundStyle(.secondary) }
+            if query.isEmpty { Text(scope == .all ? "No milestones" : "No " + scope.rawValue.lowercased() + " milestones").foregroundStyle(.secondary) }
             else { ContentUnavailableView.search(text: query) }
           }
         }
@@ -81,6 +80,7 @@ struct Milestones: View {
         .bottomSearch(text: $query, prompt: "Search milestones")
         .disabled(busy)
       }
+      .subtabSwipes($scope, in: Scope.allCases)
       .navigationTitle("Milestones").navigationBarTitleDisplayMode(.inline).syncing(busy || (loading && !offline))
       .offlineIndicator(offline) { await load() }
       .toolbar {
@@ -139,7 +139,13 @@ struct Milestones: View {
     VStack(alignment: .leading, spacing: 4) {
       Text(value.title).font(.headline).foregroundStyle(.primary)
       if let day = value.dueDay {
-        Label(day, systemImage: "calendar").font(.caption).foregroundStyle(.secondary)
+        let today = Date.now.formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day())
+        if !value.closed && day < today {
+          Label("Overdue · " + day, systemImage: "calendar").font(.caption).foregroundStyle(.orange)
+        } else {
+          Label(!value.closed && day == today ? "Due today" : day, systemImage: "calendar")
+            .font(.caption).foregroundStyle(.secondary)
+        }
       }
     }
   }
