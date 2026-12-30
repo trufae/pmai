@@ -738,7 +738,7 @@
 				CODE_SIGN_ENTITLEMENTS = "$(POCKETMAI_ENTITLEMENTS)";
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 159;
+				CURRENT_PROJECT_VERSION = 160;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = PocketMai/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = PocketMai;
@@ -747,7 +747,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.17.17;
+				MARKETING_VERSION = 1.17.18;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-framework",
@@ -773,7 +773,7 @@
 				CODE_SIGN_ENTITLEMENTS = "$(POCKETMAI_ENTITLEMENTS)";
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 159;
+				CURRENT_PROJECT_VERSION = 160;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = PocketMai/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = PocketMai;
@@ -782,7 +782,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.17.17;
+				MARKETING_VERSION = 1.17.18;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-framework",
@@ -807,7 +807,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = ForgeMai/ForgeMai.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 160;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_NSCameraUsageDescription = "ForgeMai uses the camera to scan pmai connection QR codes.";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Connect to your pmai workstations.";
@@ -815,7 +815,7 @@
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight UIInterfaceOrientationPortraitUpsideDown";
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
-				MARKETING_VERSION = 0.1.1;
+				MARKETING_VERSION = 1.17.18;
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.trufae.forgemai;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -831,7 +831,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = ForgeMai/ForgeMai.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 160;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_NSCameraUsageDescription = "ForgeMai uses the camera to scan pmai connection QR codes.";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Connect to your pmai workstations.";
@@ -839,7 +839,7 @@
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight UIInterfaceOrientationPortraitUpsideDown";
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
-				MARKETING_VERSION = 0.1.1;
+				MARKETING_VERSION = 1.17.18;
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.trufae.forgemai;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -888,7 +888,7 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = PocketMaiWidgets/PocketMaiWidgets.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 159;
+				CURRENT_PROJECT_VERSION = 160;
 				DEVELOPMENT_TEAM = J5PTVY8BHH;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = PocketMaiWidgets/Info.plist;
@@ -898,7 +898,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.17.17;
+				MARKETING_VERSION = 1.17.18;
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.trufae.mai.PocketMaiWidgetsExtension;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -915,7 +915,7 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = PocketMaiWidgets/PocketMaiWidgets.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 159;
+				CURRENT_PROJECT_VERSION = 160;
 				DEVELOPMENT_TEAM = J5PTVY8BHH;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = PocketMaiWidgets/Info.plist;
@@ -925,7 +925,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.17.17;
+				MARKETING_VERSION = 1.17.18;
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.trufae.mai.PocketMaiWidgetsExtension;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -942,7 +942,7 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = PocketMaiShare/PocketMaiShare.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 159;
+				CURRENT_PROJECT_VERSION = 160;
 				DEVELOPMENT_TEAM = J5PTVY8BHH;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = PocketMaiShare/Info.plist;
@@ -952,7 +952,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.17.17;
+				MARKETING_VERSION = 1.17.18;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-framework",
@@ -974,7 +974,7 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = PocketMaiShare/PocketMaiShare.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 159;
+				CURRENT_PROJECT_VERSION = 160;
 				DEVELOPMENT_TEAM = J5PTVY8BHH;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = PocketMaiShare/Info.plist;
@@ -984,7 +984,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.17.17;
+				MARKETING_VERSION = 1.17.18;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-framework",
@@ -1008,7 +1008,7 @@
 				CODE_SIGN_ENTITLEMENTS = MaiMac/MaiMac.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 159;
+				CURRENT_PROJECT_VERSION = 160;
 				DEAD_CODE_STRIPPING = YES;
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -1017,7 +1017,7 @@
 				INFOPLIST_FILE = MaiMac/Info.plist;
 				INSTALL_PATH = "$(LOCAL_APPS_DIR)";
 				MACOSX_DEPLOYMENT_TARGET = 15.0;
-				MARKETING_VERSION = 1.17.17;
+				MARKETING_VERSION = 1.17.18;
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.trufae.pmai.mac;
 				PRODUCT_NAME = pmai;
 				SDKROOT = macosx;
@@ -1033,7 +1033,7 @@
 				CODE_SIGN_ENTITLEMENTS = MaiMac/MaiMac.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 159;
+				CURRENT_PROJECT_VERSION = 160;
 				DEAD_CODE_STRIPPING = YES;
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -1042,7 +1042,7 @@
 				INFOPLIST_FILE = MaiMac/Info.plist;
 				INSTALL_PATH = "$(LOCAL_APPS_DIR)";
 				MACOSX_DEPLOYMENT_TARGET = 15.0;
-				MARKETING_VERSION = 1.17.17;
+				MARKETING_VERSION = 1.17.18;
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.trufae.pmai.mac;
 				PRODUCT_NAME = pmai;
 				SDKROOT = macosx;
