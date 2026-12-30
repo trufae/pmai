@@ -123,6 +123,7 @@ struct TicketDetail: View {
       Section {
         Text(item.title).font(.title3.bold())
         HStack {
+          ContributorAvatar(project: project, name: item.author, avatar: item.avatar, size: 22)
           Text(item.author + " · " + item.state).foregroundStyle(.secondary)
           Spacer()
           if !isGHSA || item.state == "draft" {

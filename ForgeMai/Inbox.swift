@@ -201,35 +201,38 @@ struct Inbox: View {
 
   private func row(_ item: Ticket) -> some View {
     let runs = desk.conversations(for: item, in: project)
-    return VStack(alignment: .leading, spacing: 6) {
-      HStack {
-        Label(item.id.hasPrefix("GHSA-") ? item.id : "#\(item.id)", systemImage: item.board == .advisories ? "lock.shield" :
-          item.board == .pulls ? "arrow.triangle.pull" : "circle.dotted")
-          .foregroundStyle(.tint)
-        Spacer()
-        TicketActivityBadge(runs: runs)
-        Text(item.state).foregroundStyle(.secondary)
-      }.font(.caption.weight(.medium))
-      Text(item.title).font(.headline).lineLimit(3)
-      if let milestone = item.milestone {
-        Label(milestone.title, systemImage: "flag").font(.caption).foregroundStyle(.secondary)
-      }
-      if let labels = item.labels, !labels.isEmpty {
-        Label(labels.joined(separator: " · "), systemImage: "tag").font(.caption).foregroundStyle(.tint)
-      }
-      HStack {
-        Text(item.author)
-        Spacer()
-        if let comments = item.comments, comments > 0 {
-          Label(String(comments), systemImage: "bubble.left")
+    return HStack(alignment: .top, spacing: 9) {
+      ContributorAvatar(project: project, name: item.author, avatar: item.avatar).padding(.top, 5)
+      VStack(alignment: .leading, spacing: 6) {
+        HStack {
+          Label(item.id.hasPrefix("GHSA-") ? item.id : "#\(item.id)", systemImage: item.board == .advisories ? "lock.shield" :
+            item.board == .pulls ? "arrow.triangle.pull" : "circle.dotted")
+            .foregroundStyle(.tint)
+          Spacer()
+          TicketActivityBadge(runs: runs)
+          Text(item.state).foregroundStyle(.secondary)
+        }.font(.caption.weight(.medium))
+        Text(item.title).font(.headline).lineLimit(3)
+        if let milestone = item.milestone {
+          Label(milestone.title, systemImage: "flag").font(.caption).foregroundStyle(.secondary)
         }
-        if item.board == .pulls, let stats = counts[item.id] {
-          stats.badge
+        if let labels = item.labels, !labels.isEmpty {
+          Label(labels.joined(separator: " · "), systemImage: "tag").font(.caption).foregroundStyle(.tint)
         }
-        if let severity = item.severity { Text(severity.capitalized).foregroundStyle(.orange) }
-        if let head = item.revision { Text(String(head.prefix(7))).monospaced() }
-      }.font(.caption).foregroundStyle(.secondary)
-    }.padding(.vertical, 4)
+        HStack {
+          Text(item.author)
+          Spacer()
+          if let comments = item.comments, comments > 0 {
+            Label(String(comments), systemImage: "bubble.left")
+          }
+          if item.board == .pulls, let stats = counts[item.id] {
+            stats.badge
+          }
+          if let severity = item.severity { Text(severity.capitalized).foregroundStyle(.orange) }
+          if let head = item.revision { Text(String(head.prefix(7))).monospaced() }
+        }.font(.caption).foregroundStyle(.secondary)
+      }.padding(.vertical, 4)
+    }
   }
 
   private func invalidate() {

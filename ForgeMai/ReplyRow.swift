@@ -47,6 +47,7 @@ struct ReplyRow: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
       HStack {
+        ContributorAvatar(project: project, name: note.author, avatar: note.avatar, size: 22)
         Text([note.author, note.location].compactMap { $0 }.joined(separator: " · "))
           .font(.caption.bold()).foregroundStyle(.secondary)
         Spacer()

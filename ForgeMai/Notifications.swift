@@ -96,17 +96,24 @@ struct NotificationsView: View {
         }
         ForEach(entries) { entry in
           NavigationLink(value: entry.id) {
-            VStack(alignment: .leading, spacing: 5) {
-              HStack {
-                if !entry.read { Image(systemName: "circle.fill").font(.caption2).foregroundStyle(.tint) }
-                Text(entry.project.title).lineLimit(1)
-                Spacer()
-                RelativeTime(date: entry.date)
-              }.font(.caption).foregroundStyle(.secondary)
-              Text(title(entry)).font(.headline).lineLimit(2)
-              Label(entry.message, systemImage: entry.icon)
-                .font(.subheadline).foregroundStyle(.tint)
-            }.padding(.vertical, 3)
+            HStack(alignment: .center, spacing: 9) {
+              if let ticket = entry.ticket {
+                ContributorAvatar(project: entry.project, name: ticket.author, avatar: ticket.avatar)
+              } else if let author = entry.release?.author {
+                ContributorAvatar(project: entry.project, name: author.name, avatar: author.avatar_url)
+              }
+              VStack(alignment: .leading, spacing: 5) {
+                HStack {
+                  if !entry.read { Image(systemName: "circle.fill").font(.caption2).foregroundStyle(.tint) }
+                  Text(entry.project.title).lineLimit(1)
+                  Spacer()
+                  RelativeTime(date: entry.date)
+                }.font(.caption).foregroundStyle(.secondary)
+                Text(title(entry)).font(.headline).lineLimit(2)
+                Label(entry.message, systemImage: entry.icon)
+                  .font(.subheadline).foregroundStyle(.tint)
+              }.padding(.vertical, 3)
+            }
           }
         }
       }
