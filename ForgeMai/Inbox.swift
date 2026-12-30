@@ -10,6 +10,7 @@ struct Inbox: View {
   @State private var state = TicketState.open
   @State private var query = ""
   @State private var items: [Ticket] = []
+  @State private var totals: [Board: [TicketState: Int]] = [:]
   @State private var counts: [String: LineCounts] = [:]
   @State private var next: Int?
   @State private var loading = false
@@ -29,11 +30,23 @@ struct Inbox: View {
   private var boards: [Board] { project.kind == .gitea ? [.pulls, .issues] : Board.allCases }
   private var isGHSA: Bool { board == .advisories && project.kind == .github }
 
+  private func tabTitle(_ queue: Board) -> String {
+    let name = switch queue {
+    case .pulls: "PR"
+    case .issues: "Issues"
+    case .advisories: project.kind == .gitlab ? "Private" : "Adv"
+    }
+    let selected = queue == board ? state : .open
+    if let count = totals[queue]?[selected] { return "\(name) (\(count))" }
+    if queue == board && loaded == queueKey && next != nil { return "\(name) (\(items.count)+)" }
+    return name
+  }
+
   var body: some View {
     VStack {
       Picker("Queue", selection: $board) {
         ForEach(boards, id: \.self) { board in
-          Text(board == .advisories && project.kind == .gitlab ? "Confidential" : board.rawValue).tag(board)
+          Text(tabTitle(board)).tag(board)
         }
       }.pickerStyle(.segmented).padding(.horizontal)
       queue
@@ -94,6 +107,10 @@ struct Inbox: View {
       .presentationDetents([.medium, .large])
     }
     .onChange(of: board) { query = ""; state = .open }
+    .task(id: loading ? nil : generation) {
+      guard !loading, loaded == queueKey else { return }
+      await loadTotals()
+    }
     .task(id: queueKey) { if loaded != queueKey { await load(1) } }
   }
 
@@ -216,6 +233,19 @@ struct Inbox: View {
     }
   }
 
+  private func loadTotals() async {
+    guard let forge = try? await desk.forge(project) else { return }
+    for queue in boards {
+      let selected = queue == board ? state : .open
+      if queue == board && next == nil { continue }
+      if queue != board && totals[queue]?[selected] != nil { continue }
+      guard !Task.isCancelled else { return }
+      if let count = try? await forge.total(queue, state: selected), !Task.isCancelled {
+        totals[queue, default: [:]][selected] = count
+      }
+    }
+  }
+
   private func load(_ page: Int) async {
     let request = UUID()
     generation = request
@@ -247,6 +277,7 @@ struct Inbox: View {
       let ids = Set(items.map(\.id))
       items += result.items.filter { !ids.contains($0.id) }
       next = result.hasMore ? cursor + 1 : nil
+      if next == nil { totals[selected, default: [:]][requestedState] = items.count }
     } catch {
       guard generation == request, !Task.isCancelled else { return }
       failedPage = page

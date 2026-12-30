@@ -233,6 +233,41 @@ public struct Forge: Sendable {
     return Page(items: items, hasMore: values.count == 30)
   }
 
+  /// GitHub mixes pull requests into issue pages. Ask for the matching
+  /// total directly, including when the queue has more than one page.
+  public func total(_ board: Board, state: TicketState = .open) async throws -> Int {
+    if kind == .github && board != .advisories {
+      guard state != .merged || board == .pulls, let repo = URL(string: root) else { throw ForgeError.unsupported }
+      let api = repo.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+      let filter = switch state {
+      case .open: "is:open"
+      case .closed: board == .pulls ? "is:closed -is:merged" : "is:closed"
+      case .merged: "is:merged"
+      }
+      var components = URLComponents(url: api.appendingPathComponent("search/issues"), resolvingAgainstBaseURL: false)
+      let query = "repo:\(project) is:\(board == .pulls ? "pr" : "issue") \(filter)"
+      components?.queryItems = [.init(name: "q", value: query), .init(name: "per_page", value: "1")]
+      guard let url = components?.url else { throw ForgeError.invalidProject }
+      let data = try await Self.request(url, kind: kind, token: token, session: session)
+      let result = try object(data)
+      guard let count = result["total_count"] as? Int, result["incomplete_results"] as? Bool != true else {
+        throw ForgeError.invalidResponse
+      }
+      return count
+    }
+    var ids = Set<String>()
+    var page = 1
+    while true {
+      try Task.checkCancellation()
+      let result = try await list(board, page: page, state: state)
+      let previous = ids.count
+      ids.formUnion(result.items.map(\.id))
+      if !result.hasMore { return ids.count }
+      if !result.items.isEmpty && ids.count == previous { throw ForgeError.invalidResponse }
+      page += 1
+    }
+  }
+
   public func detail(_ item: Ticket) async throws -> Ticket {
     try ticket(object(await send(route(item.board, item.id))), board: item.board)
   }

@@ -13,6 +13,9 @@ private final class Fixture: URLProtocol {
     let url = request.url!
     let body: String
     switch url.absoluteString {
+    case _ where url.host == "api.github.com" && url.path == "/search/issues" &&
+      URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first?.value == "repo:a/b is:pr is:closed -is:merged":
+      body = #"{"total_count":123,"incomplete_results":false}"#
     case "https://api.github.com/repos/a/b":
       body = request.httpMethod == "PATCH" ? #"{"description":"Updated"}"# :
         #"{"description":"Original","stargazers_count":12,"html_url":"https://github.com/a/b"}"#
@@ -192,4 +195,8 @@ private func fixture(_ kind: ForgeKind, project: String = "a/b") throws -> Forge
   let closed = try await forge.setClosed(true, for: release)
   #expect(closed.closed)
   try await forge.deleteMilestone(closed)
+}
+
+@Test func countClosedPullsExcludingMerges() async throws {
+  #expect(try await fixture(.github).total(.pulls, state: .closed) == 123)
 }
