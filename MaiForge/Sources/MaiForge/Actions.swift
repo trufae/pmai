@@ -36,3 +36,27 @@ extension Forge {
     try await downloadGitHub("actions/jobs/\(job)/logs", accept: "application/vnd.github+json")
   }
 }
+
+public struct RunArtifact: Decodable, Identifiable, Sendable {
+  public let id: Int
+  public let name: String
+  public let size_in_bytes: Int64
+  public let expired: Bool
+}
+
+extension Forge {
+  public func artifacts(run: Int, page: Int = 1) async throws -> Page<RunArtifact> {
+    guard kind == .github else { throw ForgeError.unsupported }
+    struct Response: Decodable {
+      let total_count: Int
+      let artifacts: [RunArtifact]
+    }
+    let data = try await send("actions/runs/\(run)/artifacts?per_page=100&page=\(page)")
+    let response = try JSONDecoder().decode(Response.self, from: data)
+    return Page(items: response.artifacts, hasMore: !response.artifacts.isEmpty && page * 100 < response.total_count)
+  }
+
+  public func artifactDownload(_ artifact: RunArtifact) async throws -> URL {
+    try await downloadGitHub("actions/artifacts/\(artifact.id)/zip", accept: "application/vnd.github+json")
+  }
+}

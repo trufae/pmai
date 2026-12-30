@@ -11,10 +11,26 @@ struct ActionsView: View {
   @State private var next: Int?
   @State private var query = ""
   @State private var retry: ActionEntry?
+  @State private var artifacts: [RunArtifact] = []
+  @State private var artifactFailure = ""
   @State private var queued = Set<Int>()
 
   var body: some View {
     List {
+      if !artifacts.isEmpty || !artifactFailure.isEmpty {
+        Section("Artifacts") {
+          if !artifactFailure.isEmpty { Text(artifactFailure).foregroundStyle(.red) }
+          ForEach(artifacts) { artifact in
+            if artifact.expired {
+              Text(artifact.name + " · Expired").foregroundStyle(.secondary)
+            } else {
+              AssetDownload(project: project, name: artifact.name + ".zip", size: artifact.size_in_bytes) {
+                try await $0.artifactDownload(artifact)
+              }
+            }
+          }
+        }
+      }
       if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
       if entries.isEmpty && !loading && failure.isEmpty { Text("No runs or jobs").foregroundStyle(.secondary) }
       ForEach(entries.filter { query.isEmpty || title($0).localizedCaseInsensitiveContains(query)
@@ -51,7 +67,12 @@ struct ActionsView: View {
     .navigationTitle(run?.name ?? "CI runs").navigationBarTitleDisplayMode(.inline)
     .syncing(loading).modifier(FloatingSearch(text: $query, prompt: run == nil ? "Find runs" : "Find jobs"))
     .task { if entries.isEmpty { await load(1) } }
-    .refreshable { await load(1) }
+    .task { if artifacts.isEmpty { await loadArtifacts() } }
+    .refreshable {
+      async let files: Void = loadArtifacts()
+      await load(1)
+      await files
+    }
     .alert("Retry job and dependent jobs?", isPresented: Binding(get: { retry != nil },
       set: { if !$0 { retry = nil } }), presenting: retry) { job in
       Button("Retry") {
@@ -70,6 +91,24 @@ struct ActionsView: View {
   private func title(_ item: ActionEntry) -> String { item.display_title ?? item.name ?? "#\(item.id)" }
   private func subtitle(_ item: ActionEntry) -> String {
     [run == nil ? item.name : nil, item.head_branch, "#\(item.id)"].compactMap { $0 }.joined(separator: " · ")
+  }
+
+  private func loadArtifacts() async {
+    guard let run else { return }
+    do {
+      let forge = try await desk.forge(project)
+      var page = 1
+      var files: [RunArtifact] = []
+      while true {
+        let response = try await forge.artifacts(run: run.id, page: page)
+        try Task.checkCancellation()
+        files += response.items
+        if !response.hasMore { break }
+        page += 1
+      }
+      artifacts = files
+      artifactFailure = ""
+    } catch { if !Task.isCancelled { artifactFailure = error.localizedDescription } }
   }
 
   private func load(_ page: Int) async {
