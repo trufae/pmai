@@ -71,7 +71,7 @@ enum SimulatorPreview {
   static func forge() throws -> Forge {
     let config = URLSessionConfiguration.ephemeral
     config.protocolClasses = [PreviewProtocol.self]
-    return try Forge(.github, server: "https://github.com", project: project.repo,
+    return try Forge(.github, server: "https://github.com", project: project.repo, token: "preview",
       session: URLSession(configuration: config))
   }
 
@@ -86,6 +86,7 @@ enum SimulatorPreview {
       }
       let data: String
       switch url.lastPathComponent {
+      case "user": data = #"{"login":"sam"}"#
       case "issues" where url.path.contains("/search/"): data = #"{"total_count":123}"#
       case "editor":
         data = #"{"description":"A lightweight editor for Swift projects.","html_url":"https://github.com/example/editor","stargazers_count":1284,"forks_count":54,"default_branch":"main","visibility":"public","language":"Swift","license":{"name":"MIT"}}"#

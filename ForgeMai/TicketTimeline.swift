@@ -29,6 +29,7 @@ struct TicketTimeline: View {
     }
   }
 
+  @State private var login: String?
   @State private var counts: [String: LineCounts] = [:]
   @State private var extra: [Source: [Event]] = [:]
   @State private var next: [Source: Int] = [:]
@@ -70,7 +71,10 @@ struct TicketTimeline: View {
           }
           .padding(12)
           .frame(maxWidth: .infinity, alignment: .leading)
-          .background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 16))
+          .background {
+            let mine = login?.caseInsensitiveCompare(note.author) == .orderedSame
+            RoundedRectangle(cornerRadius: 16).fill(mine ? Color.blue.opacity(0.19) : Color.secondary.opacity(0.09))
+          }
         }
       }
       ForEach(sources, id: \.self) { source in
@@ -84,6 +88,12 @@ struct TicketTimeline: View {
             }.disabled(loading.contains(source))
           }
         }
+      }
+    }
+    .task {
+      guard project.kind == .github else { return }
+      login = try? await desk.recent.read(.githubLogin, in: project, for: .seconds(600), cost: { _ in 256 }) {
+        try await desk.forge(project).githubLogin()
       }
     }
     .task { if sources.contains(.commits), extra[.commits] == nil { await load(.commits) } }

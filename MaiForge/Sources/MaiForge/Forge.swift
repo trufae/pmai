@@ -200,6 +200,14 @@ public struct Forge: Sendable {
     return patch
   }
 
+  public func githubLogin() async throws -> String {
+    guard kind == .github, !token.isEmpty, let base = root.range(of: "/repos/", options: .backwards),
+      let url = URL(string: String(root[..<base.lowerBound]) + "/user") else { throw ForgeError.unsupported }
+    let data = try await Self.request(url, kind: kind, token: token, session: session, method: "GET")
+    guard let login = try object(data)["login"] as? String, !login.isEmpty else { throw ForgeError.invalidResponse }
+    return login
+  }
+
   public static func githubRepositories(token: String, page: Int = 1, session: URLSession = .shared)
     async throws -> Page<String> {
     let url = URL(string: "https://api.github.com/user/repos?sort=pushed&per_page=100&page=\(max(page, 1))")!

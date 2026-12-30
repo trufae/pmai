@@ -10,6 +10,7 @@ import MaiForge
     case pinnedTicket(Board, String)
     case board(Board, TicketState, Int), detail(Ticket), replies(Ticket, Int), reviews(Ticket, Bool, Int)
     case pinnedCommits([String])
+    case githubLogin
     case commitStats(String)
     case pullCommits(String, String?, Int)
     case patch(String, String, String?)
