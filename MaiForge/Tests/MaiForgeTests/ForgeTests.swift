@@ -88,3 +88,19 @@ private func fixture(_ kind: ForgeKind, project: String = "a/b") throws -> Forge
   #expect(item.labels == ["needs review/ui"])
   try await forge.setLabel(RepositoryLabel(id: 1, name: "needs review/ui"), on: item, enabled: false)
 }
+
+@Test func distinguishCommitsCommentsAndNewIssues() throws {
+  let forge = try fixture(.github)
+  func pr(_ revision: String, _ comments: Int) throws -> Ticket {
+    try forge.ticket(["number": 4, "title": "Fix", "head": ["sha": revision], "comments": comments], board: .pulls)
+  }
+  let issue = try forge.ticket(["number": 5, "title": "Crash"], board: .issues)
+  let now = Date(timeIntervalSince1970: 100)
+  var feed = RepositoryActivity()
+  feed.record([try pr("a", 0)], inline: [], now: now)
+  #expect(feed.notices.allSatisfy { $0.read })
+  feed = try JSONDecoder().decode(RepositoryActivity.self, from: JSONEncoder().encode(feed))
+  feed.record([try pr("b", 1), issue], inline: ["4"], now: now.addingTimeInterval(1))
+  feed.record([try pr("b", 1), issue], inline: [], now: now.addingTimeInterval(2))
+  #expect(Set(feed.notices.filter { !$0.read }.map(\.message)) == ["New commits · New comments · Review comments", "New issue"])
+}
