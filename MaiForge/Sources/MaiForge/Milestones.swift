@@ -19,7 +19,9 @@ extension Forge {
   }
 
   public func milestones(page: Int = 1) async throws -> Page<Milestone> {
-    let values = try await rows(gitlab ? "milestones" : "milestones?state=all", page: page)
+    let values = try await withGitHubFallback {
+      try await $0.rows(gitlab ? "milestones" : "milestones?state=all", page: page)
+    }
     return Page(items: try values.map(milestone), hasMore: values.count == 30)
   }
 
@@ -45,12 +47,16 @@ extension Forge {
       path = "milestones"
       method = "POST"
     }
-    return try milestone(object(await send(path, method, fields)))
+    let data = try await withGitHubFallback { try await $0.send(path, method, fields) }
+    return try milestone(object(data))
   }
 
   public func setClosed(_ closed: Bool, for milestone: Milestone) async throws -> Milestone {
     let fields = gitlab ? ["state_event": closed ? "close" : "activate"] : ["state": closed ? "closed" : "open"]
-    return try self.milestone(object(await send("milestones/\(milestone.id)", gitlab ? "PUT" : "PATCH", fields)))
+    let data = try await withGitHubFallback {
+      try await $0.send("milestones/\(milestone.id)", gitlab ? "PUT" : "PATCH", fields)
+    }
+    return try self.milestone(object(data))
   }
 
   public func deleteMilestone(_ milestone: Milestone) async throws {
@@ -65,6 +71,6 @@ extension Forge {
     if let value { fields[key] = value.id }
     else if kind == .github { fields[key] = NSNull() }
     else { fields[key] = 0 }
-    _ = try await send(path, gitlab ? "PUT" : "PATCH", fields)
+    _ = try await withGitHubFallback { try await $0.send(path, gitlab ? "PUT" : "PATCH", fields) }
   }
 }

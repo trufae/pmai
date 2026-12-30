@@ -93,10 +93,17 @@ ForgeMai runs `gh api` over ACP, including Forwiroh connections. Reads and
 writes use the host’s active GitHub account. If it disconnects, ForgeMai
 does not switch to a phone token. Switch back in the same menu.
 
-With a phone token selected, linked GitHub.com projects retry label listing,
-creation, assignment and removal once through the paired host’s `gh` account
-when GitHub denies access with HTTP 403. The token stays on the phone.
-Rate limits, timeouts and server errors do not trigger account switching.
+When GitHub denies a phone token access with HTTP 403, linked GitHub.com
+projects retry once through the paired host’s `gh` account for these actions.
+
+- List, create, assign or remove labels.
+- List, create, edit, close, reopen, assign or clear milestones.
+- Close or reopen issues.
+- Merge a pull request after checking its head and target again.
+
+The token stays on the phone. Rate limits, timeouts and server errors do
+not trigger a retry. Comments, reviews, reactions and milestone deletion
+keep using the selected account.
 
 Large responses use ACP file reads from a private, Git-ignored temporary
 directory in the checkout, which needs to be writable. A lost connection

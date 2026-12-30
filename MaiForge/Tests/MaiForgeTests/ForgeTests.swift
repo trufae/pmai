@@ -287,6 +287,23 @@ private func linkedForge(_ remote: GitHubCLI) throws -> Forge {
   }
 }
 
+@Test func deniedTicketMetadataChangesPreservePatch() async throws {
+  for closing in [true, false] {
+    let forge = try linkedForge(GitHubCLI(run: { _, args, stdin in
+      #expect(args.contains("PATCH"))
+      #expect(args.last == "/repos/a/b/issues/11")
+      let fields = try JSONSerialization.jsonObject(with: Data((stdin ?? "").utf8)) as? [String: Any]
+      #expect(fields?.count == 1)
+      if closing { #expect(fields?["state"] as? String == "closed") }
+      else { #expect(fields?["milestone"] is NSNull) }
+      return "inline:2:e30="
+    }, transfer: { _, _, _ in throw ForgeError.invalidResponse }))
+    let ticket = try forge.ticket(["number": 11, "title": "Fix"], board: closing ? .issues : .pulls)
+    if closing { try await forge.setClosed(true, for: ticket) }
+    else { try await forge.setMilestone(nil, on: ticket) }
+  }
+}
+
 @Test func rateLimitsAndAmbiguousWritesStayOnSelectedAccount() async throws {
   let forge = try linkedForge(GitHubCLI(run: { _, _, _ in
     Issue.record("Unexpected retry through gh")

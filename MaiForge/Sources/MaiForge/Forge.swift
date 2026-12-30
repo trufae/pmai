@@ -463,7 +463,8 @@ public struct Forge: Sendable {
   public func setClosed(_ closed: Bool, for item: Ticket) async throws {
     guard item.board == .issues || (gitlab && item.board == .advisories) else { throw ForgeError.unsupported }
     let fields = gitlab ? ["state_event": closed ? "close" : "reopen"] : ["state": closed ? "closed" : "open"]
-    _ = try await send(route(item.board, item.id), gitlab ? "PUT" : "PATCH", fields)
+    let path = try route(item.board, item.id)
+    _ = try await withGitHubFallback { try await $0.send(path, gitlab ? "PUT" : "PATCH", fields) }
   }
 
   func discussion(_ item: Ticket) throws -> String {
