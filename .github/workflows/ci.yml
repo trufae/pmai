@@ -323,7 +323,7 @@ jobs:
       - name: Verify shared aitest tooling
         run: make aitest-build
 
-      - name: Build ForgeMai and run all PocketMai iOS tests
+      - name: Build ForgeMai
         run: |
           # A global override hides the SDK's Metal toolchain. Preserve it via
           # the inherited build setting, with Swift 6.4 first in the search order.
@@ -341,7 +341,23 @@ jobs:
             'OTHER_SWIFT_FLAGS=\$\$(inherited) -Xfrontend -enable-cross-import-overlays'"
 
           make build SCHEME=ForgeMai XCODE_PACKAGE_FLAGS="$flags"
-          make test XCODE_PACKAGE_FLAGS="$flags -enableCodeCoverage NO"
+          echo "XCODE_TEST_FLAGS=$flags -enableCodeCoverage NO" >> "$GITHUB_ENV"
+
+      - name: Capture ForgeMai previews
+        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[screenshots]')
+        run: bash test/forgemai-screenshots.sh
+
+      - name: Upload ForgeMai previews
+        if: always() && hashFiles('build/forgemai-screenshots/*.png') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: forgemai-screenshots
+          path: build/forgemai-screenshots/*.png
+
+      - name: Run PocketMai tests
+        run: |
+          unset TOOLCHAINS
+          make test XCODE_PACKAGE_FLAGS="$XCODE_TEST_FLAGS"
 
       # Also after failures and timeouts: a cold build alone takes ~27 minutes.
       - name: Save iOS dependencies and compiler cache

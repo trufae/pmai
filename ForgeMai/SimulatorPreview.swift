@@ -1,0 +1,91 @@
+#if DEBUG && targetEnvironment(simulator)
+import Foundation
+import MaiCoding
+import MaiForge
+import SwiftUI
+
+/// Run the real screens offline, without opening a user's saved projects or keychain.
+enum SimulatorPreview {
+  static let screen = ProcessInfo.processInfo.environment["FORGEMAI_PREVIEW"]
+  static let project = Project(repo: "example/editor", cwd: "/src/editor")
+  static let pulls = """
+    [
+      {"number":42,"title":"Keep the cursor visible when switching files","state":"open","user":{"login":"alex"},"head":{"sha":"abc1234"}},
+      {"number":38,"title":"Preserve indentation when pasting code","state":"open","user":{"login":"sam"},"head":{"sha":"dd7c121"}},
+      {"number":35,"title":"Reduce allocations when rendering large diffs","state":"open","user":{"login":"marta"},"head":{"sha":"61fe7fc"}},
+      {"number":31,"title":"Add a keyboard shortcut to reopen the last tab","state":"open","user":{"login":"kai"},"head":{"sha":"c51df1b"}}
+    ]
+    """
+  static let diff = """
+    diff --git a/Sources/Editor.swift b/Sources/Editor.swift
+    --- a/Sources/Editor.swift
+    +++ b/Sources/Editor.swift
+    @@ -41,5 +41,9 @@
+     func open(_ file: File) {
+    -  cursor = 0
+    +  let saved = positions[file.id]
+       document = file
+    -  refresh()
+    +  cursor = saved ?? 0
+    +  if cursor > file.length {
+    +    cursor = file.length
+    +  }
+    +  reveal(cursor)
+     }
+    diff --git a/Tests/EditorTests.swift b/Tests/EditorTests.swift
+    --- a/Tests/EditorTests.swift
+    +++ b/Tests/EditorTests.swift
+    @@ -8,2 +8,4 @@
+       editor.open(file)
+    +  editor.open(second)
+    +  editor.open(file)
+       expectVisible(editor.cursor)
+    """
+
+  static func forge() throws -> Forge {
+    let config = URLSessionConfiguration.ephemeral
+    config.protocolClasses = [PreviewProtocol.self]
+    return try Forge(.github, server: "https://github.com", project: project.repo,
+      session: URLSession(configuration: config))
+  }
+
+  private final class PreviewProtocol: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+    override func startLoading() {
+      guard let url = request.url, request.httpMethod == "GET" else {
+        client?.urlProtocol(self, didFailWithError: ForgeError.unsupported)
+        return
+      }
+      let data: String
+      switch url.lastPathComponent {
+      case "pulls": data = SimulatorPreview.pulls
+      case "42":
+        data = request.value(forHTTPHeaderField: "Accept") == "application/vnd.github.diff"
+          ? SimulatorPreview.diff : #"{"number":42,"title":"Keep the cursor visible when switching files","head":{"sha":"abc1234"}}"#
+      default: data = "[]"
+      }
+      client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: 200,
+        httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
+      client?.urlProtocol(self, didLoad: Data(data.utf8))
+      client?.urlProtocolDidFinishLoading(self)
+    }
+  }
+}
+
+struct PreviewReview: View {
+  @State private var ticket: Ticket?
+  @State private var part = 1
+  var body: some View {
+    NavigationStack {
+      if let ticket {
+        Review(project: SimulatorPreview.project, item: ticket, part: $part, reload: {})
+          .navigationTitle(ticket.title).navigationBarTitleDisplayMode(.inline)
+      } else {
+        ProgressView().task { ticket = try? await SimulatorPreview.forge().list(.pulls).items.first }
+      }
+    }
+  }
+}
+#endif

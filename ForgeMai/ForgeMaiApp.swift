@@ -52,6 +52,20 @@ struct Credentials: Codable {
   private var loaded = false
 
   init() {
+    #if DEBUG && targetEnvironment(simulator)
+    if let screen = SimulatorPreview.screen {
+      let project = SimulatorPreview.project
+      snapshot = Snapshot(projects: [project], current: project.id)
+      tab = screen == "tasks" ? 1 : 0
+      runs = ["Review cursor restoration", "Run editor tests", "Simplify the diff renderer"].enumerated().map { i, name in
+        var task = CodingTask(project: project.id, title: name, cwd: project.cwd, prompt: name)
+        task.state = i == 0 ? .draft : .done
+        task.updated = Date().addingTimeInterval(-Double(i + 1) * 120)
+        return makeRun(task)
+      }
+      return
+    }
+    #endif
     do {
       try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
       if FileManager.default.fileExists(atPath: file.path) {
@@ -110,6 +124,9 @@ struct Credentials: Codable {
   }
 
   func forge(_ project: Project) async throws -> Forge {
+    #if DEBUG && targetEnvironment(simulator)
+    if SimulatorPreview.screen != nil { return try SimulatorPreview.forge() }
+    #endif
     let credentials = try await credentials(project)
     return try Forge(project.kind, server: project.server, project: project.repo, token: credentials.token)
   }
@@ -129,24 +146,37 @@ struct Credentials: Codable {
 
   var body: some Scene {
     WindowGroup {
-      Home().environment(desk)
-        .onChange(of: phase, initial: true) {
-          if phase == .active {
-            Task {
-              do { desk.profiles = try await DeviceKeychain.shared.profiles() }
-              catch { desk.profiles = []; desk.failure = error.localizedDescription }
-            }
-          } else if phase == .background {
-            desk.profiles = []
-            desk.save()
-          }
-        }
-        .task {
-          do { try await ForwirohRemote.shared.configure(
-            directory: URL.applicationSupportDirectory.appending(path: "Forwiroh"), name: "ForgeMai") }
-          catch { desk.failure = error.localizedDescription }
-        }
+      #if DEBUG && targetEnvironment(simulator)
+      if let preview = SimulatorPreview.screen {
+        Group {
+          if preview == "review" { PreviewReview() }
+          else { Home() }
+        }.environment(desk).allowsHitTesting(false)
+      } else { root }
+      #else
+      root
+      #endif
     }
+  }
+
+  private var root: some View {
+    Home().environment(desk)
+      .onChange(of: phase, initial: true) {
+        if phase == .active {
+          Task {
+            do { desk.profiles = try await DeviceKeychain.shared.profiles() }
+            catch { desk.profiles = []; desk.failure = error.localizedDescription }
+          }
+        } else if phase == .background {
+          desk.profiles = []
+          desk.save()
+        }
+      }
+      .task {
+        do { try await ForwirohRemote.shared.configure(
+          directory: URL.applicationSupportDirectory.appending(path: "Forwiroh"), name: "ForgeMai") }
+        catch { desk.failure = error.localizedDescription }
+      }
   }
 }
 
