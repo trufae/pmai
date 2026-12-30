@@ -33,6 +33,10 @@ public struct WorkspaceFileEntry: Codable, Equatable, Identifiable, Sendable {
   }
 }
 
+public enum WorkspaceFileChange: String, Codable, Sendable {
+  case staged, unstaged, untracked, conflict
+}
+
 public struct WorkspaceFileListing: Codable, Sendable {
   public let root: String
   public let path: String
@@ -40,6 +44,7 @@ public struct WorkspaceFileListing: Codable, Sendable {
   public let entries: [WorkspaceFileEntry]
   public let nextOffset: Int?
   public let supportsFileManagement: Bool?
+  public var gitChanges: [String: Set<WorkspaceFileChange>]?
 
   public init(root: String, path: String, writeEnabled: Bool, entries: [WorkspaceFileEntry], nextOffset: Int?,
     supportsFileManagement: Bool? = nil
@@ -76,6 +81,7 @@ public struct WorkspaceFileRequest: Codable, Sendable {
   public var offset: Int
   public var limit: Int
   public var showHidden: Bool
+  public var includeGitChanges: Bool?
   public var overwrite: Bool
   public var transferID: UUID?
   public var data: Data?

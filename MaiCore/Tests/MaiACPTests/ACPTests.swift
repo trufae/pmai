@@ -1333,6 +1333,29 @@ func acpLegacyWorkspaceMigration() async throws {
 }
 
 #if os(macOS) || os(Linux)
+@Test("File listings preserve both sides of a partial stage and summarize nested changes")
+func gitListingChanges() throws {
+  let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  let folder = root.appendingPathComponent("src")
+  try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: root) }
+  let file = folder.appendingPathComponent("two words")
+  try Data("first".utf8).write(to: file)
+  for args in [["init", "-q"], ["add", "src"]] {
+    let process = Process()
+    try LocalProcess.configure(process, command: "git", arguments: args, workingDirectory: root)
+    try process.run()
+    process.waitUntilExit()
+    try #require(process.terminationStatus == 0)
+  }
+  try Data("second".utf8).write(to: file)
+  try Data().write(to: folder.appendingPathComponent("new"))
+  try Data().write(to: folder.appendingPathComponent("excluded"))
+  let changes = try LocalGitWorkspace(directory: folder).changes(for: ["two words", "new"])
+  #expect(changes == ["two words": [.unstaged, .staged], "new": [.untracked]])
+  #expect(try LocalGitWorkspace(directory: root).changes(for: ["src"])["src"] == [.staged, .unstaged, .untracked])
+}
+
 @Test("Remote Git creates and forks into a served worktree without exposing sibling checkouts")
 func acpWorktreeFork() async throws {
   let temporary = FileManager.default.temporaryDirectory.appendingPathComponent("acp-git-\(UUID())")

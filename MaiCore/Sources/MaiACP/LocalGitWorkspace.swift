@@ -14,6 +14,30 @@ public struct LocalGitWorkspace: Sendable {
     self.environment = environment
   }
 
+  /// Keep Git paths NUL-delimited and expose only names on the authorized page.
+  func changes(for names: Set<String>) throws -> [String: Set<WorkspaceFileChange>] {
+    let prefix = try git(["rev-parse", "--show-prefix"]).checked().dropLast()
+    let data = try git(["--no-optional-locks", "status", "--porcelain=v1", "-z", "--no-renames",
+      "--untracked-files=normal", "--", "."]).checked()
+    var result: [String: Set<WorkspaceFileChange>] = [:]
+    for row in data.split(separator: 0) {
+      let path = row.dropFirst(3)
+      guard path.starts(with: prefix),
+        let part = path.dropFirst(prefix.count).split(separator: 47, maxSplits: 1).first,
+        let name = String(bytes: part, encoding: .utf8), names.contains(name) else { continue }
+      let code = String(decoding: row.prefix(2), as: UTF8.self)
+      switch code {
+      case "??": result[name, default: []].insert(.untracked)
+      case "DD", "AU", "UD", "UA", "DU", "AA", "UU":
+        result[name, default: []].insert(.conflict)
+      default:
+        if code.first != " " { result[name, default: []].insert(.staged) }
+        if code.last != " " { result[name, default: []].insert(.unstaged) }
+      }
+    }
+    return result
+  }
+
   public func repository() throws -> WorkspaceGitRepository? {
     let inside = try git(["rev-parse", "--is-inside-work-tree"])
     if inside.status != 0, inside.diagnostic.hasPrefix("fatal: not a git repository") {

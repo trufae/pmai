@@ -554,7 +554,15 @@ public actor ACPServer {
       files = MaiWorkspaceFiles(configuration: configuration)
       fileSystems[cwd.path] = files
     }
-    let response = try await files.request(request)
+    var response = try await files.request(request)
+    #if !os(iOS)
+    if request.includeGitChanges == true, let listing = response.listing {
+      let git = LocalGitWorkspace(directory: URL(fileURLWithPath: listing.path, isDirectory: true))
+      response.listing?.gitChanges = await Task.detached(priority: .utility) {
+        try? git.changes(for: Set(listing.entries.map(\.name)))
+      }.value
+    }
+    #endif
     return try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(response))
   }
 
