@@ -40,6 +40,7 @@ struct Credentials: Codable {
     var connections: [Connection]?
     var current: UUID?
     var tasks: [CodingTask] = []
+    var descriptions: [UUID: String]?
     var activity: [UUID: RepositoryActivity]?
     var seenRuns: [UUID: Date]?
   }
@@ -229,6 +230,14 @@ struct Credentials: Codable {
     save()
   }
 
+  func description(for project: Project) -> String { snapshot.descriptions?[project.id] ?? "" }
+
+  func setDescription(_ text: String, for project: Project) {
+    if snapshot.descriptions == nil { snapshot.descriptions = [:] }
+    snapshot.descriptions?[project.id] = text
+    save()
+  }
+
   func pin(_ project: Project) {
     guard let index = snapshot.projects.firstIndex(where: { $0.id == project.id }) else { return }
     snapshot.projects[index].pinned = project.pinned != true
@@ -286,6 +295,7 @@ struct Credentials: Codable {
       snapshot.seenRuns?[run.id] = nil
       questions.removeValue(forKey: run.id)?.cancelAll()
     }
+    snapshot.descriptions?[project.id] = nil
     runs.removeAll { $0.record.project == project.id }
     if snapshot.current == project.id {
       worktree = nil
@@ -334,6 +344,7 @@ struct Credentials: Codable {
           switch preview {
           case "review", "discussion", "edit": PreviewReview()
           case "code", "markdown": PreviewCode()
+          case "details": NavigationStack { ProjectDetails(project: SimulatorPreview.project) }
           case "milestones": Milestones(project: SimulatorPreview.project) {}
           case "conversation":
             NavigationStack { RunDetail(project: SimulatorPreview.project, run: desk.runs[0]) }
@@ -444,6 +455,7 @@ struct Home: View {
 }
 
 private struct ProjectTools: ViewModifier {
+  @State private var details = false
   @Environment(Desk.self) private var desk
   let project: Project
 
@@ -454,7 +466,10 @@ private struct ProjectTools: ViewModifier {
           Button("Settings", systemImage: "gearshape") { desk.settings = true }
         }
       }
+      .navigationDestination(isPresented: $details) { ProjectDetails(project: project) }
       .toolbarTitleMenu {
+        Button("Project details", systemImage: "info.circle") { details = true }
+        Divider()
         let active = Set(desk.runs.filter(\.busy).map { $0.record.project }).union([project.id])
         let unpinned = desk.projects.filter { $0.pinned != true }
         projectChoices("Pinned", desk.projects.filter { $0.pinned == true })

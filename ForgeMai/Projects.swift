@@ -36,6 +36,7 @@ struct SettingsView: View {
   }
 
   @Environment(Desk.self) private var desk
+  @State private var details: Project?
   @State private var editing: Project?
   @State private var removing: Project?
   @State private var connecting: Connection?
@@ -59,6 +60,7 @@ struct SettingsView: View {
       case .projects: projects
       }
     }
+    .navigationDestination(item: $details) { ProjectDetails(project: $0) }
     .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
     .toolbar {
       ToolbarItem(placement: .topBarLeading) {
@@ -182,6 +184,7 @@ struct SettingsView: View {
         Button(project.pinned == true ? "Unpin" : "Pin", systemImage: project.pinned == true ? "pin.fill" : "pin") {
           desk.pin(project)
         }.labelStyle(.iconOnly).buttonStyle(.borderless)
+        Button("Project details", systemImage: "info.circle") { details = project }.labelStyle(.iconOnly).buttonStyle(.borderless)
         Button("Edit") { editing = project }.buttonStyle(.borderless)
       }
       .swipeActions { Button("Remove", role: .destructive) { removing = project } }

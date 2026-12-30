@@ -73,6 +73,9 @@ enum SimulatorPreview {
       }
       let data: String
       switch url.lastPathComponent {
+      case "editor":
+        data = #"{"description":"A lightweight editor for Swift projects.","html_url":"https://github.com/example/editor","stargazers_count":1284,"forks_count":54,"default_branch":"main","visibility":"public","language":"Swift","license":{"name":"MIT"}}"#
+      case "readme": data = "# Editor\n\nRestore **cursor positions** across files.\n\n## Build\n\n```sh\nswift build\n```"
       case "milestones":
         data = #"[{"number":1,"title":"Editor 1.1","state":"open","due_on":"2027-01-21T23:59:59Z"},{"number":2,"title":"Initial release","state":"closed"}]"#
       case "pulls": data = SimulatorPreview.pulls
