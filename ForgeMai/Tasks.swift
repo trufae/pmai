@@ -378,6 +378,7 @@ struct RunDetail: View {
   private var input: ConversationInput { desk.input(for: run) }
   @State private var retrying = false
   @State private var followFailure = ""
+  @State private var terminal: Project?
   @State private var position = ScrollPosition(edge: .bottom)
   @State private var awayFromBottom = false
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -468,6 +469,11 @@ struct RunDetail: View {
               } label: { Label("View PR diff", systemImage: "plus.forwardslash.minus") }
             }
             if !project.hostName.isEmpty {
+              Button("Open terminal", systemImage: "terminal") {
+                var checkout = project
+                checkout.cwd = run.record.cwd
+                terminal = checkout
+              }
               NavigationLink {
                 Workspace(project: project, checkout: run.record.cwd)
               } label: { Label("Browse project code", systemImage: "chevron.left.forwardslash.chevron.right") }
@@ -498,6 +504,7 @@ struct RunDetail: View {
     .onAppear {
       desk.lastOpenedChat[project.id, default: [:]][run.record.cwd] = run.record.id
     }
+    .fullScreenCover(item: $terminal) { TerminalHost(project: $0) }
     .offlineIndicator(retrying && !run.following && !run.busy)
     .task(id: watchedID) {
       guard watchedID != nil else { return }
