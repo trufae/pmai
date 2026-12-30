@@ -30,7 +30,6 @@ struct Workspace: View {
   }
   @State private var repo: WorkspaceGitRepository?
   @State private var terminal = false
-  @State private var chat = false
   @State private var newBranch = ""
   @State private var creating = false
   @State private var choosingTree = false
@@ -80,8 +79,6 @@ struct Workspace: View {
     .navigationTitle(cwd.isEmpty ? project.title : (cwd as NSString).lastPathComponent).navigationBarTitleDisplayMode(.inline)
     .toolbar {
       if let connection {
-        Button("Chat", systemImage: "bubble.left") { chat = true }
-          .sheet(isPresented: $chat) { TaskComposer(project: scoped, title: "", chat: true) }
         Button("Terminal", systemImage: "terminal") { terminal = true }
           .fullScreenCover(isPresented: $terminal) {
             if case .remote = connection {

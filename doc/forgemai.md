@@ -265,9 +265,8 @@ send, since the host may already have applied it.
   the current checkout. Missing and bare checkouts cannot be opened.
   The host limits this list to shared paths.
 
-- **Code → Chat** starts a conversation in the displayed checkout, including
-  a selected worktree. **Chats → Conversations** shows conversations for the exact folder
-  selected in Code. Switch worktrees there to change the chat list. Search
+- **Chats → Conversations** starts and lists conversations for the exact
+  folder selected in Code, including a selected worktree. Switch worktrees there to change the chat list. Search
   by title. Each row shows activity when the host reports it, and relative
   times refresh once a minute.
 - Open the same chat on multiple devices paired to the same pmai workspace
