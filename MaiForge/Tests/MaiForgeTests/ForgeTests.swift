@@ -225,3 +225,16 @@ private func fixture(_ kind: ForgeKind, project: String = "a/b") throws -> Forge
 @Test func countClosedPullsExcludingMerges() async throws {
   #expect(try await fixture(.github).total(.pulls, state: .closed) == 123)
 }
+
+@Test func searchRawJobLog() throws {
+  let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: file) }
+  let long = String(repeating: "a", count: 2047) + "📦"
+  try Data(("build\r\n" + long + "XX ERROR [42]\nlast Error").utf8).write(to: file)
+  let log = try JobLog(file: file)
+  #expect(log.line(0) == "build")
+  #expect(log.line(1) == long)
+  #expect(try log.matches("error") == [2, 3])
+  #expect(try log.matches("[42]") == [2])
+  #expect(try log.matches("📦") == [1])
+}
