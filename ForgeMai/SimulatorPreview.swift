@@ -10,7 +10,7 @@ import SwiftUI
 enum SimulatorPreview {
   static let screen = ProcessInfo.processInfo.environment["FORGEMAI_PREVIEW"]
   private static let folder = URL.temporaryDirectory.resolvingSymlinksInPath().appending(path: "editor")
-  static let project = Project(repo: "example/editor", cwd: screen == "files" ? folder.path : "/src/editor",
+  static let project = Project(repo: "example/editor", cwd: screen == "files" || screen == "changes" ? folder.path : "/src/editor",
     hostName: screen == "conversation" ? "Studio" : "")
 
   static let repository: WorkspaceGitRepository? = {

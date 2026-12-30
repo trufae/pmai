@@ -110,8 +110,8 @@ struct Workspace: View {
       let key = workspaceKey
       guard inspected != key || connection == nil else { return }
       #if DEBUG && targetEnvironment(simulator)
-      if SimulatorPreview.screen == "files" {
-        page = .files
+      if SimulatorPreview.screen == "files" || SimulatorPreview.screen == "changes" {
+        page = SimulatorPreview.screen == "changes" ? .changes : .files
         inspected = key
         connection = SimulatorPreview.files()
         desk.bindOrigin(SimulatorPreview.project.repo, to: project)
@@ -431,6 +431,12 @@ private struct Changes: View {
 
   private func load(refresh: Bool = true) async {
     do {
+      #if DEBUG && targetEnvironment(simulator)
+      if SimulatorPreview.screen == "changes" {
+        changes = WorkspaceChanges.parsePatch(SimulatorPreview.diff)
+        return
+      }
+      #endif
       let result = try await desk.recent.read(commit.map { .commit($0.id) } ?? .changes, in: project,
         for: .seconds(commit == nil ? 8 : 600), refresh: refresh, cost: RecentReads.patchCost) {
           try await fetch()

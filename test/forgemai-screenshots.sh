@@ -14,7 +14,7 @@ xcrun simctl bootstatus "$device" -b
 xcrun simctl install "$device" "$app"
 container=$(xcrun simctl get_app_container "$device" io.github.trufae.forgemai data)
 marker="$container/Documents/preview-ready"
-for screen in inbox details milestones discussion edit review reviewForm chats conversation tasks files worktrees code markdown prompt advisory project settings connections token projects addProject notifications; do
+for screen in inbox details milestones discussion edit review reviewForm chats conversation tasks files changes worktrees code markdown prompt advisory project settings connections token projects addProject notifications; do
   rm -f "$marker"
   SIMCTL_CHILD_FORGEMAI_PREVIEW="$screen" xcrun simctl launch --terminate-running-process "$device" io.github.trufae.forgemai
   # A cold launch can take much longer than a transition on a busy runner.

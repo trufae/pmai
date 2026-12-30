@@ -106,7 +106,7 @@ struct Credentials: Codable {
                                        prefix + "35": ItemMark(tint: .orange)]]
       case "link": tab = .code
       case "tasks", "chats": tab = .chats
-      case "files":
+      case "files", "changes":
         tab = .code
         let machine = Connection(kind: .machine, name: "Studio")
         snapshot.connections = [machine, Connection(kind: .github, name: "GitHub")]
