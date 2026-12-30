@@ -351,6 +351,7 @@ struct Changes: View {
   var repository: WorkspaceGitRepository? = nil
   var more: WorkspaceActions? = nil
   @State private var changes: WorkspaceChanges?
+  @State private var query = ""
   @State private var offline = false
   @State private var failure = ""
   @State private var task = false
@@ -361,8 +362,8 @@ struct Changes: View {
     VStack {
       if let changes {
         if changes.files.isEmpty { ScrollView { ContentUnavailableView(commit == nil ? "No unstaged changes" : "Empty commit", systemImage: "checkmark.circle") } }
-        else {
-          let diff = CodeDiff(changes) { file, row in
+        else if let results = changes.matching(query) {
+          let diff = CodeDiff(results) { file, row in
             guard commit == nil, let path = file.newPath, let number = row.newNumber else { return }
             line = number
             selected = RemoteWorkspacePath.resolve(path, relativeTo: changes.root)
@@ -370,10 +371,13 @@ struct Changes: View {
           if let commit {
             diff.diffTitle { Text(verbatim: commit.subject).font(.headline).lineLimit(1) }
           } else { diff }
+        } else {
+          ContentUnavailableView.search(text: query)
         }
       } else if failure.isEmpty { Color.clear.syncing(!offline) }
       if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
     }
+    .bottomSearch(text: $query, prompt: "Search files and diff text")
     .toolbar(commit == nil ? .automatic : .hidden, for: .tabBar)
     .toolbar {
       ToolbarItemGroup(placement: .topBarTrailing) {
@@ -483,6 +487,7 @@ private struct Commits: View {
   @State private var counts: [String: LineCounts] = [:]
   @State private var authors: [String: ForgeContributor] = [:]
   @State private var commits: [WorkspaceGitCommit] = []
+  @State private var query = ""
   @State private var saved: [WorkspaceGitCommit] = []
   private var history: [WorkspaceGitCommit] {
     guard !saved.isEmpty else { return commits }
@@ -498,7 +503,16 @@ private struct Commits: View {
   var body: some View {
     List {
       let marks = desk.marks(for: project)
-      ForEach(history.pinnedFirst { marks[$0.id]?.pinned == true }) { commit in
+      let matches = history.filter { commit in
+        query.isEmpty || marks[commit.id]?.emoji == query
+          || commit.subject.localizedCaseInsensitiveContains(query)
+          || commit.author.localizedCaseInsensitiveContains(query)
+          || commit.id.localizedCaseInsensitiveContains(query)
+      }
+      if matches.isEmpty && !query.isEmpty && !syncing {
+        ContentUnavailableView.search(text: query).listRowSeparator(.hidden)
+      }
+      ForEach(matches.pinnedFirst { marks[$0.id]?.pinned == true }) { commit in
         NavigationLink {
           Changes(project: project, source: .workspace(connection, commit)).navigationTitle(commit.subject)
         } label: {
@@ -525,7 +539,8 @@ private struct Commits: View {
       if !errorText.isEmpty { Text(errorText) }
     }
     .listStyle(.plain)
-    .loadAtBottom { if more && !syncing && !offline { await load() } }
+    .bottomSearch(text: $query, prompt: "Search loaded commits")
+    .loadAtBottom { if query.isEmpty && more && !syncing && !offline { await load() } }
     .syncing(syncing && commits.isEmpty && !offline)
     .task(id: commits.last?.id) { await loadAuthors() }
     .task(id: commits.last?.id) { await loadPins() }

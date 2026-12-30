@@ -20,8 +20,12 @@ struct ItemMark: Codable, Equatable {
 
   var pinned = false
   var tint: Tint?
+  var emoji: String?
+
+  static let choices = ["⭐", "🔥", "⏳", "✅", "🚧", "🐛", "💡", "❓"] + CommentReaction.allCases.map(\.emoji)
 
   @ViewBuilder var badge: some View {
+    if let emoji { Text(verbatim: emoji).font(.body).fixedSize() }
     if pinned {
       Image(systemName: "pin.fill").font(.caption2).foregroundStyle(.primary)
         .accessibilityLabel("Pinned")
@@ -43,7 +47,7 @@ struct ItemMarkBackground: View {
 extension View {
   func markedRow(_ mark: ItemMark?) -> some View {
     listRowBackground(ItemMarkBackground(tint: mark?.tint))
-      .accessibilityValue(mark?.tint?.rawValue.capitalized ?? "")
+      .accessibilityValue([mark?.emoji, mark?.tint?.rawValue.capitalized].compactMap { $0 }.joined(separator: ", "))
   }
 }
 
@@ -79,6 +83,18 @@ struct ItemMarkMenu: View {
         updated.pinned.toggle()
         desk.setMark(updated, for: key, in: project)
       }
+    }
+    Menu("Private emoji", systemImage: "face.smiling") {
+      Picker("Emoji", selection: Binding(get: { mark.emoji }, set: { emoji in
+        var updated = mark
+        updated.emoji = emoji
+        desk.setMark(updated, for: key, in: project)
+      })) {
+        Label("None", systemImage: "circle.slash").tag(String?.none)
+        ForEach(ItemMark.choices, id: \.self) { emoji in
+          Text(verbatim: emoji).tag(Optional(emoji))
+        }
+      }.pickerStyle(.inline)
     }
     Menu("Color", systemImage: "paintpalette") {
       Picker("Color", selection: Binding(get: { mark.tint }, set: { tint in

@@ -35,6 +35,7 @@ struct ProjectDetails: View {
             NavigationLink { Releases(project: project) } label: { Label("Releases", systemImage: "tag") }
           }
         }
+        if !local { MarkTransfer(project: project) }
         if local || info != nil {
           HStack {
             Text(local ? "Description on this device" : "Description").font(.headline)

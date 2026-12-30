@@ -81,7 +81,8 @@ struct NotificationsView: View {
     let matches = desk.notices.filter { entry in
       (projectID == nil || projectID == entry.project.id) && (!unread || !entry.read) &&
         (query.isEmpty || entry.project.matches(query) || entry.message.localizedCaseInsensitiveContains(query)
-          || title(entry).localizedCaseInsensitiveContains(query))
+          || title(entry).localizedCaseInsensitiveContains(query)
+          || desk.marks(for: entry.project)[entry.markKey]?.emoji == query)
     }
     let entries = matches.filter(category.includes)
     VStack {
@@ -186,6 +187,7 @@ struct NotificationsView: View {
             }
             VStack(alignment: .leading, spacing: 5) {
               HStack {
+                desk.marks(for: entry.project)[entry.markKey]?.badge
                 if !entry.read {
                   Circle().fill(.tint).frame(width: 7, height: 7).accessibilityLabel("Unread")
                 }

@@ -245,7 +245,8 @@ private struct InboxQueue: View {
   }
 
   private func matches(_ item: Ticket) -> Bool {
-    query.isEmpty || ([item.id, item.title, item.author, item.severity ?? "", item.milestone?.title ?? "", item.state] + (item.labels ?? []))
+    query.isEmpty || desk.marks(for: project)[project.markKey(item)]?.emoji == query
+      || ([item.id, item.title, item.author, item.severity ?? "", item.milestone?.title ?? "", item.state] + (item.labels ?? []))
       .contains { $0.localizedCaseInsensitiveContains(query) }
   }
 

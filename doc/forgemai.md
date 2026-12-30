@@ -23,6 +23,11 @@ active when search closes. A tinted magnifier indicates an active filter.
 In paginated lists, scroll to the bottom to fetch the next page or tap
 **Load more**.
 
+In **Code → Commits**, search loaded commits by subject, author, hash or
+private emoji. In **Changes** or an open commit, search for a file path
+to see the whole file diff or enter text to see matching lines. Opening a
+result uses the original line number. **Review with pmai** uses the full diff.
+
 ## Project details
 
 Tap the project title and choose **Project details**, or choose **… → Project details**
@@ -178,12 +183,21 @@ and **… → Share** in the file viewer. File links point to the checkout
 commit. Local edits are excluded and unpushed commits must reach GitHub
 before links work.
 
-## Pins and colors
+## Pins, colors and private emoji
 
 Touch and hold a PR, issue or commit. Choose **Pin** to keep it at the
-top of its list, or **Color** to tint its row. Choose **Unpin** or
-**Color → None** to clear either mark independently. Marks are private
-to this project on this device. They leave shared labels unchanged.
+top of its list, **Color** to tint its row or **Private emoji** to give
+it a reaction. Choose **Unpin** or **None** in the corresponding menu to
+clear a mark independently. Search for the emoji to find marked items.
+ForgeMai stores these choices locally and never posts them to the forge.
+
+To move marks between devices, open **Project details → Private marks → Export**
+and save the JSON file in Files, for example in iCloud Drive. Open the same
+repository on the other device, choose **Import** and confirm the merge.
+The file contains the repository address, item IDs and marks. Imported
+colors and emoji take precedence on conflicts. Pins from both devices stay.
+This is a manual transfer. Clearing a mark on one device leaves the other
+device unchanged.
 
 Repository pins follow the current state and search filters. **Code → Commits**
 includes pinned commits available in the checkout, even from other branches.
@@ -203,7 +217,8 @@ Open an entry to see the run or ticket. Tap the title to filter by project
 or choose **… → Show unread alerts only**. Tap the floating magnifier
 to search. **… → Mark all matching alerts as read** asks for confirmation
 and respects the project, category and search filters. Touch and hold a row for **Mark as unread**,
-**Mark as read** or **Color**. Alert colors are independent of ticket colors.
+**Mark as read**, **Color** or **Private emoji**. Alert marks are independent
+of ticket marks and stay on this device.
 
 Visiting the tab or pulling to refresh checks open issues and pull requests
 in saved repositories. The first check establishes a baseline. Later checks

@@ -281,6 +281,17 @@ struct Credentials: Codable {
     snapshot.marks?[project.id] ?? [:]
   }
 
+  func mergeMarks(_ incoming: [String: ItemMark], into project: Project) {
+    var merged = marks(for: project)
+    merged.merge(incoming) { current, imported in
+      ItemMark(pinned: current.pinned || imported.pinned, tint: imported.tint ?? current.tint,
+        emoji: imported.emoji ?? current.emoji)
+    }
+    if snapshot.marks == nil { snapshot.marks = [:] }
+    snapshot.marks?[project.id] = merged
+    save()
+  }
+
   func setMark(_ mark: ItemMark, for key: String, in project: Project) {
     if snapshot.marks == nil { snapshot.marks = [:] }
     snapshot.marks?[project.id, default: [:]][key] = mark == ItemMark() ? nil : mark

@@ -26,6 +26,21 @@ public struct WorkspaceChanges: Sendable {
     public fileprivate(set) var newNumber: Int?
   }
 
+  /// Keep original line numbers for navigation and the complete patch for review.
+  public func matching(_ query: String) -> Self? {
+    guard !query.isEmpty else { return self }
+    let matches = files.compactMap { file -> File? in
+      if file.oldPath?.localizedCaseInsensitiveContains(query) == true
+        || file.newPath?.localizedCaseInsensitiveContains(query) == true { return file }
+      var result = file
+      result.lines = file.lines.filter { line in
+        line.kind != .fileHeader && line.raw.localizedCaseInsensitiveContains(query)
+      }
+      return result.lines.isEmpty ? nil : result
+    }
+    return matches.isEmpty ? nil : Self(root: root, patch: patch, files: matches)
+  }
+
   private static let diffOptions = """
     --no-ext-diff --no-textconv --no-color --no-relative --src-prefix=a/ --dst-prefix=b/
     """

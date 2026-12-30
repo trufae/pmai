@@ -139,7 +139,7 @@ public struct CodeDiff: View {
         }
       }
     }
-    .onChange(of: changes.patch) {
+    .onChange(of: changes.files.map(\.path)) {
       if !filter.isEmpty && !changes.files.contains(where: { $0.path == filter }) { filter = "" }
     }
   }
