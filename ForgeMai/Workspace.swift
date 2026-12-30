@@ -35,18 +35,11 @@ struct Workspace: View {
         ContentUnavailableView("Connect a pmai host", systemImage: "desktopcomputer",
           description: Text("Add a machine in Connections, then edit this project to select its folder."))
       } else if let connection {
-        HStack {
-          Picker("Workspace", selection: $page) {
-            Text("Files").tag(0)
-            Text("Changes").tag(1)
-            Text("Commits").tag(2)
-          }.pickerStyle(.segmented)
-          Button("Chat", systemImage: "bubble.left") { chat = true }
-            .labelStyle(.titleAndIcon).buttonStyle(.borderedProminent)
-            .accessibilityLabel("Start a chat in this checkout")
-        }
-        .padding(.horizontal)
-        .sheet(isPresented: $chat) { TaskComposer(project: scoped, title: "", chat: true) }
+        Picker("Workspace", selection: $page) {
+          Text("Files").tag(0)
+          Text("Changes").tag(1)
+          Text("Commits").tag(2)
+        }.pickerStyle(.segmented).padding(.horizontal)
         Group {
           switch page {
           case 0: Files(connection: connection, project: scoped, path: cwd)
@@ -63,6 +56,8 @@ struct Workspace: View {
     .navigationTitle((cwd as NSString).lastPathComponent).navigationBarTitleDisplayMode(.inline)
     .toolbar {
       if let connection {
+        Button("Chat", systemImage: "bubble.left") { chat = true }
+          .sheet(isPresented: $chat) { TaskComposer(project: scoped, title: "", chat: true) }
         Button("Terminal", systemImage: "terminal") { terminal = true }
           .fullScreenCover(isPresented: $terminal) {
             if case .remote = connection {
