@@ -18,7 +18,8 @@ struct Workspace: View {
   private var workspaceKey: String {
     "\(cwd)-\(project.machineID?.uuidString ?? project.hostName)"
   }
-  @State private var page = 0
+  private enum Page: String, CaseIterable { case commits = "Commits", files = "Files", changes = "Changes" }
+  @State private var page = Page.commits
   @AppStorage("diff.wrapLines") private var wraps = false
   @State private var taskTree: String?
   private var tree: String? {
@@ -56,19 +57,19 @@ struct Workspace: View {
         }
       } else if let connection {
         Picker("Workspace", selection: $page) {
-          Text("Files").tag(0)
-          Text("Changes").tag(1)
-          Text("Commits").tag(2)
+          ForEach(Page.allCases, id: \.self) { Text($0.rawValue).tag($0) }
         }.pickerStyle(.segmented).padding(.horizontal)
-          .subtabSwipes($page, in: [0, 1, 2])
+          .subtabSwipes($page, in: Page.allCases)
         Group {
           switch page {
-          case 0: Files(connection: connection, project: scoped, path: cwd, repository: repo)
-          case 1: Changes(connection: connection, project: scoped, repository: repo)
-          default: Commits(connection: connection, project: scoped, head: repo?.currentWorktree?.commit)
+          case .files: Files(connection: connection, project: scoped, path: cwd, repository: repo)
+          case .changes: Changes(connection: connection, project: scoped, repository: repo)
+          case .commits:
+            if inspected == nil && repo == nil { Color.clear.syncing(true) }
+            else { Commits(connection: connection, project: scoped, head: repo?.currentWorktree?.commit) }
           }
         }.id(cwd)
-          .subtabSwipes($page, in: [0, 1, 2], enabled: page != 1 || wraps)
+          .subtabSwipes($page, in: Page.allCases, enabled: page != .changes || wraps)
       } else if !failure.isEmpty {
         ContentUnavailableView {
           Label("Host unavailable", systemImage: "wifi.exclamationmark")
@@ -110,6 +111,8 @@ struct Workspace: View {
       guard inspected != key || connection == nil else { return }
       #if DEBUG && targetEnvironment(simulator)
       if SimulatorPreview.screen == "files" {
+        page = .files
+        inspected = key
         connection = SimulatorPreview.files()
         desk.bindOrigin(SimulatorPreview.project.repo, to: project)
         return
@@ -137,6 +140,7 @@ struct Workspace: View {
               try await WorkspaceGitRepository.load(on: next)
             }
             try Task.checkCancellation()
+            if git?.currentWorktree?.commit == nil && page == .commits { page = .files }
             repo = git
             inspected = key
             if let git, project.detectsOrigin, checkout == nil, tree == nil {
@@ -148,7 +152,12 @@ struct Workspace: View {
             }
             return
           } catch {
-            guard connectionLost(error) else { return }
+            guard connectionLost(error) else {
+              if page == .commits { page = .files }
+              inspected = key
+              return
+            }
+            if page == .commits { page = .files }
             try await Task.sleep(for: .seconds(delay))
             delay = min(30, delay * 2)
           }

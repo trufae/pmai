@@ -9,7 +9,7 @@ Device builds need a signing team and a provisioning profile for
 ## Switch between views
 
 Swipe left or right within **Inbox** to switch queues and within **Code**
-to move between Files, Changes and Commits. On wide diffs, swipe the
+to move between Commits, Files and Changes. On wide diffs, swipe the
 segmented control to switch pages. Swiping the lines scrolls horizontally.
 Start away from the screen edge to preserve the Back gesture. Pull down to
 refresh the inbox or discussion. Tap the project title on a main tab to
