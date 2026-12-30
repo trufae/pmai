@@ -214,7 +214,7 @@ struct Review<Overview: View, More: View>: View {
           Button { edited = note } label: {
             VStack(alignment: .leading) {
               Text("\(note.path):\(note.newLine ?? note.oldLine ?? 0)").font(.caption.monospaced())
-              MarkdownBody(text: note.body).foregroundStyle(.primary)
+              DiscussionBody(text: note.body).foregroundStyle(.primary)
             }
           }
         }.onDelete { draft.notes.remove(atOffsets: $0) }
@@ -360,7 +360,7 @@ private struct EditNote: View {
     NavigationStack {
       Form {
         Text("\(note.path):\(note.newLine ?? note.oldLine ?? 0)").font(.footnote.monospaced())
-        MarkdownEditor(project: project, title: "Inline comment", text: $text)
+        MarkdownEditor(project: project, title: "Inline comment", text: $text, discussion: true)
         if !note.body.isEmpty { Button("Remove", role: .destructive) { save(""); dismiss() } }
       }
       .navigationTitle("Inline comment").navigationBarTitleDisplayMode(.inline)

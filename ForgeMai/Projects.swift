@@ -45,6 +45,7 @@ struct SettingsView: View {
   @State private var browsing: Connection?
   @State private var disconnecting: Connection?
   @State private var query = ""
+  @AppStorage("discussion.font") private var discussionFont = DiscussionFont.system
   @AppStorage("markdown.wrapCode") private var wrapCode = false
   @AppStorage("diff.wrapLines") private var wrapDiffs = false
   @AppStorage("files.wrapLines") private var wrapFiles = true
@@ -161,6 +162,13 @@ struct SettingsView: View {
     List {
       NavigationLink { PromptSettings() } label: { Label("Chat prompts", systemImage: "text.bubble") }
       Section { QuietActivityToggle() }
+      Section("Bodies and comments") {
+        Picker("Font", selection: $discussionFont) {
+          ForEach(DiscussionFont.allCases, id: \.self) { font in
+            Text(font.rawValue).tag(font)
+          }
+        }
+      }
       Section("Text wrapping") {
         Toggle("Source files", isOn: $wrapFiles)
         Toggle("Diffs", isOn: $wrapDiffs)

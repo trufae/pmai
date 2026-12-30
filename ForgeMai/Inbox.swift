@@ -492,7 +492,7 @@ struct TicketForm: View {
             EditorAI(project: project, field: "Title", text: $title)
           }
           if !titleOnly {
-            MarkdownEditor(project: project, title: "Description", text: $bodyText, minimum: 180)
+            MarkdownEditor(project: project, title: "Description", text: $bodyText, minimum: 180, discussion: true)
           }
         }
         if isDraft && item == nil {

@@ -17,11 +17,13 @@ public struct MarkdownBody: View {
   @AppStorage("markdown.wrapCode") private var wrapCode = false
   @ScaledMetric private var bodySize: CGFloat = 16
   private let blocks: [MarkdownBlock]
+  private let design: Font.Design
   private let fixedSize: CGFloat?
   private var zoom = TextZoom(16)
   private var size: CGFloat { fixedSize ?? (bodySize * zoom.size / 16) }
 
-  public init(text: String, size: CGFloat? = nil) {
+  public init(text: String, size: CGFloat? = nil, design: Font.Design = .default) {
+    self.design = design
     self.blocks = MarkdownBlockParser.blocks(from: text.replacingOccurrences(of: "\r\n", with: "\n"))
     fixedSize = size
   }
@@ -35,7 +37,7 @@ public struct MarkdownBody: View {
           .simultaneousGesture(zoom.gesture)
       }
     }
-    .font(.system(size: size))
+    .font(.system(size: size, design: design))
     .textSelection(.enabled)
     .frame(maxWidth: .infinity, alignment: .leading)
   }
@@ -52,7 +54,7 @@ public struct MarkdownBody: View {
   @ViewBuilder private func block(_ block: MarkdownBlock) -> some View {
     switch block {
     case .heading(let level, let text):
-      inline(text).font(.system(size: size + CGFloat(max(1, 4 - level)) * 4, weight: .bold))
+      inline(text).font(.system(size: size + CGFloat(max(1, 4 - level)) * 4, weight: .bold, design: design))
         .accessibilityAddTraits(.isHeader)
     case .paragraph(let text): inline(text)
     case .quote(let text):
@@ -74,11 +76,12 @@ public struct MarkdownBody: View {
       ForEach(items.indices, id: \.self) { i in
         HStack(alignment: .firstTextBaseline) {
           Image(systemName: items[i].checked ? "checkmark.square" : "square")
+            .font(.system(size: size))
           inline(items[i].text)
         }
       }
     case .footnotes(let items):
-      ForEach(items.indices, id: \.self) { i in inline(items[i].key + "  " + items[i].text).font(.system(size: size * 0.85)) }
+      ForEach(items.indices, id: \.self) { i in inline(items[i].key + "  " + items[i].text).font(.system(size: size * 0.85, design: design)) }
     case .table(let table):
       ScrollView(.horizontal) {
         Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 8) {

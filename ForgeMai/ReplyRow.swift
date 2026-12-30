@@ -2,11 +2,35 @@ import MaiForge
 import MaiUI
 import SwiftUI
 
+enum DiscussionFont: String, CaseIterable {
+  case system = "System", serif = "Serif", rounded = "Rounded", monospaced = "Monospaced"
+
+  var design: Font.Design {
+    switch self {
+    case .system: .default
+    case .serif: .serif
+    case .rounded: .rounded
+    case .monospaced: .monospaced
+    }
+  }
+}
+
+struct DiscussionBody: View {
+  let text: String
+  var size: CGFloat?
+  @AppStorage("discussion.font") private var font = DiscussionFont.system
+
+  var body: some View {
+    MarkdownBody(text: text, size: size, design: font.design)
+  }
+}
+
 struct MarkdownEditor: View {
   let project: Project
   let title: String
   @Binding var text: String
   var minimum: CGFloat = 140
+  var discussion = false
   @State private var preview = false
   private var zoom = TextZoom(16)
 
@@ -21,6 +45,7 @@ struct MarkdownEditor: View {
       }
       if preview {
         if text.isEmpty { Text("Nothing to preview").foregroundStyle(.secondary) }
+        else if discussion { DiscussionBody(text: text, size: zoom.size) }
         else { MarkdownBody(text: text, size: zoom.size) }
       } else {
         TextEditor(text: $text)
@@ -66,7 +91,7 @@ struct ReplyRow: View {
           editing = true
         }.buttonStyle(.borderless).disabled(applying)
       }
-      MarkdownBody(text: note.body)
+      DiscussionBody(text: note.body)
       if ticket.state == "open", let repo = ticket.headRepository, let branch = ticket.headBranch,
         let revision = ticket.revision, note.suggestions.first?.revision == revision {
         suggestionActions(target: "\(repo):\(branch)")
@@ -97,7 +122,7 @@ struct ReplyRow: View {
           if note.kind == .readOnly {
             Text(verbatim: note.body).font(.body.monospaced()).textSelection(.enabled)
           } else {
-            MarkdownEditor(project: project, title: "Comment", text: $text, minimum: 220)
+            MarkdownEditor(project: project, title: "Comment", text: $text, minimum: 220, discussion: true)
           }
           if !errorText.isEmpty { Text(errorText).foregroundStyle(.red) }
         }

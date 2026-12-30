@@ -167,7 +167,7 @@ struct TicketDetail: View {
         }
         if let severity = item.severity { Label(severity.capitalized, systemImage: "shield") }
         if item.board != .advisories { metadata }
-        if !item.body.isEmpty { MarkdownBody(text: item.body) }
+        if !item.body.isEmpty { DiscussionBody(text: item.body) }
         if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
         if !isGHSA {
           Divider()
