@@ -107,12 +107,15 @@ public struct Forge: Sendable {
   public let project: String
   private let root: String
   private let token: String
+  private let cli: GitHubCLI?
   private let session: URLSession
   var gitlab: Bool { kind == .gitlab }
   public var boards: [Board] { kind == .gitea ? [.pulls, .issues] : Board.allCases }
 
   public init(_ kind: ForgeKind, server: String, project: String, token: String = "",
-    session: URLSession = .shared) throws {
+    session: URLSession = .shared, cli: GitHubCLI? = nil) throws {
+    guard cli == nil || (kind == .github && server == kind.defaultServer && token.isEmpty) else { throw ForgeError.invalidProject }
+    self.cli = cli
     let names = project.components(separatedBy: "/")
     let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_."))
     guard let parts = URLComponents(string: server), parts.scheme == "https",
@@ -155,7 +158,7 @@ public struct Forge: Sendable {
   func send(_ path: String, _ method: String = "GET", _ body: Object? = nil,
     accept: String = "application/json") async throws -> Data {
     guard let url = URL(string: path.isEmpty ? root : root + "/" + path) else { throw ForgeError.invalidProject }
-    return try await Self.request(url, kind: kind, token: token, session: session, method: method, body: body, accept: accept)
+    return try await Self.request(url, kind: kind, token: token, session: session, cli: cli, method: method, body: body, accept: accept)
   }
 
   private func validateCommit(_ sha: String) throws {
@@ -214,7 +217,7 @@ public struct Forge: Sendable {
     guard let url = URL(string: graph + "/graphql") else { throw ForgeError.invalidProject }
     let field = draft ? "convertPullRequestToDraft" : "markPullRequestReadyForReview"
     let query = "mutation($id: ID!) { \(field)(input: {pullRequestId: $id}) { pullRequest { id isDraft } } }"
-    let data = try await Self.request(url, kind: kind, token: token, session: session, method: "POST",
+    let data = try await Self.request(url, kind: kind, token: token, session: session, cli: cli, method: "POST",
       body: ["query": query, "variables": ["id": id]])
     let response = try object(data)
     if let message = (response["errors"] as? [Object])?.first?["message"] as? String {
@@ -225,9 +228,9 @@ public struct Forge: Sendable {
   }
 
   public func githubLogin() async throws -> String {
-    guard kind == .github, !token.isEmpty, let base = root.range(of: "/repos/", options: .backwards),
+    guard kind == .github, !token.isEmpty || cli != nil, let base = root.range(of: "/repos/", options: .backwards),
       let url = URL(string: String(root[..<base.lowerBound]) + "/user") else { throw ForgeError.unsupported }
-    let data = try await Self.request(url, kind: kind, token: token, session: session, method: "GET")
+    let data = try await Self.request(url, kind: kind, token: token, session: session, cli: cli, method: "GET")
     guard let login = try object(data)["login"] as? String, !login.isEmpty else { throw ForgeError.invalidResponse }
     return login
   }
@@ -241,7 +244,7 @@ public struct Forge: Sendable {
     return Page(items: names, hasMore: names.count == 100)
   }
 
-  private static func request(_ url: URL, kind: ForgeKind, token: String, session: URLSession,
+  private static func request(_ url: URL, kind: ForgeKind, token: String, session: URLSession, cli: GitHubCLI? = nil,
     method: String = "GET", body: Object? = nil, accept: String = "application/json") async throws -> Data {
     var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
     request.httpMethod = method
@@ -255,6 +258,7 @@ public struct Forge: Sendable {
       request.setValue("application/json", forHTTPHeaderField: "Content-Type")
       request.httpBody = try JSONSerialization.data(withJSONObject: body)
     }
+    if let cli { return try await cli.send(request) }
     let (data, response) = try await session.data(for: request, delegate: NoRedirect())
     guard let http = response as? HTTPURLResponse else { throw ForgeError.invalidResponse }
     guard (200..<300).contains(http.statusCode) else { throw ForgeError.http(http.statusCode) }
@@ -351,7 +355,7 @@ public struct Forge: Sendable {
       let query = "repo:\(project) is:\(board == .pulls ? "pr" : "issue") \(filter)"
       components?.queryItems = [.init(name: "q", value: query), .init(name: "per_page", value: "1")]
       guard let url = components?.url else { throw ForgeError.invalidProject }
-      let data = try await Self.request(url, kind: kind, token: token, session: session)
+      let data = try await Self.request(url, kind: kind, token: token, session: session, cli: cli)
       let result = try object(data)
       guard let count = result["total_count"] as? Int, result["incomplete_results"] as? Bool != true else {
         throw ForgeError.invalidResponse
@@ -476,6 +480,16 @@ extension Forge {
     request.httpShouldHandleCookies = false
     request.setValue(accept, forHTTPHeaderField: "Accept")
     if !token.isEmpty { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
+    if let cli {
+      let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+      do {
+        _ = try await cli.send(request, destination: file)
+        return file
+      } catch {
+        try? FileManager.default.removeItem(at: file)
+        throw error
+      }
+    }
     for hop in 0...1 {
       let (file, response) = try await session.download(for: request, delegate: NoRedirect())
       guard let http = response as? HTTPURLResponse else { throw ForgeError.invalidResponse }

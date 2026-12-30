@@ -362,3 +362,51 @@ private func fixture(_ kind: ForgeKind, project: String = "a/b") throws -> Forge
   #expect(try log.matches("[42]") == [2])
   #expect(try log.matches("📦") == [1])
 }
+
+#if os(macOS) || os(Linux)
+@Test func remoteCLIUsesHostIdentityAndPreservesBodiesAndDownloads() async throws {
+  let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+  defer { try? FileManager.default.removeItem(at: folder) }
+  let cli = GitHubCLI(run: { script, args, stdin in
+    let mock = #"""
+      gh() {
+        [ "$1 $2 $3" = "api --hostname github.com" ] || return 1
+        case "$5 $8" in
+          "GET /user") echo '{"login":"kim"}' ;;
+          "GET /repos/a/b") echo '{"description":"old"}' ;;
+          "PATCH --input") [ "$9" = "-" ] && [ "${10}" = /repos/a/b ] && cat ;;
+          "GET /repos/a/b/actions/jobs/7/logs") head -c 25000 /dev/zero ;;
+          *) return 1 ;;
+        esac
+      }
+      """#
+    let process = Process(), input = Pipe(), output = Pipe()
+    process.executableURL = URL(fileURLWithPath: "/bin/sh")
+    process.currentDirectoryURL = folder
+    process.arguments = ["-c", mock + "\n" + script, "test"] + args
+    process.standardInput = input
+    process.standardOutput = output
+    try process.run()
+    input.fileHandleForWriting.write(Data((stdin ?? "").utf8))
+    try input.fileHandleForWriting.close()
+    let data = output.fileHandleForReading.readDataToEndOfFile()
+    process.waitUntilExit()
+    #expect(process.terminationStatus == 0)
+    return String(decoding: data, as: UTF8.self)
+  }, transfer: { path, size, destination in
+    let data = try Data(contentsOf: folder.appendingPathComponent(path))
+    #expect(data.count == size)
+    try data.write(to: #require(destination))
+    return Data()
+  })
+  let forge = try Forge(.github, server: "https://github.com", project: "a/b", cli: cli)
+  #expect(try await forge.githubLogin() == "kim")
+  let text = "Kim's $(echo hello) 🏔\nNext line"
+  #expect(try await forge.updateDescription(text, replacing: "old").description == text)
+  let log = try await forge.jobLog(7)
+  defer { try? FileManager.default.removeItem(at: log) }
+  #expect(try Data(contentsOf: log) == Data(count: 25000))
+  #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
+}
+#endif
