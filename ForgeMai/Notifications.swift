@@ -50,15 +50,6 @@ struct NotificationsView: View {
           || title(entry).localizedCaseInsensitiveContains(query))
     }
     List {
-      Section {
-        Picker("Project", selection: $projectID) {
-          Text("All projects").tag(nil as UUID?)
-          ForEach(desk.projects) { Text($0.title).tag(Optional($0.id)) }
-        }
-        Toggle("Unread only", isOn: $unread)
-      } footer: {
-        Text("Open issues and pull requests update when you visit this tab or pull to refresh. The first check marks existing items as read.")
-      }
       ForEach(projects) { project in
         if let message = failures[project.id] {
           Text("\(project.title) · \(message)").font(.footnote).foregroundStyle(.red)
@@ -96,9 +87,25 @@ struct NotificationsView: View {
         .onAppear { if !entry.read { desk.markRead([entry]) } }
       }
     }
-    .navigationTitle("Notifications").syncing(loading)
+    .navigationTitle(projects.first(where: { $0.id == projectID })?.title ?? "All projects")
+    .navigationBarTitleDisplayMode(.inline).syncing(loading)
+    .toolbarTitleMenu {
+      Picker("Project", selection: $projectID) {
+        Text("All projects").tag(nil as UUID?)
+        ForEach(desk.projects) { project in
+          Text(project.hostName.isEmpty ? project.title : "\(project.title) · \(project.hostName)")
+            .tag(Optional(project.id))
+        }
+      }.pickerStyle(.inline)
+    }
     .bottomSearch(text: $query, prompt: "Search notifications")
     .toolbar {
+      Button {
+        unread.toggle()
+      } label: {
+        Label("Unread only", systemImage: unread ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+      }
+      .accessibilityValue(unread ? "On" : "Off")
       Button("Mark visible as read", systemImage: "checkmark.circle") {
         pending = entries.filter { !$0.read }
         confirming = true
