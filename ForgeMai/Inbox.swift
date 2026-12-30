@@ -59,7 +59,10 @@ struct Inbox: View {
     .toolbar {
       ToolbarItemGroup(placement: .topBarTrailing) {
         if project.kind == .github {
-          NavigationLink { ActionsView(project: project) } label: { Label("CI runs", systemImage: "play.rectangle") }
+          Menu {
+            NavigationLink { ActionsView(project: project) } label: { Label("CI runs", systemImage: "play.rectangle") }
+            NavigationLink { Releases(project: project) } label: { Label("Releases", systemImage: "tag") }
+          } label: { Label("CI and releases", systemImage: "shippingbox") }
         }
         if !isGHSA {
           Button("Milestones", systemImage: "flag") { milestones = true }

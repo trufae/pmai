@@ -30,7 +30,10 @@ struct ProjectDetails: View {
           }.font(.subheadline).foregroundStyle(.secondary)
         }
         if !local && project.kind == .github {
-          NavigationLink { ActionsView(project: project) } label: { Label("CI runs", systemImage: "play.rectangle") }
+          HStack(spacing: 24) {
+            NavigationLink { ActionsView(project: project) } label: { Label("CI runs", systemImage: "play.rectangle") }
+            NavigationLink { Releases(project: project) } label: { Label("Releases", systemImage: "tag") }
+          }
         }
         if local || info != nil {
           HStack {
