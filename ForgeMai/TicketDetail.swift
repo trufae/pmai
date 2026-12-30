@@ -9,17 +9,19 @@ struct TicketDetail: View {
   let ticket: Ticket
   let changed: () -> Void
   @Environment(Desk.self) private var desk
+  enum Opening: Int { case overview = 0, diff = 1, comments = 3 }
   @State private var part: Int
   @State private var counts: LineCounts?
   @State private var loading = false
   @State private var revision = UUID()
 
-  init(project: Project, ticket: Ticket, counts: LineCounts? = nil, comments: Bool = false, changed: @escaping () -> Void) {
+  init(project: Project, ticket: Ticket, counts: LineCounts? = nil, opening: Opening = .overview,
+    changed: @escaping () -> Void) {
     self.project = project
     self.ticket = ticket
     self.changed = changed
     _counts = State(initialValue: LineCounts(ticket) ?? counts)
-    _part = State(initialValue: comments && ticket.board == .pulls ? 3 : 0)
+    _part = State(initialValue: ticket.board == .pulls ? opening.rawValue : 0)
   }
 
   @State private var detail: Ticket?

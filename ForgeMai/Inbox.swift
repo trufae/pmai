@@ -68,7 +68,7 @@ struct Inbox: View {
       TicketForm(project: project, board: board, item: nil) { _ in refresh = UUID() }
     }
     .navigationDestination(item: $conversation) { item in
-      TicketDetail(project: project, ticket: item, counts: counts[item.id], comments: true) { refresh = UUID() }
+      TicketDetail(project: project, ticket: item, counts: counts[item.id], opening: .comments) { refresh = UUID() }
     }
     .sheet(item: $assigning) { item in
       Milestones(project: project, ticket: item) { refresh = UUID() }
