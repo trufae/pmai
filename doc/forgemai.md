@@ -295,6 +295,11 @@ a list, choose **… → Minimize conversation**. Unsent messages, reply quotes
 and unfinished answers stay with their chat during this app session.
 Minimizing never submits an answer or approves a tool request.
 
+In a linked PR conversation, tap **… → View PR diff** to read the current
+patch or **Browse project code** to inspect the checkout. Back returns to
+the conversation. **Close conversation** dismisses the window without
+stopping the agent or deleting the chat.
+
 In **Chats → Conversations**, touch and hold a saved pmai session to pin,
 unpin or delete it on the host. Deletion affects other devices and removes
 the associated local task. Active sessions must finish or stop first.

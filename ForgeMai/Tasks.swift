@@ -452,28 +452,38 @@ struct RunDetail: View {
       }
       ToolbarItem(placement: .topBarTrailing) {
         Menu {
-          if let number = project.pullNumber(for: run.record.context) {
-            NavigationLink {
-              ChatPullDiff(project: project, number: number)
-            } label: { Label("View PR diff", systemImage: "plus.forwardslash.minus") }
-          }
-          Text(run.remoteActive ? "Live" : run.record.state.rawValue)
-          if let closeSheet {
-            Button("Close conversation", systemImage: "xmark", action: closeSheet)
-          } else {
-            Button("Minimize conversation", systemImage: "chevron.down") {
-              desk.minimize(DockedChat(project: project, run: run, onResult: onResult))
-              dismiss()
+          Section {
+            if let number = project.pullNumber(for: run.record.context) {
+              NavigationLink {
+                ChatPullDiff(project: project, number: number)
+              } label: { Label("View PR diff", systemImage: "plus.forwardslash.minus") }
+            }
+            if !project.hostName.isEmpty {
+              NavigationLink {
+                Workspace(project: project, checkout: run.record.cwd)
+              } label: { Label("Browse project code", systemImage: "chevron.left.forwardslash.chevron.right") }
             }
           }
-          if !run.busy && !run.remoteActive && !run.record.result.isEmpty { copyResult }
-          if !project.hostName.isEmpty {
-            NavigationLink("Open checkout") { Workspace(project: project, checkout: run.record.cwd) }
+          if !run.busy && !run.remoteActive {
+            Section {
+              if !run.record.result.isEmpty { copyResult }
+              if !project.hostName.isEmpty && run.record.sessionID != nil && !run.following {
+                Button("Refresh messages", systemImage: "arrow.clockwise") { submit(nil) }
+              }
+            }
           }
-          if !run.busy && !run.remoteActive && run.record.sessionID != nil {
-            Button("Reload remote session", systemImage: "arrow.clockwise") { submit(nil) }
+          Section {
+            if let closeSheet {
+              Button("Close conversation", systemImage: "xmark", action: closeSheet)
+            } else {
+              Button("Minimize conversation", systemImage: "chevron.down") {
+                desk.minimize(DockedChat(project: project, run: run, onResult: onResult))
+                dismiss()
+              }
+            }
           }
         } label: { Label("Conversation actions", systemImage: "ellipsis.circle") }
+        .menuOrder(.fixed)
       }
     }
     .onAppear {
@@ -566,7 +576,7 @@ struct RunDetail: View {
   }
 
   private var copyResult: some View {
-    Button("Copy result", systemImage: "doc.on.doc") { UIPasteboard.general.string = run.record.result }
+    Button("Copy last response", systemImage: "doc.on.doc") { UIPasteboard.general.string = run.record.result }
   }
 
   private func submit(_ prompt: String?) {
