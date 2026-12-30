@@ -131,7 +131,10 @@ struct Tasks: View {
 
   var body: some View {
     List {
-      Section("Coding tasks") {
+      Section {
+        if !desk.runs.contains(where: { $0.record.project == project.id }) {
+          Text("No runs yet. Tap + to start a task.").foregroundStyle(.secondary)
+        }
         ForEach(desk.runs.filter { $0.record.project == project.id &&
           (filter.isEmpty || $0.record.title.localizedCaseInsensitiveContains(filter)) }) { run in
           NavigationLink { RunDetail(project: project, run: run) } label: {
@@ -139,6 +142,7 @@ struct Tasks: View {
               Text(run.record.title).font(.headline).lineLimit(2)
               HStack {
                 Text(desk.pending(run).waiting ? "Needs input" : run.record.state.rawValue).foregroundStyle(run.permission == nil ? Color.secondary : .orange)
+                if let agent = run.record.agent { Text(agent).lineLimit(1) }
                 Spacer()
                 Text(run.record.updated, style: .relative)
               }.font(.caption)
@@ -152,11 +156,17 @@ struct Tasks: View {
             }
           }
         }
+      } header: {
+        Label("ForgeMai runs", systemImage: "iphone")
+      } footer: {
+        Text("Chats, tasks and drafts started in ForgeMai for this project. History is saved on this device.")
       }
       if !project.hostName.isEmpty {
-        Section("Remote to-dos") {
+        Section {
           if let todos {
-            ForEach(Array(todos.items.enumerated()), id: \.element.id) { index, item in
+            ForEach(Array(todos.items.enumerated()).filter {
+              filter.isEmpty || $0.element.title.localizedCaseInsensitiveContains(filter)
+            }, id: \.element.id) { index, item in
               HStack {
                 Button(item.title, systemImage: item.isDone ? "checkmark.circle.fill" : "circle") {
                   update(.init(.setDone, index: index, isDone: !item.isDone, revision: todos.revision))
@@ -174,11 +184,16 @@ struct Tasks: View {
           }
           if busy { ProgressView() }
           if !todoError.isEmpty { Text(todoError).foregroundStyle(.secondary) }
-        }.disabled(busy)
+        } header: {
+          Label("pmai to-dos · \(project.hostName)", systemImage: "desktopcomputer")
+        } footer: {
+          Text("From pmai’s project to-do list for \(project.cwd). Changes here update the list on the machine.")
+        }
+        .disabled(busy)
       }
     }
     .navigationTitle(project.title).navigationBarTitleDisplayMode(.inline)
-    .bottomSearch(text: $filter, prompt: "Search coding tasks")
+    .bottomSearch(text: $filter, prompt: "Search runs and to-dos")
     .toolbar { Button("New task", systemImage: "plus") { adding = true } }
     .sheet(isPresented: $adding) { TaskComposer(project: project, title: "") }
     .sheet(isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } })) {
@@ -218,7 +233,7 @@ struct RunDetail: View {
   var body: some View {
     List {
       Section {
-        LabeledContent(run.record.state.rawValue, value: project.hostName)
+        LabeledContent(run.record.state.rawValue, value: run.record.agent ?? project.hostName)
         Text(run.record.cwd).font(.caption.monospaced()).textSelection(.enabled)
         if !project.hostName.isEmpty {
           NavigationLink("Open checkout") { Workspace(project: project, checkout: run.record.cwd) }
