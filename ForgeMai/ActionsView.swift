@@ -65,7 +65,7 @@ struct ActionsView: View {
       if let next { Button("Load more") { Task { await load(next) } }.disabled(loading) }
     }
     .navigationTitle(run?.name ?? "CI runs").navigationBarTitleDisplayMode(.inline)
-    .syncing(loading).modifier(FloatingSearch(text: $query, prompt: run == nil ? "Find runs" : "Find jobs"))
+    .syncing(loading).bottomSearch(text: $query, prompt: run == nil ? "Find runs" : "Find jobs")
     .task { if entries.isEmpty { await load(1) } }
     .task { if artifacts.isEmpty { await loadArtifacts() } }
     .refreshable {

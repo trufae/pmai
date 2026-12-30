@@ -57,7 +57,7 @@ struct Inbox: View {
     .syncing(loading && items.isEmpty && !offline)
     .offlineIndicator(offline) { if !loading { await load(failedPage) } }
     .subtabSwipes($board, in: boards)
-    .modifier(FloatingSearch(text: $query, prompt: "Search loaded \(board.rawValue.lowercased())"))
+    .bottomSearch(text: $query, prompt: "Search loaded \(board.rawValue.lowercased())")
     .toolbar {
       ToolbarItemGroup(placement: .topBarTrailing) {
         if project.kind == .github {

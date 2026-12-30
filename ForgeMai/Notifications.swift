@@ -143,7 +143,7 @@ struct NotificationsView: View {
         }
       }.pickerStyle(.inline)
     }
-    .modifier(FloatingSearch(text: $query, prompt: "Search notifications"))
+    .bottomSearch(text: $query, prompt: "Search notifications")
     .toolbar {
       Button {
         unread.toggle()

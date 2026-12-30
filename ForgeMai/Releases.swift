@@ -33,7 +33,7 @@ struct Releases: View {
       if let next { Button("Load more") { Task { await load(next) } } }
     }
     .navigationTitle("Releases").navigationBarTitleDisplayMode(.inline).syncing(loading)
-    .modifier(FloatingSearch(text: $query, prompt: "Find releases"))
+    .bottomSearch(text: $query, prompt: "Find releases")
     .task { if items.isEmpty { await load(1) } }
     .refreshable { await load(1) }
   }

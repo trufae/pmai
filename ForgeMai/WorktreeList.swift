@@ -61,7 +61,7 @@ struct WorktreeList: View {
       .navigationTitle("Worktrees").navigationBarTitleDisplayMode(.inline)
       .syncing(loading && !offline && repository == nil)
       .offlineIndicator(offline) { await load() }
-      .modifier(FloatingSearch(text: $query, prompt: "Branch, path or commit"))
+      .bottomSearch(text: $query, prompt: "Branch, path or commit")
       .toolbar {
         ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
         ToolbarItem(placement: .primaryAction) {

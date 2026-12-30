@@ -77,7 +77,7 @@ struct Milestones: View {
           }
         }
         .contentMargins(.top, 0, for: .scrollContent)
-        .modifier(FloatingSearch(text: $query, prompt: "Search milestones"))
+        .bottomSearch(text: $query, prompt: "Search milestones")
         .disabled(busy)
       }
       .navigationTitle("Milestones").navigationBarTitleDisplayMode(.inline).syncing(busy || (loading && !offline))

@@ -22,27 +22,50 @@ enum FileFilter: Hashable {
 }
 
 extension View {
-  // A bottom toolbar competes with the tab bar. Reserve space above the tabs and keyboard instead.
-  @ViewBuilder func bottomSearch(text: Binding<String>, prompt: String, hiddenFiles: Binding<Bool>? = nil,
+  func bottomSearch(text: Binding<String>, prompt: String, hiddenFiles: Binding<Bool>? = nil,
     filter: Binding<FileFilter>? = nil) -> some View {
-    let field = BottomSearch(text: text, prompt: prompt, hiddenFiles: hiddenFiles, filter: filter, collapse: nil)
-    if #available(iOS 26, *) {
-      safeAreaBar(edge: .bottom, spacing: 0) { field }
-    } else {
-      safeAreaInset(edge: .bottom, spacing: 0) { field.background(.bar) }
-    }
+    modifier(FloatingSearch(text: text, prompt: prompt, hiddenFiles: hiddenFiles, filter: filter))
   }
 }
 
-private struct BottomSearch: View {
+private struct FloatingSearch: ViewModifier {
   @Binding var text: String
   let prompt: String
   let hiddenFiles: Binding<Bool>?
-  var filter: Binding<FileFilter>? = nil
-  let collapse: (() -> Void)?
+  let filter: Binding<FileFilter>?
   @FocusState private var focused: Bool
+  private var activeFilter: Bool {
+    hiddenFiles?.wrappedValue == true || (filter?.wrappedValue ?? .all) != .all
+  }
 
-  var body: some View {
+  @State private var expanded = false
+
+  func body(content: Content) -> some View {
+    content
+      .contentMargins(.bottom, expanded ? 12 : 68, for: .scrollContent)
+      .overlay(alignment: .bottomTrailing) {
+        if !expanded {
+          Button {
+            expanded = true
+          } label: {
+            Image(systemName: "magnifyingglass").font(.title3)
+              .foregroundStyle(activeFilter ? Color.accentColor : .primary)
+              .frame(width: 48, height: 48).floatingSurface()
+          }
+          .buttonStyle(.plain)
+          .accessibilityLabel(prompt)
+          .accessibilityValue(activeFilter ? "Filters active" : "")
+          .padding(.trailing, 16).padding(.bottom, 8)
+        }
+      }
+      .safeAreaInset(edge: .bottom, spacing: 0) {
+        if expanded {
+          field
+        }
+      }
+  }
+
+  private var field: some View {
     HStack(spacing: 10) {
       HStack(spacing: 8) {
         Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
@@ -59,10 +82,7 @@ private struct BottomSearch: View {
       .padding(.leading, 16).padding(.trailing, 8).frame(minHeight: 48)
       .contentShape(Capsule()).onTapGesture { focused = true }
       .floatingSurface()
-      if focused || collapse != nil {
-        Button("Cancel search", systemImage: "xmark") { text = ""; focused = false; collapse?() }
-          .labelStyle(.iconOnly).frame(width: 48, height: 48).floatingSurface()
-      } else if let hiddenFiles {
+      if let hiddenFiles {
         Menu {
           if let filter {
             Picker("Git status", selection: filter) {
@@ -75,44 +95,21 @@ private struct BottomSearch: View {
           }
           Toggle("Show hidden files", isOn: hiddenFiles)
         } label: {
-          Label("File filters", systemImage: hiddenFiles.wrappedValue || (filter?.wrappedValue ?? .all) != .all ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+          Label("File filters", systemImage: activeFilter ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
             .labelStyle(.iconOnly).font(.title2).frame(width: 48, height: 48)
         }.floatingSurface()
       }
+      Button("Cancel search", systemImage: "xmark") {
+        text = ""
+        focused = false
+        expanded = false
+      }
+      .labelStyle(.iconOnly).frame(width: 48, height: 48).floatingSurface()
     }
-    .onAppear { if collapse != nil { focused = true } }
+    .onAppear { focused = true }
     .buttonStyle(.plain)
     .frame(maxWidth: 640)
     .padding(.horizontal, 16).padding(.vertical, 6)
-  }
-}
-
-struct FloatingSearch: ViewModifier {
-  @Binding var text: String
-  let prompt: String
-  @State private var expanded = false
-
-  func body(content: Content) -> some View {
-    content
-      .contentMargins(.bottom, expanded ? 12 : 68, for: .scrollContent)
-      .overlay(alignment: .bottomTrailing) {
-        if !expanded {
-          Button {
-            expanded = true
-          } label: {
-            Image(systemName: "magnifyingglass").font(.title3)
-              .frame(width: 48, height: 48).floatingSurface()
-          }
-          .buttonStyle(.plain)
-          .accessibilityLabel(prompt)
-          .padding(.trailing, 16).padding(.bottom, 8)
-        }
-      }
-      .safeAreaInset(edge: .bottom, spacing: 0) {
-        if expanded {
-          BottomSearch(text: $text, prompt: prompt, hiddenFiles: nil) { expanded = false }
-        }
-      }
   }
 }
 
