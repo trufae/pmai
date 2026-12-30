@@ -87,7 +87,7 @@ struct Credentials: Codable {
         snapshot.projects[0].hostName = machine.name
         snapshot.projects[0].machineID = machine.id
       case "notifications": tab = .notifications
-      case "projects":
+      case "settings", "connections", "projects":
         settings = true
         snapshot.projects[0].pinned = true
         snapshot.connections = [Connection(kind: .machine, name: "Studio"), Connection(kind: .github, name: "GitHub")]
@@ -313,6 +313,8 @@ struct Credentials: Codable {
           case "prompt":
             TaskComposer(project: Project(repo: "example/editor", cwd: "/src/editor", hostName: "Studio"),
               title: "Keep the cursor visible when switching files", source: SimulatorPreview.diff, initial: .review)
+          case "projects": Home(settingsPage: .projects)
+          case "connections": Home(settingsPage: .connections)
           default: Home()
           }
         }
@@ -355,6 +357,7 @@ enum WorkTab: Hashable {
 }
 
 struct Home: View {
+  var settingsPage: SettingsView.Page = .app
   @Environment(Desk.self) private var desk
 
   var body: some View {
@@ -386,7 +389,7 @@ struct Home: View {
     }
     .sheet(isPresented: $desk.settings) {
       NavigationStack {
-        SettingsView().toolbar {
+        SettingsView(initial: settingsPage).toolbar {
           ToolbarItem(placement: .confirmationAction) { Button("Done") { desk.settings = false } }
         }
       }
