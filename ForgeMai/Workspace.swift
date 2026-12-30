@@ -12,10 +12,9 @@ struct Workspace: View {
   @Environment(Desk.self) private var desk
   @State private var connection: WorkspaceConnection?
   @State private var failure = ""
-  @State private var retry = UUID()
   @State private var opened: String?
   private var workspaceKey: String {
-    "\(cwd)-\(retry)-\(project.machineID?.uuidString ?? project.hostName)"
+    "\(cwd)-\(project.machineID?.uuidString ?? project.hostName)"
   }
   @State private var page = 0
   @State private var taskTree: String?
@@ -61,7 +60,7 @@ struct Workspace: View {
       } else if !failure.isEmpty {
         ContentUnavailableView {
           Label("Host unavailable", systemImage: "wifi.exclamationmark")
-        } description: { Text(failure) } actions: { Button("Reconnect") { retry = UUID() } }
+        } description: { Text(failure) }
       } else { Color.clear.syncing(true) }
     }
     .navigationTitle((cwd as NSString).lastPathComponent).navigationBarTitleDisplayMode(.inline)
@@ -82,7 +81,6 @@ struct Workspace: View {
             }
           }
           Button("New worktree", systemImage: "plus") { creating = true }
-          Button("Reconnect", systemImage: "arrow.clockwise") { retry = UUID() }
         } label: { Label(repo?.currentWorktree?.branchLabel ?? "Checkout", systemImage: "arrow.triangle.branch")
             .labelStyle(.titleAndIcon) }
         .alert("New worktree from HEAD", isPresented: $creating) {

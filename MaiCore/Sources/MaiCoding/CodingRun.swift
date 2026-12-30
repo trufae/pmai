@@ -40,6 +40,7 @@ public struct CodingTask: Codable, Identifiable, Sendable {
   public private(set) var permission: JSONValue?
   public private(set) var busy = false
   public private(set) var remoteActive = false
+  public private(set) var following = false
   @ObservationIgnored private var watcher: UUID?
   @ObservationIgnored private var attemptedRestore = false
   public private(set) var options: [RemoteSessionOption] = []
@@ -140,7 +141,7 @@ public struct CodingTask: Codable, Identifiable, Sendable {
     let token = UUID()
     watcher = token
     defer {
-      if watcher == token { watcher = nil; remoteActive = false }
+      if watcher == token { watcher = nil; remoteActive = false; following = false }
     }
     let connection = try host.workspace(cwd: record.cwd)
     defer { Task { await connection.close() } }
@@ -154,6 +155,7 @@ public struct CodingTask: Codable, Identifiable, Sendable {
         try Task.checkCancellation()
         guard watcher == token, !busy else { return }
         guard let response else { break }
+        if !following { following = true }
         feed.apply(response, to: &transcript)
         remoteActive = feed.running
         if !feed.running {
@@ -181,6 +183,7 @@ public struct CodingTask: Codable, Identifiable, Sendable {
     model: String? = nil) {
     guard !busy, prompt != nil || record.sessionID != nil else { return }
     watcher = nil
+    following = false
     remoteActive = false
     busy = true
     disconnected = false

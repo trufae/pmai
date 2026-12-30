@@ -11,6 +11,7 @@ struct Chats: View {
   @State private var composing = false
   @State private var loading = false
   @State private var checking = false
+  @State private var offline = false
   @State private var failure = ""
 
   private func sameFolder(_ path: String) -> Bool {
@@ -53,7 +54,7 @@ struct Chats: View {
           }
         }
       }
-      if !loading && local.isEmpty && remote.isEmpty {
+      if !offline && !loading && local.isEmpty && remote.isEmpty {
         ContentUnavailableView("No conversations", systemImage: "bubble.left.and.bubble.right",
           description: Text(project.hostName.isEmpty ? "Link a machine in Settings to chat with pmai." : "Start a chat in this project."))
       }
@@ -65,7 +66,8 @@ struct Chats: View {
     }
     .navigationTitle(project.cwd.isEmpty ? project.title : (project.cwd as NSString).lastPathComponent).navigationBarTitleDisplayMode(.inline)
     .workspaceSwipes(.chats)
-    .syncing(loading)
+    .syncing(loading && !offline)
+    .offlineIndicator(offline) { await load(silent: true) }
     .bottomSearch(text: $query, prompt: "Search conversations")
     .toolbar {
       if !project.hostName.isEmpty {
@@ -134,7 +136,13 @@ struct Chats: View {
         sessions = try await client.workspace()?.sessions.filter { sameFolder($0.cwd) } ?? []
       }
       failure = ""
-    } catch { if !Task.isCancelled { activeIDs = nil; failure = error.localizedDescription } }
+      offline = false
+    } catch {
+      guard !Task.isCancelled else { return }
+      activeIDs = nil
+      offline = connectionLost(error)
+      failure = offline ? "" : error.localizedDescription
+    }
   }
 }
 

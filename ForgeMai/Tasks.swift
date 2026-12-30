@@ -167,6 +167,7 @@ struct Tasks: View {
   @State private var todos: ACPWorkspaceTodos?
   @State private var deletion: ACPWorkspaceTodoRequest?
   @State private var todoError = ""
+  @State private var offline = false
   @State private var busy = false
 
   var body: some View {
@@ -239,7 +240,8 @@ struct Tasks: View {
         .disabled(busy)
       }
     }
-    .syncing(busy)
+    .syncing(busy && !offline)
+    .offlineIndicator(offline) { await perform(.init(.list)) }
     .navigationTitle(project.title).navigationBarTitleDisplayMode(.inline)
     .confirmationDialog("Delete this to-do from \(project.hostName)?",
       isPresented: Binding(get: { deletion != nil }, set: { if !$0 { deletion = nil } }),
@@ -282,7 +284,12 @@ struct Tasks: View {
       todos = try await connection.todos(request)
       if request.action == .add { todo = "" }
       todoError = ""
-    } catch { todoError = error.localizedDescription }
+      offline = false
+    } catch {
+      guard !Task.isCancelled else { return }
+      offline = connectionLost(error)
+      todoError = offline && request.action == .list ? "" : error.localizedDescription
+    }
   }
 }
 
@@ -295,6 +302,7 @@ struct RunDetail: View {
   @Environment(\.scenePhase) private var phase
   @State private var text = ""
   @State private var retrying = false
+  @State private var followFailure = ""
 
   private var watchedID: String? {
     phase == .active && !run.busy && !project.hostName.isEmpty ? run.record.sessionID : nil
@@ -371,11 +379,17 @@ struct RunDetail: View {
         do {
           let host = try await desk.host(project)
           try Task.checkCancellation()
-          retrying = false
+          followFailure = ""
           try await run.follow(on: host)
+          retrying = false
           return
         } catch {
           guard !Task.isCancelled else { return }
+          guard connectionLost(error) else {
+            retrying = false
+            followFailure = error.localizedDescription
+            return
+          }
           retrying = true
           do { try await Task.sleep(for: .seconds(delay)) } catch { return }
           delay = min(30, delay * 2)
@@ -397,7 +411,10 @@ struct RunDetail: View {
           .foregroundStyle(.green).frame(maxWidth: .infinity).padding().background(.bar)
       } else if !project.hostName.isEmpty {
         VStack {
-          if retrying { Label("Reconnecting…", systemImage: "wifi.slash").font(.caption) }
+          if retrying && !run.following {
+            Label("Offline", systemImage: "wifi.slash").font(.caption).foregroundStyle(.orange)
+          }
+          if !followFailure.isEmpty { Text(followFailure).font(.caption).foregroundStyle(.red) }
           ChatControls(project: project, cwd: run.record.cwd, runID: run.id,
             sessionID: run.record.sessionID, options: run.options) { id, options in
               run.configured(sessionID: id, options: options)

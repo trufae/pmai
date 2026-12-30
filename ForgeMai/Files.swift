@@ -16,6 +16,7 @@ struct Files: View {
   @State private var failure = ""
   @State private var writable = false
   @State private var loading = false
+  @State private var offline = false
 
   @State private var management = false
   @State private var action: FileAction?
@@ -90,7 +91,8 @@ struct Files: View {
       }
       if let offset, !loading { Button("Load more") { Task { await load(offset) } } }
     }
-    .syncing(loading || busy)
+    .syncing((loading || busy) && !offline)
+    .offlineIndicator(offline) { if !loading && !busy { await load(0) } }
     .workspaceSwipes(.code)
     .disabled(busy)
     .toolbar {
@@ -218,12 +220,17 @@ struct Files: View {
       }
       #endif
       if changes == nil { filter = .all }
+      offline = false
       writable = response.writeEnabled
       management = writable && response.supportsFileManagement == true
       files = start == 0 ? response.entries : files + response.entries
       offset = response.nextOffset
       failure = ""
-    } catch { if !Task.isCancelled { failure = error.localizedDescription } }
+    } catch {
+      guard !Task.isCancelled else { return }
+      offline = connectionLost(error)
+      failure = offline ? "" : error.localizedDescription
+    }
   }
 }
 
