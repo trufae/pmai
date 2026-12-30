@@ -32,6 +32,7 @@ struct Connections: View {
   @State private var disconnecting: Connection?
   @State private var query = ""
   @State private var all = false
+  @AppStorage("markdown.wrapCode") private var wrapCode = false
   @AppStorage("diff.wrapLines") private var wrapDiffs = false
   @AppStorage("files.wrapLines") private var wrapFiles = true
 
@@ -74,6 +75,7 @@ struct Connections: View {
         Section("Text wrapping") {
           Toggle("Source files", isOn: $wrapFiles)
           Toggle("Diffs", isOn: $wrapDiffs)
+          Toggle("Markdown code blocks", isOn: $wrapCode)
         }
         DisclosureGroup("PocketMai providers") {
           ForEach(desk.profiles) { profile in

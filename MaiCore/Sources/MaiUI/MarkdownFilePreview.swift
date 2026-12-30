@@ -14,6 +14,7 @@ public struct MarkdownFilePreview: View {
 }
 
 public struct MarkdownBody: View {
+  @AppStorage("markdown.wrapCode") private var wrapCode = false
   @ScaledMetric private var bodySize: CGFloat = 16
   private let blocks: [MarkdownBlock]
   private let fixedSize: CGFloat?
@@ -59,9 +60,11 @@ public struct MarkdownBody: View {
         .overlay(alignment: .leading) { Rectangle().fill(.tertiary).frame(width: 3) }
     case .rule: Divider()
     case .code(let language, let code):
-      ScrollView(.horizontal) {
-        Text(SyntaxHighlighter.highlight(code, language: language))
-          .font(.system(size: size, design: .monospaced)).padding(12)
+      let snippet = Text(SyntaxHighlighter.highlight(code, language: language))
+        .font(.system(size: size, design: .monospaced)).padding(12)
+      Group {
+        if wrapCode { snippet.frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true) }
+        else { ScrollView(.horizontal) { snippet } }
       }.background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
     case .bullets(let items):
       ForEach(items.indices, id: \.self) { i in inline("•  " + items[i]) }
