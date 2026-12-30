@@ -13,7 +13,8 @@ to move between Files, Changes and Commits. On wide diffs, swipe the
 segmented control to switch pages. Swiping the lines scrolls horizontally.
 Start away from the screen edge to preserve the Back gesture. Pull down to
 refresh the inbox or discussion. Tap the project title on a main tab to
-switch among pinned, active and recent projects.
+switch among pinned, active and recent projects. The same menu lets you
+pin the current project or open **All projects** to search your saved list.
 
 Tap the floating magnifier at the bottom right to search or filter a list
 or find text in a job log. Tap the outer **×** to clear the query and
@@ -22,9 +23,11 @@ active when search closes. A tinted magnifier indicates an active filter.
 
 ## Project details
 
-Tap the project title and choose **Project details**, or use the info button
-under **Settings → Projects**. The page shows the repository link, stars,
-forks, default branch and Markdown README when available. Tap **Edit** beside
+Tap the project title and choose **Project details**, or choose **… → Project details**
+beside a saved project in **Settings → Projects**. The page shows the repository
+link, stars, forks and Markdown README when available. Expand **Repository details**
+for the default branch, language, license and topics. Expand a machine name
+to see the checkout path. Tap **Edit** beside
 the description to update the repository using the selected account. For a
 folder without a linked repository, the description stays on this device
 and the README comes from the remote folder.
@@ -37,8 +40,12 @@ Grant that permission only if you intend to manage the repository.
 
 ## Projects and connections
 
-Open **Settings → Connections** to browse machines and accounts. Tap **+**
-to pair a machine or add GitHub. Under **Projects**, tap **+** to add a
+On first launch, choose **Pair a pmai machine** for files and chats,
+**Connect GitHub** to browse your account, or **Open a repository** if
+you know its name. You can read public repositories without a token.
+
+Later, open **Settings → Connections** to browse machines and accounts.
+Tap **+** to add another connection. Use **Settings → Projects** to add a
 repository manually. Search saved projects by name, machine or checkout
 path. Tap the pin next to a project to keep it at the top.
 Opening a project saves it locally. Browsing a connection does not import
@@ -57,12 +64,14 @@ its whole list.
 Opening a pmai checkout in **Code** checks its Git origin. A GitHub.com
 origin adds **Inbox** with pull requests, issues and advisories. ForgeMai
 uses a saved account already linked to that repository, or your only
-GitHub account. If several accounts could apply, choose one in **Inbox**.
-Use **Edit → Unlink repository** to stop automatic linking. Explicit links
+GitHub account. If several accounts could apply, choose one in
+**Inbox → … → GitHub account**.
+Use **Edit project → Unlink repository** to stop automatic linking. Explicit links
 take precedence over origin detection.
 
-Use **Edit** beside a saved project to link a repository to a machine folder
-or add a repository to a remote folder. Check that the checkout matches.
+From **Code** or **Chats**, tap **Link a machine** to choose a checkout
+on a paired machine or pair a new one. To change the link or add a repository
+to a folder, choose **… → Edit project** under **Settings → Projects**. Check that the checkout matches.
 Swipe a connection to update credentials or remove it. Removing a saved
 project removes its local tasks and project-specific credentials. Shared
 credentials remain available to other projects.
@@ -93,7 +102,7 @@ tools that require forge access need their own workstation configuration.
 
 ### AI in editors
 
-Tap **AI** beside the text to review it or suggest a rewrite. Choose a
+Tap the sparkles beside the text to review it or suggest a rewrite. Choose a
 destination and check what you are sending, especially for private reports.
 The request includes the full field or file, its name and your instructions.
 A remote pmai session may use tools and retain history. A shared provider
@@ -102,13 +111,14 @@ locally. Review your edits before saving, posting or sending.
 
 ## GitHub CI, releases and sharing
 
-Open the box menu in **Inbox**, or open **Project Details**, to choose
+Open **Inbox → …** or **Project details** to choose
 **CI runs** or **Releases**. Pick a workflow run to see its jobs and
-download available artifacts as ZIP files. Tap a job for its raw log.
+expand **Artifacts** to download ZIP files. Tap a job for its raw log.
 Search finds matching rows, with arrows for the previous and next hits.
 Pinch to resize. Repeated failures, warnings and XX markers are highlighted.
 Long lines are split into display chunks around 2 KiB. Searches stay within
-a chunk. The retry button asks before rerunning a job and its dependents.
+a chunk. Tap **Retry job** on a failed job or touch and hold a completed
+job to retry it. Confirm before rerunning the job and its dependents.
 Use [Actions read access](https://docs.github.com/en/rest/actions/workflow-jobs)
 for private runs and logs and [Actions write access](https://docs.github.com/en/rest/actions/workflow-runs#re-run-a-job-from-a-workflow-run)
 for retries.
@@ -148,7 +158,7 @@ Open an issue or pull request and tap **Labels**.
 Tap a label to apply or remove it. To create one, enter its name in search,
 choose **Create repository label**, then tap the new label to apply it.
 
-Tap the flag in **Inbox** to manage milestones. Tap **+** to create one
+Choose **Inbox → … → Milestones** to manage milestones. Tap **+** to create one
 or select a milestone to change its name, description, due date or closed
 state. Open milestones appear newest first by default. Switch to **Closed**
 or **All**, sort by name or due date, or search across pages. Touch and
@@ -218,6 +228,7 @@ next message in this chat.
 The floating composer keeps the latest messages in view. When reading
 earlier messages, tap the down arrow to jump to the end. Shell rows show
 the command when the host supplies it. Expand a row for full inputs and output.
+Choose **Copy result** from the chat menu or touch and hold a finished task.
 
 On pmai hosts with agent profiles, **System prompt** shows the current
 instructions. Hosts with chat-specific prompt editing let you save a
@@ -227,7 +238,7 @@ that override.
 ## Staying connected
 
 Brief interruptions leave the last loaded content visible. An orange
-**Offline** indicator appears after a sustained connection failure.
+crossed-out Wi-Fi icon appears in the toolbar after a sustained connection failure.
 ForgeMai retries interrupted reads with increasing delays while the screen
 is active. Check the remote state before repeating an interrupted save or
 send, since the host may already have applied it.
