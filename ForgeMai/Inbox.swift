@@ -17,6 +17,7 @@ struct Inbox: View {
   @State private var editing = false
   @State private var milestones = false
   @State private var renaming: Ticket?
+  @State private var assigning: Ticket?
   @State private var labeling: Ticket?
   @State private var generation = UUID()
   @State private var refresh = UUID()
@@ -62,6 +63,9 @@ struct Inbox: View {
     .sheet(isPresented: $editing) {
       TicketForm(project: project, board: board, item: nil) { _ in refresh = UUID() }
     }
+    .sheet(item: $assigning) { item in
+      Milestones(project: project, ticket: item) { refresh = UUID() }
+    }
     .sheet(item: $labeling) { item in
       NavigationStack {
         TicketLabels(project: project, ticket: item) { names in
@@ -101,10 +105,13 @@ struct Inbox: View {
       }
       Section {
         ForEach(items.filter(matches)) { item in
-          if item.board == .pulls {
+          if item.board != .advisories {
             link(item)
               .contextMenu {
-                Button("Edit title", systemImage: "pencil") { renaming = item }
+                if item.board == .pulls {
+                  Button("Edit title", systemImage: "pencil") { renaming = item }
+                }
+                Button("Milestone", systemImage: "flag") { assigning = item }
                 Button("Edit labels", systemImage: "tag") { labeling = item }
                 Divider()
                 Button("Copy title", systemImage: "doc.on.doc") { UIPasteboard.general.string = item.title }
@@ -132,7 +139,7 @@ struct Inbox: View {
   }
 
   private func matches(_ item: Ticket) -> Bool {
-    query.isEmpty || ([item.id, item.title, item.author, item.severity ?? "", item.state] + (item.labels ?? []))
+    query.isEmpty || ([item.id, item.title, item.author, item.severity ?? "", item.milestone?.title ?? "", item.state] + (item.labels ?? []))
       .contains { $0.localizedCaseInsensitiveContains(query) }
   }
 
@@ -167,6 +174,9 @@ struct Inbox: View {
         Text(run?.record.state.rawValue ?? item.state).foregroundStyle(.secondary)
       }.font(.caption.weight(.medium))
       Text(item.title).font(.headline).lineLimit(3)
+      if let milestone = item.milestone {
+        Label(milestone.title, systemImage: "flag").font(.caption).foregroundStyle(.secondary)
+      }
       if let labels = item.labels, !labels.isEmpty {
         Label(labels.joined(separator: " · "), systemImage: "tag").font(.caption).foregroundStyle(.tint)
       }

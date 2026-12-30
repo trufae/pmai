@@ -14,6 +14,7 @@ struct TicketDetail: View {
   @State private var replies: [Reply] = []
   @State private var next: Int?
   @State private var editing = false
+  @State private var assigning = false
   @State private var confirming = false
   @State private var sending = false
   @State private var failure = ""
@@ -55,6 +56,9 @@ struct TicketDetail: View {
         }
       } label: { Image(systemName: "ellipsis.circle") }
     }
+    .sheet(isPresented: $assigning) {
+      Milestones(project: project, ticket: item) { changed(); Task { await load() } }
+    }
     .sheet(isPresented: $editing) {
       TicketForm(project: project, board: item.board, item: item) { _ in changed(); Task { await load() } }
     }
@@ -82,6 +86,9 @@ struct TicketDetail: View {
         }
         if let severity = item.severity { LabeledContent("Severity", value: severity) }
         if item.board != .advisories {
+          Button { assigning = true } label: {
+            LabeledContent("Milestone", value: item.milestone?.title ?? "None")
+          }
           NavigationLink {
             TicketLabels(project: project, ticket: item) { _ in
               changed()

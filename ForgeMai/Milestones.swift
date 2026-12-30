@@ -3,6 +3,7 @@ import SwiftUI
 
 struct Milestones: View {
   let project: Project
+  var ticket: Ticket? = nil
   let changed: () -> Void
   @Environment(Desk.self) private var desk
   @Environment(\.dismiss) private var dismiss
@@ -20,10 +21,29 @@ struct Milestones: View {
           Text(failure).foregroundStyle(.red)
           Button("Retry") { Task { await load(1) } }
         }
+        if let ticket {
+          Section("Current milestone") {
+            if let current = ticket.milestone {
+              row(milestones.first { $0.id == current.id } ?? current)
+              Button("Remove milestone", role: .destructive) { assign(nil, to: ticket) }
+            } else { Text("None").foregroundStyle(.secondary) }
+          }
+        }
         ForEach([false, true], id: \.self) { closed in
           Section(closed ? "Closed" : "Open") {
             ForEach(milestones.filter { $0.closed == closed }) { milestone in
-              Button { editing = milestone } label: { row(milestone) }
+              if let ticket {
+                Button { assign(milestone, to: ticket) } label: {
+                  HStack {
+                    row(milestone)
+                    Spacer()
+                    if ticket.milestone?.id == milestone.id { Image(systemName: "checkmark") }
+                  }
+                }
+                .contextMenu { Button("Edit milestone", systemImage: "pencil") { editing = milestone } }
+              } else {
+                Button { editing = milestone } label: { row(milestone) }
+              }
             }
           }
         }
@@ -50,6 +70,19 @@ struct Milestones: View {
       if let day = value.dueDay {
         Label(day, systemImage: "calendar").font(.caption).foregroundStyle(.secondary)
       }
+    }
+  }
+
+  private func assign(_ value: Milestone?, to ticket: Ticket) {
+    guard !busy else { return }
+    busy = true
+    Task {
+      defer { busy = false }
+      do {
+        try await desk.forge(project).setMilestone(value, on: ticket)
+        changed()
+        dismiss()
+      } catch { failure = error.localizedDescription }
     }
   }
 
