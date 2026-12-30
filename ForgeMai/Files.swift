@@ -8,6 +8,7 @@ struct Files: View {
   let project: Project
   let path: String
   @State private var files: [WorkspaceFileEntry] = []
+  @State var filter: FileFilter = .all
   @State private var changes: [String: Set<WorkspaceFileChange>]?
   @State private var offset: Int?
   @State private var query = ""
@@ -41,11 +42,17 @@ struct Files: View {
   var body: some View {
     List {
       if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
-      ForEach(files.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) }) { entry in
+      let matches = files.filter {
+        (query.isEmpty || $0.name.localizedCaseInsensitiveContains(query)) && filter.matches(changes?[$0.name])
+      }
+      if matches.isEmpty && !loading && filter != .all {
+        Button("Clear filter · " + filter.title) { filter = .all }
+      }
+      ForEach(matches) { entry in
         let status = WorkspaceFileChange.ordered.filter { changes?[entry.name]?.contains($0) == true }
         NavigationLink {
           if entry.isDirectory {
-            Files(connection: connection, project: project, path: entry.path).navigationTitle(entry.name)
+            Files(connection: connection, project: project, path: entry.path, filter: filter).navigationTitle(entry.name)
           } else {
             Editor(connection: connection, project: project, path: entry.path, writable: writable)
           }
@@ -124,7 +131,8 @@ struct Files: View {
       export = nil
       if case .failure(let error) = result { failure = error.localizedDescription }
     }
-    .bottomSearch(text: $query, prompt: "Filter files", hiddenFiles: $hidden)
+    .bottomSearch(text: $query, prompt: filter == .all ? "Filter files" : filter.title,
+      hiddenFiles: $hidden, filter: changes == nil ? nil : $filter)
     .task(id: hidden) { await load(0) }
     .refreshable { await load(0) }
   }
@@ -209,6 +217,7 @@ struct Files: View {
           "LICENSE": [.untracked], "Package.swift": [.staged]]
       }
       #endif
+      if changes == nil { filter = .all }
       writable = response.writeEnabled
       management = writable && response.supportsFileManagement == true
       files = start == 0 ? response.entries : files + response.entries

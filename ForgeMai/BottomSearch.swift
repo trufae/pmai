@@ -1,9 +1,31 @@
+import MaiStandardTools
 import SwiftUI
+
+enum FileFilter: Hashable {
+  case all, changed, status(WorkspaceFileChange)
+
+  var title: String {
+    switch self {
+    case .all: "All files"
+    case .changed: "All uncommitted"
+    case .status(let change): change.title
+    }
+  }
+
+  func matches(_ changes: Set<WorkspaceFileChange>?) -> Bool {
+    switch self {
+    case .all: true
+    case .changed: changes?.isEmpty == false
+    case .status(let change): changes?.contains(change) == true
+    }
+  }
+}
 
 extension View {
   // A bottom toolbar competes with the tab bar. Reserve space above the tabs and keyboard instead.
-  @ViewBuilder func bottomSearch(text: Binding<String>, prompt: String, hiddenFiles: Binding<Bool>? = nil) -> some View {
-    let field = BottomSearch(text: text, prompt: prompt, hiddenFiles: hiddenFiles, collapse: nil)
+  @ViewBuilder func bottomSearch(text: Binding<String>, prompt: String, hiddenFiles: Binding<Bool>? = nil,
+    filter: Binding<FileFilter>? = nil) -> some View {
+    let field = BottomSearch(text: text, prompt: prompt, hiddenFiles: hiddenFiles, filter: filter, collapse: nil)
     if #available(iOS 26, *) {
       safeAreaBar(edge: .bottom, spacing: 0) { field }
     } else {
@@ -16,6 +38,7 @@ private struct BottomSearch: View {
   @Binding var text: String
   let prompt: String
   let hiddenFiles: Binding<Bool>?
+  var filter: Binding<FileFilter>? = nil
   let collapse: (() -> Void)?
   @FocusState private var focused: Bool
 
@@ -41,9 +64,18 @@ private struct BottomSearch: View {
           .labelStyle(.iconOnly).frame(width: 48, height: 48).searchSurface()
       } else if let hiddenFiles {
         Menu {
+          if let filter {
+            Picker("Git status", selection: filter) {
+              Text("All files").tag(FileFilter.all)
+              Text("All uncommitted").tag(FileFilter.changed)
+              ForEach(WorkspaceFileChange.ordered, id: \.self) { change in
+                Label(change.title, systemImage: change.icon).tag(FileFilter.status(change))
+              }
+            }.pickerStyle(.inline)
+          }
           Toggle("Show hidden files", isOn: hiddenFiles)
         } label: {
-          Label("File filters", systemImage: hiddenFiles.wrappedValue ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+          Label("File filters", systemImage: hiddenFiles.wrappedValue || (filter?.wrappedValue ?? .all) != .all ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
             .labelStyle(.iconOnly).font(.title2).frame(width: 48, height: 48)
         }.searchSurface()
       }
