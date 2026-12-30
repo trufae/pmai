@@ -75,7 +75,7 @@ struct Review<Overview: View, More: View>: View {
             if patch.files.isEmpty { ContentUnavailableView("No diff", systemImage: "doc") }
             else {
               CodeDiff(patch, note: note, select: select)
-                .diffTitle { PullTitle(number: item.id, counts: counts) }
+                .diffTitle { PullTitle(number: item.id, counts: counts, item: item) }
             }
           } else { Color.clear.syncing(loading) }
         }.tag(1)
@@ -85,7 +85,7 @@ struct Review<Overview: View, More: View>: View {
     }
     .toolbar {
       if part == 1 && patch?.files.isEmpty != false {
-        ToolbarItem(placement: .principal) { PullTitle(number: item.id, counts: counts) }
+        ToolbarItem(placement: .principal) { PullTitle(number: item.id, counts: counts, item: item) }
       }
       ToolbarItem(placement: .topBarTrailing) {
         Menu {

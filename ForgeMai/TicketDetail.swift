@@ -76,9 +76,9 @@ struct TicketDetail: View {
     }
     .toolbar(part == 1 ? .hidden : .automatic, for: .tabBar)
     .toolbar {
-      if item.board == .pulls && part != 1 {
+      if item.board != .advisories && part != 1 {
         ToolbarItem(placement: .principal) {
-          PullTitle(number: item.id, counts: counts)
+          PullTitle(number: item.id, counts: counts, item: item)
         }
       }
       if item.board != .pulls {
@@ -149,8 +149,7 @@ struct TicketDetail: View {
           VStack(alignment: .leading, spacing: 2) {
             HStack {
               if !item.author.isEmpty { Text(item.author).font(.subheadline.weight(.semibold)).lineLimit(1) }
-              Text(item.state.capitalized).font(.caption.bold())
-                .foregroundStyle(item.state == "merged" ? Color.purple : closed ? .secondary : .green)
+              if item.board == .advisories { Text(item.state.capitalized).font(.caption.bold()) }
             }
             TicketTime(ticket: item.postedAt == nil ? ticket : item, detail: true)
           }
@@ -381,13 +380,44 @@ struct CommentCount: View {
   }
 }
 
+struct TicketStatus: View {
+  let item: Ticket
+  @Environment(\.colorScheme) private var scheme
+
+  private var state: (title: String, icon: String, color: Color) {
+    switch item.state.lowercased() {
+    case "merged": ("Merged", "arrow.triangle.merge", .purple)
+    case "closed": ("Closed", "checkmark.circle.fill", .red)
+    case "open", "opened":
+      item.draft == true ? ("Draft", "circle.dashed", .secondary) :
+        ("Open", "circle.circle.fill", scheme == .dark ? .green : Color(red: 0.02, green: 0.43, blue: 0.21))
+    default: (item.state.capitalized, "circle", .secondary)
+    }
+  }
+
+  var body: some View {
+    if !item.state.isEmpty {
+      HStack(spacing: 4) {
+        Image(systemName: state.icon).accessibilityHidden(true)
+        Text(state.title)
+      }
+      .font(.caption.bold()).foregroundStyle(state.color)
+      .padding(.horizontal, 8).padding(.vertical, 4)
+      .background(state.color.opacity(0.13), in: Capsule())
+      .fixedSize()
+    }
+  }
+}
+
 struct PullTitle: View {
   let number: String
   let counts: LineCounts?
+  var item: Ticket? = nil
 
   var body: some View {
     HStack(spacing: 10) {
       Text("#" + number).font(.headline)
+      if let item { TicketStatus(item: item) }
       if let counts { counts.badge }
     }.lineLimit(1).minimumScaleFactor(0.75)
   }
