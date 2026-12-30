@@ -21,6 +21,19 @@ struct JobLogView: View {
         LogTable(log: log, size: zoom.size, search: searched,
           target: hits.indices.contains(index) ? hits[index] : nil)
           .simultaneousGesture(zoom.gesture)
+          .bottomSearch(text: $query, prompt: "Find in log") {
+            if !query.isEmpty {
+              HStack(spacing: 0) {
+                Button("Previous", systemImage: "chevron.up") { index = (index + hits.count - 1) % hits.count }
+                  .frame(width: 40, height: 48)
+                Text(searched != query ? "…" : hits.isEmpty ? "0" : "\(index + 1)/\(hits.count)")
+                  .font(.caption.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.7)
+                Button("Next", systemImage: "chevron.down") { index = (index + 1) % hits.count }
+                  .frame(width: 40, height: 48)
+              }
+              .labelStyle(.iconOnly).disabled(hits.isEmpty || searched != query).floatingSurface()
+            }
+          }
           .task(id: query) { await search(log, for: query) }
       } else if failure.isEmpty { Color.clear.syncing(true) }
       else {
@@ -33,24 +46,6 @@ struct JobLogView: View {
     }
     .navigationTitle(job.name ?? "Job log").navigationBarTitleDisplayMode(.inline)
     .toolbar(.hidden, for: .tabBar)
-    .safeAreaInset(edge: .bottom) {
-      if log != nil {
-        HStack {
-          Image(systemName: "magnifyingglass")
-          TextField("Find in log", text: $query).autocorrectionDisabled().textInputAutocapitalization(.never)
-          if !query.isEmpty {
-            Text(searched != query ? "…" : hits.isEmpty ? "0" : "\(index + 1)/\(hits.count)")
-              .font(.caption.monospacedDigit())
-            Button("Previous", systemImage: "chevron.up") { index = (index + hits.count - 1) % hits.count }
-              .disabled(hits.isEmpty)
-            Button("Next", systemImage: "chevron.down") { index = (index + 1) % hits.count }
-              .disabled(hits.isEmpty)
-            Button("Clear", systemImage: "xmark.circle.fill") { query = "" }
-          }
-        }.labelStyle(.iconOnly).padding(.horizontal, 16).frame(minHeight: 48)
-          .floatingSurface().padding(.horizontal).padding(.vertical, 6)
-      }
-    }
     .task(id: attempt) {
       guard log == nil else { return }
       failure = ""

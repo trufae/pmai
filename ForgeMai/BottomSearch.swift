@@ -22,17 +22,18 @@ enum FileFilter: Hashable {
 }
 
 extension View {
-  func bottomSearch(text: Binding<String>, prompt: String, hiddenFiles: Binding<Bool>? = nil,
-    filter: Binding<FileFilter>? = nil) -> some View {
-    modifier(FloatingSearch(text: text, prompt: prompt, hiddenFiles: hiddenFiles, filter: filter))
+  func bottomSearch<Controls: View>(text: Binding<String>, prompt: String, hiddenFiles: Binding<Bool>? = nil,
+    filter: Binding<FileFilter>? = nil, @ViewBuilder controls: @escaping () -> Controls = { EmptyView() }) -> some View {
+    modifier(FloatingSearch(text: text, prompt: prompt, hiddenFiles: hiddenFiles, filter: filter, controls: controls))
   }
 }
 
-private struct FloatingSearch: ViewModifier {
+private struct FloatingSearch<Controls: View>: ViewModifier {
   @Binding var text: String
   let prompt: String
   let hiddenFiles: Binding<Bool>?
   let filter: Binding<FileFilter>?
+  let controls: () -> Controls
   @FocusState private var focused: Bool
   private var activeFilter: Bool {
     hiddenFiles?.wrappedValue == true || (filter?.wrappedValue ?? .all) != .all
@@ -82,6 +83,7 @@ private struct FloatingSearch: ViewModifier {
       .padding(.leading, 16).padding(.trailing, 8).frame(minHeight: 48)
       .contentShape(Capsule()).onTapGesture { focused = true }
       .floatingSurface()
+      controls()
       if let hiddenFiles {
         Menu {
           if let filter {
