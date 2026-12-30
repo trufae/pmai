@@ -30,7 +30,7 @@ struct Chats: View {
         Section("ForgeMai") {
           ForEach(local.filter { matches($0.record.title, $0.record.cwd) }) { run in
             NavigationLink {
-              RunDetail(project: project, run: run)
+              RunDetail(project: project, run: run).workspaceSwipes(.chats)
                 .task { await resume(run) }
             } label: { row(run.record.title, run.record.cwd, run.record.updated) }
           }
@@ -56,6 +56,7 @@ struct Chats: View {
       }
     }
     .navigationTitle(project.title).navigationBarTitleDisplayMode(.inline)
+    .workspaceSwipes(.chats)
     .bottomSearch(text: $query, prompt: "Search conversations")
     .toolbar {
       if !project.hostName.isEmpty {
@@ -117,7 +118,7 @@ private struct SavedChat: View {
 
   var body: some View {
     Group {
-      if let active { RunDetail(project: project, run: active) }
+      if let active { RunDetail(project: project, run: active).workspaceSwipes(.chats) }
       else if failure.isEmpty { ProgressView("Loading conversation…") }
       else { Text(failure).foregroundStyle(.red) }
     }

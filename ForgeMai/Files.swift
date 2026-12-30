@@ -72,6 +72,7 @@ struct Files: View {
       if let offset, !loading { Button("Load more") { Task { await load(offset) } } }
       if loading { ProgressView() }
     }
+    .workspaceSwipes(.code)
     .disabled(busy)
     .toolbar {
       if writable {

@@ -58,6 +58,7 @@ struct Inbox: View {
       }
     }
     .navigationTitle(project.repo).navigationBarTitleDisplayMode(.inline)
+    .workspaceSwipes(.inbox)
     .bottomSearch(text: $query, prompt: "Search loaded \(board.rawValue.lowercased())")
     .toolbar {
       ToolbarItemGroup(placement: .topBarTrailing) {

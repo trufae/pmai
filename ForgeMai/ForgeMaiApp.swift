@@ -438,3 +438,31 @@ private struct ProjectTools: ViewModifier {
     }
   }
 }
+
+extension View {
+  func workspaceSwipes(_ tab: WorkTab) -> some View {
+    modifier(WorkspaceSwipes(tab: tab))
+  }
+}
+
+private struct WorkspaceSwipes: ViewModifier {
+  @Environment(Desk.self) private var desk
+  @Environment(\.layoutDirection) private var direction
+  let tab: WorkTab
+
+  func body(content: Content) -> some View {
+    content.simultaneousGesture(DragGesture(minimumDistance: 32).onEnded { drag in
+      let dx = drag.translation.width * (direction == .leftToRight ? 1 : -1)
+      guard desk.tab == tab, drag.startLocation.x > 32,
+        abs(dx) > 70, abs(dx) > abs(drag.translation.height) * 2 else { return }
+      let target: WorkTab
+      switch (tab, dx < 0) {
+      case (.inbox, true), (.chats, false): target = .code
+      case (.code, true): target = .chats
+      case (.code, false) where desk.current?.repo.isEmpty == false: target = .inbox
+      default: return
+      }
+      withAnimation(.snappy) { desk.tab = target }
+    })
+  }
+}

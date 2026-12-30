@@ -38,7 +38,7 @@ struct TicketDetail: View {
           Text("Review").tag(2)
         }.pickerStyle(.segmented).padding(.horizontal).padding(.vertical, 6)
       }
-      if part == 0 { overview }
+      if part == 0 { overview.workspaceSwipes(.inbox) }
       else {
         Review(project: project, item: item, part: $part) {
           part = 0
