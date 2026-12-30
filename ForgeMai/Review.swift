@@ -15,10 +15,13 @@ struct Review: View {
   private struct Draft: Codable, Equatable {
     var text = ""
     var notes: [Annotation] = []
+    var decision: String?
   }
   @State private var draft = Draft()
   @State private var edited: Annotation?
-  @State private var verdict = Verdict.comment
+  private var verdict: Verdict {
+    draft.decision.flatMap(Verdict.init(rawValue:)) ?? .comment
+  }
   @State private var patch: WorkspaceChanges?
   @State private var action: Shortcut?
   @State private var failure = ""
@@ -36,7 +39,7 @@ struct Review: View {
       if verdict == .approve { return draft.notes.isEmpty && draft.text.isEmpty }
       return draft.notes.count == 1 ? draft.text.isEmpty : draft.notes.isEmpty && !draft.text.isEmpty
     }
-    return verdict == .approve || !draft.text.isEmpty || (verdict == .comment && !draft.notes.isEmpty)
+    return verdict == .approve || !draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (verdict == .comment && !draft.notes.isEmpty)
   }
 
   var body: some View {
@@ -52,17 +55,11 @@ struct Review: View {
         } else if loading { Color.clear.syncing(true) }
       } else { form }
     }
-    .safeAreaInset(edge: .bottom) {
-      HStack {
-        Button("Ask pmai", systemImage: "sparkles") { action = .review }.disabled(patch == nil)
-        Spacer()
-        if part == 1 {
-          Button("Review (\(draft.notes.count))") { part = 2 }.buttonStyle(.borderedProminent)
-        } else {
-          Button(sent ? "Submitted" : "Submit review") { confirming = true }
-            .buttonStyle(.borderedProminent).disabled(!canSend)
-        }
-      }.padding().background(.bar)
+    .toolbar {
+      ToolbarItem(placement: .topBarTrailing) {
+        Button("Ask pmai about this diff", systemImage: "sparkles") { action = .review }
+          .disabled(patch == nil || sending)
+      }
     }
     .task { if patch == nil { await load() } }
     .onChange(of: draft) { storeDraft() }
@@ -87,23 +84,34 @@ struct Review: View {
     }
   }
 
+  private var guidance: String {
+    if project.kind == .gitlab { return "Submit one line comment, one summary or a standalone approval at a time." }
+    switch verdict {
+    case .approve: return "Approve these changes. A summary is optional."
+    case .changes: return "Explain what needs to change before this can be merged."
+    case .comment: return "Write a summary or add a line comment in Diff."
+    }
+  }
+
   private var form: some View {
     Form {
-      Section("Review · \(String((item.revision ?? "").prefix(8)))") {
-        Picker("Decision", selection: $verdict) {
+      Section {
+        Picker("Decision", selection: Binding(get: { verdict }, set: {
+          draft.decision = $0.rawValue
+          sent = false
+        })) {
           ForEach(Verdict.allCases.filter { project.kind != .gitlab || $0 != .changes }, id: \.self) {
             Text($0.rawValue).tag($0)
           }
         }
-        HStack {
-          TextField("Review summary", text: $draft.text, axis: .vertical).lineLimit(4...16)
-          EditorAI(project: project, field: "Review summary", text: $draft.text)
-        }
+        MarkdownEditor(project: project, title: "Review summary", text: $draft.text, minimum: 92)
           .onChange(of: draft.text) { if !draft.text.isEmpty { sent = false } }
-        if project.kind == .gitlab {
-          Text("Submit one line discussion, one general comment or a standalone approval at a time.")
-            .font(.footnote).foregroundStyle(.secondary)
-        }
+      } header: {
+        Text("Review summary")
+      } footer: {
+        Text(guidance)
+      }
+      Section {
         ForEach(draft.notes) { note in
           Button { edited = note } label: {
             VStack(alignment: .leading) {
@@ -112,18 +120,31 @@ struct Review: View {
             }
           }
         }.onDelete { draft.notes.remove(atOffsets: $0) }
+        Button("Add a comment in Diff", systemImage: "text.bubble") { part = 1 }
+      } header: {
+        Text("Line comments (\(draft.notes.count))")
+      } footer: {
+        Text("Tap a line in Diff to comment. Drafts stay on this device until you submit.")
       }
-      Section("Drafts") {
-        if !project.hostName.isEmpty { Button("Import from gsadv") { importDraft() } }
+      Section {
+        Button { confirming = true } label: {
+          Label(sent ? "Submitted" : "Submit review", systemImage: sent ? "checkmark.circle" : "paperplane")
+            .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.borderedProminent)
+        .disabled(!canSend)
+        .listRowBackground(Color.clear).listRowInsets(EdgeInsets())
       }
       TicketConversations(project: project, item: item, use: append)
-      if project.kind != .gitlab {
-        ReviewHistory(project: project, item: item, inline: false).id("reviews-\(sent)")
-        if project.kind == .github {
-          ReviewHistory(project: project, item: item, inline: true).id("inline-\(sent)")
-        }
+      Section("Review tools") {
+        Button("Draft a review with pmai", systemImage: "sparkles") { action = .review }.disabled(patch == nil)
+        if !project.hostName.isEmpty { Button("Import from gsadv", systemImage: "square.and.arrow.down") { importDraft() } }
+        Button("View published comments", systemImage: "bubble.left.and.bubble.right") { part = 3 }
       }
-    }.disabled(sending)
+    }
+    .contentMargins(.top, 0, for: .scrollContent)
+    .scrollDismissesKeyboard(.interactively)
+    .disabled(sending)
   }
 
   private func existing(_ file: CodeDiff.File, _ line: CodeDiff.Line) -> Annotation? {
@@ -193,7 +214,6 @@ struct Review: View {
         draft = Draft()
         storeDraft()
         sent = true
-        verdict = .comment
         failure = ""
       } catch { failure = error.localizedDescription }
     }
