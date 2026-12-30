@@ -296,30 +296,6 @@ struct ProjectForm: View {
             Text("Choose the folder for this repository on your machine, then save the link.")
           }
         }
-        Section("Remote pmai") {
-          if !project.hostName.isEmpty {
-            LabeledContent("Machine", value: project.hostName)
-            TextField("Remote checkout", text: $project.cwd)
-            if !project.repo.isEmpty {
-              Button("Unlink machine") {
-                project.followsOrigin = false
-                project.machineID = nil
-                project.cwd = ""
-                project.hostName = ""
-                project.folderName = nil
-                keys.host = nil
-              }
-            }
-          }
-          ForEach(desk.connections.filter { $0.kind == .machine }) { source in
-            Button("Choose folder on \(source.name)", systemImage: "folder") { browsing = source }
-          }
-          if project.hostName.isEmpty {
-            Button("Pair a pmai machine", systemImage: "qrcode.viewfinder") {
-              pairing = Connection(kind: .machine, name: "")
-            }
-          }
-        }
         if !linking {
           Section("Repository") {
             if project.followsOrigin == true && !project.repo.isEmpty {
@@ -344,12 +320,17 @@ struct ProjectForm: View {
             }
             .disabled(hasRepo)
             .onChange(of: project.kind) { project.server = project.kind.defaultServer }
-            TextField("HTTPS server", text: $project.server).keyboardType(.URL)
-              .disabled(hasRepo)
+            if hasRepo {
+              Text(project.repo).textSelection(.enabled)
+              if project.server != project.kind.defaultServer { Text(project.server).foregroundStyle(.secondary) }
+            } else {
+              TextField("owner/repository", text: $project.repo)
+              DisclosureGroup(project.server == project.kind.defaultServer ? "Server" : project.server) {
+                TextField("HTTPS server", text: $project.server).keyboardType(.URL)
+              }
               .onChange(of: project.server) { keys.token = ""; if !github { project.accountID = nil } }
-            TextField("owner/repository", text: $project.repo)
-              .disabled(hasRepo)
-            if github {
+            }
+            if github && !desk.githubAccounts.isEmpty {
               Picker("Authentication", selection: $project.accountID) {
                 Text("Project token or public").tag(nil as UUID?)
                 ForEach(desk.connections.filter { $0.kind == .github }) { Text($0.name).tag(Optional($0.id)) }
@@ -359,6 +340,11 @@ struct ProjectForm: View {
           if project.accountID == nil && !project.repo.isEmpty {
             TokenField(token: $keys.token, github: github)
           }
+        }
+        if linking || editing || !project.hostName.isEmpty {
+          Section("Remote pmai") { machineOptions }
+        } else {
+          DisclosureGroup("Link a machine (optional)") { machineOptions }
         }
         if !errorText.isEmpty { Text(errorText).foregroundStyle(.red) }
       }
@@ -398,6 +384,31 @@ struct ProjectForm: View {
           if editing { keys = try await desk.credentials(project.id) }
           loading = false
         } catch { errorText = error.localizedDescription }
+      }
+    }
+  }
+
+  @ViewBuilder private var machineOptions: some View {
+    if !project.hostName.isEmpty {
+      LabeledContent("Machine", value: project.hostName)
+      TextField("Remote checkout", text: $project.cwd)
+      if !linking && !project.repo.isEmpty {
+        Button("Unlink machine") {
+          project.followsOrigin = false
+          project.machineID = nil
+          project.cwd = ""
+          project.hostName = ""
+          project.folderName = nil
+          keys.host = nil
+        }
+      }
+    }
+    ForEach(desk.connections.filter { $0.kind == .machine }) { source in
+      Button("Choose folder on \(source.name)", systemImage: "folder") { browsing = source }
+    }
+    if project.hostName.isEmpty {
+      Button("Pair a pmai machine", systemImage: "qrcode.viewfinder") {
+        pairing = Connection(kind: .machine, name: "")
       }
     }
   }
