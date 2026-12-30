@@ -7,13 +7,17 @@ on:
     branches: [main]
   workflow_dispatch:
     inputs:
+      forgemai-screenshots:
+        description: Capture ForgeMai screens with offline sample data
+        type: boolean
+        default: false
       terminal-stress:
         description: Run the 80-agent terminal stress test
         type: boolean
         default: false
 
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ inputs.forgemai-screenshots && 'forgemai-screenshots' || github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 env:
@@ -344,7 +348,7 @@ jobs:
           echo "XCODE_TEST_FLAGS=$flags -enableCodeCoverage NO" >> "$GITHUB_ENV"
 
       - name: Capture ForgeMai previews
-        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[screenshots]')
+        if: inputs.forgemai-screenshots || (github.event_name == 'push' && contains(github.event.head_commit.message, '[screenshots]'))
         run: bash test/forgemai-screenshots.sh
 
       - name: Upload ForgeMai previews
