@@ -33,7 +33,7 @@ import MaiForge
   func read<T: Sendable>(_ resource: Resource, in project: Project, for age: Duration = .seconds(20),
     refresh: Bool = false, cost: (T) -> Int = { _ in 128 * 1024 },
     fetch: @MainActor () async throws -> T) async throws -> T {
-    let key = Key(project: project, resource: resource)
+    let key = Key(project: project.navigationIdentity, resource: resource)
     if !refresh, let entry = entries[key], entry.expires > .now, let hit = entry.value as? T {
       entries[key]?.used = .now
       return hit

@@ -24,7 +24,8 @@ struct ProjectLabel: View {
 }
 
 struct SettingsView: View {
-  enum Page: String, CaseIterable {
+  enum Page: String, CaseIterable, Identifiable {
+    var id: String { rawValue }
     case app = "App", connections = "Connections", projects = "Projects"
   }
 
@@ -191,7 +192,15 @@ struct SettingsView: View {
         if matches.isEmpty { ContentUnavailableView.search(text: connectionQuery) }
         ForEach(matches) { source in
           Button { browsing = source } label: {
-            Label(source.name, systemImage: source.kind == .machine ? "desktopcomputer" : "chevron.left.forwardslash.chevron.right")
+            HStack {
+              Label(source.name, systemImage: source.kind == .machine ? "desktopcomputer" : "chevron.left.forwardslash.chevron.right")
+              Spacer()
+              Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
+            }.contentShape(Rectangle())
+          }.buttonStyle(.plain)
+          .contextMenu {
+            Button(source.kind == .machine ? "Pair again" : "Update token", systemImage: "key") { connecting = source }
+            Button("Remove", systemImage: "trash", role: .destructive) { disconnecting = source }
           }
           .swipeActions {
             Button("Remove", role: .destructive) { disconnecting = source }
@@ -238,8 +247,13 @@ struct SettingsView: View {
         Button(project.pinned == true ? "Unpin" : "Pin", systemImage: project.pinned == true ? "pin.fill" : "pin") {
           desk.pin(project)
         }.labelStyle(.iconOnly).buttonStyle(.borderless)
-        Button("Project details", systemImage: "info.circle") { details = project }.labelStyle(.iconOnly).buttonStyle(.borderless)
-        Button("Edit") { editing = project }.buttonStyle(.borderless)
+        Menu {
+          Button("Project details", systemImage: "info.circle") { details = project }
+          Button("Edit project", systemImage: "pencil") { editing = project }
+          Button("Remove project", systemImage: "trash", role: .destructive) { removing = project }
+        } label: {
+          Label("Project actions", systemImage: "ellipsis.circle").labelStyle(.iconOnly).frame(minWidth: 40, minHeight: 44)
+        }
       }
       .swipeActions { Button("Remove", role: .destructive) { removing = project } }
     }

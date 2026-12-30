@@ -19,6 +19,13 @@ struct Project: Codable, Identifiable, Hashable {
   var followsOrigin: Bool?
   var detectsOrigin: Bool { followsOrigin ?? repo.isEmpty }
 
+  // Pinning only changes the switcher. Keep the current tab and its navigation stack.
+  var navigationIdentity: Project {
+    var copy = self
+    copy.pinned = nil
+    return copy
+  }
+
   var title: String { repo.isEmpty ? folderName ?? (cwd as NSString).lastPathComponent : repo }
 }
 
@@ -71,7 +78,7 @@ struct Credentials: Codable {
   var tab: WorkTab = .inbox
   var worktree: String?
   var activeTicketRuns: [UUID: Date] = [:]
-  var settings = false
+  var settings: SettingsView.Page?
   var profiles: [ConfiguredProvider] = []
   private var loaded = false
 
@@ -94,7 +101,7 @@ struct Credentials: Codable {
         snapshot.projects[0].machineID = machine.id
       case "notifications": tab = .notifications
       case "settings", "connections", "projects":
-        settings = true
+        settings = SettingsView.Page(rawValue: screen.capitalized) ?? .app
         snapshot.projects[0].pinned = true
         snapshot.connections = [Connection(kind: .machine, name: "Studio"), Connection(kind: .github, name: "GitHub")]
       default: tab = .inbox
@@ -215,7 +222,7 @@ struct Credentials: Codable {
     snapshot.projects.insert(selected, at: 0)
     if snapshot.current != project.id { worktree = nil }
     snapshot.current = project.id
-    settings = false
+    settings = nil
     tab = project.repo.isEmpty || project.followsOrigin == true ? .code : .inbox
     save()
   }
@@ -331,7 +338,7 @@ struct Credentials: Codable {
       worktree = nil
       snapshot.current = projects.first?.id
       tab = current?.repo.isEmpty == true ? .code : .inbox
-      if current == nil { settings = false }
+      if current == nil { settings = nil }
     }
     save()
   }
@@ -389,8 +396,6 @@ struct Credentials: Codable {
           case "prompt":
             TaskComposer(project: Project(repo: "example/editor", cwd: "/src/editor", hostName: "Studio"),
               title: "Keep the cursor visible when switching files", source: SimulatorPreview.diff, initial: .review)
-          case "projects": Home(settingsPage: .projects)
-          case "connections": Home(settingsPage: .connections)
           default: Home()
           }
         }
@@ -433,7 +438,6 @@ enum WorkTab: Hashable {
 }
 
 struct Home: View {
-  var settingsPage: SettingsView.Page = .app
   @Environment(Desk.self) private var desk
 
   var body: some View {
@@ -444,7 +448,7 @@ struct Home: View {
           if !project.repo.isEmpty {
             Tab("Inbox", systemImage: "tray", value: WorkTab.inbox) {
               NavigationStack { Inbox(project: project).modifier(ProjectTools(project: project)) }
-                .modifier(TicketActivityMonitor(project: project)).id(project)
+                .modifier(TicketActivityMonitor(project: project)).id(project.navigationIdentity)
             }
           }
           Tab("Code", systemImage: "chevron.left.forwardslash.chevron.right", value: WorkTab.code) {
@@ -452,10 +456,10 @@ struct Home: View {
           }
           Tab("Chats", systemImage: "bubble.left.and.bubble.right", value: WorkTab.chats) {
             let folder = chatFolder(project)
-            NavigationStack { Chats(project: folder).modifier(ProjectTools(project: project)) }.id(folder)
+            NavigationStack { Chats(project: folder).modifier(ProjectTools(project: project)) }.id(folder.navigationIdentity)
           }
           Tab("Tasks", systemImage: "checklist", value: WorkTab.tasks) {
-            NavigationStack { Tasks(project: project).modifier(ProjectTools(project: project)) }.id(project)
+            NavigationStack { Tasks(project: project).modifier(ProjectTools(project: project)) }.id(project.navigationIdentity)
           }.badge(desk.runs.filter { $0.record.project == project.id && ($0.permission != nil || desk.pending($0).waiting) }.count)
           Tab("Alerts", systemImage: "bell", value: WorkTab.notifications) {
             NavigationStack { NotificationsView().toolbar { settingsButton } }
@@ -465,10 +469,10 @@ struct Home: View {
         NavigationStack { SettingsView(initial: .connections) }
       }
     }
-    .sheet(isPresented: $desk.settings) {
+    .sheet(item: $desk.settings) { settingsPage in
       NavigationStack {
         SettingsView(initial: settingsPage).toolbar {
-          ToolbarItem(placement: .confirmationAction) { Button("Done") { desk.settings = false } }
+          ToolbarItem(placement: .confirmationAction) { Button("Done") { desk.settings = nil } }
         }
       }
     }
@@ -485,7 +489,7 @@ struct Home: View {
 
   private var settingsButton: some ToolbarContent {
     ToolbarItem(placement: .topBarLeading) {
-      Button("Settings", systemImage: "gearshape") { desk.settings = true }
+      Button("Settings", systemImage: "gearshape") { desk.settings = .app }
     }
   }
 }
@@ -499,12 +503,15 @@ private struct ProjectTools: ViewModifier {
     content
       .toolbar {
         ToolbarItem(placement: .topBarLeading) {
-          Button("Settings", systemImage: "gearshape") { desk.settings = true }
+          Button("Settings", systemImage: "gearshape") { desk.settings = .app }
         }
       }
       .navigationDestination(isPresented: $details) { ProjectDetails(project: project) }
       .toolbarTitleMenu {
         Button("Project details", systemImage: "info.circle") { details = true }
+        Button(project.pinned == true ? "Unpin project" : "Pin project",
+          systemImage: project.pinned == true ? "pin.slash" : "pin") { desk.pin(project) }
+        Button("All projects", systemImage: "folder") { desk.settings = .projects }
         Divider()
         let active = Set(desk.runs.filter(\.busy).map { $0.record.project }).union([project.id])
         let unpinned = desk.projects.filter { $0.pinned != true }
