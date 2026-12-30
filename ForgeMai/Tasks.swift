@@ -165,9 +165,6 @@ struct Tasks: View {
   var body: some View {
     List {
       Section {
-        if !desk.runs.contains(where: { $0.record.project == project.id && !$0.record.prompt.isEmpty }) {
-          Text("No runs yet. Tap + to start a task.").foregroundStyle(.secondary)
-        }
         ForEach(desk.runs.filter { $0.record.project == project.id && !$0.record.prompt.isEmpty &&
           (filter.isEmpty || $0.record.title.localizedCaseInsensitiveContains(filter)) }) { run in
           NavigationLink { RunDetail(project: project, run: run) } label: {
@@ -175,11 +172,9 @@ struct Tasks: View {
               Text(run.record.title).font(.headline).lineLimit(2)
               HStack {
                 Text(desk.pending(run).waiting ? "Needs input" : run.record.state.rawValue).foregroundStyle(run.permission == nil ? Color.secondary : .orange)
-                if let agent = run.record.agent { Text(agent).lineLimit(1) }
                 Spacer()
                 Text(run.record.updated, style: .relative)
               }.font(.caption)
-              if !run.record.cwd.isEmpty { Text(run.record.cwd).font(.caption.monospaced()).lineLimit(1) }
             }
           }
           .swipeActions { runAction(run) }
@@ -192,10 +187,6 @@ struct Tasks: View {
             runAction(run)
           }
         }
-      } header: {
-        Label("ForgeMai runs", systemImage: "iphone")
-      } footer: {
-        Text("Chats, tasks and drafts started in ForgeMai for this project. History is saved on this device.")
       }
       if !project.hostName.isEmpty {
         Section {
@@ -238,10 +229,6 @@ struct Tasks: View {
           }
           if busy { ProgressView() }
           if !todoError.isEmpty { Text(todoError).foregroundStyle(.secondary) }
-        } header: {
-          Label("pmai to-dos · \(project.hostName)", systemImage: "desktopcomputer")
-        } footer: {
-          Text("From pmai’s project to-do list for \(project.cwd). Changes here update the list on the machine.")
         }
         .disabled(busy)
       }
