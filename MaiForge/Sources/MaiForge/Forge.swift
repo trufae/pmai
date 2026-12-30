@@ -34,6 +34,7 @@ public struct Ticket: Identifiable, Hashable, Codable, Sendable {
   public let revision: String?
   public let severity: String?
   public var labels: [String]?
+  public var milestone: Milestone? = nil
   public let createdAt: String?
   public let updatedAt: String?
   public let comments: Int?
@@ -199,6 +200,7 @@ public struct Forge: Sendable {
       url: url?.scheme == "https" ? url : nil,
       revision: (head?["sha"] ?? row["sha"]) as? String, severity: row["severity"] as? String,
       labels: row["labels"] as? [String] ?? (row["labels"] as? [Object])?.compactMap { $0["name"] as? String },
+      milestone: try (row["milestone"] as? Object).map(milestone),
       createdAt: row["created_at"] as? String, updatedAt: row["updated_at"] as? String,
       comments: row[gitlab ? "user_notes_count" : "comments"] as? Int,
       additions: row["additions"] as? Int, deletions: row["deletions"] as? Int)

@@ -13,6 +13,18 @@ private final class Fixture: URLProtocol {
     let url = request.url!
     let body: String
     switch url.absoluteString {
+    case "https://api.github.com/repos/a/b/milestones?state=all&page=1&per_page=30":
+      body = #"[{"id":999,"number":3,"title":"Release","due_on":"2027-01-03T23:59:59Z"}]"#
+    case "https://api.github.com/repos/a/b/issues/7" where request.httpMethod == "PATCH":
+      let stream = request.httpBodyStream
+      stream?.open()
+      defer { stream?.close() }
+      var bytes = [UInt8](repeating: 0, count: 256)
+      let count = stream?.read(&bytes, maxLength: 256) ?? 0
+      let data = request.httpBody ?? Data(bytes.prefix(max(count, 0)))
+      let fields = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+      #expect(fields?["milestone"] as? Int == 3)
+      body = "{}"
     case "https://api.github.com/repos/a/b/issues/comments/81":
       body = request.httpMethod == "PATCH" ? #"{"id":81,"body":"Updated"}"# : #"{"id":81,"body":"Old"}"#
     case "https://api.github.com/repos/a/b/pulls/comments/81":
@@ -144,4 +156,12 @@ private func fixture(_ kind: ForgeKind, project: String = "a/b") throws -> Forge
       try await forge.updateReply(saved, on: pr, body: "Overwrite")
     }
   }
+}
+
+@Test func assignPullMilestone() async throws {
+  let forge = try fixture(.github)
+  let pull = try #require(try await forge.list(.pulls, state: .closed).items.first)
+  let release = try #require(try await forge.milestones().items.first)
+  #expect(release.dueDay == "2027-01-03")
+  try await forge.setMilestone(release, on: pull)
 }

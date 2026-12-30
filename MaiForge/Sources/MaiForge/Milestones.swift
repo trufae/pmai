@@ -1,0 +1,61 @@
+import Foundation
+
+public struct Milestone: Identifiable, Hashable, Codable, Sendable {
+  public let id: Int
+  public let title: String
+  public let description: String
+  public let closed: Bool
+  /// A calendar day, independent of the viewing device's time zone.
+  public let dueDay: String?
+}
+
+extension Forge {
+  func milestone(_ row: Object) throws -> Milestone {
+    guard let id = row[kind == .github ? "number" : "id"] as? Int, let title = row["title"] as? String
+    else { throw ForgeError.invalidResponse }
+    let due = row[gitlab ? "due_date" : "due_on"] as? String
+    return Milestone(id: id, title: title, description: row["description"] as? String ?? "",
+      closed: row["state"] as? String == "closed", dueDay: due.map { String($0.prefix(10)) })
+  }
+
+  public func milestones(page: Int = 1) async throws -> Page<Milestone> {
+    let values = try await rows(gitlab ? "milestones" : "milestones?state=all", page: page)
+    return Page(items: try values.map(milestone), hasMore: values.count == 30)
+  }
+
+  public func saveMilestone(_ existing: Milestone?, title: String, description: String,
+    dueDay: String?, closed: Bool) async throws -> Milestone {
+    var fields: Object = ["title": title, "description": description]
+    if let dueDay {
+      fields[gitlab ? "due_date" : "due_on"] = gitlab ? dueDay : dueDay + "T23:59:59Z"
+    } else if existing?.dueDay != nil {
+      if kind == .gitea { fields["unset_due_date"] = true }
+      else { fields[gitlab ? "due_date" : "due_on"] = NSNull() }
+    }
+    let path: String
+    let method: String
+    if let existing {
+      path = "milestones/\(existing.id)"
+      method = gitlab ? "PUT" : "PATCH"
+      if existing.closed != closed {
+        if gitlab { fields["state_event"] = closed ? "close" : "activate" }
+        else { fields["state"] = closed ? "closed" : "open" }
+      }
+    } else {
+      path = "milestones"
+      method = "POST"
+    }
+    return try milestone(object(await send(path, method, fields)))
+  }
+
+  public func setMilestone(_ value: Milestone?, on item: Ticket) async throws {
+    guard item.board != .advisories else { throw ForgeError.unsupported }
+    let path = try route(gitlab ? item.board : .issues, item.id)
+    var fields: Object = [:]
+    let key = gitlab ? "milestone_id" : "milestone"
+    if let value { fields[key] = value.id }
+    else if kind == .github { fields[key] = NSNull() }
+    else { fields[key] = 0 }
+    _ = try await send(path, gitlab ? "PUT" : "PATCH", fields)
+  }
+}
