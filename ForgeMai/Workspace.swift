@@ -161,7 +161,9 @@ struct Editor: View {
           if preview { MarkdownFilePreview(text: text, size: size) }
         }
         HStack {
-          Button("Ask pmai", systemImage: "sparkles") { asking = true }
+          EditorAI(project: project, field: path, text: $text, readOnly: !writable || version == nil)
+            .disabled(saving)
+          Button("Ask pmai", systemImage: "bubble.left") { asking = true }.labelStyle(.iconOnly)
           if markdown {
             Button(preview ? "Source" : "Preview", systemImage: preview ? "chevron.left.forwardslash.chevron.right" : "eye") {
               preview.toggle()

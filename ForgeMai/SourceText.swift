@@ -51,7 +51,10 @@ struct SourceText: UIViewRepresentable {
     let resize = coordinator.parent.size != size
     let focus = editing && !coordinator.parent.editing
     coordinator.parent = self
-    if resize { coordinator.paint(view) }
+    if view.markedTextRange == nil && !view.text.utf8.elementsEqual(text.utf8) {
+      view.text = text
+      coordinator.paint(view)
+    } else if resize { coordinator.paint(view) }
     if view.isEditable != editing { view.isEditable = editing }
     if focus { view.becomeFirstResponder() }
     if !editing && view.isFirstResponder { view.resignFirstResponder() }
