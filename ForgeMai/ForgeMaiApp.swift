@@ -462,7 +462,7 @@ struct Home: View {
       if let project = desk.current {
         TabView(selection: $desk.tab) {
           if !project.repo.isEmpty {
-            Tab("Inbox", systemImage: "tray", value: WorkTab.inbox) {
+            Tab("Repository", systemImage: "book.closed", value: WorkTab.inbox) {
               NavigationStack { Inbox(project: project).modifier(ProjectTools(project: project)) }
                 .modifier(TicketActivityMonitor(project: project)).id(project.navigationIdentity)
             }
@@ -547,7 +547,7 @@ private struct ProjectTools: ViewModifier {
             if previous != .inbox || !choice.repo.isEmpty { desk.tab = previous }
           } label: {
             let name = choice.hostName.isEmpty ? choice.title : "\(choice.title) · \(choice.hostName)"
-            Label(name, systemImage: choice.id == project.id ? "checkmark" : choice.repo.isEmpty ? "folder" : "tray")
+            Label(name, systemImage: choice.id == project.id ? "checkmark" : choice.repo.isEmpty ? "folder" : "book.closed")
           }
         }
       }

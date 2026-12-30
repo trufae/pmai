@@ -8,7 +8,7 @@ Device builds need a signing team and a provisioning profile for
 
 ## Switch between views
 
-Swipe left or right within **Inbox** to switch queues and within **Code**
+Swipe left or right within **Repository** to switch queues and within **Code**
 to move between Commits, Files and Changes. On wide diffs, swipe the
 segmented control to switch pages. Swiping the lines scrolls horizontally.
 Start away from the screen edge to preserve the Back gesture. Pull down to
@@ -56,16 +56,16 @@ its whole list.
   and approve with `/remote accept`. Tap a machine to browse its pmai projects
   and shared folder. A folder opens directly in **Code** without a forge account.
 - **Add GitHub account** saves a token under a label you choose. Tap the
-  account to browse its repositories and open one in **Inbox**.
+  account to browse its repositories and open one in **Repository**.
 - **Add repository manually** accepts GitHub, GitLab or Gitea. Enter the HTTPS
   server origin and a repository like `owner/repo`. GitLab subgroups work too.
   Leave the token blank for public reads.
 
 Opening a pmai checkout in **Code** checks its Git origin. A GitHub.com
-origin adds **Inbox** with pull requests, issues and advisories. ForgeMai
+origin adds **Repository** with pull requests, issues and advisories. ForgeMai
 uses a saved account already linked to that repository, or your only
 GitHub account. If several accounts could apply, choose one in
-**Inbox → … → GitHub account**.
+**Repository → … → GitHub account**.
 Use **Edit project → Unlink repository** to stop automatic linking. Explicit links
 take precedence over origin detection.
 
@@ -111,7 +111,7 @@ locally. Review your edits before saving, posting or sending.
 
 ## GitHub CI, releases and sharing
 
-Open **Inbox → …** or **Project details** to choose
+Open **Repository → …** or **Project details** to choose
 **CI runs** or **Releases**. Pick a workflow run to see its jobs and
 expand **Artifacts** to download ZIP files. Tap a job for its raw log.
 Search finds matching rows, with arrows for the previous and next hits.
@@ -141,7 +141,7 @@ top of its list, or **Color** to tint its row. Choose **Unpin** or
 **Color → None** to clear either mark independently. Marks are private
 to this project on this device. They leave shared labels unchanged.
 
-Inbox pins follow the current state and search filters. **Code → Commits**
+Repository pins follow the current state and search filters. **Code → Commits**
 includes pinned commits available in the checkout, even from other branches.
 PR timelines keep their chronological order and show the same marks.
 
@@ -167,13 +167,13 @@ checks also include inline review comments. Each repository keeps its latest
 100 entries. Activity that opens and closes between checks can be missed.
 This is an in-app feed without background polling or push notifications.
 
-Use the magnifier at the bottom right of **Inbox** to filter loaded items
+Use the magnifier at the bottom right of **Repository** to filter loaded items
 by title, number, author, milestone or label. Tap **×** to clear and collapse search.
 Open an issue or pull request and tap **Labels**.
 Tap a label to apply or remove it. To create one, enter its name in search,
 choose **Create repository label**, then tap the new label to apply it.
 
-Choose **Inbox → … → Milestones** to manage milestones. Tap **+** to create one
+Choose **Repository → … → Milestones** to manage milestones. Tap **+** to create one
 or select a milestone to change its name, description, due date or closed
 state. Open milestones appear newest first by default. Switch to **Closed**
 or **All**, sort by name or due date, or search across pages. Touch and
@@ -183,13 +183,13 @@ change or remove it. You can also tap **Milestone** in the overview.
 
 ## Review a change
 
-The Inbox tabs show totals for **PR**, **Issues** and **Adv** when available.
-The selected tab follows its state filter. A trailing **+** indicates a
-partial count. In **Inbox → PR**, use the title bar menu to choose **Open**,
+The Repository tabs show totals for **PR**, **Issues** and **Adv** when available.
+Each queue keeps its own search and state filter as you swipe. A trailing
+**+** indicates a partial count. In **Repository → PR**, use the title bar menu to choose **Open**,
 **Closed** or **Merged**. Closed excludes merged pull requests. Green and
 red counts show lines added and removed in the list and the PR title bar.
 Activity indicators show linked pmai conversations running or waiting for
-input. Local activity updates immediately. While Inbox is visible, ForgeMai
+input. Local activity updates immediately. While Repository is visible, ForgeMai
 checks the host once a minute for activity on linked sessions known to
 this device. Open a conversation from **Overview** or **Review**. Touch and hold a
 pull request to preview the description, edit its title or manage labels.
@@ -299,7 +299,7 @@ send, since the host may already have applied it.
 
 ForgeMai keeps recent screens in memory, scoped to the project, checkout
 and account. It reuses file reads for 10 seconds, unstaged changes for
-8 seconds and Inbox pages and review data for 20 seconds. Pull down on a
+8 seconds and Repository pages and review data for 20 seconds. Pull down on a
 listing to refresh it. File saves still check the remote file version.
 
 Commit pages and diffs can be reused for 10 minutes by Git object ID.

@@ -87,7 +87,7 @@ struct Inbox: View {
               }
             }
           }
-        } label: { Label("Inbox actions", systemImage: "ellipsis.circle") }
+        } label: { Label("Repository actions", systemImage: "ellipsis.circle") }
       }
     }
     .navigationDestination(isPresented: $showingCI) { ActionsView(project: project) }
@@ -204,7 +204,7 @@ private struct InboxQueue: View {
           } else if next == nil {
             ContentUnavailableView {
               Label(isGHSA ? "No advisories" : "No " + state.rawValue.lowercased() + " " + (board == .advisories ? "private issues" : board.rawValue.lowercased()),
-                systemImage: isGHSA ? "shield" : "tray")
+                systemImage: isGHSA ? "shield" : "book.closed")
             } actions: {
               if !isGHSA && state != .open { Button("Show open") { filters[board] = .open } }
               else if board == .issues { Button("New issue") { editing = true } }
