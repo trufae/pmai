@@ -17,6 +17,9 @@ struct Files: View {
   @State private var writable = false
   @State private var loading = false
   @State private var offline = false
+  @State private var failedOffset = 0
+  @State private var listedHidden: Bool?
+  @State private var lastListing: ContinuousClock.Instant?
 
   @State private var management = false
   @State private var action: FileAction?
@@ -91,8 +94,8 @@ struct Files: View {
       }
       if let offset, !loading { Button("Load more") { Task { await load(offset) } } }
     }
-    .syncing((loading || busy) && !offline)
-    .offlineIndicator(offline) { if !loading && !busy { await load(0) } }
+    .syncing(((loading && files.isEmpty) || busy) && !offline)
+    .offlineIndicator(offline) { if !loading && !busy { await load(failedOffset) } }
     .workspaceSwipes(.code)
     .disabled(busy)
     .toolbar {
@@ -135,7 +138,11 @@ struct Files: View {
     }
     .bottomSearch(text: $query, prompt: filter == .all ? "Filter files" : filter.title,
       hiddenFiles: $hidden, filter: changes == nil ? nil : $filter)
-    .task(id: hidden) { await load(0) }
+    .task(id: hidden) {
+      if listedHidden == hidden, let lastListing,
+        files.count > 200 || lastListing.duration(to: .now) < .seconds(10) { return }
+      await load(0)
+    }
     .refreshable { await load(0) }
   }
 
@@ -223,11 +230,15 @@ struct Files: View {
       offline = false
       writable = response.writeEnabled
       management = writable && response.supportsFileManagement == true
-      files = start == 0 ? response.entries : files + response.entries
+      listedHidden = hidden
+      lastListing = .now
+      if start != 0 { files += response.entries }
+      else if files != response.entries { files = response.entries }
       offset = response.nextOffset
       failure = ""
     } catch {
       guard !Task.isCancelled else { return }
+      failedOffset = start
       offline = connectionLost(error)
       failure = offline ? "" : error.localizedDescription
     }
