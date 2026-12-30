@@ -56,6 +56,10 @@ private final class Fixture: URLProtocol {
       let fields = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
       #expect(fields?["milestone"] as? Int == 3)
       body = "{}"
+    case "https://api.github.com/repos/a/b/pulls/7/comments?page=1&per_page=30":
+      body = #"[{"id":82,"in_reply_to_id":81,"body":"Follow up"}]"#
+    case "https://api.github.com/repos/a/b/pulls/7/comments/81/replies" where request.httpMethod == "POST":
+      body = #"{"id":83}"#
     case "https://api.github.com/repos/a/b/issues/comments/81":
       body = request.httpMethod == "PATCH" ? #"{"id":81,"body":"Updated"}"# : #"{"id":81,"body":"Old"}"#
     case "https://api.github.com/repos/a/b/pulls/comments/81":
@@ -176,6 +180,14 @@ private func fixture(_ kind: ForgeKind, project: String = "a/b") throws -> Forge
   feed.record([try pr("b", 1), issue], inline: ["4"], now: now.addingTimeInterval(1))
   feed.record([try pr("b", 1), issue], inline: [], now: now.addingTimeInterval(2))
   #expect(Set(feed.notices.filter { !$0.read }.map(\.message)) == ["New commits · New comments · Review comments", "New issue"])
+}
+
+@Test func replyToNestedReviewComment() async throws {
+  let forge = try fixture(.github)
+  let item = try forge.ticket(["number": 7, "title": "Fix"], board: .pulls)
+  let thread = try await forge.reviewHistory(item, inline: true)
+  let note = try #require(thread.items.first)
+  try await forge.replyInline(note, on: item, body: "Done")
 }
 
 @Test func editMatchingCommentAndRejectStaleSource() async throws {

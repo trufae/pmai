@@ -37,6 +37,7 @@ struct ReplyRow: View {
   let project: Project
   let ticket: Ticket
   let note: Reply
+  let reply: () -> Void
   let saved: (Reply) -> Void
   @Environment(Desk.self) private var desk
   @State private var editing = false
@@ -59,6 +60,11 @@ struct ReplyRow: View {
         }.buttonStyle(.borderless)
       }
       MarkdownBody(text: note.body)
+    }
+    .contentShape(Rectangle())
+    .contextMenu {
+      Button("Reply", systemImage: "arrowshape.turn.up.left", action: reply)
+      Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = note.body }
     }
     .sheet(isPresented: $editing) {
       NavigationStack {

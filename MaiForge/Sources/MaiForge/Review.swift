@@ -44,9 +44,18 @@ extension Forge {
     let values = try await rows(path, page: page)
     return Page(items: try values.map { row in
       let note = try reply(row)
-      return Reply(kind: inline ? .inline : kind == .github ? .review : .readOnly, id: note.id, author: note.author, body: note.body,
+      return Reply(kind: inline ? .inline : kind == .github ? .review : .readOnly,
+        rootCommentID: (row["in_reply_to_id"] as? NSNumber)?.stringValue, id: note.id, author: note.author, body: note.body,
         location: note.location ?? row["state"] as? String, date: note.date, avatar: note.avatar)
     }, hasMore: values.count == 30)
+  }
+
+  public func replyInline(_ note: Reply, on item: Ticket, body: String) async throws {
+    let root = note.rootCommentID ?? note.id
+    guard kind == .github, item.board == .pulls, note.kind == .inline, !root.isEmpty,
+      root.utf8.allSatisfy({ (48...57).contains($0) }) else { throw ForgeError.unsupported }
+    let path = try route(.pulls, item.id) + "/comments/\(root)/replies"
+    _ = try await send(path, "POST", ["body": body])
   }
 
   public func review(_ item: Ticket, verdict: Verdict, body: String, notes: [Annotation] = []) async throws {

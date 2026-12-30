@@ -5,6 +5,7 @@ struct TicketTimeline: View {
   let project: Project
   let item: Ticket
   @Binding var replies: [Reply]
+  let reply: (Reply) -> Void
   @Environment(Desk.self) private var desk
 
   private enum Source: String, CaseIterable {
@@ -57,7 +58,7 @@ struct TicketTimeline: View {
         case .commit(let commit):
           commitRow(commit)
         case .note(let note):
-          ReplyRow(project: project, ticket: item, note: note) { updated in
+          ReplyRow(project: project, ticket: item, note: note, reply: { reply(note) }) { updated in
             desk.recent.invalidate(project)
             if let index = replies.firstIndex(where: { Event.note($0).id == event.id }) {
               replies[index] = updated

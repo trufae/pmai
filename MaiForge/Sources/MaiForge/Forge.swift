@@ -59,6 +59,7 @@ public struct Ticket: Identifiable, Hashable, Codable, Sendable {
 public struct Reply: Identifiable, Sendable {
   public enum Kind: Sendable { case discussion, review, inline, readOnly }
   public let kind: Kind
+  public var rootCommentID: String? = nil
   public let id: String
   public let author: String
   public let body: String
@@ -429,7 +430,7 @@ public struct Forge: Sendable {
     guard current.id == note.id, current.body == note.body else { throw ForgeError.edited }
     let updated = try reply(object(await send(path, method, ["body": body])))
     guard updated.id == note.id else { throw ForgeError.invalidResponse }
-    return Reply(kind: note.kind, id: note.id, author: note.author, body: updated.body, location: note.location, date: note.date, avatar: updated.avatar ?? note.avatar)
+    return Reply(kind: note.kind, rootCommentID: note.rootCommentID, id: note.id, author: note.author, body: updated.body, location: note.location, date: note.date, avatar: updated.avatar ?? note.avatar)
   }
 
   public func comment(_ item: Ticket, body: String) async throws {

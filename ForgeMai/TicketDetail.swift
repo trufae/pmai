@@ -33,6 +33,8 @@ struct TicketDetail: View {
   @State private var sending = false
   @State private var failure = ""
   @State private var comment = ""
+  @State private var replying: Reply?
+  @FocusState private var writing: Bool
   @State private var action: Shortcut?
 
   private var item: Ticket { detail ?? ticket }
@@ -131,7 +133,11 @@ struct TicketDetail: View {
         if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
         if !isGHSA {
           Divider()
-          TicketTimeline(project: project, item: item, replies: $replies).id(revision)
+          TicketTimeline(project: project, item: item, replies: $replies) { note in
+            guard !sending else { return }
+            replying = note
+            writing = true
+          }.id(revision)
           if let next { Button("More comments") { Task { await load(next) } } }
         }
         if item.board != .advisories {
@@ -149,17 +155,22 @@ struct TicketDetail: View {
     }
     .safeAreaInset(edge: .bottom) {
       if !isGHSA {
-        HStack(spacing: 8) {
-          EditorAI(project: project, field: "Comment", text: $comment).labelStyle(.iconOnly)
-          TextField("Write a comment", text: $comment, axis: .vertical)
-            .textFieldStyle(.plain).lineLimit(1...8).padding(.vertical, 10)
-          Button("Post comment", systemImage: "arrow.up.circle.fill") { post() }
-            .font(.title).labelStyle(.iconOnly)
-            .disabled(comment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        VStack(spacing: 0) {
+          if let replying {
+            ReplyPreview(author: replying.author, text: replying.body) { self.replying = nil }
+          }
+          HStack(spacing: 8) {
+            EditorAI(project: project, field: "Comment", text: $comment).labelStyle(.iconOnly)
+            TextField("Write a comment", text: $comment, axis: .vertical)
+              .focused($writing).textFieldStyle(.plain).lineLimit(1...8).padding(.vertical, 10)
+            Button("Post comment", systemImage: "arrow.up.circle.fill") { post() }
+              .font(.title).labelStyle(.iconOnly)
+              .disabled(comment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+          }
+          .disabled(sending)
+          .padding(.leading, 14).padding(.trailing, 8).frame(minHeight: 48)
+          .floatingSurface().padding(.horizontal, 12).padding(.vertical, 6)
         }
-        .disabled(sending)
-        .padding(.leading, 14).padding(.trailing, 8).frame(minHeight: 48)
-        .floatingSurface().padding(.horizontal, 12).padding(.vertical, 6)
       }
     }
   }
@@ -211,8 +222,14 @@ struct TicketDetail: View {
       defer { sending = false }
       do {
         let forge = try await desk.forge(project)
-        try await forge.comment(item, body: comment)
+        if let replying, replying.kind == .inline && project.kind == .github {
+          try await forge.replyInline(replying, on: item, body: comment)
+          revision = UUID()
+        } else {
+          try await forge.comment(item, body: replying.map { quoted($0.body, reply: comment) } ?? comment)
+        }
         desk.recent.invalidate(project)
+        replying = nil
         comment = ""
         await load()
       } catch { failure = error.localizedDescription }
