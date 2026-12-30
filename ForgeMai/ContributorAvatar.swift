@@ -38,6 +38,13 @@ private struct Portrait: View {
   let size: CGFloat
   @State private var image: UIImage?
 
+  init(source: URL?, initials: String, size: CGFloat) {
+    self.source = source
+    self.initials = initials
+    self.size = size
+    _image = State(initialValue: source.flatMap { PortraitCache.shared.cached($0) })
+  }
+
   var body: some View {
     ZStack {
       if let image {
@@ -59,6 +66,7 @@ private struct Portrait: View {
   private let images = NSCache<NSURL, UIImage>()
   private var pending: [URL: Task<UIImage?, Never>] = [:]
   private let session: URLSession
+  private let github: URLSession
 
   private init() {
     images.countLimit = 200
@@ -67,16 +75,28 @@ private struct Portrait: View {
     config.urlCredentialStorage = nil
     config.timeoutIntervalForRequest = 8
     session = URLSession(configuration: config)
+
+    // Persist only public GitHub thumbnails. Keep self-hosted avatars ephemeral.
+    let publicConfig = URLSessionConfiguration.default
+    publicConfig.httpShouldSetCookies = false
+    publicConfig.httpCookieStorage = nil
+    publicConfig.urlCredentialStorage = nil
+    publicConfig.timeoutIntervalForRequest = 8
+    publicConfig.urlCache = URLCache(memoryCapacity: 2 * 1024 * 1024, diskCapacity: 32 * 1024 * 1024,
+      directory: URL.cachesDirectory.appending(path: "ForgeMaiAvatars", directoryHint: .isDirectory))
+    github = URLSession(configuration: publicConfig)
   }
 
+  func cached(_ url: URL) -> UIImage? { images.object(forKey: url as NSURL) }
+
   func image(_ url: URL) async -> UIImage? {
-    if let hit = images.object(forKey: url as NSURL) { return hit }
+    if let hit = cached(url) { return hit }
     if let task = pending[url] { return await task.value }
-    let task = Task.detached(priority: .utility) { [session] () -> UIImage? in
-      guard let (file, response) = try? await session.download(from: url) else { return nil }
-      defer { try? FileManager.default.removeItem(at: file) }
-      guard (response as? HTTPURLResponse)?.statusCode == 200,
-        let data = CGImageSourceCreateWithURL(file as CFURL, nil),
+    let client = url.host == "avatars.githubusercontent.com" ? github : session
+    let task = Task.detached(priority: .userInitiated) { () -> UIImage? in
+      guard let (bytes, response) = try? await client.data(from: url),
+        (response as? HTTPURLResponse)?.statusCode == 200,
+        let data = CGImageSourceCreateWithData(bytes as CFData, nil),
         let thumbnail = CGImageSourceCreateThumbnailAtIndex(data, 0, [
           kCGImageSourceCreateThumbnailFromImageAlways: true,
           kCGImageSourceCreateThumbnailWithTransform: true,
