@@ -15,6 +15,15 @@ the bottom tabs while editing, reading unwrapped source or scrolling a wide diff
 refresh the inbox or discussion. Tap the project title on a main tab to
 switch among pinned, active and recent projects.
 
+## Project details
+
+Tap the project title and choose **Project details**, or use the info button
+under **Settings → Projects**. The page shows the repository link, stars,
+forks, default branch and Markdown README when available. Tap **Edit** beside
+the description to update the repository using the selected account. For a
+folder without a linked repository, the description stays on this device
+and the README comes from the remote folder.
+
 ## Projects and connections
 
 Open **Settings → Connections** to browse machines and accounts. Tap **+**
