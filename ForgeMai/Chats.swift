@@ -6,9 +6,11 @@ struct Chats: View {
   let project: Project
   @Environment(Desk.self) private var desk
   @State private var sessions: [ACPSessionInfo] = []
+  @State private var activeIDs: Set<String>?
   @State private var query = ""
   @State private var composing = false
   @State private var loading = false
+  @State private var checking = false
   @State private var failure = ""
 
   private func sameFolder(_ path: String) -> Bool {
@@ -40,7 +42,7 @@ struct Chats: View {
             NavigationLink {
               RunDetail(project: project, run: run).workspaceSwipes(.chats)
                 .task { await resume(run) }
-            } label: { row(run.record.title, run.record.updated) }
+            } label: { row(run.record.title, run.record.updated, status(run)) }
           }
         }
       }
@@ -48,7 +50,7 @@ struct Chats: View {
         Section(project.hostName) {
           ForEach(remote.filter { matches($0.title) }) { session in
             NavigationLink(value: session.id) {
-              row(session.title, session.updatedAt)
+              row(session.title, session.updatedAt, remoteStatus(session.id))
             }
           }
         }
@@ -72,7 +74,13 @@ struct Chats: View {
       }
     }
     .sheet(isPresented: $composing) { TaskComposer(project: project, title: "", chat: true) }
-    .task { await load() }
+    .task {
+      await load()
+      while !Task.isCancelled && activeIDs != nil {
+        do { try await Task.sleep(for: .seconds(30)) } catch { return }
+        await load(silent: true)
+      }
+    }
     .refreshable { await load() }
   }
 
@@ -80,11 +88,34 @@ struct Chats: View {
     query.isEmpty || title.localizedCaseInsensitiveContains(query)
   }
 
-  private func row(_ title: String, _ date: Date?) -> some View {
-    HStack {
+  private func remoteStatus(_ id: String) -> CodingTask.State? {
+    guard let activeIDs else { return nil }
+    return activeIDs.contains(id.lowercased()) ? .running : .done
+  }
+
+  private func status(_ run: CodingRun) -> CodingTask.State {
+    if run.permission != nil || desk.pending(run).waiting { return .waiting }
+    if run.busy { return .running }
+    if let id = run.record.sessionID, remoteStatus(id) == .running { return .running }
+    return run.record.state
+  }
+
+  private func row(_ title: String, _ date: Date?, _ state: CodingTask.State?) -> some View {
+    VStack(alignment: .leading, spacing: 5) {
       Text(title).font(.headline).lineLimit(2)
-      Spacer()
-      if let date { RelativeTime(date: date).font(.caption).foregroundStyle(.secondary) }
+      HStack {
+        switch state {
+        case .running: Label("Active", systemImage: "waveform").foregroundStyle(.green)
+        case .waiting: Label("Needs input", systemImage: "hand.raised.fill").foregroundStyle(.orange)
+        case .stopped: Label("Stopped", systemImage: "stop.circle")
+        case .failed: Label("Failed", systemImage: "exclamationmark.circle").foregroundStyle(.red)
+        case .interrupted: Label("Interrupted", systemImage: "pause.circle")
+        case .done, .draft: Label("Idle", systemImage: "circle")
+        case nil: Label("Status unavailable", systemImage: "questionmark.circle")
+        }
+        Spacer()
+        if let date { RelativeTime(date: date) }
+      }.font(.caption).foregroundStyle(.secondary)
     }
   }
 
@@ -97,20 +128,23 @@ struct Chats: View {
     } catch { if !Task.isCancelled { desk.failure = error.localizedDescription } }
   }
 
-  private func load() async {
-    guard !loading, !project.hostName.isEmpty else { return }
-    loading = true
-    defer { loading = false }
+  private func load(silent: Bool = false) async {
+    guard !checking, !project.hostName.isEmpty else { return }
+    checking = true
+    loading = !silent
+    defer { loading = false; checking = false }
     do {
       let connection = try await desk.host(project).workspace()
       defer { Task { await connection.close() } }
       if let git = try await connection.gitContext(includeConversations: true), git.repository != nil {
+        activeIDs = git.activeAgents.map { Set($0.map { $0.conversationID.lowercased() }) }
         sessions = git.conversations.filter { sameFolder($0.cwd) }
       } else if case .remote(let client, _) = connection {
+        activeIDs = nil
         sessions = try await client.workspace()?.sessions.filter { sameFolder($0.cwd) } ?? []
       }
       failure = ""
-    } catch { if !Task.isCancelled { failure = error.localizedDescription } }
+    } catch { if !Task.isCancelled { activeIDs = nil; failure = error.localizedDescription } }
   }
 }
 
