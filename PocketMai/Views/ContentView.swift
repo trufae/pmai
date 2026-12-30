@@ -949,6 +949,22 @@ struct HistoryPanelDrag {
   }
 }
 
+extension UIView {
+  func horizontalScrollBlocksPanelSwipe(closingWorkspace: Bool = false) -> Bool {
+    var view: UIView? = self
+    while let child = view {
+      if let scroll = child as? UIScrollView, scroll.isScrollEnabled,
+        scroll.contentSize.width > scroll.bounds.width,
+        !closingWorkspace || scroll.contentOffset.x > -scroll.adjustedContentInset.left
+      {
+        return true
+      }
+      view = child.superview
+    }
+    return false
+  }
+}
+
 extension UIWindow {
   var textSelectionBlocksPanelSwipe: Bool {
     if InlineMessageSelection.isActive(in: self) { return true }
@@ -1109,6 +1125,10 @@ private struct HistoryPanelPanBridge: UIViewRepresentable {
       for subview in view.subviews {
         dismissContextMenus(in: subview)
       }
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+      drawerDepth != 0 || touch.view?.horizontalScrollBlocksPanelSwipe() != true
     }
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {

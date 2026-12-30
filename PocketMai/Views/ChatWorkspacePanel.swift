@@ -357,34 +357,21 @@ struct ChatWorkspacePan: UIGestureRecognizerRepresentable {
 
     init(drag: ChatWorkspaceDrag) { self.drag = drag }
 
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+      touch.view?.horizontalScrollBlocksPanelSwipe(closingWorkspace: drag.isOpen) != true
+    }
+
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
       guard let pan = gestureRecognizer as? UIPanGestureRecognizer, let view = pan.view else { return false }
       let velocity = pan.velocity(in: view)
-      let location = pan.location(in: view)
-      let translation = pan.translation(in: view)
-      let start = CGPoint(x: location.x - translation.x, y: location.y - translation.y)
-      guard drag.canBegin(startX: start.x, viewWidth: view.bounds.width, velocity: velocity),
-        view.window?.textSelectionBlocksPanelSwipe != true,
-        !drag.isOpen || !canScrollBack(in: view, from: start)
+      let startX = pan.location(in: view).x - pan.translation(in: view).x
+      guard drag.canBegin(startX: startX, viewWidth: view.bounds.width, velocity: velocity),
+        view.window?.textSelectionBlocksPanelSwipe != true
       else {
         return false
       }
       direction = velocity.x > 0 ? 1 : -1
       return true
-    }
-
-    private func canScrollBack(in view: UIView, from start: CGPoint) -> Bool {
-      var hit = view.hitTest(start, with: nil)
-      while let child = hit, child !== view {
-        if let scroll = child as? UIScrollView, scroll.isScrollEnabled,
-          scroll.contentSize.width > scroll.bounds.width,
-          scroll.contentOffset.x > -scroll.adjustedContentInset.left
-        {
-          return true
-        }
-        hit = child.superview
-      }
-      return false
     }
 
     func gestureRecognizer(

@@ -5,6 +5,23 @@ import XCTest
 
 final class HistoryPanelDragTests: XCTestCase {
   @MainActor
+  func testWideCodeBlocksPanelOpeningAtBothScrollEdges() {
+    let scroll = UIScrollView(frame: CGRect(x: 0, y: 0, width: 300, height: 80))
+    let code = UILabel()
+    scroll.addSubview(code)
+    scroll.contentSize = CGSize(width: 600, height: 80)
+    XCTAssertTrue(code.horizontalScrollBlocksPanelSwipe())
+    XCTAssertFalse(code.horizontalScrollBlocksPanelSwipe(closingWorkspace: true))
+
+    scroll.contentOffset.x = 300
+    XCTAssertTrue(code.horizontalScrollBlocksPanelSwipe())
+    XCTAssertTrue(code.horizontalScrollBlocksPanelSwipe(closingWorkspace: true))
+
+    scroll.contentSize = CGSize(width: 300, height: 600)
+    XCTAssertFalse(code.horizontalScrollBlocksPanelSwipe())
+  }
+
+  @MainActor
   func testSearchSelectionBlocksPanelSwipesUntilCollapsed() throws {
     let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
     let previousKey = scene.keyWindow
