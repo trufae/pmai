@@ -153,9 +153,17 @@ that override.
 ## Work on code
 
 - **Code → Chat** starts a conversation in the displayed checkout, including
-  a selected worktree. **Chats** lists local sessions and history reported
-  by the paired host for this repository and its worktrees. Search by title
-  or path and open a session to resume without sending the original prompt again.
+  a selected worktree. **Chats** shows conversations for the exact folder
+  selected in Code. Switch worktrees there to change the chat list. Search
+  by title. Each row shows activity when the host reports it, and relative
+  times refresh once a minute.
+- Open the same chat on multiple devices paired to the same pmai workspace
+  to follow replies and tool progress live. Keep the chat in the foreground.
+  The device that sent the prompt handles approvals and stopping the turn.
+  Other viewers can follow along without resending the prompt. After the
+  turn ends, send a follow-up when the host releases the session. With
+  older hosts, use **Reload remote session** to refresh saved messages.
+  Update the pmai host and ForgeMai for live viewing.
 - **Tasks** separates chats, runs and drafts saved on this device from the
   connected machine’s pmai to-dos for the project. Changing a to-do updates
   the list on that machine. Swipe left to delete a local run, stop an active
