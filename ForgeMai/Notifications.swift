@@ -35,6 +35,8 @@ struct NotificationsView: View {
   @Environment(Desk.self) private var desk
   @State private var projectID: UUID?
   @State private var unread = false
+  @State private var pending: [Notice] = []
+  @State private var confirming = false
   @State private var loading = false
   @State private var failures: [UUID: String] = [:]
   @State private var query = ""
@@ -97,7 +99,15 @@ struct NotificationsView: View {
     .navigationTitle("Notifications").syncing(loading)
     .bottomSearch(text: $query, prompt: "Search notifications")
     .toolbar {
-      Button("Mark visible as read", systemImage: "checkmark.circle") { desk.markRead(entries) }
+      Button("Mark visible as read", systemImage: "checkmark.circle") {
+        pending = entries.filter { !$0.read }
+        confirming = true
+      }
+        .confirmationDialog("Mark \(pending.count) notifications as read?", isPresented: $confirming,
+          titleVisibility: .visible) {
+          Button("Mark as read") { desk.markRead(pending); pending = [] }
+          Button("Cancel", role: .cancel) { pending = [] }
+        }
         .disabled(!entries.contains { !$0.read })
     }
     .onChange(of: desk.projects) {
