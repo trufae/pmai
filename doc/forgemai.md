@@ -78,6 +78,22 @@ Swipe a connection to update credentials or remove it. Removing a saved
 project removes its local tasks and project-specific credentials. Shared
 credentials remain available to other projects.
 
+### GitHub CLI on a paired machine
+
+For a GitHub.com project linked to a pmai checkout, choose **Repository → … →
+GitHub account → gh on [machine]**. You can also enable **Use GitHub CLI on
+this machine** in **Edit project**. The choice applies to this project.
+Sign in with `gh auth login` on the host as the user running pmai.
+The host needs a POSIX shell, `gh` on its PATH and `run_shell` enabled.
+ForgeMai runs `gh api` over ACP, including Forwiroh connections. Reads and
+writes use the host’s active GitHub account. If it disconnects, ForgeMai
+does not switch to a phone token. Switch back in the same menu.
+
+Large responses use ACP file reads from a private, Git-ignored temporary
+directory in the checkout, which needs to be writable. A lost connection
+can leave a `.forgemai-<UUID>` directory behind. Browsing an entire GitHub
+account from Connections still uses a token.
+
 ### GitHub personal access token
 
 **Create token on GitHub** opens GitHub’s [fine-grained token form](https://github.com/settings/personal-access-tokens/new?name=ForgeMai&issues=write&pull_requests=write&repository_advisories=read).
@@ -160,9 +176,9 @@ by **Chats**, **Issues**, **PRs** or **Releases**. Chats shows completed
 and stopped ForgeMai tasks. Releases tracks the latest 30 releases from
 each repository, excluding drafts. The first check marks them as read.
 Open an entry to see the run or ticket. Tap the title to filter by project
-or use the filter button for **Unread only**. Tap the floating magnifier
-to search. The checkmark asks for confirmation before marking the matching
-notifications as read. Touch and hold a row for **Mark as unread**,
+or choose **… → Show unread alerts only**. Tap the floating magnifier
+to search. **… → Mark all matching alerts as read** asks for confirmation
+and respects the project, category and search filters. Touch and hold a row for **Mark as unread**,
 **Mark as read** or **Color**. Alert colors are independent of ticket colors.
 
 Visiting the tab or pulling to refresh checks open issues and pull requests
