@@ -242,11 +242,30 @@ public struct WorkspaceGitCommit: Identifiable, Sendable {
         --date-order --encoding=UTF-8 --max-count=\(pageSize + 1) --skip=\(offset) \
         \(search)-z --format='%H%x00%an%x00%at%x00%s' \(head) --
       """, on: connection)
-    if data.isEmpty { return ([], false) }
+    let commits = try decodeHistory(data, limit: pageSize + 1)
+    return (Array(commits.prefix(pageSize)), commits.count > pageSize)
+  }
+
+  public static func lookup(_ ids: [String], on connection: WorkspaceConnection) async throws -> [Self] {
+    guard !ids.isEmpty, ids.count <= 50, ids.allSatisfy(isObjectID) else {
+      throw WorkspaceFileError("Invalid Git commit selection.")
+    }
+    let data = try await WorkspaceCommandOutput.read("""
+      git --no-pager log --no-color --no-decorate --no-show-signature --no-notes --no-patch \
+        --no-walk=unsorted --ignore-missing --max-count=\(ids.count) --encoding=UTF-8 \
+        -z --format='%H%x00%an%x00%at%x00%s' \(ids.joined(separator: " ")) --
+      """, on: connection)
+    // Git may fall back to HEAD if all requested objects are missing.
+    return try decodeHistory(data, limit: ids.count).filter { ids.contains($0.id) }
+  }
+
+  private static func decodeHistory(_ data: Data, limit: Int) throws -> [Self] {
+    if data.isEmpty { return [] }
+    let invalid = WorkspaceFileError("The host returned an invalid Git commit listing.")
     let fields = data.split(separator: 0, omittingEmptySubsequences: false)
     let count = fields.count - 1
-    guard fields.last?.isEmpty == true, count.isMultiple(of: 4), count / 4 <= pageSize + 1 else { throw invalid }
-    let commits = try stride(from: 0, to: count, by: 4).map { index -> Self in
+    guard fields.last?.isEmpty == true, count.isMultiple(of: 4), count / 4 <= limit else { throw invalid }
+    return try stride(from: 0, to: count, by: 4).map { index -> Self in
       let id = String(decoding: fields[index], as: UTF8.self)
       guard isObjectID(id), let seconds = Int64(String(decoding: fields[index + 2], as: UTF8.self))
       else { throw invalid }
@@ -254,6 +273,5 @@ public struct WorkspaceGitCommit: Identifiable, Sendable {
         author: String(decoding: fields[index + 1], as: UTF8.self),
         date: Date(timeIntervalSince1970: TimeInterval(seconds)))
     }
-    return (Array(commits.prefix(pageSize)), commits.count > pageSize)
   }
 }

@@ -434,6 +434,13 @@ private struct Commits: View {
   @State private var counts: [String: LineCounts] = [:]
   @State private var authors: [String: ForgeContributor] = [:]
   @State private var commits: [WorkspaceGitCommit] = []
+  @State private var saved: [WorkspaceGitCommit] = []
+  private var history: [WorkspaceGitCommit] {
+    guard !saved.isEmpty else { return commits }
+    let loaded = Set(commits.map(\.id))
+    let marks = desk.marks(for: project)
+    return commits + saved.filter { !loaded.contains($0.id) && marks[$0.id]?.pinned == true }
+  }
   @State private var loadedHead: String?
   @State private var offline = false
   @State private var more = false
@@ -442,7 +449,7 @@ private struct Commits: View {
   var body: some View {
     List {
       let marks = desk.marks(for: project)
-      ForEach(commits.pinnedFirst { marks[$0.id]?.pinned == true }) { commit in
+      ForEach(history.pinnedFirst { marks[$0.id]?.pinned == true }) { commit in
         NavigationLink {
           Changes(connection: connection, project: project, commit: commit).navigationTitle(commit.subject)
         } label: {
@@ -471,13 +478,29 @@ private struct Commits: View {
     .listStyle(.plain)
     .syncing(syncing && commits.isEmpty && !offline)
     .task(id: commits.last?.id) { await loadAuthors() }
-    .task(id: commits.last?.id) { await loadCounts() }
+    .task(id: commits.last?.id) { await loadPins() }
+    .task(id: history.map(\.id)) { await loadCounts() }
     .task(id: head) { if !offline && (commits.isEmpty || loadedHead != head) { await load() } }
     .offlineIndicator(offline) { await load() }
   }
 
+  private func loadPins() async {
+    guard !commits.isEmpty else { return }
+    let loaded = Set((commits + saved).map(\.id))
+    let missing = desk.marks(for: project).compactMap { key, mark in
+      mark.pinned && !key.contains("/") && !loaded.contains(key) ? key : nil
+    }.sorted()
+    for start in stride(from: 0, to: missing.count, by: 50) {
+      let ids = Array(missing[start..<min(start + 50, missing.count)])
+      guard !Task.isCancelled else { return }
+      if let batch = try? await desk.recent.read(.pinnedCommits(ids), in: project, for: .seconds(600), fetch: {
+        try await WorkspaceGitCommit.lookup(ids, on: connection)
+      }), !Task.isCancelled { saved += batch }
+    }
+  }
+
   private func loadCounts() async {
-    let history = commits
+    let history = self.history
     for start in stride(from: 0, to: history.count, by: 25) {
       let batch = Array(history[start..<min(start + 25, history.count)])
       guard !Task.isCancelled else { return }
@@ -515,7 +538,7 @@ private struct Commits: View {
         try await WorkspaceGitCommit.loadPage(head: head, offset: offset, on: connection)
       }
       try Task.checkCancellation()
-      if loadedHead != head { commits = []; authors = [:]; counts = [:]; loadedHead = head }
+      if loadedHead != head { commits = []; saved = []; authors = [:]; counts = [:]; loadedHead = head }
       offline = false
       commits += result.commits
       more = result.hasMore
