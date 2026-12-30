@@ -54,6 +54,10 @@ jobs:
       - name: Test dependency download profiles
         run: python3 test/build-dependencies.py
 
+      - name: Test MaiForge
+        if: runner.os == 'Linux'
+        run: swift test --package-path MaiForge
+
       - name: Test MaiCore
         if: matrix.name == 'macOS'
         run: python3 test/run-tests.py unit
@@ -319,7 +323,7 @@ jobs:
       - name: Verify shared aitest tooling
         run: make aitest-build
 
-      - name: Build and run all iOS tests (including conversation compatibility)
+      - name: Build ForgeMai and run all PocketMai iOS tests
         run: |
           # A global override hides the SDK's Metal toolchain. Preserve it via
           # the inherited build setting, with Swift 6.4 first in the search order.
@@ -332,9 +336,12 @@ jobs:
           # https://github.com/swiftlang/swift/issues/73048
           # Preserve the Makefile's package-update skip when overriding its flags.
           # Timing summaries distinguish compilation from package/setup work.
-          make test XCODE_PACKAGE_FLAGS="-skipPackagePluginValidation -skipPackageUpdates -showBuildTimingSummary -enableCodeCoverage NO COMPILER_INDEX_STORE_ENABLE=NO \
+          flags="-skipPackagePluginValidation -skipPackageUpdates -showBuildTimingSummary -enableCodeCoverage NO COMPILER_INDEX_STORE_ENABLE=NO \
             'CC=$xcode_clang' 'TOOLCHAINS=$swift_toolchain \$\$(inherited)' \
             'OTHER_SWIFT_FLAGS=\$\$(inherited) -Xfrontend -enable-cross-import-overlays'"
+
+          make build SCHEME=ForgeMai XCODE_PACKAGE_FLAGS="$flags"
+          make test XCODE_PACKAGE_FLAGS="$flags"
 
       # Also after failures and timeouts: a cold build alone takes ~27 minutes.
       - name: Save iOS dependencies and compiler cache
