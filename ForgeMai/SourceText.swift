@@ -8,6 +8,7 @@ struct SourceText: UIViewRepresentable {
   let size: Double
   let editing: Bool
   let line: Int?
+  let wraps: Bool
 
   func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -17,9 +18,11 @@ struct SourceText: UIViewRepresentable {
     let layout = NSLayoutManager()
     storage.addLayoutManager(layout)
     let container = NSTextContainer(size: CGSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
-    container.widthTracksTextView = true
+    container.widthTracksTextView = wraps
+    if !wraps { container.size.width = .greatestFiniteMagnitude }
     layout.addTextContainer(container)
     let view = NumberedTextView(frame: .zero, textContainer: container)
+    view.showsHorizontalScrollIndicator = !wraps
     view.autocorrectionType = .no
     view.autocapitalizationType = .none
     view.smartQuotesType = .no
@@ -51,6 +54,15 @@ struct SourceText: UIViewRepresentable {
     let coordinator = context.coordinator
     let resize = coordinator.parent.size != size
     let focus = editing && !coordinator.parent.editing
+    if coordinator.parent.wraps != wraps {
+      view.textContainer.widthTracksTextView = wraps
+      view.textContainer.size.width = wraps
+        ? max(0, view.bounds.width - view.textContainerInset.left - view.textContainerInset.right)
+        : .greatestFiniteMagnitude
+      view.showsHorizontalScrollIndicator = !wraps
+      if wraps { view.contentOffset.x = 0 }
+      view.setNeedsLayout()
+    }
     coordinator.parent = self
     if view.markedTextRange == nil && !view.text.utf8.elementsEqual(text.utf8) {
       view.text = text

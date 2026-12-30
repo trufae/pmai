@@ -156,6 +156,7 @@ struct Editor: View {
   @State private var discard = false
   @State private var asking = false
   private var zoom = TextZoom(14)
+  @AppStorage("files.wrapLines") private var wrapFiles = true
   private var dirty: Bool { !text.utf8.elementsEqual(original.utf8) }
 
   var body: some View {
@@ -163,7 +164,8 @@ struct Editor: View {
       if !failure.isEmpty { Text(failure).foregroundStyle(.red).padding().textSelection(.enabled) }
       if version != nil || dirty {
         ZStack {
-          SourceText(text: $text, path: path, size: zoom.size, editing: editing && !saving && !preview, line: line)
+          SourceText(text: $text, path: path, size: zoom.size, editing: editing && !saving && !preview,
+            line: line, wraps: wrapFiles)
             .ignoresSafeArea(.container, edges: .vertical)
             .opacity(preview ? 0 : 1).allowsHitTesting(!preview).accessibilityHidden(preview)
           if preview { MarkdownFilePreview(text: text, size: zoom.size) }
@@ -174,7 +176,7 @@ struct Editor: View {
     .navigationTitle((path as NSString).lastPathComponent).navigationBarTitleDisplayMode(.inline)
     .toolbarBackground(.ultraThinMaterial, for: .navigationBar, .tabBar)
     .toolbarBackground(.visible, for: .navigationBar, .tabBar)
-    .workspaceSwipes(.code, enabled: !editing && !preview)
+    .workspaceSwipes(.code, enabled: wrapFiles && !editing && !preview)
     .navigationBarBackButtonHidden(dirty || saving)
     .toolbar {
       if dirty {

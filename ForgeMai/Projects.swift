@@ -32,6 +32,7 @@ struct Connections: View {
   @State private var disconnecting: Connection?
   @State private var query = ""
   @State private var all = false
+  @AppStorage("files.wrapLines") private var wrapFiles = true
 
   var body: some View {
     List {
@@ -69,6 +70,9 @@ struct Connections: View {
         }
       }
       if query.isEmpty {
+        Section("Text wrapping") {
+          Toggle("Source files", isOn: $wrapFiles)
+        }
         DisclosureGroup("PocketMai providers") {
           ForEach(desk.profiles) { profile in
             LabeledContent(profile.displayName ?? profile.id, value: profile.defaultModel ?? "")
