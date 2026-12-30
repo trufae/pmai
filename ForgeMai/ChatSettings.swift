@@ -17,6 +17,8 @@ struct ChatSettings: View {
   @State private var saving = false
   @State private var failure = ""
   @State private var query = ""
+  @State private var profilesSupported = false
+  @State private var editingPrompt = false
 
   private var tools: [RemoteSessionOption] {
     options.filter { $0.category?.hasPrefix("tools/") == true || $0.id.hasPrefix("tools.tool.") }
@@ -37,6 +39,9 @@ struct ChatSettings: View {
           if let agent = options.first(where: { $0.id == "agent" }) {
             Section {
               control(agent)
+              if profilesSupported {
+                Button("System prompt", systemImage: "text.alignleft") { editingPrompt = true }
+              }
             } footer: {
               Text("Switching agents loads the agent’s instructions, model and tools for the next message.")
             }
@@ -64,6 +69,11 @@ struct ChatSettings: View {
         ToolbarItem(placement: .confirmationAction) {
           Button("Done") { dismiss() }.disabled(saving)
         }
+      }
+    }
+    .sheet(isPresented: $editingPrompt) {
+      if let acp = client as? ACPClient {
+        ChatInstructions(project: project, client: acp)
       }
     }
     .interactiveDismissDisabled(saving)
@@ -117,6 +127,7 @@ struct ChatSettings: View {
       connectedID = id
       configured(id, [])
       options = try await session.configurationOptions()
+      if let acp = session as? ACPClient { profilesSupported = await acp.agentProfilesSupported() }
       configured(id, options)
     } catch {
       await client?.disconnect()
@@ -165,6 +176,70 @@ struct ChatControls: View {
     .accessibilityValue(summary)
     .sheet(isPresented: $showing) {
       ChatSettings(project: project, cwd: cwd, runID: runID, sessionID: sessionID, configured: configured)
+    }
+  }
+}
+
+private struct ChatInstructions: View {
+  let project: Project
+  let client: ACPClient
+  @Environment(\.dismiss) private var dismiss
+  @State private var agent: AgentDefinition?
+  @State private var text = ""
+  @State private var editable = false
+  @State private var saving = false
+  @State private var failure = ""
+
+  var body: some View {
+    NavigationStack {
+      Form {
+        if let agent {
+          Section {
+            if editable {
+              MarkdownEditor(project: project, title: "System prompt", text: $text, minimum: 250)
+            } else {
+              Text(verbatim: text).textSelection(.enabled)
+            }
+          } header: {
+            Text(agent.displayName)
+          } footer: {
+            Text(editable ? "Only this conversation changes. Switching agents replaces these instructions." :
+              "Update pmai on the host to edit instructions for this chat.")
+          }
+        } else if failure.isEmpty { ProgressView("Loading instructions…") }
+        if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
+      }
+      .disabled(saving)
+      .navigationTitle("System prompt").navigationBarTitleDisplayMode(.inline)
+      .interactiveDismissDisabled(saving || (agent != nil && text != agent?.instructions))
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() }.disabled(saving) }
+        if editable, let agent {
+          ToolbarItem(placement: .confirmationAction) {
+            Button("Save") { save(agent) }.disabled(saving || text == agent.instructions)
+          }
+        }
+      }
+      .task {
+        guard agent == nil else { return }
+        do {
+          let profiles = try await client.agentProfiles()
+          agent = profiles.current
+          text = profiles.current.instructions
+          editable = profiles.canEditSessionInstructions == true
+        } catch { failure = error.localizedDescription }
+      }
+    }
+  }
+
+  private func save(_ original: AgentDefinition) {
+    saving = true
+    Task {
+      defer { saving = false }
+      do {
+        _ = try await client.setSessionInstructions(text, replacing: original)
+        dismiss()
+      } catch { failure = error.localizedDescription }
     }
   }
 }
