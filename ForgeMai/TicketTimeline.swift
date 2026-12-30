@@ -107,6 +107,8 @@ struct TicketTimeline: View {
         Link(short, destination: url).font(.caption.monospaced())
       } else { Text(short).font(.caption.monospaced()) }
     }.padding(.horizontal, 12)
+    .background(desk.marks(for: project)[commit.id]?.tint?.color.opacity(0.09) ?? .clear,
+      in: RoundedRectangle(cornerRadius: 10))
     .contentShape(Rectangle())
     .contextMenu {
       ItemMarkMenu(project: project, key: commit.id)

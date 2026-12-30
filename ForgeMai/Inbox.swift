@@ -142,6 +142,7 @@ struct Inbox: View {
         ForEach(visible) { item in
           if item.board != .advisories {
             link(item)
+              .listRowBackground(marks[project.markKey(item)]?.tint?.color.opacity(0.09))
               .contextMenu {
                 ItemMarkMenu(project: project, key: project.markKey(item))
                 Divider()
