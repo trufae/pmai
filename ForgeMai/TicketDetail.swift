@@ -8,6 +8,7 @@ struct TicketDetail: View {
   let ticket: Ticket
   let changed: () -> Void
   @Environment(Desk.self) private var desk
+  @State private var part = 0
   @State private var detail: Ticket?
   @State private var replies: [Reply] = []
   @State private var next: Int?
@@ -28,7 +29,22 @@ struct TicketDetail: View {
   }
 
   var body: some View {
-    overview
+    VStack(spacing: 0) {
+      if item.board == .pulls {
+        Picker("Pull request", selection: $part) {
+          Text("Overview").tag(0)
+          Text("Diff").tag(1)
+          Text("Review").tag(2)
+        }.pickerStyle(.segmented).padding(.horizontal).padding(.vertical, 6)
+      }
+      if part == 0 { overview }
+      else {
+        Review(project: project, item: item, part: $part) {
+          part = 0
+          Task { await load() }
+        }.id(item.revision)
+      }
+    }
     .navigationTitle(item.id).navigationBarTitleDisplayMode(.inline)
     .toolbar(.hidden, for: .tabBar)
     .toolbar {
