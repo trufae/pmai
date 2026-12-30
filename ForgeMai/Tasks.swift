@@ -104,8 +104,10 @@ struct TaskComposer: View {
           guard let profile = desk.profiles.first(where: { $0.id == providerID }) else {
             throw JSONRPCError.invalidParams("Select an available profile.")
           }
+          record.agent = profile.displayName ?? profile.id
           record.result = try await CodingRun.draft(input, using: profile)
           record.state = .done
+          record.updated = Date()
         }
         let run = desk.makeRun(record)
         desk.runs.insert(run, at: 0)

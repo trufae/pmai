@@ -17,6 +17,7 @@ public struct CodingTask: Codable, Identifiable, Sendable {
   public var cwd: String
   public var prompt: String
   public var sessionID: String?
+  public var agent: String?
   public var state: State = .draft
   public var result = ""
   public var failure: String?
@@ -130,6 +131,7 @@ public struct CodingTask: Codable, Identifiable, Sendable {
     runningOnHost = false
     hostState = nil
     record.failure = nil
+    record.agent = host.name
     if let prompt { record.prompt = prompt }
     let previous = record.state
     mark(.running)

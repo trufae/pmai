@@ -38,6 +38,8 @@ struct Credentials: Codable {
     var connections: [Connection]?
     var current: UUID?
     var tasks: [CodingTask] = []
+    var activity: [UUID: RepositoryActivity]?
+    var seenRuns: [UUID: Date]?
   }
 
   private let file = URL.applicationSupportDirectory.appending(path: "desk.json")
@@ -57,6 +59,7 @@ struct Credentials: Codable {
   func forget(_ run: CodingRun) {
     guard !run.busy else { return }
     questions.removeValue(forKey: run.id)?.cancelAll()
+    snapshot.seenRuns?[run.id] = nil
     runs.removeAll { $0.id == run.id }
     save()
   }
@@ -70,7 +73,15 @@ struct Credentials: Codable {
     if let screen = SimulatorPreview.screen {
       let project = SimulatorPreview.project
       snapshot = Snapshot(projects: [project], current: project.id)
-      tab = screen == "tasks" ? 1 : 0
+      switch screen {
+      case "tasks": tab = 1
+      case "notifications": tab = 4
+      case "projects":
+        tab = 3
+        snapshot.projects[0].pinned = true
+        snapshot.connections = [Connection(kind: .machine, name: "Studio"), Connection(kind: .github, name: "GitHub")]
+      default: tab = 0
+      }
       runs = ["Review cursor restoration", "Run editor tests", "Simplify the diff renderer"].enumerated().map { i, name in
         var task = CodingTask(project: project.id, title: name, cwd: project.cwd, prompt: name)
         task.state = i == 0 ? .draft : .done
@@ -91,6 +102,33 @@ struct Credentials: Codable {
     } catch { failure = error.localizedDescription }
   }
 
+  var activity: [UUID: RepositoryActivity] { snapshot.activity ?? [:] }
+  var seenRuns: [UUID: Date] { snapshot.seenRuns ?? [:] }
+
+  func markRead(_ entries: [Notice]) {
+    if snapshot.seenRuns == nil { snapshot.seenRuns = [:] }
+    for entry in entries where !entry.read {
+      if entry.run != nil {
+        snapshot.seenRuns?[entry.id] = entry.date
+      } else if let index = snapshot.activity?[entry.project.id]?.notices.firstIndex(where: { $0.id == entry.id }) {
+        snapshot.activity?[entry.project.id]?.notices[index].read = true
+      }
+    }
+    save()
+  }
+
+  func refresh(_ project: Project) async throws {
+    let previous = activity[project.id] ?? RepositoryActivity()
+    var result = try await forge(project).activity(since: previous)
+    try Task.checkCancellation()
+    guard projects.contains(where: { $0.id == project.id && $0.accountID == project.accountID }) else { return }
+    let read = Set(activity[project.id]?.notices.filter(\.read).map(\.id) ?? [])
+    for i in result.notices.indices where read.contains(result.notices[i].id) { result.notices[i].read = true }
+    if snapshot.activity == nil { snapshot.activity = [:] }
+    snapshot.activity?[project.id] = result
+    save()
+  }
+
   func makeRun(_ task: CodingTask) -> CodingRun {
     let queue = UserQuestions()
     questions[task.id] = queue
@@ -98,6 +136,9 @@ struct Credentials: Codable {
   }
 
   func save() {
+    #if DEBUG && targetEnvironment(simulator)
+    if SimulatorPreview.screen != nil { return }
+    #endif
     guard loaded else { failure = "Could not load your saved projects."; return }
     do {
       snapshot.tasks = runs.map(\.record)
@@ -162,7 +203,11 @@ struct Credentials: Codable {
     }
     try await DeviceKeychain.shared.setSecret(nil, for: project.id)
     snapshot.projects.removeAll { $0.id == project.id }
-    for run in runs where run.record.project == project.id { questions.removeValue(forKey: run.id)?.cancelAll() }
+    snapshot.activity?[project.id] = nil
+    for run in runs where run.record.project == project.id {
+      snapshot.seenRuns?[run.id] = nil
+      questions.removeValue(forKey: run.id)?.cancelAll()
+    }
     runs.removeAll { $0.record.project == project.id }
     if snapshot.current == project.id { snapshot.current = projects.first?.id }
     save()
@@ -267,6 +312,9 @@ struct Home: View {
           NavigationStack { Workspace(project: project) }.id(project)
         }
       }
+      Tab("Notifications", systemImage: "bell", value: 4) {
+        NavigationStack { NotificationsView() }
+      }.badge(desk.notices.filter { !$0.read }.count)
       Tab("Projects", systemImage: "folder", value: 3) {
         NavigationStack { Projects() }
       }

@@ -1,0 +1,130 @@
+import MaiCoding
+import MaiForge
+import SwiftUI
+
+struct Notice: Identifiable {
+  let id: UUID
+  let project: Project
+  let date: Date
+  let message: String
+  let read: Bool
+  var run: CodingRun?
+  var ticket: Ticket?
+}
+
+extension Desk {
+  var notices: [Notice] {
+    var entries = projects.flatMap { project in
+      (activity[project.id]?.notices ?? []).map {
+        Notice(id: $0.id, project: project, date: $0.date, message: $0.message, read: $0.read, ticket: $0.ticket)
+      }
+    }
+    for run in runs {
+      let task = run.record
+      guard [.done, .failed, .stopped, .interrupted].contains(task.state),
+        let project = projects.first(where: { $0.id == task.project }) else { continue }
+      let agent = task.agent ?? (project.hostName.isEmpty ? "Agent" : project.hostName)
+      entries.append(Notice(id: task.id, project: project, date: task.updated,
+        message: "\(agent) · \(task.state.rawValue)", read: seenRuns[task.id] == task.updated, run: run))
+    }
+    return entries.sorted { $0.date > $1.date }
+  }
+}
+
+struct NotificationsView: View {
+  @Environment(Desk.self) private var desk
+  @State private var projectID: UUID?
+  @State private var unread = false
+  @State private var loading = false
+  @State private var failures: [UUID: String] = [:]
+  @State private var query = ""
+
+  private var projects: [Project] { desk.projects.filter { projectID == nil || $0.id == projectID } }
+
+  var body: some View {
+    let entries = desk.notices.filter { entry in
+      (projectID == nil || projectID == entry.project.id) && (!unread || !entry.read) &&
+        (query.isEmpty || entry.project.matches(query) || entry.message.localizedCaseInsensitiveContains(query)
+          || title(entry).localizedCaseInsensitiveContains(query))
+    }
+    List {
+      Section {
+        Picker("Project", selection: $projectID) {
+          Text("All projects").tag(nil as UUID?)
+          ForEach(desk.projects) { Text($0.title).tag(Optional($0.id)) }
+        }
+        Toggle("Unread only", isOn: $unread)
+      } footer: {
+        Text("Open issues and pull requests update when you visit this tab or pull to refresh. The first check marks existing items as read.")
+      }
+      if loading { ProgressView("Checking projects…") }
+      ForEach(projects) { project in
+        if let message = failures[project.id] {
+          Text("\(project.title) · \(message)").font(.footnote).foregroundStyle(.red)
+        }
+      }
+      if entries.isEmpty && !loading {
+        ContentUnavailableView("No notifications", systemImage: "bell")
+      }
+      ForEach(entries) { entry in
+        NavigationLink(value: entry.id) {
+          VStack(alignment: .leading, spacing: 5) {
+            HStack {
+              if !entry.read { Image(systemName: "circle.fill").font(.caption2).foregroundStyle(.tint) }
+              Text(entry.project.title).lineLimit(1)
+              Spacer()
+              Text(entry.date, style: .relative)
+            }.font(.caption).foregroundStyle(.secondary)
+            Text(title(entry)).font(.headline).lineLimit(2)
+            Label(entry.message, systemImage: entry.run != nil ? "checklist" :
+              entry.ticket?.board == .pulls ? "arrow.triangle.pull" : "circle.dotted")
+              .font(.subheadline).foregroundStyle(.tint)
+          }.padding(.vertical, 3)
+        }
+      }
+    }
+    .navigationDestination(for: UUID.self) { id in
+      if let entry = desk.notices.first(where: { $0.id == id }) {
+        Group {
+          if let run = entry.run {
+            RunDetail(project: entry.project, run: run)
+          } else if let ticket = entry.ticket {
+            TicketDetail(project: entry.project, ticket: ticket) {}
+          }
+        }
+        .onAppear { if !entry.read { desk.markRead([entry]) } }
+      }
+    }
+    .navigationTitle("Notifications")
+    .searchable(text: $query, prompt: "Search notifications")
+    .toolbar {
+      Button("Mark visible as read", systemImage: "checkmark.circle") { desk.markRead(entries) }
+        .disabled(!entries.contains { !$0.read })
+    }
+    .onChange(of: desk.projects) {
+      if let projectID, !desk.projects.contains(where: { $0.id == projectID }) { self.projectID = nil }
+    }
+    .task { await refresh() }
+    .refreshable { await refresh() }
+  }
+
+  private func title(_ entry: Notice) -> String {
+    if let ticket = entry.ticket { return "#\(ticket.id) \(ticket.title)" }
+    return entry.run?.record.title ?? ""
+  }
+
+  private func refresh() async {
+    guard !loading else { return }
+    loading = true
+    defer { loading = false }
+    for project in projects where !project.repo.isEmpty {
+      guard !Task.isCancelled else { return }
+      do {
+        try await desk.refresh(project)
+        failures[project.id] = nil
+      } catch {
+        if !Task.isCancelled { failures[project.id] = error.localizedDescription }
+      }
+    }
+  }
+}

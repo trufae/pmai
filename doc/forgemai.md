@@ -52,6 +52,23 @@ the prompt and attached text to the provider. Remote tasks use the host's
 models, files and tool permissions. Forge tokens stay on the phone. Remote
 tools that require forge access need their own workstation configuration.
 
+## Notifications and labels
+
+**Notifications** shows agent results from ForgeMai tasks across saved projects.
+Open an entry to see the run or ticket. Filter by project, search, or enable
+**Unread only**. The checkmark marks the filtered results as read.
+
+Visiting the tab or pulling to refresh checks open issues and pull requests
+in saved repositories. The first check establishes a baseline. Later checks
+compare PR heads and comment counts and look for newly opened issues. GitHub
+checks also include inline review comments. Each repository keeps its latest
+100 entries. Activity that opens and closes between checks can be missed.
+This is an in-app feed without background polling or push notifications.
+
+Search **Inbox** by label or open an issue or pull request and tap **Labels**.
+Tap a label to apply or remove it. To create one, enter its name in search,
+choose **Create repository label**, then tap the new label to apply it.
+
 ## Review a change
 
 Open a pull or merge request in **Inbox → Diff**. Filter files, collapse
