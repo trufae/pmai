@@ -325,10 +325,7 @@ struct RunDetail: View {
         }
         ForEach(run.transcript) { message in
           if message.toolID != nil {
-            DisclosureGroup(message.toolName ?? "Tool") {
-              Text(verbatim: message.text).font(.caption.monospaced()).textSelection(.enabled)
-            }
-            .font(.subheadline).padding(10).background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+            ToolRow(message: message).equatable()
           } else if message.role != "thought" && !message.text.isEmpty {
             MarkdownBubble(role: message.role, text: message.text,
               streaming: (run.busy || run.remoteActive) && message.role == "assistant" && message.id == run.transcript.last?.id)
@@ -467,5 +464,55 @@ private struct ChatInput: View {
     .floatingSurface()
     .padding(.horizontal, 16).padding(.vertical, 6)
     .onAppear { if newChat { focused = true } }
+  }
+}
+
+private struct ToolRow: View, Equatable {
+  let message: ACPConversationMessage
+
+  private var name: String { message.toolName ?? "Tool" }
+  private var icon: String {
+    switch name {
+    case "run_shell": "terminal"
+    case "files_read", "files_read_range": "doc.text"
+    case "files_list": "folder"
+    case "files_write", "files_edit": "pencil"
+    default: name.contains("search") ? "magnifyingglass" : "wrench.and.screwdriver"
+    }
+  }
+
+  private var summary: String? {
+    guard let input = message.toolInput else { return nil }
+    if let text = input.stringValue { return text }
+    guard let fields = input.objectValue else { return nil }
+    if name == "run_shell" {
+      let script = fields["script"]?.stringValue ?? fields["command"]?.stringValue
+        ?? fields["commands"]?.arrayValue?.compactMap(\.stringValue).joined(separator: "\n")
+      let args = fields["args"]?.arrayValue?.map { $0.stringValue ?? $0.compactJSONString } ?? []
+      return ([script].compactMap { $0 } + args).joined(separator: " ")
+    }
+    for key in ["path", "file", "query", "pattern", "url", "command"] {
+      if let value = fields[key]?.stringValue { return value }
+    }
+    return nil
+  }
+
+  var body: some View {
+    DisclosureGroup {
+      VStack(alignment: .leading, spacing: 8) {
+        if let input = message.toolInput, input != .null {
+          Text(verbatim: input.compactJSONString).foregroundStyle(.secondary)
+        }
+        Text(verbatim: message.text)
+      }.font(.caption.monospaced()).textSelection(.enabled)
+    } label: {
+      HStack(alignment: .firstTextBaseline, spacing: 8) {
+        Image(systemName: icon).foregroundStyle(.secondary).accessibilityLabel(name)
+        if let summary, !summary.isEmpty {
+          Text(verbatim: summary).font(.caption.monospaced()).lineLimit(4)
+        } else { Text(verbatim: name) }
+      }
+    }
+    .font(.subheadline).padding(10).background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
   }
 }
