@@ -147,9 +147,9 @@ preview. Server permissions determine which edits you can save. Read-only
 entries offer **Source**.
 
 Choose **Diff** to see additions in green and removals in red. Filter files, collapse
-sections, adjust the font or tap a source line to save a comment. Choose
-**Wrap** or **Scroll** next to the file picker to set how long lines display
-across diffs. The sparkles button in the title bar attaches the patch to a
+sections, adjust the font or tap a source line to save a comment. Long press the PR number,
+commit title or pinned filename to jump between files or choose **Wrap** or
+**Scroll** for long lines. Pull down to refresh changes. The sparkles button in the title bar attaches the patch to a
 pmai task. Inspect the result, then use **Use draft** to populate
 the review. Review drafts are local to the project, request and head commit.
 **Import from gsadv** reads matching saved drafts on the paired host.

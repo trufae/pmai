@@ -289,7 +289,7 @@ private struct Changes: View {
   var body: some View {
     VStack {
       if let changes {
-        if changes.files.isEmpty { ContentUnavailableView("No unstaged changes", systemImage: "checkmark.circle") }
+        if changes.files.isEmpty { ScrollView { ContentUnavailableView(commit == nil ? "No unstaged changes" : "Empty commit", systemImage: "checkmark.circle") } }
         else {
           let diff = CodeDiff(changes) { file, row in
             guard commit == nil, let path = file.newPath, let number = row.newNumber else { return }
@@ -299,12 +299,18 @@ private struct Changes: View {
           if let commit {
             diff.diffTitle { Text(verbatim: commit.subject).font(.headline).lineLimit(1) }
           } else { diff }
-          Button("Review with pmai", systemImage: "sparkles") { task = true }.buttonStyle(.bordered)
         }
       } else if failure.isEmpty { Color.clear.syncing(!offline) }
       if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
     }
-    .toolbar { Button("Refresh", systemImage: "arrow.clockwise") { version = UUID() } }
+    .toolbar(commit == nil ? .automatic : .hidden, for: .tabBar)
+    .toolbar {
+      ToolbarItem(placement: .topBarTrailing) {
+        Button("Review with pmai", systemImage: "sparkles") { task = true }
+          .disabled(changes?.files.isEmpty != false)
+      }
+    }
+    .refreshable { await load() }
     .navigationDestination(item: $selected) { path in
       Editor(connection: connection, project: project, path: path, writable: true, line: line)
     }

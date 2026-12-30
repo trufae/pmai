@@ -83,6 +83,7 @@ struct TicketDetail: View {
         counts = stats
       }
     }
+    .toolbar(part == 1 ? .hidden : .automatic, for: .tabBar)
     .toolbar {
       if item.board == .pulls && part != 1 {
         ToolbarItem(placement: .principal) {
