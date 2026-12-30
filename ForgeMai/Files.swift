@@ -4,6 +4,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct Files: View {
+  @Environment(Desk.self) private var desk
   let connection: WorkspaceConnection
   let project: Project
   let path: String
@@ -19,7 +20,6 @@ struct Files: View {
   @State private var offline = false
   @State private var failedOffset = 0
   @State private var listedHidden: Bool?
-  @State private var lastListing: ContinuousClock.Instant?
 
   @State private var management = false
   @State private var action: FileAction?
@@ -144,9 +144,8 @@ struct Files: View {
     .bottomSearch(text: $query, prompt: filter == .all ? "Filter files" : filter.title,
       hiddenFiles: $hidden, filter: changes == nil ? nil : $filter)
     .task(id: hidden) {
-      if listedHidden == hidden, let lastListing,
-        files.count > 200 || lastListing.duration(to: .now) < .seconds(10) { return }
-      await load(0)
+      if listedHidden == hidden && files.count > 200 { return }
+      await load(0, refresh: false)
     }
     .refreshable { await load(0) }
   }
@@ -159,7 +158,10 @@ struct Files: View {
       defer { busy = false }
       do {
         try await operation()
-        if reload { await load(0) }
+        if reload {
+          desk.recent.invalidate(project)
+          await load(0)
+        }
       } catch { failure = error.localizedDescription }
     }
   }
@@ -215,13 +217,19 @@ struct Files: View {
     }
   }
 
-  private func load(_ start: Int) async {
+  private func load(_ start: Int, refresh: Bool = true) async {
     loading = true
     defer { loading = false }
     do {
       var request = WorkspaceFileRequest(.list, path: path, offset: start, limit: 200, showHidden: hidden)
       request.includeGitChanges = true
-      guard let response = try await connection.request(request).listing else { throw WorkspaceFileError("No directory listing.") }
+      let response = try await desk.recent.read(.folder(path, hidden, start), in: project,
+        for: .seconds(10), refresh: refresh) {
+          guard let listing = try await connection.request(request).listing else {
+            throw WorkspaceFileError("No directory listing.")
+          }
+          return listing
+        }
       try Task.checkCancellation()
       if start == 0 { changes = response.gitChanges }
       else if let page = response.gitChanges { changes?.merge(page) { _, latest in latest } }
@@ -236,7 +244,6 @@ struct Files: View {
       writable = response.writeEnabled
       management = writable && response.supportsFileManagement == true
       listedHidden = hidden
-      lastListing = .now
       if start != 0 { files += response.entries }
       else if files != response.entries { files = response.entries }
       offset = response.nextOffset

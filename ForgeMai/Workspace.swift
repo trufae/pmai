@@ -159,6 +159,7 @@ struct Workspace: View {
 }
 
 struct Editor: View {
+  @Environment(Desk.self) private var desk
   let connection: WorkspaceConnection
   let project: Project
   let path: String
@@ -243,7 +244,10 @@ struct Editor: View {
   private func openFile() async {
     guard version == nil && !dirty else { return }
     do {
-      let loaded = try await CodingWorkspace.open(path, on: connection)
+      let loaded = try await desk.recent.read(.text(path), in: project, for: .seconds(10),
+        cost: { $0.0.utf8.count }) {
+          try await CodingWorkspace.open(path, on: connection)
+        }
       try Task.checkCancellation()
       guard version == nil && !dirty else { return }
       offline = false
@@ -267,6 +271,7 @@ struct Editor: View {
       defer { saving = false }
       do {
         self.version = try await connection.write(path, data: Data(snapshot.utf8), expectedVersion: version)
+        desk.recent.invalidate(project)
         original = snapshot
         failure = self.version == nil ? "Saved. Reopen to edit again." : ""
         editing = false
