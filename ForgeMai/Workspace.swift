@@ -18,7 +18,14 @@ struct Workspace: View {
     "\(cwd)-\(retry)-\(project.machineID?.uuidString ?? project.hostName)"
   }
   @State private var page = 0
-  @State private var tree: String?
+  @State private var taskTree: String?
+  private var tree: String? {
+    get { checkout == nil ? desk.worktree : taskTree }
+    nonmutating set {
+      if checkout == nil { desk.worktree = newValue == project.cwd ? nil : newValue }
+      else { taskTree = newValue }
+    }
+  }
   @State private var repo: WorkspaceGitRepository?
   @State private var terminal = false
   @State private var chat = false

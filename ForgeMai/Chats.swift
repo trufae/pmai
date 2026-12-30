@@ -63,7 +63,7 @@ struct Chats: View {
         SavedChat(project: project, session: session)
       }
     }
-    .navigationTitle(project.title).navigationBarTitleDisplayMode(.inline)
+    .navigationTitle(project.cwd.isEmpty ? project.title : (project.cwd as NSString).lastPathComponent).navigationBarTitleDisplayMode(.inline)
     .workspaceSwipes(.chats)
     .bottomSearch(text: $query, prompt: "Search conversations")
     .toolbar {

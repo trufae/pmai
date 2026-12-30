@@ -67,6 +67,7 @@ struct Credentials: Codable {
   }
   var failure: String?
   var tab: WorkTab = .inbox
+  var worktree: String?
   var settings = false
   var profiles: [ConfiguredProvider] = []
   private var loaded = false
@@ -162,6 +163,7 @@ struct Credentials: Codable {
     guard let index = snapshot.projects.firstIndex(where: { $0.id == project.id }) else { return }
     let selected = snapshot.projects.remove(at: index)
     snapshot.projects.insert(selected, at: 0)
+    if snapshot.current != project.id { worktree = nil }
     snapshot.current = project.id
     settings = false
     tab = project.repo.isEmpty || project.followsOrigin == true ? .code : .inbox
@@ -246,6 +248,7 @@ struct Credentials: Codable {
     }
     snapshot.projects.removeAll { $0.id == project.id }
     snapshot.projects.insert(project, at: 0)
+    worktree = nil
     choose(project)
   }
 
@@ -262,6 +265,7 @@ struct Credentials: Codable {
     }
     runs.removeAll { $0.record.project == project.id }
     if snapshot.current == project.id {
+      worktree = nil
       snapshot.current = projects.first?.id
       tab = current?.repo.isEmpty == true ? .code : .inbox
       if current == nil { settings = false }
@@ -374,7 +378,8 @@ struct Home: View {
             NavigationStack { Workspace(project: project).modifier(ProjectTools(project: project)) }.id(project.id)
           }
           Tab("Chats", systemImage: "bubble.left.and.bubble.right", value: WorkTab.chats) {
-            NavigationStack { Chats(project: project).modifier(ProjectTools(project: project)) }.id(project)
+            let folder = chatFolder(project)
+            NavigationStack { Chats(project: folder).modifier(ProjectTools(project: project)) }.id(folder)
           }
           Tab("Tasks", systemImage: "checklist", value: WorkTab.tasks) {
             NavigationStack { Tasks(project: project).modifier(ProjectTools(project: project)) }.id(project)
@@ -397,6 +402,12 @@ struct Home: View {
     .alert("ForgeMai", isPresented: Binding(get: { desk.failure != nil }, set: { if !$0 { desk.failure = nil } })) {
       Button("OK") { desk.failure = nil }
     } message: { Text(desk.failure ?? "") }
+  }
+
+  private func chatFolder(_ project: Project) -> Project {
+    var folder = project
+    if let tree = desk.worktree { folder.cwd = tree }
+    return folder
   }
 
   private var settingsButton: some ToolbarContent {
