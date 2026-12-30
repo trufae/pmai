@@ -129,6 +129,11 @@ struct NotificationsView: View {
               }.padding(.vertical, 3)
             }
           }
+          .contextMenu {
+            Button(entry.read ? "Mark as unread" : "Mark as read", systemImage: entry.read ? "envelope" : "envelope.open") {
+              desk.markRead([entry], read: !entry.read)
+            }
+          }
         }
       }
       .listStyle(.plain)

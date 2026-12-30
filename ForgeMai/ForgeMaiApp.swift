@@ -161,17 +161,17 @@ struct Credentials: Codable {
   var activity: [UUID: RepositoryActivity] { snapshot.activity ?? [:] }
   var seenRuns: [UUID: Date] { snapshot.seenRuns ?? [:] }
 
-  func markRead(_ entries: [Notice]) {
+  func markRead(_ entries: [Notice], read: Bool = true) {
     if snapshot.seenRuns == nil { snapshot.seenRuns = [:] }
-    for entry in entries where !entry.read {
+    for entry in entries where entry.read != read {
       if entry.run != nil {
-        snapshot.seenRuns?[entry.id] = entry.date
+        snapshot.seenRuns?[entry.id] = read ? entry.date : nil
       } else if entry.release != nil {
         if let index = activity[entry.project.id]?.releases?.firstIndex(where: { $0.id == entry.id }) {
-          snapshot.activity?[entry.project.id]?.releases?[index].read = true
+          snapshot.activity?[entry.project.id]?.releases?[index].read = read
         }
       } else if let index = snapshot.activity?[entry.project.id]?.notices.firstIndex(where: { $0.id == entry.id }) {
-        snapshot.activity?[entry.project.id]?.notices[index].read = true
+        snapshot.activity?[entry.project.id]?.notices[index].read = read
       }
     }
     save()
@@ -183,8 +183,10 @@ struct Credentials: Codable {
     try Task.checkCancellation()
     guard projects.contains(project) else { return }
     var latest = activity[project.id] ?? RepositoryActivity()
-    let read = Set(latest.releases?.filter(\.read).map(\.id) ?? [])
-    for i in releases.indices where read.contains(releases[i].id) { releases[i].read = true }
+    let read = Dictionary(uniqueKeysWithValues: (latest.releases ?? []).map { ($0.id, $0.read) })
+    for i in releases.indices {
+      if let value = read[releases[i].id] { releases[i].read = value }
+    }
     latest.releases = releases
     if snapshot.activity == nil { snapshot.activity = [:] }
     snapshot.activity?[project.id] = latest
@@ -196,8 +198,10 @@ struct Credentials: Codable {
     var result = try await forge(project).activity(since: previous)
     try Task.checkCancellation()
     guard projects.contains(where: { $0.id == project.id && $0.accountID == project.accountID && $0.repo == project.repo }) else { return }
-    let read = Set(activity[project.id]?.notices.filter(\.read).map(\.id) ?? [])
-    for i in result.notices.indices where read.contains(result.notices[i].id) { result.notices[i].read = true }
+    let read = Dictionary(uniqueKeysWithValues: (activity[project.id]?.notices ?? []).map { ($0.id, $0.read) })
+    for i in result.notices.indices {
+      if let value = read[result.notices[i].id] { result.notices[i].read = value }
+    }
     if snapshot.activity == nil { snapshot.activity = [:] }
     result.releases = activity[project.id]?.releases
     snapshot.activity?[project.id] = result
