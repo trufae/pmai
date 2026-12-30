@@ -10,7 +10,7 @@ import MaiForge
     case pinnedTicket(Board, String)
     case board(Board, TicketState, Int), detail(Ticket), replies(Ticket, Int), reviews(Ticket, Bool, Int)
     case pinnedCommits([String])
-    case githubLogin
+    case githubLogin, labels
     case commitStats(String)
     case pullCommits(String, String?, Int)
     case patch(String, String, String?)
@@ -31,7 +31,14 @@ import MaiForge
 
   func invalidate(_ project: Project) {
     generation = UUID()
-    entries = entries.filter { $0.key.project.id != project.id }
+    // Ticket changes do not change the repository label catalog or account identity.
+    entries = entries.filter {
+      $0.key.project.id != project.id || $0.key.resource == .labels || $0.key.resource == .githubLogin
+    }
+  }
+
+  func invalidateLabels(_ project: Project) {
+    entries[Key(project: project.navigationIdentity, resource: .labels)] = nil
   }
 
   func read<T: Sendable>(_ resource: Resource, in project: Project, for age: Duration = .seconds(20),

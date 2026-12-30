@@ -285,26 +285,32 @@ struct TicketLabels: View {
     .navigationTitle("Labels").syncing(busy)
     .bottomSearch(text: $query, prompt: "Find or create a label")
     .task { selected = Set(ticket.labels ?? []); await load() }
-    .refreshable { await load() }
+    .refreshable { await load(refresh: true) }
   }
 
-  private func load(create name: String? = nil) async {
+  private func load(create name: String? = nil, refresh: Bool = false) async {
+    guard !busy else { return }
     busy = true
     defer { busy = false }
     do {
-      let forge = try await desk.forge(project)
-      if let name { try await forge.createLabel(name) }
-      var result: [RepositoryLabel] = []
-      var page = 1
-      while true {
-        let batch = try await forge.labels(page: page)
-        result += batch.items
-        guard batch.hasMore else { break }
-        page += 1
+      if let name {
+        try await desk.forge(project).createLabel(name)
+        desk.recent.invalidateLabels(project)
       }
-      labels = result
+      labels = try await desk.recent.read(.labels, in: project, for: .seconds(600), refresh: refresh) {
+        let forge = try await desk.forge(project)
+        var result: [RepositoryLabel] = []
+        var page = 1
+        while true {
+          try Task.checkCancellation()
+          let batch = try await forge.labels(page: page)
+          result += batch.items
+          guard batch.hasMore else { return result }
+          page += 1
+        }
+      }
       failure = ""
-    } catch { failure = error.localizedDescription }
+    } catch { if !Task.isCancelled { failure = error.localizedDescription } }
   }
 
   private func update(_ label: RepositoryLabel) {
