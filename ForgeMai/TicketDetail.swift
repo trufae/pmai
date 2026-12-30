@@ -65,7 +65,7 @@ struct TicketDetail: View {
       TaskComposer(project: project, title: item.title, context: item.url?.absoluteString,
         source: context, initial: action) { comment = $0 }
     }
-    .task { await load() }
+    .task { if detail == nil || !failure.isEmpty { await load() } }
   }
 
   private var overview: some View {

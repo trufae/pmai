@@ -68,7 +68,7 @@ struct Review: View {
         }
       }.padding().background(.bar)
     }
-    .task { await load() }
+    .task { if patch == nil { await load() } }
     .onChange(of: draft) { storeDraft() }
     .sheet(item: $edited) { note in
       EditNote(project: project, note: note) { text in

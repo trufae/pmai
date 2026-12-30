@@ -15,6 +15,8 @@ struct Inbox: View {
   @State private var editing = false
   @State private var generation = UUID()
   @State private var refresh = UUID()
+  @State private var loaded: String?
+  private var queueKey: String { "\(board)-\(closed)-\(refresh)" }
   private var boards: [Board] { project.kind == .gitea ? [.pulls, .issues] : Board.allCases }
   private var isGHSA: Bool { board == .advisories && project.kind == .github }
 
@@ -74,7 +76,7 @@ struct Inbox: View {
       TicketForm(project: project, board: board, item: nil) { _ in refresh = UUID() }
     }
     .onChange(of: board) { query = ""; closed = false }
-    .task(id: "\(board)-\(closed)-\(refresh)") { await load(1) }
+    .task(id: queueKey) { if loaded != queueKey { await load(1) } }
     .refreshable { await load(1) }
   }
 
@@ -111,7 +113,7 @@ struct Inbox: View {
     generation = request
     let selected = board
     let archived = closed
-    if page == 1 { items = []; next = nil }
+    if page == 1 { loaded = nil; items = []; next = nil }
     loading = true
     failure = ""
     defer { if generation == request { loading = false } }
@@ -119,6 +121,7 @@ struct Inbox: View {
       let forge = try await desk.forge(project)
       let result = try await forge.list(selected, page: page, closed: archived)
       guard !Task.isCancelled, generation == request, selected == board, archived == closed else { return }
+      if page == 1 { loaded = queueKey }
       let ids = Set(items.map(\.id))
       items += result.items.filter { !ids.contains($0.id) }
       next = result.hasMore ? page + 1 : nil
