@@ -44,7 +44,6 @@ struct SettingsView: View {
   @State private var browsing: Connection?
   @State private var disconnecting: Connection?
   @State private var query = ""
-  @State private var all = false
   @AppStorage("markdown.wrapCode") private var wrapCode = false
   @AppStorage("diff.wrapLines") private var wrapDiffs = false
   @AppStorage("files.wrapLines") private var wrapFiles = true
@@ -219,12 +218,7 @@ struct SettingsView: View {
       let others = matches.filter { $0.pinned != true }
       if !pinned.isEmpty { Section("Pinned") { rows(pinned) } }
       if !others.isEmpty {
-        Section(query.isEmpty && !all ? "Recent" : "Projects") {
-          rows(query.isEmpty && !all ? Array(others.prefix(5)) : others)
-          if query.isEmpty && others.count > 5 {
-            Button(all ? "Show recent" : "Show all projects") { all.toggle() }
-          }
-        }
+        Section("Projects") { rows(others) }
       }
       if !query.isEmpty && matches.isEmpty { Text("No matching saved projects.") }
       if desk.projects.isEmpty && query.isEmpty {
