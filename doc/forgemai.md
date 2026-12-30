@@ -498,11 +498,7 @@ and `MaiUI`. Each app owns its navigation and project state.
 
 ## Preview the iPhone UI
 
-In **Actions → CI → Run workflow**, enable **Capture ForgeMai screens**
-and download the `forgemai-screenshots` artifact. To request the same
-previews on a push to main, include `[screenshots]` in the head commit message.
-
-Locally, run `make build SCHEME=ForgeMai` followed by
+On a Mac, run `make build SCHEME=ForgeMai` followed by
 `bash test/forgemai-screenshots.sh`. The script installs the Debug build
 on an iPhone simulator and writes PNGs into `build/forgemai-screenshots/`.
 The previews use sample data and never require a GitHub account or a pmai host.

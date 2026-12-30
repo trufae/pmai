@@ -21,8 +21,9 @@ cleanup() {
 }
 trap cleanup EXIT
 if [ "$config" = release ]; then set -- -Xswiftc -Osize; else set --; fi
+if [ -n "${MAC_ARCH:-}" ]; then set -- "$@" --arch "$MAC_ARCH"; fi
 "$swift_command" build --package-path MaiCore --build-system native --product pmai-mac -c "$config" --disable-index-store --disable-prefetching "$@"
-binary_dir=$("$swift_command" build --package-path MaiCore --build-system native -c "$config" --show-bin-path --disable-prefetching)
+binary_dir=$("$swift_command" build --package-path MaiCore --build-system native -c "$config" --show-bin-path --disable-prefetching "$@")
 app_destination="${MAC_APP:-build/pmai.app}"
 case "$app_destination" in *.app) ;; *) echo "MAC_APP must name an .app bundle" >&2; exit 1 ;; esac
 mkdir -p build

@@ -18,7 +18,7 @@ the Mac hosting API: OpenAI responses, start/stop, pairing decisions, active
 client tracking, revocation, and cancellation of pending approvals.
 
 `python3 test/build-dependencies.py` checks the native and cross-build dependency
-profiles without downloading packages. CI runs it on macOS and Linux to verify
+profiles without downloading packages. CI runs it on Linux to verify
 that Forwiroh declares only its selected artifact and that disabling MLX omits
 the full inference dependency graph. Build and test commands disable SwiftPM
 prefetching so unused pins from another platform are not cloned.
@@ -51,8 +51,10 @@ catalog assumptions. Catalog loading and cancellation belong to the models
 and startup suites; pure queue ordering is covered by `AgentInboxTests`.
 The platform profile checks portable behavior. CI runs it and the shared CLI
 and PTY checks on the shipped Linux musl x64 binary. Linux musl arm64 checks
-startup, HTTP fetch and updating. macOS keeps its own updater and HTTP checks,
-and native Linux x64 still checks the glibc source build and networking.
+startup, HTTP fetch and updating. Native Linux x64 runs the MaiCore unit suite
+and checks the glibc source build and networking. Run the macOS updater, HTTP
+and iOS checks [locally](../AGENTS.md#apple-builds-and-releases) while hosted
+Apple runners are paused.
 The 80-agent terminal stress test is opt-in via the CI workflow's
 `terminal-stress` input, or `python3 test/run-tests.py stress`. It is excluded
 from the `terminal` and `full` profiles.

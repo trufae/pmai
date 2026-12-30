@@ -37,15 +37,15 @@ The project pins `mlx-swift` 0.31.6 (includes the iOS build fix) and
 
 ## Toolchains and CI
 
-CI and release builds use Swift 6.4.0, including matching Static Linux and
+GitHub Actions builds use Swift 6.4.0, including matching Static Linux and
 Android SDKs. The packages keep Swift 6 language mode. SwiftPM now defaults
 to Swift Build; use `swift build --package-path MaiCore --show-bin-path`
 (with the same build system, configuration and SDK arguments) to locate binaries.
 Android uses `--build-system native` and the SDK's `setup-android-sdk.sh` to
 avoid a Swift Build 6.4 planner crash on Linux. CI exercises the optimized
-Android release build and musl x64 networking/no-AVX checks; other CI builds
-use debug configurations. Release tags build the optimized distribution
-artifacts in the Release workflow.
+Android release build and musl x64 networking/no-AVX checks.
+Hosted Apple runners are temporarily paused. Run Apple checks locally as
+described in [AGENTS.md](../AGENTS.md).
 
 ## Build commands
 
@@ -101,17 +101,50 @@ or run in the Simulator.
 ## Releases
 
 Get PocketMai from the [App Store](https://apps.apple.com/es/app/pocketmai/id6764296742).
-The [GitHub releases](https://github.com/trufae/pmai/releases) include the iOS IPA,
+The [GitHub releases](https://github.com/trufae/pmai/releases) include
 the native Mac app as `pmai-macos-arm64.dmg` and `pmai-macos-x64.dmg`,
 the Kotlin Android app as `PocketMai-Android.apk` (arm64), source
 archives, and pmai CLI binaries for macOS, Linux, and Windows (arm64 and x64),
 plus Android arm64. Windows CLI builds are beta. `SHA256SUMS` covers the CLI
-archives, DMGs, IPA, and Android APK.
+archives, DMGs and Android APK.
 The Mac app and DMG use ad hoc signatures; they are not Developer ID signed or
 notarized. See the [Mac build notes](mac-app.md) for local signing options.
 Linux CLI builds are fully static musl executables, published under both
 `pmai-linux-<arch>.zip` and `pmai-linux-<arch>-musl.zip` so pre-musl installs
 keep updating; they omit native plugin loading.
+
+### Release checklist
+
+1. Run the relevant local Apple checks before tagging. Push the numeric version
+   tag and wait for **Release** to finish. It prepares a GitHub draft with
+   Linux, Windows and Android downloads and their checksums. Keep the previous
+   release public until the draft is complete so Mac updates continue to work.
+2. On the Apple silicon build Mac, use a clean checkout of that exact tag,
+   Xcode with Metal, and `gh` authenticated with release write access.
+   Run the following from the repository root, replacing `X.Y.Z` with the tag.
+
+   ```sh
+   tag=X.Y.Z
+   bash sys/release-macos.sh "$tag"
+   ```
+
+   The script cross-compiles Intel binaries, includes MLX and `mlx.metallib`
+   in the arm64 CLI only, and builds both lean Mac apps. It replaces the four
+   Mac assets and `SHA256SUMS` on the draft. If CI regenerates the draft, run
+   the script again. iOS distribution stays separate through the App Store.
+3. Review the draft notes and download the draft to a fresh directory.
+   Confirm all seven CI ZIPs, the APK, both Mac ZIPs and both DMGs pass.
+
+   ```sh
+   verify=$(mktemp -d)
+   gh release download "$tag" -R trufae/pmai -D "$verify"
+   (cd "$verify" && shasum -a 256 -c SHA256SUMS)
+   ```
+
+4. Once verified and authorized to publish, run
+   `gh release edit "$tag" -R trufae/pmai --draft=false`.
+
+### Android downloads
 
 The website's [Android APK](https://trufae.github.io/pmai/downloads/PocketMai-Android.apk)
 is the Kotlin app's release APK from the latest successful main-branch build,

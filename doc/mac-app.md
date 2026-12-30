@@ -297,11 +297,11 @@ publish the app. This is a direct-distribution Mac application,
 without App Sandbox: CLI-compatible project access, subprocesses, and native
 plugins require that execution model.
 
-CI uploads a debug DMG on macOS. Release tags build lean, optimized arm64 and
-x64 DMGs, attach them to the GitHub release, and include them in `SHA256SUMS`.
-Both the app and DMG are ad hoc signed in CI, without Developer ID or notarization.
-Like the unsigned iOS IPA, this keeps builds independent of private Apple
-credentials; ad hoc signatures do not establish a trusted developer identity.
+While hosted Apple runners are paused, the local build Mac produces lean,
+optimized arm64 and x64 DMGs. Follow the [release checklist](build.md#releases)
+to upload them and update `SHA256SUMS`. The app and DMG use ad hoc signatures
+without Developer ID or notarization. These signatures do not establish a
+trusted developer identity.
 
 The lean arm64 app built with Xcode 27.1 measured approximately 21 MB in Release
 and 66 MB in Debug. These are local bundle measurements, not CI size thresholds.

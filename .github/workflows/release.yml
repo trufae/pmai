@@ -144,91 +144,6 @@ jobs:
           path: pmai-windows-${{ matrix.arch }}.zip
           if-no-files-found: error
 
-  # Package both macOS products on the same runner to reduce demand for hosted Macs.
-  macos:
-    name: macOS (${{ matrix.arch }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: macos-26-intel
-            arch: x64
-            runner_arch: x86_64
-          - os: macos-26
-            arch: arm64
-            runner_arch: arm64
-    runs-on: ${{ matrix.os }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Set up Swift
-        uses: SwiftyLab/setup-swift@d60245579ea3836a3f2fa65ebbe1e8891d577c76 # v1.14.2
-        with:
-          swift-version: swift-${{ env.SWIFT_VERSION }}-RELEASE
-          check-latest: true
-
-      - name: Verify architecture
-        run: test "$(uname -m)" = "${{ matrix.runner_arch }}"
-
-      - name: Restore Swift build outputs
-        id: build-cache
-        uses: ./.github/actions/restore-swift-build
-        with:
-          profile: mac-release-native-osize
-
-      # Releases require no private Apple credentials. The app and DMG use ad
-      # hoc signatures, without Developer ID or notarization.
-      - name: Build and package release macOS app
-        run: make mac-dmg MAC_DMG=build/pmai-macos-${{ matrix.arch }}.dmg
-
-      - name: Save Swift build outputs
-        if: steps.build-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: MaiCore/.build
-          key: ${{ steps.build-cache.outputs.cache-primary-key }}
-
-      - name: Upload macOS DMG artifact
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: pmai-macos-${{ matrix.arch }}-dmg
-          path: build/pmai-macos-${{ matrix.arch }}.dmg
-          if-no-files-found: error
-
-      - name: Build and package release CLI
-        run: |
-          args=(--package-path MaiCore --build-system native --disable-index-store --disable-prefetching --jobs 2 -c release --product pmai -Xswiftc -Osize)
-          if [ "${{ matrix.arch }}" = "arm64" ]; then
-            # The arm64 CLI uses MLX, so keep its build separate from the lean GUI.
-            scratch_path=MaiCore/.build-cli-release
-            args+=(--scratch-path "$scratch_path")
-            python3 sys/build-mlx-metal.py --ensure-toolchain
-          else
-            export PMAI_NO_MLX=1
-          fi
-          swift build "${args[@]}"
-          bin_dir="$(swift build "${args[@]}" --show-bin-path)"
-          cp "$bin_dir/pmai" pmai
-          strip -x pmai
-
-          files=(pmai)
-          if [ "${{ matrix.arch }}" = "arm64" ]; then
-            python3 sys/build-mlx-metal.py --scratch-path "$scratch_path" --bin-dir "$bin_dir"
-            test -s "$bin_dir/mlx.metallib"
-            files+=("$bin_dir/mlx.metallib")
-          fi
-          asset="pmai-macos-${{ matrix.arch }}.zip"
-          zip -j "$asset" "${files[@]}"
-          unzip -l "$asset"
-
-      - name: Upload CLI artifact
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: pmai-macos-${{ matrix.arch }}
-          path: pmai-macos-${{ matrix.arch }}.zip
-          if-no-files-found: error
-
   android-app:
     name: GUI (Android)
     uses: ./.github/workflows/android-app.yml
@@ -241,8 +156,8 @@ jobs:
       PMAI_ANDROID_KEY_PASSWORD: ${{ secrets.PMAI_ANDROID_KEY_PASSWORD }}
 
   release:
-    name: Publish GitHub release
-    needs: [macos, musl-cli, windows-cli, android-app]
+    name: Prepare draft release
+    needs: [musl-cli, windows-cli, android-app]
     runs-on: ubuntu-latest
     steps:
       - name: Download release artifacts
@@ -255,12 +170,14 @@ jobs:
       - name: Generate release checksums
         run: |
           cd release-assets
-          sha256sum pmai-*.zip pmai-macos-*.dmg PocketMai-Android.apk > SHA256SUMS
+          sha256sum pmai-*.zip PocketMai-Android.apk > SHA256SUMS
 
-      - name: Publish GitHub release
+      - name: Prepare draft release
         uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
         with:
           name: PocketMai ${{ github.ref_name }}
+          # Finish locally with the Mac assets and combined checksums (doc/build.md).
+          draft: true
           generate_release_notes: true
           fail_on_unmatched_files: true
           files: release-assets/*

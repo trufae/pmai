@@ -1,3 +1,20 @@
+# Apple builds and releases
+
+Hosted macOS and iOS runners are temporarily paused due to capacity issues.
+Keep Apple jobs out of GitHub Actions until the maintainer asks to resume them.
+A green CI run does not verify Apple builds. Run the affected checks on a Mac
+and report any skipped checks.
+
+- For the Mac app use `make mac`. For macOS CLI integration use `make repl-build`
+  then `python3 test/run-tests.py smoke --skip-build --only update openai-http web-fetch`.
+- For PocketMai iOS use `make test`. For ForgeMai use `make build SCHEME=ForgeMai`
+  and see [local previews](doc/forgemai.md#preview-the-iphone-ui).
+- Numeric tags create a **draft** containing Linux, Windows and Android assets.
+  Follow [the release checklist](doc/build.md#releases) on the local Apple
+  silicon build machine. `bash sys/release-macos.sh TAG` uploads both Mac CLI
+  ZIPs, both DMGs and combined checksums to that draft. It does not publish.
+  Verify all downloads before publishing. There is no iOS IPA release step.
+
 # Testing
 
 Tests must earn their maintenance cost. Before adding or repairing a test,

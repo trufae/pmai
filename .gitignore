@@ -1,6 +1,7 @@
 *.DS_Store
 PocketMaiAndroid/*.apk
 .build/
+MaiCore/.build-cli-release/
 build/
 DerivedData/
 *.xcuserstate

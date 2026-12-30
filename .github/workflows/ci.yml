@@ -7,17 +7,13 @@ on:
     branches: [main]
   workflow_dispatch:
     inputs:
-      forgemai-screenshots:
-        description: Capture ForgeMai screens with offline sample data
-        type: boolean
-        default: false
       terminal-stress:
         description: Run the 80-agent terminal stress test
         type: boolean
         default: false
 
 concurrency:
-  group: ci-${{ inputs.forgemai-screenshots && 'forgemai-screenshots' || github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 env:
@@ -28,17 +24,10 @@ env:
 # Save after compilation so a test failure still refreshes the next build.
 
 jobs:
+  # Hosted Apple runners are paused. See AGENTS.md for local checks.
   cli:
-    name: CLI (${{ matrix.name }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-24.04
-            name: Linux x64
-          - os: macos-latest
-            name: macOS
-    runs-on: ${{ matrix.os }}
+    name: CLI (Linux x64)
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -53,29 +42,24 @@ jobs:
         id: build-cache
         uses: ./.github/actions/restore-swift-build
         with:
-          profile: ${{ runner.os == 'macOS' && 'cli-debug-native' || 'cli-release-native-osize' }}
+          profile: cli-release-native-osize
 
       - name: Test dependency download profiles
         run: python3 test/build-dependencies.py
 
       - name: Test MaiForge
-        if: runner.os == 'Linux'
         run: swift test --package-path MaiForge
 
       - name: Test MaiCore
-        if: matrix.name == 'macOS'
         run: python3 test/run-tests.py unit
 
-      # Reuse the debug objects built by swift test on macOS.
       - name: Build CLI
         run: |
           args=(--package-path MaiCore --disable-index-store --disable-prefetching --build-system native --jobs 2)
-          if [ "$RUNNER_OS" = Linux ]; then args+=(-c release -Xswiftc -Osize); fi
+          args+=(-c release -Xswiftc -Osize)
           swift build "${args[@]}" --product pmai
           cp "$(swift build "${args[@]}" --show-bin-path)/pmai" pmai
 
-      # Cache the tested CLI graph before the lean macOS app switches
-      # MLX off and resolves a different version of swift-crypto.
       - name: Save Swift build outputs
         if: ${{ !cancelled() && github.ref == 'refs/heads/main' && steps.build-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -83,27 +67,8 @@ jobs:
           path: MaiCore/.build
           key: ${{ steps.build-cache.outputs.cache-primary-key }}
 
-      - name: Build and package macOS app
-        if: runner.os == 'macOS'
-        run: make mac-dmg CONFIG=Debug
-
-      - name: Upload macOS DMG artifact
-        if: runner.os == 'macOS'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: pmai-macos-${{ runner.arch }}-dmg
-          path: build/pmai.dmg
-          if-no-files-found: error
-
-      - name: Test macOS update and HTTP integration
-        if: runner.os == 'macOS'
-        run: >-
-          python3 test/run-tests.py smoke --skip-build --binary ./pmai --jobs 2
-          --only update openai-http web-fetch
-
       # Keep one native Linux build for the glibc source-build path.
       - name: Test native Linux networking
-        if: runner.os == 'Linux'
         run: python3 test/linux-network-smoke.py ./pmai
 
   musl-cli:
@@ -274,110 +239,3 @@ jobs:
           name: pmai-windows-${{ matrix.arch }}
           path: pmai-windows-${{ matrix.arch }}.zip
           if-no-files-found: error
-
-  build:
-    name: GUI (iOS)
-    runs-on: macos-latest
-    # A cold compilation cache needs ~27 minutes just to build.
-    timeout-minutes: 50
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Select latest installed Xcode
-        run: |
-          latest=$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -1)
-          if [ -z "$latest" ]; then
-            echo "No Xcode.app found under /Applications" >&2
-            exit 1
-          fi
-          echo "Selecting $latest"
-          sudo xcode-select -s "$latest/Contents/Developer"
-
-      - name: Set up Swift
-        uses: SwiftyLab/setup-swift@d60245579ea3836a3f2fa65ebbe1e8891d577c76 # v1.14.2
-        with:
-          swift-version: swift-${{ env.SWIFT_VERSION }}-RELEASE
-          check-latest: true
-
-      # Standalone toolchains omit ld, which Xcode needs to link manifests.
-      # https://github.com/swiftlang/swift/issues/89035
-      - name: Use Xcode's linker with the Swift toolchain
-        run: |
-          swift_bin="$(dirname "$(xcrun --find swiftc)")"
-          if [ ! -e "$swift_bin/ld" ]; then
-            sudo ln -s "$(xcrun --toolchain XcodeDefault --find ld)" "$swift_bin/ld"
-          fi
-
-      - name: Restore Swift build outputs
-        id: ios-build-cache
-        uses: ./.github/actions/restore-swift-build
-        with:
-          profile: ios-xcode
-          package: aitest
-          rolling: 'true'
-          path: |
-            aitest/.build
-            build/DerivedData/SourcePackages
-            build/DerivedData/CompilationCache.noindex
-
-      - name: List available iOS Simulator runtimes
-        run: xcrun simctl list runtimes
-
-      - name: Verify shared aitest tooling
-        run: make aitest-build
-
-      - name: Build ForgeMai
-        run: |
-          # A global override hides the SDK's Metal toolchain. Preserve it via
-          # the inherited build setting, with Swift 6.4 first in the search order.
-          swift_toolchain=$TOOLCHAINS
-          unset TOOLCHAINS
-          # Keep Xcode's SDK-integrated Clang for C/C++ dependencies. Coverage
-          # instrumentation is unused in CI and slows down their compilation.
-          xcode_clang=$(xcrun --toolchain XcodeDefault --find clang)
-          # Match Xcode's automatic SwiftUI/PhotosUI cross-imports.
-          # https://github.com/swiftlang/swift/issues/73048
-          # Preserve the Makefile's package-update skip when overriding its flags.
-          # Timing summaries distinguish compilation from package/setup work.
-          flags="-skipPackagePluginValidation -skipPackageUpdates -showBuildTimingSummary COMPILER_INDEX_STORE_ENABLE=NO \
-            'CC=$xcode_clang' 'TOOLCHAINS=$swift_toolchain \$\$(inherited)' \
-            'OTHER_SWIFT_FLAGS=\$\$(inherited) -Xfrontend -enable-cross-import-overlays'"
-
-          make build SCHEME=ForgeMai XCODE_PACKAGE_FLAGS="$flags"
-          echo "XCODE_TEST_FLAGS=$flags -enableCodeCoverage NO" >> "$GITHUB_ENV"
-
-      - name: Capture ForgeMai previews
-        if: inputs.forgemai-screenshots || (github.event_name == 'push' && contains(github.event.head_commit.message, '[screenshots]'))
-        run: bash test/forgemai-screenshots.sh
-
-      - name: Upload ForgeMai previews
-        if: always() && hashFiles('build/forgemai-screenshots/*.png') != ''
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: forgemai-screenshots
-          path: build/forgemai-screenshots/*.png
-
-      - name: Run PocketMai tests
-        run: |
-          unset TOOLCHAINS
-          make test XCODE_PACKAGE_FLAGS="$XCODE_TEST_FLAGS"
-
-      # Also after failures and timeouts: a cold build alone takes ~27 minutes.
-      - name: Save iOS dependencies and compiler cache
-        if: ${{ always() && github.ref == 'refs/heads/main' }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            aitest/.build
-            build/DerivedData/SourcePackages
-            build/DerivedData/CompilationCache.noindex
-          key: ${{ steps.ios-build-cache.outputs.cache-primary-key }}
-
-      - name: Upload iOS test results
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ios-test-results
-          path: build/TestResults*.xcresult
-          if-no-files-found: ignore
