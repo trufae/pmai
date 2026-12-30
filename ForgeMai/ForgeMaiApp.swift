@@ -90,6 +90,10 @@ struct Credentials: Codable {
       if screen == "welcome" { return }
       snapshot = Snapshot(projects: [project], current: project.id)
       switch screen {
+      case "inbox":
+        let prefix = project.markPrefix(.pulls)
+        snapshot.marks = [project.id: [prefix + "42": ItemMark(pinned: true, tint: .blue),
+                                       prefix + "35": ItemMark(tint: .orange)]]
       case "link": tab = .code
       case "tasks": tab = .tasks
       case "chats": tab = .chats

@@ -92,12 +92,13 @@ struct TicketTimeline: View {
   }
 
   private func commitRow(_ commit: PullCommit) -> some View {
-    HStack(spacing: 9) {
+    let mark = desk.marks(for: project)[commit.id]
+    return HStack(spacing: 9) {
       ContributorAvatar(project: project, name: commit.author, avatar: commit.avatar, size: 22)
       VStack(alignment: .leading, spacing: 3) {
         Text(verbatim: commit.subject).font(.subheadline.weight(.medium))
         HStack {
-          desk.marks(for: project)[commit.id]?.badge
+          mark?.badge
           Text(commit.author).lineLimit(1)
           if let date = commit.date { RelativeTime(date: date) }
           if let stats = counts[commit.id] { stats.badge.fixedSize() }
@@ -109,8 +110,12 @@ struct TicketTimeline: View {
         Link(short, destination: url).font(.caption.monospaced())
       } else { Text(short).font(.caption.monospaced()) }
     }.padding(.horizontal, 12)
-    .background(desk.marks(for: project)[commit.id]?.tint?.color.opacity(0.09) ?? .clear,
-      in: RoundedRectangle(cornerRadius: 10))
+    .background {
+      ItemMarkBackground(tint: mark?.tint)
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .padding(.vertical, -5)
+    }
+    .accessibilityValue(mark?.tint?.rawValue.capitalized ?? "")
     .task(id: commit.id) {
       guard counts[commit.id] == nil else { return }
       counts[commit.id] = try? await desk.recent.read(.commitStats(commit.id), in: project, for: .seconds(600), cost: { _ in 160 }) {

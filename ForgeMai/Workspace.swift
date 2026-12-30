@@ -466,7 +466,7 @@ private struct Commits: View {
             }
           }
         }
-        .listRowBackground(marks[commit.id]?.tint?.color.opacity(0.09))
+        .markedRow(marks[commit.id])
         .contextMenu {
           ItemMarkMenu(project: project, key: commit.id)
           if let url = project.commitURL(commit.id) { ShareLink(item: url) }

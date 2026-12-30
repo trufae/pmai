@@ -23,12 +23,27 @@ struct ItemMark: Codable, Equatable {
 
   @ViewBuilder var badge: some View {
     if pinned {
-      Image(systemName: "pin.fill").font(.caption2).foregroundStyle(tint?.color ?? .accentColor)
-        .accessibilityLabel(tint.map { "Pinned, " + $0.rawValue } ?? "Pinned")
-    } else if let tint {
-      Circle().fill(tint.color).frame(width: 9, height: 9)
-        .accessibilityLabel(tint.rawValue.capitalized)
+      Image(systemName: "pin.fill").font(.caption2).foregroundStyle(.primary)
+        .accessibilityLabel("Pinned")
     }
+  }
+}
+
+struct ItemMarkBackground: View {
+  let tint: ItemMark.Tint?
+  @Environment(\.colorScheme) private var scheme
+
+  var body: some View {
+    if let tint {
+      tint.color.opacity(scheme == .dark ? 0.26 : 0.18)
+    }
+  }
+}
+
+extension View {
+  func markedRow(_ mark: ItemMark?) -> some View {
+    listRowBackground(ItemMarkBackground(tint: mark?.tint))
+      .accessibilityValue(mark?.tint?.rawValue.capitalized ?? "")
   }
 }
 
