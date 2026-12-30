@@ -168,6 +168,8 @@ struct Tasks: View {
   @State private var deletion: ACPWorkspaceTodoRequest?
   @State private var todoError = ""
   @State private var offline = false
+  @State private var reading = false
+  @State private var requestID = UUID()
   @State private var busy = false
 
   var body: some View {
@@ -240,7 +242,7 @@ struct Tasks: View {
         .disabled(busy)
       }
     }
-    .syncing(busy && !offline)
+    .syncing(reading && todos == nil && !offline)
     .offlineIndicator(offline) { await perform(.init(.list)) }
     .navigationTitle(project.title).navigationBarTitleDisplayMode(.inline)
     .confirmationDialog("Delete this to-do from \(project.hostName)?",
@@ -254,7 +256,7 @@ struct Tasks: View {
     .sheet(isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } })) {
       TaskComposer(project: project, title: pending ?? "", source: pending ?? "", initial: .fix)
     }
-    .task { if !project.hostName.isEmpty { await perform(.init(.list)) } }
+    .task { if !project.hostName.isEmpty && todos == nil { await perform(.init(.list)) } }
     .refreshable { if !project.hostName.isEmpty { await perform(.init(.list)) } }
   }
 
@@ -275,18 +277,24 @@ struct Tasks: View {
   private func update(_ request: ACPWorkspaceTodoRequest) { Task { await perform(request) } }
 
   private func perform(_ request: ACPWorkspaceTodoRequest) async {
-    guard !busy else { return }
-    busy = true
-    defer { busy = false }
+    let read = request.action == .list
+    guard !busy, !read || !reading else { return }
+    let id = UUID()
+    requestID = id
+    reading = read
+    busy = !read
+    defer { if id == requestID { reading = false; busy = false } }
     do {
       let connection = try await desk.host(project).workspace()
       defer { Task { await connection.close() } }
-      todos = try await connection.todos(request)
+      let result = try await connection.todos(request)
+      guard id == requestID else { return }
+      if todos?.revision != result.revision || todos?.canAdd != result.canAdd || todos?.canEdit != result.canEdit || !read { todos = result }
       if request.action == .add { todo = "" }
       todoError = ""
       offline = false
     } catch {
-      guard !Task.isCancelled else { return }
+      guard !Task.isCancelled, id == requestID else { return }
       offline = connectionLost(error)
       todoError = offline && request.action == .list ? "" : error.localizedDescription
     }
