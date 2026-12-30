@@ -204,7 +204,14 @@ that override.
 
 ### Remote files
 
-In **Code → Files**, tap **+** to create a file or folder or upload from
+In **Code → Files**, use the filter next to search to show all uncommitted
+changes or just one status. Orange marks unstaged edits, green marks staged
+changes, purple marks untracked files and red marks conflicts. A partially
+staged file shows both icons. Folder icons summarize changes inside.
+Touch and hold a changed row for an explanation. Pull down to refresh.
+Git status requires an updated pmai host and a Git checkout.
+
+Tap **+** to create a file or folder or upload from
 the iOS Files picker. Touch and hold a file or folder to rename, move or
 delete it. For files, choose **Save to Files** to download a copy. Enter a relative path such as
 `docs/guide.md` to move and rename in one step. The destination folder
