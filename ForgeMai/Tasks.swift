@@ -49,10 +49,6 @@ struct TaskComposer: View {
         VStack(alignment: .leading, spacing: 12) {
           Label(project.hostName, systemImage: "desktopcomputer").font(.headline)
           Text(project.cwd).font(.caption.monospaced()).foregroundStyle(.secondary)
-          ChatControls(project: project, cwd: project.cwd, runID: draftID, sessionID: sessionID, options: options) {
-            sessionID = $0
-            options = $1
-          }
           if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
           Spacer()
           HStack(alignment: .bottom) {
@@ -70,6 +66,13 @@ struct TaskComposer: View {
         .navigationTitle("New chat").navigationBarTitleDisplayMode(.inline)
         .onAppear { composing = true }
         .toolbar {
+          ToolbarItem(placement: .principal) {
+            ChatControls(title: "New chat", project: project, cwd: project.cwd, runID: draftID, sessionID: sessionID, options: options) {
+              sessionID = $0
+              options = $1
+            }
+            .disabled(busy)
+          }
           ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(busy) }
         }
       } else {
@@ -370,15 +373,26 @@ struct RunDetail: View {
     .defaultScrollAnchor(.top, for: .alignment)
     .scrollDismissesKeyboard(.interactively)
     .toolbar {
-      Menu {
-        Text(run.remoteActive ? "Live" : run.record.state.rawValue)
-        if !project.hostName.isEmpty {
-          NavigationLink("Open checkout") { Workspace(project: project, checkout: run.record.cwd) }
+      if !project.hostName.isEmpty {
+        ToolbarItem(placement: .principal) {
+          ChatControls(title: run.record.title, project: project, cwd: run.record.cwd, runID: run.id,
+            sessionID: run.record.sessionID, options: run.options) { id, options in
+              run.configured(sessionID: id, options: options)
+            }
+          .disabled(run.busy || run.remoteActive)
         }
-        if !run.busy && !run.remoteActive && run.record.sessionID != nil {
-          Button("Reload remote session", systemImage: "arrow.clockwise") { submit(nil) }
-        }
-      } label: { Label("Conversation actions", systemImage: "ellipsis.circle") }
+      }
+      ToolbarItem(placement: .topBarTrailing) {
+        Menu {
+          Text(run.remoteActive ? "Live" : run.record.state.rawValue)
+          if !project.hostName.isEmpty {
+            NavigationLink("Open checkout") { Workspace(project: project, checkout: run.record.cwd) }
+          }
+          if !run.busy && !run.remoteActive && run.record.sessionID != nil {
+            Button("Reload remote session", systemImage: "arrow.clockwise") { submit(nil) }
+          }
+        } label: { Label("Conversation actions", systemImage: "ellipsis.circle") }
+      }
     }
     .offlineIndicator(retrying && !run.following && !run.busy)
     .task(id: watchedID) {
@@ -421,10 +435,6 @@ struct RunDetail: View {
       } else if !project.hostName.isEmpty {
         VStack {
           if !followFailure.isEmpty { Text(followFailure).font(.caption).foregroundStyle(.red) }
-          ChatControls(project: project, cwd: run.record.cwd, runID: run.id,
-            sessionID: run.record.sessionID, options: run.options) { id, options in
-              run.configured(sessionID: id, options: options)
-            }
           HStack {
             EditorAI(project: project, field: "Follow-up", text: $text).labelStyle(.iconOnly)
             TextField("Follow up with pmai", text: $text, axis: .vertical).lineLimit(1...5)

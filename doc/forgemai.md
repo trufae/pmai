@@ -171,7 +171,7 @@ Gitea omits this queue. Private reports have no automatic model actions.
 
 ## Configure a chat
 
-Tap **Chat settings** in a new chat or the sliders above the follow-up field
+Tap the chat title to open **Chat settings** before sending a message or
 between replies. Opening settings starts or resumes the remote session
 without sending your draft. The host can keep an empty conversation if you
 leave before sending.

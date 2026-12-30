@@ -158,6 +158,7 @@ struct ChatSettings: View {
 
 
 struct ChatControls: View {
+  let title: String
   let project: Project
   let cwd: String
   let runID: UUID
@@ -176,10 +177,17 @@ struct ChatControls: View {
 
   var body: some View {
     Button { showing = true } label: {
-      Label(summary, systemImage: "slider.horizontal.3")
-        .font(.subheadline).lineLimit(1).truncationMode(.middle)
+      VStack(spacing: 0) {
+        HStack(spacing: 4) {
+          Text(verbatim: title.isEmpty ? "Chat" : title).font(.headline)
+          Image(systemName: "chevron.down").font(.caption2.bold())
+        }
+        Text(verbatim: summary).font(.caption2).foregroundStyle(.secondary).truncationMode(.middle)
+      }
+      .lineLimit(1).frame(minHeight: 44).contentShape(Rectangle())
     }
-    .accessibilityLabel("Chat settings")
+    .buttonStyle(.plain)
+    .accessibilityLabel(Text(title) + Text(", Chat settings"))
     .accessibilityValue(summary)
     .sheet(isPresented: $showing) {
       ChatSettings(project: project, cwd: cwd, runID: runID, sessionID: sessionID, configured: configured)
