@@ -170,6 +170,7 @@ struct Inbox: View {
         }
       }
     }
+    .listStyle(.plain)
     .contentMargins(.top, 0, for: .scrollContent)
     .refreshable { await load(1) }
   }

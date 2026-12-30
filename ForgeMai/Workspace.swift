@@ -434,6 +434,7 @@ private struct Commits: View {
       if more { Button("Load more") { Task { await load() } } }
       if !errorText.isEmpty { Text(errorText) }
     }
+    .listStyle(.plain)
     .syncing(syncing && commits.isEmpty && !offline)
     .task(id: commits.last?.id) { await loadAuthors() }
     .task(id: head) { if !offline && (commits.isEmpty || loadedHead != head) { await load() } }

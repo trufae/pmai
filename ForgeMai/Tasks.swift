@@ -238,6 +238,7 @@ struct Tasks: View {
         .disabled(busy)
       }
     }
+    .listStyle(.plain)
     .syncing(reading && todos == nil && !offline)
     .offlineIndicator(offline) { await perform(.init(.list)) }
     .navigationTitle(project.title).navigationBarTitleDisplayMode(.inline)

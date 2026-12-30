@@ -117,6 +117,7 @@ struct NotificationsView: View {
           }
         }
       }
+      .listStyle(.plain)
     }
     .subtabSwipes($category, in: Category.allCases)
     .navigationDestination(for: UUID.self) { id in
@@ -128,7 +129,7 @@ struct NotificationsView: View {
               LabeledContent("Tag", value: release.tag)
               LabeledContent("Published", value: release.date.formatted())
               if let url = release.url { Link("Open release notes", destination: url) }
-            }.navigationTitle(entry.project.title)
+            }.listStyle(.plain).navigationTitle(entry.project.title)
           } else if let run = entry.run {
             RunDetail(project: entry.project, run: run)
           } else if let ticket = entry.ticket {

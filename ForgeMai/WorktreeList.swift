@@ -58,6 +58,7 @@ struct WorktreeList: View {
           if repository != nil { Text("Only worktrees shared by this host are listed.") }
         }
       }
+      .listStyle(.plain)
       .navigationTitle("Worktrees").navigationBarTitleDisplayMode(.inline)
       .syncing(loading && !offline && repository == nil)
       .offlineIndicator(offline) { await load() }

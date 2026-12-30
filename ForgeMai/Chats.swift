@@ -59,6 +59,7 @@ struct Chats: View {
           description: Text(project.hostName.isEmpty ? "Link a machine in Settings to chat with pmai." : "Start a chat in this project."))
       }
     }
+    .listStyle(.plain)
     .navigationDestination(for: String.self) { id in
       if let session = sessions.first(where: { $0.id == id }) {
         SavedChat(project: project, session: session)

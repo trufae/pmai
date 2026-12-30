@@ -66,6 +66,7 @@ struct TicketDetail: View {
             }
           }
         }
+        .listStyle(.plain)
         .refreshable { desk.recent.invalidate(project); revision = UUID(); await load() }
       } else {
         Review(project: project, item: item, counts: counts, part: $part) {
@@ -164,7 +165,7 @@ struct TicketDetail: View {
       if item.board == .pulls {
         Button("View conversation", systemImage: "bubble.left.and.bubble.right") { part = 3 }
       } else if !isGHSA { discussion }
-    }.refreshable { await load() }
+    }.listStyle(.plain).refreshable { await load() }
   }
 
   private var discussion: some View {
@@ -266,6 +267,7 @@ struct TicketLabels: View {
         }
       }
     }
+    .listStyle(.plain)
     .disabled(busy)
     .navigationTitle("Labels").syncing(busy)
     .bottomSearch(text: $query, prompt: "Find or create a label")

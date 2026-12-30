@@ -37,6 +37,7 @@ struct Releases: View {
       }
       if let next { Button("Load more") { Task { await load(next) } } }
     }
+    .listStyle(.plain)
     .navigationTitle("Releases").navigationBarTitleDisplayMode(.inline).syncing(loading)
     .bottomSearch(text: $query, prompt: "Find releases")
     .task { if items.isEmpty { await load(1) } }
@@ -85,6 +86,7 @@ private struct ReleaseDetail: View {
         MarkdownBody(text: release.body ?? "", size: zoom.size).simultaneousGesture(zoom.gesture)
       }
     }
+    .listStyle(.plain)
     .navigationTitle(release.tag_name).navigationBarTitleDisplayMode(.inline)
     .toolbar {
       if let url = release.html_url { ShareLink(item: url) }

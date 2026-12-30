@@ -69,6 +69,7 @@ struct ActionsView: View {
       }
       if let next { Button("Load more") { Task { await load(next) } }.disabled(loading) }
     }
+    .listStyle(.plain)
     .navigationTitle(run?.name ?? "CI runs").navigationBarTitleDisplayMode(.inline)
     .syncing(loading).bottomSearch(text: $query, prompt: run == nil ? "Find runs" : "Find jobs")
     .task { if entries.isEmpty { await load(1) } }

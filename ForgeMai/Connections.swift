@@ -159,6 +159,7 @@ struct ConnectionBrowser: View {
       } else if !loading && !offline && items.isEmpty { Text("No projects available.") }
       if let next, !loading { Button("Load more") { Task { await load(next) } } }
     }
+    .listStyle(.plain)
     .navigationTitle(connection.name).syncing(loading && !offline && items.isEmpty)
     .offlineIndicator(offline) { await load(failedPage) }
     .navigationBarTitleDisplayMode(.inline)

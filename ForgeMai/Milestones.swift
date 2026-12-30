@@ -76,6 +76,7 @@ struct Milestones: View {
             else { ContentUnavailableView.search(text: query) }
           }
         }
+        .listStyle(.plain)
         .contentMargins(.top, 0, for: .scrollContent)
         .bottomSearch(text: $query, prompt: "Search milestones")
         .disabled(busy)
