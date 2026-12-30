@@ -93,13 +93,20 @@ checks also include inline review comments. Each repository keeps its latest
 100 entries. Activity that opens and closes between checks can be missed.
 This is an in-app feed without background polling or push notifications.
 
-Search **Inbox** by label or open an issue or pull request and tap **Labels**.
+Use the magnifier at the bottom right of **Inbox** to filter loaded items
+by title, number, author or label. Tap **×** to clear and collapse search.
+Open an issue or pull request and tap **Labels**.
 Tap a label to apply or remove it. To create one, enter its name in search,
 choose **Create repository label**, then tap the new label to apply it.
 
 ## Review a change
 
-Open a pull or merge request in **Inbox**. The overview renders Markdown.
+In **Inbox → Pull requests**, use the title bar menu to choose **Open**,
+**Closed** or **Merged**. Closed excludes merged pull requests. Green and
+red counts show lines added and removed when available. Touch and hold a
+pull request to preview the description, edit its title or manage labels.
+
+Tap a pull or merge request to open it. The overview renders Markdown.
 Tap **Edit** beside a description or comment to switch between source and
 preview. Server permissions determine which edits you can save. Read-only
 entries offer **Source**.
@@ -117,7 +124,7 @@ GitHub and Gitea support grouped review submissions.
 
 ## Manage issues and advisories
 
-Use the archive button to switch between open and closed issues. You can
+Use the title bar menu to switch between open and closed issues. You can
 create, edit, comment, close and reopen them. Search filters the loaded pages.
 
 GitHub **Advisories** lists repository advisories. Create private drafts
