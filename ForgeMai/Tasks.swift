@@ -46,7 +46,7 @@ struct TaskComposer: View {
         VStack(alignment: .leading, spacing: 12) {
           Label(project.hostName, systemImage: "desktopcomputer").font(.headline)
           Text(project.cwd).font(.caption.monospaced()).foregroundStyle(.secondary)
-          Text("Continue this chat later in Tasks → ForgeMai runs.").font(.footnote).foregroundStyle(.secondary)
+          Text("Open Chats to continue a previous conversation.").font(.footnote).foregroundStyle(.secondary)
           if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
           Spacer()
           HStack(alignment: .bottom) {
@@ -157,10 +157,10 @@ struct Tasks: View {
   var body: some View {
     List {
       Section {
-        if !desk.runs.contains(where: { $0.record.project == project.id }) {
+        if !desk.runs.contains(where: { $0.record.project == project.id && !$0.record.prompt.isEmpty }) {
           Text("No runs yet. Tap + to start a task.").foregroundStyle(.secondary)
         }
-        ForEach(desk.runs.filter { $0.record.project == project.id &&
+        ForEach(desk.runs.filter { $0.record.project == project.id && !$0.record.prompt.isEmpty &&
           (filter.isEmpty || $0.record.title.localizedCaseInsensitiveContains(filter)) }) { run in
           NavigationLink { RunDetail(project: project, run: run) } label: {
             VStack(alignment: .leading, spacing: 5) {

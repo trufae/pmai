@@ -21,7 +21,7 @@ extension Desk {
     }
     for run in runs {
       let task = run.record
-      guard [.done, .failed, .stopped, .interrupted].contains(task.state),
+      guard !task.prompt.isEmpty, [.done, .failed, .stopped, .interrupted].contains(task.state),
         let project = projects.first(where: { $0.id == task.project }) else { continue }
       let agent = task.agent ?? (project.hostName.isEmpty ? "Agent" : project.hostName)
       entries.append(Notice(id: task.id, project: project, date: task.updated,

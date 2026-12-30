@@ -353,6 +353,9 @@ struct Home: View {
             NavigationStack { Inbox(project: project) }.id(project)
           }
         }
+        Tab("Chats", systemImage: "bubble.left.and.bubble.right", value: 5) {
+          NavigationStack { Chats(project: project) }.id(project.id)
+        }
         Tab("Tasks", systemImage: "checklist", value: 1) {
           NavigationStack { Tasks(project: project) }.id(project)
         }.badge(desk.runs.filter { $0.record.project == project.id && ($0.permission != nil || desk.pending($0).waiting) }.count)
