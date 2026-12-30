@@ -6,9 +6,18 @@ and run it. For an unsigned simulator build use `make build SCHEME=ForgeMai`.
 Device builds need a signing team and a provisioning profile for
 `io.github.trufae.forgemai` with the `group.io.github.trufae.mai` App Group.
 
+## Switch between views
+
+Swipe left from **Inbox** or a PR overview to **Code**, then left from the
+file list or a source file in reading mode to **Chats**. Swipe right to
+return. Start away from the screen edge to avoid the Back gesture. Use
+the bottom tabs while editing or scrolling a wide diff. Pull down to
+refresh the inbox or discussion. Tap the project title on a main tab to
+switch among pinned, active and recent projects.
+
 ## Projects and connections
 
-Open **Settings → Connections** to manage machines and accounts. Use the project title to see pinned and recent projects. Search by name, machine
+Open **Settings → Connections** to manage machines and accounts. Search by name, machine
 or checkout path. Tap the pin next to a project to keep it at the top.
 Opening a project saves it locally. Browsing a connection does not import
 its whole list.
@@ -60,6 +69,15 @@ the prompt and attached text to the provider. Remote tasks use the host's
 models, files and tool permissions. Forge tokens stay on the phone. Remote
 tools that require forge access need their own workstation configuration.
 
+### AI in editors
+
+Tap **AI** beside the text to review it or suggest a rewrite. Choose a
+destination and check what you are sending, especially for private reports.
+The request includes the full field or file, its name and your instructions.
+A remote pmai session may use tools and retain history. A shared provider
+receives a text-only request. **Replace draft** applies the suggestion
+locally. Review your edits before saving, posting or sending.
+
 ## Notifications and labels
 
 **Alerts** shows agent results from ForgeMai tasks across saved projects.
@@ -79,7 +97,12 @@ choose **Create repository label**, then tap the new label to apply it.
 
 ## Review a change
 
-Open a pull or merge request in **Inbox → Diff**. Filter files, collapse
+Open a pull or merge request in **Inbox**. The overview renders Markdown.
+Tap **Edit** beside a description or comment to switch between source and
+preview. Server permissions determine which edits you can save. Read-only
+entries offer **Source**.
+
+Choose **Diff** to see additions in green and removals in red. Filter files, collapse
 sections, adjust the font or tap a source line to save a comment. **Ask pmai**
 attaches the patch. Inspect the result, then use **Use draft** to populate
 the review. Review drafts are local to the project, request and head commit.
@@ -103,7 +126,9 @@ Gitea omits this queue. Private reports have no automatic model actions.
 ## Work on code
 
 - **Code → Chat** starts a conversation in the displayed checkout, including
-  a selected worktree. Return to it in **Chats**.
+  a selected worktree. **Chats** lists local sessions and history reported
+  by the paired host for this repository and its worktrees. Search by title
+  or path and open a session to resume without sending the original prompt again.
 - **Tasks** separates chats, runs and drafts saved on this device from the
   connected machine’s pmai to-dos for the project. Changing a to-do updates
   the list on that machine. Start from a preset,
