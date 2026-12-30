@@ -54,43 +54,59 @@ private struct Chats: View {
       .sorted { $0.record.updated > $1.record.updated }
   }
 
-  private var remote: [ACPSessionInfo] {
-    let known = Set(local.compactMap { $0.record.sessionID?.lowercased() })
-    return sessions.filter { !known.contains($0.id.lowercased()) }
-      .sorted { ($0.updatedAt ?? .distantPast) > ($1.updatedAt ?? .distantPast) }
+  private struct Conversation: Identifiable {
+    let run: CodingRun?
+    let info: ACPSessionInfo
+    var id: String { info.id.lowercased() }
+    var pinned: Bool { info.isPinned == true }
+  }
+
+  @State private var deletion: Conversation?
+  @State private var managing: String?
+  @State private var revision = UUID()
+
+  private var conversations: [Conversation] {
+    var seen = Set<String>()
+    let pinned = Set(sessions.filter { $0.isPinned == true }.map { $0.id.lowercased() })
+    var rows = [Conversation]()
+    for run in local {
+      let record = run.record
+      let id = record.sessionID ?? record.id.uuidString
+      guard seen.insert(id.lowercased()).inserted else { continue }
+      let info = ACPSessionInfo(sessionID: id, cwd: record.cwd, title: record.title,
+        updatedAt: record.updated, isPinned: pinned.contains(id.lowercased()))
+      rows.append(Conversation(run: run, info: info))
+    }
+    for info in sessions where seen.insert(info.id.lowercased()).inserted {
+      rows.append(Conversation(run: nil, info: info))
+    }
+    return rows.sorted {
+      if $0.pinned != $1.pinned { return $0.pinned }
+      return ($0.info.updatedAt ?? .distantPast) > ($1.info.updatedAt ?? .distantPast)
+    }
   }
 
   var body: some View {
+    let all = conversations
     List {
       if !failure.isEmpty { Text(failure).foregroundStyle(.secondary) }
-      let here = local.filter { matches($0.record.title) }
-      let elsewhere = remote.filter { matches($0.title) }
-      if !query.isEmpty && here.isEmpty && elsewhere.isEmpty && !loading && failure.isEmpty {
+      let visible = all.filter { matches($0.info.title) }
+      if !query.isEmpty && visible.isEmpty && !loading && failure.isEmpty {
         ContentUnavailableView.search(text: query).listRowSeparator(.hidden)
       }
-      if !here.isEmpty {
-        Section {
-          ForEach(here) { run in
-            NavigationLink {
-              RunDetail(project: project, run: run).workspaceSwipes(.chats)
-            } label: { row(run.record.title, run.record.updated, status(run)) }
+      ForEach(visible) { chat in
+        NavigationLink {
+          if let run = chat.run {
+            RunDetail(project: project, run: run).workspaceSwipes(.chats)
+          } else {
+            SavedChat(project: project, session: chat.info)
           }
-        } header: {
-          if !elsewhere.isEmpty { Text("ForgeMai") }
+        } label: {
+          row(chat)
         }
+        .contextMenu { actions(chat) }
       }
-      if !elsewhere.isEmpty {
-        Section {
-          ForEach(elsewhere) { session in
-            NavigationLink(value: session.id) {
-              row(session.title, session.updatedAt, remoteStatus(session.id))
-            }
-          }
-        } header: {
-          if !here.isEmpty { Text(project.hostName) }
-        }
-      }
-      if query.isEmpty && !offline && !loading && failure.isEmpty && here.isEmpty && elsewhere.isEmpty {
+      if query.isEmpty && !offline && !loading && failure.isEmpty && all.isEmpty {
         ContentUnavailableView {
           Label("Project chats", systemImage: "bubble.left.and.bubble.right")
         } description: {
@@ -103,16 +119,20 @@ private struct Chats: View {
       }
     }
     .listStyle(.plain)
-    .navigationDestination(for: String.self) { id in
-      if let session = sessions.first(where: { $0.id == id }) {
-        SavedChat(project: project, session: session)
+    .confirmationDialog("Delete conversation?", isPresented: Binding(
+      get: { deletion != nil }, set: { if !$0 { deletion = nil } }),
+      titleVisibility: .visible, presenting: deletion) { chat in
+        Button("Delete conversation", role: .destructive) { manage(chat, .delete) }
+      } message: { chat in
+        Text(project.hostName.isEmpty
+          ? "Remove “\(chat.info.title)” and its local task from this device?"
+          : "Delete “\(chat.info.title)” from \(project.hostName) for all devices and remove its local task?")
       }
-    }
     .syncing(loading && !offline)
     .offlineIndicator(offline) { await load(silent: true) }
     .bottomSearch(text: $query, prompt: "Search conversations")
     .toolbar {
-      if !project.hostName.isEmpty && (!local.isEmpty || !remote.isEmpty || offline || !failure.isEmpty) {
+      if !project.hostName.isEmpty && (!all.isEmpty || offline || !failure.isEmpty) {
         Button("New chat", systemImage: "square.and.pencil") { composing = true }
       }
     }
@@ -143,19 +163,72 @@ private struct Chats: View {
     return run.record.state
   }
 
-  private func row(_ title: String, _ date: Date?, _ state: CodingTask.State?) -> some View {
-    VStack(alignment: .leading, spacing: 5) {
-      Text(title).font(.headline).lineLimit(2)
+  private func row(_ chat: Conversation) -> some View {
+    let state = chat.run.map(status) ?? remoteStatus(chat.id)
+    return VStack(alignment: .leading, spacing: 5) {
+      HStack {
+        if chat.pinned { Image(systemName: "pin.fill").font(.caption).accessibilityLabel("Pinned") }
+        Text(chat.info.title).font(.headline).lineLimit(2)
+      }
       HStack {
         RunStatus(state: state, chat: true)
         Spacer()
-        if let date { RelativeTime(date: date) }
+        if let date = chat.info.updatedAt { RelativeTime(date: date) }
       }.font(.caption).foregroundStyle(.secondary)
     }
   }
 
+  private func inUse(_ chat: Conversation) -> Bool {
+    remoteStatus(chat.id) == .running || local.contains {
+      ($0.id == chat.run?.id || $0.record.sessionID?.lowercased() == chat.id) &&
+        ($0.busy || $0.remoteActive || $0.permission != nil || desk.pending($0).waiting)
+    }
+  }
+
+  @ViewBuilder private func actions(_ chat: Conversation) -> some View {
+    if !project.hostName.isEmpty {
+      Button(chat.pinned ? "Unpin" : "Pin", systemImage: chat.pinned ? "pin.slash" : "pin") {
+        manage(chat, chat.pinned ? .unpin : .pin)
+      }.disabled(managing != nil || inUse(chat))
+    }
+    Button("Copy title", systemImage: "doc.on.doc") { UIPasteboard.general.string = chat.info.title }
+    if let run = chat.run, !run.record.result.isEmpty {
+      Button("Copy result", systemImage: "doc.on.clipboard") { UIPasteboard.general.string = run.record.result }
+    }
+    Divider()
+    Button("Delete conversation", systemImage: "trash", role: .destructive) {
+      deletion = chat
+    }.disabled(managing != nil || inUse(chat))
+  }
+
+  private func manage(_ chat: Conversation, _ action: ACPSessionAction) {
+    guard managing == nil, !inUse(chat) else { return }
+    managing = chat.id
+    revision = UUID()
+    Task {
+      defer { managing = nil }
+      do {
+        if !project.hostName.isEmpty {
+          let connection = try await desk.host(project).workspace()
+          defer { Task { await connection.close() } }
+          guard case .remote(let client, _) = connection else { throw JSONRPCError.invalidParams("Requires a pmai host.") }
+          let updated = try await client.manageSession(chat.info.id, cwd: chat.info.cwd, action: action)
+          sessions.removeAll { $0.id.lowercased() == chat.id }
+          if let updated, action != .delete { sessions.append(updated) }
+        }
+        if action == .delete {
+          for run in local where run.id == chat.run?.id || run.record.sessionID?.lowercased() == chat.id {
+            desk.forget(run)
+          }
+        }
+        failure = ""
+      } catch { desk.failure = error.localizedDescription }
+    }
+  }
+
   private func load(silent: Bool = false) async {
-    guard !checking, !project.hostName.isEmpty else { return }
+    guard !checking, managing == nil, !project.hostName.isEmpty else { return }
+    let request = revision
     checking = true
     loading = !silent
     defer { loading = false; checking = false }
@@ -163,16 +236,19 @@ private struct Chats: View {
       let connection = try await desk.host(project).workspace()
       defer { Task { await connection.close() } }
       if let git = try await connection.gitContext(includeConversations: true), git.repository != nil {
+        guard request == revision else { return }
         activeIDs = git.activeAgents.map { Set($0.map { $0.conversationID.lowercased() }) }
         sessions = git.conversations.filter { sameFolder($0.cwd) }
       } else if case .remote(let client, _) = connection {
+        let result = try await client.workspace()?.sessions ?? []
+        guard request == revision else { return }
         activeIDs = nil
-        sessions = try await client.workspace()?.sessions.filter { sameFolder($0.cwd) } ?? []
+        sessions = result.filter { sameFolder($0.cwd) }
       }
       failure = ""
       offline = false
     } catch {
-      guard !Task.isCancelled else { return }
+      guard !Task.isCancelled, request == revision else { return }
       offline = connectionLost(error)
       if !offline { activeIDs = nil }
       failure = offline ? "" : error.localizedDescription
