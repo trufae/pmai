@@ -65,7 +65,7 @@ struct Workspace: View {
           }.tag(Page.commits)
           Files(connection: connection, project: scoped, path: cwd, repository: repo)
             .tag(Page.files)
-          Changes(connection: connection, project: scoped, repository: repo)
+          Changes(connection: connection, project: scoped, repository: repo, more: workspaceActions(connection))
             .tag(Page.changes)
         }
         .tabViewStyle(.page(indexDisplayMode: .never))
@@ -81,13 +81,8 @@ struct Workspace: View {
       if let connection {
         if page == .files {
           Button("Worktrees", systemImage: "arrow.triangle.branch") { choosingTree = true }
-        } else {
-          Menu("Workspace actions", systemImage: "ellipsis.circle") {
-            Button("Worktrees", systemImage: "arrow.triangle.branch") { choosingTree = true }
-            if case .remote = connection {
-              Button("Terminal", systemImage: "terminal") { terminal = true }
-            }
-          }
+        } else if page == .commits {
+          workspaceActions(connection)
         }
       }
     }
@@ -169,6 +164,10 @@ struct Workspace: View {
         }
       } catch { if !Task.isCancelled { failure = error.localizedDescription } }
     }
+  }
+
+  private func workspaceActions(_ connection: WorkspaceConnection) -> WorkspaceActions {
+    WorkspaceActions(connection: connection, choosingTree: $choosingTree, terminal: $terminal)
   }
 
   // Older pmai versions lack origin metadata. Return only owner/name from the host.
@@ -318,12 +317,28 @@ struct Editor: View {
   }
 }
 
+private struct WorkspaceActions: View {
+  let connection: WorkspaceConnection
+  @Binding var choosingTree: Bool
+  @Binding var terminal: Bool
+
+  var body: some View {
+    Menu("Workspace actions", systemImage: "ellipsis.circle") {
+      Button("Worktrees", systemImage: "arrow.triangle.branch") { choosingTree = true }
+      if case .remote = connection {
+        Button("Terminal", systemImage: "terminal") { terminal = true }
+      }
+    }
+  }
+}
+
 private struct Changes: View {
   @Environment(Desk.self) private var desk
   let connection: WorkspaceConnection
   let project: Project
   var commit: WorkspaceGitCommit? = nil
   var repository: WorkspaceGitRepository? = nil
+  var more: WorkspaceActions? = nil
   @State private var changes: WorkspaceChanges?
   @State private var offline = false
   @State private var failure = ""
@@ -354,6 +369,7 @@ private struct Changes: View {
         if let commit, let url = project.commitURL(commit.id) { ShareLink(item: url) }
         Button("Review with pmai", systemImage: "sparkles") { task = true }
           .disabled(changes?.files.isEmpty != false)
+        more
       }
     }
     .refreshable { await load() }
