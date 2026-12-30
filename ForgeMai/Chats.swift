@@ -76,10 +76,10 @@ struct Chats: View {
     }
     .sheet(isPresented: $composing) { TaskComposer(project: project, title: "", chat: true) }
     .task {
-      await load()
-      while !Task.isCancelled && activeIDs != nil {
+      await load(silent: !sessions.isEmpty || !local.isEmpty)
+      while !Task.isCancelled && (activeIDs != nil || offline) {
         do { try await Task.sleep(for: .seconds(30)) } catch { return }
-        await load(silent: true)
+        if !offline { await load(silent: true) }
       }
     }
     .refreshable { await load() }
@@ -96,7 +96,7 @@ struct Chats: View {
 
   private func status(_ run: CodingRun) -> CodingTask.State {
     if run.permission != nil || desk.pending(run).waiting { return .waiting }
-    if run.busy || run.remoteActive { return .running }
+    if run.busy || (run.following && run.remoteActive) { return .running }
     if let id = run.record.sessionID, remoteStatus(id) == .running { return .running }
     return run.record.state
   }
@@ -139,8 +139,8 @@ struct Chats: View {
       offline = false
     } catch {
       guard !Task.isCancelled else { return }
-      activeIDs = nil
       offline = connectionLost(error)
+      if !offline { activeIDs = nil }
       failure = offline ? "" : error.localizedDescription
     }
   }

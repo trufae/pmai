@@ -305,7 +305,7 @@ struct RunDetail: View {
   @State private var followFailure = ""
 
   private var watchedID: String? {
-    phase == .active && !run.busy && !project.hostName.isEmpty ? run.record.sessionID : nil
+    phase != .background && !run.busy && !project.hostName.isEmpty ? run.record.sessionID : nil
   }
 
   var body: some View {
@@ -372,6 +372,7 @@ struct RunDetail: View {
         }
       } label: { Label("Conversation actions", systemImage: "ellipsis.circle") }
     }
+    .offlineIndicator(retrying && !run.following && !run.busy)
     .task(id: watchedID) {
       guard watchedID != nil else { return }
       var delay = 2
@@ -411,9 +412,6 @@ struct RunDetail: View {
           .foregroundStyle(.green).frame(maxWidth: .infinity).padding().background(.bar)
       } else if !project.hostName.isEmpty {
         VStack {
-          if retrying && !run.following {
-            Label("Offline", systemImage: "wifi.slash").font(.caption).foregroundStyle(.orange)
-          }
           if !followFailure.isEmpty { Text(followFailure).font(.caption).foregroundStyle(.red) }
           ChatControls(project: project, cwd: run.record.cwd, runID: run.id,
             sessionID: run.record.sessionID, options: run.options) { id, options in

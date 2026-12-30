@@ -41,6 +41,8 @@ public struct CodingTask: Codable, Identifiable, Sendable {
   public private(set) var busy = false
   public private(set) var remoteActive = false
   public private(set) var following = false
+  @ObservationIgnored private var restoring = false
+  @ObservationIgnored private var replay: [ACPConversationMessage] = []
   @ObservationIgnored private var watcher: UUID?
   @ObservationIgnored private var attemptedRestore = false
   public private(set) var options: [RemoteSessionOption] = []
@@ -117,7 +119,14 @@ public struct CodingTask: Codable, Identifiable, Sendable {
   private func receive(_ update: JSONValue) {
     guard let object = update.objectValue, object["sessionUpdate"]?.stringValue == "_pmai/session_state",
       let running = object["running"]?.boolValue else {
-      ACPConversationTranscript.apply(update, to: &transcript)
+      if restoring {
+        if update.objectValue?["sessionUpdate"]?.stringValue == "_pmai/message_snapshot" {
+          replay = transcript
+        }
+        ACPConversationTranscript.apply(update, to: &replay)
+      } else {
+        ACPConversationTranscript.apply(update, to: &transcript)
+      }
       return
     }
     runningOnHost = running
@@ -141,7 +150,7 @@ public struct CodingTask: Codable, Identifiable, Sendable {
     let token = UUID()
     watcher = token
     defer {
-      if watcher == token { watcher = nil; remoteActive = false; following = false }
+      if watcher == token { watcher = nil; following = false }
     }
     let connection = try host.workspace(cwd: record.cwd)
     defer { Task { await connection.close() } }
@@ -156,8 +165,12 @@ public struct CodingTask: Codable, Identifiable, Sendable {
         guard watcher == token, !busy else { return }
         guard let response else { break }
         if !following { following = true }
+        let fields = response.objectValue
+        if fields?["checkpoint"]?.stringValue == feed.checkpoint,
+          fields?["cursor"]?.stringValue == feed.cursor,
+          fields?["snapshot"] == nil, fields?["updates"]?.arrayValue?.isEmpty != false { continue }
         feed.apply(response, to: &transcript)
-        remoteActive = feed.running
+        if remoteActive != feed.running { remoteActive = feed.running }
         if !feed.running {
           if let reply = transcript.last(where: { $0.role == "assistant" }), record.result != reply.text {
             record.result = reply.text
@@ -171,6 +184,7 @@ public struct CodingTask: Codable, Identifiable, Sendable {
         }
       }
     }
+    if watcher == token && !Task.isCancelled { remoteActive = false }
     // Older hosts can still restore saved history through session/load.
     if !Task.isCancelled, watcher == token, transcript.isEmpty, !attemptedRestore {
       attemptedRestore = true
@@ -204,7 +218,8 @@ public struct CodingTask: Codable, Identifiable, Sendable {
           save()
         }
         try Task.checkCancellation()
-        transcript = []
+        // Keep the old transcript visible while session/load replays history.
+        restoring = !transcript.isEmpty
         let session = try host.makeSession(cwd: record.cwd, sessionID: record.sessionID, resumeID: id.uuidString,
           onUpdate: { [weak self] update in await self?.receive(update) },
           onQuestion: onQuestion,
@@ -212,6 +227,9 @@ public struct CodingTask: Codable, Identifiable, Sendable {
           onDisconnect: { [weak self] in await self?.detached() })
         client = session
         record.sessionID = try await session.connect()
+        if !replay.isEmpty { transcript = replay }
+        restoring = false
+        replay = []
         save()
         options = try await session.configurationOptions()
         try Task.checkCancellation()
@@ -241,6 +259,8 @@ public struct CodingTask: Codable, Identifiable, Sendable {
         if !Task.isCancelled { record.failure = error.localizedDescription }
         mark(Task.isCancelled ? .stopped : (runningOnHost ? .interrupted : .failed))
       }
+      restoring = false
+      replay = []
       await client?.disconnect()
       detached()
       client = nil
