@@ -53,11 +53,15 @@ struct PullActions: View {
       } else if let base = item.baseBranch, item.revision != nil {
         VStack(alignment: .leading, spacing: 14) {
           HStack(spacing: 10) {
+            Picker("Merge method", selection: $method) {
+              Text("Squash").tag(PullMergeMethod.squash)
+              Text("Rebase").tag(PullMergeMethod.rebase)
+            }.labelsHidden().pickerStyle(.menu).fixedSize().disabled(generating)
             Button {
               proposedMessage = message.wrappedValue
               confirming = true
             } label: {
-              Text("Merge into \(base)").font(.headline).lineLimit(2)
+              Text(base == "main" || base == "master" ? "Merge" : "Merge into \(base)").font(.headline).lineLimit(2)
                 .frame(maxWidth: .infinity, minHeight: 34)
             }
             .buttonStyle(.borderedProminent).tint(.blue)
@@ -72,10 +76,6 @@ struct PullActions: View {
                 Text("Using the gh account on \(project.hostName).")
               }
             }
-            Picker("Merge method", selection: $method) {
-              Text("Squash").tag(PullMergeMethod.squash)
-              Text("Rebase").tag(PullMergeMethod.rebase)
-            }.labelsHidden().pickerStyle(.menu).fixedSize().disabled(generating)
           }
           if method == .squash {
             TextField("Commit message", text: message, axis: .vertical)
