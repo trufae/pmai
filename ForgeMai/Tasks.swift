@@ -216,6 +216,9 @@ struct RunDetail: View {
       Section {
         LabeledContent(run.record.state.rawValue, value: project.hostName)
         Text(run.record.cwd).font(.caption.monospaced()).textSelection(.enabled)
+        if !project.hostName.isEmpty {
+          NavigationLink("Open checkout") { Workspace(project: project, checkout: run.record.cwd) }
+        }
         if let failure = run.record.failure { Text(failure).foregroundStyle(.red) }
         if run.busy {
           Button("Stop task", role: .destructive) { run.stop() }

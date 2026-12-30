@@ -145,6 +145,9 @@ struct Home: View {
         Tab("Tasks", systemImage: "checklist", value: 1) {
           NavigationStack { Tasks(project: project) }.id(project)
         }.badge(desk.runs.filter { $0.record.project == project.id && $0.permission != nil }.count)
+        Tab("Code", systemImage: "chevron.left.forwardslash.chevron.right", value: 2) {
+          NavigationStack { Workspace(project: project) }.id(project)
+        }
       }
       Tab("Projects", systemImage: "folder", value: 3) {
         NavigationStack { Projects() }
