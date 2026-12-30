@@ -100,7 +100,10 @@ enum OpenAIProxy {
         }
       }
       #if canImport(AVFoundation)
-        ids += ["system-stt", "system-tts"]
+        #if !os(iOS)
+          ids.append("system-stt")
+        #endif
+        ids.append("system-tts")
       #endif
       return .json(
         .object([
@@ -166,7 +169,7 @@ enum OpenAIProxy {
         let file = form.parts.first(where: { $0.name == "file" }),
         !file.data.isEmpty
       else { throw AudioAPIError.invalidRequest("Transcription requires model and file fields.") }
-      #if canImport(AVFoundation)
+      #if canImport(AVFoundation) && !os(iOS)
         if selection == "system-stt" {
           let format = form.field("response_format") ?? "json"
           guard ["json", "text"].contains(format), form.field("stream") != "true" else {

@@ -2,7 +2,9 @@ import Foundation
 
 #if canImport(AVFoundation)
   @preconcurrency import AVFoundation
-  @preconcurrency import Speech
+  #if !os(iOS)
+    @preconcurrency import Speech
+  #endif
 
   /// Device voices are rendered to audio buffers, without playing on the host.
   @MainActor
@@ -86,6 +88,7 @@ import Foundation
       return data
     }
 
+    #if !os(iOS)
     /// The CLI's Apple Speech backend requires an installed on-device recognizer.
     /// iOS hosts use their existing AudioTranscriptionService and privacy policy.
     public static func transcribe(file: URL, language: String?) async throws -> String {
@@ -120,6 +123,7 @@ import Foundation
         state.finish(.failure(CancellationError()))
       }
     }
+    #endif
   }
 
   @MainActor
@@ -127,6 +131,7 @@ import Foundation
     let synthesizer = AVSpeechSynthesizer()
   }
 
+  #if !os(iOS)
   private final class SpeechRecognitionState: @unchecked Sendable {
     let lock = NSLock()
     var task: SFSpeechRecognitionTask?
@@ -160,6 +165,7 @@ import Foundation
       pending?.1?.cancel()
     }
   }
+  #endif
 
   private final class SpeechPCMEncoder: @unchecked Sendable {
     private let lock = NSLock()
