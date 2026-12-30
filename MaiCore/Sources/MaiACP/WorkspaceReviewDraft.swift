@@ -79,20 +79,28 @@ public struct WorkspaceReviewDraft: Identifiable, Sendable {
     self.isPosted = isPosted
   }
 
-  public static func onHost(_ connection: WorkspaceConnection) async throws -> [Self] {
+  public static func onHost(_ connection: WorkspaceConnection, required: Bool = false) async throws -> [Self] {
     struct HostDraft: Decodable {
       let url: String
       let body: String
       let updated: Double
     }
     let data = try await WorkspaceCommandOutput.read("""
-      if command -v gsadv >/dev/null 2>&1 &&
-        gsadv --help | grep -q '^  review-drafts ' &&
-        git rev-parse --is-inside-work-tree >/dev/null 2>&1
-      then
-        gsadv review-drafts
+      export PATH="$PATH:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin"
+      if ! command -v gsadv >/dev/null 2>&1; then
+        printf 'missing-gsadv'
+      elif ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+        printf 'missing-checkout'
+      else
+        gsadv review-drafts --json
       fi
       """, on: connection)
+    if data == Data("missing-gsadv".utf8) || data == Data("missing-checkout".utf8) {
+      guard required else { return [] }
+      throw WorkspaceFileError(data == Data("missing-gsadv".utf8)
+        ? "Install gsadv on the pmai host or add it to the host’s PATH."
+        : "The linked folder is not a Git checkout. Check the project’s remote path.")
+    }
     guard !data.isEmpty else { return [] }
     let drafts = try JSONDecoder().decode([HostDraft].self, from: data)
     return drafts.enumerated().compactMap { index, draft in

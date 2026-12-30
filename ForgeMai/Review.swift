@@ -22,6 +22,8 @@ struct Review<Overview: View, More: View>: View {
   }
   @State private var draft = Draft()
   @State private var edited: Annotation?
+  @State private var importing = false
+  @State private var importError = ""
   private var verdict: Verdict {
     draft.decision.flatMap(Verdict.init(rawValue:)) ?? .comment
   }
@@ -160,7 +162,9 @@ struct Review<Overview: View, More: View>: View {
       }
       TicketConversations(project: project, item: item, use: append)
       if !project.hostName.isEmpty {
-        Button("Import review from gsadv", systemImage: "square.and.arrow.down") { importDraft() }
+        Button(importing ? "Importing…" : "Import from gsadv", systemImage: "square.and.arrow.down") { importDraft() }
+          .disabled(importing)
+        if !importError.isEmpty { Text(importError).font(.footnote).foregroundStyle(.secondary) }
       }
     }
     .contentMargins(.top, 0, for: .scrollContent)
@@ -213,18 +217,26 @@ struct Review<Overview: View, More: View>: View {
   }
 
   private func importDraft() {
+    guard !importing else { return }
+    importing = true
+    importError = ""
     Task {
+      defer { importing = false }
       do {
         let connection = try await desk.host(project).workspace()
         defer { Task { await connection.close() } }
-        let drafts = try await WorkspaceReviewDraft.onHost(connection)
-        guard let entry = drafts.first(where: { $0.target.url == item.url }) else {
-          failure = "No matching gsadv draft on this host."
+        let drafts = try await WorkspaceReviewDraft.onHost(connection, required: true)
+        let path = project.kind == .gitlab ? "-/merge_requests" : "pull"
+        let target = WorkspaceReviewTarget("\(project.server)/\(project.repo)/\(path)/\(item.id)")
+          ?? item.url.flatMap { WorkspaceReviewTarget($0.absoluteString) }
+        guard let target, let entry = drafts.filter({ $0.target == target && !$0.isPosted })
+          .max(by: { $0.date < $1.date }) else {
+          importError = "No unposted gsadv review for \(project.repo) #\(item.id) on \(project.hostName)."
           return
         }
-        append(entry.text)
-        failure = ""
-      } catch { failure = error.localizedDescription }
+        if !draft.text.contains(entry.text) { append(entry.text) }
+        else { importError = "This review is already in your draft." }
+      } catch { importError = error.localizedDescription }
     }
   }
 
