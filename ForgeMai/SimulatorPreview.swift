@@ -1,5 +1,7 @@
 #if DEBUG && targetEnvironment(simulator)
 import Foundation
+import MaiACP
+import MaiStandardTools
 import MaiCoding
 import MaiForge
 import SwiftUI
@@ -84,6 +86,56 @@ struct PreviewReview: View {
           .navigationTitle(ticket.title).navigationBarTitleDisplayMode(.inline)
       } else {
         ProgressView().task { ticket = try? await SimulatorPreview.forge().list(.pulls).items.first }
+      }
+    }
+  }
+}
+
+struct PreviewCode: View {
+  @State private var file: URL?
+  @State private var failure = ""
+
+  var body: some View {
+    NavigationStack {
+      if let file {
+        let files = MaiWorkspaceFiles(configuration: .init(rootURL: file.deletingLastPathComponent()))
+        Editor(connection: .local(files),
+          project: SimulatorPreview.project, path: file.path, writable: true, line: 12)
+      } else {
+        Text(failure.isEmpty ? "Loading…" : failure).task {
+          do {
+            let path = URL.temporaryDirectory.resolvingSymlinksInPath().appending(path: "Editor.swift")
+            let code = """
+              import Foundation
+
+              final class Editor {
+                var document: File?
+                var cursor = 0
+                var positions: [UUID: Int] = [:]
+
+                func open(_ file: File) {
+                  let saved = positions[file.id]
+                  document = file
+                  cursor = saved ?? 0
+                  if cursor > file.length {
+                    cursor = file.length
+                  }
+                  reveal(cursor)
+                }
+
+                func close() {
+                  if let file = document {
+                    positions[file.id] = cursor
+                  }
+                  document = nil
+                  cursor = 0
+                }
+              }
+              """
+            try code.write(to: path, atomically: true, encoding: .utf8)
+            file = path
+          } catch { failure = error.localizedDescription }
+        }
       }
     }
   }

@@ -12,7 +12,7 @@ test -n "$device"
 mkdir -p "$out"
 xcrun simctl bootstatus "$device" -b
 xcrun simctl install "$device" "$app"
-for screen in inbox review tasks; do
+for screen in inbox review tasks code prompt advisory project; do
   SIMCTL_CHILD_FORGEMAI_PREVIEW="$screen" xcrun simctl launch --terminate-running-process "$device" io.github.trufae.forgemai
   sleep 4
   xcrun simctl io "$device" screenshot "$out/$screen.png"

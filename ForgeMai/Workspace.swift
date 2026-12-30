@@ -153,7 +153,7 @@ private struct Files: View {
   }
 }
 
-private struct Editor: View {
+struct Editor: View {
   let connection: WorkspaceConnection
   let project: Project
   let path: String

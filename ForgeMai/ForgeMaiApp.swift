@@ -149,8 +149,17 @@ struct Credentials: Codable {
       #if DEBUG && targetEnvironment(simulator)
       if let preview = SimulatorPreview.screen {
         Group {
-          if preview == "review" { PreviewReview() }
-          else { Home() }
+          switch preview {
+          case "review": PreviewReview()
+          case "code": PreviewCode()
+          case "advisory":
+            TicketForm(project: SimulatorPreview.project, board: .advisories, item: nil) { _ in }
+          case "project": ProjectForm()
+          case "prompt":
+            TaskComposer(project: Project(repo: "example/editor", cwd: "/src/editor", hostName: "Studio"),
+              title: "Keep the cursor visible when switching files", source: SimulatorPreview.diff, initial: .review)
+          default: Home()
+          }
         }.environment(desk).allowsHitTesting(false)
       } else { root }
       #else
