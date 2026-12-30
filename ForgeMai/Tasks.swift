@@ -158,6 +158,7 @@ struct Tasks: View {
   @State private var filter = ""
   @State private var todo = ""
   @State private var todos: ACPWorkspaceTodos?
+  @State private var deletion: ACPWorkspaceTodoRequest?
   @State private var todoError = ""
   @State private var busy = false
 
@@ -202,13 +203,28 @@ struct Tasks: View {
             ForEach(Array(todos.items.enumerated()).filter {
               filter.isEmpty || $0.element.title.localizedCaseInsensitiveContains(filter)
             }, id: \.element.id) { index, item in
+              let toggle = ACPWorkspaceTodoRequest(.setDone, index: index, isDone: !item.isDone, revision: todos.revision)
+              let remove = ACPWorkspaceTodoRequest(.delete, index: index, revision: todos.revision)
               HStack {
                 Button(item.title, systemImage: item.isDone ? "checkmark.circle.fill" : "circle") {
-                  update(.init(.setDone, index: index, isDone: !item.isDone, revision: todos.revision))
+                  update(toggle)
                 }.buttonStyle(.plain).disabled(!todos.canEdit)
                 Spacer()
                 Button("Run", systemImage: "play.fill") { filter = ""; pending = item.title }
                   .labelStyle(.iconOnly).buttonStyle(.borderless)
+              }
+              .contentShape(Rectangle())
+              .swipeActions {
+                if todos.canEdit { deleteTodo(remove) }
+              }
+              .contextMenu {
+                Button("Run", systemImage: "play.fill") { filter = ""; pending = item.title }
+                Button("Copy title", systemImage: "doc.on.doc") { UIPasteboard.general.string = item.title }
+                if todos.canEdit {
+                  Button(item.isDone ? "Mark incomplete" : "Mark complete",
+                    systemImage: item.isDone ? "circle" : "checkmark.circle") { update(toggle) }
+                  deleteTodo(remove)
+                }
               }
             }
             if todos.canAdd {
@@ -231,6 +247,11 @@ struct Tasks: View {
       }
     }
     .navigationTitle(project.title).navigationBarTitleDisplayMode(.inline)
+    .confirmationDialog("Delete this to-do from \(project.hostName)?",
+      isPresented: Binding(get: { deletion != nil }, set: { if !$0 { deletion = nil } }),
+      titleVisibility: .visible, presenting: deletion) { request in
+        Button("Delete", role: .destructive) { update(request) }
+      }
     .bottomSearch(text: $filter, prompt: "Search runs and to-dos")
     .toolbar { Button("New task", systemImage: "plus") { adding = true } }
     .sheet(isPresented: $adding) { TaskComposer(project: project, title: "") }
@@ -239,6 +260,10 @@ struct Tasks: View {
     }
     .task { if !project.hostName.isEmpty { await perform(.init(.list)) } }
     .refreshable { if !project.hostName.isEmpty { await perform(.init(.list)) } }
+  }
+
+  private func deleteTodo(_ request: ACPWorkspaceTodoRequest) -> some View {
+    Button("Delete", systemImage: "trash", role: .destructive) { deletion = request }
   }
 
   @ViewBuilder private func runAction(_ run: CodingRun) -> some View {
