@@ -78,83 +78,25 @@ struct NotificationsView: View {
   private var projects: [Project] { desk.projects.filter { projectID == nil || $0.id == projectID } }
 
   var body: some View {
-    let entries = desk.notices.filter { entry in
-      category.includes(entry) && (projectID == nil || projectID == entry.project.id) && (!unread || !entry.read) &&
+    let matches = desk.notices.filter { entry in
+      (projectID == nil || projectID == entry.project.id) && (!unread || !entry.read) &&
         (query.isEmpty || entry.project.matches(query) || entry.message.localizedCaseInsensitiveContains(query)
           || title(entry).localizedCaseInsensitiveContains(query))
     }
+    let entries = matches.filter(category.includes)
     VStack {
       Picker("Notifications", selection: $category) {
         ForEach(Category.allCases, id: \.self) { tab in Text(tab.rawValue).tag(tab) }
       }.pickerStyle(.segmented).padding(.horizontal)
-      List {
-        ForEach(projects) { project in
-          if category == .releases, let message = releaseFailures[project.id] {
-            Text("\(project.title) · \(message)").font(.footnote).foregroundStyle(.red)
-          } else if category != .chats && category != .releases, let message = failures[project.id] {
-            Text("\(project.title) · \(message)").font(.footnote).foregroundStyle(.red)
-          }
-        }
-        if entries.isEmpty && !loading {
-          if !query.isEmpty {
-            ContentUnavailableView.search(text: query).listRowSeparator(.hidden)
-          } else if unread {
-            ContentUnavailableView {
-              Label("No unread alerts", systemImage: "checkmark.circle")
-            } actions: {
-              Button("Show all alerts") { unread = false }
-            }.listRowSeparator(.hidden)
-          } else {
-            ContentUnavailableView("No alerts yet", systemImage: "bell").listRowSeparator(.hidden)
-          }
-        }
-        ForEach(entries) { entry in
-          NavigationLink(value: entry.id) {
-            HStack(alignment: .center, spacing: 9) {
-              if entry.usesIcon {
-                Image(systemName: entry.icon)
-                  .font(.subheadline).foregroundStyle(.tint)
-                  .frame(width: 26, height: 26)
-                  .background(.tint.opacity(0.12), in: Circle())
-                  .accessibilityLabel(entry.run == nil ? "Release" : "Chat")
-              } else if let ticket = entry.ticket {
-                ContributorAvatar(project: entry.project, name: ticket.author, avatar: ticket.avatar)
-              } else if let author = entry.release?.author {
-                ContributorAvatar(project: entry.project, name: author.name, avatar: author.avatar_url)
-              }
-              VStack(alignment: .leading, spacing: 5) {
-                HStack {
-                  if !entry.read {
-                    Circle().fill(.tint).frame(width: 7, height: 7).accessibilityLabel("Unread")
-                  }
-                  if projectID == nil { Text(entry.project.title).lineLimit(1) }
-                  else { Text(entry.message).lineLimit(1) }
-                  Spacer()
-                  RelativeTime(date: entry.date)
-                }.font(.caption).foregroundStyle(.secondary)
-                Text(title(entry)).font(.headline).lineLimit(2)
-                if projectID == nil {
-                  Group {
-                    if entry.usesIcon {
-                      Text(entry.message)
-                    } else { Label(entry.message, systemImage: entry.icon) }
-                  }.font(.caption).foregroundStyle(.secondary)
-                }
-              }.padding(.vertical, 3)
-            }
-          }
-          .markedRow(desk.marks(for: entry.project)[entry.markKey])
-          .contextMenu {
-            ItemMarkMenu(project: entry.project, key: entry.markKey, allowsPin: false)
-            Button(entry.read ? "Mark as unread" : "Mark as read", systemImage: entry.read ? "envelope" : "envelope.open") {
-              desk.markRead([entry], read: !entry.read)
-            }
-          }
+        .subtabSwipes($category, in: Category.allCases)
+      TabView(selection: $category) {
+        ForEach(Category.allCases, id: \.self) { tab in
+          alerts(tab, entries: tab == category ? entries : matches.filter(tab.includes))
+            .tag(tab)
         }
       }
-      .listStyle(.plain)
+      .tabViewStyle(.page(indexDisplayMode: .never))
     }
-    .subtabSwipes($category, in: Category.allCases)
     .navigationDestination(for: UUID.self) { id in
       if let entry = desk.notices.first(where: { $0.id == id }) {
         Group {
@@ -203,6 +145,75 @@ struct NotificationsView: View {
       if let projectID, !desk.projects.contains(where: { $0.id == projectID }) { self.projectID = nil }
     }
     .task { await refresh() }
+  }
+
+  private func alerts(_ category: Category, entries: [Notice]) -> some View {
+    List {
+      ForEach(projects) { project in
+        if category == .releases, let message = releaseFailures[project.id] {
+          Text("\(project.title) · \(message)").font(.footnote).foregroundStyle(.red)
+        } else if category != .chats && category != .releases, let message = failures[project.id] {
+          Text("\(project.title) · \(message)").font(.footnote).foregroundStyle(.red)
+        }
+      }
+      if entries.isEmpty && !loading {
+        if !query.isEmpty {
+          ContentUnavailableView.search(text: query).listRowSeparator(.hidden)
+        } else if unread {
+          ContentUnavailableView {
+            Label("No unread alerts", systemImage: "checkmark.circle")
+          } actions: {
+            Button("Show all alerts") { unread = false }
+          }.listRowSeparator(.hidden)
+        } else {
+          ContentUnavailableView("No alerts yet", systemImage: "bell").listRowSeparator(.hidden)
+        }
+      }
+      ForEach(entries) { entry in
+        NavigationLink(value: entry.id) {
+          HStack(alignment: .center, spacing: 9) {
+            if entry.usesIcon {
+              Image(systemName: entry.icon)
+                .font(.subheadline).foregroundStyle(.tint)
+                .frame(width: 26, height: 26)
+                .background(.tint.opacity(0.12), in: Circle())
+                .accessibilityLabel(entry.run == nil ? "Release" : "Chat")
+            } else if let ticket = entry.ticket {
+              ContributorAvatar(project: entry.project, name: ticket.author, avatar: ticket.avatar)
+            } else if let author = entry.release?.author {
+              ContributorAvatar(project: entry.project, name: author.name, avatar: author.avatar_url)
+            }
+            VStack(alignment: .leading, spacing: 5) {
+              HStack {
+                if !entry.read {
+                  Circle().fill(.tint).frame(width: 7, height: 7).accessibilityLabel("Unread")
+                }
+                if projectID == nil { Text(entry.project.title).lineLimit(1) }
+                else { Text(entry.message).lineLimit(1) }
+                Spacer()
+                RelativeTime(date: entry.date)
+              }.font(.caption).foregroundStyle(.secondary)
+              Text(title(entry)).font(.headline).lineLimit(2)
+              if projectID == nil {
+                Group {
+                  if entry.usesIcon {
+                    Text(entry.message)
+                  } else { Label(entry.message, systemImage: entry.icon) }
+                }.font(.caption).foregroundStyle(.secondary)
+              }
+            }.padding(.vertical, 3)
+          }
+        }
+        .markedRow(desk.marks(for: entry.project)[entry.markKey])
+        .contextMenu {
+          ItemMarkMenu(project: entry.project, key: entry.markKey, allowsPin: false)
+          Button(entry.read ? "Mark as unread" : "Mark as read", systemImage: entry.read ? "envelope" : "envelope.open") {
+            desk.markRead([entry], read: !entry.read)
+          }
+        }
+      }
+    }
+    .listStyle(.plain)
     .refreshable { await refresh() }
   }
 
