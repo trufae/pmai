@@ -8,6 +8,7 @@ struct MarkdownEditor: View {
   @Binding var text: String
   var minimum: CGFloat = 140
   @State private var preview = false
+  private var zoom = TextZoom(16)
 
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
@@ -20,14 +21,15 @@ struct MarkdownEditor: View {
       }
       if preview {
         if text.isEmpty { Text("Nothing to preview").foregroundStyle(.secondary) }
-        else { MarkdownBody(text: text) }
+        else { MarkdownBody(text: text, size: zoom.size) }
       } else {
         TextEditor(text: $text)
-          .font(.body.monospaced()).frame(minHeight: minimum)
+          .font(.system(size: zoom.size, design: .monospaced)).frame(minHeight: minimum)
           .autocorrectionDisabled().textInputAutocapitalization(.never)
           .accessibilityLabel(title)
       }
     }
+    .simultaneousGesture(zoom.gesture)
   }
 }
 

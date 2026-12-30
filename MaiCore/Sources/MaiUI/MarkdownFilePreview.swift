@@ -17,7 +17,8 @@ public struct MarkdownBody: View {
   @ScaledMetric private var bodySize: CGFloat = 16
   private let blocks: [MarkdownBlock]
   private let fixedSize: CGFloat?
-  private var size: CGFloat { fixedSize ?? bodySize }
+  private var zoom = TextZoom(16)
+  private var size: CGFloat { fixedSize ?? (bodySize * zoom.size / 16) }
 
   public init(text: String, size: CGFloat? = nil) {
     self.blocks = MarkdownBlockParser.blocks(from: text.replacingOccurrences(of: "\r\n", with: "\n"))
@@ -30,6 +31,7 @@ public struct MarkdownBody: View {
         LazyVStack(alignment: .leading, spacing: 12) { content }
       } else {
         VStack(alignment: .leading, spacing: 12) { content }
+          .simultaneousGesture(zoom.gesture)
       }
     }
     .font(.system(size: size))
@@ -73,7 +75,7 @@ public struct MarkdownBody: View {
         }
       }
     case .footnotes(let items):
-      ForEach(items.indices, id: \.self) { i in inline(items[i].key + "  " + items[i].text).font(.footnote) }
+      ForEach(items.indices, id: \.self) { i in inline(items[i].key + "  " + items[i].text).font(.system(size: size * 0.85)) }
     case .table(let table):
       ScrollView(.horizontal) {
         Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 8) {
