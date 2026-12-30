@@ -41,7 +41,6 @@ struct Chats: View {
           ForEach(local.filter { matches($0.record.title) }) { run in
             NavigationLink {
               RunDetail(project: project, run: run).workspaceSwipes(.chats)
-                .task { await resume(run) }
             } label: { row(run.record.title, run.record.updated, status(run)) }
           }
         }
@@ -95,7 +94,7 @@ struct Chats: View {
 
   private func status(_ run: CodingRun) -> CodingTask.State {
     if run.permission != nil || desk.pending(run).waiting { return .waiting }
-    if run.busy { return .running }
+    if run.busy || run.remoteActive { return .running }
     if let id = run.record.sessionID, remoteStatus(id) == .running { return .running }
     return run.record.state
   }
@@ -117,15 +116,6 @@ struct Chats: View {
         if let date { RelativeTime(date: date) }
       }.font(.caption).foregroundStyle(.secondary)
     }
-  }
-
-  private func resume(_ run: CodingRun) async {
-    guard !run.busy, run.transcript.isEmpty, run.record.sessionID != nil else { return }
-    do {
-      let host = try await desk.host(project)
-      try Task.checkCancellation()
-      run.run(on: host, prompt: nil)
-    } catch { if !Task.isCancelled { desk.failure = error.localizedDescription } }
   }
 
   private func load(silent: Bool = false) async {
@@ -153,32 +143,25 @@ private struct SavedChat: View {
   let session: ACPSessionInfo
   @Environment(Desk.self) private var desk
   @State private var active: CodingRun?
-  @State private var failure = ""
 
   var body: some View {
     Group {
       if let active { RunDetail(project: project, run: active).workspaceSwipes(.chats) }
-      else if failure.isEmpty { ProgressView("Loading conversation…") }
-      else { Text(failure).foregroundStyle(.red) }
+      else { ProgressView("Loading conversation…") }
     }
-    .task {
+    .onAppear {
       guard active == nil else { return }
-      do {
-        let host = try await desk.host(project)
-        try Task.checkCancellation()
-        if let known = desk.runs.first(where: { $0.record.project == project.id && $0.record.sessionID == session.id }) {
-          active = known
-          return
-        }
-        var task = CodingTask(project: project.id, title: session.title, cwd: session.cwd, prompt: "")
-        task.sessionID = session.id
-        task.updated = session.updatedAt ?? Date()
-        task.state = .done
-        let run = desk.makeRun(task)
-        desk.runs.insert(run, at: 0)
-        active = run
-        run.run(on: host, prompt: nil)
-      } catch { if !Task.isCancelled { failure = error.localizedDescription } }
+      if let known = desk.runs.first(where: { $0.record.project == project.id && $0.record.sessionID == session.id }) {
+        active = known
+        return
+      }
+      var task = CodingTask(project: project.id, title: session.title, cwd: session.cwd, prompt: "")
+      task.sessionID = session.id
+      task.updated = session.updatedAt ?? Date()
+      task.state = .done
+      let run = desk.makeRun(task)
+      desk.runs.insert(run, at: 0)
+      active = run
     }
   }
 }

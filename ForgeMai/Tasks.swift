@@ -292,7 +292,13 @@ struct RunDetail: View {
   var onResult: ((String) -> Void)? = nil
   @Environment(Desk.self) private var desk
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.scenePhase) private var phase
   @State private var text = ""
+  @State private var retrying = false
+
+  private var watchedID: String? {
+    phase == .active && !run.busy && !project.hostName.isEmpty ? run.record.sessionID : nil
+  }
 
   var body: some View {
     ScrollView {
@@ -301,7 +307,7 @@ struct RunDetail: View {
           if !run.record.prompt.isEmpty {
             MarkdownBubble(role: "user", text: run.record.prompt).equatable()
           }
-          if !run.busy && !run.record.result.isEmpty {
+          if !run.busy && !run.remoteActive && !run.record.result.isEmpty {
             MarkdownBubble(role: "assistant", text: run.record.result).equatable()
           }
         }
@@ -313,7 +319,7 @@ struct RunDetail: View {
             .font(.subheadline).padding(10).background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
           } else if message.role != "thought" && !message.text.isEmpty {
             MarkdownBubble(role: message.role, text: message.text,
-              streaming: run.busy && message.role == "assistant" && message.id == run.transcript.last?.id)
+              streaming: (run.busy || run.remoteActive) && message.role == "assistant" && message.id == run.transcript.last?.id)
               .equatable()
               .contextMenu {
                 Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.text }
@@ -335,7 +341,7 @@ struct RunDetail: View {
             Button("Dismiss", role: .cancel) { run.respond(nil) }
           }
         }
-        if !run.busy && !run.record.result.isEmpty {
+        if !run.busy && !run.remoteActive && !run.record.result.isEmpty {
           HStack {
             Button("Copy result", systemImage: "doc.on.doc") { UIPasteboard.general.string = run.record.result }
             if let onResult { Button("Use draft") { onResult(run.record.result); dismiss() } }
@@ -349,14 +355,32 @@ struct RunDetail: View {
     .scrollDismissesKeyboard(.interactively)
     .toolbar {
       Menu {
-        Text(run.record.state.rawValue)
+        Text(run.remoteActive ? "Live" : run.record.state.rawValue)
         if !project.hostName.isEmpty {
           NavigationLink("Open checkout") { Workspace(project: project, checkout: run.record.cwd) }
         }
-        if !run.busy && run.record.sessionID != nil {
+        if !run.busy && !run.remoteActive && run.record.sessionID != nil {
           Button("Reload remote session", systemImage: "arrow.clockwise") { submit(nil) }
         }
       } label: { Label("Conversation actions", systemImage: "ellipsis.circle") }
+    }
+    .task(id: watchedID) {
+      guard watchedID != nil else { return }
+      var delay = 2
+      while !Task.isCancelled {
+        do {
+          let host = try await desk.host(project)
+          try Task.checkCancellation()
+          retrying = false
+          try await run.follow(on: host)
+          return
+        } catch {
+          guard !Task.isCancelled else { return }
+          retrying = true
+          do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+          delay = min(30, delay * 2)
+        }
+      }
     }
     .userQuestions(desk.pending(run))
     .navigationTitle(run.record.title).navigationBarTitleDisplayMode(.inline)
@@ -368,8 +392,12 @@ struct RunDetail: View {
           Spacer()
           Button("Stop", systemImage: "stop.circle", role: .destructive) { run.stop() }
         }.padding().background(.bar)
+      } else if run.remoteActive {
+        Label("Live on another device", systemImage: "waveform")
+          .foregroundStyle(.green).frame(maxWidth: .infinity).padding().background(.bar)
       } else if !project.hostName.isEmpty {
         VStack {
+          if retrying { Label("Reconnecting…", systemImage: "wifi.slash").font(.caption) }
           ChatControls(project: project, cwd: run.record.cwd, runID: run.id,
             sessionID: run.record.sessionID, options: run.options) { id, options in
               run.configured(sessionID: id, options: options)

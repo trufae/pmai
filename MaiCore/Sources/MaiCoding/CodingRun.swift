@@ -39,6 +39,9 @@ public struct CodingTask: Codable, Identifiable, Sendable {
   public private(set) var transcript: [ACPConversationMessage] = []
   public private(set) var permission: JSONValue?
   public private(set) var busy = false
+  public private(set) var remoteActive = false
+  @ObservationIgnored private var watcher: UUID?
+  @ObservationIgnored private var attemptedRestore = false
   public private(set) var options: [RemoteSessionOption] = []
   public typealias QuestionHandler = @Sendable (UserQuestion) async throws -> UserQuestion.Answer
   @ObservationIgnored private let onQuestion: QuestionHandler?
@@ -130,10 +133,55 @@ public struct CodingTask: Codable, Identifiable, Sendable {
     }
   }
 
+  /// Observe with a separate, sessionless connection. Never resume the
+  /// sender's transport just to view their messages.
+  public func follow(on host: RemoteHostConnection) async throws {
+    guard !busy, let id = record.sessionID else { return }
+    let token = UUID()
+    watcher = token
+    defer {
+      if watcher == token { watcher = nil; remoteActive = false }
+    }
+    let connection = try host.workspace(cwd: record.cwd)
+    defer { Task { await connection.close() } }
+    if case .remote(let reader, _) = connection {
+      var feed = ACPConversationReader()
+      while !Task.isCancelled && watcher == token {
+        let response = try await withTaskCancellationHandler {
+          try await reader.readConversation(id: id, cwd: record.cwd,
+            checkpoint: feed.checkpoint, cursor: feed.cursor)
+        } onCancel: { Task { await reader.disconnect() } }
+        try Task.checkCancellation()
+        guard watcher == token, !busy else { return }
+        guard let response else { break }
+        feed.apply(response, to: &transcript)
+        remoteActive = feed.running
+        if !feed.running {
+          if let reply = transcript.last(where: { $0.role == "assistant" }), record.result != reply.text {
+            record.result = reply.text
+          }
+          switch feed.outcome {
+          case "succeeded": if record.state != .done { record.state = .done }
+          case "failed": if record.state != .failed { record.state = .failed }
+          case "interrupted" where record.state != .stopped: record.state = .interrupted
+          default: break
+          }
+        }
+      }
+    }
+    // Older hosts can still restore saved history through session/load.
+    if !Task.isCancelled, watcher == token, transcript.isEmpty, !attemptedRestore {
+      attemptedRestore = true
+      run(on: host, prompt: nil)
+    }
+  }
+
   /// A nil prompt restores the server transcript without replaying a turn.
   public func run(on host: RemoteHostConnection, prompt: String?, newWorktree: Bool = false,
     model: String? = nil) {
     guard !busy, prompt != nil || record.sessionID != nil else { return }
+    watcher = nil
+    remoteActive = false
     busy = true
     disconnected = false
     runningOnHost = false
