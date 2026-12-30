@@ -168,11 +168,12 @@ checks the host once a minute for activity on linked sessions known to
 this device. Open a conversation from **Overview** or **Review**. Touch and hold a
 pull request to preview the description, edit its title or manage labels.
 
-Choose **View conversation** from the same menu or tap **Comments** in a
-pull request to read and reply without loading the diff. GitHub reviews
-and inline comments appear in separate sections below the discussion.
+Open a pull request to see the Markdown description followed by commits,
+comments, reviews and inline feedback in date order. Tap a short commit ID
+to open it or hold it to share its link. The floating reply field stays
+available as you scroll. Use the sparkles menu to ask pmai for help.
+**Diff** and **Review** remain available above the overview.
 
-The overview renders Markdown.
 Tap **Edit** beside a description or comment to switch between source and
 preview. Server permissions determine which edits you can save. Read-only
 entries offer **Source**.
