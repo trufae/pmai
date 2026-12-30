@@ -8,6 +8,7 @@ struct Files: View {
   let project: Project
   let path: String
   @State private var files: [WorkspaceFileEntry] = []
+  @State private var changes: [String: Set<WorkspaceFileChange>]?
   @State private var offset: Int?
   @State private var query = ""
   @State private var hidden = false
@@ -41,6 +42,7 @@ struct Files: View {
     List {
       if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
       ForEach(files.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) }) { entry in
+        let status = WorkspaceFileChange.ordered.filter { changes?[entry.name]?.contains($0) == true }
         NavigationLink {
           if entry.isDirectory {
             Files(connection: connection, project: project, path: entry.path).navigationTitle(entry.name)
@@ -48,10 +50,25 @@ struct Files: View {
             Editor(connection: connection, project: project, path: entry.path, writable: writable)
           }
         } label: {
-          Label(entry.name, systemImage: entry.isDirectory ? "folder.fill" : "doc.text")
-            .font(.system(.subheadline, design: .monospaced))
+          HStack(spacing: 6) {
+            Label(entry.name, systemImage: entry.isDirectory ? "folder.fill" : "doc.text")
+              .font(.system(.subheadline, design: .monospaced))
+              .foregroundStyle(status.first?.color ?? .primary)
+            Spacer(minLength: 0)
+            ForEach(status, id: \.self) { change in
+              Image(systemName: change.icon).font(.caption.bold()).foregroundStyle(change.color)
+                .accessibilityLabel(change.title)
+            }
+          }
         }
         .contextMenu {
+          if !status.isEmpty {
+            Section(entry.isDirectory ? "Changes inside this folder" : "Git status") {
+              ForEach(status, id: \.self) { change in
+                Label(change.explanation, systemImage: change.icon)
+              }
+            }
+          }
           if !entry.isDirectory {
             Button("Save to Files", systemImage: "square.and.arrow.down") { download(entry) }
           }
@@ -180,9 +197,18 @@ struct Files: View {
     loading = true
     defer { loading = false }
     do {
-      guard let response = try await connection.request(.init(.list, path: path, offset: start,
-        limit: 200, showHidden: hidden)).listing else { throw WorkspaceFileError("No directory listing.") }
+      var request = WorkspaceFileRequest(.list, path: path, offset: start, limit: 200, showHidden: hidden)
+      request.includeGitChanges = true
+      guard let response = try await connection.request(request).listing else { throw WorkspaceFileError("No directory listing.") }
       try Task.checkCancellation()
+      if start == 0 { changes = response.gitChanges }
+      else if let page = response.gitChanges { changes?.merge(page) { _, latest in latest } }
+      #if DEBUG && targetEnvironment(simulator)
+      if SimulatorPreview.screen == "files" && path == SimulatorPreview.project.cwd {
+        changes = ["Sources": [.unstaged, .staged], "Tests": [.conflict], "README.md": [.unstaged],
+          "LICENSE": [.untracked], "Package.swift": [.staged]]
+      }
+      #endif
       writable = response.writeEnabled
       management = writable && response.supportsFileManagement == true
       files = start == 0 ? response.entries : files + response.entries
@@ -202,4 +228,44 @@ private struct TransferDocument: FileDocument {
     self.data = data
   }
   func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { FileWrapper(regularFileWithContents: data) }
+}
+
+extension WorkspaceFileChange {
+  static let ordered: [Self] = [.conflict, .unstaged, .staged, .untracked]
+
+  var title: String {
+    switch self {
+    case .conflict: "Conflicts"
+    case .unstaged: "Unstaged"
+    case .staged: "Staged"
+    case .untracked: "Untracked"
+    }
+  }
+
+  var explanation: String {
+    switch self {
+    case .conflict: "Conflict · Resolve before committing"
+    case .unstaged: "Unstaged · Edits outside the next commit"
+    case .staged: "Staged · Ready for the next commit"
+    case .untracked: "Untracked · Not yet added to Git"
+    }
+  }
+
+  var color: Color {
+    switch self {
+    case .conflict: .red
+    case .unstaged: .orange
+    case .staged: .green
+    case .untracked: .purple
+    }
+  }
+
+  var icon: String {
+    switch self {
+    case .conflict: "exclamationmark.triangle.fill"
+    case .unstaged: "pencil.circle"
+    case .staged: "checkmark.circle.fill"
+    case .untracked: "questionmark.circle"
+    }
+  }
 }
