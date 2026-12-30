@@ -20,7 +20,6 @@ struct Workspace: View {
   }
   private enum Page: String, CaseIterable { case commits = "Commits", files = "Files", changes = "Changes" }
   @State private var page = Page.commits
-  @AppStorage("diff.wrapLines") private var wraps = false
   @State private var taskTree: String?
   private var tree: String? {
     get { checkout == nil ? desk.worktree : taskTree }
@@ -60,16 +59,18 @@ struct Workspace: View {
           ForEach(Page.allCases, id: \.self) { Text($0.rawValue).tag($0) }
         }.pickerStyle(.segmented).padding(.horizontal)
           .subtabSwipes($page, in: Page.allCases)
-        Group {
-          switch page {
-          case .files: Files(connection: connection, project: scoped, path: cwd, repository: repo)
-          case .changes: Changes(connection: connection, project: scoped, repository: repo)
-          case .commits:
+        TabView(selection: $page) {
+          Group {
             if inspected == nil && repo == nil { Color.clear.syncing(true) }
             else { Commits(connection: connection, project: scoped, head: repo?.currentWorktree?.commit) }
-          }
-        }.id(cwd)
-          .subtabSwipes($page, in: Page.allCases, enabled: page != .changes || wraps)
+          }.tag(Page.commits)
+          Files(connection: connection, project: scoped, path: cwd, repository: repo)
+            .tag(Page.files)
+          Changes(connection: connection, project: scoped, repository: repo)
+            .tag(Page.changes)
+        }
+        .tabViewStyle(.page(indexDisplayMode: .never))
+        .id(cwd)
       } else if !failure.isEmpty {
         ContentUnavailableView {
           Label("Host unavailable", systemImage: "wifi.exclamationmark")
