@@ -94,7 +94,11 @@ Gitea omits this queue. Private reports have no automatic model actions.
 
 ## Work on code
 
-- **Tasks** lists saved runs and the host's to-dos. Start from a preset,
+- **Code → Chat** starts a conversation in the displayed checkout, including
+  a selected worktree. Return to it in **Tasks → ForgeMai runs**.
+- **Tasks** separates chats, runs and drafts saved on this device from the
+  connected machine’s pmai to-dos for the project. Changing a to-do updates
+  the list on that machine. Start from a preset,
   edit the prompt, or save a custom action. An isolated worktree starts
   at the current HEAD. Opening a PR does not check out its branch.
 - Different tasks can run concurrently. Use separate worktrees when changing

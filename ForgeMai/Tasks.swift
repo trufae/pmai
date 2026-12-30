@@ -24,10 +24,12 @@ struct TaskComposer: View {
   var context: String? = nil
   var source = ""
   var initial: Shortcut? = nil
+  var chat = false
   var onResult: ((String) -> Void)? = nil
   @Environment(Desk.self) private var desk
   @Environment(\.dismiss) private var dismiss
   @State private var prompt = ""
+  @FocusState private var composing: Bool
   @State private var isolate = false
   @State private var busy = false
   @State private var failure = ""
@@ -40,6 +42,29 @@ struct TaskComposer: View {
       if let active {
         RunDetail(project: project, run: active, onResult: onResult)
           .toolbar { Button("Done") { dismiss() } }
+      } else if chat {
+        VStack(alignment: .leading, spacing: 12) {
+          Label(project.hostName, systemImage: "desktopcomputer").font(.headline)
+          Text(project.cwd).font(.caption.monospaced()).foregroundStyle(.secondary)
+          Text("Continue this chat later in Tasks → ForgeMai runs.").font(.footnote).foregroundStyle(.secondary)
+          if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
+          Spacer()
+          HStack(alignment: .bottom) {
+            TextField("Message pmai", text: $prompt, axis: .vertical)
+              .focused($composing).lineLimit(1...10).textFieldStyle(.roundedBorder)
+            Button("Send", systemImage: "arrow.up.circle.fill") { start() }
+              .labelStyle(.iconOnly).font(.title)
+              .disabled(prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+          }
+        }
+        .padding()
+        .disabled(busy)
+        .interactiveDismissDisabled(busy)
+        .navigationTitle("New chat").navigationBarTitleDisplayMode(.inline)
+        .onAppear { composing = true }
+        .toolbar {
+          ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(busy) }
+        }
       } else {
         Form {
           Section {

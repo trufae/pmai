@@ -17,6 +17,7 @@ struct Workspace: View {
   @State private var tree: String?
   @State private var repo: WorkspaceGitRepository?
   @State private var terminal = false
+  @State private var chat = false
   @State private var newBranch = ""
   @State private var creating = false
 
@@ -34,11 +35,18 @@ struct Workspace: View {
         ContentUnavailableView("Connect a pmai host", systemImage: "desktopcomputer",
           description: Text("Add a machine in Connections, then edit this project to select its folder."))
       } else if let connection {
-        Picker("Workspace", selection: $page) {
-          Text("Files").tag(0)
-          Text("Changes").tag(1)
-          Text("Commits").tag(2)
-        }.pickerStyle(.segmented).padding(.horizontal)
+        HStack {
+          Picker("Workspace", selection: $page) {
+            Text("Files").tag(0)
+            Text("Changes").tag(1)
+            Text("Commits").tag(2)
+          }.pickerStyle(.segmented)
+          Button("Chat", systemImage: "bubble.left") { chat = true }
+            .labelStyle(.titleAndIcon).buttonStyle(.borderedProminent)
+            .accessibilityLabel("Start a chat in this checkout")
+        }
+        .padding(.horizontal)
+        .sheet(isPresented: $chat) { TaskComposer(project: scoped, title: "", chat: true) }
         Group {
           switch page {
           case 0: Files(connection: connection, project: scoped, path: cwd)
