@@ -4,7 +4,7 @@ import MaiCore
 
 extension MaiCLI {
   static let viewChoices: [(command: String, title: String)] = [
-    ("tools", "tools"), ("off", "Close view"), ("current", "current conversation"),
+    ("tools", "tools"), ("shell", "interactive shell"), ("off", "Close view"), ("current", "current conversation"),
     ("main", "main"), ("agents", "agent conversations"), ("sessions", "sessions"),
     ("forks", "conversation forks"), ("pins", "pinned messages"), ("log", "message log"),
     ("history", "input history"), ("todo", "project todo"), ("todo global", "global todo"),
@@ -50,7 +50,7 @@ extension MaiCLI {
     let target = name == "agent" ? rest : argument
     guard !target.isEmpty else {
       throw JSONRPCError.invalidParams(
-        "Usage: /view <toggle|off|clear|current|pins|log|history|todo|jobs|sessions|forks|iconlog|thinking|voice|tools [NAME]|diffs|prompt TEXT|agents|AGENT>. /help -t view")
+        "Usage: /view <toggle|off|clear|shell|current|pins|log|history|todo|jobs|sessions|forks|iconlog|thinking|voice|tools [NAME]|diffs|prompt TEXT|agents|AGENT>. /help -t view")
     }
     let rawPID = target.replacingOccurrences(of: "agent#", with: "")
       .trimmingCharacters(in: CharacterSet(charactersIn: "#@"))
@@ -88,6 +88,7 @@ extension MaiCLI {
   }
 
   static let viewHelp = """
+    /view shell            Open a local interactive shell. Tab switches focus, Ctrl+D sends EOF.
     /view current          Watch the conversation selected at the prompt
     /view main             Watch the main conversation while working with another agent
     /view AGENT            Watch an agent's conversation by name, agent#PID, or PID

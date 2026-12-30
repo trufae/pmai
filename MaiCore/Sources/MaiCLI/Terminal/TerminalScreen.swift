@@ -175,6 +175,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
   private var pendingScrollDraw: Panes = []
   private var scrollDrawGeneration: UInt64 = 0
   private var outputBatch: String?
+  private var shellCaret: (row: Int, column: Int)?
   private var view: TerminalView?
   private var savedViews: [UUID: (view: TerminalView, open: Bool)] = [:]
   private var aggregateSections: [String: (Int, TerminalOutputBuffer.Version)] = [:]
@@ -704,6 +705,54 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     }
   }
 
+  func openShellView() throws {
+    try lock.withLock {
+      guard let tab = chatTabs.selected else { return }
+      let source = TerminalViewSource.shell(UUID())
+      let shell = try LocalShell(split: true, columns: max(1, outputColumns), rows: max(1, contentHeight / 2)) {
+        [weak self] text in
+        self?.appendShellView(text, tab: tab, source: source)
+      }
+      savedViews[tab] = nil
+      presentView(TerminalView(source: source, title: "shell", shell: shell, focused: true,
+        preferredHeight: view?.preferredHeight, preferredWidth: view?.preferredWidth,
+        vertical: view?.vertical == true))
+    }
+  }
+
+  private func appendShellView(_ text: String, tab: UUID, source: TerminalViewSource) {
+    lock.withLock {
+      if view?.source == source {
+        view?.buffer.append(text)
+        if active { requestScrollDraw(.view) }
+      } else if savedViews[tab]?.view.source == source {
+        savedViews[tab]?.view.buffer.append(text)
+      }
+    }
+  }
+
+  func stopShellViews() async {
+    let shells = lock.withLock { ([view?.shell] + savedViews.values.map { $0.view.shell }).compactMap { $0 } }
+    for shell in shells { await shell.stop() }
+  }
+
+  var shellHasFocus: Bool {
+    lock.withLock { view?.focused == true && view?.shell != nil }
+  }
+
+  func sendShellKeys(_ bytes: [UInt8]) {
+    lock.withLock {
+      guard view?.focused == true, let shell = view?.shell else { return }
+      do {
+        try shell.send(Data(bytes))
+        view?.buffer.follow()
+      } catch {
+        view?.buffer.append("\nShell input failed: \(error.localizedDescription). Tab returns to chat.\n")
+        requestScrollDraw(.view)
+      }
+    }
+  }
+
   func setView(_ source: TerminalViewSource?, title: String = "") {
     lock.withLock {
       guard ui.mode == .buffer else { return }
@@ -734,7 +783,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
 
   private func closeViewLocked() {
     guard view != nil else { return }
-    if let tab = chatTabs.selected { rememberView(in: tab, open: false) }
+    if view?.shell == nil, let tab = chatTabs.selected { rememberView(in: tab, open: false) }
     presentView(nil)
   }
 
@@ -2774,6 +2823,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     view?.buffer.configureColors(scrollbarColors)
     view?.buffer.configureHighlight(ui.highlight)
     let width = paneContentWidth(inView: true)
+    view?.shell?.resize(columns: width, rows: height)
     let voiceHeader = view?.source == .voice
       ? Self.voiceRow(voiceStatus ?? "Voice is off. Use /voice on to start.", width: width) : nil
     let headerRows = voiceHeader == nil ? 0 : 1
@@ -2781,7 +2831,8 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     var lines = height > headerRows
       ? view?.buffer.visibleTextRows(width: width, height: contentHeight) ?? []
       : []
-    if lines.isEmpty, voiceHeader == nil {
+    shellCaret = view?.shell == nil ? nil : view?.buffer.shellCaret(in: lines)
+    if lines.isEmpty, voiceHeader == nil, view?.shell == nil {
       lines = [.placeholder(Self.truncated("No matching output yet.", width: width))]
     }
     lines += Array(repeating: .placeholder(), count: max(0, height - headerRows - lines.count))
@@ -2800,7 +2851,7 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     let focused = view?.focused == true
     let sessions = view?.source == .sessions
     let focus = focused ? "view focused" : (sessions ? "click to switch" : "click to focus")
-    let controls = focused
+    let controls = focused && view?.shell != nil ? " · Tab prompt · Ctrl+C interrupt · Ctrl+D EOF" : focused
       ? " · Space layout · Enter fullscreen · / search · j/k scroll · J/K page · g/G top/bottom · v/V resize · q close · Tab prompt"
       : (sessions ? "" : " · Tab on empty prompt")
     let resizeHint = isVerticalView ? "" : " · drag to resize"
@@ -3228,6 +3279,13 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
   }
 
   private func placeCaret() {
+    if dialog == nil, view?.focused == true, view?.shell != nil, viewHeight > 0, let shellCaret {
+      let width = paneContentWidth(inView: true)
+      let origin = viewColumn + (ui.scrollbar < 0 ? viewColumns - width : 0)
+      setCursorHidden(false)
+      write(move(row: contentOrigin + shellCaret.row, column: origin + min(width - 1, shellCaret.column)))
+      return
+    }
     let hidden = dialog != nil || (view?.focused == true && !viewSearching && viewHeight > 0)
     setCursorHidden(hidden)
     guard !hidden else { return }

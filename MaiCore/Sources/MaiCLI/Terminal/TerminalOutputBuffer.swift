@@ -287,6 +287,15 @@ struct TerminalOutputBuffer {
   }
 
   var isFollowing: Bool { top == nil }
+
+  func shellCaret(in rows: [Row]) -> (row: Int, column: Int)? {
+    guard isFollowing, let last = lines.last,
+      let row = rows.lastIndex(where: { $0.position.line == lines.count - 1 && $0.position.glyph <= cursor })
+    else { return nil }
+    let start = rows[row].position.glyph
+    let column = last.glyphs.prefix(cursor).dropFirst(start).reduce(0) { $0 + $1.width }
+    return (row, column)
+  }
   var isAtBeginning: Bool { top?.line == 0 && top?.glyph == 0 }
   var logicalLineCount: Int { lines.count }
   /// The last painted top row also pins a viewport that was following the tail.

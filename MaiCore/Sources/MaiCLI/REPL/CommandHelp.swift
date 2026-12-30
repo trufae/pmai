@@ -423,7 +423,7 @@ extension MaiCLI {
       ("/usage", "Show provider limits and local token usage"),
       ("/vdb", "Index or search local documentation and code"),
       ("/version", "Print the pmai version"),
-      ("/view [SOURCE]", "Show a read-only split in buffer mode"),
+      ("/view [SOURCE]", "Show a split in buffer mode, including /view shell"),
       ("/voice [MODE]", "Start, control, or configure voice mode"),
     ]
     #if os(macOS) || os(Linux)
@@ -677,7 +677,8 @@ extension MaiCLI {
       Ctrl+T opens a chat tab · Ctrl+X closes the focused chat or subagent tab
       Ctrl+D closes the current chat tab or exits on the last tab
       In buffer mode, click either pane to focus it. The mouse wheel scrolls the pane under the pointer.
-      Tab on an empty prompt focuses /view; j/k scroll, J/K page, g/G top/bottom, Space layout, Enter fullscreen, / search, v/V resize, q closes
+      /view shell opens a local shell. Tab changes focus, Shift+Tab sends Tab to the shell.
+      Tab on an empty prompt focuses other views; j/k scroll, J/K page, g/G top/bottom, Space layout, Enter fullscreen, / search, v/V resize, q closes
       Alt+1…9 selects an agent slot · Ctrl+Left/Right cycles agent conversations
       Ctrl+0 switches numbered shortcuts between chat tabs and the subagent row
       Extended keyboards support Ctrl+0…9 and Ctrl+Tab/Ctrl+Shift+Tab

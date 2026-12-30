@@ -628,9 +628,15 @@ Each conversation retains its own output, scroll position, and unsent draft,
 including pasted text and the cursor position. Other agents keep working;
 their streamed replies and tools update their own buffers.
 
-`/view SOURCE` opens a read-only horizontal split above the conversation. It
+`/view SOURCE` opens a horizontal split above the conversation. It
 requires `ui.mode=buffer`; use `/set ui.mode buffer` to enable that mode.
-Sources include `current`, `main`, an agent's name or `agent#PID`, `agents`
+`/view shell` opens and focuses an interactive local shell on macOS, Linux and
+Android. Tab returns to the prompt. Press Tab on an empty prompt or click the
+split to focus it again. Shift+Tab sends a literal Tab to the shell. Ctrl+C
+interrupts the foreground command and Ctrl+D sends EOF. Use `/view off` to
+stop the shell and close the split. Use `/shell live` for full-screen programs.
+
+Read-only sources include `current`, `main`, an agent's name or `agent#PID`, `agents`
 (retained conversations), `pins` (all pinned messages in full), `log` (the first
 line of every message as `role: text`), `thinking`, `tools [NAME]`, `iconlog`
 (tool calls as emojis), and `diffs` (the working tree's unstaged Git diff, refreshed

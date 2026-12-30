@@ -4,6 +4,7 @@ import MaiMarkdown
 
 /// A view either follows the conversation at the prompt or watches a fixed agent.
 enum TerminalViewSource: Equatable {
+  case shell(UUID)
   case current
   case conversation(String)
   case conversations
@@ -106,6 +107,7 @@ struct TerminalSessionTree: Equatable {
 struct TerminalView {
   var source: TerminalViewSource
   var title: String
+  var shell: LocalShell?
   var focused = false
   var preferredHeight: Int?
   var preferredWidth: Int?

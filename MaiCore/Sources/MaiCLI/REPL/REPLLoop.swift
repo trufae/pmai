@@ -603,6 +603,7 @@ extension MaiCLI {
       exitDeadline?.cancel()
       loop.beginExit()
       reader.stop()
+      await screen?.stopShellViews()
       for shell in shellTabs.values { await shell.stop() }
       screen?.deactivate()
       try? await AwakeController.shared.setEnabled(false)
@@ -1489,6 +1490,10 @@ extension MaiCLI {
       }
       switch action {
       case "", "help": await terminal.line(viewHelp); return
+      case "shell":
+        do { try screen.openShellView() }
+        catch { await terminal.line("Could not start shell: \(error.localizedDescription)", to: .standardError) }
+        return
       case "clear": screen.clearView(); return
       case "toggle": screen.toggleView(); return
       case "off": screen.closeView(); return

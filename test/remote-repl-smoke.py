@@ -372,14 +372,13 @@ def live_shells(root, home, config, host_root):
         send('/remote connect server\r')
         wait('Connected to server.')
         send('/shell local\r')
-        wait('Local shell.')
-        wait('local-shell-ready\r\n')
-        send("stty -echo; export SHELL_STATE=local; cd /; printf '\\n%s\\n' local-ready\r")
-        wait('\r\nlocal-ready\r\n')
+        wait('local-shell-ready')
+        send("export SHELL_STATE=local; cd /; echo $SHELL_STATE-ready\r")
+        wait('local-ready')
         send("printf 'local-%s:%s\\n' \"$SHELL_STATE\" \"$PWD\"\r")
         wait('local-local:/')
         send('exit\r')
-        wait('Left local shell.')
+        wait('Closed tab ')
         repl('local')
         assert set(chats(root, home)) == before, 'local shell created a chat'
 

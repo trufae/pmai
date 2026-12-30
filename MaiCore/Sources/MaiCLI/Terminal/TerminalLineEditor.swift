@@ -967,6 +967,25 @@ final class TerminalLineEditor {
         dismissCompletion()
         continue
       }
+      if let screen = surface as? TerminalScreen, screen.shellHasFocus {
+        let input: [UInt8]?
+        switch key {
+        case .byte(let byte): input = [byte]
+        case .text(let bytes), .paste(let bytes): input = bytes
+        case .newline: input = [13]
+        case .escape: input = [27]
+        case .up: input = Array("\u{1B}[A".utf8)
+        case .down: input = Array("\u{1B}[B".utf8)
+        case .right: input = Array("\u{1B}[C".utf8)
+        case .left: input = Array("\u{1B}[D".utf8)
+        case .home: input = Array("\u{1B}[H".utf8)
+        case .end: input = Array("\u{1B}[F".utf8)
+        case .delete: input = Array("\u{1B}[3~".utf8)
+        case .backTab: input = [9]
+        default: input = nil
+        }
+        if let input { screen.sendShellKeys(input); continue }
+      }
       if surface?.viewHasFocus == true {
         switch key {
         case .byte(32): surface?.toggleViewLayout(); continue
@@ -1281,6 +1300,7 @@ final class TerminalLineEditor {
       key = byte == 27 ? readEscapeSequence() : event
     }
     guard tracksPromptUpdates, continuationPrompt == nil else { return key }
+    if !activePrompt.isModal, (surface as? TerminalScreen)?.shellHasFocus == true { return key }
     if case .byte(24) = key {  // Ctrl+X
       let close = (surface as? TerminalScreen)?.focusedTabClose
       // Keep Ctrl+X Ctrl+E for the draft editor. Any other key belongs to

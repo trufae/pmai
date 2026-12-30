@@ -160,7 +160,7 @@ extension MaiCLI {
       "/agent disable ", "/agent pause ", "/agent resume ",
       "/agent edit",
       "/ps", "/ps -a", "/ps -p", "/ps -ap", "/ps -k ",
-      "/view", "/view toggle", "/view off", "/view current", "/view main", "/view pins", "/view log", "/view todo", "/view jobs", "/view iconlog", "/view thinking", "/view voice", "/view tools",
+      "/view", "/view toggle", "/view shell", "/view off", "/view current", "/view main", "/view pins", "/view log", "/view todo", "/view jobs", "/view iconlog", "/view thinking", "/view voice", "/view tools",
       "/view todo global",
       "/view tools ", "/view prompt ", "/view history", "/view diffs", "/view forks", "/view agents", "/view agent ", "/view clear", "/help view",
       "/job", "/job tree", "/job stop ", "/job continue ", "/job clear", "/job log ",
