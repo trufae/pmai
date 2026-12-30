@@ -117,6 +117,7 @@ private struct InboxQueue: View {
   @State private var query = ""
   @State private var items: [Ticket] = []
   @State private var counts: [String: LineCounts] = [:]
+  @State private var comments: [String: Int] = [:]
   @State private var next: Int?
   @State private var loading = false
   @State private var offline = false
@@ -264,9 +265,7 @@ private struct InboxQueue: View {
           Text(identifier).monospacedDigit().layoutPriority(1)
           Text(item.author).lineLimit(1)
           Spacer(minLength: 0)
-          if let comments = item.comments, comments > 0 {
-            Label(String(comments), systemImage: "bubble.left")
-          }
+          if let count = comments[item.id] ?? item.comments, count > 0 { CommentCount(count: count) }
           if item.board == .pulls, let stats = counts[item.id] { stats.badge.fixedSize() }
           if let severity = item.severity { Text(severity.capitalized).foregroundStyle(.orange) }
         }.font(.caption).foregroundStyle(.secondary)
@@ -294,17 +293,21 @@ private struct InboxQueue: View {
   }
 
   private func loadCounts(_ item: Ticket) async {
-    guard item.board == .pulls, counts[item.id] == nil else { return }
+    guard item.board == .pulls else { return }
+    let needsComments = project.kind == .github && comments[item.id] == nil && item.comments == nil
+    guard counts[item.id] == nil || needsComments else { return }
     let request = loaded
     do {
       let stats: LineCounts
-      if let supplied = LineCounts(item) { stats = supplied }
+      if let supplied = LineCounts(item) { counts[item.id] = supplied }
+      if let supplied = counts[item.id], !needsComments { stats = supplied }
       else {
         let forge = try await desk.forge(project)
         if forge.kind != .gitlab {
           let detail = try await desk.recent.read(.detail(item), in: project) { try await forge.detail(item) }
           guard !Task.isCancelled, loaded == request, detail.revision == item.revision else { return }
-          if let supplied = LineCounts(detail) { counts[item.id] = supplied; return }
+          comments[item.id] = detail.comments
+          if let supplied = LineCounts(detail) ?? counts[item.id] { counts[item.id] = supplied; return }
         }
         stats = try await LineCounts.fromPatch(item, forge: forge)
       }
@@ -353,7 +356,7 @@ private struct InboxQueue: View {
     generation = request
     let selected = board
     let requestedState = state
-    if page == 1 && loaded != queueKey { items = []; counts = [:]; next = nil; partial[board] = nil }
+    if page == 1 && loaded != queueKey { items = []; counts = [:]; comments = [:]; next = nil; partial[board] = nil }
     loading = true
     failure = ""
     defer { if generation == request { loading = false } }
@@ -377,6 +380,7 @@ private struct InboxQueue: View {
         let unchanged = Set(items).intersection(result.items)
         let retained = Set(unchanged.map(\.id))
         counts = counts.filter { retained.contains($0.key) }
+        comments = comments.filter { retained.contains($0.key) }
         loaded = queueKey
         items = []
       }

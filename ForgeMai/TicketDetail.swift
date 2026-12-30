@@ -125,6 +125,7 @@ struct TicketDetail: View {
           Text(item.state.capitalized).font(.caption.bold())
             .foregroundStyle(item.state == "merged" ? Color.purple : closed ? .secondary : .green)
           Spacer(minLength: 0)
+          if let count = item.comments, count > 0 { CommentCount(count: count) }
           if !isGHSA || item.state == "draft" {
             Button("Edit", systemImage: "pencil") { editing = true }
               .font(.subheadline).disabled(detail == nil)
@@ -333,6 +334,20 @@ struct TicketLabels: View {
         changed(selected.sorted())
       } catch { failure = error.localizedDescription }
     }
+  }
+}
+
+struct CommentCount: View {
+  let count: Int
+
+  var body: some View {
+    HStack(spacing: 3) {
+      Image(systemName: "bubble.left")
+      Text(String(count)).monospacedDigit()
+    }
+    .font(.caption).foregroundStyle(.secondary).fixedSize()
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(count == 1 ? "1 comment" : "\(count) comments")
   }
 }
 

@@ -303,7 +303,9 @@ public struct Forge: Sendable {
       labels: row["labels"] as? [String] ?? (row["labels"] as? [Object])?.compactMap { $0["name"] as? String },
       milestone: try (row["milestone"] as? Object).map(milestone),
       createdAt: row["created_at"] as? String, updatedAt: row["updated_at"] as? String,
-      comments: row[gitlab ? "user_notes_count" : "comments"] as? Int,
+      comments: (row[gitlab ? "user_notes_count" : "comments"] as? Int).map {
+        $0 + (board == .pulls && kind == .github ? row["review_comments"] as? Int ?? 0 : 0)
+      },
       additions: row["additions"] as? Int, deletions: row["deletions"] as? Int)
   }
 

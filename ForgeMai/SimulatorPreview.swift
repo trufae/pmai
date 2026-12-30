@@ -36,10 +36,10 @@ enum SimulatorPreview {
   }
   static let pulls = """
     [
-      {"number":42,"html_url":"https://github.com/example/editor/pull/42","additions":8,"deletions":2,"title":"Keep the cursor visible when switching files","state":"open","updated_at":"2026-01-01T10:00:00Z","user":{"login":"alex"},"head":{"sha":"abc1234"}},
-      {"number":38,"additions":24,"deletions":7,"title":"Preserve indentation when pasting code","state":"open","updated_at":"2026-01-01T10:00:00Z","user":{"login":"sam"},"head":{"sha":"dd7c121"}},
-      {"number":35,"additions":103,"deletions":158,"title":"Reduce allocations when rendering large diffs","state":"open","updated_at":"2026-01-01T10:00:00Z","user":{"login":"marta"},"head":{"sha":"61fe7fc"}},
-      {"number":31,"additions":12,"deletions":0,"title":"Add a keyboard shortcut to reopen the last tab","state":"open","updated_at":"2026-01-01T10:00:00Z","user":{"login":"kai"},"head":{"sha":"c51df1b"}}
+      {"number":42,"comments":3,"review_comments":1,"html_url":"https://github.com/example/editor/pull/42","additions":8,"deletions":2,"title":"Keep the cursor visible when switching files","state":"open","updated_at":"2026-01-01T10:00:00Z","user":{"login":"alex"},"head":{"sha":"abc1234"}},
+      {"number":38,"comments":0,"additions":24,"deletions":7,"title":"Preserve indentation when pasting code","state":"open","updated_at":"2026-01-01T10:00:00Z","user":{"login":"sam"},"head":{"sha":"dd7c121"}},
+      {"number":35,"comments":1,"additions":103,"deletions":158,"title":"Reduce allocations when rendering large diffs","state":"open","updated_at":"2026-01-01T10:00:00Z","user":{"login":"marta"},"head":{"sha":"61fe7fc"}},
+      {"number":31,"comments":0,"additions":12,"deletions":0,"title":"Add a keyboard shortcut to reopen the last tab","state":"open","updated_at":"2026-01-01T10:00:00Z","user":{"login":"kai"},"head":{"sha":"c51df1b"}}
     ]
     """
   static let diff = """
@@ -110,7 +110,7 @@ enum SimulatorPreview {
         data = #"[{"id":11,"user":{"login":"sam"},"body":"Could we test **empty files** too?"}]"#
       case "42":
         data = request.value(forHTTPHeaderField: "Accept") == "application/vnd.github.diff"
-          ? SimulatorPreview.diff : ###"{"number":42,"html_url":"https://github.com/example/editor/pull/42","additions":8,"deletions":2,"title":"Keep the cursor visible when switching files","state":"open","user":{"login":"alex"},"body":"## Changes\n\nRestore the **cursor** when reopening a file.\n\n- Save each position\n- Clamp to `file.length`","head":{"sha":"abc1234"}}"###
+          ? SimulatorPreview.diff : ###"{"number":42,"comments":3,"review_comments":1,"html_url":"https://github.com/example/editor/pull/42","additions":8,"deletions":2,"title":"Keep the cursor visible when switching files","state":"open","user":{"login":"alex"},"body":"## Changes\n\nRestore the **cursor** when reopening a file.\n\n- Save each position\n- Clamp to `file.length`","head":{"sha":"abc1234"}}"###
       default: data = "[]"
       }
       client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: 200,
