@@ -336,12 +336,12 @@ jobs:
           # https://github.com/swiftlang/swift/issues/73048
           # Preserve the Makefile's package-update skip when overriding its flags.
           # Timing summaries distinguish compilation from package/setup work.
-          flags="-skipPackagePluginValidation -skipPackageUpdates -showBuildTimingSummary -enableCodeCoverage NO COMPILER_INDEX_STORE_ENABLE=NO \
+          flags="-skipPackagePluginValidation -skipPackageUpdates -showBuildTimingSummary COMPILER_INDEX_STORE_ENABLE=NO \
             'CC=$xcode_clang' 'TOOLCHAINS=$swift_toolchain \$\$(inherited)' \
             'OTHER_SWIFT_FLAGS=\$\$(inherited) -Xfrontend -enable-cross-import-overlays'"
 
           make build SCHEME=ForgeMai XCODE_PACKAGE_FLAGS="$flags"
-          make test XCODE_PACKAGE_FLAGS="$flags"
+          make test XCODE_PACKAGE_FLAGS="$flags -enableCodeCoverage NO"
 
       # Also after failures and timeouts: a cold build alone takes ~27 minutes.
       - name: Save iOS dependencies and compiler cache
