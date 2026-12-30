@@ -75,6 +75,7 @@ struct Credentials: Codable {
       snapshot = Snapshot(projects: [project], current: project.id)
       switch screen {
       case "tasks": tab = 1
+      case "files": tab = 2
       case "notifications": tab = 4
       case "projects":
         tab = 3

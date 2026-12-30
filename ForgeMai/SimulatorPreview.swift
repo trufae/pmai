@@ -9,7 +9,18 @@ import SwiftUI
 /// Run the real screens offline, without opening a user's saved projects or keychain.
 enum SimulatorPreview {
   static let screen = ProcessInfo.processInfo.environment["FORGEMAI_PREVIEW"]
-  static let project = Project(repo: "example/editor", cwd: "/src/editor")
+  private static let folder = URL.temporaryDirectory.resolvingSymlinksInPath().appending(path: "editor")
+  static let project = Project(repo: "example/editor", cwd: screen == "files" ? folder.path : "/src/editor")
+
+  static func files() -> WorkspaceConnection {
+    for name in ["Sources", "Tests", "Documentation"] {
+      try? FileManager.default.createDirectory(at: folder.appending(path: name), withIntermediateDirectories: true)
+    }
+    for name in ["README.md", "Package.swift", "LICENSE"] {
+      try? Data().write(to: folder.appending(path: name))
+    }
+    return .local(MaiWorkspaceFiles(configuration: .init(rootURL: folder)))
+  }
   static let pulls = """
     [
       {"number":42,"title":"Keep the cursor visible when switching files","state":"open","updated_at":"2026-01-01T10:00:00Z","user":{"login":"alex"},"head":{"sha":"abc1234"}},

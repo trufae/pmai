@@ -30,7 +30,7 @@ struct Workspace: View {
 
   var body: some View {
     VStack {
-      if project.hostName.isEmpty {
+      if project.hostName.isEmpty && connection == nil {
         ContentUnavailableView("Connect a pmai host", systemImage: "desktopcomputer",
           description: Text("Add a machine in Projects, then edit this project to select its folder."))
       } else if let connection {
@@ -84,6 +84,12 @@ struct Workspace: View {
       }
     }
     .task(id: "\(cwd)-\(retry)") {
+      #if DEBUG && targetEnvironment(simulator)
+      if SimulatorPreview.screen == "files" {
+        connection = SimulatorPreview.files()
+        return
+      }
+      #endif
       guard !project.hostName.isEmpty else { return }
       let previous = connection
       connection = nil
