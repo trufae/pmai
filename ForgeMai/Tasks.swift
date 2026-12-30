@@ -577,7 +577,7 @@ private struct ToolRow: View, Equatable {
   let message: ACPConversationMessage
   @State private var expanded = false
 
-  static func == (lhs: Self, rhs: Self) -> Bool { lhs.message == rhs.message }
+  nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.message == rhs.message }
 
   private var name: String { message.toolName ?? "Tool" }
   private var icon: String {
