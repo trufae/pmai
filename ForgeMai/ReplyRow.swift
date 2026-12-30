@@ -17,7 +17,7 @@ struct MarkdownEditor: View {
           Text("Source").tag(false)
           Text("Preview").tag(true)
         }.pickerStyle(.segmented)
-        EditorAI(project: project, field: title, text: $text)
+        EditorAI(project: project, field: title, text: $text).labelStyle(.iconOnly)
       }
       if preview {
         if text.isEmpty { Text("Nothing to preview").foregroundStyle(.secondary) }

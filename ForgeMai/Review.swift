@@ -96,7 +96,7 @@ struct Review: View {
     switch verdict {
     case .approve: return "Approve these changes. A summary is optional."
     case .changes: return "Explain what needs to change before this can be merged."
-    case .comment: return "Write a summary or add a line comment in Diff."
+    case .comment: return "Write a summary or tap a line in Diff to comment."
     }
   }
 
@@ -113,8 +113,6 @@ struct Review: View {
         }
         MarkdownEditor(project: project, title: "Review summary", text: $draft.text, minimum: 92)
           .onChange(of: draft.text) { if !draft.text.isEmpty { sent = false } }
-      } header: {
-        Text("Review summary")
       } footer: {
         Text(guidance)
       }
@@ -129,9 +127,11 @@ struct Review: View {
         }.onDelete { draft.notes.remove(atOffsets: $0) }
         Button("Add a comment in Diff", systemImage: "text.bubble") { part = 1 }
       } header: {
-        Text("Line comments (\(draft.notes.count))")
+        if !draft.notes.isEmpty { Text("Line comments (\(draft.notes.count))") }
       } footer: {
-        Text("Tap a line in Diff to comment. Drafts stay on this device until you submit.")
+        if !draft.notes.isEmpty || !draft.text.isEmpty {
+          Label("Draft on this device", systemImage: "doc.badge.clock")
+        }
       }
       Section {
         Button { confirming = true } label: {
@@ -143,9 +143,8 @@ struct Review: View {
         .listRowBackground(Color.clear).listRowInsets(EdgeInsets())
       }
       TicketConversations(project: project, item: item, use: append)
-      Section("Review tools") {
-        Button("Draft a review with pmai", systemImage: "sparkles") { action = .review }.disabled(patch == nil)
-        if !project.hostName.isEmpty { Button("Import from gsadv", systemImage: "square.and.arrow.down") { importDraft() } }
+      if !project.hostName.isEmpty {
+        Button("Import review from gsadv", systemImage: "square.and.arrow.down") { importDraft() }
       }
     }
     .contentMargins(.top, 0, for: .scrollContent)
