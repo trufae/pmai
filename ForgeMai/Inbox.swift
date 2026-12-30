@@ -20,6 +20,17 @@ struct Inbox: View {
 
   var body: some View {
     List {
+      if project.kind == .github && project.server == ForgeKind.github.defaultServer &&
+        desk.githubAccounts.count > 1 {
+        Menu {
+          ForEach(desk.githubAccounts) { account in
+            Button(account.name) { desk.selectAccount(account, for: project) }
+          }
+        } label: {
+          Label(desk.githubAccounts.first { $0.id == project.accountID }?.name ?? "Choose GitHub account",
+            systemImage: "person.crop.circle")
+        }
+      }
       Picker("Queue", selection: $board) {
         ForEach(boards, id: \.self) { board in
           Text(board == .advisories && project.kind == .gitlab ? "Confidential" : board.rawValue).tag(board)

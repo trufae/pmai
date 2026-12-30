@@ -23,6 +23,13 @@ its whole list.
   server origin and a repository like `owner/repo`. GitLab subgroups work too.
   Leave the token blank for public reads.
 
+Opening a pmai checkout in **Code** checks its Git origin. A GitHub.com
+origin adds **Inbox** with pull requests, issues and advisories. ForgeMai
+uses a saved account already linked to that repository, or your only
+GitHub account. If several accounts could apply, choose one in **Inbox**.
+Use **Edit → Unlink repository** to stop automatic linking. Explicit links
+take precedence over origin detection.
+
 Use **Edit** beside a saved project to link a repository to a machine folder
 or add a repository to a remote folder. Check that the checkout matches.
 Swipe a connection to update credentials or remove it. Removing a saved

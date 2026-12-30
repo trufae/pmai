@@ -91,7 +91,7 @@ struct Workspace: View {
         }
       }
     }
-    .task(id: "\(cwd)-\(retry)") {
+    .task(id: "\(cwd)-\(retry)-\(project.machineID?.uuidString ?? "")") {
       #if DEBUG && targetEnvironment(simulator)
       if SimulatorPreview.screen == "files" {
         connection = SimulatorPreview.files()
@@ -110,9 +110,26 @@ struct Workspace: View {
         let next = try host.workspace(cwd: cwd)
         connection = next
         let git = try? await WorkspaceGitRepository.load(on: next)
-        if !Task.isCancelled { repo = git }
+        guard !Task.isCancelled else { return }
+        repo = git
+        if let git, project.detectsOrigin, checkout == nil, tree == nil {
+          if let origin = git.origin {
+            desk.bindOrigin(origin.github, to: project)
+          } else if let name = await legacyOrigin(on: next), !Task.isCancelled {
+            desk.bindOrigin(name, to: project)
+          }
+        }
       } catch { if !Task.isCancelled { failure = error.localizedDescription } }
     }
+  }
+
+  // Older pmai versions lack origin metadata. Return only owner/name from the host.
+  private func legacyOrigin(on connection: WorkspaceConnection) async -> String? {
+    let command = #"""
+      git remote get-url origin 2>/dev/null | sed -nE 's#^(https://([^/@]*@)?github[.]com/|git@github[.]com:|ssh://git@(ssh[.])?github[.]com(:[0-9]+)?/)([a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+)/?$#\5#p'
+      """#
+    guard let result = try? await connection.run(command), !result.isError else { return nil }
+    return MaiGitHubTool.repoPath(result.text)
   }
 }
 

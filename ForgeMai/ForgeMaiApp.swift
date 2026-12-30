@@ -16,6 +16,8 @@ struct Project: Codable, Identifiable, Hashable {
   var accountID: UUID?
   var folderName: String?
   var pinned: Bool?
+  var followsOrigin: Bool?
+  var detectsOrigin: Bool { followsOrigin ?? repo.isEmpty }
 
   var title: String { repo.isEmpty ? folderName ?? (cwd as NSString).lastPathComponent : repo }
 }
@@ -122,7 +124,7 @@ struct Credentials: Codable {
     let previous = activity[project.id] ?? RepositoryActivity()
     var result = try await forge(project).activity(since: previous)
     try Task.checkCancellation()
-    guard projects.contains(where: { $0.id == project.id && $0.accountID == project.accountID }) else { return }
+    guard projects.contains(where: { $0.id == project.id && $0.accountID == project.accountID && $0.repo == project.repo }) else { return }
     let read = Set(activity[project.id]?.notices.filter(\.read).map(\.id) ?? [])
     for i in result.notices.indices where read.contains(result.notices[i].id) { result.notices[i].read = true }
     if snapshot.activity == nil { snapshot.activity = [:] }
@@ -152,7 +154,43 @@ struct Credentials: Codable {
     let selected = snapshot.projects.remove(at: index)
     snapshot.projects.insert(selected, at: 0)
     snapshot.current = project.id
-    tab = project.repo.isEmpty ? 2 : 0
+    tab = project.repo.isEmpty || project.followsOrigin == true ? 2 : 0
+    save()
+  }
+
+  var githubAccounts: [Connection] { connections.filter { $0.kind == .github } }
+
+  func bindOrigin(_ repository: String?, to project: Project) {
+    guard project.detectsOrigin, let index = projects.firstIndex(where: { $0.id == project.id }),
+      projects[index] == project else { return }
+    var linked = project
+    if let repository {
+      guard (try? Forge(.github, server: ForgeKind.github.defaultServer, project: repository)) != nil else { return }
+      linked.kind = .github
+      linked.server = ForgeKind.github.defaultServer
+      linked.repo = repository
+      linked.followsOrigin = true
+      if project.repo != repository || project.accountID == nil {
+        let known = Set(projects.filter {
+          $0.kind == .github && $0.server == linked.server && $0.repo.caseInsensitiveCompare(repository) == .orderedSame
+        }.compactMap(\.accountID))
+        linked.accountID = known.count == 1 ? known.first : (githubAccounts.count == 1 ? githubAccounts.first?.id : nil)
+      }
+    } else {
+      guard project.followsOrigin == true else { return }
+      linked.repo = ""
+      linked.accountID = nil
+    }
+    guard linked != project else { return }
+    if linked.repo != project.repo { snapshot.activity?[project.id] = nil }
+    snapshot.projects[index] = linked
+    save()
+  }
+
+  func selectAccount(_ account: Connection, for project: Project) {
+    guard project.kind == .github, project.server == ForgeKind.github.defaultServer,
+      githubAccounts.contains(account), let index = projects.firstIndex(where: { $0.id == project.id }) else { return }
+    snapshot.projects[index].accountID = account.id
     save()
   }
 
@@ -193,6 +231,9 @@ struct Credentials: Codable {
 
   func put(_ project: Project, credentials: Credentials) async throws {
     try await DeviceKeychain.shared.setSecret(JSONEncoder().encode(credentials), for: project.id)
+    if projects.first(where: { $0.id == project.id })?.repo != project.repo {
+      snapshot.activity?[project.id] = nil
+    }
     snapshot.projects.removeAll { $0.id == project.id }
     snapshot.projects.insert(project, at: 0)
     choose(project)
@@ -310,7 +351,7 @@ struct Home: View {
           NavigationStack { Tasks(project: project) }.id(project)
         }.badge(desk.runs.filter { $0.record.project == project.id && ($0.permission != nil || desk.pending($0).waiting) }.count)
         Tab("Code", systemImage: "chevron.left.forwardslash.chevron.right", value: 2) {
-          NavigationStack { Workspace(project: project) }.id(project)
+          NavigationStack { Workspace(project: project) }.id(project.id)
         }
       }
       Tab("Notifications", systemImage: "bell", value: 4) {

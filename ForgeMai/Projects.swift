@@ -128,7 +128,7 @@ struct ProjectForm: View {
   @State private var loading = true
   @State private var saving = false
   private var editing: Bool { desk.projects.contains { $0.id == project.id } }
-  private var hasRepo: Bool { desk.projects.first { $0.id == project.id }?.repo.isEmpty == false }
+  private var hasRepo: Bool { desk.projects.first { $0.id == project.id }?.repo == project.repo && !project.repo.isEmpty }
   private var github: Bool { project.kind == .github && project.server == ForgeKind.github.defaultServer }
 
   var body: some View {
@@ -140,6 +140,7 @@ struct ProjectForm: View {
             TextField("Remote checkout", text: $project.cwd)
             if !project.repo.isEmpty {
               Button("Unlink machine") {
+                project.followsOrigin = false
                 project.machineID = nil
                 project.cwd = ""
                 project.hostName = ""
@@ -156,6 +157,18 @@ struct ProjectForm: View {
           }
         }
         Section("Repository") {
+          if project.followsOrigin == true && !project.repo.isEmpty {
+            Text("Linked from Git origin").foregroundStyle(.secondary)
+            Button("Unlink repository") {
+              project.repo = ""
+              project.accountID = nil
+              project.followsOrigin = false
+            }
+          }
+          if project.repo.isEmpty && !project.hostName.isEmpty {
+            Toggle("Link GitHub from Git origin", isOn: Binding(get: { project.detectsOrigin },
+              set: { project.followsOrigin = $0 }))
+          }
           if !hasRepo {
             ForEach(desk.connections.filter { $0.kind == .github }) { source in
               Button("Browse \(source.name)") { browsing = source }
@@ -236,6 +249,10 @@ struct ProjectForm: View {
         }
         if !project.hostName.isEmpty && !RemoteWorkspacePath.isAbsolute(project.cwd) {
           throw JSONRPCError.invalidParams("Enter an absolute path on the remote host.")
+        }
+        let original = desk.projects.first { $0.id == project.id }
+        if !project.repo.isEmpty && (original?.repo != project.repo || (!keys.token.isEmpty && project.accountID == nil)) {
+          project.followsOrigin = false
         }
         keys.token = project.accountID == nil ? keys.token.trimmingCharacters(in: .whitespacesAndNewlines) : ""
         try await desk.put(project, credentials: keys)
