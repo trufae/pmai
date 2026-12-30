@@ -38,7 +38,7 @@ struct Inbox: View {
     .navigationTitle(project.repo).navigationBarTitleDisplayMode(.inline)
     .syncing(loading)
     .workspaceSwipes(.inbox)
-    .modifier(InboxSearch(text: $query, prompt: "Search loaded \(board.rawValue.lowercased())"))
+    .modifier(FloatingSearch(text: $query, prompt: "Search loaded \(board.rawValue.lowercased())"))
     .toolbar {
       ToolbarItemGroup(placement: .topBarTrailing) {
         if !isGHSA {

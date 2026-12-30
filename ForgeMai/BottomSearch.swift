@@ -55,7 +55,7 @@ private struct BottomSearch: View {
   }
 }
 
-struct InboxSearch: ViewModifier {
+struct FloatingSearch: ViewModifier {
   @Binding var text: String
   let prompt: String
   @State private var expanded = false
