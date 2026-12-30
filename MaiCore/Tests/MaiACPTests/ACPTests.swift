@@ -1720,8 +1720,45 @@ func acpCancellationRecovery() async throws {
   await #expect(throws: JSONRPCError.self) {
     _ = try await client.request("session/prompt", params: params, timeout: promptReplyTimeout)
   }
+  // A second device should see the partial reply without taking over the turn.
+  let (viewerTransport, worker) = PipeTransport.pair()
+  let reader = ACPServer(runtime: runtime, agent: agent, bridge: ACPPermissionBridge(), sessionDirectory: directory)
+  let watching = Task { await reader.serve(on: worker) }
+  let viewer = JSONRPCPeer(transport: viewerTransport)
+  await viewer.start()
+  _ = try await viewer.request("initialize", params: .object(["protocolVersion": .integer(1)]), timeout: 5)
+  let read: [String: JSONValue] = ["sessionId": .string(id), "cwd": .string("/tmp")]
+  await #expect(throws: JSONRPCError.self) {
+    _ = try await viewer.request("_pmai/session/read",
+      params: .object(["sessionId": .string(id), "cwd": .string(directory.path)]), timeout: 5)
+  }
+  let initial = try await viewer.request("_pmai/session/read", params: .object(read), timeout: 5)
+  #expect(initial.objectValue?["running"] == .bool(true))
+  let stamp = try #require(initial.objectValue?["checkpoint"])
+  var next = read
+  next["checkpoint"] = stamp
+  next["cursor"] = initial.objectValue?["cursor"]
+  var streamed = initial
+  if initial.objectValue?["tail"]?.arrayValue?.isEmpty != false {
+    streamed = try await viewer.request("_pmai/session/read", params: .object(next), timeout: 20)
+  }
+  var messages: [ACPConversationMessage] = []
+  var feed = ACPConversationReader()
+  feed.apply(initial, to: &messages)
+  feed.apply(streamed, to: &messages)
+  #expect(feed.running)
+  #expect(messages.map(\.text) == ["wait", "partial"])
+  await #expect(throws: JSONRPCError.self) {
+    _ = try await viewer.request("session/prompt", params: params, timeout: 5)
+  }
   try client.notify("session/cancel", params: .object(["sessionId": .string(id)]))
   #expect(try await prompt.value.objectValue?["stopReason"]?.stringValue == "cancelled")
+  let ended = try await viewer.request("_pmai/session/read", params: .object(next), timeout: 5)
+  feed.apply(ended, to: &messages)
+  #expect(!feed.running)
+  #expect(ended.objectValue?["snapshot"] != nil)
+  await viewer.close()
+  await watching.value
   let state = try String(contentsOf: directory.appendingPathComponent(id + ".json"), encoding: .utf8)
   #expect(state.contains("Verify the current state"))
   let saved = try JSONDecoder().decode(JSONValue.self, from: Data(state.utf8))

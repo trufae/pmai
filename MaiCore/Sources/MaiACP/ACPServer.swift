@@ -124,6 +124,7 @@ public actor ACPServer {
   private let terminalIdleTimeout: @Sendable () -> TimeInterval
   private let extensionHandler: @Sendable (String, JSONValue?) throws -> JSONValue?
   private var connected = false
+  private var observedTurn: (id: String, cwd: URL, stamp: String, running: Bool, last: JSONValue)?
   private var initialized = false
   private var connectedAt = Date()
 
@@ -279,6 +280,8 @@ public actor ACPServer {
       return try await newSession(params: params)
     case ACP.Method.sessionLoad:
       return try await loadSession(params: params)
+    case "_pmai/session/read":
+      return try await readConversation(params)
     case ACP.Method.localREPLInput:
       return try await sendLocalREPLInput(params: params)
     case ACP.Method.sessionList:
@@ -378,6 +381,7 @@ public actor ACPServer {
           "workspaceTerminal": .integer(!incognito && Self.hasPTY ? 1 : 0),
           "historyRewind": .integer(1), "promptReplay": .integer(2), "injection": .integer(incognito ? 0 : 1),
           "clientMessageId": .integer(1),
+          "conversationFeed": .integer(sessionDirectory == nil ? 0 : 1),
           "agents": .integer(incognito ? 0 : 1),
           "messageEditing": .integer(1),
           "messageRating": .integer(1),
@@ -1876,6 +1880,92 @@ public actor ACPServer {
     if let saved = sessions[id]?.saved { try await save(saved) }
   }
 
+  // Coalesce streaming updates and publish only while another device is watching.
+  private func publishTail(_ feed: ACPConversationFeed) async {
+    var previous: [JSONValue] = []
+    var checkpoint = ""
+    while !Task.isCancelled {
+      do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
+      guard connected, let session = sessions[feed.id], session.busy else { return }
+      guard feed.hasReaders else {
+        if !checkpoint.isEmpty { feed.clear(); checkpoint = ""; previous = [] }
+        continue
+      }
+      let stamp = ACPConversationFeed.stamp(feed.checkpoint)
+      guard !stamp.isEmpty, checkpoint != stamp || previous != session.liveUpdates else { continue }
+      let updates = session.liveUpdates.filter {
+        $0.objectValue?["sessionUpdate"]?.stringValue != ACP.Update.agentThoughtChunk.rawValue
+      }
+      do {
+        try ACPStateFiles.write(ACPConversationFeed.Tail(checkpoint: stamp, updates: updates), to: feed.live)
+        previous = session.liveUpdates
+        checkpoint = stamp
+      } catch { feed.clear() }
+    }
+  }
+
+  /// A bounded long poll. No session is loaded into this worker, so a reader
+  /// cannot accidentally approve a tool, cancel a turn or checkpoint history.
+  private func readConversation(_ params: JSONValue?) async throws -> JSONValue {
+    guard let directory = sessionDirectory, let fields = params?.objectValue,
+      let id = fields["sessionId"]?.stringValue, UUID(uuidString: id)?.uuidString.lowercased() == id
+    else { throw JSONRPCError.invalidParams("Unknown sessionId") }
+    let cwd = try self.directory(params: params)
+    let feed = ACPConversationFeed(directory: directory, id: id)
+    let previous = fields["checkpoint"]?.stringValue
+    let cursor = fields["cursor"]?.stringValue
+    if let localREPL, previous == nil || previous == "repl" {
+      var read: [String: JSONValue] = ["sessionId": .string(id), "cwd": .string(cwd.path)]
+      if previous == "repl", let cursor, let number = Int(cursor) { read["cursor"] = .integer(number) }
+      let response = try await localREPL("read", .object(read))
+      try authorize()
+      if let next = response.objectValue?["cursor"]?.intValue {
+        return .object(["checkpoint": .string("repl"), "cursor": .string(String(next)),
+          "updates": response.objectValue?["updates"] ?? .array([])])
+      }
+    }
+    let deadline = ContinuousClock.now.advanced(by: .seconds(12))
+    guard FileManager.default.fileExists(atPath: feed.checkpoint.path) else { return .null }
+    let interest = try MaiFileLock(url: feed.readers, shared: true)
+    defer { withExtendedLifetime(interest) {} }
+    while connected {
+      try Task.checkCancellation()
+      try authorize()
+      let stamp = ACPConversationFeed.stamp(feed.checkpoint)
+      guard !stamp.isEmpty else { return .null }
+      let live = ACPConversationFeed.stamp(feed.live)
+      if previous == stamp && cursor == live && ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(250))
+        continue
+      }
+      var result: [String: JSONValue] = ["checkpoint": .string(stamp), "cursor": .string(live)]
+      if previous != stamp || observedTurn?.id != id || observedTurn?.cwd != cwd || observedTurn?.stamp != stamp {
+        let saved = try JSONDecoder().decode(SavedSession.self, from: Data(contentsOf: feed.checkpoint))
+        guard saved.id == id, saved.agentID == agent.id, saved.workingDirectory == cwd else {
+          throw JSONRPCError.invalidParams("Session does not belong to this agent and workspace")
+        }
+        if saved.indexed == true, let workspace,
+          try await workspace.load(sessionID: id, cwd: cwd.path) == nil {
+          throw JSONRPCError.invalidParams("Conversation is no longer available")
+        }
+        try authorize()
+        observedTurn = (id, cwd, stamp, saved.promptInFlight == true, saved.lastTurn?.json ?? .null)
+        result["snapshot"] = ACPConversationTranscript.snapshot(saved.transcript,
+          toolInputs: saved.toolInputs ?? [:], timings: saved.toolTimings ?? [:], activities: saved.toolActivities ?? [:])
+      }
+      result["running"] = .bool(observedTurn?.running == true)
+      result["lastTurn"] = observedTurn?.last ?? .null
+      if observedTurn?.running == true, !live.isEmpty, live != cursor,
+        let data = try? Data(contentsOf: feed.live),
+        let tail = try? JSONDecoder().decode(ACPConversationFeed.Tail.self, from: data),
+        tail.checkpoint == stamp {
+        result["tail"] = .array(tail.updates)
+      }
+      return .object(result)
+    }
+    throw JSONRPCTransportError.closed
+  }
+
   private func runPrompt(params: JSONValue?, replay: Bool = false) async throws -> JSONValue {
     guard let fields = params?.objectValue, let id = fields["sessionId"]?.stringValue,
       var saved = sessions[id]?.saved else {
@@ -1969,6 +2059,9 @@ public actor ACPServer {
     sessions[id]?.saved.promptInFlight = true
     sessions[id]?.saved.lastTurn = saved.lastTurn
     sessions[id]?.saved.replyFailure = nil
+    let feed = sessionDirectory.map { ACPConversationFeed(directory: $0, id: id) }
+    let publisher = feed.map { feed in Task { [weak self] in await self?.publishTail(feed) } }
+    defer { publisher?.cancel(); feed?.clear() }
     if replay { await messageSnapshot(session: id) }
     await sessionState(id)
 

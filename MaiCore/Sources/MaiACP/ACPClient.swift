@@ -108,6 +108,7 @@ public actor ACPClient {
   private var supportsPermissionEditing = false
   private var supportsYolo = false
   private var supportsInjection = false
+  private var supportsConversationFeed = false
   private var supportsAgentProfiles = false
   private var supportsAgentCatalog = false
   private var supportsAgents = false
@@ -166,6 +167,17 @@ public actor ACPClient {
     busy = true
     defer { busy = false }
     return try await ensureSession(peer: connectedPeer())
+  }
+
+  /// Use a separate connection for reads so observing never displaces a writer.
+  public func readConversation(id: String, cwd: String, checkpoint: String?, cursor: String?) async throws -> JSONValue? {
+    let peer = try await connectedPeer()
+    guard supportsConversationFeed else { return nil }
+    let value = try await peer.request("_pmai/session/read", params: .object([
+      "sessionId": .string(id), "cwd": .string(cwd),
+      "checkpoint": checkpoint.map(JSONValue.string) ?? .null, "cursor": cursor.map(JSONValue.string) ?? .null,
+    ]), timeout: 30)
+    return value == .null ? nil : value
   }
 
   public var currentSessionID: String? { sessionID }
@@ -881,6 +893,7 @@ public actor ACPClient {
     supportsMessageEditing = false
     supportsMessageRating = false
     supportsMessagePinning = false
+    supportsConversationFeed = false
     supportsAgentProfiles = false
     supportsAgentCatalog = false
     supportsAgents = false
@@ -1071,6 +1084,7 @@ public actor ACPClient {
         throw JSONRPCError.invalidParams("The worker did not confirm incognito mode.")
       }
       supportsInjection = pmaiCapabilities?["injection"]?.intValue == 1
+      supportsConversationFeed = pmaiCapabilities?["conversationFeed"]?.intValue == 1
       supportsAgentProfiles = pmaiCapabilities?["agentProfiles"]?.intValue == 1
       supportsAgentCatalog = pmaiCapabilities?["agentCatalog"]?.intValue == 1
       supportsAgents = pmaiCapabilities?["agents"]?.intValue == 1
