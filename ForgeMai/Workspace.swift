@@ -318,7 +318,8 @@ private struct Changes: View {
     }
     .toolbar(commit == nil ? .automatic : .hidden, for: .tabBar)
     .toolbar {
-      ToolbarItem(placement: .topBarTrailing) {
+      ToolbarItemGroup(placement: .topBarTrailing) {
+        if let commit, let url = project.commitURL(commit.id) { ShareLink(item: url) }
         Button("Review with pmai", systemImage: "sparkles") { task = true }
           .disabled(changes?.files.isEmpty != false)
       }
@@ -419,6 +420,7 @@ private struct Commits: View {
             Text("\(commit.id.prefix(8)) · \(commit.author)").font(.caption.monospaced()).foregroundStyle(.secondary)
           }
         }
+        .contextMenu { if let url = project.commitURL(commit.id) { ShareLink(item: url) } }
       }
       if more { Button("Load more") { Task { await load() } } }
       if !errorText.isEmpty { Text(errorText) }
