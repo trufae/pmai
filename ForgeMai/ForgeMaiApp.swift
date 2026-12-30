@@ -62,7 +62,7 @@ struct Credentials: Codable {
 
   func choose(_ project: Project) {
     snapshot.current = project.id
-    tab = 3
+    tab = 1
     save()
   }
 
@@ -137,6 +137,11 @@ struct Home: View {
   var body: some View {
     @Bindable var desk = desk
     TabView(selection: $desk.tab) {
+      if let project = desk.current {
+        Tab("Tasks", systemImage: "checklist", value: 1) {
+          NavigationStack { Tasks(project: project) }.id(project)
+        }.badge(desk.runs.filter { $0.record.project == project.id && $0.permission != nil }.count)
+      }
       Tab("Projects", systemImage: "folder", value: 3) {
         NavigationStack { Projects() }
       }
