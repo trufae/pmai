@@ -512,19 +512,62 @@ private struct ChatInput: View {
   let send: () -> Void
   @FocusState private var focused: Bool
 
+  @Environment(Desk.self) private var desk
+  @State private var managing = false
+
+  private var suggestions: [String] {
+    guard text.hasPrefix("/"), !text.contains(where: \.isWhitespace) else { return [] }
+    let prefix = text.dropFirst().lowercased()
+    return desk.prompts.keys.filter { prefix.isEmpty || $0.lowercased().hasPrefix(prefix) }.sorted()
+  }
+
   var body: some View {
-    HStack(alignment: .bottom, spacing: 8) {
-      EditorAI(project: project, field: "Chat message", text: $text)
-        .labelStyle(.iconOnly).frame(width: 44, height: 44)
-      TextField(newChat ? "Message pmai" : "Follow up with pmai", text: $text, axis: .vertical)
-        .focused($focused).textFieldStyle(.plain).lineLimit(1...8).padding(.vertical, 11)
-      Button("Send", systemImage: "arrow.up.circle.fill", action: send)
-        .labelStyle(.iconOnly).font(.title).frame(width: 44, height: 44)
-        .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    VStack(spacing: 4) {
+      let names = suggestions
+      if !names.isEmpty {
+        ScrollView {
+          LazyVStack(alignment: .leading, spacing: 0) {
+            ForEach(names, id: \.self) { name in
+              Button {
+                if let prompt = desk.prompts[name] { text = prompt }
+                focused = true
+              } label: {
+                HStack {
+                  Text("/" + name).font(.callout.bold())
+                  Text(verbatim: desk.prompts[name] ?? "").foregroundStyle(.secondary).lineLimit(1)
+                  Spacer()
+                }.frame(minHeight: 44).contentShape(Rectangle())
+              }.buttonStyle(.plain)
+            }
+          }.padding(.horizontal, 16)
+        }
+        .frame(height: CGFloat(min(3, names.count)) * 44)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+      } else if text == "/" {
+        Button("Set up chat prompts", systemImage: "plus") { managing = true }
+          .buttonStyle(.bordered)
+      }
+      HStack(alignment: .bottom, spacing: 8) {
+        EditorAI(project: project, field: "Chat message", text: $text)
+          .labelStyle(.iconOnly).frame(width: 44, height: 44)
+        TextField(newChat ? "Message pmai" : "Follow up with pmai", text: $text, axis: .vertical)
+          .focused($focused).textFieldStyle(.plain).lineLimit(1...8).padding(.vertical, 11)
+        Button("Send", systemImage: "arrow.up.circle.fill", action: send)
+          .labelStyle(.iconOnly).font(.title).frame(width: 44, height: 44)
+          .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+      }
+      .padding(.horizontal, 4).padding(.vertical, 2)
+      .frame(maxWidth: 640)
+      .floatingSurface()
     }
-    .padding(.horizontal, 4).padding(.vertical, 2)
     .frame(maxWidth: 640)
-    .floatingSurface()
+    .sheet(isPresented: $managing) {
+      NavigationStack {
+        PromptSettings().toolbar {
+          ToolbarItem(placement: .confirmationAction) { Button("Done") { managing = false } }
+        }
+      }
+    }
     .padding(.horizontal, 16).padding(.vertical, 6)
     .onAppear { if newChat { focused = true } }
   }
