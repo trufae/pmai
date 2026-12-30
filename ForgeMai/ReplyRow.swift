@@ -44,6 +44,10 @@ struct ReplyRow: View {
   @State private var text = ""
   @State private var busy = false
   @State private var errorText = ""
+  @State private var reacting = false
+  private var canReact: Bool {
+    project.kind == .github && ticket.board != .advisories && (note.kind == .discussion || note.kind == .inline)
+  }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
@@ -60,10 +64,24 @@ struct ReplyRow: View {
         }.buttonStyle(.borderless)
       }
       MarkdownBody(text: note.body)
+      if canReact {
+        let reactions = CommentReaction.allCases.filter { (note.reactions[$0.rawValue] ?? 0) > 0 }
+        if !reactions.isEmpty {
+          ScrollView(.horizontal) {
+            HStack {
+              ForEach(reactions, id: \.self) { reaction in
+                Button(reaction.emoji + " " + String(note.reactions[reaction.rawValue] ?? 0)) { react(reaction) }
+                  .font(.caption).buttonStyle(.bordered).disabled(reacting)
+              }
+            }
+          }.scrollIndicators(.hidden)
+        }
+      }
     }
     .contentShape(Rectangle())
     .contextMenu {
       Button("Reply", systemImage: "arrowshape.turn.up.left", action: reply)
+      if canReact { ReactionMenu(choose: react).disabled(reacting) }
       Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = note.body }
     }
     .sheet(isPresented: $editing) {
@@ -90,6 +108,20 @@ struct ReplyRow: View {
           }
         }
       }
+    }
+  }
+
+  private func react(_ reaction: CommentReaction) {
+    guard !reacting else { return }
+    reacting = true
+    Task {
+      defer { reacting = false }
+      do {
+        let added = try await desk.forge(project).toggleReaction(reaction, on: note)
+        var updated = note
+        updated.reactions[reaction.rawValue] = max(0, (note.reactions[reaction.rawValue] ?? 0) + (added ? 1 : -1))
+        saved(updated)
+      } catch { desk.failure = error.localizedDescription }
     }
   }
 

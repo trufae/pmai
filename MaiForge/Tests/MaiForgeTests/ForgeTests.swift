@@ -60,6 +60,16 @@ private final class Fixture: URLProtocol {
       body = #"[{"id":82,"in_reply_to_id":81,"body":"Follow up"}]"#
     case "https://api.github.com/repos/a/b/pulls/7/comments/81/replies" where request.httpMethod == "POST":
       body = #"{"id":83}"#
+    case "https://api.github.com/user":
+      body = #"{"login":"sam"}"#
+    case "https://api.github.com/repos/a/b/issues/comments/81/reactions?content=%2B1&page=1&per_page=30":
+      body = #"[{"content":"+1","id":9,"user":{"login":"alex"}},{"content":"+1","id":11,"user":{"login":"sam"}}]"#
+    case "https://api.github.com/repos/a/b/issues/comments/81/reactions/11" where request.httpMethod == "DELETE":
+      body = ""
+    case "https://api.github.com/repos/a/b/pulls/comments/81/reactions?content=heart&page=1&per_page=30":
+      body = "[]"
+    case "https://api.github.com/repos/a/b/pulls/comments/81/reactions" where request.httpMethod == "POST":
+      body = #"{"id":12}"#
     case "https://api.github.com/repos/a/b/issues/comments/81":
       body = request.httpMethod == "PATCH" ? #"{"id":81,"body":"Updated"}"# : #"{"id":81,"body":"Old"}"#
     case "https://api.github.com/repos/a/b/pulls/comments/81":
@@ -180,6 +190,16 @@ private func fixture(_ kind: ForgeKind, project: String = "a/b") throws -> Forge
   feed.record([try pr("b", 1), issue], inline: ["4"], now: now.addingTimeInterval(1))
   feed.record([try pr("b", 1), issue], inline: [], now: now.addingTimeInterval(2))
   #expect(Set(feed.notices.filter { !$0.read }.map(\.message)) == ["New commits · New comments · Review comments", "New issue"])
+}
+
+@Test func toggleOnlyOwnReaction() async throws {
+  let config = URLSessionConfiguration.ephemeral
+  config.protocolClasses = [Fixture.self]
+  let forge = try Forge(.github, server: "https://github.com", project: "a/b", token: "fixture", session: URLSession(configuration: config))
+  let note = Reply(kind: .discussion, id: "81", author: "alex", body: "Test", location: nil)
+  let inline = Reply(kind: .inline, id: "81", author: "alex", body: "Test", location: nil)
+  #expect(try await forge.toggleReaction(.like, on: note) == false)
+  #expect(try await forge.toggleReaction(.heart, on: inline))
 }
 
 @Test func replyToNestedReviewComment() async throws {

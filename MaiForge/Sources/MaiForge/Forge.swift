@@ -59,6 +59,7 @@ public struct Ticket: Identifiable, Hashable, Codable, Sendable {
 public struct Reply: Identifiable, Sendable {
   public enum Kind: Sendable { case discussion, review, inline, readOnly }
   public let kind: Kind
+  public var reactions: [String: Int] = [:]
   public var rootCommentID: String? = nil
   public let id: String
   public let author: String
@@ -401,7 +402,9 @@ public struct Forge: Sendable {
     let path = (row["path"] ?? position?["new_path"]) as? String
     let line = (row["line"] ?? position?["new_line"]) as? NSNumber
     let person = contributor(row)
-    return Reply(kind: row["system"] as? Bool == true ? .readOnly : .discussion, id: id.stringValue, author: person?.name ?? "", body: row["body"] as? String ?? "",
+    let values = row["reactions"] as? Object
+    let reactions = values?.compactMapValues { $0 as? Int } ?? [:]
+    return Reply(kind: row["system"] as? Bool == true ? .readOnly : .discussion, reactions: reactions, id: id.stringValue, author: person?.name ?? "", body: row["body"] as? String ?? "",
       location: path.map { $0 + (line.map { ":\($0)" } ?? "") },
       date: ((row["submitted_at"] ?? row["created_at"]) as? String).flatMap(RepositoryActivity.date), avatar: person?.avatar_url)
   }
@@ -430,7 +433,7 @@ public struct Forge: Sendable {
     guard current.id == note.id, current.body == note.body else { throw ForgeError.edited }
     let updated = try reply(object(await send(path, method, ["body": body])))
     guard updated.id == note.id else { throw ForgeError.invalidResponse }
-    return Reply(kind: note.kind, rootCommentID: note.rootCommentID, id: note.id, author: note.author, body: updated.body, location: note.location, date: note.date, avatar: updated.avatar ?? note.avatar)
+    return Reply(kind: note.kind, reactions: updated.reactions, rootCommentID: note.rootCommentID, id: note.id, author: note.author, body: updated.body, location: note.location, date: note.date, avatar: updated.avatar ?? note.avatar)
   }
 
   public func comment(_ item: Ticket, body: String) async throws {

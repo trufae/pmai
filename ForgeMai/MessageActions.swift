@@ -1,3 +1,4 @@
+import MaiForge
 import SwiftUI
 
 func quoted(_ message: String, reply: String) -> String {
@@ -20,5 +21,17 @@ struct ReplyPreview: View {
       Button("Cancel reply", systemImage: "xmark.circle.fill", action: cancel)
         .labelStyle(.iconOnly).frame(width: 44, height: 44)
     }.font(.caption).padding(.leading, 20).padding(.trailing, 10)
+  }
+}
+
+struct ReactionMenu: View {
+  let choose: (CommentReaction) -> Void
+
+  var body: some View {
+    Menu("React", systemImage: "face.smiling") {
+      ForEach(CommentReaction.allCases, id: \.self) { reaction in
+        Button(reaction.emoji) { choose(reaction) }
+      }
+    }
   }
 }
