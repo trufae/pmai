@@ -13,6 +13,11 @@ private final class Fixture: URLProtocol {
     let url = request.url!
     let body: String
     switch url.absoluteString {
+    case "https://api.github.com/repos/a/b":
+      body = request.httpMethod == "PATCH" ? #"{"description":"Updated"}"# :
+        #"{"description":"Original","stargazers_count":12,"html_url":"https://github.com/a/b"}"#
+    case "https://api.github.com/repos/a/b/readme" where request.value(forHTTPHeaderField: "Accept") == "application/vnd.github.raw+json":
+      body = "# Hello"
     case "https://api.github.com/repos/a/b/milestones?state=all&page=1&per_page=30":
       body = #"[{"id":999,"number":3,"title":"Release","due_on":"2027-01-03T23:59:59Z"}]"#
     case "https://api.github.com/repos/a/b/issues/7" where request.httpMethod == "PATCH":
@@ -164,4 +169,15 @@ private func fixture(_ kind: ForgeKind, project: String = "a/b") throws -> Forge
   let release = try #require(try await forge.milestones().items.first)
   #expect(release.dueDay == "2027-01-03")
   try await forge.setMilestone(release, on: pull)
+}
+
+@Test func repositoryDescriptionAndReadme() async throws {
+  let forge = try fixture(.github)
+  let info = try await forge.repository()
+  #expect(info.stars == 12)
+  #expect(try await forge.readme(for: info) == "# Hello")
+  await #expect(throws: ForgeError.edited) {
+    _ = try await forge.updateDescription("Updated", replacing: "Stale")
+  }
+  #expect(try await forge.updateDescription("Updated", replacing: info.description).description == "Updated")
 }

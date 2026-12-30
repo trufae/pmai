@@ -133,7 +133,7 @@ public struct Forge: Sendable {
 
   func send(_ path: String, _ method: String = "GET", _ body: Object? = nil,
     accept: String = "application/json") async throws -> Data {
-    guard let url = URL(string: root + "/" + path) else { throw ForgeError.invalidProject }
+    guard let url = URL(string: path.isEmpty ? root : root + "/" + path) else { throw ForgeError.invalidProject }
     return try await Self.request(url, kind: kind, token: token, session: session, method: method, body: body, accept: accept)
   }
 
