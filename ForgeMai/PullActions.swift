@@ -21,11 +21,6 @@ struct PullActions: View {
   @State private var failure = ""
   @State private var commitFailure = ""
 
-  private var fallback: (@Sendable () async throws -> GitHubCLI)? {
-    guard project.supportsRemoteGH, project.useRemoteGH != true else { return nil }
-    return { [desk, project] in try await desk.remoteCLI(project) }
-  }
-
   private var combined: String {
     let title = "\(item.title) (#\(item.id))"
     let messages = commits.compactMap { commit -> String? in
@@ -72,7 +67,7 @@ struct PullActions: View {
               isPresented: $confirming, titleVisibility: .visible) {
               Button("Merge into \(base)") { merge() }
             } message: {
-              if fallback != nil {
+              if project.supportsRemoteGH && project.useRemoteGH != true {
                 Text("If GitHub denies access, ForgeMai will retry with the gh account on \(project.hostName).")
               } else if project.useRemoteGH == true {
                 Text("Using the gh account on \(project.hostName).")
@@ -182,7 +177,7 @@ struct PullActions: View {
     Task {
       defer { changing = false }
       do {
-        try await desk.forge(project).mergePull(item, method: method, title: subject, message: body, fallback: fallback)
+        try await desk.forge(project).mergePull(item, method: method, title: subject, message: body)
         reload()
       } catch { failure = error.localizedDescription }
     }

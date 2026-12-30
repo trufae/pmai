@@ -100,6 +100,15 @@ private final class Fixture: URLProtocol {
       body = request.httpMethod == "PATCH" ? #"{"id":81,"body":"Inline"}"# : #"{"id":81,"body":"Old"}"#
     case "https://api.github.com/repos/a/b/pulls/7/reviews/81":
       body = request.httpMethod == "PUT" ? #"{"id":81,"body":"Review"}"# : #"{"id":81,"body":"Old"}"#
+    case _ where url.path.hasPrefix("/repos/a/b/issues/11/labels") || url.path == "/repos/a/b/issues/11":
+      status = 403
+      body = #"{"message":"Resource not accessible by personal access token"}"#
+    case "https://api.github.com/repos/a/b/issues/12/labels":
+      status = 403
+      body = #"{"message":"You have exceeded a secondary rate limit."}"#
+    case "https://api.github.com/repos/a/b/issues/13/labels":
+      status = 503
+      body = ""
     case "https://api.github.com/repos/a/b/issues/7/labels/needs%20review%2Fui" where request.httpMethod == "DELETE":
       body = "[]"
     case "https://api.github.com/user/repos?sort=pushed&per_page=100&page=2"
@@ -246,6 +255,49 @@ private func fixture(_ kind: ForgeKind, project: String = "a/b") throws -> Forge
   retargeted.baseBranch = "other"
   await #expect(throws: ForgeError.changed) {
     try await forge.mergePull(retargeted, method: .merge, title: "Ship", message: "")
+  }
+}
+
+private func linkedForge(_ remote: GitHubCLI) throws -> Forge {
+  let config = URLSessionConfiguration.ephemeral
+  config.protocolClasses = [Fixture.self]
+  return try Forge(.github, server: "https://github.com", project: "a/b", token: "fixture",
+    session: URLSession(configuration: config), remoteFallback: { remote })
+}
+
+@Test func deniedLabelChangesUseHostAccount() async throws {
+  let label = RepositoryLabel(id: 1, name: "needs review/ui")
+  for adding in [true, false] {
+    let forge = try linkedForge(GitHubCLI(run: { _, args, stdin in
+      #expect(!args.joined().contains("fixture"))
+      if adding {
+        #expect(args.contains("POST"))
+        #expect(args.last == "/repos/a/b/issues/11/labels")
+        let fields = try JSONDecoder().decode([String: [String]].self, from: Data((stdin ?? "").utf8))
+        #expect(fields == ["labels": [label.name]])
+      } else {
+        #expect(args.contains("DELETE"))
+        #expect(args.last == "/repos/a/b/issues/11/labels/needs%20review%2Fui")
+        #expect(stdin == nil)
+      }
+      return "inline:2:W10="
+    }, transfer: { _, _, _ in throw ForgeError.invalidResponse }))
+    let ticket = try forge.ticket(["number": 11, "title": "Fix"], board: adding ? .issues : .pulls)
+    try await forge.setLabel(label, on: ticket, enabled: adding)
+  }
+}
+
+@Test func rateLimitsAndAmbiguousWritesStayOnSelectedAccount() async throws {
+  let forge = try linkedForge(GitHubCLI(run: { _, _, _ in
+    Issue.record("Unexpected retry through gh")
+    return "inline:2:W10="
+  }, transfer: { _, _, _ in throw ForgeError.invalidResponse }))
+  for number in [12, 13] {
+    let item = try forge.ticket(["number": number, "title": "Fix"], board: .issues)
+    let expected = number == 12 ? ForgeError.githubForbidden(message: "You have exceeded a secondary rate limit.", rateLimited: true) : .http(503)
+    await #expect(throws: expected) {
+      try await forge.setLabel(.init(id: 1, name: "feature"), on: item, enabled: true)
+    }
   }
 }
 

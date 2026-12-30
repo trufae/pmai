@@ -88,7 +88,8 @@ public enum ForgeError: LocalizedError, Equatable {
     let message = (try? JSONDecoder().decode(Response.self, from: data))?.message ?? ""
     let rateLimited = limited || message.localizedCaseInsensitiveContains("rate limit")
     let fallback = rateLimited ? "API rate limit reached. Try again later." : "Access denied."
-    return .githubForbidden(message: message.isEmpty ? fallback : String(message.prefix(600)), rateLimited: rateLimited)
+    return .githubForbidden(message: message.isEmpty ? fallback : String(message.prefix(600)),
+      rateLimited: rateLimited || message.localizedCaseInsensitiveContains("rate limit"))
   }
 
   public var errorDescription: String? {
@@ -114,6 +115,11 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
 
 typealias Object = [String: Any]
 
+struct GitHubActionError: LocalizedError {
+  let message: String
+  var errorDescription: String? { message }
+}
+
 public struct Forge: Sendable {
   public let kind: ForgeKind
   public let project: String
@@ -121,14 +127,16 @@ public struct Forge: Sendable {
   private let token: String
   private let cli: GitHubCLI?
   private let session: URLSession
-  var canUseRemoteFallback: Bool { cli == nil && root.hasPrefix("https://api.github.com/repos/") }
+  public typealias RemoteFallback = @Sendable () async throws -> GitHubCLI
+  private let remoteFallback: RemoteFallback?
   var gitlab: Bool { kind == .gitlab }
   public var boards: [Board] { kind == .gitea ? [.pulls, .issues] : Board.allCases }
 
   public init(_ kind: ForgeKind, server: String, project: String, token: String = "",
-    session: URLSession = .shared, cli: GitHubCLI? = nil) throws {
+    session: URLSession = .shared, cli: GitHubCLI? = nil, remoteFallback: RemoteFallback? = nil) throws {
     guard cli == nil || (kind == .github && server == kind.defaultServer && token.isEmpty) else { throw ForgeError.invalidProject }
     self.cli = cli
+    self.remoteFallback = remoteFallback
     let names = project.components(separatedBy: "/")
     let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_."))
     guard let parts = URLComponents(string: server), parts.scheme == "https",
@@ -152,6 +160,28 @@ public struct Forge: Sendable {
     self.project = project
     self.token = token
     self.session = session
+  }
+
+  /// Retry only explicitly selected operations, never all requests or individual steps of a merge.
+  func withGitHubFallback<T>(_ fallback: RemoteFallback? = nil, perform: (Forge) async throws -> T) async throws -> T {
+    do {
+      return try await perform(self)
+    } catch ForgeError.githubForbidden(let reason, false) {
+      guard kind == .github, cli == nil, root.hasPrefix("https://api.github.com/repos/"),
+        let provider = fallback ?? remoteFallback else {
+        throw ForgeError.githubForbidden(message: reason, rateLimited: false)
+      }
+      try Task.checkCancellation()
+      do {
+        let remote = try await Forge(.github, server: ForgeKind.github.defaultServer, project: project, cli: provider())
+        try Task.checkCancellation()
+        return try await perform(remote)
+      } catch is CancellationError {
+        throw CancellationError()
+      } catch {
+        throw GitHubActionError(message: "GitHub (HTTP 403) · \(reason)\nRemote gh · \(error.localizedDescription)")
+      }
+    }
   }
 
   func route(_ board: Board, _ id: String? = nil) throws -> String {
@@ -234,7 +264,7 @@ public struct Forge: Sendable {
       body: ["query": query, "variables": ["id": id]])
     let response = try object(data)
     if let message = (response["errors"] as? [Object])?.first?["message"] as? String {
-      throw PullActionError(message: message)
+      throw GitHubActionError(message: message)
     }
     guard let result = (response["data"] as? Object)?[field] as? Object, let pull = result["pullRequest"] as? Object,
       pull["id"] as? String == id, pull["isDraft"] as? Bool == draft else { throw ForgeError.invalidResponse }

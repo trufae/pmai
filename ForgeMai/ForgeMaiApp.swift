@@ -464,7 +464,12 @@ struct Credentials: Codable {
       return try await Forge(project.kind, server: project.server, project: project.repo, cli: remoteCLI(project))
     }
     let credentials = try await credentials(project.accountID ?? project.id)
-    return try Forge(project.kind, server: project.server, project: project.repo, token: credentials.token)
+    var fallback: Forge.RemoteFallback?
+    if project.supportsRemoteGH {
+      fallback = { [self] in try await remoteCLI(project) }
+    }
+    return try Forge(project.kind, server: project.server, project: project.repo, token: credentials.token,
+      remoteFallback: fallback)
   }
 
   func remoteCLI(_ project: Project) async throws -> GitHubCLI {
