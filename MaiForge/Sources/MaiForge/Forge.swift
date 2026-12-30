@@ -137,6 +137,17 @@ public struct Forge: Sendable {
     return try await Self.request(url, kind: kind, token: token, session: session, method: method, body: body, accept: accept)
   }
 
+  public func githubCommitDiff(_ sha: String) async throws -> String {
+    guard kind == .github else { throw ForgeError.unsupported }
+    guard [40, 64].contains(sha.utf8.count), sha.utf8.allSatisfy({
+      (48...57).contains($0) || (97...102).contains($0)
+    }) else { throw ForgeError.invalidProject }
+    let data = try await send("commits/\(sha)", accept: "application/vnd.github.diff")
+    let patch = String(decoding: data, as: UTF8.self)
+    guard patch.isEmpty || patch.hasPrefix("diff --git ") else { throw ForgeError.invalidResponse }
+    return patch
+  }
+
   public static func githubRepositories(token: String, page: Int = 1, session: URLSession = .shared)
     async throws -> Page<String> {
     let url = URL(string: "https://api.github.com/user/repos?sort=pushed&per_page=100&page=\(max(page, 1))")!

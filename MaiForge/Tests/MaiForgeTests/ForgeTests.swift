@@ -16,6 +16,9 @@ private final class Fixture: URLProtocol {
     case _ where url.host == "api.github.com" && url.path == "/search/issues" &&
       URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first?.value == "repo:a/b is:pr is:closed -is:merged":
       body = #"{"total_count":123,"incomplete_results":false}"#
+    case "https://api.github.com/repos/a/b/commits/0123456789012345678901234567890123456789"
+      where request.value(forHTTPHeaderField: "Accept") == "application/vnd.github.diff":
+      body = "diff --git a/test b/test"
     case "https://api.github.com/repos/a/b":
       body = request.httpMethod == "PATCH" ? #"{"description":"Updated"}"# :
         #"{"description":"Original","stargazers_count":12,"html_url":"https://github.com/a/b"}"#
@@ -195,6 +198,12 @@ private func fixture(_ kind: ForgeKind, project: String = "a/b") throws -> Forge
   let closed = try await forge.setClosed(true, for: release)
   #expect(closed.closed)
   try await forge.deleteMilestone(closed)
+}
+
+@Test func githubCommitDiff() async throws {
+  let forge = try fixture(.github)
+  #expect(try await forge.githubCommitDiff("0123456789012345678901234567890123456789") == "diff --git a/test b/test")
+  await #expect(throws: ForgeError.self) { try await forge.githubCommitDiff("../main") }
 }
 
 @Test func countClosedPullsExcludingMerges() async throws {
