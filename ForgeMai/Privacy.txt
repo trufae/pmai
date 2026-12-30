@@ -1,0 +1,23 @@
+ForgeMai Privacy Policy
+
+ForgeMai is a client for repositories, coding tools and workstations you choose. It does not require a ForgeMai account. The developer does not operate a central service to collect your projects, conversations or credentials. ForgeMai does not use advertising or analytics trackers.
+
+Repositories
+
+Opening a repository sends requests to the selected hosting service. The service receives your network address, the requested repository or resource and authentication information if configured. When you submit changes, comments or reviews, their visibility follows the permissions of that repository. Public contributions may be visible to anyone.
+
+Workstations and model providers
+
+Pairing lets ForgeMai communicate with your pmai workstation. Camera access is optional and used to read pairing codes. Local network access allows the app to reach nearby machines. The workstation can receive project paths, commands, edits and messages and can use its own repository account.
+
+When you use AI features, the configured model provider or remote agent may receive your prompt, relevant source code, file contents, discussion and tool results. Check the provider and project permissions before sharing confidential material. Providers, repository hosts and workstations you select process and retain requests under their own policies and settings.
+
+Storage and removal
+
+ForgeMai saves settings, project information and task history on your device. It uses the iOS Keychain for connection credentials. ForgeMai can read compatible provider profiles you explicitly share from PocketMai. You can stop sharing in PocketMai.
+
+Remove saved projects and their local tasks in Settings under Projects. Remove saved connections under Connections. Revoke tokens at the issuing service and unpair machines to withdraw access. You can change camera and network permissions in iOS Settings. Removing a local project does not delete remote files, contributions or provider records. Use the relevant service or contact its administrator to request deletion there.
+
+Support
+
+For help with privacy or data removal, visit https://github.com/trufae/pmai/issues. Issues are public. Do not post tokens, private source code, personal details or pairing information.

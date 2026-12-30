@@ -124,6 +124,7 @@ struct SettingsView: View {
             editing = Project()
           }
         }
+        privacyPolicy
       }.frame(maxWidth: 480).padding(.horizontal, 20).padding(.vertical, 30)
         .frame(maxWidth: .infinity)
     }
@@ -140,6 +141,20 @@ struct SettingsView: View {
         Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
       }.padding(16).background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18))
     }.buttonStyle(.plain)
+  }
+
+  private var privacyPolicy: some View {
+    NavigationLink("Privacy Policy") {
+      ScrollView {
+        if let url = Bundle.main.url(forResource: "Privacy", withExtension: "txt"),
+           let policy = try? String(contentsOf: url, encoding: .utf8) {
+          Text(policy).textSelection(.enabled).padding()
+        }
+        Link("Contact support", destination: URL(string: "https://github.com/trufae/pmai/issues")!)
+          .padding(.bottom)
+      }
+      .navigationTitle("Privacy Policy")
+    }
   }
 
   private var preferences: some View {
@@ -159,6 +174,7 @@ struct SettingsView: View {
             .font(.footnote).foregroundStyle(.secondary)
         }
       }
+      privacyPolicy
     }
   }
 
