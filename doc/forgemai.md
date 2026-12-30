@@ -6,18 +6,28 @@ and run it. For an unsigned simulator build use `make build SCHEME=ForgeMai`.
 Device builds need a signing team and a provisioning profile for
 `io.github.trufae.forgemai` with the `group.io.github.trufae.mai` App Group.
 
-## Connect a project
+## Projects and connections
 
-1. Open **Projects → +**. Choose GitHub, GitLab or Gitea, enter the HTTPS
-   server origin and a repository like `owner/repo`. GitLab subgroups work too.
-2. Leave the token blank for public reads, paste an existing personal access
-   token for the selected server, or tap **Create token on GitHub** for github.com.
-3. For coding tasks, run `/remote serve --path .` inside pmai on the
-   workstation. Tap **Scan host QR code** and scan the displayed QR, or paste
-   the `pmai-acp://connect/…` link. Check the host name and use an absolute
-   checkout path or keep the shared folder.
-4. Tap **Save**. If prompted on the workstation, approve ForgeMai with
-   `/remote accept`. You can add the remote later with **Projects → Edit**.
+Open **Projects** to see pinned and recent projects. Search by name, machine
+or checkout path. Tap the pin next to a project to keep it at the top.
+Opening a project saves it locally. Browsing a connection does not import
+its whole list.
+
+- **Pair pmai machine** connects a workstation once. Run `/remote serve --path .`
+  there, scan the QR code or paste the connection link, then tap **Pair**
+  and approve with `/remote accept`. Tap a machine to browse its pmai projects
+  and shared folder. A folder opens directly in **Code** without a forge account.
+- **Add GitHub account** saves a token under a label you choose. Tap the
+  account to browse its repositories and open one in **Inbox**.
+- **Add repository manually** accepts GitHub, GitLab or Gitea. Enter the HTTPS
+  server origin and a repository like `owner/repo`. GitLab subgroups work too.
+  Leave the token blank for public reads.
+
+Use **Edit** beside a saved project to link a repository to a machine folder
+or add a repository to a remote folder. Check that the checkout matches.
+Swipe a connection to update credentials or remove it. Removing a saved
+project removes its local tasks and project-specific credentials. Shared
+credentials remain available to other projects.
 
 ### GitHub personal access token
 

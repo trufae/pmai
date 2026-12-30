@@ -41,8 +41,8 @@ struct Inbox: View {
     }
     .navigationTitle(project.repo).navigationBarTitleDisplayMode(.inline)
     .toolbarTitleMenu {
-      ForEach(desk.projects) { project in Button(project.repo) { desk.choose(project) } }
-      Button("Add project", systemImage: "plus") { desk.adding = true }
+      ForEach(desk.projects.filter { $0.pinned == true }) { project in Button(project.title) { desk.choose(project) } }
+      Button("All projects", systemImage: "folder") { desk.tab = 3 }
     }
     .searchable(text: $query, prompt: "Search loaded \(board.rawValue.lowercased())")
     .toolbar {

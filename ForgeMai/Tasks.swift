@@ -175,7 +175,7 @@ struct Tasks: View {
         }.disabled(busy)
       }
     }
-    .navigationTitle(project.repo).navigationBarTitleDisplayMode(.inline)
+    .navigationTitle(project.title).navigationBarTitleDisplayMode(.inline)
     .searchable(text: $filter, prompt: "Search coding tasks")
     .toolbar { Button("New task", systemImage: "plus") { adding = true } }
     .sheet(isPresented: $adding) { TaskComposer(project: project, title: "") }

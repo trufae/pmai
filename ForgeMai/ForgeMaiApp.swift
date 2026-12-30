@@ -12,6 +12,19 @@ struct Project: Codable, Identifiable, Hashable {
   var repo = ""
   var cwd = ""
   var hostName = ""
+  var machineID: UUID?
+  var accountID: UUID?
+  var folderName: String?
+  var pinned: Bool?
+
+  var title: String { repo.isEmpty ? folderName ?? (cwd as NSString).lastPathComponent : repo }
+}
+
+struct Connection: Codable, Identifiable, Hashable {
+  enum Kind: String, Codable { case machine, github }
+  var id = UUID()
+  let kind: Kind
+  var name: String
 }
 
 struct Credentials: Codable {
@@ -22,6 +35,7 @@ struct Credentials: Codable {
 @MainActor @Observable final class Desk {
   private struct Snapshot: Codable {
     var projects: [Project] = []
+    var connections: [Connection]?
     var current: UUID?
     var tasks: [CodingTask] = []
   }
@@ -29,6 +43,7 @@ struct Credentials: Codable {
   private let file = URL.applicationSupportDirectory.appending(path: "desk.json")
   private var snapshot = Snapshot()
   var projects: [Project] { snapshot.projects }
+  var connections: [Connection] { snapshot.connections ?? [] }
   var current: Project? { projects.first { $0.id == snapshot.current } }
   var runs: [CodingRun] = []
   private var questions: [UUID: UserQuestions] = [:]
@@ -47,7 +62,6 @@ struct Credentials: Codable {
   }
   var failure: String?
   var tab = 0
-  var adding = false
   var profiles: [ConfiguredProvider] = []
   private var loaded = false
 
@@ -72,7 +86,7 @@ struct Credentials: Codable {
         snapshot = try JSONDecoder().decode(Snapshot.self, from: Data(contentsOf: file))
       }
       runs = snapshot.tasks.map { makeRun($0) }
-      tab = current == nil ? 3 : 0
+      tab = 3
       loaded = true
     } catch { failure = error.localizedDescription }
   }
@@ -92,9 +106,47 @@ struct Credentials: Codable {
   }
 
   func choose(_ project: Project) {
+    guard let index = snapshot.projects.firstIndex(where: { $0.id == project.id }) else { return }
+    let selected = snapshot.projects.remove(at: index)
+    snapshot.projects.insert(selected, at: 0)
     snapshot.current = project.id
-    tab = 0
+    tab = project.repo.isEmpty ? 2 : 0
     save()
+  }
+
+  func pin(_ project: Project) {
+    guard let index = snapshot.projects.firstIndex(where: { $0.id == project.id }) else { return }
+    snapshot.projects[index].pinned = project.pinned != true
+    save()
+  }
+
+  func store(_ connection: Connection, keys: Credentials) async throws {
+    try await DeviceKeychain.shared.setSecret(JSONEncoder().encode(keys), for: connection.id)
+    snapshot.connections = connections.filter { $0.id != connection.id } + [connection]
+    save()
+  }
+
+  func remove(_ connection: Connection) async throws {
+    guard !projects.contains(where: { $0.machineID == connection.id || $0.accountID == connection.id }) else {
+      throw JSONRPCError.invalidParams("Unlink or remove projects using this connection first.")
+    }
+    try await DeviceKeychain.shared.setSecret(nil, for: connection.id)
+    snapshot.connections?.removeAll { $0.id == connection.id }
+    save()
+  }
+
+  func open(_ project: Project, pin: Bool = false) async throws {
+    if let saved = projects.first(where: {
+      if let machine = project.machineID { return $0.machineID == machine && $0.cwd == project.cwd }
+      return $0.accountID == project.accountID && $0.repo == project.repo
+    }) {
+      if pin && saved.pinned != true { self.pin(saved) }
+      choose(saved)
+    } else {
+      var new = project
+      new.pinned = pin
+      try await put(new, credentials: Credentials())
+    }
   }
 
   func put(_ project: Project, credentials: Credentials) async throws {
@@ -116,9 +168,9 @@ struct Credentials: Codable {
     save()
   }
 
-  func credentials(_ project: Project) async throws -> Credentials {
-    guard let data = try await DeviceKeychain.shared.secret(project.id) else {
-      throw JSONRPCError.invalidParams("Reconnect this project in Projects.")
+  func credentials(_ id: UUID) async throws -> Credentials {
+    guard let data = try await DeviceKeychain.shared.secret(id) else {
+      throw JSONRPCError.invalidParams("Reconnect in Projects.")
     }
     return try JSONDecoder().decode(Credentials.self, from: data)
   }
@@ -127,12 +179,14 @@ struct Credentials: Codable {
     #if DEBUG && targetEnvironment(simulator)
     if SimulatorPreview.screen != nil { return try SimulatorPreview.forge() }
     #endif
-    let credentials = try await credentials(project)
+    guard project.accountID == nil || (project.kind == .github && project.server == ForgeKind.github.defaultServer)
+    else { throw ForgeError.invalidProject }
+    let credentials = try await credentials(project.accountID ?? project.id)
     return try Forge(project.kind, server: project.server, project: project.repo, token: credentials.token)
   }
 
   func host(_ project: Project) async throws -> RemoteHostConnection {
-    guard var host = try await credentials(project).host else {
+    guard var host = try await credentials(project.machineID ?? project.id).host else {
       throw JSONRPCError.invalidParams("Add a pmai connection in Projects first.")
     }
     host.cwd = project.cwd
@@ -201,8 +255,10 @@ struct Home: View {
     @Bindable var desk = desk
     TabView(selection: $desk.tab) {
       if let project = desk.current {
-        Tab("Inbox", systemImage: "tray", value: 0) {
-          NavigationStack { Inbox(project: project) }.id(project)
+        if !project.repo.isEmpty {
+          Tab("Inbox", systemImage: "tray", value: 0) {
+            NavigationStack { Inbox(project: project) }.id(project)
+          }
         }
         Tab("Tasks", systemImage: "checklist", value: 1) {
           NavigationStack { Tasks(project: project) }.id(project)
@@ -215,7 +271,6 @@ struct Home: View {
         NavigationStack { Projects() }
       }
     }
-    .sheet(isPresented: $desk.adding) { ProjectForm() }
     .alert("ForgeMai", isPresented: Binding(get: { desk.failure != nil }, set: { if !$0 { desk.failure = nil } })) {
       Button("OK") { desk.failure = nil }
     } message: { Text(desk.failure ?? "") }

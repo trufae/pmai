@@ -32,7 +32,7 @@ struct Workspace: View {
     VStack {
       if project.hostName.isEmpty {
         ContentUnavailableView("Connect a pmai host", systemImage: "desktopcomputer",
-          description: Text("Edit this project in Projects and paste its connection link."))
+          description: Text("Add a machine in Projects, then edit this project to select its folder."))
       } else if let connection {
         Picker("Workspace", selection: $page) {
           Text("Files").tag(0)
