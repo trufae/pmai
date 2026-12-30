@@ -150,6 +150,7 @@ struct SettingsView: View {
 
   private var preferences: some View {
     List {
+      NavigationLink { PromptSettings() } label: { Label("Chat prompts", systemImage: "text.bubble") }
       Section("Text wrapping") {
         Toggle("Source files", isOn: $wrapFiles)
         Toggle("Diffs", isOn: $wrapDiffs)

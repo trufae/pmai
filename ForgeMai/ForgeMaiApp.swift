@@ -50,6 +50,7 @@ struct Credentials: Codable {
     var tasks: [CodingTask] = []
     var descriptions: [UUID: String]?
     var activity: [UUID: RepositoryActivity]?
+    var prompts: [String: String]?
     var marks: [UUID: [String: ItemMark]]?
     var seenRuns: [UUID: Date]?
   }
@@ -207,6 +208,13 @@ struct Credentials: Codable {
     let queue = UserQuestions()
     questions[task.id] = queue
     return CodingRun(task, onQuestion: { try await queue.ask($0) }) { [weak self] in self?.save() }
+  }
+
+  var prompts: [String: String] { snapshot.prompts ?? [:] }
+
+  func savePrompts(_ prompts: [String: String]) {
+    snapshot.prompts = prompts
+    save()
   }
 
   func marks(for project: Project) -> [String: ItemMark] {
