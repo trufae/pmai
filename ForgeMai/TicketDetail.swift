@@ -112,7 +112,7 @@ struct TicketDetail: View {
     }
     .sheet(item: $action) { action in
       TaskComposer(project: project, title: item.title, context: item.conversationKey(in: project),
-        source: context, initial: action) { comment = $0; part = 0 }
+        source: item.board == .pulls ? "" : context, pull: item.board == .pulls ? item : nil, initial: action) { comment = $0; part = 0 }
     }
     .task { if detail == nil || !failure.isEmpty { await load(refresh: false) } }
   }

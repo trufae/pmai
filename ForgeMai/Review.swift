@@ -43,7 +43,6 @@ struct Review<Overview: View, More: View>: View {
   }
   @State private var patch: WorkspaceChanges?
   @State private var action: Shortcut?
-  @State private var reviewRequested = false
   @State private var failure = ""
   @State private var sending = false
   @State private var confirming = false
@@ -94,12 +93,8 @@ struct Review<Overview: View, More: View>: View {
         } label: { Label("More actions", systemImage: "ellipsis.circle") }
       }
     }
-    .syncing(reviewRequested && loading)
-    .task(id: part != 0 || reviewRequested) {
-      if (part != 0 || reviewRequested) && patch == nil { await load() }
-      guard !Task.isCancelled, reviewRequested else { return }
-      reviewRequested = false
-      if patch != nil { action = .review }
+    .task(id: part != 0) {
+      if part != 0 && patch == nil { await load() }
     }
     .onChange(of: draft) { storeDraft() }
     .sheet(item: $edited) { note in
@@ -114,17 +109,17 @@ struct Review<Overview: View, More: View>: View {
     }
     .sheet(item: $action) { action in
       TaskComposer(project: project, title: item.title, context: item.conversationKey(in: project),
-        source: [item.url?.absoluteString, item.title, item.revision, item.body, patch?.patch]
-          .compactMap { $0 }.joined(separator: "\n\n"), initial: action) { append($0) }
+        source: patch?.patch ?? "", pull: item, initial: action) { append($0) }
     }
   }
 
   private var reviewWithAI: some View {
     Button("Review with AI", systemImage: "sparkles") {
-      if patch != nil { action = .review }
-      else { reviewRequested = true }
-    }
-    .disabled(loading || sending || (part != 0 && patch == nil))
+      do {
+        try restoreDraft()
+        action = .review
+      } catch { failure = error.localizedDescription }
+    }.disabled(sending)
   }
 
   private var hasReview: Bool { !draft.text.isEmpty || !draft.notes.isEmpty }
@@ -240,6 +235,13 @@ struct Review<Overview: View, More: View>: View {
     catch { failure = error.localizedDescription }
   }
 
+  private func restoreDraft() throws {
+    if !restored && FileManager.default.fileExists(atPath: file.path) {
+      draft = try JSONDecoder().decode(Draft.self, from: Data(contentsOf: file))
+    }
+    restored = true
+  }
+
   private func load() async {
     failure = ""
     loading = true
@@ -248,10 +250,7 @@ struct Review<Overview: View, More: View>: View {
       guard let revision = item.revision, revision.allSatisfy(\.isHexDigit), !revision.isEmpty else {
         throw ForgeError.changed
       }
-      if !restored && FileManager.default.fileExists(atPath: file.path) {
-        draft = try JSONDecoder().decode(Draft.self, from: Data(contentsOf: file))
-      }
-      restored = true
+      try restoreDraft()
       patch = try await desk.reviewPatch(item, project: project)
     } catch { if !Task.isCancelled { failure = error.localizedDescription } }
   }

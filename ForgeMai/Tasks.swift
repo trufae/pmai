@@ -1,6 +1,7 @@
 import MaiACP
 import MaiCoding
 import MaiCore
+import MaiForge
 import SwiftUI
 import MaiUI
 
@@ -25,6 +26,7 @@ struct TaskComposer: View {
   let title: String
   var context: String? = nil
   var source = ""
+  var pull: Ticket? = nil
   var initial: Shortcut? = nil
   var chat = false
   var resumed: CodingRun? = nil
@@ -33,6 +35,7 @@ struct TaskComposer: View {
   @Environment(\.dismiss) private var dismiss
   @State private var prompt = ""
   @State private var isolate = false
+  @State private var includePatch = true
   @State private var busy = false
   @State private var failure = ""
   @State private var active: CodingRun?
@@ -99,7 +102,12 @@ struct TaskComposer: View {
             }.buttonStyle(.borderless)
             TextField("Describe a coding task", text: $prompt, axis: .vertical)
               .lineLimit(4...12).frame(maxWidth: .infinity, alignment: .leading)
-            if !source.isEmpty {
+            if let pull {
+              Picker("Context", selection: $includePatch) {
+                Text("Diff + description").tag(true)
+                if pull.url != nil || project.kind == .github { Text("PR URL only").tag(false) }
+              }.pickerStyle(.menu)
+            } else if !source.isEmpty {
               DisclosureGroup("Attached context · \(source.utf8.count) bytes") {
                 Text(source).font(.caption.monospaced()).textSelection(.enabled)
               }
@@ -134,6 +142,7 @@ struct TaskComposer: View {
           }
           if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
         }
+        .scrollDismissesKeyboard(.interactively)
         .navigationTitle("New task").navigationBarTitleDisplayMode(.inline)
         .onAppear { if prompt.isEmpty, let initial { prompt = initial.prompt; isolate = initial == .fix } }
         .disabled(busy)
@@ -160,13 +169,24 @@ struct TaskComposer: View {
     dismiss()
   }
 
+  private func attachment() async throws -> String {
+    guard let pull else { return source }
+    let url = pull.url?.absoluteString ?? "\(project.server)/\(project.repo)/pull/\(pull.id)"
+    if !includePatch { return url }
+    let diff = source.isEmpty ? try await desk.reviewPatch(pull, project: project).patch : source
+    return [url, pull.title, pull.revision, pull.body, diff].compactMap { $0 }.joined(separator: "\n\n")
+  }
+
   private func start() {
+    guard !busy else { return }
     busy = true
-    let input = prompt + (source.isEmpty ? "" : referenceSeparator + source)
+    failure = ""
     let name = title.isEmpty ? String(prompt.prefix(80)) : title
     Task {
       defer { busy = false }
       do {
+        let reference = try await attachment()
+        let input = prompt + (reference.isEmpty ? "" : referenceSeparator + reference)
         var record = CodingTask(project: project.id, title: name, cwd: project.cwd, prompt: input, context: context, id: draftID)
         record.sessionID = sessionID
         var host: RemoteHostConnection?
