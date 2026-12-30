@@ -9,7 +9,7 @@ struct TicketDetail: View {
   let ticket: Ticket
   let changed: () -> Void
   @Environment(Desk.self) private var desk
-  enum Opening: Int { case overview = 0, diff = 1, review = 2, comments = 3 }
+  enum Opening: Int { case overview = 0, diff = 1, review = 2 }
   @State private var part: Int
   @State private var counts: LineCounts?
   @State private var loading = false
@@ -49,26 +49,12 @@ struct TicketDetail: View {
       if item.board == .pulls {
         Picker("Pull request", selection: $part) {
           Text("Overview").tag(0)
-          Text("Comments").tag(3)
           Text("Diff").tag(1)
           Text("Review").tag(2)
         }.pickerStyle(.segmented).padding(.horizontal).padding(.vertical, 6)
       }
       if part == 0 { overview.workspaceSwipes(.inbox) }
-      else if part == 3 {
-        List {
-          if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
-          discussion
-          if project.kind != .gitlab {
-            ReviewHistory(project: project, item: item, inline: false).id("reviews-\(revision)")
-            if project.kind == .github {
-              ReviewHistory(project: project, item: item, inline: true).id("inline-\(revision)")
-            }
-          }
-        }
-        .listStyle(.plain)
-        .refreshable { desk.recent.invalidate(project); revision = UUID(); await load() }
-      } else {
+      else {
         Review(project: project, item: item, counts: counts, part: $part) {
           part = 0
           Task { await load() }
@@ -91,7 +77,14 @@ struct TicketDetail: View {
           PullTitle(number: item.id, counts: counts)
         }
       }
-      ToolbarItem(placement: .topBarTrailing) {
+      ToolbarItemGroup(placement: .topBarTrailing) {
+        if part == 0 && item.board != .advisories {
+          Menu {
+            ForEach([Shortcut.review, .explain, .fix]) { shortcut in
+              Button(shortcut.rawValue) { action = shortcut }
+            }
+          } label: { Label("Ask pmai", systemImage: "sparkles") }
+        }
         Menu {
           if let url = item.url ?? ticket.url {
             ShareLink(item: url)
@@ -114,75 +107,80 @@ struct TicketDetail: View {
     }
     .sheet(item: $action) { action in
       TaskComposer(project: project, title: item.title, context: item.conversationKey(in: project),
-        source: context, initial: action) { comment = $0; if item.board == .pulls { part = 3 } }
+        source: context, initial: action) { comment = $0; part = 0 }
     }
     .task { if detail == nil || !failure.isEmpty { await load(refresh: false) } }
   }
 
   private var overview: some View {
-    List {
-      Section {
-        Text(item.title).font(.title3.bold())
-        HStack {
-          ContributorAvatar(project: project, name: item.author, avatar: item.avatar, size: 22)
-          Text(item.author + " · " + item.state).foregroundStyle(.secondary)
-          Spacer()
+    ScrollView {
+      VStack(alignment: .leading, spacing: 14) {
+        Text(item.title).font(.title2.bold()).textSelection(.enabled)
+        HStack(spacing: 7) {
+          ContributorAvatar(project: project, name: item.author, avatar: item.avatar)
+          Text(item.author).font(.subheadline.weight(.semibold)).lineLimit(1)
+          Text(item.state.capitalized).font(.caption.bold())
+            .foregroundStyle(item.state == "merged" ? Color.purple : closed ? .secondary : .green)
+          Spacer(minLength: 0)
           if !isGHSA || item.state == "draft" {
             Button("Edit", systemImage: "pencil") { editing = true }
-              .buttonStyle(.borderless).disabled(detail == nil)
+              .font(.subheadline).disabled(detail == nil)
           }
         }
-        if let severity = item.severity { LabeledContent("Severity", value: severity) }
+        if let severity = item.severity { Label(severity.capitalized, systemImage: "shield") }
+        if item.board != .advisories { metadata }
+        if !item.body.isEmpty { MarkdownBody(text: item.body) }
+        if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
+        if !isGHSA {
+          Divider()
+          TicketTimeline(project: project, item: item, replies: $replies).id(revision)
+          if let next { Button("More comments") { Task { await load(next) } } }
+        }
         if item.board != .advisories {
-          Button { assigning = true } label: {
-            LabeledContent("Milestone", value: item.milestone?.title ?? "None")
-          }
-          NavigationLink {
-            TicketLabels(project: project, ticket: item) { _ in
-              changed()
-              Task { await load() }
-            }
-          } label: {
-            LabeledContent("Labels", value: item.labels?.isEmpty == false ? (item.labels ?? []).joined(separator: ", ") : "Add labels")
-          }
-        }
-        MarkdownBody(text: item.body)
-      }
-      if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
-      if item.board != .advisories {
-        Section("Ask pmai") {
-          HStack {
-            ForEach([Shortcut.review, .explain, .fix]) { action in
-              Button(action.rawValue) { self.action = action }
-            }
-          }.buttonStyle(.bordered)
-        }
-        TicketConversations(project: project, item: item) {
-          comment = $0
-          if item.board == .pulls { part = 3 }
+          TicketConversations(project: project, item: item) { comment = $0 }
         }
       }
-      if item.board == .pulls {
-        Button("View conversation", systemImage: "bubble.left.and.bubble.right") { part = 3 }
-      } else if !isGHSA { discussion }
-    }.listStyle(.plain).refreshable { await load() }
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .padding(.horizontal, 14).padding(.vertical, 10)
+    }
+    .scrollDismissesKeyboard(.interactively)
+    .refreshable {
+      desk.recent.invalidate(project)
+      revision = UUID()
+      await load()
+    }
+    .safeAreaInset(edge: .bottom) {
+      if !isGHSA {
+        HStack(spacing: 8) {
+          EditorAI(project: project, field: "Comment", text: $comment).labelStyle(.iconOnly)
+          TextField("Write a comment", text: $comment, axis: .vertical)
+            .textFieldStyle(.plain).lineLimit(1...8).padding(.vertical, 10)
+          Button("Post comment", systemImage: "arrow.up.circle.fill") { post() }
+            .font(.title).labelStyle(.iconOnly)
+            .disabled(comment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+        .disabled(sending)
+        .padding(.leading, 14).padding(.trailing, 8).frame(minHeight: 48)
+        .floatingSurface().padding(.horizontal, 12).padding(.vertical, 6)
+      }
+    }
   }
 
-  private var discussion: some View {
-    Section("Discussion") {
-      ForEach(replies) { note in
-        ReplyRow(project: project, ticket: item, note: note) { updated in
-          desk.recent.invalidate(project)
-          if let index = replies.firstIndex(where: { $0.id == updated.id }) { replies[index] = updated }
-        }
+  private var metadata: some View {
+    HStack(spacing: 8) {
+      Button { assigning = true } label: {
+        Label(item.milestone?.title ?? "Milestone", systemImage: "flag")
       }
-      if let next { Button("More comments") { Task { await load(next) } } }
-      HStack {
-        TextField("Write a comment", text: $comment, axis: .vertical).lineLimit(2...12).disabled(sending)
-        EditorAI(project: project, field: "Comment", text: $comment)
-      }.disabled(sending)
-      Button("Post comment") { post() }.disabled(comment.isEmpty || sending)
+      NavigationLink {
+        TicketLabels(project: project, ticket: item) { _ in
+          changed()
+          Task { await load() }
+        }
+      } label: {
+        Label(item.labels?.isEmpty == false ? (item.labels ?? []).joined(separator: " · ") : "Labels", systemImage: "tag")
+      }
     }
+    .font(.caption.weight(.medium)).buttonStyle(.bordered).buttonBorderShape(.capsule)
   }
 
   private func load(_ page: Int = 1, refresh: Bool = true) async {

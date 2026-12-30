@@ -21,7 +21,6 @@ struct Inbox: View {
   @State private var milestones = false
   @State private var showingCI = false
   @State private var showingReleases = false
-  @State private var conversation: Ticket?
   @State private var renaming: Ticket?
   @State private var assigning: Ticket?
   @State private var labeling: Ticket?
@@ -90,9 +89,6 @@ struct Inbox: View {
     .sheet(isPresented: $editing) {
       TicketForm(project: project, board: board, item: nil) { _ in refresh = UUID() }
     }
-    .navigationDestination(item: $conversation) { item in
-      TicketDetail(project: project, ticket: item, counts: counts[item.id], opening: .comments) { invalidate() }
-    }
     .sheet(item: $assigning) { item in
       Milestones(project: project, ticket: item) { invalidate() }
     }
@@ -145,7 +141,6 @@ struct Inbox: View {
             link(item)
               .contextMenu {
                 if item.board == .pulls {
-                  Button("View conversation", systemImage: "bubble.left.and.bubble.right") { conversation = item }
                   Button("Edit title", systemImage: "pencil") { renaming = item }
                 }
                 Button("Milestone", systemImage: "flag") { assigning = item }

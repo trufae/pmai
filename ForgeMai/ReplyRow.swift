@@ -50,6 +50,7 @@ struct ReplyRow: View {
         ContributorAvatar(project: project, name: note.author, avatar: note.avatar, size: 22)
         Text([note.author, note.location].compactMap { $0 }.joined(separator: " · "))
           .font(.caption.bold()).foregroundStyle(.secondary)
+        if let date = note.date { RelativeTime(date: date).font(.caption2).foregroundStyle(.secondary) }
         Spacer()
         Button(note.kind == .readOnly ? "Source" : "Edit") {
           text = note.body

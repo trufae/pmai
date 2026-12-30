@@ -8,6 +8,7 @@ import MaiForge
     case repository, history(String, Int), authors(String), commit(String), changes
     case folder(String, Bool, Int), text(String)
     case board(Board, TicketState, Int), detail(Ticket), replies(Ticket, Int), reviews(Ticket, Bool, Int)
+    case pullCommits(String, String?, Int)
     case patch(String, String, String?)
   }
 

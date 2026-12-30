@@ -97,6 +97,8 @@ enum SimulatorPreview {
       case "runs":
         data = #"{"total_count":2,"workflow_runs":[{"id":4,"display_title":"Restore the cursor","name":"Tests","head_branch":"main","status":"completed","conclusion":"failure"},{"id":3,"display_title":"Update README","name":"Build","head_branch":"docs","status":"completed","conclusion":"success"}]}"#
       case "pulls": data = SimulatorPreview.pulls
+      case "commits":
+        data = #"[{"sha":"abc1234","author":{"login":"alex"},"commit":{"message":"Remember cursor offsets by file","author":{"name":"Alex"},"committer":{"date":"2026-01-01T10:00:00Z"}}}]"#
       case "reviews":
         data = #"[{"id":21,"state":"APPROVED","user":{"login":"kim"},"body":"Looks good."}]"#
       case "comments" where url.path.contains("/pulls/"):
@@ -122,7 +124,7 @@ struct PreviewReview: View {
     NavigationStack {
       if let ticket {
         if SimulatorPreview.screen == "discussion" {
-          TicketDetail(project: SimulatorPreview.project, ticket: ticket, opening: .comments) {}
+          TicketDetail(project: SimulatorPreview.project, ticket: ticket) {}
         } else if SimulatorPreview.screen == "edit" {
           TicketForm(project: SimulatorPreview.project, board: .pulls, item: ticket) { _ in }
         } else {

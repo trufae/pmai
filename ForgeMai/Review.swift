@@ -146,7 +146,6 @@ struct Review: View {
       Section("Review tools") {
         Button("Draft a review with pmai", systemImage: "sparkles") { action = .review }.disabled(patch == nil)
         if !project.hostName.isEmpty { Button("Import from gsadv", systemImage: "square.and.arrow.down") { importDraft() } }
-        Button("View published comments", systemImage: "bubble.left.and.bubble.right") { part = 3 }
       }
     }
     .contentMargins(.top, 0, for: .scrollContent)
@@ -252,50 +251,5 @@ private struct EditNote: View {
         ToolbarItem(placement: .confirmationAction) { Button("Save") { save(text); dismiss() }.disabled(text.isEmpty) }
       }
     }.presentationDetents([.medium, .large])
-  }
-}
-
-struct ReviewHistory: View {
-  let project: Project
-  let item: Ticket
-  let inline: Bool
-  @Environment(Desk.self) private var desk
-  @State private var values: [Reply] = []
-  @State private var next: Int? = 1
-  @State private var loading = false
-  @State private var failure = ""
-
-  var body: some View {
-    Section(inline ? "Inline comments" : "Reviews") {
-      ForEach(values) { reply in
-        ReplyRow(project: project, ticket: item, note: reply) { updated in
-          desk.recent.invalidate(project)
-          if let index = values.firstIndex(where: { $0.id == updated.id }) { values[index] = updated }
-        }
-      }
-      if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
-      if next != nil && !loading && (next != 1 || !failure.isEmpty) {
-        Button(failure.isEmpty ? "Load more" : "Retry") { Task { await load() } }
-      } else if next == nil && values.isEmpty {
-        Text(inline ? "No inline comments" : "No reviews").foregroundStyle(.secondary)
-      }
-    }
-    .task { if next == 1 { await load() } }
-    .syncing(loading)
-  }
-
-  private func load() async {
-    guard !loading, let page = next else { return }
-    loading = true
-    defer { loading = false }
-    do {
-      let result = try await desk.recent.read(.reviews(item, inline, page), in: project) {
-        try await desk.forge(project).reviewHistory(item, inline: inline, page: page)
-      }
-      try Task.checkCancellation()
-      values += result.items
-      next = result.hasMore ? page + 1 : nil
-      failure = ""
-    } catch { if !Task.isCancelled { failure = error.localizedDescription } }
   }
 }
