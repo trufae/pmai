@@ -325,14 +325,14 @@ struct ProjectForm: View {
               }
               .onChange(of: project.server) { keys.token = ""; if !github { project.accountID = nil } }
             }
-            if github && !desk.githubAccounts.isEmpty {
+            if github && project.useRemoteGH != true && !desk.githubAccounts.isEmpty {
               Picker("Authentication", selection: $project.accountID) {
                 Text("Project token or public").tag(nil as UUID?)
                 ForEach(desk.connections.filter { $0.kind == .github }) { Text($0.name).tag(Optional($0.id)) }
               }
             }
           }
-          if project.accountID == nil && !project.repo.isEmpty {
+          if project.useRemoteGH != true && project.accountID == nil && !project.repo.isEmpty {
             TokenField(token: $keys.token, github: github)
           }
         }
@@ -386,10 +386,19 @@ struct ProjectForm: View {
   @ViewBuilder private var machineOptions: some View {
     if !project.hostName.isEmpty {
       LabeledContent("Machine", value: project.hostName)
+      if project.supportsRemoteGH {
+        Toggle("Use GitHub CLI on this machine", isOn: Binding(get: { project.useRemoteGH == true },
+          set: { project.useRemoteGH = $0 ? true : nil }))
+        if project.useRemoteGH == true {
+          Text("Uses the machine’s signed-in gh account for GitHub reads and writes. Requires run_shell.")
+            .font(.footnote).foregroundStyle(.secondary)
+        }
+      }
       TextField("Remote checkout", text: $project.cwd)
       if !linking && !project.repo.isEmpty {
         Button("Unlink machine") {
           project.followsOrigin = false
+          project.useRemoteGH = nil
           project.machineID = nil
           project.cwd = ""
           project.hostName = ""
@@ -409,6 +418,7 @@ struct ProjectForm: View {
   }
 
   private func selectFolder(_ selected: Project) {
+    if project.machineID != selected.machineID { project.useRemoteGH = nil }
     project.machineID = selected.machineID
     project.hostName = selected.hostName
     project.cwd = selected.cwd
@@ -421,6 +431,7 @@ struct ProjectForm: View {
     Task {
       defer { saving = false }
       do {
+        if !project.supportsRemoteGH { project.useRemoteGH = nil }
         project.repo = project.repo.trimmingCharacters(in: .whitespacesAndNewlines)
         if !project.repo.isEmpty {
           _ = try Forge(project.kind, server: project.server, project: project.repo)

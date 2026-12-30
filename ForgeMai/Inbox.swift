@@ -76,13 +76,28 @@ struct Inbox: View {
           if project.kind == .github {
             Button("CI runs", systemImage: "play.rectangle") { showingCI = true }
             Button("Releases", systemImage: "tag") { showingReleases = true }
-            if project.server == ForgeKind.github.defaultServer && desk.githubAccounts.count > 1 {
+            if project.server == ForgeKind.github.defaultServer && (project.supportsRemoteGH || desk.githubAccounts.count > 1) {
               Menu("GitHub account", systemImage: "person.crop.circle") {
+                if project.supportsRemoteGH {
+                  Button {
+                    desk.useRemoteGH(true, for: project)
+                  } label: {
+                    Label("gh on \(project.hostName)", systemImage: project.useRemoteGH == true ? "checkmark" : "terminal")
+                  }
+                  .disabled(project.useRemoteGH == true)
+                  if project.accountID == nil {
+                    Button { desk.useRemoteGH(false, for: project) } label: {
+                      Label("Project token or public", systemImage: project.useRemoteGH == true ? "key" : "checkmark")
+                    }
+                    .disabled(project.useRemoteGH != true)
+                  }
+                }
                 ForEach(desk.githubAccounts) { account in
                   Button { desk.selectAccount(account, for: project) } label: {
-                    if account.id == project.accountID { Label(account.name, systemImage: "checkmark") }
+                    if project.useRemoteGH != true && account.id == project.accountID { Label(account.name, systemImage: "checkmark") }
                     else { Text(account.name) }
                   }
+                  .disabled(project.useRemoteGH != true && account.id == project.accountID)
                 }
               }
             }

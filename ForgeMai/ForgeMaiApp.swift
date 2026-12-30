@@ -14,6 +14,10 @@ struct Project: Codable, Identifiable, Hashable {
   var hostName = ""
   var machineID: UUID?
   var accountID: UUID?
+  var useRemoteGH: Bool?
+  var supportsRemoteGH: Bool {
+    kind == .github && server == ForgeKind.github.defaultServer && !hostName.isEmpty
+  }
   var folderName: String?
   var pinned: Bool?
   var followsOrigin: Bool?
@@ -42,6 +46,7 @@ struct Credentials: Codable {
 }
 
 @MainActor @Observable final class Desk {
+  @ObservationIgnored private var remoteGitHub: [UUID: RemoteGitHub] = [:]
   @ObservationIgnored var recent = RecentReads()
   private struct Snapshot: Codable {
     var projects: [Project] = []
@@ -200,7 +205,7 @@ struct Credentials: Codable {
     let previous = activity[project.id] ?? RepositoryActivity()
     var result = try await forge(project).activity(since: previous)
     try Task.checkCancellation()
-    guard projects.contains(where: { $0.id == project.id && $0.accountID == project.accountID && $0.repo == project.repo }) else { return }
+    guard projects.contains(where: { $0.id == project.id && $0.useRemoteGH == project.useRemoteGH && $0.accountID == project.accountID && $0.repo == project.repo }) else { return }
     let read = Dictionary(uniqueKeysWithValues: (activity[project.id]?.notices ?? []).map { ($0.id, $0.read) })
     for i in result.notices.indices {
       if let value = read[result.notices[i].id] { result.notices[i].read = value }
@@ -296,10 +301,21 @@ struct Credentials: Codable {
     save()
   }
 
+  func useRemoteGH(_ enabled: Bool, for project: Project) {
+    guard project.supportsRemoteGH, let index = projects.firstIndex(where: { $0.id == project.id }) else { return }
+    snapshot.projects[index].useRemoteGH = enabled ? true : nil
+    snapshot.activity?[project.id] = nil
+    recent = RecentReads()
+    save()
+  }
+
   func selectAccount(_ account: Connection, for project: Project) {
     guard project.kind == .github, project.server == ForgeKind.github.defaultServer,
       githubAccounts.contains(account), let index = projects.firstIndex(where: { $0.id == project.id }) else { return }
     snapshot.projects[index].accountID = account.id
+    snapshot.projects[index].useRemoteGH = nil
+    snapshot.activity?[project.id] = nil
+    recent = RecentReads()
     save()
   }
 
@@ -320,6 +336,7 @@ struct Credentials: Codable {
   func store(_ connection: Connection, keys: Credentials) async throws {
     try await DeviceKeychain.shared.setSecret(JSONEncoder().encode(keys), for: connection.id)
     recent = RecentReads()
+    remoteGitHub[connection.id] = nil
     snapshot.connections = connections.filter { $0.id != connection.id } + [connection]
     save()
   }
@@ -330,6 +347,7 @@ struct Credentials: Codable {
     }
     try await DeviceKeychain.shared.setSecret(nil, for: connection.id)
     recent = RecentReads()
+    remoteGitHub[connection.id] = nil
     snapshot.connections?.removeAll { $0.id == connection.id }
     save()
   }
@@ -351,7 +369,10 @@ struct Credentials: Codable {
   func put(_ project: Project, credentials: Credentials) async throws {
     try await DeviceKeychain.shared.setSecret(JSONEncoder().encode(credentials), for: project.id)
     recent = RecentReads()
-    if projects.first(where: { $0.id == project.id })?.repo != project.repo {
+    remoteGitHub[project.id] = nil
+    let original = projects.first(where: { $0.id == project.id })
+    if original?.repo != project.repo || original?.useRemoteGH != project.useRemoteGH ||
+      original?.accountID != project.accountID || original?.machineID != project.machineID {
       snapshot.activity?[project.id] = nil
     }
     snapshot.projects.removeAll { $0.id == project.id }
@@ -366,6 +387,7 @@ struct Credentials: Codable {
     }
     try await DeviceKeychain.shared.setSecret(nil, for: project.id)
     recent = RecentReads()
+    remoteGitHub[project.id] = nil
     snapshot.projects.removeAll { $0.id == project.id }
     snapshot.activity?[project.id] = nil
     for run in runs where run.record.project == project.id {
@@ -398,6 +420,16 @@ struct Credentials: Codable {
     #endif
     guard project.accountID == nil || (project.kind == .github && project.server == ForgeKind.github.defaultServer)
     else { throw ForgeError.invalidProject }
+    if project.useRemoteGH == true {
+      guard project.supportsRemoteGH else { throw ForgeError.invalidProject }
+      let key = project.machineID ?? project.id
+      if remoteGitHub[key] == nil {
+        let connection = try await host(project)
+        if remoteGitHub[key] == nil { remoteGitHub[key] = try RemoteGitHub(connection) }
+      }
+      guard let remote = remoteGitHub[key] else { throw ForgeError.invalidProject }
+      return try Forge(project.kind, server: project.server, project: project.repo, cli: remote.transport(cwd: project.cwd))
+    }
     let credentials = try await credentials(project.accountID ?? project.id)
     return try Forge(project.kind, server: project.server, project: project.repo, token: credentials.token)
   }
