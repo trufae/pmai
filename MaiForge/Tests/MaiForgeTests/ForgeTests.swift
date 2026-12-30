@@ -13,6 +13,9 @@ private final class Fixture: URLProtocol {
     let url = request.url!
     let body: String
     switch url.absoluteString {
+    case "https://api.github.com/user/repos?sort=pushed&per_page=100&page=2"
+      where request.value(forHTTPHeaderField: "Authorization") == "Bearer fixture":
+      body = #"[{"full_name":"a/demo"},{"full_name":"b/demo"}]"#
     case "https://api.github.com/repos/a/b/pulls/7":
       body = #"{"number":7,"title":"New","head":{"sha":"def"}}"#
     case "https://api.github.com/repos/a/b/issues?state=open&page=1&per_page=30":
@@ -67,4 +70,12 @@ private func fixture(_ kind: ForgeKind, project: String = "a/b") throws -> Forge
   #expect(throws: ForgeError.invalidResponse) {
     _ = try gitlab.ticket(["iid": 3, "title": "Public"], board: .advisories)
   }
+}
+
+@Test func browseGitHubRepositories() async throws {
+  let config = URLSessionConfiguration.ephemeral
+  config.protocolClasses = [Fixture.self]
+  let page = try await Forge.githubRepositories(token: "fixture", page: 2, session: URLSession(configuration: config))
+  #expect(page.items == ["a/demo", "b/demo"])
+  #expect(!page.hasMore)
 }

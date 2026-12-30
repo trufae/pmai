@@ -120,12 +120,26 @@ public struct Forge: Sendable {
   func send(_ path: String, _ method: String = "GET", _ body: Object? = nil,
     accept: String = "application/json") async throws -> Data {
     guard let url = URL(string: root + "/" + path) else { throw ForgeError.invalidProject }
+    return try await Self.request(url, kind: kind, token: token, session: session, method: method, body: body, accept: accept)
+  }
+
+  public static func githubRepositories(token: String, page: Int = 1, session: URLSession = .shared)
+    async throws -> Page<String> {
+    let url = URL(string: "https://api.github.com/user/repos?sort=pushed&per_page=100&page=\(max(page, 1))")!
+    let data = try await request(url, kind: .github, token: token, session: session)
+    struct Repository: Decodable { let full_name: String }
+    let names = try JSONDecoder().decode([Repository].self, from: data).map(\.full_name)
+    return Page(items: names, hasMore: names.count == 100)
+  }
+
+  private static func request(_ url: URL, kind: ForgeKind, token: String, session: URLSession,
+    method: String = "GET", body: Object? = nil, accept: String = "application/json") async throws -> Data {
     var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
     request.httpMethod = method
     request.httpShouldHandleCookies = false
     request.setValue(accept, forHTTPHeaderField: "Accept")
     if !token.isEmpty {
-      if gitlab { request.setValue(token, forHTTPHeaderField: "PRIVATE-TOKEN") }
+      if kind == .gitlab { request.setValue(token, forHTTPHeaderField: "PRIVATE-TOKEN") }
       else { request.setValue((kind == .gitea ? "token " : "Bearer ") + token, forHTTPHeaderField: "Authorization") }
     }
     if let body {
