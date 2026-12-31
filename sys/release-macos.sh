@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 source sys/release-common.sh
 project=PocketMai.xcodeproj/project.pbxproj
-cli=MaiCore/Sources/MaiCLI/MaiCLI.swift
+core=MaiCore/Sources/MaiCore/MaiCoreRelease.swift
 usage() {
   echo "Usage: bash sys/release-macos.sh [--dry-run] small|big|resume|TAG"
   echo "small bumps C, big bumps B and uploads PocketMai to App Store Connect."
@@ -36,7 +36,7 @@ if $dry; then exit 0; fi
 unset PMAI_NO_MLX PMAI_TEST_PROFILE
 check_tree() {
   check_checkout
-  grep -Fq "static let version = \"$version\"" "$cli" || die "CLI and project versions disagree."
+  grep -Fq "static let version = \"$version\"" "$core" || die "MaiCore and project versions disagree."
 }
 
 head=$(git rev-parse HEAD)
@@ -50,7 +50,7 @@ if [[ $mode == small || $mode == big ]]; then
   check_main
   ./version.sh --pocketmai "$tag"
   version=$tag
-  git commit -m "$tag" -- "$project" "$cli"
+  git commit -m "$tag" -- "$project" "$core"
   head=$(git rev-parse HEAD)
   check_tree
   git tag "$tag" "$head"

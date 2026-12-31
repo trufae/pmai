@@ -137,7 +137,7 @@ without checking CI or changing anything.
    on the exact starting commit. If either fails, fix the problem, commit,
    push to main and run the same command again. Each workflow has a two-hour
    timeout.
-2. It runs `./version.sh`, commits the project and CLI versions, tags the
+2. It runs `./version.sh`, commits the project and MaiCore versions, tags the
    commit and pushes main and the tag atomically.
 3. While **Release** builds Linux, Windows and Android, the Mac builds
    both CLI ZIPs and both DMGs. Only the arm64 CLI includes MLX and

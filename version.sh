@@ -4,7 +4,7 @@ set -eu
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 PBXPROJ="$SCRIPT_DIR/PocketMai.xcodeproj/project.pbxproj"
-MAICLI="$SCRIPT_DIR/MaiCore/Sources/MaiCLI/MaiCLI.swift"
+MAICORE="$SCRIPT_DIR/MaiCore/Sources/MaiCore/MaiCoreRelease.swift"
 
 # PocketMai and its companion targets use project settings. ForgeMai
 # inherits its separate version from the target's base configuration.
@@ -41,23 +41,23 @@ fi
 
 new_build=$((current_build + 1))
 if [ "$settings" = "$PBXPROJ" ]; then
-  cli_version=$(awk -F'"' '/static let version = "/ { print $2; exit }' "$MAICLI")
+  core_version=$(awk -F'"' '/static let version = "/ { print $2; exit }' "$MAICORE")
 
-  if [ -z "$cli_version" ]; then
-    printf '%s\n' "version.sh: could not find version string in $MAICLI" >&2
+  if [ -z "$core_version" ]; then
+    printf '%s\n' "version.sh: could not find version string in $MAICORE" >&2
     exit 1
   fi
 
-  cli_matches=$(grep -c 'static let version = "' "$MAICLI" || true)
+  core_matches=$(grep -c 'static let version = "' "$MAICORE" || true)
 
-  if [ "$cli_matches" -ne 1 ]; then
-    printf '%s\n' "version.sh: expected exactly one version string in $MAICLI, found $cli_matches" >&2
+  if [ "$core_matches" -ne 1 ]; then
+    printf '%s\n' "version.sh: expected exactly one version string in $MAICORE, found $core_matches" >&2
     exit 1
   fi
 
-  perl -0pi -e "s/static let version = \"[^\"]*\"/static let version = \"$new_version\"/" "$MAICLI"
+  perl -0pi -e "s/static let version = \"[^\"]*\"/static let version = \"$new_version\"/" "$MAICORE"
 
-  printf 'cli:     %s -> %s\n' "$cli_version" "$new_version"
+  printf 'MaiCore: %s -> %s\n' "$core_version" "$new_version"
 fi
 
 perl -pi -e "s/^(\s*MARKETING_VERSION = )[0-9.]+/\${1}$new_version/; s/^(\s*CURRENT_PROJECT_VERSION = )[0-9]+/\${1}$new_build/" "$settings"
