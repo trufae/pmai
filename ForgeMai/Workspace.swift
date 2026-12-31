@@ -549,6 +549,7 @@ private struct Commits: View {
     .task(id: history.map(\.id)) { await loadCounts() }
     .task(id: head) { if !offline && (commits.isEmpty || loadedHead != head) { await load() } }
     .offlineIndicator(offline) { await load() }
+    .refreshable { await load(refresh: true) }
   }
 
   private func loadPins() async {
@@ -594,18 +595,19 @@ private struct Commits: View {
     }
   }
 
-  private func load() async {
+  private func load(refresh: Bool = false) async {
     guard !syncing else { return }
     syncing = true
     defer { syncing = false }
     guard let head else { errorText = "No checked-out commit."; return }
     do {
-      let offset = loadedHead == head ? commits.count : 0
-      let result = try await desk.recent.read(.history(head, offset), in: project, for: .seconds(600)) {
+      let reset = refresh || loadedHead != head
+      let offset = reset ? 0 : commits.count
+      let result = try await desk.recent.read(.history(head, offset), in: project, for: .seconds(600), refresh: refresh) {
         try await WorkspaceGitCommit.loadPage(head: head, offset: offset, on: connection)
       }
       try Task.checkCancellation()
-      if loadedHead != head { commits = []; saved = []; authors = [:]; counts = [:]; loadedHead = head }
+      if reset { commits = []; saved = []; authors = [:]; counts = [:]; loadedHead = head }
       offline = false
       commits += result.commits
       more = result.hasMore
