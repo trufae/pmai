@@ -3,6 +3,7 @@ import SwiftUI
 struct PromptSettings: View {
   @Environment(Desk.self) private var desk
   @State private var draft: Draft?
+  @AppStorage("chat.resourcePrompt") private var resourcePrompt = Shortcut.ask.rawValue
 
   private struct Draft: Identifiable {
     let id: String
@@ -11,6 +12,18 @@ struct PromptSettings: View {
 
   var body: some View {
     List {
+      Section {
+        Picker("Default for Ask AI", selection: $resourcePrompt) {
+          ForEach(Shortcut.allCases) { action in
+            Text(action.rawValue).tag(action.rawValue)
+          }
+          ForEach(desk.prompts.keys.sorted(), id: \.self) { name in
+            Text("/" + name).tag("/" + name)
+          }
+        }
+      } footer: {
+        Text("Start with a blank message or an editable prompt when asking about an issue, commit or pull request.")
+      }
       Section {
         ForEach(desk.prompts.keys.sorted(), id: \.self) { name in
           let text = desk.prompts[name] ?? ""
@@ -25,6 +38,7 @@ struct PromptSettings: View {
           .swipeActions(allowsFullSwipe: false) {
             Button("Delete", role: .destructive) {
               var prompts = desk.prompts
+              if resourcePrompt == "/" + name { resourcePrompt = Shortcut.ask.rawValue }
               prompts[name] = nil
               desk.savePrompts(prompts)
             }
@@ -37,7 +51,7 @@ struct PromptSettings: View {
     }
     .navigationTitle("Chat prompts")
     .sheet(item: $draft) { item in
-      PromptEditor(original: item.id, name: item.id, text: item.body)
+      PromptEditor(original: item.id, name: item.id, text: item.body, resourcePrompt: $resourcePrompt)
     }
   }
 }
@@ -46,6 +60,7 @@ private struct PromptEditor: View {
   let original: String
   @State var name: String
   @State var text: String
+  @Binding var resourcePrompt: String
   @Environment(Desk.self) private var desk
   @Environment(\.dismiss) private var dismiss
 
@@ -80,6 +95,7 @@ private struct PromptEditor: View {
             prompts[original] = nil
             prompts[name] = text
             desk.savePrompts(prompts)
+            if resourcePrompt == "/" + original { resourcePrompt = "/" + name }
             dismiss()
           }
           .disabled(name.isEmpty || duplicate || !name.allSatisfy { $0.isLetter || $0.isNumber || "-_".contains($0) }

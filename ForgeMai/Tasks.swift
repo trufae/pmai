@@ -55,6 +55,7 @@ struct TaskComposer: View {
   @State private var providerID = ""
   @State private var draft = ChatDraft()
   @AppStorage("customAction") private var custom = ""
+  @AppStorage("chat.resourcePrompt") private var resourcePrompt = Shortcut.ask.rawValue
 
   var body: some View {
     NavigationStack {
@@ -163,8 +164,14 @@ struct TaskComposer: View {
         .onAppear {
           guard !initialized else { return }
           initialized = true
-          if !initialPrompt.isEmpty { prompt = initialPrompt }
-          else if let initial { prompt = initial.prompt; isolate = initial == .fix }
+          if !initialPrompt.isEmpty {
+            prompt = initialPrompt
+          } else if initial == .ask && resourcePrompt.hasPrefix("/") {
+            prompt = desk.prompts[String(resourcePrompt.dropFirst())] ?? ""
+          } else if let action = initial == .ask ? Shortcut(rawValue: resourcePrompt) : initial {
+            prompt = action.prompt
+            isolate = action == .fix
+          }
         }
         .disabled(busy)
         .interactiveDismissDisabled(busy)

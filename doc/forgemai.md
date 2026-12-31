@@ -344,6 +344,10 @@ ForgeMai attaches the issue and loaded discussion, commit details and patch,
 or PR description and diff. **PR URL only** sends the link and relies on the
 agent having access. Resume a commit chat under **… → Conversations**.
 
+Pick a default in **Settings → App → Chat prompts → Default for Ask AI**.
+The initial setting is **Blank message**. Select a saved prompt to use your
+own instructions. You can edit or clear them before sending.
+
 On **Review**, you can also type a question in the bottom field. ForgeMai
 uses your words directly. Choose **… → Draft review with AI** to start with
 the code review prompt. On **Overview**, the sparkles beside a comment
