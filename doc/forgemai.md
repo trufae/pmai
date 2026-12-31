@@ -395,8 +395,9 @@ Gitea omits this queue. Private reports have no automatic model actions.
 
 By default, tap a tool in the conversation to inspect its input and output.
 Tap **Reasoning** to read the full text when the host provides it.
-Turn on **Quiet tools and reasoning** in **Settings → App** or in the
-conversation’s **…** menu to collapse tool calls and reasoning into one
+Turn on **Compact tool calls and reasoning** in **Settings → App**, the
+conversation’s **…** menu or by tapping the chat title, even during a run
+or while offline. Quiet mode collapses tool calls and reasoning into one
 **Working…** entry that shows the tool and reasoning counts and the latest
 few reasoning lines. Tap the entry to expand the individual tools and
 reasoning, then **Show full log** for the whole conversation in a sheet.

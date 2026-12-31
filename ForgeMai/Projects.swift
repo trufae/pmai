@@ -164,8 +164,12 @@ struct SettingsView: View {
 
   private var preferences: some View {
     List {
+      Section {
+        QuietActivityToggle()
+      } header: { Text("Chats") } footer: {
+        Text("Quiet mode groups tools and reasoning in one expandable row.")
+      }
       NavigationLink { PromptSettings() } label: { Label("Chat prompts", systemImage: "text.bubble") }
-      Section { QuietActivityToggle() }
       Section("Bodies and comments") {
         Picker("Font", selection: $discussionFont) {
           ForEach(DiscussionFont.allCases, id: \.self) { font in

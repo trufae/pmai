@@ -468,7 +468,7 @@ struct QuietActivityToggle: View {
   @AppStorage("chat.quietActivity") private var quiet = false
 
   var body: some View {
-    Toggle("Quiet tools and reasoning", isOn: $quiet)
+    Toggle("Compact tool calls and reasoning", isOn: $quiet)
   }
 }
 
@@ -616,10 +616,10 @@ struct RunDetail: View {
       if !project.hostName.isEmpty {
         ToolbarItem(placement: .principal) {
           ChatControls(title: run.record.title, project: project, cwd: run.record.cwd, runID: run.id,
-            sessionID: run.record.sessionID, options: run.options, fallbackSummary: sharedSummary) { id, options in
+            sessionID: run.record.sessionID, options: run.options, fallbackSummary: sharedSummary,
+            running: run.busy || run.remoteActive) { id, options in
               run.configured(sessionID: id, options: options)
             }
-          .disabled(run.busy || run.remoteActive)
         }
       } else if let sharedSummary {
         ToolbarItem(placement: .principal) {

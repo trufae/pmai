@@ -17,6 +17,7 @@ struct ChatSettings: View {
   let sessionID: String?
   var draft: ChatDraft? = nil
   var toolsDisabled = false
+  var running = false
   @State var options: [RemoteSessionOption]
   let configured: (String, [RemoteSessionOption]) -> Void
   @Environment(Desk.self) private var desk
@@ -50,45 +51,17 @@ struct ChatSettings: View {
     NavigationStack {
       List {
         Section { QuietActivityToggle() }
-        if options.isEmpty && !loading {
-          if client != nil { Text("This host has no chat settings.") }
-          else if !offline && !failure.isEmpty { Text(failure).foregroundStyle(.secondary) }
+        if running {
+          Section { Text("You can change the model and tools when this turn ends.").foregroundStyle(.secondary) }
         } else {
-          if let agent = options.first(where: { $0.id == "agent" }) {
-            Section {
-              control(agent)
-              if profilesSupported {
-                Button("System prompt", systemImage: "text.alignleft") { editingPrompt = true }
-              }
-            } footer: {
-              Text("Switching agents loads the agent’s instructions, model and tools for the next message.")
-            }
-          }
-          Section {
-            ForEach(options.filter { $0.id != "agent" && !$0.id.hasPrefix("tools.") && $0.category?.hasPrefix("tools/") != true }) {
-              control($0)
-            }
-          }
-          if !toolsDisabled {
-            Section {
-              ForEach(options.filter { $0.id == "tools.enabled" || $0.id == "tools.review" }) { control($0) }
-              if !tools.isEmpty {
-                NavigationLink {
-                  toolList
-                } label: {
-                  LabeledContent("Tools", value: String(tools.filter { $0.currentValue.boolValue == true }.count))
-                }.disabled(!toolsEnabled)
-              }
-            }
-          }
+          sessionControls.disabled(saving || (!loading && client == nil))
         }
       }
-      .disabled(saving || (!loading && client == nil))
       .offlineIndicator(offline) {
         // Only resume a known session. A lost session/new reply may already have created one.
-        if !loading && !saving && (connectedID ?? sessionID) != nil { await connect() }
+        if !running && !loading && !saving && (connectedID ?? sessionID) != nil { await connect() }
       }
-      .navigationTitle("Chat settings").syncing(loading && !offline && options.isEmpty).navigationBarTitleDisplayMode(.inline)
+      .navigationTitle("Chat settings").syncing(!running && loading && !offline && options.isEmpty).navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .confirmationAction) {
           Button("Done") { dismiss() }.disabled(saving)
@@ -104,7 +77,8 @@ struct ChatSettings: View {
     .alert("Chat settings", isPresented: Binding(get: { !failure.isEmpty }, set: { if !$0 { failure = "" } })) {
       Button("OK") { failure = "" }
     } message: { Text(failure) }
-    .task {
+    .task(id: running) {
+      guard !running else { return }
       if options.isEmpty {
         options = desk.recent.cachedChoices(in: checkout)
       }
@@ -112,6 +86,41 @@ struct ChatSettings: View {
     }
     .onDisappear {
       if let client { Task { await client.disconnect() } }
+    }
+  }
+
+  @ViewBuilder private var sessionControls: some View {
+    if options.isEmpty && !loading {
+      if client != nil { Text("This host has no chat settings.") }
+      else if !offline && !failure.isEmpty { Text(failure).foregroundStyle(.secondary) }
+    } else {
+      if let agent = options.first(where: { $0.id == "agent" }) {
+        Section {
+          control(agent)
+          if profilesSupported {
+            Button("System prompt", systemImage: "text.alignleft") { editingPrompt = true }
+          }
+        } footer: {
+          Text("Switching agents loads the agent’s instructions, model and tools for the next message.")
+        }
+      }
+      Section {
+        ForEach(options.filter { $0.id != "agent" && !$0.id.hasPrefix("tools.") && $0.category?.hasPrefix("tools/") != true }) {
+          control($0)
+        }
+      }
+      if !toolsDisabled {
+        Section {
+          ForEach(options.filter { $0.id == "tools.enabled" || $0.id == "tools.review" }) { control($0) }
+          if !tools.isEmpty {
+            NavigationLink {
+              toolList
+            } label: {
+              LabeledContent("Tools", value: String(tools.filter { $0.currentValue.boolValue == true }.count))
+            }.disabled(!toolsEnabled)
+          }
+        }
+      }
     }
   }
 
@@ -315,6 +324,7 @@ struct ChatControls: View {
   let sessionID: String?
   let options: [RemoteSessionOption]
   var fallbackSummary: String? = nil
+  var running = false
   var draft: ChatDraft? = nil
   var toolsDisabled = false
   let configured: (String, [RemoteSessionOption]) -> Void
@@ -338,7 +348,7 @@ struct ChatControls: View {
     .buttonStyle(.plain)
     .sheet(isPresented: $showing) {
       ChatSettings(project: project, cwd: cwd, runID: runID, sessionID: sessionID,
-        draft: draft, toolsDisabled: toolsDisabled, options: options, configured: configured)
+        draft: draft, toolsDisabled: toolsDisabled, running: running, options: options, configured: configured)
     }
   }
 }
