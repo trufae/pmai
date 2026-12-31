@@ -83,7 +83,7 @@ extension AgentRuntime {
         "threshold": .integer(startAt), "estimatedInputTokens": .integer(evidence.inputTokens),
         "selectedMessageIDs": .array(evidence.messages.map { .string($0.id) }),
       ]))
-    let task = Task {
+    let task = Task { [backgroundRequest] in
       var worker = RunState(backgroundRequest, context: eventContext, pid: pid,
         budget: budget, activeTaskID: activeTaskID, emit: { _ in })
       let outcome: Result<String, any Error>
