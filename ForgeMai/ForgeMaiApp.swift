@@ -70,6 +70,7 @@ struct Credentials: Codable {
   var current: Project? { projects.first { $0.id == snapshot.current } }
   var runs: [CodingRun] = []
   var docked: [DockedChat] = []
+  var keyboardVisible = false
   var reopened: DockedChat?
   var retryChat: DockedChat?
   var lastOpenedChat: [UUID: [String: UUID]] = [:]
@@ -571,21 +572,6 @@ enum WorkTab: Hashable {
   case inbox, code, chats, notifications
 }
 
-struct KeyboardAccessory<Content: View>: View {
-  @State private var visible = false
-  @ViewBuilder let content: (Bool) -> Content
-
-  var body: some View {
-    VStack(spacing: 0) { content(visible) }
-      .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
-        visible = true
-      }
-      .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
-        visible = false
-      }
-  }
-}
-
 struct Home: View {
   @Environment(Desk.self) private var desk
   @State private var showingAlertProjects = false
@@ -600,32 +586,33 @@ struct Home: View {
         })) {
           if !project.repo.isEmpty {
             Tab("Repository", systemImage: "book.closed", value: WorkTab.inbox) {
-              NavigationStack { Inbox(project: project).modifier(ProjectTools(project: project)) }
+              tabStack { Inbox(project: project).modifier(ProjectTools(project: project)) }
                 .modifier(TicketActivityMonitor(project: project)).id(project.navigationIdentity)
             }
           }
           Tab("Code", systemImage: "chevron.left.forwardslash.chevron.right", value: WorkTab.code) {
-            NavigationStack { Workspace(project: project).modifier(ProjectTools(project: project)) }.id(project.id)
+            tabStack { Workspace(project: project).modifier(ProjectTools(project: project)) }.id(project.id)
           }
           Tab("Chats", systemImage: "bubble.left.and.bubble.right", value: WorkTab.chats) {
             let folder = chatFolder(project)
-            NavigationStack {
+            tabStack {
               ChatWorkspace(project: project, folder: folder).modifier(ProjectTools(project: project))
             }.id(folder.navigationIdentity)
           }.badge(desk.runs.filter { $0.record.project == project.id && ($0.permission != nil || desk.pending($0).waiting) }.count)
           Tab("Alerts", systemImage: "bell", value: WorkTab.notifications) {
-            NavigationStack { NotificationsView().toolbar { settingsButton } }
+            tabStack { NotificationsView().toolbar { settingsButton } }
           }.badge(desk.notices.filter { !$0.read }.count)
         }
       } else {
         NavigationStack { SettingsView(initial: .connections) }
       }
-      KeyboardAccessory { typing in
-        if typing {
-          // Keep the native tab bar inside the keyboard safe area.
-          Color.clear.frame(height: 4)
-        } else { ChatDock() }
-      }
+      if !desk.keyboardVisible { ChatDock() }
+    }
+    .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+      desk.keyboardVisible = true
+    }
+    .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+      desk.keyboardVisible = false
     }
     .sheet(item: $desk.reopened) { chat in
       TaskComposer(project: chat.project, title: chat.run.record.title, resumed: chat.run, onResult: chat.onResult)
@@ -646,6 +633,11 @@ struct Home: View {
     .alert("ForgeMai", isPresented: Binding(get: { desk.failure != nil }, set: { if !$0 { desk.failure = nil } })) {
       Button("OK") { desk.failure = nil }
     } message: { Text(desk.failure ?? "") }
+  }
+
+  private func tabStack<Content: View>(@ViewBuilder root: () -> Content) -> some View {
+    NavigationStack(root: root)
+      .toolbar(desk.keyboardVisible ? .hidden : .automatic, for: .tabBar)
   }
 
   private func chatFolder(_ project: Project) -> Project {

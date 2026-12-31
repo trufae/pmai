@@ -378,7 +378,7 @@ struct Changes: View {
       if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
     }
     .bottomSearch(text: $query, prompt: "Search files and diff text")
-    .toolbar(commit == nil ? .automatic : .hidden, for: .tabBar)
+    .toolbar(commit != nil || desk.keyboardVisible ? .hidden : .automatic, for: .tabBar)
     .toolbar {
       ToolbarItemGroup(placement: .topBarTrailing) {
         if let commit, let url = project.commitURL(commit.id) { ShareLink(item: url) }
