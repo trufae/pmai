@@ -252,7 +252,7 @@ public struct WorkspaceGitCommit: Identifiable, Sendable {
     }
     let data = try await WorkspaceCommandOutput.read("""
       git --no-pager log --no-color --no-decorate --no-show-signature --no-notes --no-patch \
-        --no-walk=unsorted --ignore-missing --max-count=\(ids.count) --encoding=UTF-8 \
+        --no-walk=unsorted --ignore-missing --encoding=UTF-8 \
         -z --format='%H%x00%an%x00%at%x00%s' \(ids.joined(separator: " ")) --
       """, on: connection)
     // Git may fall back to HEAD if all requested objects are missing.
