@@ -66,7 +66,7 @@ struct TicketDetail: View {
     .syncing(loading || sending)
     .navigationTitle(item.id).navigationBarTitleDisplayMode(.inline)
     .onChange(of: part) { if part != 0 { editingMergeMessage = false } }
-    .toolbar(part == 1 ? .hidden : .automatic, for: .tabBar)
+    .toolbar(part == 0 ? .automatic : .hidden, for: .tabBar)
     .toolbar {
       if item.board != .advisories && part != 1 {
         ToolbarItem(placement: .principal) {
