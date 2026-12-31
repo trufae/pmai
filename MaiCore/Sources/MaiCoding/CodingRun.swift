@@ -4,6 +4,33 @@ import MaiCore
 import MaiOpenAI
 import Observation
 
+/// Replay edits in order when the final checkout or a one-shot request needs a fresh session.
+public struct CodingSettings: Sendable {
+  private var changes: [(String, JSONValue)] = []
+  public var instructions: String?
+
+  public init() {}
+
+  public mutating func record(_ key: String, _ value: JSONValue) {
+    if key == "agent" { instructions = nil }
+    changes.append((key, value))
+  }
+
+  public func apply(to session: any RemoteSessionClient) async throws {
+    for (key, value) in changes {
+      try Task.checkCancellation()
+      _ = try await session.setConfigurationOption(id: key, value: value)
+    }
+    if let instructions {
+      guard let acp = session as? ACPClient else {
+        throw JSONRPCError.invalidParams("This host cannot apply the edited system prompt.")
+      }
+      let agent = try await acp.agentProfiles().current
+      _ = try await acp.setSessionInstructions(instructions, replacing: agent)
+    }
+  }
+}
+
 public struct CodingTask: Codable, Identifiable, Sendable {
   public enum State: String, Codable, Sendable {
     case draft = "Draft", running = "Running", waiting = "Needs approval", done = "Done"
@@ -18,6 +45,7 @@ public struct CodingTask: Codable, Identifiable, Sendable {
   public var prompt: String
   public var sessionID: String?
   public var agent: String?
+  public var sharedModel: String?
   public var state: State = .draft
   public var result = ""
   public var failure: String?
@@ -208,8 +236,9 @@ public struct CodingTask: Codable, Identifiable, Sendable {
 
   /// A nil prompt restores the server transcript without replaying a turn.
   public func run(on host: RemoteHostConnection, prompt: String?, newWorktree: Bool = false,
-    model: String? = nil) {
+    model: String? = nil, settings: CodingSettings = .init(), initialOptions: [RemoteSessionOption]? = nil) {
     guard !busy, prompt != nil || record.sessionID != nil else { return }
+    if let initialOptions { options = initialOptions }
     watcher = nil
     following = false
     remoteActive = false
@@ -219,6 +248,7 @@ public struct CodingTask: Codable, Identifiable, Sendable {
     hostState = nil
     record.failure = nil
     record.agent = host.name
+    record.sharedModel = nil
     if let prompt { record.prompt = prompt }
     let previous = record.state
     mark(.running)
@@ -245,6 +275,7 @@ public struct CodingTask: Codable, Identifiable, Sendable {
         restoring = false
         replay = []
         save()
+        try await settings.apply(to: session)
         options = try await session.configurationOptions()
         try Task.checkCancellation()
         guard !disconnected else { throw JSONRPCTransportError.closed }

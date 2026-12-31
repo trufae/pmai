@@ -430,6 +430,12 @@ public actor OpenCodeClient: RemoteSessionClient {
     }
   }
 
+  public func newChatOptions() async throws -> [RemoteSessionOption] {
+    try checkOpen()
+    guard !cwd.isEmpty else { return [] }
+    return try await loadConfiguration(directory: cwd, info: [:]).options
+  }
+
   private func loadConfiguration() async throws -> ConfigurationState {
     try checkOpen()
     guard isConnected, let sessionID else {
@@ -439,6 +445,10 @@ public actor OpenCodeClient: RemoteSessionClient {
     guard let info = session.objectValue?["data"]?.objectValue,
       let directory = info["location"]?.objectValue?["directory"]?.stringValue
     else { throw invalidResponse() }
+    return try await loadConfiguration(directory: directory, info: info)
+  }
+
+  private func loadConfiguration(directory: String, info: [String: JSONValue]) async throws -> ConfigurationState {
     let query = [URLQueryItem(name: "location[directory]", value: directory)]
     async let catalogRequest = http.request(["api", "model"], query: query)
     async let agentsRequest = agentCatalog(directory: directory)

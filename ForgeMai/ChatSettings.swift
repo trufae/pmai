@@ -1,12 +1,22 @@
 import MaiACP
 import MaiCore
+import MaiCoding
 import SwiftUI
+
+private extension RemoteSessionOption {
+  func label(for choice: Choice) -> String {
+    let generic = choice.name.hasPrefix(choice.id + " · ") || choice.name == "OpenAI-compatible"
+    return id == "provider" && generic ? choice.id : choice.name
+  }
+}
 
 struct ChatSettings: View {
   let project: Project
   let cwd: String
   let runID: UUID
   let sessionID: String?
+  var draft: ChatDraft? = nil
+  var toolsDisabled = false
   let configured: (String, [RemoteSessionOption]) -> Void
   @Environment(Desk.self) private var desk
   @Environment(\.dismiss) private var dismiss
@@ -52,14 +62,16 @@ struct ChatSettings: View {
               control($0)
             }
           }
-          Section {
-            ForEach(options.filter { $0.id == "tools.enabled" || $0.id == "tools.review" }) { control($0) }
-            if !tools.isEmpty {
-              NavigationLink {
-                toolList
-              } label: {
-                LabeledContent("Tools", value: String(tools.filter { $0.currentValue.boolValue == true }.count))
-              }.disabled(!toolsEnabled)
+          if !toolsDisabled {
+            Section {
+              ForEach(options.filter { $0.id == "tools.enabled" || $0.id == "tools.review" }) { control($0) }
+              if !tools.isEmpty {
+                NavigationLink {
+                  toolList
+                } label: {
+                  LabeledContent("Tools", value: String(tools.filter { $0.currentValue.boolValue == true }.count))
+                }.disabled(!toolsEnabled)
+              }
             }
           }
         }
@@ -78,7 +90,7 @@ struct ChatSettings: View {
     }
     .sheet(isPresented: $editingPrompt) {
       if let acp = client as? ACPClient {
-        ChatInstructions(project: project, client: acp)
+        ChatInstructions(project: project, client: acp, draft: draft)
       }
     }
     .interactiveDismissDisabled(saving)
@@ -115,8 +127,7 @@ struct ChatSettings: View {
       Picker(option.id == "reasoning" ? "Effort" : option.name,
         selection: Binding(get: { selected }, set: { apply(option, .string($0)) })) {
         ForEach(option.choices) { choice in
-          let generic = choice.name.hasPrefix(choice.id + " · ") || choice.name == "OpenAI-compatible"
-          Text(verbatim: option.id == "provider" && generic ? choice.id : choice.name).tag(choice.id)
+          Text(verbatim: option.label(for: choice)).tag(choice.id)
         }
       }
     }
@@ -154,12 +165,109 @@ struct ChatSettings: View {
       defer { saving = false }
       do {
         options = try await client.setConfigurationOption(id: option.id, value: value)
+        draft?.settings.record(option.id, value)
         configured(connectedID, options)
       } catch { failure = error.localizedDescription }
     }
   }
 }
 
+
+@Observable @MainActor final class ChatDraft {
+  let id = UUID()
+  var sessionID: String?
+  var options: [RemoteSessionOption] = []
+  var settings = CodingSettings()
+  var models: [String: String] = [:]
+
+  func profile(_ original: ConfiguredProvider) -> ConfiguredProvider {
+    var profile = original
+    if let model = models[profile.id]?.trimmingCharacters(in: .whitespacesAndNewlines), !model.isEmpty {
+      profile.defaultModel = model
+    }
+    return profile
+  }
+
+  func preview(project: Project, desk: Desk) async {
+    guard sessionID == nil, options.isEmpty else { return }
+    do {
+      let host = try await desk.host(project)
+      let client = try host.makeSession(cwd: project.cwd)
+      defer { Task { await client.disconnect() } }
+      let defaults = try await client.newChatOptions()
+      guard !Task.isCancelled, sessionID == nil else { return }
+      options = defaults
+    } catch {
+      // Older and offline hosts can still be opened explicitly from Chat settings.
+    }
+  }
+}
+
+struct DraftChatControls: View {
+  let title: String
+  let project: Project
+  let draft: ChatDraft
+  let providerID: String
+  var toolsDisabled = false
+  @Environment(Desk.self) private var desk
+  @State private var editingModel = false
+
+  @ViewBuilder var body: some View {
+    if providerID.isEmpty && !project.hostName.isEmpty {
+      ChatControls(title: title, project: project, cwd: project.cwd, runID: draft.id,
+        sessionID: draft.sessionID, options: draft.options, draft: draft, toolsDisabled: toolsDisabled) { id, options in
+          draft.sessionID = id
+          draft.options = options
+        }
+        .task { await draft.preview(project: project, desk: desk) }
+    } else if let profile = desk.profiles.first(where: { $0.id == providerID }) {
+      let provider = profile.displayName ?? profile.id
+      let model = draft.profile(profile).defaultModel ?? "Select model"
+      Button { editingModel = true } label: {
+        ChatTitle(title: title, summary: provider + " · " + model)
+      }
+      .buttonStyle(.plain)
+      .sheet(isPresented: $editingModel) {
+        NavigationStack {
+          Form {
+            Section(provider) {
+              TextField("Model ID", text: Binding(get: { draft.models[providerID] ?? profile.defaultModel ?? "" },
+                set: { draft.models[providerID] = $0 }))
+                .textInputAutocapitalization(.never).autocorrectionDisabled()
+              Button("Use provider default") { draft.models[providerID] = nil }
+            }
+          }
+          .navigationTitle("Chat settings").navigationBarTitleDisplayMode(.inline)
+          .toolbar { Button("Done") { editingModel = false } }
+        }
+        .presentationDetents([.medium, .large])
+      }
+    } else {
+      Text(title).font(.headline)
+    }
+  }
+}
+
+struct ChatTitle: View {
+  let title: String
+  let summary: String
+  var editable = true
+
+  var body: some View {
+    VStack(spacing: 0) {
+      HStack(spacing: 4) {
+        Text(verbatim: title.isEmpty ? "Chat" : title).font(.headline)
+        if editable { Image(systemName: "chevron.down").font(.caption2.bold()) }
+      }
+      Text(verbatim: summary).font(.caption2).foregroundStyle(.secondary)
+        .minimumScaleFactor(0.8).truncationMode(.tail)
+    }
+    .lineLimit(1).frame(minHeight: 44).contentShape(Rectangle())
+    .accessibilityElement(children: .combine)
+    .accessibilityLabel(editable ? Text(title) + Text(", Chat settings") : Text(title))
+    .accessibilityValue(summary)
+  }
+}
 
 struct ChatControls: View {
   let title: String
@@ -168,33 +276,31 @@ struct ChatControls: View {
   let runID: UUID
   let sessionID: String?
   let options: [RemoteSessionOption]
+  var fallbackSummary: String? = nil
+  var draft: ChatDraft? = nil
+  var toolsDisabled = false
   let configured: (String, [RemoteSessionOption]) -> Void
   @State private var showing = false
 
   private var summary: String {
-    let labels = ["agent", "model", "reasoning"].compactMap { key -> String? in
+    let labels = ["provider", "model", "reasoning", "variant", "agent"].compactMap { key -> String? in
       guard let option = options.first(where: { $0.id == key }) else { return nil }
-      return option.choices.first { $0.id == option.currentValue.stringValue }?.name
+      guard let value = option.currentValue.stringValue else { return nil }
+      if key == "reasoning" && value == "default" { return nil }
+      guard let choice = option.choices.first(where: { $0.id == value }) else { return value }
+      return option.label(for: choice)
     }
-    return labels.isEmpty ? "Chat settings" : labels.joined(separator: " · ")
+    return labels.isEmpty ? (fallbackSummary ?? "Chat settings") : labels.joined(separator: " · ")
   }
 
   var body: some View {
     Button { showing = true } label: {
-      VStack(spacing: 0) {
-        HStack(spacing: 4) {
-          Text(verbatim: title.isEmpty ? "Chat" : title).font(.headline)
-          Image(systemName: "chevron.down").font(.caption2.bold())
-        }
-        Text(verbatim: summary).font(.caption2).foregroundStyle(.secondary).truncationMode(.middle)
-      }
-      .lineLimit(1).frame(minHeight: 44).contentShape(Rectangle())
+      ChatTitle(title: title, summary: summary)
     }
     .buttonStyle(.plain)
-    .accessibilityLabel(Text(title) + Text(", Chat settings"))
-    .accessibilityValue(summary)
     .sheet(isPresented: $showing) {
-      ChatSettings(project: project, cwd: cwd, runID: runID, sessionID: sessionID, configured: configured)
+      ChatSettings(project: project, cwd: cwd, runID: runID, sessionID: sessionID,
+        draft: draft, toolsDisabled: toolsDisabled, configured: configured)
     }
   }
 }
@@ -202,6 +308,7 @@ struct ChatControls: View {
 private struct ChatInstructions: View {
   let project: Project
   let client: ACPClient
+  let draft: ChatDraft?
   @Environment(\.dismiss) private var dismiss
   @State private var agent: AgentDefinition?
   @State private var text = ""
@@ -257,6 +364,7 @@ private struct ChatInstructions: View {
       defer { saving = false }
       do {
         _ = try await client.setSessionInstructions(text, replacing: original)
+        draft?.settings.instructions = text
         dismiss()
       } catch { failure = error.localizedDescription }
     }

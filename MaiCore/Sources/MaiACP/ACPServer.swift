@@ -286,6 +286,10 @@ public actor ACPServer {
       return try await sendLocalREPLInput(params: params)
     case ACP.Method.sessionList:
       return try await listSessions(params: params)
+    case ACP.Method.newChatOptions:
+      _ = try directory(params: params)
+      let options = await configurationOptions(for: agent)
+      return .object(["configOptions": .array(options.map(\.json))])
     case ACP.Method.agentCatalog:
       _ = try directory(params: params)
       let agents = await runtime.availableAgents(includingDisabled: false).map { agent in

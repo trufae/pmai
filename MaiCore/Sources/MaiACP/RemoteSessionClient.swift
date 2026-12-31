@@ -59,6 +59,8 @@ public protocol RemoteSessionClient: AnyObject, Sendable {
   func resumeUpdates() async throws
   func workspace() async throws -> ACPWorkspaceSnapshot?
   func newChatAgents() async throws -> [RemoteChatAgent]
+  /// Returns the host defaults without creating or loading a conversation.
+  func newChatOptions() async throws -> [RemoteSessionOption]
   func manageSession(_ id: String, cwd: String, title: String?) async throws
   func manageSession(_ id: String, cwd: String, action: ACPSessionAction, title: String?) async throws -> ACPSessionInfo?
   func moveSession(_ id: String, cwd: String, destinationCwd: String) async throws -> ACPSessionInfo?
@@ -81,6 +83,7 @@ public protocol RemoteSessionClient: AnyObject, Sendable {
 
 extension RemoteSessionClient {
   public func newChatAgents() async throws -> [RemoteChatAgent] { [] }
+  public func newChatOptions() async throws -> [RemoteSessionOption] { [] }
 
   public func messageRatingSupported() async -> Bool { false }
   public func rateMessage(_ messageID: String, rating: MessageRating?) async throws {

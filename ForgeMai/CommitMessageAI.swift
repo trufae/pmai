@@ -13,28 +13,42 @@ struct CommitMessageAI: View {
   @Environment(Desk.self) private var desk
   @State private var request: Task<Void, Never>?
   @State private var failure = ""
+  @State private var configuring = false
+  @State private var provider = ""
+  @State private var draft = ChatDraft()
 
   var body: some View {
     Group {
       if generating {
         Button("Cancel generation", systemImage: "xmark.circle") { request?.cancel() }
       } else {
-        Menu {
-          if !project.hostName.isEmpty {
-            Button("pmai · " + project.hostName) { generate(nil) }
-          }
-          ForEach(desk.profiles) { profile in
-            Button(profile.displayName ?? profile.id) { generate(profile.id) }
-          }
+        Button("Draft commit message", systemImage: "sparkles") { configuring = true }
+      }
+    }
+    .sheet(isPresented: $configuring) {
+      NavigationStack {
+        Form {
           if project.hostName.isEmpty && desk.profiles.isEmpty {
             Text("Pair pmai or share a PocketMai provider in Settings.")
           } else {
-            Text("Send the message, PR summary, diff excerpt and contribution guidelines to the selected provider.")
+            Section {
+              DraftDestination(project: project, provider: $provider)
+              Button("Generate commit message") {
+                configuring = false
+                generate()
+              }.disabled(provider.isEmpty && project.hostName.isEmpty)
+            } footer: {
+              Text("Send the message, PR summary, diff excerpt and contribution guidelines to the selected provider. Tools are disabled.")
+            }
           }
-        } label: {
-          Label("Draft commit message", systemImage: "sparkles")
         }
-        .menuOrder(.fixed)
+        .navigationTitle("Commit message").navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+          ToolbarItem(placement: .principal) {
+            DraftChatControls(title: "Commit message", project: project, draft: draft, providerID: provider, toolsDisabled: true)
+          }
+          ToolbarItem(placement: .cancellationAction) { Button("Cancel") { configuring = false } }
+        }
       }
     }
     .onDisappear { request?.cancel() }
@@ -44,7 +58,7 @@ struct CommitMessageAI: View {
     } message: { Text(failure) }
   }
 
-  private func generate(_ profileID: String?) {
+  private func generate() {
     guard !generating, let base = item.baseBranch else { return }
     let original = text
     generating = true
@@ -69,13 +83,13 @@ struct CommitMessageAI: View {
           \(patch?.prefix(18000) ?? "")
           """
         let answer: String
-        if let profileID {
-          guard let profile = desk.profiles.first(where: { $0.id == profileID }) else {
+        if !provider.isEmpty {
+          guard let profile = desk.profiles.first(where: { $0.id == provider }) else {
             throw JSONRPCError.invalidParams("Select an available provider.")
           }
-          answer = try await CodingRun.draft(input, using: profile)
+          answer = try await CodingRun.draft(input, using: draft.profile(profile))
         } else {
-          answer = try await Self.remoteDraft(input, host: desk.host(project))
+          answer = try await remoteDraft(input, host: desk.host(project))
         }
         try Task.checkCancellation()
         guard text == original else { throw JSONRPCError.invalidParams("The draft changed. Your edits were kept.") }
@@ -86,11 +100,12 @@ struct CommitMessageAI: View {
     }
   }
 
-  private static func remoteDraft(_ input: String, host: RemoteHostConnection) async throws -> String {
+  private func remoteDraft(_ input: String, host: RemoteHostConnection) async throws -> String {
     let client = try host.makeSession()
     defer { Task { await client.disconnect() } }
     return try await withTaskCancellationHandler {
       _ = try await client.connect()
+      try await draft.settings.apply(to: client)
       _ = try await client.setConfigurationOption(id: "tools.enabled", value: .bool(false))
       try Task.checkCancellation()
       let output = CommitResponse()

@@ -18,6 +18,20 @@ struct EditorAI: View {
   }
 }
 
+struct DraftDestination: View {
+  let project: Project
+  @Binding var provider: String
+  @Environment(Desk.self) private var desk
+
+  var body: some View {
+    Picker("Send to", selection: $provider) {
+      if !project.hostName.isEmpty { Text("pmai · " + project.hostName).tag("") }
+      else { Text("Select a provider").tag("") }
+      ForEach(desk.profiles) { profile in Text(profile.displayName ?? profile.id).tag(profile.id) }
+    }
+  }
+}
+
 struct WritingSheet: View {
   let project: Project
   let field: String
@@ -26,6 +40,7 @@ struct WritingSheet: View {
   @Environment(Desk.self) private var desk
   @Environment(\.dismiss) private var dismiss
   @State private var provider = ""
+  @State private var draft = ChatDraft()
   @State private var review = true
   @State private var instructions = ""
   @State private var original = ""
@@ -47,11 +62,7 @@ struct WritingSheet: View {
             }.pickerStyle(.segmented)
           }
           TextField("Optional instructions", text: $instructions, axis: .vertical).lineLimit(2...8)
-          Picker("Send to", selection: $provider) {
-            if !project.hostName.isEmpty { Text("pmai · " + project.hostName).tag("") }
-            else { Text("Select a provider").tag("") }
-            ForEach(desk.profiles) { profile in Text(profile.displayName ?? profile.id).tag(profile.id) }
-          }
+          DraftDestination(project: project, provider: $provider)
           if provider.isEmpty && project.hostName.isEmpty {
             Text("Connect a pmai machine in Settings or configure a provider in PocketMai.")
           } else {
@@ -76,7 +87,15 @@ struct WritingSheet: View {
         }
       }
       .navigationTitle("AI assistance").navigationBarTitleDisplayMode(.inline)
-      .toolbar { Button(busy ? "Cancel" : "Close") { dismiss() } }
+      .toolbar {
+        ToolbarItem(placement: .principal) {
+          DraftChatControls(title: "AI assistance", project: project, draft: draft, providerID: provider)
+            .disabled(busy)
+        }
+        ToolbarItem(placement: .cancellationAction) {
+          Button(busy ? "Cancel" : "Close") { dismiss() }
+        }
+      }
       .onChange(of: run?.permission != nil) { _, pending in
         if pending { run?.respond(nil) }
       }
@@ -117,9 +136,9 @@ struct WritingSheet: View {
           try Task.checkCancellation()
           let session = CodingRun(CodingTask(project: project.id, title: field, cwd: project.cwd, prompt: input)) {}
           run = session
-          session.run(on: host, prompt: input)
+          session.run(on: host, prompt: input, settings: draft.settings)
         } else if let profile = desk.profiles.first(where: { $0.id == provider }) {
-          finish(try await CodingRun.draft(input, using: profile))
+          finish(try await CodingRun.draft(input, using: draft.profile(profile)))
         } else { failure = "Select an available provider." }
       } catch { failure = error.localizedDescription }
     }

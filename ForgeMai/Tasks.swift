@@ -257,8 +257,10 @@ struct TaskComposer: View {
           guard let profile = desk.profiles.first(where: { $0.id == providerID }) else {
             throw JSONRPCError.invalidParams("Select an available profile.")
           }
-          record.agent = profile.displayName ?? profile.id
-          record.result = try await CodingRun.draft(input, using: draft.profile(profile))
+          let selected = draft.profile(profile)
+          record.agent = selected.displayName ?? selected.id
+          record.sharedModel = selected.defaultModel
+          record.result = try await CodingRun.draft(input, using: selected)
           record.state = .done
           record.updated = Date()
         }
@@ -267,7 +269,8 @@ struct TaskComposer: View {
         desk.save()
         active = run
         if let host {
-          run.run(on: host, prompt: input, newWorktree: newWorktree, settings: reuse ? .init() : draft.settings)
+          run.run(on: host, prompt: input, newWorktree: newWorktree,
+            settings: reuse ? .init() : draft.settings, initialOptions: draft.options)
         }
       } catch { failure = error.localizedDescription }
     }
@@ -483,6 +486,11 @@ struct RunDetail: View {
     phase != .background && !run.busy && !project.hostName.isEmpty ? run.record.sessionID : nil
   }
 
+  private var sharedSummary: String? {
+    guard run.record.sessionID == nil, let provider = run.record.agent, let model = run.record.sharedModel else { return nil }
+    return provider + " · " + model
+  }
+
   private func isActivity(_ message: ACPConversationMessage) -> Bool {
     message.toolID != nil || message.role == "tool" || message.role == "thought"
   }
@@ -568,10 +576,14 @@ struct RunDetail: View {
       if !project.hostName.isEmpty {
         ToolbarItem(placement: .principal) {
           ChatControls(title: run.record.title, project: project, cwd: run.record.cwd, runID: run.id,
-            sessionID: run.record.sessionID, options: run.options) { id, options in
+            sessionID: run.record.sessionID, options: run.options, fallbackSummary: sharedSummary) { id, options in
               run.configured(sessionID: id, options: options)
             }
           .disabled(run.busy || run.remoteActive)
+        }
+      } else if let sharedSummary {
+        ToolbarItem(placement: .principal) {
+          ChatTitle(title: run.record.title, summary: sharedSummary, editable: false)
         }
       }
       ToolbarItem(placement: .topBarTrailing) {

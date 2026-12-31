@@ -780,6 +780,17 @@ public actor ACPClient {
 
   public func agentProfilesSupported() -> Bool { supportsAgentProfiles }
 
+  public func newChatOptions() async throws -> [RemoteSessionOption] {
+    let peer = try await connectedPeer()
+    let cwd = configuration.remoteWorkingDirectory ?? configuration.workingDirectory?.path ?? AgentExecutionScope.directory.path
+    do {
+      let result = try await peer.request(ACP.Method.newChatOptions, params: .object(["cwd": .string(cwd)]), timeout: 30)
+      return RemoteSessionOption.parse(result.objectValue?["configOptions"])
+    } catch let error as JSONRPCError where error.code == JSONRPCError.methodNotFound {
+      return []
+    }
+  }
+
   public func newChatAgents() async throws -> [RemoteChatAgent] {
     let peer = try await connectedPeer()
     guard supportsAgentCatalog else { return [] }
