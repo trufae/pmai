@@ -50,9 +50,7 @@ struct TaskComposer: View {
   @State private var active: CodingRun?
   @State private var finished = false
   @State private var providerID = ""
-  @State private var draftID = UUID()
-  @State private var sessionID: String?
-  @State private var options: [RemoteSessionOption] = []
+  @State private var draft = ChatDraft()
   @AppStorage("customAction") private var custom = ""
 
   var body: some View {
@@ -80,11 +78,8 @@ struct TaskComposer: View {
         .navigationTitle("New chat").navigationBarTitleDisplayMode(.inline)
         .toolbar {
           ToolbarItem(placement: .principal) {
-            ChatControls(title: "New chat", project: project, cwd: project.cwd, runID: draftID, sessionID: sessionID, options: options) {
-              sessionID = $0
-              options = $1
-            }
-            .disabled(busy)
+            DraftChatControls(title: "New chat", project: project, draft: draft, providerID: providerID)
+              .disabled(busy)
           }
           ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(busy) }
         }
@@ -126,10 +121,7 @@ struct TaskComposer: View {
           } header: { Text(title) }
           Section {
             if !desk.profiles.isEmpty {
-              Picker("Run with", selection: $providerID) {
-                Text(project.hostName.isEmpty ? "Choose a provider" : "pmai · \(project.hostName)").tag("")
-                ForEach(desk.profiles) { p in Text(p.displayName ?? p.id).tag(p.id) }
-              }
+              DraftDestination(project: project, provider: $providerID)
             }
             if providerID.isEmpty && !project.hostName.isEmpty {
               if desk.profiles.isEmpty {
@@ -166,6 +158,10 @@ struct TaskComposer: View {
         .interactiveDismissDisabled(busy)
         .toolbar {
           ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(busy) }
+          ToolbarItem(placement: .principal) {
+            DraftChatControls(title: reviewingPull ? "PR review" : "New task", project: project, draft: draft, providerID: providerID)
+              .disabled(busy)
+          }
           ToolbarItem(placement: .confirmationAction) {
             Button(busy ? "Starting…" : reviewingPull ? "Start" : "Run") {
               if canPreparePull && checkout == .branch { confirmSwitch = true }
@@ -242,8 +238,12 @@ struct TaskComposer: View {
             + (prompt.isEmpty ? "" : "\nReview focus: " + prompt)
           : prompt
         let input = instructions + (reference.isEmpty ? "" : referenceSeparator + reference)
-        var record = CodingTask(project: project.id, title: name, cwd: project.cwd, prompt: input, context: context, id: draftID)
-        record.sessionID = sessionID
+        // A settings session is bound to the original checkout, including its resume ID.
+        let newWorktree = !canPreparePull && isolate
+        let reuse = providerID.isEmpty && !newWorktree && (!canPreparePull || checkout == .current)
+        var record = CodingTask(project: project.id, title: name, cwd: project.cwd, prompt: input,
+          context: context, id: reuse ? draft.id : UUID())
+        if reuse { record.sessionID = draft.sessionID }
         var host: RemoteHostConnection?
         if providerID.isEmpty {
           var remote = try await desk.host(project)
@@ -258,7 +258,7 @@ struct TaskComposer: View {
             throw JSONRPCError.invalidParams("Select an available profile.")
           }
           record.agent = profile.displayName ?? profile.id
-          record.result = try await CodingRun.draft(input, using: profile)
+          record.result = try await CodingRun.draft(input, using: draft.profile(profile))
           record.state = .done
           record.updated = Date()
         }
@@ -266,7 +266,9 @@ struct TaskComposer: View {
         desk.runs.insert(run, at: 0)
         desk.save()
         active = run
-        if let host { run.run(on: host, prompt: input, newWorktree: !canPreparePull && isolate) }
+        if let host {
+          run.run(on: host, prompt: input, newWorktree: newWorktree, settings: reuse ? .init() : draft.settings)
+        }
       } catch { failure = error.localizedDescription }
     }
   }
@@ -481,6 +483,10 @@ struct RunDetail: View {
     phase != .background && !run.busy && !project.hostName.isEmpty ? run.record.sessionID : nil
   }
 
+  private func isActivity(_ message: ACPConversationMessage) -> Bool {
+    message.toolID != nil || message.role == "tool" || message.role == "thought"
+  }
+
   var body: some View {
     ScrollView {
       VStack(spacing: 0) {
@@ -488,6 +494,11 @@ struct RunDetail: View {
           // Keep the opening bubble mounted when ACP acknowledges the local prompt.
           let first = run.transcript.first
           let startsWithPrompt = first?.role == "user" && first?.toolID == nil
+          let messages = run.transcript.dropFirst(startsWithPrompt ? 1 : 0)
+          let active = (run.busy || run.remoteActive) && run.permission == nil
+            && !desk.pending(run).waiting && run.record.failure == nil
+            && (run.transcript.last?.role != "assistant" || run.transcript.last?.text.isEmpty == true)
+          let activity = quiet ? messages.filter(isActivity) : []
           if startsWithPrompt || (first == nil && !run.record.prompt.isEmpty) {
             messageBubble(first?.remoteID ?? first?.id.uuidString ?? "prompt", role: "user",
               body: first?.text ?? run.record.prompt)
@@ -495,23 +506,23 @@ struct RunDetail: View {
           if first == nil && !run.busy && !run.remoteActive && !run.record.result.isEmpty {
             messageBubble("result", role: "assistant", body: run.record.result)
           }
-          ForEach(run.transcript.dropFirst(startsWithPrompt ? 1 : 0)) { message in
-            if message.toolID != nil || message.role == "tool" {
-              if !quiet { ToolRow(message: message).equatable() }
-            } else if message.role == "thought" {
-              if !quiet && !message.text.isEmpty {
-                ReasoningRow(text: message.text)
+          ForEach(messages) { message in
+            if isActivity(message) {
+              if quiet {
+                if message.id == activity.first?.id {
+                  QuietActivityRow(messages: activity, active: active, log: run.transcript)
+                }
+              } else if message.role == "thought" {
+                if !message.text.isEmpty { ReasoningRow(text: message.text) }
+              } else {
+                ToolRow(message: message).equatable()
               }
             } else if !message.text.isEmpty {
               messageBubble(message.remoteID ?? message.id.uuidString, role: message.role, body: message.text,
                 streaming: (run.busy || run.remoteActive) && message.role == "assistant" && message.id == run.transcript.last?.id)
             }
           }
-          if quiet && (run.busy || run.remoteActive), run.permission == nil,
-             !desk.pending(run).waiting, run.record.failure == nil,
-             run.transcript.last?.role != "assistant" || run.transcript.last?.text.isEmpty == true {
-            WorkingRow()
-          }
+          if quiet && active && activity.isEmpty { WorkingRow() }
           if let failure = run.record.failure { Text(failure).foregroundStyle(.red).textSelection(.enabled) }
           if let request = run.permission {
             Section("Needs approval") {
@@ -854,6 +865,129 @@ private struct WorkingRow: View {
   }
 }
 
+private struct QuietActivityRow: View {
+  let messages: [ACPConversationMessage]
+  let active: Bool
+  let log: [ACPConversationMessage]
+  @State private var expanded = false
+  @State private var showLog = false
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  private var tools: [ACPConversationMessage] {
+    messages.filter { $0.toolID != nil || $0.role == "tool" }
+  }
+
+  private var thoughts: [ACPConversationMessage] {
+    messages.filter { $0.role == "thought" && !$0.text.isEmpty }
+  }
+
+  private var failed: Int { tools.filter { $0.status == "failed" }.count }
+
+  private var counts: String {
+    var parts: [String] = []
+    if !tools.isEmpty { parts.append("\(tools.count) tool\(tools.count == 1 ? "" : "s")") }
+    if !thoughts.isEmpty { parts.append("\(thoughts.count) reasoning") }
+    if failed > 0 { parts.append("\(failed) failed") }
+    return parts.joined(separator: " · ")
+  }
+
+  private var preview: [String] {
+    let recent = thoughts.suffix(2).map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }
+      .filter { !$0.isEmpty }
+    if !recent.isEmpty { return recent }
+    if let running = tools.last(where: { $0.status == "in_progress" }) {
+      if let activity = running.toolActivity, !activity.isEmpty { return [activity] }
+      let name = running.toolName?.replacingOccurrences(of: "_", with: " ") ?? "Tool"
+      return [name]
+    }
+    return []
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Button {
+        withAnimation(reduceMotion ? nil : .snappy) { expanded.toggle() }
+      } label: {
+        VStack(alignment: .leading, spacing: 6) {
+          HStack(alignment: .firstTextBaseline, spacing: 8) {
+            if active {
+              ProgressView().controlSize(.small)
+            } else {
+              Image(systemName: failed > 0 ? "exclamationmark.triangle" : "checkmark.circle")
+                .foregroundStyle(failed > 0 ? Color.red : Color.secondary)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+              Text(active ? "Working…" : "Activity").font(.subheadline.weight(.medium))
+              if !counts.isEmpty { Text(counts).font(.caption).foregroundStyle(.secondary) }
+            }
+            Spacer()
+            Image(systemName: expanded ? "chevron.down" : "chevron.right")
+              .font(.caption.bold()).foregroundStyle(.secondary)
+          }
+          if !expanded {
+            ForEach(Array(preview.enumerated()), id: \.offset) { _, text in
+              Text(verbatim: text).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+          }
+        }
+        .padding(10)
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .accessibilityLabel(active ? "Working" : "Activity")
+      .accessibilityValue(expanded ? "\(counts.isEmpty ? "Expanded" : counts) · Expanded" : counts)
+      if expanded {
+        ForEach(messages) { message in
+          if message.role == "thought" {
+            if !message.text.isEmpty { ReasoningRow(text: message.text) }
+          } else {
+            ToolRow(message: message).equatable()
+          }
+        }
+        Button("Show full log", systemImage: "doc.text.magnifyingglass") { showLog = true }
+          .font(.subheadline)
+          .padding(.horizontal, 10).padding(.bottom, 10)
+      }
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .background { RoundedRectangle(cornerRadius: 12).fill(.thinMaterial) }
+    .sheet(isPresented: $showLog) { ActivityLogSheet(messages: log) }
+  }
+}
+
+private struct ActivityLogSheet: View {
+  let messages: [ACPConversationMessage]
+  @Environment(\.dismiss) private var dismiss
+
+  var body: some View {
+    NavigationStack {
+      ScrollView {
+        LazyVStack(alignment: .leading, spacing: 10) {
+          ForEach(messages) { message in
+            if message.role == "thought" {
+              if !message.text.isEmpty { ReasoningRow(text: message.text) }
+            } else if message.toolID != nil || message.role == "tool" {
+              ToolRow(message: message).equatable()
+            } else if !message.text.isEmpty {
+              ChatMessageContent(role: message.role, text: message.text, streaming: false).equatable()
+                .padding(.horizontal, 10)
+            }
+          }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 12)
+      }
+      .navigationTitle("Activity log")
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+      }
+    }
+    .presentationDetents([.medium, .large])
+  }
+}
+
 private struct ReasoningRow: View {
   let text: String
   @State private var expanded = false
@@ -1021,10 +1155,12 @@ struct PreviewToolRows: View {
           ReasoningRow(text: "I’ll check the setup instructions and inspect the working tree.")
           ForEach([file, tool]) { message in ToolRow(message: message).equatable() }
         }
+        if quiet {
+          QuietActivityRow(messages: [tool, file],
+            active: tool.status != "completed", log: [tool, file])
+        }
         if tool.status == "completed" {
           MarkdownBubble(role: "assistant", text: "The working tree is clean.")
-        } else if quiet {
-          WorkingRow()
         }
         Button("Finish command") {
           tool.text = "On branch main\nWorking tree clean"

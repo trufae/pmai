@@ -354,9 +354,12 @@ Gitea omits this queue. Private reports have no automatic model actions.
 By default, tap a tool in the conversation to inspect its input and output.
 Tap **Reasoning** to read the full text when the host provides it.
 Turn on **Quiet tools and reasoning** in **Settings → App** or in the
-conversation’s **…** menu to show a single **Working…** entry until the
-reply starts. This applies to all chats on this device. Approval requests
-stay visible. Turn the option off to see the activity again.
+conversation’s **…** menu to collapse tool calls and reasoning into one
+**Working…** entry that shows the tool and reasoning counts and the latest
+few reasoning lines. Tap the entry to expand the individual tools and
+reasoning, then **Show full log** for the whole conversation in a sheet.
+This applies to all chats on this device. Approval requests stay visible.
+Turn the option off to see the activity inline again.
 
 Pull down a conversation sheet or tap its down arrow to minimize it.
 The conversation stays below the tabs while you browse. Tap the bar to
@@ -387,10 +390,13 @@ On hosts that support live input, send another message while a tool runs.
 If another device controls the turn, you can draft a reply and send it
 when that turn ends.
 
-Tap the chat title to open **Chat settings** before sending a message or
-between replies. Opening settings starts or resumes the remote session
-without sending your draft. The host can keep an empty conversation if you
-leave before sending.
+Tap the title to open **Chat settings** before starting a chat, task,
+PR review or writing request, or between replies. The title shows the
+provider and model when the host supports previewing defaults. Opening
+settings starts or resumes a remote session without sending your draft.
+The host can keep an empty conversation if you cancel or run in a new
+worktree. For a shared PocketMai provider, tap the title to override the
+model ID for this draft only.
 
 Choose the agent first. Switching agents keeps the conversation and loads
 the selected agent’s instructions, model and tools. Choose a provider to
