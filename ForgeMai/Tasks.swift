@@ -639,7 +639,7 @@ struct RunDetail: View {
       desk.lastOpenedChat[project.id, default: [:]][run.record.cwd] = run.record.id
     }
     .fullScreenCover(item: $terminal) { TerminalHost(project: $0) }
-    .offlineIndicator(retrying && !run.following && !run.busy)
+    .offlineIndicator(run.reconnecting || (retrying && !run.following && !run.busy))
     .task(id: watchedID) {
       guard watchedID != nil else { return }
       var delay = 2
@@ -681,11 +681,11 @@ struct RunDetail: View {
 
   @ViewBuilder private var composer: some View {
     @Bindable var input = self.input
-    if run.busy && !quiet {
+    if run.busy && (!quiet || run.reconnecting) {
       HStack {
         HStack(spacing: 6) {
           ProgressView().controlSize(.small)
-          Text(run.record.state.rawValue).font(.caption.weight(.medium))
+          Text(run.reconnecting ? "Reconnecting…" : run.record.state.rawValue).font(.caption.weight(.medium))
         }
         .accessibilityElement(children: .combine)
         .padding(.horizontal, 12).padding(.vertical, 7)

@@ -71,6 +71,7 @@ public struct CodingTask: Codable, Identifiable, Sendable {
   public private(set) var injecting = false
   public private(set) var remoteActive = false
   public private(set) var following = false
+  public private(set) var reconnecting = false
   @ObservationIgnored private var restoring = false
   @ObservationIgnored private var replay: [ACPConversationMessage] = []
   @ObservationIgnored private var watcher: UUID?
@@ -78,7 +79,8 @@ public struct CodingTask: Codable, Identifiable, Sendable {
   public private(set) var options: [RemoteSessionOption] = []
   public typealias QuestionHandler = @Sendable (UserQuestion) async throws -> UserQuestion.Answer
   @ObservationIgnored private let onQuestion: QuestionHandler?
-  @ObservationIgnored private var disconnected = false
+  @ObservationIgnored private var connectionID: UUID?
+  @ObservationIgnored private var hostPromptID: UUID?
   @ObservationIgnored private var runningOnHost = false
   @ObservationIgnored private var hostState: CodingTask.State?
   @ObservationIgnored private var observer: CheckedContinuation<Void, Error>?
@@ -113,16 +115,23 @@ public struct CodingTask: Codable, Identifiable, Sendable {
     guard let answer else { return }
     self.answer = nil
     permission = nil
-    mark(.running)
+    if record.state == .waiting { mark(.running) }
     answer.resume(returning: choice)
   }
 
-  private func ask(_ request: JSONValue) async -> String? {
-    guard !Task.isCancelled, operation?.isCancelled == false, answer == nil else { return nil }
-    return await withCheckedContinuation { pending in
-      permission = request
-      answer = pending
-      mark(.waiting)
+  private func ask(_ request: JSONValue, connection: UUID) async -> String? {
+    guard connection == connectionID, !Task.isCancelled, operation?.isCancelled == false, answer == nil else { return nil }
+    // The peer waits for cancelled permission handlers before reporting a disconnect.
+    return await withTaskCancellationHandler {
+      await withCheckedContinuation { pending in
+        permission = request
+        answer = pending
+        mark(.waiting)
+      }
+    } onCancel: {
+      Task { @MainActor in
+        if connection == self.connectionID { self.respond(nil) }
+      }
     }
   }
 
@@ -150,15 +159,17 @@ public struct CodingTask: Codable, Identifiable, Sendable {
     }
   }
 
-  private func detached() {
+  private func detached(_ token: UUID? = nil) {
+    if let token, connectionID != token { return }
+    connectionID = nil
     canInject = false
-    disconnected = true
     respond(nil)
     observer?.resume(throwing: JSONRPCTransportError.closed)
     observer = nil
   }
 
-  private func receive(_ update: JSONValue) {
+  private func receive(_ update: JSONValue, connection: UUID) {
+    guard connection == connectionID else { return }
     guard let object = update.objectValue, object["sessionUpdate"]?.stringValue == "_pmai/session_state",
       let running = object["running"]?.boolValue else {
       if restoring {
@@ -172,7 +183,9 @@ public struct CodingTask: Codable, Identifiable, Sendable {
       return
     }
     runningOnHost = running
-    hostState = switch object["lastTurn"]?.objectValue?["outcome"]?.stringValue {
+    let turn = object["lastTurn"]?.objectValue
+    hostPromptID = turn?["promptId"]?.stringValue.flatMap(UUID.init(uuidString:))
+    hostState = switch turn?["outcome"]?.stringValue {
     case "succeeded": .done
     case "interrupted": .interrupted
     case "failed": .failed
@@ -234,6 +247,69 @@ public struct CodingTask: Codable, Identifiable, Sendable {
     }
   }
 
+  private func connect(to host: RemoteHostConnection, settings: CodingSettings? = nil) async throws -> any RemoteSessionClient {
+    let token = UUID()
+    connectionID = token
+    runningOnHost = false
+    hostState = nil
+    hostPromptID = nil
+    replay = []
+    // Keep the old transcript visible while session/load replays history.
+    restoring = !transcript.isEmpty
+    let session = try host.makeSession(cwd: record.cwd, sessionID: record.sessionID, resumeID: id.uuidString,
+      onUpdate: { [weak self] update in await self?.receive(update, connection: token) },
+      onQuestion: onQuestion,
+      onPermission: { [weak self] request in await self?.ask(request, connection: token) },
+      onDisconnect: { [weak self] in await self?.detached(token) })
+    client = session
+    record.sessionID = try await session.connect()
+    if !replay.isEmpty { transcript = replay }
+    restoring = false
+    replay = []
+    save()
+    try await settings?.apply(to: session)
+    options = try await session.configurationOptions()
+    try Task.checkCancellation()
+    guard connectionID != nil else { throw JSONRPCTransportError.closed }
+    return session
+  }
+
+  /// Reattach to the worker without resubmitting a prompt that may have run tools.
+  private func recover(_ messageID: UUID, on host: RemoteHostConnection, failure: any Error) async throws {
+    // The final snapshot and turn state can arrive just before the socket closes.
+    if hostPromptID == messageID, hostState != nil, !runningOnHost { return }
+    var delay = 1
+    defer { reconnecting = false }
+    while true {
+      reconnecting = true
+      detached()
+      await client?.disconnect()
+      try await Task.sleep(for: .seconds(delay))
+      do {
+        let session = try await connect(to: host)
+        guard hostPromptID == messageID else { break }
+        reconnecting = false
+        if runningOnHost {
+          canInject = await session.injectionSupported()
+          try Task.checkCancellation()
+          guard connectionID != nil else { throw JSONRPCTransportError.closed }
+          if runningOnHost { try await withCheckedThrowingContinuation { observer = $0 } }
+        }
+        guard hostPromptID == messageID, hostState != nil else { break }
+        return
+      } catch {
+        guard !(error is JSONRPCError), RemoteConnectionRecovery.shouldRetry(error) else { throw error }
+        if reconnecting {
+          guard let next = RemoteConnectionRecovery.nextReconnectDelay(after: delay, for: host.url) else { throw error }
+          delay = next
+        } else {
+          delay = 1
+        }
+      }
+    }
+    throw failure
+  }
+
   /// A nil prompt restores the server transcript without replaying a turn.
   public func run(on host: RemoteHostConnection, prompt: String?, newWorktree: Bool = false,
     model: String? = nil, settings: CodingSettings = .init(), initialOptions: [RemoteSessionOption]? = nil) {
@@ -243,9 +319,7 @@ public struct CodingTask: Codable, Identifiable, Sendable {
     following = false
     remoteActive = false
     busy = true
-    disconnected = false
     runningOnHost = false
-    hostState = nil
     record.failure = nil
     record.agent = host.name
     record.sharedModel = nil
@@ -262,23 +336,7 @@ public struct CodingTask: Codable, Identifiable, Sendable {
           save()
         }
         try Task.checkCancellation()
-        // Keep the old transcript visible while session/load replays history.
-        restoring = !transcript.isEmpty
-        let session = try host.makeSession(cwd: record.cwd, sessionID: record.sessionID, resumeID: id.uuidString,
-          onUpdate: { [weak self] update in await self?.receive(update) },
-          onQuestion: onQuestion,
-          onPermission: { [weak self] request in await self?.ask(request) },
-          onDisconnect: { [weak self] in await self?.detached() })
-        client = session
-        record.sessionID = try await session.connect()
-        if !replay.isEmpty { transcript = replay }
-        restoring = false
-        replay = []
-        save()
-        try await settings.apply(to: session)
-        options = try await session.configurationOptions()
-        try Task.checkCancellation()
-        guard !disconnected else { throw JSONRPCTransportError.closed }
+        let session = try await connect(to: host, settings: settings)
         if runningOnHost {
           guard prompt == nil else { throw JSONRPCError.invalidParams("This host is busy. Reload the session to follow its progress.") }
           try await withCheckedThrowingContinuation { observer = $0 }
@@ -294,10 +352,17 @@ public struct CodingTask: Codable, Identifiable, Sendable {
           transcript.append(.init(role: "user", text: prompt, remoteID: messageID.uuidString))
           canInject = await session.injectionSupported()
           defer { canInject = false }
-          let stop = try await session.prompt(.init(text: prompt, clientMessageID: messageID)) { _ in }
+          var cancelled = false
+          do {
+            let stop = try await session.prompt(.init(text: prompt, clientMessageID: messageID)) { _ in }
+            cancelled = stop == .cancelled
+          } catch {
+            guard let acp = session as? ACPClient, await acp.promptConnectionLost else { throw error }
+            try await recover(messageID, on: host, failure: error)
+          }
           let current = transcript.reversed().prefix { $0.role != "user" }
           record.result = current.first(where: { $0.role == "assistant" })?.text ?? ""
-          mark(Task.isCancelled || stop == .cancelled ? .stopped : hostState ?? .done)
+          mark(Task.isCancelled || cancelled ? .stopped : hostState ?? .done)
         } else {
           record.result = transcript.last(where: { $0.role == "assistant" })?.text ?? record.result
           mark(Task.isCancelled ? .stopped : hostState ?? previous)

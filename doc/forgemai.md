@@ -421,8 +421,11 @@ that override.
 Brief interruptions leave the last loaded content visible. An orange
 crossed-out Wi-Fi icon appears in the toolbar after a sustained connection failure.
 ForgeMai retries interrupted reads with increasing delays while the screen
-is active. Check the remote state before repeating an interrupted save or
-send, since the host may already have applied it.
+is active. If the connection drops during a pmai reply, ForgeMai reconnects
+to the same session and looks for the original prompt ID. It can pick up a
+running reply or show the finished result without sending the prompt again.
+If the host cannot confirm the turn, check the chat before sending it again.
+The same applies to interrupted saves.
 
 ## Work on code
 

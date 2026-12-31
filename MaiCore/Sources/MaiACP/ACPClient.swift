@@ -120,6 +120,9 @@ public actor ACPClient {
   private var supportsMessageEditing = false
   private var supportsMessageRating = false
   private var supportsMessagePinning = false
+  // A resumable client can reattach after a transport loss. The provider
+  // still receives a policy error so the runtime never retries the prompt.
+  package private(set) var promptConnectionLost = false
   private var busy = false
   private var internetAccess = InternetAccessPolicy()
   /// The delta sink for the prompt in flight; only one prompt runs at a time.
@@ -713,6 +716,7 @@ public actor ACPClient {
   private func sendPrompt(_ method: String, fields: [String: JSONValue], requiresImages: Bool = false,
     emit: @escaping @Sendable (ProviderEvent) async -> Void) async throws -> ProviderStopReason {
     guard !busy else { throw JSONRPCError.invalidParams("An ACP prompt is already running") }
+    promptConnectionLost = false
     busy = true
     defer { busy = false }
     let peer = try await connectedPeer()
@@ -742,8 +746,8 @@ public actor ACPClient {
     } catch let error as JSONRPCError where method == ACP.Method.sessionReplayPrompt && error.code == JSONRPCError.invalidParams {
       throw error
     } catch {
-      // The runtime retries ordinary transport failures. A prompt may already
-      // have executed tools, so this error must require explicit user action.
+      promptConnectionLost = !(error is JSONRPCError) && (error as? JSONRPCTransportError) != .timedOut(method)
+        && RemoteConnectionRecovery.shouldRetry(error)
       await disconnect()
       let message: String
       if case JSONRPCTransportError.timedOut(let timedOutMethod) = error,

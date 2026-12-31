@@ -2,6 +2,7 @@ import Foundation
 @testable import MaiACP
 import MaiACPGateway
 import MaiCore
+import MaiCoding
 import Testing
 
 #if os(macOS) || os(Linux)
@@ -16,25 +17,29 @@ func acpResumableGateway() async throws {
   let script = #"""
     import json, os, sys
     pending = None
+    prompt_id = None
     prompts = 0
     injected = None
     def send(value):
         print(json.dumps(dict(jsonrpc='2.0', **value)), flush=True)
     def state(running):
         send({'method': 'session/update', 'params': {'sessionId': 'fixture', 'update': {
-            'sessionUpdate': '_pmai/session_state', 'running': running}}})
+            'sessionUpdate': '_pmai/session_state', 'running': running,
+            'lastTurn': {'promptId': prompt_id, 'outcome': 'running' if running else 'succeeded'}}}})
     for line in sys.stdin:
         message = json.loads(line)
         method = message.get('method')
         result = {}
         if method == 'initialize':
-            result = {'protocolVersion': 1, 'worker': os.getpid()}
+            result = {'protocolVersion': 1, 'worker': os.getpid(), 'agentCapabilities': {
+                'loadSession': True, '_meta': {'pmai': {'clientMessageId': 1}}}}
         elif method == 'session/new':
             result = {'sessionId': 'fixture'}
         elif method == 'session/load':
             state(pending is not None)
         elif method == 'session/prompt':
             prompts += 1
+            prompt_id = (message.get('params') or {}).get('_meta', {}).get('pmai', {}).get('clientMessageId')
             pending = message['id']
             state(True)
             send({'id': -1, 'method': 'session/request_permission', 'params': {
@@ -55,6 +60,9 @@ func acpResumableGateway() async throws {
                 state(False)
             continue
         elif method is None and message.get('id') == -1:
+            if prompt_id:
+                send({'method': 'session/update', 'params': {'sessionId': 'fixture', 'update': {
+                    'sessionUpdate': 'agent_message_chunk', 'content': {'type': 'text', 'text': f'prompts: {prompts}'}}}})
             send({'id': pending, 'result': {'stopReason': 'end_turn'}})
             if injected is not None:
                 send({'id': injected['id'], 'result': {'text': injected['params']['text']}})
@@ -64,11 +72,12 @@ func acpResumableGateway() async throws {
             continue
         send({'id': message['id'], 'result': result})
     """#
+  let connections = ACPWebSocketGateway.Connections()
   let listening = AsyncStream<String>.makeStream()
   let serving = Task {
     try await ACPWebSocketGateway.serve(.init(
       port: 0, tokenFile: file, command: "/usr/bin/python3", arguments: ["-u", "-c", script],
-      workingDirectory: root, resumable: true)) { listening.continuation.yield($0) }
+      workingDirectory: root, resumable: true, connections: connections)) { listening.continuation.yield($0) }
   }
   defer { serving.cancel() }
   var addresses = listening.stream.makeAsyncIterator()
@@ -144,7 +153,37 @@ func acpResumableGateway() async throws {
   let connected = try await second.request("inspect", timeout: 15)
   #expect(connected.objectValue?["running"]?.boolValue == false)
   await second.close()
+  #if os(macOS)
+    // Exercise ForgeMai's URLSession client against the same resumable gateway.
+    let host = RemoteHostConnection(try ACPRemoteConnection(name: "worker", url: url, token: token, cwd: root.path))
+    await recoverCodingRun(host, connections)
+  #endif
   serving.cancel()
   _ = try? await serving.value
 }
+
+#if os(macOS)
+@MainActor private func recoverCodingRun(_ host: RemoteHostConnection, _ connections: ACPWebSocketGateway.Connections) async {
+  let task = CodingTask(project: UUID(), title: "Test", cwd: host.cwd, prompt: "Run once")
+  let changes = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+  let run = CodingRun(task) { changes.continuation.yield(()) }
+  run.run(on: host, prompt: task.prompt)
+  defer { run.stop() }
+  var dropped = false
+  for await _ in changes.stream {
+    if run.record.state == .running { continue }
+    guard run.permission != nil else { break }
+    if dropped {
+      run.respond("allow_once")
+    } else {
+      connections.disconnect(token: host.token)
+      dropped = true
+    }
+  }
+  #expect(dropped)
+  #expect(run.record.failure == nil)
+  #expect(run.record.state == .done)
+  #expect(run.record.result == "prompts: 1")
+}
+#endif
 #endif
