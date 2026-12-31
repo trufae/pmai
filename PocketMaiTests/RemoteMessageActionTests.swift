@@ -360,6 +360,7 @@ final class RemoteMessageActionTests: XCTestCase {
     XCTAssertEqual(commit.id, head)
     XCTAssertEqual(commit.subject, "Add release notes")
     XCTAssertEqual(commit.author, "Sam")
+    XCTAssertEqual(commit.tags, ["v1", "release/1,0"])
     let committed = try await WorkspaceChanges.load(on: connection, commit: commit)
     XCTAssertEqual(committed.files.map(\.path), ["Notes.md"])
     XCTAssertTrue(committed.patch.contains("+First release"))
@@ -818,7 +819,7 @@ private final class RemoteActionEndpoint: @unchecked Sendable {
             + "worktree /main repo\ncopy\0HEAD \(commitID)\0branch refs/heads/main\0\0"
             + "worktree /work\0HEAD \(commitID)\0branch refs/heads/\(currentBranch)\0\0"
         } else if command.contains(" log "), command.hasSuffix("\(commitID) --") {
-          shellOutput = "\(commitID)\0Sam\0" + "1800000000\0Add release notes\0"
+          shellOutput = "\(commitID)\0Sam\0" + "1800000000\0Add release notes\0tag: refs/tags/v1, tag: refs/tags/release/1,0\0"
         } else if command.contains(" show "), command.hasSuffix("\(commitID) --") {
           shellOutput = """
             diff --git a/Notes.md b/Notes.md

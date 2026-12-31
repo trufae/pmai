@@ -532,6 +532,7 @@ private struct Commits: View {
         query.isEmpty || marks[commit.id]?.emoji == query
           || commit.subject.localizedCaseInsensitiveContains(query)
           || commit.author.localizedCaseInsensitiveContains(query)
+          || commit.tags.contains { $0.localizedCaseInsensitiveContains(query) }
           || commit.id.localizedCaseInsensitiveContains(query)
       }
       if matches.isEmpty && !query.isEmpty && !syncing {
@@ -545,6 +546,10 @@ private struct Commits: View {
             ContributorAvatar(project: project, name: commit.author, avatar: authors[commit.id]?.avatar_url)
             VStack(alignment: .leading) {
               Text(commit.subject)
+              if !commit.tags.isEmpty {
+                Label(commit.tags.joined(separator: " · "), systemImage: "tag")
+                  .font(.caption.weight(.semibold)).foregroundStyle(.tint)
+              }
               HStack(spacing: 5) {
                 marks[commit.id]?.badge
                 Text("\(commit.id.prefix(8)) · \(commit.author)").font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1)

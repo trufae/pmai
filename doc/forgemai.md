@@ -66,8 +66,9 @@ active when search closes. A tinted magnifier indicates an active filter.
 In paginated lists, scroll to the bottom to fetch the next page or tap
 **Load more**.
 
-In **Code → Commits**, search loaded commits by subject, author, hash or
-private emoji. In **Changes** or an open commit, search for a file path
+In **Code → Commits**, tags from the checkout appear below the commit subject.
+Search loaded commits by subject, author, hash, tag or private emoji.
+In **Changes** or an open commit, search for a file path
 to see the whole file diff or enter text to see matching lines. Opening a
 result uses the original line number. Choose **… → Review with pmai** to review the full diff.
 
