@@ -63,55 +63,91 @@ public struct PendingUserQuestion: View {
 private struct QuestionForm: View {
   let question: UserQuestion
   @Bindable var draft: UserQuestions.Draft
+  @ScaledMetric var lineHeight: CGFloat = 22
   let submit: (UserQuestion.Answer?) -> Void
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 16) {
-      if let title = question.title { Text(verbatim: title).font(.headline) }
-      ScrollView {
-        VStack(alignment: .leading, spacing: 14) {
-          Text(verbatim: question.question).font(.title3)
-          ForEach(question.choices.indices, id: \.self) { index in
-            let option = question.choices[index]
-            let multi = question.type == .multi
-            let selected = draft.choices.contains(index)
-            Button {
-              draft.text = ""
-              if multi && selected { draft.choices.remove(index) }
-              else if multi { draft.choices.insert(index) }
-              else { draft.choices = [index] }
-            } label: {
-              HStack(alignment: .firstTextBaseline) {
-                Image(systemName: multi ? (selected ? "checkmark.square.fill" : "square")
-                  : (selected ? "largecircle.fill.circle" : "circle")).foregroundStyle(.tint)
-                VStack(alignment: .leading) {
-                  Text(verbatim: option.label).bold()
-                  if question.recommended == index { Text("Recommended").foregroundStyle(.tint) }
-                  if let detail = option.description { Text(verbatim: detail).foregroundStyle(.secondary) }
-                }
-                Spacer()
-              }.contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
-          }
-          if question.type != .confirm {
-            TextField(question.type == .text ? "Your answer" : "Other", text: $draft.text, axis: .vertical)
-              .textFieldStyle(.roundedBorder)
-              .onChange(of: draft.text) { if !draft.text.isEmpty { draft.choices.removeAll() } }
-          }
-        }.frame(maxWidth: .infinity, alignment: .leading)
+    GeometryReader { space in
+      VStack(alignment: .leading, spacing: 10) {
+        ScrollView { choices }
+          #if os(iOS)
+          .scrollDismissesKeyboard(.interactively)
+          #endif
+        if question.type != .confirm {
+          let lines = max(1, min(7, Int(space.size.height / (3 * lineHeight))))
+          TextField(question.type == .text ? "Your answer" : "Other", text: $draft.text, axis: .vertical)
+            .lineLimit(min(4, lines)...lines)
+            .textFieldStyle(.roundedBorder)
+            .onChange(of: draft.text) { if !draft.text.isEmpty { draft.choices.removeAll() } }
+        }
+        actions
       }
-      HStack {
-        Button("Cancel run", role: .destructive) { submit(nil) }
-        Spacer()
-        Button("Skip") { submit(.skipped) }
-        Button("Submit") { submit(draft.choices.isEmpty ? .text(draft.text) : .selected(draft.choices.sorted())) }
-          .buttonStyle(.borderedProminent)
-          .disabled(draft.choices.isEmpty && draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-      }
+      .padding(.horizontal, 14).padding(.vertical, 10)
     }
-    .padding()
     #if os(macOS)
     .frame(width: 460, height: 410)
     #endif
+  }
+
+  private var choices: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      if let title = question.title { Text(verbatim: title).font(.headline) }
+      Text(verbatim: question.question).font(.title3)
+      ForEach(question.choices.indices, id: \.self) { index in
+        let option = question.choices[index]
+        let multi = question.type == .multi
+        let selected = draft.choices.contains(index)
+        Button {
+          draft.text = ""
+          if multi && selected { draft.choices.remove(index) }
+          else if multi { draft.choices.insert(index) }
+          else { draft.choices = [index] }
+        } label: {
+          HStack(alignment: .firstTextBaseline) {
+            Image(systemName: multi ? (selected ? "checkmark.square.fill" : "square")
+              : (selected ? "largecircle.fill.circle" : "circle")).foregroundStyle(.tint)
+            VStack(alignment: .leading) {
+              Text(verbatim: option.label).bold()
+              if question.recommended == index { Text("Recommended").foregroundStyle(.tint) }
+              if let detail = option.description { Text(verbatim: detail).foregroundStyle(.secondary) }
+            }
+            Spacer()
+          }.frame(minHeight: 48).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+      }
+    }.frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  private var actions: some View {
+    ViewThatFits(in: .horizontal) {
+      HStack(spacing: 12) {
+        Button(role: .destructive) { submit(nil) } label: {
+          Text("Cancel run").frame(minHeight: 44).contentShape(Rectangle())
+        }
+        Spacer(minLength: 0)
+        Button { submit(.skipped) } label: {
+          Text("Skip").frame(minWidth: 52, minHeight: 44).contentShape(Rectangle())
+        }
+        submitButton
+      }
+      HStack {
+        Menu {
+          Button("Skip") { submit(.skipped) }
+          Button("Cancel run", role: .destructive) { submit(nil) }
+        } label: {
+          Label("More actions", systemImage: "ellipsis.circle")
+            .labelStyle(.iconOnly).frame(width: 44, height: 44)
+        }
+        Spacer()
+        submitButton
+      }
+    }
+  }
+
+  private var submitButton: some View {
+    Button("Submit") { submit(draft.choices.isEmpty ? .text(draft.text) : .selected(draft.choices.sorted())) }
+      .buttonStyle(.borderedProminent)
+      .controlSize(.large)
+      .disabled(draft.choices.isEmpty && draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
   }
 }

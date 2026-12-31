@@ -502,7 +502,7 @@ struct RunDetail: View {
     message.toolID != nil || message.role == "tool" || message.role == "thought"
   }
 
-  var body: some View {
+  private var transcript: some View {
     ScrollView {
       VStack(spacing: 0) {
         LazyVStack(alignment: .leading, spacing: 8) {
@@ -567,7 +567,7 @@ struct RunDetail: View {
     }
     .scrollPosition($position)
     .overlay(alignment: .bottomTrailing) {
-      if awayFromBottom {
+      if awayFromBottom && !desk.pending(run).waiting {
         Button("Jump to latest message", systemImage: "arrow.down") {
           withAnimation(reduceMotion ? nil : .snappy) { position.scrollTo(edge: .bottom) }
         }
@@ -579,6 +579,24 @@ struct RunDetail: View {
     .defaultScrollAnchor(.bottom)
     .defaultScrollAnchor(.top, for: .alignment)
     .scrollDismissesKeyboard(.interactively)
+  }
+
+  var body: some View {
+    let questions = desk.pending(run)
+    GeometryReader { space in
+      transcript
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+          if questions.waiting {
+            PendingUserQuestion(questions)
+              .frame(maxWidth: 640)
+              .frame(height: min(560, space.size.height * 0.9))
+              .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
+              .padding(.horizontal, 8)
+          } else {
+            VStack(spacing: 0) { composer }
+          }
+        }
+    }
     .toolbar {
       if !project.hostName.isEmpty {
         ToolbarItem(placement: .principal) {
@@ -665,18 +683,6 @@ struct RunDetail: View {
       }
     }
     .navigationTitle(run.record.title).navigationBarTitleDisplayMode(.inline)
-    .safeAreaInset(edge: .bottom) {
-      VStack(spacing: 0) {
-        if desk.pending(run).waiting {
-          PendingUserQuestion(desk.pending(run))
-            .frame(maxHeight: 310)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
-            .padding(.horizontal, 12)
-        } else {
-          composer
-        }
-      }
-    }
   }
 
   @ViewBuilder private var composer: some View {
