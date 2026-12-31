@@ -8,13 +8,15 @@ public struct DiffRow: View {
   let numbers: Bool
   let minWidth: CGFloat
   let wraps: Bool
+  let size: CGFloat?
 
-  public init(_ line: WorkspaceChanges.Line, language: String, numbers: Bool = false, minWidth: CGFloat = 0, wraps: Bool = false) {
+  public init(_ line: WorkspaceChanges.Line, language: String, numbers: Bool = false, minWidth: CGFloat = 0, wraps: Bool = false, size: CGFloat? = nil) {
     self.line = line
     self.language = language
     self.numbers = numbers
     self.minWidth = minWidth
     self.wraps = wraps
+    self.size = size
   }
 
   private var changeColor: Color {
@@ -62,7 +64,7 @@ public struct DiffRow: View {
   }
 
   private func number(_ number: Int?) -> some View {
-    Text(number.map { String($0) } ?? "").font(.system(.caption2, design: .monospaced))
+    Text(number.map { String($0) } ?? "").font(.system(size: size.map { $0 * 11 / 13 } ?? 11, design: .monospaced))
       .foregroundStyle(.secondary).frame(minWidth: 30, alignment: .trailing).padding(.trailing, 5)
   }
 }
@@ -182,7 +184,7 @@ public struct CodeDiff: View {
 
   @ViewBuilder private func row(_ file: File, _ line: Line) -> some View {
     let language = (file.path as NSString?)?.pathExtension ?? ""
-    DiffRow(line, language: language, numbers: true, minWidth: wraps ? 0 : width, wraps: wraps)
+    DiffRow(line, language: language, numbers: true, minWidth: wraps ? 0 : width, wraps: wraps, size: zoom.size)
       .font(.system(size: zoom.size, design: .monospaced))
       .onTapGesture { if line.code != nil { select(file, line) } }
       .contextMenu {
