@@ -323,8 +323,8 @@ for this PR on the paired host. Check the text and any line comments before
 tapping **Submit review**. For GitLab, submit one discussion, one comment
 or a standalone approval at a time. GitHub and Gitea support grouped reviews.
 
-For open GitHub PRs, choose **Squash** or **Rebase** beside **Merge**
-below the review editor. Squash combines the PR title and commit messages
+For open GitHub PRs, expand **Merge into …** in **Overview** and choose
+**Squash** or **Rebase**. Squash combines the PR title and commit messages
 on this device. Edit the text directly. The first line is the subject.
 Rebase preserves the original messages. Use **… → Convert to draft** to
 pause a PR or **Mark ready for review** to reopen it for review.
@@ -332,8 +332,8 @@ pause a PR or **Mark ready for review** to reopen it for review.
 **Draft commit message** sends the current squash draft, PR summary, a diff
 excerpt and available target-branch guidance from `AGENTS.md` and
 `CONTRIBUTING.md` to the selected provider. You can edit or undo the
-suggestion. For targets other than `main` or `master`, the merge button names the branch.
-The confirmation always shows the target.
+suggestion. Tap **Merge…** and check the method, repository and target
+branch before confirming.
 
 On a linked GitHub.com checkout, if the direct request returns HTTP 403
 for access, ForgeMai retries once as the machine’s signed-in `gh` account.

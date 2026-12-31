@@ -40,47 +40,20 @@ struct PullActions: View {
   var body: some View {
     Group {
       if item.draft == true {
-        Section {
-          Button("Mark ready for review", systemImage: "checkmark.circle") { ready = true }
-            .confirmationDialog("Mark #\(item.id) ready for review?", isPresented: $ready, titleVisibility: .visible) {
-              Button("Mark ready for review") { markReady() }
-            }
-        }
+        Button("Mark ready for review", systemImage: "checkmark.circle") { ready = true }
+          .confirmationDialog("Mark #\(item.id) ready for review?", isPresented: $ready, titleVisibility: .visible) {
+            Button("Mark ready for review") { markReady() }
+          }
       } else if let base = item.baseBranch, item.revision != nil {
-        Section {
-          HStack(spacing: 10) {
+        DisclosureGroup("Merge into \(base)") {
+          VStack(alignment: .leading, spacing: 12) {
             Picker("Merge method", selection: $method) {
               Text("Squash").tag(PullMergeMethod.squash)
               Text("Rebase").tag(PullMergeMethod.rebase)
-            }.labelsHidden().pickerStyle(.menu).buttonStyle(.bordered).fixedSize().disabled(generating)
-            Button {
-              proposedMessage = message.wrappedValue
-              confirming = true
-            } label: {
-              Text(base == "main" || base == "master" ? "Merge" : "Merge into \(base)").font(.headline).lineLimit(2)
-                .frame(maxWidth: .infinity, minHeight: 34)
-            }
-            .buttonStyle(.borderedProminent).tint(.blue)
-            .disabled(generating || (method == .squash && message.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
-            .confirmationDialog("\(method == .squash ? "Squash" : "Rebase") #\(item.id) into \(project.repo) · \(base)?",
-              isPresented: $confirming, titleVisibility: .visible) {
-              Button("Merge into \(base)") { merge() }
-            } message: {
-              if project.supportsRemoteGH && project.useRemoteGH != true {
-                Text("If GitHub denies access, ForgeMai will retry with the gh account on \(project.hostName).")
-              } else if project.useRemoteGH == true {
-                Text("Using the gh account on \(project.hostName).")
-              }
-            }
-          }
-          .listRowInsets(EdgeInsets())
-          .listRowBackground(Color.clear)
-        }
-        Section {
-          VStack(alignment: .leading, spacing: 12) {
+            }.pickerStyle(.segmented).disabled(generating)
             if method == .squash {
               TextField("Commit message", text: message, axis: .vertical)
-                .lineLimit(2...7).textFieldStyle(.plain)
+                .lineLimit(2...7).textFieldStyle(.roundedBorder)
                 .focused($editingMergeMessage)
                 .accessibilityLabel("Commit message")
               HStack {
@@ -108,10 +81,27 @@ struct PullActions: View {
               }.font(.subheadline)
             }
             if !commitFailure.isEmpty { Text(commitFailure).font(.footnote).foregroundStyle(.secondary) }
+            Button("Merge…") {
+              proposedMessage = message.wrappedValue
+              confirming = true
+            }
+            .buttonStyle(.bordered)
+            .disabled(generating || (method == .squash && message.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
+            .confirmationDialog("\(method == .squash ? "Squash" : "Rebase") #\(item.id) into \(project.repo) · \(base)?",
+              isPresented: $confirming, titleVisibility: .visible) {
+              Button("Merge into \(base)") { merge() }
+            } message: {
+              if project.supportsRemoteGH && project.useRemoteGH != true {
+                Text("If GitHub denies access, ForgeMai will retry with the gh account on \(project.hostName).")
+              } else if project.useRemoteGH == true {
+                Text("Using the gh account on \(project.hostName).")
+              }
+            }
           }
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .padding(.vertical, 4)
+          .padding(.top, 8)
         }
+        .padding(12)
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: 14))
       }
       if !failure.isEmpty {
         Section {

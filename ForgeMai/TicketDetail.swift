@@ -61,11 +61,11 @@ struct TicketDetail: View {
         Review(project: project, item: item, counts: $counts, refresh: revision, part: $part,
           editingMergeMessage: $editingMergeMessage, overview: overview, more: ticketActions,
           reload: reloadPull).id(item.revision)
-      } else { overview.workspaceSwipes(.inbox) }
+      } else { overview(nil).workspaceSwipes(.inbox) }
     }
     .syncing(loading || sending)
     .navigationTitle(item.id).navigationBarTitleDisplayMode(.inline)
-    .onChange(of: part) { if part != 2 { editingMergeMessage = false } }
+    .onChange(of: part) { if part != 0 { editingMergeMessage = false } }
     .toolbar(part == 1 || editingMergeMessage ? .hidden : .automatic, for: .tabBar)
     .toolbar {
       if item.board != .advisories && part != 1 {
@@ -145,7 +145,7 @@ struct TicketDetail: View {
     Task { await load() }
   }
 
-  private var overview: some View {
+  private func overview(_ pullActions: PullActions?) -> some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 14) {
         Text(item.title).font(.title2.bold()).textSelection(.enabled)
@@ -167,6 +167,7 @@ struct TicketDetail: View {
         }
         if let severity = item.severity { Label(severity.capitalized, systemImage: "shield") }
         if item.board != .advisories { metadata }
+        pullActions
         if !item.body.isEmpty { DiscussionBody(text: item.body) }
         if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
         if !isGHSA {

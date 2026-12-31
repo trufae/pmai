@@ -29,7 +29,7 @@ struct Review<Overview: View, More: View>: View {
   let refresh: UUID
   @Binding var part: Int
   @FocusState.Binding var editingMergeMessage: Bool
-  let overview: Overview
+  let overview: (PullActions?) -> Overview
   let more: More
   let reload: () -> Void
   @Environment(Desk.self) private var desk
@@ -85,7 +85,7 @@ struct Review<Overview: View, More: View>: View {
         Button("Reload PR", action: reload)
       }
       TabView(selection: $part) {
-        overview.tag(0)
+        overview(pullActions).disabled(sending).tag(0)
         Group {
           if let patch {
             if patch.files.isEmpty { ContentUnavailableView("No diff", systemImage: "doc") }
@@ -208,6 +208,14 @@ struct Review<Overview: View, More: View>: View {
     .padding(.vertical, 4)
   }
 
+  private var pullActions: PullActions? {
+    guard project.kind == .github, item.state == "open", let isDraft = item.draft,
+      isDraft ? item.nodeID != nil : item.baseBranch != nil && item.revision != nil else { return nil }
+    return PullActions(project: project, item: item, draft: $draft.mergeMessage,
+      editingMergeMessage: $editingMergeMessage, commits: commits ?? [],
+      commitFailure: commitFailure, patch: patch?.patch, reload: reload)
+  }
+
   private var form: some View {
     Form {
       Section {
@@ -237,12 +245,6 @@ struct Review<Overview: View, More: View>: View {
             }
           }
         }.onDelete { draft.notes.remove(atOffsets: $0) }
-      }
-      if project.kind == .github && item.state == "open", let isDraft = item.draft,
-        (isDraft && item.nodeID != nil) || (!isDraft && item.baseBranch != nil && item.revision != nil) {
-        PullActions(project: project, item: item, draft: $draft.mergeMessage,
-          editingMergeMessage: $editingMergeMessage, commits: commits ?? [],
-          commitFailure: commitFailure, patch: patch?.patch, reload: reload)
       }
       TicketConversations(project: project, item: item, use: reviewDraft)
     }
