@@ -286,8 +286,10 @@ struct TaskComposer: View {
         desk.save()
         active = run
         if providerID.isEmpty {
+          // A fast send may beat the preview. Only a configured session already has its settings.
+          let settings = draft.sessionID == nil ? desk.newChatDefaults(project)?.settings ?? .init() : draft.settings
           run.run(prompt: input, newWorktree: newWorktree,
-            settings: reuse ? .init() : draft.settings, initialOptions: draft.options) { [host, desk, project] in
+            settings: record.sessionID == nil ? settings : .init(), initialOptions: draft.options) { [host, desk, project] in
             if let host { return host }
             return try await desk.host(project)
           }

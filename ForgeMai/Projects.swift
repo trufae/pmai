@@ -169,6 +169,9 @@ struct SettingsView: View {
       } header: { Text("Chats") } footer: {
         Text("Quiet mode groups tools and reasoning in one expandable row.")
       }
+      if let host = desk.projects.first(where: { !$0.hostName.isEmpty }) {
+        ChatDefaultsButton(project: host, scope: .global)
+      }
       NavigationLink { PromptSettings() } label: { Label("Chat prompts", systemImage: "text.bubble") }
       Section("Bodies and comments") {
         Picker("Font", selection: $discussionFont) {

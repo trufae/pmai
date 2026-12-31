@@ -67,6 +67,7 @@ struct ProjectDetails: View {
           }
         }
         if !project.hostName.isEmpty {
+          ChatDefaultsButton(project: project, scope: .project)
           DisclosureGroup {
             Text(project.cwd).font(.callout.monospaced()).textSelection(.enabled)
               .frame(maxWidth: .infinity, alignment: .leading)

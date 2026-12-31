@@ -59,6 +59,8 @@ struct Credentials: Codable {
     var activity: [UUID: RepositoryActivity]?
     var reactions: [UUID: [String: String]]?
     var prompts: [String: String]?
+    var chatDefaults: ChatDefaults?
+    var projectDefaults: [UUID: ChatDefaults]?
     var marks: [UUID: [String: ItemMark]]?
     var seenRuns: [UUID: Date]?
   }
@@ -277,6 +279,24 @@ struct Credentials: Codable {
     save()
   }
 
+  func chatDefaults(_ scope: ChatScope, _ project: Project) -> ChatDefaults? {
+    scope == .global ? snapshot.chatDefaults : snapshot.projectDefaults?[project.id]
+  }
+
+  func newChatDefaults(_ project: Project) -> ChatDefaults? {
+    snapshot.projectDefaults?[project.id] ?? snapshot.chatDefaults
+  }
+
+  func saveDefaults(_ value: ChatDefaults?, scope: ChatScope, project: Project) {
+    if scope == .global {
+      snapshot.chatDefaults = value
+    } else {
+      if snapshot.projectDefaults == nil { snapshot.projectDefaults = [:] }
+      snapshot.projectDefaults?[project.id] = value
+    }
+    save()
+  }
+
   var prompts: [String: String] { snapshot.prompts ?? [:] }
 
   func savePrompts(_ prompts: [String: String]) {
@@ -444,6 +464,7 @@ struct Credentials: Codable {
     }
     lastOpenedChat[project.id] = nil
     snapshot.descriptions?[project.id] = nil
+    snapshot.projectDefaults?[project.id] = nil
     snapshot.marks?[project.id] = nil
     runs.removeAll { $0.record.project == project.id }
     if alertFilterProjectID == project.id { alertFilterProjectID = nil }

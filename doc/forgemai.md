@@ -433,14 +433,22 @@ On hosts that support live input, send another message while a tool runs.
 If another device controls the turn, you can draft a reply and send it
 when that turn ends.
 
+Choose **Settings → App → Global AI defaults** for new remote chats on
+this device. **Project details → Project AI defaults** overrides that
+choice for one project and all its worktrees. Choose **Use global defaults**
+to clear the override, or **Use host defaults** to clear the global choice.
+You can also save the current selection from **Chat settings → New chats**.
+Only the provider, model and effort (or variant) are saved. Existing chats
+keep their settings.
+
 Tap **Provider, model and effort** before sending your first message,
 starting a task or running a PR review. You can also tap the title to
-open **Chat settings**, including for writing requests and follow-ups. The title shows the
-provider and model when the host supports previewing defaults. Opening
+open **Chat settings**, including for writing requests and follow-ups.
+The title shows the provider and model when the host supports previews. Opening
 settings starts or resumes a remote session without sending your draft.
-The host can keep an empty conversation if you cancel or run in a new
-worktree. For a shared PocketMai provider, tap the title to override the
-model ID for this draft only.
+The host can keep an empty conversation if you cancel, change providers
+in the defaults editor or run in a new worktree. For a shared PocketMai
+provider, tap the title to override the model ID for this draft only.
 
 Choose the agent first. Switching agents keeps the conversation and loads
 the selected agent’s instructions, model and tools. Choose a provider to

@@ -18,6 +18,7 @@ struct ChatSettings: View {
   var draft: ChatDraft? = nil
   var toolsDisabled = false
   var running = false
+  var scope: ChatScope? = nil
   @State var options: [RemoteSessionOption]
   let configured: (String, [RemoteSessionOption]) -> Void
   @Environment(Desk.self) private var desk
@@ -50,21 +51,54 @@ struct ChatSettings: View {
   var body: some View {
     NavigationStack {
       List {
-        Section { QuietActivityToggle() }
+        if let scope {
+          Section {
+            if desk.chatDefaults(scope, project) != nil {
+              Button(scope.reset) {
+                desk.saveDefaults(nil, scope: scope, project: project)
+                dismiss()
+              }
+            }
+          } footer: {
+            Text(scope == .global
+              ? "Choose from \(project.hostName) for new chats on this device. Project defaults take priority."
+              : "Override global defaults for new chats in \(project.title), including its worktrees.")
+          }
+        } else {
+          Section { QuietActivityToggle() }
+        }
         if running {
           Section { Text("You can change the model and tools when this turn ends.").foregroundStyle(.secondary) }
         } else {
-          sessionControls.disabled(saving || (!loading && client == nil))
+          sessionControls.disabled(saving || (scope != nil && loading) || (!loading && client == nil))
+          if scope == nil, !loading, client != nil, let selection = ChatDefaults(options) {
+            Section("New chats") {
+              saveButton(selection, .project)
+              saveButton(selection, .global)
+            }.disabled(saving)
+          }
         }
       }
       .offlineIndicator(offline) {
         // Only resume a known session. A lost session/new reply may already have created one.
         if !running && !loading && !saving && (connectedID ?? sessionID) != nil { await connect() }
       }
-      .navigationTitle("Chat settings").syncing(!running && loading && !offline && options.isEmpty).navigationBarTitleDisplayMode(.inline)
+      .navigationTitle(scope?.title ?? "Chat settings").navigationBarTitleDisplayMode(.inline)
+      .syncing(!running && loading && !offline && !options.contains { !$0.choices.isEmpty })
       .toolbar {
         ToolbarItem(placement: .confirmationAction) {
-          Button("Done") { dismiss() }.disabled(saving)
+          if let scope {
+            Button("Save") {
+              guard let selection = ChatDefaults(options) else { return }
+              desk.saveDefaults(selection, scope: scope, project: project)
+              dismiss()
+            }.disabled(saving || loading || client == nil || ChatDefaults(options) == nil)
+          } else {
+            Button("Done") { dismiss() }.disabled(saving)
+          }
+        }
+        if scope != nil {
+          ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(saving) }
         }
       }
     }
@@ -89,12 +123,25 @@ struct ChatSettings: View {
     }
   }
 
+  private func saveButton(_ selection: ChatDefaults, _ scope: ChatScope) -> some View {
+    let saved = desk.chatDefaults(scope, project) == selection
+    return Button {
+      desk.saveDefaults(selection, scope: scope, project: project)
+    } label: {
+      HStack {
+        Text(scope == .global ? "Set as global default" : "Set as project default")
+        Spacer()
+        if saved { Image(systemName: "checkmark") }
+      }
+    }.disabled(saved)
+  }
+
   @ViewBuilder private var sessionControls: some View {
     if options.isEmpty && !loading {
       if client != nil { Text("This host has no chat settings.") }
       else if !offline && !failure.isEmpty { Text(failure).foregroundStyle(.secondary) }
     } else {
-      if let agent = options.first(where: { $0.id == "agent" }) {
+      if scope == nil, let agent = options.first(where: { $0.id == "agent" }) {
         Section {
           control(agent)
           if profilesSupported {
@@ -105,11 +152,14 @@ struct ChatSettings: View {
         }
       }
       Section {
-        ForEach(options.filter { $0.id != "agent" && !$0.id.hasPrefix("tools.") && $0.category?.hasPrefix("tools/") != true }) {
+        ForEach(options.filter { option in
+          if scope != nil { return ChatDefaults.keys.contains(option.id) }
+          return option.id != "agent" && !option.id.hasPrefix("tools.") && option.category?.hasPrefix("tools/") != true
+        }) {
           control($0)
         }
       }
-      if !toolsDisabled {
+      if scope == nil && !toolsDisabled {
         Section {
           ForEach(options.filter { $0.id == "tools.enabled" || $0.id == "tools.review" }) { control($0) }
           if !tools.isEmpty {
@@ -164,15 +214,36 @@ struct ChatSettings: View {
       try Task.checkCancellation()
       let session = try host.makeSession(cwd: cwd, sessionID: connectedID ?? sessionID, resumeID: runID.uuidString)
       client = session
+      let defaults = scope == .global ? desk.chatDefaults(.global, project) : desk.newChatDefaults(project)
+      // pmai can list models for its default provider without creating an empty conversation.
+      if scope != nil, connectedID == nil, session is ACPClient {
+        let catalog = try await session.newChatOptions()
+        try Task.checkCancellation()
+        if ChatDefaults(catalog) != nil, defaults?.matchesCatalog(catalog) != false {
+          options = defaults?.preview(catalog) ?? catalog
+          desk.recent.rememberChoices(options, in: checkout)
+          offline = false
+          return
+        }
+      }
       let id = try await session.connect()
       try Task.checkCancellation()
       connectedID = id
-      if sessionID == nil { configured(id, options) }
-      options = try await session.configurationOptions()
+      var live = try await session.configurationOptions()
+      if sessionID == nil, draft != nil || scope != nil, let defaults {
+        let available = try await defaults.configure(session, options: &live)
+        if !available {
+          failure = "The saved AI is unavailable on this host. Check the provider, model and effort."
+        }
+        try Task.checkCancellation()
+        draft?.settings = ChatDefaults(live)?.settings ?? .init()
+      }
+      try Task.checkCancellation()
+      options = live
+      configured(id, options)
       if let acp = session as? ACPClient { profilesSupported = await acp.agentProfilesSupported() }
       try Task.checkCancellation()
       desk.recent.rememberChoices(options, in: checkout)
-      configured(id, options)
       offline = false
       if let (key, value) = queued {
         queued = nil
@@ -202,11 +273,22 @@ struct ChatSettings: View {
       saving = true
       return
     }
-    guard let client, let connectedID else { return }
+    guard let client else { return }
+    if scope != nil, connectedID == nil, option.id != "provider" {
+      if let index = options.firstIndex(where: { $0.id == option.id }) { options[index].currentValue = value }
+      return
+    }
     saving = true
     Task {
       defer { saving = false }
       do {
+        if scope != nil, connectedID == nil {
+          connectedID = try await client.connect()
+          if let effort = options.first(where: { $0.id == "reasoning" }) {
+            _ = try await client.setConfigurationOption(id: effort.id, value: effort.currentValue)
+          }
+        }
+        guard let connectedID else { return }
         options = try await client.setConfigurationOption(id: option.id, value: value)
         desk.recent.rememberChoices(options, in: checkout)
         draft?.settings.record(option.id, value)
@@ -235,7 +317,10 @@ struct ChatSettings: View {
 
   func preview(project: Project, desk: Desk) async {
     guard sessionID == nil else { return }
-    if options.isEmpty { options = desk.recent.chatOptions(in: project) }
+    let saved = desk.newChatDefaults(project)
+    let cached = desk.recent.chatOptions(in: project)
+    options = saved?.preview(cached) ?? cached
+    settings = saved?.settings ?? .init()
     do {
       let defaults = try await desk.recent.sharedRead(.chatOptions, in: project) {
         let host = try await desk.host(project)
@@ -244,7 +329,7 @@ struct ChatSettings: View {
         return try await client.newChatOptions()
       }
       guard !Task.isCancelled, sessionID == nil else { return }
-      options = defaults
+      options = saved?.preview(defaults) ?? defaults
     } catch {
       // Older and offline hosts can still be opened explicitly from Chat settings.
     }
