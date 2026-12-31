@@ -130,8 +130,9 @@ struct Review<Overview: View, More: View>: View {
       }
     }
     .sheet(isPresented: $reviewing, onDismiss: { focus = "" }) {
-      TaskComposer(project: project, title: item.title, context: item.conversationKey(in: project),
-        initialPrompt: focus, source: patch?.patch ?? "", pull: item, initial: .review, onResult: reviewDraft)
+      TaskComposer(project: project, title: item.title, initialPrompt: focus,
+        context: item.conversationKey(in: project), source: patch?.patch ?? "", pull: item,
+        initial: .review, onResult: reviewDraft)
     }
   }
 

@@ -1,6 +1,7 @@
 import MaiCoding
 import MaiForge
 import SwiftUI
+import UIKit
 
 struct Notice: Identifiable {
   let id: UUID
@@ -66,7 +67,6 @@ struct NotificationsView: View {
   }
   @State private var category = Category.all
   @State private var releaseFailures: [UUID: String] = [:]
-  @State private var projectID: UUID?
   @State private var unread = false
   @State private var pending: [Notice] = []
   @State private var confirming = false
@@ -75,6 +75,10 @@ struct NotificationsView: View {
   @State private var failures: [UUID: String] = [:]
   @State private var query = ""
 
+  private var projectID: UUID? { desk.alertsProjectID }
+  private var projectSelection: Binding<UUID?> {
+    Binding(get: { projectID }, set: { desk.selectAlerts(project: $0) })
+  }
   private var projects: [Project] { desk.projects.filter { projectID == nil || $0.id == projectID } }
 
   var body: some View {
@@ -117,7 +121,7 @@ struct NotificationsView: View {
     .navigationBarTitleDisplayMode(.inline).syncing(loading && offlineProjects.isEmpty && entries.isEmpty)
     .offlineIndicator(projects.contains { offlineProjects.contains($0.id) }) { await refresh(onlyOffline: true) }
     .toolbarTitleMenu {
-      Picker("Project", selection: $projectID) {
+      Picker("Project", selection: projectSelection) {
         Text("All projects").tag(nil as UUID?)
         ForEach(desk.projects) { project in
           Label(project.hostName.isEmpty ? project.title : "\(project.title) · \(project.hostName)",
@@ -145,7 +149,10 @@ struct NotificationsView: View {
       }
     }
     .onChange(of: desk.projects) {
-      if let projectID, !desk.projects.contains(where: { $0.id == projectID }) { self.projectID = nil }
+      if let projectID, !desk.projects.contains(where: { $0.id == projectID }) {
+        desk.alertFilterProjectID = nil
+        desk.alertFilterAll = false
+      }
     }
     .task { await refresh() }
   }
@@ -266,5 +273,148 @@ struct NotificationsView: View {
         releaseFailures[project.id] = error.localizedDescription
       }
     }
+  }
+}
+
+
+struct AlertProjectsView: View {
+  @Environment(Desk.self) private var desk
+  @Environment(\.dismiss) private var dismiss
+
+  var body: some View {
+    let unread = Dictionary(grouping: desk.notices.filter { !$0.read }, by: { $0.project.id })
+      .mapValues(\.count)
+    let total = unread.values.reduce(0, +)
+    NavigationStack {
+      List {
+        Button {
+          desk.selectAlerts(project: nil)
+          dismiss()
+        } label: {
+          row(title: "All projects", icon: "square.stack.3d.up", count: total,
+            selected: desk.alertFilterAll || desk.current == nil)
+        }
+        Section("Projects") {
+          ForEach(desk.projects) { project in
+            Button {
+              desk.selectAlerts(project: project.id)
+              dismiss()
+            } label: {
+              row(title: project.title, subtitle: project.hostName, icon: project.systemImage,
+                count: unread[project.id, default: 0], selected: desk.alertsProjectID == project.id)
+            }
+          }
+        }
+      }
+      .navigationTitle("Alerts by project")
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+      }
+    }
+    .presentationDetents([.medium, .large])
+  }
+
+  private func row(title: String, subtitle: String = "", icon: String, count: Int, selected: Bool) -> some View {
+    HStack(spacing: 12) {
+      Image(systemName: icon).font(.title3).foregroundStyle(.tint)
+        .frame(width: 24).accessibilityHidden(true)
+      VStack(alignment: .leading, spacing: 2) {
+        Text(title).foregroundStyle(.primary).lineLimit(1)
+        if !subtitle.isEmpty { Text(subtitle).font(.caption).foregroundStyle(.secondary) }
+      }
+      Spacer()
+      Text("\(count)").font(.subheadline.monospacedDigit())
+        .foregroundStyle(count > 0 ? .primary : .secondary)
+      if selected { Image(systemName: "checkmark").font(.subheadline.bold()).foregroundStyle(.tint) }
+    }
+    .contentShape(Rectangle())
+  }
+}
+
+struct TabBarLongPress: UIViewControllerRepresentable {
+  let action: () -> Void
+
+  func makeUIViewController(context: Context) -> Controller {
+    let controller = Controller()
+    controller.action = action
+    return controller
+  }
+
+  func updateUIViewController(_ controller: Controller, context: Context) {
+    controller.action = action
+  }
+
+  final class Controller: UIViewController, UIGestureRecognizerDelegate {
+    var action: (() -> Void)?
+    private weak var tabBar: UITabBar?
+    private var recognizer: UILongPressGestureRecognizer?
+
+    override func loadView() {
+      let view = UIView()
+      view.isUserInteractionEnabled = false
+      self.view = view
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+      super.viewDidAppear(animated)
+      install()
+    }
+
+    override func viewDidLayoutSubviews() {
+      super.viewDidLayoutSubviews()
+      install()
+    }
+
+    private func install() {
+      guard let current = findTabBar() else { return }
+      if current === tabBar, recognizer != nil { return }
+      if let recognizer { tabBar?.removeGestureRecognizer(recognizer) }
+      let gesture = UILongPressGestureRecognizer(target: self, action: #selector(longPress(_:)))
+      gesture.minimumPressDuration = 0.45
+      gesture.cancelsTouchesInView = false
+      gesture.delegate = self
+      current.addGestureRecognizer(gesture)
+      tabBar = current
+      recognizer = gesture
+    }
+
+    private func findTabBar() -> UITabBar? {
+      if let tabBar = tabBarController?.tabBar { return tabBar }
+      guard let root = view.window?.rootViewController else { return nil }
+      return findTabBar(from: root)
+    }
+
+    private func findTabBar(from controller: UIViewController) -> UITabBar? {
+      if let tabs = controller as? UITabBarController, tabs.view.window != nil { return tabs.tabBar }
+      for child in controller.children {
+        if let found = findTabBar(from: child) { return found }
+      }
+      if let presented = controller.presentedViewController { return findTabBar(from: presented) }
+      return nil
+    }
+
+    @objc private func longPress(_ gesture: UILongPressGestureRecognizer) {
+      guard gesture.state == .began, let tabBar = gesture.view as? UITabBar else { return }
+      let point = gesture.location(in: tabBar)
+      guard let hit = tabBar.hitTest(point, with: nil) else { return }
+      var current: UIView? = hit
+      while let view = current, view !== tabBar {
+        if isAlertsTab(view) {
+          action?()
+          return
+        }
+        current = view.superview
+      }
+    }
+
+    private func isAlertsTab(_ view: UIView) -> Bool {
+      if let label = view.accessibilityLabel, label.localizedCaseInsensitiveContains("Alerts") { return true }
+      if let label = view as? UILabel, label.text?.localizedCaseInsensitiveContains("Alerts") == true { return true }
+      return view.subviews.contains { isAlertsTab($0) }
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+      shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
   }
 }

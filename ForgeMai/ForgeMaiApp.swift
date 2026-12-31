@@ -104,6 +104,11 @@ struct Credentials: Codable {
   var failure: String?
   var tab: WorkTab = .inbox
   var tabReselections: [WorkTab: Int] = [:]
+  var alertFilterProjectID: UUID?
+  var alertFilterAll = false
+  var alertsProjectID: UUID? {
+    alertFilterAll ? nil : (alertFilterProjectID ?? current?.id)
+  }
   var worktree: String?
   var activeTicketRuns: [UUID: Date] = [:]
   var settings: SettingsView.Page?
@@ -317,9 +322,17 @@ struct Credentials: Codable {
     snapshot.projects.insert(selected, at: 0)
     if snapshot.current != project.id { worktree = nil }
     snapshot.current = project.id
+    alertFilterProjectID = nil
+    alertFilterAll = false
     settings = nil
     tab = project.repo.isEmpty || project.followsOrigin == true ? .code : .inbox
     save()
+  }
+
+  func selectAlerts(project: UUID?) {
+    alertFilterAll = project == nil
+    alertFilterProjectID = project
+    tab = .notifications
   }
 
   var githubAccounts: [Connection] { connections.filter { $0.kind == .github } }
@@ -433,6 +446,7 @@ struct Credentials: Codable {
     snapshot.descriptions?[project.id] = nil
     snapshot.marks?[project.id] = nil
     runs.removeAll { $0.record.project == project.id }
+    if alertFilterProjectID == project.id { alertFilterProjectID = nil }
     if snapshot.current == project.id {
       worktree = nil
       snapshot.current = projects.first?.id
@@ -574,6 +588,7 @@ struct KeyboardAccessory<Content: View>: View {
 
 struct Home: View {
   @Environment(Desk.self) private var desk
+  @State private var showingAlertProjects = false
 
   var body: some View {
     @Bindable var desk = desk
@@ -626,6 +641,8 @@ struct Home: View {
         }
       }
     }
+    .sheet(isPresented: $showingAlertProjects) { AlertProjectsView() }
+    .background(TabBarLongPress { showingAlertProjects = true }.frame(width: 1, height: 1).allowsHitTesting(false))
     .alert("ForgeMai", isPresented: Binding(get: { desk.failure != nil }, set: { if !$0 { desk.failure = nil } })) {
       Button("OK") { desk.failure = nil }
     } message: { Text(desk.failure ?? "") }
