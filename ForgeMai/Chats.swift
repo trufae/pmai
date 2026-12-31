@@ -61,7 +61,10 @@ private struct Chats: View {
     let info: ACPSessionInfo
     var id: String { info.id.lowercased() }
     var pinned: Bool { info.isPinned == true }
-    var onHost: Bool { run == nil || run?.record.sessionID != nil }
+    @MainActor var onHost: Bool {
+      guard let run else { return true }
+      return run.record.sessionID != nil
+    }
   }
 
   @State private var deletion: Conversation?
