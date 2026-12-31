@@ -849,13 +849,22 @@ private struct ChatInput: View {
           .labelStyle(.iconOnly).frame(width: 44, height: 44)
         TextField(newChat ? "Message pmai" : "Follow up with pmai", text: $text, axis: .vertical)
           .focused($focused).textFieldStyle(.plain).lineLimit(1...8).padding(.vertical, 11)
-        let ready = canSend && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        if activeRun == nil || ready {
+        let typing = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let ready = canSend && typing
+        if let activeRun {
+          if typing && activeRun.canInject {
+            Button("Queue", systemImage: "arrow.up.circle.fill", action: send)
+              .labelStyle(.iconOnly).font(.title).frame(width: 44, height: 44)
+              .disabled(!ready)
+              .accessibilityHint("Send this message to the running agent as soon as possible")
+          } else {
+            StopRunButton(run: activeRun)
+          }
+        } else {
           Button("Send", systemImage: "arrow.up.circle.fill", action: send)
             .labelStyle(.iconOnly).font(.title).frame(width: 44, height: 44)
             .disabled(!ready)
         }
-        if let activeRun { StopRunButton(run: activeRun) }
       }
       .padding(.horizontal, 4).padding(.vertical, 2)
       .frame(maxWidth: 640)
