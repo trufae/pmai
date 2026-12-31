@@ -525,14 +525,15 @@ public struct Forge: Sendable {
     }
     let current = try reply(object(await send(path)))
     guard current.id == note.id, current.body == note.body else { throw ForgeError.edited }
-    let updated = try reply(object(await send(path, method, ["body": body])))
+    let updated = try reply(object(await withGitHubFallback { try await $0.send(path, method, ["body": body]) }))
     guard updated.id == note.id else { throw ForgeError.invalidResponse }
     return Reply(kind: note.kind, reactions: updated.reactions,
       suggestions: note.kind == .inline ? updated.suggestions : [], rootCommentID: note.rootCommentID, id: note.id, author: note.author, body: updated.body, location: note.location, date: note.date, avatar: updated.avatar ?? note.avatar)
   }
 
   public func comment(_ item: Ticket, body: String) async throws {
-    _ = try await send(discussion(item), "POST", ["body": body])
+    let path = try discussion(item)
+    _ = try await withGitHubFallback { try await $0.send(path, "POST", ["body": body]) }
   }
 }
 

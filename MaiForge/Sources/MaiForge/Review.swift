@@ -56,7 +56,7 @@ extension Forge {
     guard kind == .github, item.board == .pulls, note.kind == .inline, !root.isEmpty,
       root.utf8.allSatisfy({ (48...57).contains($0) }) else { throw ForgeError.unsupported }
     let path = try route(.pulls, item.id) + "/comments/\(root)/replies"
-    _ = try await send(path, "POST", ["body": body])
+    _ = try await withGitHubFallback { try await $0.send(path, "POST", ["body": body]) }
   }
 
   public func review(_ item: Ticket, verdict: Verdict, body: String, notes: [Annotation] = []) async throws {
@@ -100,8 +100,8 @@ extension Forge {
       }
       return fields
     }
-    _ = try await send(path + "/reviews", "POST", ["commit_id": head, "event": event,
-      "body": body, "comments": comments])
+    let fields: Object = ["commit_id": head, "event": event, "body": body, "comments": comments]
+    _ = try await withGitHubFallback { try await $0.send(path + "/reviews", "POST", fields) }
   }
 }
 

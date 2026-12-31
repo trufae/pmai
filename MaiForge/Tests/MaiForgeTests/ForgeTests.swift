@@ -108,6 +108,9 @@ private final class Fixture: URLProtocol {
       body = request.httpMethod == "PATCH" ? #"{"id":81,"body":"Inline"}"# : #"{"id":81,"body":"Old"}"#
     case "https://api.github.com/repos/a/b/pulls/7/reviews/81":
       body = request.httpMethod == "PUT" ? #"{"id":81,"body":"Review"}"# : #"{"id":81,"body":"Old"}"#
+    case "https://api.github.com/repos/a/b/issues/14/comments" where request.httpMethod == "POST":
+      status = 403
+      body = #"{"message":"Resource not accessible by personal access token"}"#
     case _ where url.path.hasPrefix("/repos/a/b/issues/11/labels") || url.path == "/repos/a/b/issues/11":
       status = 403
       body = #"{"message":"Resource not accessible by personal access token"}"#
@@ -293,6 +296,18 @@ private func linkedForge(_ remote: GitHubCLI) throws -> Forge {
     let ticket = try forge.ticket(["number": 11, "title": "Fix"], board: adding ? .issues : .pulls)
     try await forge.setLabel(label, on: ticket, enabled: adding)
   }
+}
+
+@Test func deniedPRCommentUsesHostAccount() async throws {
+  let forge = try linkedForge(GitHubCLI(run: { _, args, stdin in
+    #expect(args.contains("POST"))
+    #expect(args.last == "/repos/a/b/issues/14/comments")
+    let fields = try JSONDecoder().decode([String: String].self, from: Data((stdin ?? "").utf8))
+    #expect(fields == ["body": "Looks good"])
+    return "inline:8:eyJpZCI6NX0="
+  }, transfer: { _, _, _ in throw ForgeError.invalidResponse }))
+  let pull = try forge.ticket(["number": 14, "title": "Fix"], board: .pulls)
+  try await forge.comment(pull, body: "Looks good")
 }
 
 @Test func deniedTicketMetadataChangesPreservePatch() async throws {
