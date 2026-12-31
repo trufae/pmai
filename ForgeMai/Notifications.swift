@@ -332,7 +332,8 @@ struct AlertProjectsView: View {
   }
 }
 
-struct TabBarLongPress: UIViewControllerRepresentable {
+struct TabBarBridge: UIViewControllerRepresentable {
+  let keyboardVisible: Bool
   let action: () -> Void
 
   func makeUIViewController(context: Context) -> Controller {
@@ -343,10 +344,15 @@ struct TabBarLongPress: UIViewControllerRepresentable {
 
   func updateUIViewController(_ controller: Controller, context: Context) {
     controller.action = action
+    controller.keyboardVisible = keyboardVisible
   }
 
   final class Controller: UIViewController, UIGestureRecognizerDelegate {
     var action: (() -> Void)?
+    var keyboardVisible = false {
+      didSet { if oldValue != keyboardVisible { install() } }
+    }
+    private weak var hiddenForKeyboard: UITabBarController?
     private weak var tabBar: UITabBar?
     private var recognizer: UILongPressGestureRecognizer?
 
@@ -367,7 +373,19 @@ struct TabBarLongPress: UIViewControllerRepresentable {
     }
 
     private func install() {
-      guard let current = findTabBar() else { return }
+      guard let tabs = findTabs() else { return }
+      // A sheet can move the presenting tab bar above its keyboard even when
+      // the navigation stack underneath requests a hidden toolbar.
+      if keyboardVisible {
+        if !tabs.isTabBarHidden {
+          hiddenForKeyboard = tabs
+          tabs.setTabBarHidden(true, animated: false)
+        }
+      } else if hiddenForKeyboard === tabs {
+        hiddenForKeyboard = nil
+        tabs.setTabBarHidden(false, animated: false)
+      }
+      let current = tabs.tabBar
       if current === tabBar, recognizer != nil { return }
       if let recognizer { tabBar?.removeGestureRecognizer(recognizer) }
       let gesture = UILongPressGestureRecognizer(target: self, action: #selector(longPress(_:)))
@@ -379,18 +397,18 @@ struct TabBarLongPress: UIViewControllerRepresentable {
       recognizer = gesture
     }
 
-    private func findTabBar() -> UITabBar? {
-      if let tabBar = tabBarController?.tabBar { return tabBar }
+    private func findTabs() -> UITabBarController? {
+      if let tabBarController { return tabBarController }
       guard let root = view.window?.rootViewController else { return nil }
-      return findTabBar(from: root)
+      return findTabs(from: root)
     }
 
-    private func findTabBar(from controller: UIViewController) -> UITabBar? {
-      if let tabs = controller as? UITabBarController, tabs.view.window != nil { return tabs.tabBar }
+    private func findTabs(from controller: UIViewController) -> UITabBarController? {
+      if let tabs = controller as? UITabBarController, tabs.view.window != nil { return tabs }
       for child in controller.children {
-        if let found = findTabBar(from: child) { return found }
+        if let found = findTabs(from: child) { return found }
       }
-      if let presented = controller.presentedViewController { return findTabBar(from: presented) }
+      if let presented = controller.presentedViewController { return findTabs(from: presented) }
       return nil
     }
 
