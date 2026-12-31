@@ -90,25 +90,23 @@ struct TaskComposer: View {
             if reviewingPull {
               Text("AI checks for bugs, regressions and missing tests. You can edit the draft before submitting it.")
                 .font(.subheadline).foregroundStyle(.secondary)
-              TextField("Anything to focus on? (optional)", text: $prompt, axis: .vertical)
-                .lineLimit(2...8)
-            } else {
-              HStack {
-                Menu {
-                  ForEach(Shortcut.allCases) { action in
-                    Button(action.rawValue) { prompt = action.prompt; isolate = action == .fix }
-                  }
-                  if !custom.isEmpty { Button("Custom") { prompt = custom } }
-                } label: {
-                  Label("Prompt presets", systemImage: "chevron.down")
-                    .labelStyle(.titleAndIcon)
-                }
-                Spacer()
-                EditorAI(project: project, field: "Task", text: $prompt).labelStyle(.iconOnly)
-              }.buttonStyle(.borderless)
-              TextField("Describe a coding task", text: $prompt, axis: .vertical)
-                .lineLimit(4...12).frame(maxWidth: .infinity, alignment: .leading)
             }
+            HStack {
+              Menu {
+                ForEach(Shortcut.allCases) { action in
+                  Button(action.rawValue) { prompt = action.prompt; isolate = action == .fix }
+                }
+                if !custom.isEmpty { Button("Custom") { prompt = custom } }
+              } label: {
+                Label("Prompt presets", systemImage: "chevron.down")
+                  .labelStyle(.titleAndIcon)
+              }
+              Spacer()
+              EditorAI(project: project, field: "Task", text: $prompt).labelStyle(.iconOnly)
+            }.buttonStyle(.borderless)
+            TextField(reviewingPull ? "Anything to focus on? (optional)" : "Describe a coding task",
+              text: $prompt, axis: .vertical)
+              .lineLimit(reviewingPull ? 2...8 : 4...12).frame(maxWidth: .infinity, alignment: .leading)
             if let pull {
               Picker("Context", selection: $includePatch) {
                 Text("Diff + description").tag(true)
@@ -229,6 +227,13 @@ struct TaskComposer: View {
     return [url, pull.title, pull.revision, pull.body, diff].compactMap { $0 }.joined(separator: "\n\n")
   }
 
+  private var reviewInstructions: String {
+    let focus = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+    if let preset = Shortcut.allCases.first(where: { $0.prompt == focus }) { return preset.prompt }
+    let base = "Review this PR for bugs, regressions and missing tests. Cite files and lines where possible. Write a concise review draft. Do not edit or publish."
+    return focus.isEmpty ? base : base + "\nReview focus: " + focus
+  }
+
   private func start() {
     guard !busy else { return }
     busy = true
@@ -238,10 +243,7 @@ struct TaskComposer: View {
       defer { busy = false }
       do {
         let reference = try await attachment()
-        let instructions = reviewingPull
-          ? "Review this PR for bugs, regressions and missing tests. Cite files and lines where possible. Write a concise review draft. Do not edit or publish."
-            + (prompt.isEmpty ? "" : "\nReview focus: " + prompt)
-          : prompt
+        let instructions = reviewingPull ? reviewInstructions : prompt
         let input = instructions + (reference.isEmpty ? "" : referenceSeparator + reference)
         // A settings session is bound to the original checkout, including its resume ID.
         let newWorktree = !canPreparePull && isolate

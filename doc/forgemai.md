@@ -292,11 +292,13 @@ commit title or pinned filename to jump between files or choose **Wrap** or
 **Scroll** for long lines. Pull down to refresh changes.
 
 On **Overview**, the sparkles appear once you start typing a comment.
-They help edit that comment. To review the code, choose **Draft review with AI**
-on the **Review** tab or in the **…** menu. Leave the focus blank to check
-for bugs, regressions and missing tests, or add a specific question. Choose
-**Diff + description** to include the changes. **PR URL only** sends the link
-and relies on the agent having access. Tap **Start** to draft the review.
+They help edit that comment. To review the code, type a focus in the field at
+the bottom of the **Review** tab and send it, or choose **Draft review with AI**
+in the **…** menu. The composer opens with your focus filled in. Leave it blank
+to check for bugs, regressions and missing tests, or pick one of the prompt
+presets. Choose **Diff + description** to include the changes. **PR URL only**
+sends the link and relies on the agent having access. Tap **Start** to draft
+the review.
 
 For a linked GitHub.com project, **Checkout** controls where pmai runs.
 

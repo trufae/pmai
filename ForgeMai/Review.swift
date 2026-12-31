@@ -58,6 +58,7 @@ struct Review<Overview: View, More: View>: View {
     project.kind == .github && item.state == "open" && item.draft == false && item.revision != nil
   }
   @State private var reviewing = false
+  @State private var focus = ""
   @State private var failure = ""
   @State private var sending = false
   @State private var confirming = false
@@ -128,9 +129,9 @@ struct Review<Overview: View, More: View>: View {
         sent = false
       }
     }
-    .sheet(isPresented: $reviewing) {
+    .sheet(isPresented: $reviewing, onDismiss: { focus = "" }) {
       TaskComposer(project: project, title: item.title, context: item.conversationKey(in: project),
-        source: patch?.patch ?? "", pull: item, initial: .review, onResult: reviewDraft)
+        initialPrompt: focus, source: patch?.patch ?? "", pull: item, initial: .review, onResult: reviewDraft)
     }
   }
 
@@ -138,11 +139,29 @@ struct Review<Overview: View, More: View>: View {
 
   private var reviewWithAI: some View {
     Button("Draft review with AI", systemImage: "sparkles") {
-      do {
-        try restoreDraft()
-        reviewing = true
-      } catch { failure = error.localizedDescription }
+      focus = ""
+      openComposer()
     }.disabled(sending)
+  }
+
+  private func openComposer() {
+    do {
+      try restoreDraft()
+      reviewing = true
+    } catch { failure = error.localizedDescription }
+  }
+
+  private var reviewComposer: some View {
+    HStack(spacing: 8) {
+      TextField("Ask pmai for a review draft", text: $focus, axis: .vertical)
+        .textFieldStyle(.plain).lineLimit(1...8).padding(.vertical, 10)
+      Button("Draft review with AI", systemImage: "arrow.up.circle.fill") { openComposer() }
+        .font(.title).labelStyle(.iconOnly)
+        .disabled(focus.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }
+    .disabled(sending)
+    .padding(.leading, 14).padding(.trailing, 8).frame(minHeight: 48)
+    .floatingSurface().padding(.horizontal, 12).padding(.vertical, 6)
   }
 
   private var hasReview: Bool { !draft.text.isEmpty || !draft.notes.isEmpty }
@@ -191,7 +210,6 @@ struct Review<Overview: View, More: View>: View {
   private var form: some View {
     Form {
       Section {
-        reviewWithAI
         if writing {
           reviewEditor
         } else {
@@ -231,6 +249,7 @@ struct Review<Overview: View, More: View>: View {
     .contentMargins(.horizontal, 16, for: .scrollContent)
     .contentMargins(.top, 8, for: .scrollContent)
     .scrollDismissesKeyboard(.interactively)
+    .safeAreaInset(edge: .bottom) { reviewComposer }
     .disabled(sending)
   }
 
