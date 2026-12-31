@@ -50,7 +50,7 @@ public struct DiffRow: View {
         .padding(.leading, 8).padding(.trailing, 4)
         .frame(minHeight: numbers ? 25 : 18)
         .background(changeColor.opacity(0.17))
-        Text(SyntaxHighlighter.highlight(code, language: language))
+        Text(highlighted(code))
       } else {
         Text(line.raw).foregroundStyle(line.kind == .fileHeader ? Color.accentColor : .secondary).padding(.leading, 8)
       }
@@ -61,6 +61,16 @@ public struct DiffRow: View {
     .background(tint)
     .overlay(alignment: .leading) { changeColor.frame(width: 3) }
     .contentShape(Rectangle())
+  }
+
+  private func highlighted(_ code: String) -> AttributedString {
+    var text = SyntaxHighlighter.highlight(code, language: language)
+    for range in line.changedRanges {
+      if let span = Range(range, in: text) {
+        text[span].backgroundColor = changeColor.opacity(0.42)
+      }
+    }
+    return text
   }
 
   private func number(_ number: Int?) -> some View {

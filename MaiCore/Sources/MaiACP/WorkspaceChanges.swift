@@ -24,6 +24,7 @@ public struct WorkspaceChanges: Sendable {
     public fileprivate(set) var code: String?
     public fileprivate(set) var oldNumber: Int?
     public fileprivate(set) var newNumber: Int?
+    public fileprivate(set) var changedRanges: [Range<String.Index>] = []
   }
 
   /// Keep original line numbers for navigation and the complete patch for review.
@@ -110,6 +111,7 @@ public struct WorkspaceChanges: Sendable {
       }
     }
     if !file.lines.isEmpty { files.append(file) }
+    for index in files.indices { files[index].highlightEdits() }
     return Self(root: root, patch: patch, files: files)
   }
 
@@ -221,6 +223,98 @@ public struct WorkspaceChanges: Sendable {
     guard !relative.isEmpty, !relative.hasPrefix("/"), !relative.contains("\0"),
       !relative.split(separator: "/").contains("..") else { return nil }
     return relative
+  }
+}
+
+private extension WorkspaceChanges.File {
+  // Compare before filtering so a search cannot pair unrelated lines.
+  mutating func highlightEdits() {
+    var index = 0
+    while index < lines.count {
+      guard lines[index].kind == .deletion else { index += 1; continue }
+      let start = index
+      while index < lines.count, lines[index].kind == .deletion { index += 1 }
+      let middle = index
+      if index < lines.count, lines[index].raw.hasPrefix("\\ ") { index += 1 }
+      let added = index
+      while index < lines.count, lines[index].kind == .addition { index += 1 }
+      guard added < index else { continue }
+      let old = start..<middle, new = added..<index
+      // Keep paired rows aligned. For insertions or splits, match across the block.
+      if old.count == new.count {
+        for (a, b) in zip(old, new) { compare(a..<(a + 1), b..<(b + 1)) }
+      } else {
+        compare(old, new)
+      }
+    }
+  }
+
+  typealias Token = (row: Int, text: Substring)
+
+  func tokens(_ rows: Range<Int>) -> [Token]? {
+    var result: [Token] = []
+    for row in rows {
+      guard let code = lines[row].code, code.utf8.count <= 4096 else { return nil }
+      var rest = code[...]
+      while !rest.isEmpty {
+        // Bound the worst-case cost of difference(from:) on generated code.
+        guard result.count < 256 else { return nil }
+        let start = rest.startIndex
+        rest = rest.drop(while: \.isWhitespace)
+        let word = rest.prefix { $0.isLetter || $0.isNumber || $0 == "_" }
+        rest = word.isEmpty ? rest.dropFirst() : rest[word.endIndex...]
+        result.append((row, code[start..<rest.startIndex]))
+      }
+    }
+    return result
+  }
+
+  mutating func compare(_ old: Range<Int>, _ new: Range<Int>) {
+    guard let a = tokens(old), let b = tokens(new), !a.isEmpty, !b.isEmpty else { return }
+    let diff = b.difference(from: a) { $0.text == $1.text }
+    var removed = IndexSet(), inserted = IndexSet()
+    for change in diff {
+      switch change {
+      case .remove(let i, _, _): removed.insert(i)
+      case .insert(let i, _, _): inserted.insert(i)
+      }
+    }
+    var i = 0, j = 0
+    while i < a.count || j < b.count {
+      let left = i, right = j
+      while removed.contains(i) { i += 1 }
+      while inserted.contains(j) { j += 1 }
+      if i != left || j != right {
+        mark(a[left..<i], against: b[right..<j])
+        mark(b[right..<j], against: a[left..<i])
+      }
+      i += 1
+      j += 1
+    }
+  }
+
+  mutating func mark(_ edits: ArraySlice<Token>, against other: ArraySlice<Token>) {
+    guard let first = edits.first, let last = edits.last, let code = lines[first.row].code else { return }
+    if first.row != last.row {
+      // Interior rows already have a full-line tint. Only the two edges can be partial.
+      if first.text.startIndex != code.startIndex {
+        lines[first.row].changedRanges.append(first.text.startIndex..<code.endIndex)
+      }
+      if let tail = lines[last.row].code, last.text.endIndex != tail.endIndex {
+        lines[last.row].changedRanges.append(tail.startIndex..<last.text.endIndex)
+      }
+      return
+    }
+    var span = code[first.text.startIndex..<last.text.endIndex]
+    if let left = other.first, let right = other.last, left.row == right.row,
+      let opposite = lines[left.row].code {
+      var match = opposite[left.text.startIndex..<right.text.endIndex]
+      while !span.isEmpty && span.first == match.first { span.removeFirst(); match.removeFirst() }
+      while !span.isEmpty && span.last == match.last { span.removeLast(); match.removeLast() }
+    }
+    if !span.isEmpty && span.utf8.count != code.utf8.count {
+      lines[first.row].changedRanges.append(span.startIndex..<span.endIndex)
+    }
   }
 }
 

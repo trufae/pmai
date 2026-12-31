@@ -326,7 +326,8 @@ Tap **Edit** beside a description or comment to switch between source and
 preview. Server permissions determine which edits you can save. Read-only
 entries offer **Source**.
 
-Choose **Diff** to see additions in green and removals in red. Filter files, collapse
+Choose **Diff** to see additions in green and removals in red. A stronger tint
+marks the words and characters that changed within a line. Filter files, collapse
 sections, adjust the font or tap a source line to save a comment. Long press the PR number,
 commit title or pinned filename to jump between files or choose **Wrap** or
 **Scroll** for long lines. Pull down to refresh changes.

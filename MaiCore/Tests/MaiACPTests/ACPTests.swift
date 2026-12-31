@@ -8,6 +8,27 @@ import MaiStandardTools
 // Scripted prompts still run the full agent loop while the unit suite runs in parallel.
 private let promptReplyTimeout: TimeInterval = 30
 
+@Test("Diff highlights preserve separate edits, columns and original positions after filtering")
+func workspaceDiffHighlights() {
+  let changes = WorkspaceChanges.parsePatch("""
+    @@ -1,3 +1,4 @@
+    -#define states1 states /* decision */
+    +#define states1 long /* decision, where states is redefined */
+     context
+    -return "🍊" + value12;
+    +log();
+    +return "🍊" + value13;
+    """)
+  func highlights(_ patch: WorkspaceChanges?) -> [[String]] {
+    patch?.files.first?.lines.compactMap { line in
+      guard let code = line.code else { return nil }
+      return line.changedRanges.map { String(code[$0]) }
+    } ?? []
+  }
+  #expect(highlights(changes) == [["states"], ["long", ", where states is redefined"], [], ["2"], [], ["3"]])
+  #expect(highlights(changes.matching("value13")) == [["3"]])
+}
+
 @Test("ACP state leases report contention and release after their owner leaves scope")
 func acpFileLockContention() throws {
   let directory = FileManager.default.temporaryDirectory.appendingPathComponent("acp-lock-\(UUID())")
