@@ -120,7 +120,8 @@ struct NotificationsView: View {
       Picker("Project", selection: $projectID) {
         Text("All projects").tag(nil as UUID?)
         ForEach(desk.projects) { project in
-          Text(project.hostName.isEmpty ? project.title : "\(project.title) · \(project.hostName)")
+          Label(project.hostName.isEmpty ? project.title : "\(project.title) · \(project.hostName)",
+            systemImage: project.systemImage)
             .tag(Optional(project.id))
         }
       }.pickerStyle(.inline)
@@ -191,8 +192,10 @@ struct NotificationsView: View {
                 if !entry.read {
                   Circle().fill(.tint).frame(width: 7, height: 7).accessibilityLabel("Unread")
                 }
-                if projectID == nil { Text(entry.project.title).lineLimit(1) }
-                else { Text(entry.message).lineLimit(1) }
+                if projectID == nil {
+                  Image(systemName: entry.project.systemImage).accessibilityHidden(true)
+                  Text(entry.project.title).lineLimit(1)
+                } else { Text(entry.message).lineLimit(1) }
                 Spacer()
                 RelativeTime(date: entry.date)
               }.font(.caption).foregroundStyle(.secondary)

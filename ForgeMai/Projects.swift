@@ -13,11 +13,15 @@ extension Project {
 struct ProjectLabel: View {
   let project: Project
   var body: some View {
-    VStack(alignment: .leading, spacing: 4) {
-      Text(project.title).font(.headline)
-      Text([project.repo.isEmpty ? "" : project.kind.rawValue, project.hostName]
-        .filter { !$0.isEmpty }.joined(separator: " · ")).font(.subheadline).foregroundStyle(.secondary)
-      if !project.cwd.isEmpty { Text(project.cwd).font(.caption.monospaced()).lineLimit(1) }
+    HStack(alignment: .top, spacing: 12) {
+      Image(systemName: project.systemImage).font(.title3).foregroundStyle(.tint)
+        .frame(width: 24).padding(.top, 2).accessibilityHidden(true)
+      VStack(alignment: .leading, spacing: 4) {
+        Text(project.title).font(.headline)
+        Text([project.repo.isEmpty ? "" : project.kind.rawValue, project.hostName]
+          .filter { !$0.isEmpty }.joined(separator: " · ")).font(.subheadline).foregroundStyle(.secondary)
+        if !project.cwd.isEmpty { Text(project.cwd).font(.caption.monospaced()).lineLimit(1) }
+      }
     }
     .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
   }

@@ -32,6 +32,7 @@ struct Project: Codable, Identifiable, Hashable {
 
   var title: String { repo.isEmpty ? folderName ?? (cwd as NSString).lastPathComponent : repo }
   var shortTitle: String { title.split(separator: "/").last.map(String.init) ?? title }
+  var systemImage: String { repo.isEmpty ? "folder" : "book.closed" }
 }
 
 struct Connection: Codable, Identifiable, Hashable {
@@ -680,7 +681,7 @@ private struct ProjectTools: ViewModifier {
             if previous != .inbox || !choice.repo.isEmpty { desk.tab = previous }
           } label: {
             let name = choice.hostName.isEmpty ? choice.title : "\(choice.title) · \(choice.hostName)"
-            Label(name, systemImage: choice.id == project.id ? "checkmark" : choice.repo.isEmpty ? "folder" : "book.closed")
+            Label(name, systemImage: choice.id == project.id ? "checkmark" : choice.systemImage)
           }
         }
       }

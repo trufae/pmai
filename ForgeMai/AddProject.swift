@@ -25,7 +25,9 @@ struct AddProject: View {
                   catch { self.error = error.localizedDescription }
                 }
               } label: {
-                HStack {
+                HStack(spacing: 12) {
+                  Image(systemName: project.systemImage).font(.title3).foregroundStyle(.tint)
+                    .frame(width: 24).accessibilityHidden(true)
                   VStack(alignment: .leading, spacing: 4) {
                     Text(saved?.title ?? project.title).font(.headline)
                     Text(project.cwd).font(.caption.monospaced()).foregroundStyle(.secondary)
