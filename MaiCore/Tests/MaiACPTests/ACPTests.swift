@@ -833,9 +833,12 @@ func acpInteractiveRun() async throws {
   _ = try await client.request(ACP.Method.sessionSetConfigOption, params: .object([
     "sessionId": .string(id), "configId": .string("tools.review"), "value": .bool(true),
   ]), timeout: 10)
-  _ = try await client.request("_pmai/session/inject", params: .object([
-    "sessionId": .string(id), "text": .string("steer the run"),
-  ]), timeout: 10)
+  let messageID = UUID().uuidString
+  let injection = JSONValue.object([
+    "sessionId": .string(id), "text": .string("steer the run"), "clientMessageId": .string(messageID),
+  ])
+  _ = try await client.request("_pmai/session/inject", params: injection, timeout: 10)
+  _ = try await client.request("_pmai/session/inject", params: injection, timeout: 10)
   // A reconnect loads the same busy session without cancelling its permission.
   _ = try await client.request(ACP.Method.sessionLoad, params: .object([
     "sessionId": .string(id), "cwd": .string("/tmp"),
@@ -846,7 +849,9 @@ func acpInteractiveRun() async throws {
   ])]))
   #expect(try await turn.value.objectValue?["stopReason"]?.stringValue == "end_turn")
   let messages = await snapshots.last
-  #expect(messages.contains { $0.objectValue?["text"]?.stringValue == "steer the run" })
+  let injected = messages.filter { $0.objectValue?["text"]?.stringValue == "steer the run" }
+  #expect(injected.count == 1)
+  #expect(injected.first?.objectValue?["remoteID"]?.stringValue == messageID)
   let tool = try #require(messages.first { $0.objectValue?["toolID"]?.stringValue == "review" }?.objectValue)
   #expect(tool["toolName"]?.stringValue == "echo")
   #expect(tool["text"]?.stringValue == "edited")

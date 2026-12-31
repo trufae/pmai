@@ -51,7 +51,7 @@ private struct Chats: View {
 
   private var local: [CodingRun] {
     desk.runs.filter {
-      $0.record.project == project.id && sameFolder($0.record.cwd) && ($0.record.sessionID != nil || $0.busy)
+      $0.record.project == project.id && sameFolder($0.record.cwd) && ($0.record.sessionID != nil || $0.busy || !$0.outbox.isEmpty)
     }
       .sorted { $0.record.updated > $1.record.updated }
   }
@@ -61,6 +61,7 @@ private struct Chats: View {
     let info: ACPSessionInfo
     var id: String { info.id.lowercased() }
     var pinned: Bool { info.isPinned == true }
+    var onHost: Bool { run == nil || run?.record.sessionID != nil }
   }
 
   @State private var deletion: Conversation?
@@ -164,6 +165,7 @@ private struct Chats: View {
   private func status(_ run: CodingRun) -> CodingTask.State {
     if run.permission != nil || desk.pending(run).waiting { return .waiting }
     if run.busy || (run.following && run.remoteActive) { return .running }
+    if !run.outbox.isEmpty { return .failed }
     if let id = run.record.sessionID, remoteStatus(id) == .running { return .running }
     return run.record.state
   }
@@ -191,7 +193,7 @@ private struct Chats: View {
   }
 
   @ViewBuilder private func actions(_ chat: Conversation) -> some View {
-    if !project.hostName.isEmpty {
+    if !project.hostName.isEmpty && chat.onHost {
       Button(chat.pinned ? "Unpin" : "Pin", systemImage: chat.pinned ? "pin.slash" : "pin") {
         manage(chat, chat.pinned ? .unpin : .pin)
       }.disabled(managing != nil || inUse(chat))
@@ -213,7 +215,7 @@ private struct Chats: View {
     Task {
       defer { managing = nil }
       do {
-        if !project.hostName.isEmpty {
+        if !project.hostName.isEmpty && chat.onHost {
           let connection = try await desk.host(project).workspace()
           defer { Task { await connection.close() } }
           guard case .remote(let client, _) = connection else { throw JSONRPCError.invalidParams("Requires a pmai host.") }

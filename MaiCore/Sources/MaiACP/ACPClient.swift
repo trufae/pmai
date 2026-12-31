@@ -116,7 +116,7 @@ public actor ACPClient {
   private var supportsPromptImages = false
   private var supportsHistoryRewind = false
   private var supportsPromptReplay = false
-  private var supportsClientMessageID = false
+  public private(set) var supportsClientMessageID = false
   private var supportsMessageEditing = false
   private var supportsMessageRating = false
   private var supportsMessagePinning = false
@@ -774,11 +774,15 @@ public actor ACPClient {
   }
 
   public func inject(_ text: String) async throws {
+    try await inject(text, messageID: UUID())
+  }
+
+  public func inject(_ text: String, messageID: UUID) async throws {
     guard supportsInjection, let peer, let sessionID, sessionLoaded else {
       throw JSONRPCError.invalidParams("This host does not support message injection")
     }
     _ = try await peer.request("_pmai/session/inject", params: .object([
-      "sessionId": .string(sessionID), "text": .string(text),
+      "sessionId": .string(sessionID), "text": .string(text), "clientMessageId": .string(messageID.uuidString),
     ]), timeout: 30)
   }
 

@@ -23,16 +23,18 @@ public struct MessageBubbleLayout: Layout {
 /// Shared chat presentation. Callers supply their own Markdown, attachments and actions.
 public struct ConversationBubble<Content: View>: View {
   private let role: String
+  private let userColor: Color
   private let content: Content
 
-  public init(role: String, @ViewBuilder content: () -> Content) {
+  public init(role: String, userColor: Color = .accentColor, @ViewBuilder content: () -> Content) {
     self.role = role
+    self.userColor = userColor
     self.content = content()
   }
 
   private var background: AnyShapeStyle {
     switch role {
-    case "user": AnyShapeStyle(Color.accentColor.opacity(0.22))
+    case "user": AnyShapeStyle(userColor.opacity(0.22))
     case "assistant": AnyShapeStyle(Color.clear)
     case "error": AnyShapeStyle(Color.red.opacity(0.14))
     default: AnyShapeStyle(.regularMaterial)

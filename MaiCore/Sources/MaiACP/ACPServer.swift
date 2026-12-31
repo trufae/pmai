@@ -84,6 +84,7 @@ public actor ACPServer {
     var lease: ACPFileLock?
     var processes: [AgentPID] = []
     var liveUpdates: [JSONValue] = []
+    var injecting: Set<String> = []
     var busy = false
     var modelRetry: JSONValue?
     var promptStartedTools = false
@@ -1157,7 +1158,7 @@ public actor ACPServer {
       for message in session.saved.transcript {
         switch message.role {
         case .user:
-          await update(session: id, kind: .userMessageChunk, text: message.text, remember: false)
+          await userMessage(message, session: id, remember: false)
         case .assistant:
           if !message.text.isEmpty {
             await update(session: id, kind: .agentMessageChunk, text: message.text, remember: false)
@@ -1638,15 +1639,33 @@ public actor ACPServer {
       !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
       sessions[id]?.busy == true, let pid = sessions[id]?.processes.last
     else { throw JSONRPCError.invalidParams("The agent is no longer running; send a new prompt") }
-    let message = AgentMessage.user(text)
+    var message = AgentMessage.user(text)
+    if let value = fields["clientMessageId"] {
+      guard let key = value.stringValue.flatMap(UUID.init(uuidString:))?.uuidString else {
+        throw JSONRPCError.invalidParams("Invalid client message ID")
+      }
+      if sessions[id]?.saved.transcript.contains(where: { $0.id == key }) == true ||
+        sessions[id]?.liveUpdates.contains(where: { $0.objectValue?["messageId"]?.stringValue == key }) == true {
+        return .object([:])
+      }
+      guard sessions[id]?.injecting.insert(key).inserted == true else {
+        throw JSONRPCError.invalidParams("Message submission in progress")
+      }
+      message.id = key
+    }
+    defer { sessions[id]?.injecting.remove(message.id) }
     guard await runtime.supervisor.postIfRunning(message, to: pid) != nil else {
       throw JSONRPCError.invalidParams("The agent is no longer running; send a new prompt")
     }
+    await userMessage(message, session: id, remember: true)
+    return .object([:])
+  }
+
+  private func userMessage(_ message: AgentMessage, session id: String, remember: Bool) async {
     await sendUpdate(session: id, update: .object([
       "sessionUpdate": .string(ACP.Update.userMessageChunk.rawValue),
-      "messageId": .string(message.id), "content": ACP.ContentBlock.text(text).json,
-    ]), remember: true)
-    return .object([:])
+      "messageId": .string(message.id), "content": ACP.ContentBlock.text(message.text).json,
+    ]), remember: remember)
   }
 
   private func sessionState(_ id: String) async {

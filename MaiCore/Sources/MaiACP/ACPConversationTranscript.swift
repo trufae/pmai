@@ -194,6 +194,8 @@ public enum ACPConversationTranscript {
         return
       }
       if let last = messages.indices.last, messages[last].role == role {
+        // Old hosts can echo a complete prompt without a message ID on resume.
+        if role == "user", messages[last].text == text { return }
         messages[last].text += text
       } else { messages.append(.init(role: role, text: text)) }
     case "tool_call", "tool_call_update":

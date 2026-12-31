@@ -17,12 +17,13 @@ struct ChatSettings: View {
   let sessionID: String?
   var draft: ChatDraft? = nil
   var toolsDisabled = false
+  @State var options: [RemoteSessionOption]
   let configured: (String, [RemoteSessionOption]) -> Void
   @Environment(Desk.self) private var desk
   @Environment(\.dismiss) private var dismiss
   @State private var client: (any RemoteSessionClient)?
   @State private var connectedID: String?
-  @State private var options: [RemoteSessionOption] = []
+  @State private var queued: (String, JSONValue)?
   @State private var loading = true
   @State private var offline = false
   @State private var saving = false
@@ -30,6 +31,12 @@ struct ChatSettings: View {
   @State private var query = ""
   @State private var profilesSupported = false
   @State private var editingPrompt = false
+
+  private var checkout: Project {
+    var checkout = project
+    checkout.cwd = cwd
+    return checkout
+  }
 
   private var tools: [RemoteSessionOption] {
     options.filter { $0.category?.hasPrefix("tools/") == true || $0.id.hasPrefix("tools.tool.") }
@@ -76,7 +83,7 @@ struct ChatSettings: View {
           }
         }
       }
-      .disabled(saving)
+      .disabled(saving || (!loading && client == nil))
       .offlineIndicator(offline) {
         // Only resume a known session. A lost session/new reply may already have created one.
         if !loading && !saving && (connectedID ?? sessionID) != nil { await connect() }
@@ -97,7 +104,12 @@ struct ChatSettings: View {
     .alert("Chat settings", isPresented: Binding(get: { !failure.isEmpty }, set: { if !$0 { failure = "" } })) {
       Button("OK") { failure = "" }
     } message: { Text(failure) }
-    .task { await connect() }
+    .task {
+      if options.isEmpty {
+        options = desk.recent.cachedChoices(in: checkout)
+      }
+      await connect()
+    }
     .onDisappear {
       if let client { Task { await client.disconnect() } }
     }
@@ -123,11 +135,13 @@ struct ChatSettings: View {
   @ViewBuilder private func control(_ option: RemoteSessionOption) -> some View {
     if let enabled = option.currentValue.boolValue {
       Toggle(option.name, isOn: Binding(get: { enabled }, set: { apply(option, .bool($0)) }))
-    } else if let selected = option.currentValue.stringValue, !option.choices.isEmpty {
+    } else if !option.choices.isEmpty {
+      let selected = option.currentValue.stringValue
       Picker(option.id == "reasoning" ? "Effort" : option.name,
-        selection: Binding(get: { selected }, set: { apply(option, .string($0)) })) {
+        selection: Binding(get: { selected }, set: { if let value = $0 { apply(option, .string(value)) } })) {
+        if selected == nil { Text("Select…").tag(nil as String?) }
         ForEach(option.choices) { choice in
-          Text(verbatim: option.label(for: choice)).tag(choice.id)
+          Text(verbatim: option.label(for: choice)).tag(Optional(choice.id))
         }
       }
     }
@@ -144,14 +158,28 @@ struct ChatSettings: View {
       let id = try await session.connect()
       try Task.checkCancellation()
       connectedID = id
-      if options.isEmpty { configured(id, []) }
+      if sessionID == nil { configured(id, options) }
       options = try await session.configurationOptions()
       if let acp = session as? ACPClient { profilesSupported = await acp.agentProfilesSupported() }
+      try Task.checkCancellation()
+      desk.recent.rememberChoices(options, in: checkout)
       configured(id, options)
       offline = false
+      if let (key, value) = queued {
+        queued = nil
+        saving = false
+        loading = false
+        guard let option = options.first(where: { $0.id == key }), option.accepts(value) else {
+          failure = "That choice is no longer available on the host."
+          return
+        }
+        apply(option, value)
+      }
     } catch {
       await client?.disconnect()
       client = nil
+      queued = nil
+      saving = false
       guard !Task.isCancelled else { return }
       offline = connectionLost(error)
       failure = offline ? "" : error.localizedDescription
@@ -159,12 +187,19 @@ struct ChatSettings: View {
   }
 
   private func apply(_ option: RemoteSessionOption, _ value: JSONValue) {
-    guard !saving, let client, let connectedID, option.currentValue != value else { return }
+    guard !saving, option.currentValue != value else { return }
+    if loading {
+      queued = (option.id, value)
+      saving = true
+      return
+    }
+    guard let client, let connectedID else { return }
     saving = true
     Task {
       defer { saving = false }
       do {
         options = try await client.setConfigurationOption(id: option.id, value: value)
+        desk.recent.rememberChoices(options, in: checkout)
         draft?.settings.record(option.id, value)
         configured(connectedID, options)
       } catch { failure = error.localizedDescription }
@@ -189,12 +224,15 @@ struct ChatSettings: View {
   }
 
   func preview(project: Project, desk: Desk) async {
-    guard sessionID == nil, options.isEmpty else { return }
+    guard sessionID == nil else { return }
+    if options.isEmpty { options = desk.recent.chatOptions(in: project) }
     do {
-      let host = try await desk.host(project)
-      let client = try host.makeSession(cwd: project.cwd)
-      defer { Task { await client.disconnect() } }
-      let defaults = try await client.newChatOptions()
+      let defaults = try await desk.recent.sharedRead(.chatOptions, in: project) {
+        let host = try await desk.host(project)
+        let client = try host.makeSession(cwd: project.cwd)
+        defer { Task { await client.disconnect() } }
+        return try await client.newChatOptions()
+      }
       guard !Task.isCancelled, sessionID == nil else { return }
       options = defaults
     } catch {
@@ -300,7 +338,7 @@ struct ChatControls: View {
     .buttonStyle(.plain)
     .sheet(isPresented: $showing) {
       ChatSettings(project: project, cwd: cwd, runID: runID, sessionID: sessionID,
-        draft: draft, toolsDisabled: toolsDisabled, configured: configured)
+        draft: draft, toolsDisabled: toolsDisabled, options: options, configured: configured)
     }
   }
 }

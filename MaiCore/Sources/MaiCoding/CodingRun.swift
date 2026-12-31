@@ -5,21 +5,25 @@ import MaiOpenAI
 import Observation
 
 /// Replay edits in order when the final checkout or a one-shot request needs a fresh session.
-public struct CodingSettings: Sendable {
-  private var changes: [(String, JSONValue)] = []
+public struct CodingSettings: Codable, Sendable {
+  private struct Change: Codable, Sendable {
+    let key: String
+    let value: JSONValue
+  }
+  private var changes: [Change] = []
   public var instructions: String?
 
   public init() {}
 
   public mutating func record(_ key: String, _ value: JSONValue) {
     if key == "agent" { instructions = nil }
-    changes.append((key, value))
+    changes.append(Change(key: key, value: value))
   }
 
   public func apply(to session: any RemoteSessionClient) async throws {
-    for (key, value) in changes {
+    for change in changes {
       try Task.checkCancellation()
-      _ = try await session.setConfigurationOption(id: key, value: value)
+      _ = try await session.setConfigurationOption(id: change.key, value: change.value)
     }
     if let instructions {
       guard let acp = session as? ACPClient else {
@@ -37,6 +41,15 @@ public struct CodingTask: Codable, Identifiable, Sendable {
     case stopped = "Stopped", interrupted = "Interrupted", failed = "Failed"
   }
 
+  public struct Outgoing: Codable, Identifiable, Sendable {
+    public let id: UUID
+    public let text: String
+    fileprivate var afterUser: String?
+    fileprivate var newWorktree: Bool
+    fileprivate let settings: CodingSettings
+  }
+
+  public fileprivate(set) var outbox: [Outgoing]?
   public let id: UUID
   public let project: UUID
   public let title: String
@@ -68,7 +81,8 @@ public struct CodingTask: Codable, Identifiable, Sendable {
   public private(set) var permission: JSONValue?
   public private(set) var busy = false
   public private(set) var canInject = false
-  public private(set) var injecting = false
+  public private(set) var sendingID: UUID?
+  public var outbox: [CodingTask.Outgoing] { record.outbox ?? [] }
   public private(set) var remoteActive = false
   public private(set) var following = false
   public private(set) var reconnecting = false
@@ -135,14 +149,66 @@ public struct CodingTask: Codable, Identifiable, Sendable {
     }
   }
 
-  /// The host echoes accepted input through the transcript feed.
-  public func inject(_ text: String) async throws {
-    guard busy, canInject, !injecting, let client else {
-      throw JSONRPCError.invalidParams("This turn is no longer accepting messages.")
+  // The host can replace the entire transcript on reconnect. Keep unconfirmed
+  // messages in the saved task until the host acknowledges their IDs.
+  private func stage(_ text: String, retryID: UUID?, newWorktree: Bool = false,
+    settings: CodingSettings = .init()) -> CodingTask.Outgoing? {
+    guard sendingID == nil else { return nil }
+    if let retryID {
+      guard let pending = outbox.first(where: { $0.id == retryID }) else { return nil }
+      sendingID = retryID
+      return pending
     }
-    injecting = true
-    defer { injecting = false }
-    try await client.inject(text)
+    let pending = CodingTask.Outgoing(id: UUID(), text: text, newWorktree: newWorktree, settings: settings)
+    record.outbox = outbox + [pending]
+    sendingID = pending.id
+    return pending
+  }
+
+  private func delivered(_ id: UUID, append: Bool = true, temporary: Bool = false) {
+    guard let pending = outbox.first(where: { $0.id == id }) else { return }
+    record.outbox?.removeAll { $0.id == id }
+    if sendingID == id { sendingID = nil }
+    if append && !transcript.contains(where: { $0.remoteID == id.uuidString }) {
+      transcript.append(.init(id: id, role: "user", text: pending.text, remoteID: temporary ? nil : id.uuidString))
+    }
+    save()
+  }
+
+  // Older injection endpoints and OpenCode choose their own IDs. Match only
+  // the next user message after the one we saw before sending.
+  private func rememberBoundary(_ id: UUID) {
+    guard let index = outbox.firstIndex(where: { $0.id == id }) else { return }
+    record.outbox?[index].afterUser = transcript.last(where: { $0.role == "user" })?.remoteID ?? ""
+    save()
+  }
+
+  private func reconcile() {
+    guard !outbox.isEmpty else { return }
+    for message in outbox {
+      if transcript.contains(where: { $0.remoteID == message.id.uuidString && $0.role == "user" }) {
+        delivered(message.id, append: false)
+      } else if let after = message.afterUser {
+        let start = after.isEmpty ? 0 : transcript.lastIndex(where: { $0.remoteID == after }).map { $0 + 1 }
+        guard let start, let next = transcript[start...].first(where: { $0.role == "user" }),
+          next.text == message.text else { continue }
+        delivered(message.id, append: false)
+      }
+    }
+  }
+
+  public func enqueue(_ text: String, retryID: UUID? = nil) {
+    guard busy, canInject, let client = client as? ACPClient,
+      let pending = stage(text, retryID: retryID) else { return }
+    rememberBoundary(pending.id)
+    Task {
+      do {
+        try await client.inject(pending.text, messageID: pending.id)
+        delivered(pending.id)
+      } catch {
+        if sendingID == pending.id { sendingID = nil }
+      }
+    }
   }
 
   public func stop() {
@@ -172,19 +238,26 @@ public struct CodingTask: Codable, Identifiable, Sendable {
     guard connection == connectionID else { return }
     guard let object = update.objectValue, object["sessionUpdate"]?.stringValue == "_pmai/session_state",
       let running = object["running"]?.boolValue else {
+      let kind = update.objectValue?["sessionUpdate"]?.stringValue
       if restoring {
-        if update.objectValue?["sessionUpdate"]?.stringValue == "_pmai/message_snapshot" {
+        if kind == "_pmai/message_snapshot" {
           replay = transcript
         }
         ACPConversationTranscript.apply(update, to: &replay)
       } else {
+        if kind == "_pmai/prompt_admitted",
+          let id = update.objectValue?["clientPromptId"]?.stringValue.flatMap(UUID.init(uuidString:)) {
+          delivered(id, temporary: true)
+        }
         ACPConversationTranscript.apply(update, to: &transcript)
+        if kind == "_pmai/message_snapshot" || kind == "user_message_chunk" { reconcile() }
       }
       return
     }
     runningOnHost = running
     let turn = object["lastTurn"]?.objectValue
     hostPromptID = turn?["promptId"]?.stringValue.flatMap(UUID.init(uuidString:))
+    if let hostPromptID, !restoring { delivered(hostPromptID) }
     hostState = switch turn?["outcome"]?.stringValue {
     case "succeeded": .done
     case "interrupted": .interrupted
@@ -225,6 +298,7 @@ public struct CodingTask: Codable, Identifiable, Sendable {
           fields?["cursor"]?.stringValue == feed.cursor,
           fields?["snapshot"] == nil, fields?["updates"]?.arrayValue?.isEmpty != false { continue }
         feed.apply(response, to: &transcript)
+        reconcile()
         if remoteActive != feed.running { remoteActive = feed.running }
         if !feed.running {
           if let reply = transcript.last(where: { $0.role == "assistant" }), record.result != reply.text {
@@ -247,7 +321,7 @@ public struct CodingTask: Codable, Identifiable, Sendable {
     }
   }
 
-  private func connect(to host: RemoteHostConnection, settings: CodingSettings? = nil) async throws -> any RemoteSessionClient {
+  private func connect(to host: RemoteHostConnection, pending: CodingTask.Outgoing? = nil) async throws -> any RemoteSessionClient {
     let token = UUID()
     connectionID = token
     runningOnHost = false
@@ -255,7 +329,7 @@ public struct CodingTask: Codable, Identifiable, Sendable {
     hostPromptID = nil
     replay = []
     // Keep the old transcript visible while session/load replays history.
-    restoring = !transcript.isEmpty
+    restoring = record.sessionID != nil
     let session = try host.makeSession(cwd: record.cwd, sessionID: record.sessionID, resumeID: id.uuidString,
       onUpdate: { [weak self] update in await self?.receive(update, connection: token) },
       onQuestion: onQuestion,
@@ -266,8 +340,10 @@ public struct CodingTask: Codable, Identifiable, Sendable {
     if !replay.isEmpty { transcript = replay }
     restoring = false
     replay = []
+    reconcile()
+    if let hostPromptID { delivered(hostPromptID) }
     save()
-    try await settings?.apply(to: session)
+    if let pending, pending.id == sendingID, !runningOnHost { try await pending.settings.apply(to: session) }
     options = try await session.configurationOptions()
     try Task.checkCancellation()
     guard connectionID != nil else { throw JSONRPCTransportError.closed }
@@ -300,6 +376,7 @@ public struct CodingTask: Codable, Identifiable, Sendable {
       } catch {
         guard !(error is JSONRPCError), RemoteConnectionRecovery.shouldRetry(error) else { throw error }
         if reconnecting {
+          if sendingID == messageID && delay >= RemoteConnectionRecovery.maximumReconnectDelay { throw error }
           guard let next = RemoteConnectionRecovery.nextReconnectDelay(after: delay, for: host.url) else { throw error }
           delay = next
         } else {
@@ -313,7 +390,16 @@ public struct CodingTask: Codable, Identifiable, Sendable {
   /// A nil prompt restores the server transcript without replaying a turn.
   public func run(on host: RemoteHostConnection, prompt: String?, newWorktree: Bool = false,
     model: String? = nil, settings: CodingSettings = .init(), initialOptions: [RemoteSessionOption]? = nil) {
-    guard !busy, prompt != nil || record.sessionID != nil else { return }
+    run(prompt: prompt, newWorktree: newWorktree, model: model, settings: settings,
+      initialOptions: initialOptions) { host }
+  }
+
+  public func run(prompt: String?, retryID: UUID? = nil, newWorktree: Bool = false,
+    model: String? = nil, settings: CodingSettings = .init(), initialOptions: [RemoteSessionOption]? = nil,
+    host resolveHost: @escaping @MainActor () async throws -> RemoteHostConnection) {
+    guard !busy, sendingID == nil, prompt != nil || record.sessionID != nil else { return }
+    let pending = prompt.flatMap { stage($0, retryID: retryID, newWorktree: newWorktree, settings: settings) }
+    guard prompt == nil || pending != nil else { return }
     if let initialOptions { options = initialOptions }
     watcher = nil
     following = false
@@ -321,45 +407,53 @@ public struct CodingTask: Codable, Identifiable, Sendable {
     busy = true
     runningOnHost = false
     record.failure = nil
-    record.agent = host.name
     record.sharedModel = nil
-    if let prompt { record.prompt = prompt }
+    if let pending { record.prompt = pending.text }
     let previous = record.state
     mark(.running)
     operation = Task { [self] in
       do {
-        if newWorktree && record.sessionID == nil {
+        let host = try await resolveHost()
+        try Task.checkCancellation()
+        record.agent = host.name
+        if let pending, pending.newWorktree && record.sessionID == nil {
           let workspace = try host.workspace(cwd: record.cwd)
           do { record.cwd = try await workspace.createWorktree() }
           catch { await workspace.close(); throw error }
           await workspace.close()
+          if let index = outbox.firstIndex(where: { $0.id == pending.id }) {
+            record.outbox?[index].newWorktree = false
+          }
           save()
         }
         try Task.checkCancellation()
-        let session = try await connect(to: host, settings: settings)
+        let session = try await connect(to: host, pending: pending)
+        // A lost acknowledgement may be in the history just restored.
+        let send = pending.flatMap { $0.id == sendingID ? $0 : nil }
         if runningOnHost {
-          guard prompt == nil else { throw JSONRPCError.invalidParams("This host is busy. Reload the session to follow its progress.") }
+          guard send == nil else { throw JSONRPCError.invalidParams("This host is busy. Reload the session to follow its progress.") }
           try await withCheckedThrowingContinuation { observer = $0 }
         }
         if let model {
           options = try await session.setConfigurationOption(id: "model", value: .string(model))
         }
         try Task.checkCancellation()
-        if let prompt {
+        if let send {
           hostState = nil
           record.failure = nil
-          let messageID = UUID()
-          transcript.append(.init(role: "user", text: prompt, remoteID: messageID.uuidString))
+          let messageID = send.id
+          if await (session as? ACPClient)?.supportsClientMessageID != true { rememberBoundary(messageID) }
           canInject = await session.injectionSupported()
           defer { canInject = false }
           var cancelled = false
           do {
-            let stop = try await session.prompt(.init(text: prompt, clientMessageID: messageID)) { _ in }
+            let stop = try await session.prompt(.init(text: send.text, clientMessageID: messageID)) { _ in }
             cancelled = stop == .cancelled
           } catch {
             guard let acp = session as? ACPClient, await acp.promptConnectionLost else { throw error }
             try await recover(messageID, on: host, failure: error)
           }
+          delivered(messageID)
           let current = transcript.reversed().prefix { $0.role != "user" }
           record.result = current.first(where: { $0.role == "assistant" })?.text ?? ""
           mark(Task.isCancelled || cancelled ? .stopped : hostState ?? .done)
@@ -371,6 +465,7 @@ public struct CodingTask: Codable, Identifiable, Sendable {
         if !Task.isCancelled { record.failure = error.localizedDescription }
         mark(Task.isCancelled ? .stopped : (runningOnHost ? .interrupted : .failed))
       }
+      if sendingID == pending?.id { sendingID = nil }
       restoring = false
       replay = []
       await client?.disconnect()

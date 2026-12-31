@@ -6,16 +6,18 @@ public struct MarkdownBubble: View, Equatable {
   private let role: String
   private let text: String
   private let streaming: Bool
+  private let userColor: Color
 
-  public init(role: String, text: String, streaming: Bool = false) {
+  public init(role: String, text: String, streaming: Bool = false, userColor: Color = .accentColor) {
     self.role = role
     self.text = text
     self.streaming = streaming
+    self.userColor = userColor
   }
 
   public var body: some View {
     let user = role == "user"
-    ConversationBubble(role: role) {
+    ConversationBubble(role: role, userColor: userColor) {
       if streaming {
         StreamingMarkdown(text: text)
       } else {

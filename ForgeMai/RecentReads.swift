@@ -10,7 +10,7 @@ import MaiForge
     case pinnedTicket(Board, String)
     case board(Board, TicketState, Int), detail(Ticket), replies(Ticket, Int), reviews(Ticket, Bool, Int)
     case pinnedCommits([String])
-    case githubLogin, labels
+    case githubLogin, labels, chatOptions, chatCatalog
     case commitStats(String)
     case pullCommits(String, String?, Int)
     case patch(String, String, String?)
@@ -29,6 +29,31 @@ import MaiForge
   private var entries: [Key: Entry] = [:]
   private var generation = UUID()
   private var pending: [Key: (id: UUID, task: Any)] = [:]
+
+  // Keep the last host defaults visible while a stale read refreshes.
+  func chatOptions(in project: Project) -> [RemoteSessionOption] {
+    let key = Key(project: project.navigationIdentity, resource: .chatOptions)
+    return entries[key]?.value as? [RemoteSessionOption] ?? []
+  }
+
+  // A different conversation can reuse the lists but not the selected values.
+  func rememberChoices(_ options: [RemoteSessionOption], in project: Project) {
+    let key = Key(project: project.navigationIdentity, resource: .chatCatalog)
+    store(catalog(options), key: key, age: .zero, bytes: 128 * 1024)
+  }
+
+  func cachedChoices(in project: Project) -> [RemoteSessionOption] {
+    let key = Key(project: project.navigationIdentity, resource: .chatCatalog)
+    return entries[key]?.value as? [RemoteSessionOption] ?? catalog(chatOptions(in: project))
+  }
+
+  private func catalog(_ options: [RemoteSessionOption]) -> [RemoteSessionOption] {
+    options.filter { ["provider", "model", "reasoning", "variant"].contains($0.id) }.map {
+      var option = $0
+      option.currentValue = .null
+      return option
+    }
+  }
 
   /// A PR can have several readers before the first response reaches the cache.
   func sharedRead<T: Sendable>(_ resource: Resource, in project: Project,
@@ -55,9 +80,9 @@ import MaiForge
   func invalidate(_ project: Project) {
     generation = UUID()
     pending = pending.filter { $0.key.project.id != project.id }
-    // Ticket changes do not change the repository label catalog or account identity.
+    // Ticket changes do not affect labels, account identity or the model catalog.
     entries = entries.filter {
-      $0.key.project.id != project.id || $0.key.resource == .labels || $0.key.resource == .githubLogin
+      $0.key.project.id != project.id || [.labels, .githubLogin, .chatOptions, .chatCatalog].contains($0.key.resource)
     }
   }
 
@@ -77,8 +102,12 @@ import MaiForge
     let result = try await fetch()
     try Task.checkCancellation()
     guard started == generation else { return result }
-    entries = entries.filter { $0.value.expires > .now }
-    let bytes = cost(result)
+    store(result, key: key, age: age, bytes: cost(result))
+    return result
+  }
+
+  private func store(_ result: Any, key: Key, age: Duration, bytes: Int) {
+    entries = entries.filter { $0.value.expires > .now || [.chatOptions, .chatCatalog].contains($0.key.resource) }
     entries[key] = bytes > 24 * 1024 * 1024 ? nil : Entry(value: result, expires: .now + age, cost: bytes)
     var size = entries.values.reduce(0) { $0 + $1.cost }
     while size > 24 * 1024 * 1024 || entries.count > 96 {
@@ -86,7 +115,6 @@ import MaiForge
       size -= first.value.cost
       entries[first.key] = nil
     }
-    return result
   }
 
   static func patchCost(_ diff: WorkspaceChanges) -> Int {

@@ -252,15 +252,13 @@ struct TaskComposer: View {
           context: context, id: reuse ? draft.id : UUID())
         if reuse { record.sessionID = draft.sessionID }
         var host: RemoteHostConnection?
-        if providerID.isEmpty {
+        if canPreparePull, let pull, checkout != .current {
           var remote = try await desk.host(project)
-          if canPreparePull, let pull, checkout != .current {
-            record.cwd = try await checkout.prepare(pull, project: project, host: remote, target: target)
-            remote.cwd = record.cwd
-            desk.recent.invalidate(project)
-          }
+          record.cwd = try await checkout.prepare(pull, project: project, host: remote, target: target)
+          remote.cwd = record.cwd
+          desk.recent.invalidate(project)
           host = remote
-        } else {
+        } else if !providerID.isEmpty {
           guard let profile = desk.profiles.first(where: { $0.id == providerID }) else {
             throw JSONRPCError.invalidParams("Select an available profile.")
           }
@@ -275,9 +273,12 @@ struct TaskComposer: View {
         desk.runs.insert(run, at: 0)
         desk.save()
         active = run
-        if let host {
-          run.run(on: host, prompt: input, newWorktree: newWorktree,
-            settings: reuse ? .init() : draft.settings, initialOptions: draft.options)
+        if providerID.isEmpty {
+          run.run(prompt: input, newWorktree: newWorktree,
+            settings: reuse ? .init() : draft.settings, initialOptions: draft.options) { [host, desk, project] in
+            if let host { return host }
+            return try await desk.host(project)
+          }
         }
       } catch { failure = error.localizedDescription }
     }
@@ -461,7 +462,6 @@ struct Tasks: View {
 @MainActor @Observable final class ConversationInput {
   var text = ""
   var replying: String?
-  var submitting = false
 }
 
 struct QuietActivityToggle: View {
@@ -514,7 +514,7 @@ struct RunDetail: View {
             && !desk.pending(run).waiting && run.record.failure == nil
             && (run.transcript.last?.role != "assistant" || run.transcript.last?.text.isEmpty == true)
           let activity = quiet ? messages.filter(isActivity) : []
-          if startsWithPrompt || (first == nil && !run.record.prompt.isEmpty) {
+          if startsWithPrompt || (first == nil && run.outbox.isEmpty && !run.record.prompt.isEmpty) {
             messageBubble(first?.remoteID ?? first?.id.uuidString ?? "prompt", role: "user",
               body: first?.text ?? run.record.prompt)
           }
@@ -535,6 +535,20 @@ struct RunDetail: View {
             } else if !message.text.isEmpty {
               messageBubble(message.remoteID ?? message.id.uuidString, role: message.role, body: message.text,
                 streaming: (run.busy || run.remoteActive) && message.role == "assistant" && message.id == run.transcript.last?.id)
+            }
+          }
+          ForEach(run.outbox) { message in
+            let sending = run.sendingID == message.id
+            VStack(alignment: .trailing, spacing: 4) {
+              ChatMessageContent(role: "user", text: message.text, streaming: false,
+                userColor: sending ? .gray : .red)
+                .contextMenu { Button("Copy") { UIPasteboard.general.string = message.text } }
+              if sending {
+                Text("Sending…").font(.caption).foregroundStyle(.secondary)
+              } else {
+                Button("Retry", systemImage: "arrow.clockwise") { submit(message.text, retryID: message.id) }
+                  .buttonStyle(.bordered).tint(.red).disabled(!canSend)
+              }
             }
           }
           if quiet && active && activity.isEmpty { WorkingRow() }
@@ -566,6 +580,7 @@ struct RunDetail: View {
       }
     }
     .scrollPosition($position)
+    .onChange(of: run.sendingID) { if run.sendingID != nil { position.scrollTo(edge: .bottom) } }
     .overlay(alignment: .bottomTrailing) {
       if awayFromBottom && !desk.pending(run).waiting {
         Button("Jump to latest message", systemImage: "arrow.down") {
@@ -713,7 +728,7 @@ struct RunDetail: View {
         ReplyPreview(author: "Replying to", text: replying) { input.replying = nil }
       }
       ChatInput(project: project, text: $input.text, reply: input.replying, activeRun: run.busy ? run : nil,
-        canSend: !input.submitting && !run.remoteActive && (!run.busy || run.canInject && !run.injecting)) {
+        canSend: canSend) {
         submit(input.replying.map { quoted($0, reply: input.text) } ?? input.text)
       }
     }
@@ -744,26 +759,21 @@ struct RunDetail: View {
     Button("Copy last response", systemImage: "doc.on.doc") { UIPasteboard.general.string = run.record.result }
   }
 
-  private func submit(_ prompt: String?) {
-    let input = self.input
-    guard !input.submitting, !run.remoteActive else { return }
-    let inFlight = run.busy
-    let draft = input.text
-    let quote = input.replying
-    input.submitting = true
-    Task {
-      defer { input.submitting = false }
-      do {
-        if inFlight {
-          guard let prompt else { return }
-          try await run.inject(prompt)
-        } else {
-          let host = try await desk.host(project)
-          guard !run.busy, !run.remoteActive else { return }
-          run.run(on: host, prompt: prompt)
-        }
-        if prompt != nil && input.text == draft && input.replying == quote { input.text = ""; input.replying = nil }
-      } catch { desk.failure = error.localizedDescription }
+  private var canSend: Bool {
+    run.sendingID == nil && !run.remoteActive && (!run.busy || run.canInject)
+  }
+
+  private func submit(_ prompt: String?, retryID: UUID? = nil) {
+    guard canSend else { return }
+    if run.busy {
+      guard let prompt else { return }
+      run.enqueue(prompt, retryID: retryID)
+    } else {
+      run.run(prompt: prompt, retryID: retryID) { [desk, project] in try await desk.host(project) }
+    }
+    if prompt != nil && retryID == nil && run.sendingID != nil {
+      input.text = ""
+      input.replying = nil
     }
   }
 }
@@ -772,12 +782,13 @@ private struct ChatMessageContent: View, Equatable {
   let role: String
   let text: String
   let streaming: Bool
+  var userColor: Color = .blue
 
   var body: some View {
     if role == "user", let separator = text.range(of: referenceSeparator) {
       // A review can attach an entire patch. Only lay it out when requested.
       VStack(alignment: .trailing, spacing: 4) {
-        MarkdownBubble(role: role, text: String(text[..<separator.lowerBound]))
+        MarkdownBubble(role: role, text: String(text[..<separator.lowerBound]), userColor: userColor)
         DisclosureGroup {
           Text(verbatim: String(text[separator.upperBound...]))
             .font(.caption.monospaced()).textSelection(.enabled)
@@ -787,7 +798,7 @@ private struct ChatMessageContent: View, Equatable {
         }.padding(.leading, 36)
       }
     } else {
-      MarkdownBubble(role: role, text: text, streaming: streaming)
+      MarkdownBubble(role: role, text: text, streaming: streaming, userColor: userColor)
     }
   }
 }

@@ -3,6 +3,20 @@ import MaiACP
 import MaiCore
 import Testing
 
+@Test("Replayed prompt echoes do not concatenate or swallow intentional repeats")
+func remotePromptEchoes() {
+  var messages = [ACPConversationMessage(role: "user", text: "Continue", remoteID: "one")]
+  var echo: [String: JSONValue] = [
+    "sessionUpdate": .string("user_message_chunk"),
+    "content": .object(["type": .string("text"), "text": .string("Continue")]),
+  ]
+  ACPConversationTranscript.apply(.object(echo), to: &messages)
+  echo["messageId"] = .string("two")
+  ACPConversationTranscript.apply(.object(echo), to: &messages)
+  ACPConversationTranscript.apply(.object(echo), to: &messages)
+  #expect(messages.map(\.text) == ["Continue", "Continue"])
+}
+
 @Test("OpenCode updates retain cached history and stable IDs until an explicit rewind")
 func remoteTranscriptPreservesOpenCodeHistory() throws {
   let first = ACPConversationMessage(role: "user", text: "Earlier question", remoteID: "user-1")

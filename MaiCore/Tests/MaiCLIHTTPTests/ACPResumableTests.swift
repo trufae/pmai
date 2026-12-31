@@ -5,6 +5,25 @@ import MaiCore
 import MaiCoding
 import Testing
 
+@Test("A failed chat send survives reopening and retry keeps its message ID", .timeLimit(.minutes(1)))
+@MainActor func codingRunOfflineRetry() async throws {
+  let changes = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+  let task = CodingTask(project: UUID(), title: "Test", cwd: "/tmp", prompt: "Hello")
+  let run = CodingRun(task) { changes.continuation.yield(()) }
+  run.run(prompt: task.prompt) { throw URLError(.notConnectedToInternet) }
+  let id = try #require(run.sendingID)
+  #expect(run.outbox.map(\.text) == ["Hello"])
+  for await _ in changes.stream where run.record.state == .failed { break }
+  #expect(run.sendingID == nil)
+  let saved = try JSONDecoder().decode(CodingTask.self, from: JSONEncoder().encode(run.record))
+  let restored = CodingRun(saved) { changes.continuation.yield(()) }
+  restored.run(prompt: task.prompt, retryID: id) { throw URLError(.notConnectedToInternet) }
+  #expect(restored.sendingID == id)
+  for await _ in changes.stream where restored.record.state == .failed { break }
+  #expect(restored.outbox.map(\.id) == [id])
+  #expect(restored.outbox.first?.text == "Hello")
+}
+
 #if os(macOS) || os(Linux)
 @Test("A lost remote socket preserves the worker, its turn and its pending approval", .timeLimit(.minutes(1)))
 func acpResumableGateway() async throws {
@@ -184,6 +203,8 @@ func acpResumableGateway() async throws {
   #expect(run.record.failure == nil)
   #expect(run.record.state == .done)
   #expect(run.record.result == "prompts: 1")
+  #expect(run.outbox.isEmpty)
+  #expect(run.transcript.filter { $0.role == "user" }.map(\.text) == ["Run once"])
 }
 #endif
 #endif
