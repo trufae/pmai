@@ -9,7 +9,23 @@ Device builds need a signing team and a provisioning profile for
 ## Release ForgeMai
 
 ForgeMai uses its own version and build number in `sys/ForgeMai.xcconfig`.
-PocketMai's `version.sh` leaves them unchanged. Start on clean main synced
+Read it with `./version.sh --forgemai`. To set a specific version and
+increment only its build number, use `./version.sh --forgemai X.Y.Z`.
+The default `./version.sh` and `./version.sh --pocketmai` operate on PocketMai
+and its companion targets.
+
+### Internal TestFlight
+
+Run `bash sys/release-forgemai.sh testflight` from a clean checkout with
+Xcode signing configured. This archives and uploads the configured version
+and build for internal testing only. It skips GitHub CI, commits, tags and
+pushes. If Apple already received this build, increment the build number
+before another upload. You can pass the same version to
+`./version.sh --forgemai X.Y.Z` and commit the updated configuration.
+
+### Tagged releases
+
+Start on clean main synced
 with origin, with `gh` authenticated and Xcode set up for signing and App
 Store Connect. Preview either command by adding `--dry-run` before the mode.
 

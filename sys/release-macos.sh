@@ -16,7 +16,7 @@ dry=false
 if [[ ${1:-} == --dry-run ]]; then dry=true; shift; fi
 [[ $# == 1 ]] || { usage; exit 2; }
 mode=$1
-version=$(./version.sh)
+version=$(./version.sh --pocketmai)
 numeric='^[0-9]+\.[0-9]+\.[0-9]+$'
 [[ $version =~ $numeric ]] || die "Invalid project version $version"
 IFS=. read -r major minor patch <<< "$version"
@@ -48,7 +48,7 @@ if [[ $mode == small || $mode == big ]]; then
   wait_run ci.yml main
   wait_run android-app.yml main
   check_main
-  ./version.sh "$tag"
+  ./version.sh --pocketmai "$tag"
   version=$tag
   git commit -m "$tag" -- "$project" "$cli"
   head=$(git rev-parse HEAD)
