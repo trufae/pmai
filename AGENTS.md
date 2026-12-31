@@ -11,9 +11,10 @@ and report any skipped checks.
   and see [local previews](doc/forgemai.md#preview-the-iphone-ui).
 - Numeric tags create a **draft** containing Linux, Windows and Android assets.
   Follow [the release checklist](doc/build.md#releases) on the local Apple
-  silicon build machine. `bash sys/release-macos.sh TAG` uploads both Mac CLI
-  ZIPs, both DMGs and combined checksums to that draft. It does not publish.
-  Verify all downloads before publishing. There is no iOS IPA release step.
+  silicon build machine. `bash sys/release-macos.sh small` bumps C and
+  `big` bumps B and resets C. Both push and publish after verifying all
+  downloads. Only `big` uploads PocketMai to App Store Connect. A numeric
+  TAG argument updates and verifies an existing draft without publishing.
 
 # Testing
 

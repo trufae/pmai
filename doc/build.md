@@ -115,34 +115,57 @@ keep updating; they omit native plugin loading.
 
 ### Release checklist
 
-1. Run the relevant local Apple checks before tagging. Push the numeric version
-   tag and wait for **Release** to finish. It prepares a GitHub draft with
-   Linux, Windows and Android downloads and their checksums. Keep the previous
-   release public until the draft is complete so Mac updates continue to work.
-2. On the Apple silicon build Mac, use a clean checkout of that exact tag,
-   Xcode with Metal, and `gh` authenticated with release write access.
-   Run the following from the repository root, replacing `X.Y.Z` with the tag.
+Use the Apple silicon build Mac with Xcode, Metal, and `gh` authenticated
+for Actions read and release write access. For a big release, sign in to
+Xcode with access to PocketMai signing and App Store Connect. Run the
+affected [local Apple checks](../AGENTS.md) and review the changes going
+into the release. Start on clean `main` synced with `trufae/pmai` on
+`origin`. Push any fixes first.
 
-   ```sh
-   tag=X.Y.Z
-   bash sys/release-macos.sh "$tag"
-   ```
+Choose **one** command. Both push a commit and tag and **publish** on
+GitHub. Add `--dry-run` before the mode to print the proposed version
+without checking CI or changing anything.
 
-   The script cross-compiles Intel binaries, includes MLX and `mlx.metallib`
-   in the arm64 CLI only, and builds both lean Mac apps. It replaces the four
-   Mac assets and `SHA256SUMS` on the draft. If CI regenerates the draft, run
-   the script again. iOS distribution stays separate through the App Store.
-3. Review the draft notes and download the draft to a fresh directory.
-   Confirm all seven CI ZIPs, the APK, both Mac ZIPs and both DMGs pass.
+| Command | From A.B.C | Distribution |
+| --- | --- | --- |
+| `bash sys/release-macos.sh small` | A.B.(C+1) | Usual GitHub release |
+| `bash sys/release-macos.sh big` | A.(B+1).0 | GitHub plus PocketMai on App Store Connect |
 
-   ```sh
-   verify=$(mktemp -d)
-   gh release download "$tag" -R trufae/pmai -D "$verify"
-   (cd "$verify" && shasum -a 256 -c SHA256SUMS)
-   ```
+1. The script waits for successful **CI** and **Android app** push runs
+   on the exact starting commit. If either fails, fix the problem, commit,
+   push to main and run the same command again. Each workflow has a two-hour
+   timeout.
+2. It runs `./version.sh`, commits the project and CLI versions, tags the
+   commit and pushes main and the tag atomically.
+3. While **Release** builds Linux, Windows and Android, the Mac builds
+   both CLI ZIPs and both DMGs. Only the arm64 CLI includes MLX and
+   `mlx.metallib`. A big release also archives PocketMai for iOS.
+   Leave the checkout untouched while builds run.
+4. After **Release** succeeds, the script adds the Mac files and combined
+   `SHA256SUMS` to the draft, downloads it into a fresh directory, checks
+   all 12 assets and publishes. The previous release stays available until
+   verification succeeds.
+5. For a big release, Xcode uploads the archive to App Store Connect
+   using the build number from `version.sh`. Check processing there and
+   submit for App Review separately. GitHub never receives an IPA.
 
-4. Once verified and authorized to publish, run
-   `gh release edit "$tag" -R trufae/pmai --draft=false`.
+#### Recover an interrupted release
+
+- If the atomic push failed, inspect the local commit, tag and remote
+  refs before retrying. If main is still at the tested parent and the
+  remote tag is absent, retry `git push --atomic origin HEAD:refs/heads/main refs/tags/X.Y.Z`
+  with the actual tag from that commit.
+- Once the tag is pushed, use a clean checkout of it and run
+  `bash sys/release-macos.sh resume` to rebuild and finish publication
+  without another bump. A tag ending in `.0` includes the iOS upload.
+  Rerun a transient failed **Release** job first. For source fixes,
+  push a new commit to main and cut a fresh version.
+- To **only** replace and verify Mac assets and checksums on an existing
+  draft, run `bash sys/release-macos.sh X.Y.Z` from that tag. This leaves
+  publication and any iOS upload to the maintainer.
+- If the iOS upload fails after GitHub publication, check App Store Connect
+  for the build first. If missing, retry from the printed output directory
+  with `xcodebuild -exportArchive -allowProvisioningUpdates -archivePath PocketMai.xcarchive -exportPath export -exportOptionsPlist ExportOptions.plist`.
 
 ### Android downloads
 
