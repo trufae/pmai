@@ -6,10 +6,11 @@ import SwiftUI
 import MaiUI
 
 enum Shortcut: String, CaseIterable, Identifiable {
-  case review = "Review", simplify = "Simplify", tests = "Check tests", fix = "Implement", explain = "Explain"
+  case ask = "Blank message", review = "Review", simplify = "Simplify", tests = "Check tests", fix = "Implement", explain = "Explain"
   var id: String { rawValue }
   var prompt: String {
     switch self {
+    case .ask: ""
     case .review: "Draft a short, colloquial code review. Focus on correctness, regressions, performance and missing tests. Cite files and lines. If ready, say so. Do not edit or publish."
     case .simplify: "Suggest a smaller, clearer patch. Minimize allocations and duplicated code. Show the proposed diff without modifying the checkout."
     case .tests: "Run the smallest relevant test suite in this checkout and report the commands, results and any gaps. Do not push."
@@ -39,7 +40,8 @@ struct TaskComposer: View {
   var onResult: DraftAction? = nil
   @Environment(Desk.self) private var desk
   @Environment(\.dismiss) private var dismiss
-  private var reviewingPull: Bool { pull != nil && initial == .review }
+  private var composerTitle: String { context == nil ? "New task" : "Ask AI" }
+  @State private var initialized = false
   @State private var prompt = ""
   @State private var isolate = false
   @State private var includePatch = true
@@ -89,16 +91,19 @@ struct TaskComposer: View {
       } else {
         Form {
           Section {
-            if reviewingPull {
-              Text("AI checks for bugs, regressions and missing tests. You can edit the draft before submitting it.")
-                .font(.subheadline).foregroundStyle(.secondary)
-            }
             HStack {
               Menu {
                 ForEach(Shortcut.allCases) { action in
                   Button(action.rawValue) { prompt = action.prompt; isolate = action == .fix }
                 }
-                if !custom.isEmpty { Button("Custom") { prompt = custom } }
+                if !custom.isEmpty { Button("Custom") { prompt = custom; isolate = false } }
+                if !desk.prompts.isEmpty {
+                  Section("Saved prompts") {
+                    ForEach(desk.prompts.keys.sorted(), id: \.self) { name in
+                      Button("/" + name) { prompt = desk.prompts[name] ?? ""; isolate = false }
+                    }
+                  }
+                }
               } label: {
                 Label("Prompt presets", systemImage: "chevron.down")
                   .labelStyle(.titleAndIcon)
@@ -106,9 +111,9 @@ struct TaskComposer: View {
               Spacer()
               EditorAI(project: project, field: "Task", text: $prompt).labelStyle(.iconOnly)
             }.buttonStyle(.borderless)
-            TextField(reviewingPull ? "Anything to focus on? (optional)" : "Describe a coding task",
+            TextField(context == nil ? "Describe a coding task" : "Ask a question or choose a prompt",
               text: $prompt, axis: .vertical)
-              .lineLimit(reviewingPull ? 2...8 : 4...12).frame(maxWidth: .infinity, alignment: .leading)
+              .lineLimit(4...12).frame(maxWidth: .infinity, alignment: .leading)
             if let pull {
               Picker("Context", selection: $includePatch) {
                 Text("Diff + description").tag(true)
@@ -143,7 +148,7 @@ struct TaskComposer: View {
                 .font(.subheadline).foregroundStyle(.secondary)
             }
           }
-          if !reviewingPull {
+          if context == nil {
             DisclosureGroup("Custom action") {
               VStack(alignment: .leading) {
                 TextField("Saved prompt", text: $custom, axis: .vertical).lineLimit(2...10)
@@ -154,29 +159,30 @@ struct TaskComposer: View {
           if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
         }
         .scrollDismissesKeyboard(.interactively)
-        .navigationTitle(reviewingPull ? "PR review" : "New task").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(composerTitle).navigationBarTitleDisplayMode(.inline)
         .onAppear {
-          guard prompt.isEmpty else { return }
+          guard !initialized else { return }
+          initialized = true
           if !initialPrompt.isEmpty { prompt = initialPrompt }
-          else if !reviewingPull, let initial { prompt = initial.prompt; isolate = initial == .fix }
+          else if let initial { prompt = initial.prompt; isolate = initial == .fix }
         }
         .disabled(busy)
         .interactiveDismissDisabled(busy)
         .toolbar {
           ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(busy) }
           ToolbarItem(placement: .principal) {
-            DraftChatControls(title: reviewingPull ? "PR review" : "New task", project: project, draft: draft, providerID: providerID)
+            DraftChatControls(title: composerTitle, project: project, draft: draft, providerID: providerID)
               .disabled(busy)
           }
           ToolbarItem(placement: .confirmationAction) {
-            Button(busy ? "Starting…" : reviewingPull ? "Start" : "Run") {
+            Button(busy ? "Starting…" : context == nil ? "Run" : "Start") {
               if canPreparePull && checkout == .branch { confirmSwitch = true }
               else { start() }
             }
               .confirmationDialog("Switch \(project.cwd) to a new PR branch?", isPresented: $confirmSwitch, titleVisibility: .visible) {
                 Button("Switch branch and run") { start() }
               }
-              .disabled(busy || (!reviewingPull && prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) ||
+              .disabled(busy || prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
                 (providerID.isEmpty && project.hostName.isEmpty))
           }
         }
@@ -239,13 +245,6 @@ struct TaskComposer: View {
     return [url, pull.title, pull.revision, pull.body, diff].compactMap { $0 }.joined(separator: "\n\n")
   }
 
-  private var reviewInstructions: String {
-    let focus = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-    if let preset = Shortcut.allCases.first(where: { $0.prompt == focus }) { return preset.prompt }
-    let base = "Review this PR for bugs, regressions and missing tests. Cite files and lines where possible. Write a concise review draft. Do not edit or publish."
-    return focus.isEmpty ? base : base + "\nReview focus: " + focus
-  }
-
   private func start() {
     guard !busy else { return }
     busy = true
@@ -255,8 +254,7 @@ struct TaskComposer: View {
       defer { busy = false }
       do {
         let reference = try await attachment()
-        let instructions = reviewingPull ? reviewInstructions : prompt
-        let input = instructions + (reference.isEmpty ? "" : referenceSeparator + reference)
+        let input = prompt + (reference.isEmpty ? "" : referenceSeparator + reference)
         // A settings session is bound to the original checkout, including its resume ID.
         let newWorktree = !canPreparePull && isolate
         let reuse = providerID.isEmpty && !newWorktree && (!canPreparePull || checkout == .current)

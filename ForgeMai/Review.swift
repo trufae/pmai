@@ -57,7 +57,7 @@ struct Review<Overview: View, More: View>: View {
   private var preparesMerge: Bool {
     project.kind == .github && item.state == "open" && item.draft == false && item.revision != nil
   }
-  @State private var reviewing = false
+  @State private var reviewing: Shortcut?
   @State private var focus = ""
   @State private var failure = ""
   @State private var sending = false
@@ -105,6 +105,10 @@ struct Review<Overview: View, More: View>: View {
       }
       ToolbarItem(placement: .topBarTrailing) {
         Menu {
+          if part != 0 {
+            Button("Ask AI about this PR", systemImage: "bubble.left") { openComposer(.ask) }
+              .disabled(sending)
+          }
           reviewWithAI
           more
         } label: { Label("More actions", systemImage: "ellipsis.circle") }
@@ -129,10 +133,10 @@ struct Review<Overview: View, More: View>: View {
         sent = false
       }
     }
-    .sheet(isPresented: $reviewing, onDismiss: { focus = "" }) {
+    .sheet(item: $reviewing, onDismiss: { focus = "" }) { action in
       TaskComposer(project: project, title: item.title, initialPrompt: focus,
         context: item.conversationKey(in: project), source: patch?.patch ?? "", pull: item,
-        initial: .review, onResult: reviewDraft)
+        initial: action, onResult: reviewDraft)
     }
   }
 
@@ -141,22 +145,22 @@ struct Review<Overview: View, More: View>: View {
   private var reviewWithAI: some View {
     Button("Draft review with AI", systemImage: "sparkles") {
       focus = ""
-      openComposer()
+      openComposer(.review)
     }.disabled(sending)
   }
 
-  private func openComposer() {
+  private func openComposer(_ action: Shortcut) {
     do {
       try restoreDraft()
-      reviewing = true
+      reviewing = action
     } catch { failure = error.localizedDescription }
   }
 
   private var reviewComposer: some View {
     HStack(spacing: 8) {
-      TextField("Ask pmai for a review draft", text: $focus, axis: .vertical)
+      TextField("Ask about this PR", text: $focus, axis: .vertical)
         .textFieldStyle(.plain).lineLimit(1...8).padding(.vertical, 10)
-      Button("Draft review with AI", systemImage: "arrow.up.circle.fill") { openComposer() }
+      Button("Ask AI about this PR", systemImage: "arrow.up.circle.fill") { openComposer(.ask) }
         .font(.title).labelStyle(.iconOnly)
         .disabled(focus.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }

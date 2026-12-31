@@ -305,7 +305,7 @@ to preview the description, edit its title or manage labels.
 Open a pull request to see the Markdown description followed by commits,
 comments, reviews and inline feedback in date order. Tap a short commit ID
 to open it or hold it to share its link. The floating reply field stays
-available as you scroll. Choose **Ask pmai** in the **…** menu for help.
+available as you scroll.
 Swipe to move between **Overview**, **Diff** and **Review**. On a wide
 diff, swipe the segmented control to leave horizontal scrolling to the code.
 The bubble count includes inline review comments when GitHub provides them.
@@ -336,14 +336,18 @@ sections, adjust the font or tap a source line to save a comment. Long press the
 commit title or pinned filename to jump between files or choose **Wrap** or
 **Scroll** for long lines. Pull down to refresh changes.
 
-On **Overview**, the sparkles appear once you start typing a comment.
-They help edit that comment. To review the code, type a focus in the field at
-the bottom of the **Review** tab and send it, or choose **Draft review with AI**
-in the **…** menu. The composer opens with your focus filled in. Leave it blank
-to check for bugs, regressions and missing tests, or pick one of the prompt
-presets. Choose **Diff + description** to include the changes. **PR URL only**
-sends the link and relies on the agent having access. Tap **Start** to draft
-the review.
+### Ask about an issue, commit or pull request
+
+Open the item and tap **… → Ask AI**. Type a question or choose an editable
+built-in or saved prompt under **Prompt presets**. Tap **Start** to send it.
+ForgeMai attaches the issue and loaded discussion, commit details and patch,
+or PR description and diff. **PR URL only** sends the link and relies on the
+agent having access. Resume a commit chat under **… → Conversations**.
+
+On **Review**, you can also type a question in the bottom field. ForgeMai
+uses your words directly. Choose **… → Draft review with AI** to start with
+the code review prompt. On **Overview**, the sparkles beside a comment
+help edit that comment.
 
 For a linked GitHub.com project, **Checkout** controls where pmai runs.
 
@@ -360,7 +364,7 @@ must have a matching GitHub origin and the host must support workspace Git
 and `run_shell`. Use **… → Open terminal** in the chat to run tests there.
 
 Inspect the result, then tap **Add to review** to append it to the local draft.
-For a task started from **Overview → … → Ask pmai**, **Use as comment** fills the comment field instead.
+For a task started from **Overview → … → Ask AI**, **Use as comment** fills the comment field instead.
 Neither action posts anything. Review drafts are local to the project, request and head commit.
 Tap **Write a review** or **Continue review** to choose a decision and
 write a summary. **Import from gsadv** appends the latest unposted review

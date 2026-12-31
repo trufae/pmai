@@ -45,7 +45,7 @@ struct TicketDetail: View {
   private var closed: Bool { item.state == "closed" }
   private var toggleTitle: String { closed ? "Reopen issue" : "Close issue" }
   private var context: String {
-    ([item.url?.absoluteString ?? project.repo, item.title, item.body] +
+    ([item.conversationKey(in: project), item.title, item.author, item.body] +
       replies.map { "\($0.author): \($0.body)" }).joined(separator: "\n\n")
   }
 
@@ -115,15 +115,10 @@ struct TicketDetail: View {
   }
 
   @ViewBuilder private var ticketActions: some View {
-    if part == 0 && item.board != .advisories {
-      Menu("Ask pmai", systemImage: "sparkles") {
-        if item.board == .issues {
-          Button(Shortcut.review.rawValue) { action = .review }
-        }
-        ForEach([Shortcut.explain, .fix]) { shortcut in
-          Button(shortcut.rawValue) { action = shortcut }
-        }
-      }
+    if item.board == .issues {
+      Button("Ask AI about this issue", systemImage: "bubble.left") { action = .ask }
+    } else if item.board == .pulls && part == 0 {
+      Button("Ask AI about this PR", systemImage: "bubble.left") { action = .ask }
     }
     if let url = item.url ?? ticket.url {
       ShareLink(item: url)

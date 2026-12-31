@@ -342,10 +342,10 @@ struct Changes: View {
   @Environment(Desk.self) private var desk
   let project: Project
   let source: Source
-  private var commit: (id: String, subject: String)? {
+  private var commit: (id: String, subject: String, author: String, message: String)? {
     switch source {
-    case .workspace(_, let entry): entry.map { ($0.id, $0.subject) }
-    case .pullCommit(let entry): (entry.id, entry.subject)
+    case .workspace(_, let entry): entry.map { ($0.id, $0.subject, $0.author, $0.subject) }
+    case .pullCommit(let entry): (entry.id, entry.subject, entry.author, entry.message)
     }
   }
   var repository: WorkspaceGitRepository? = nil
@@ -354,7 +354,8 @@ struct Changes: View {
   @State private var query = ""
   @State private var offline = false
   @State private var failure = ""
-  @State private var task = false
+  @State private var task: Shortcut?
+  @State private var opened: CodingRun?
   @State private var selected: String?
   @State private var line: Int?
 
@@ -383,7 +384,19 @@ struct Changes: View {
       ToolbarItemGroup(placement: .topBarTrailing) {
         if let commit, let url = project.commitURL(commit.id) { ShareLink(item: url) }
         Menu("Workspace actions", systemImage: "ellipsis.circle") {
-          Button("Review with pmai", systemImage: "sparkles") { task = true }
+          if let commit {
+            Button("Ask AI about this commit", systemImage: "bubble.left") { task = .ask }
+              .disabled(changes == nil)
+            let runs = desk.runs.filter { $0.record.project == project.id && $0.record.context == "commit/" + commit.id }
+            if !runs.isEmpty {
+              Menu("Conversations", systemImage: "bubble.left.and.bubble.right") {
+                ForEach(runs) { run in
+                  Button(String(run.record.prompt.prefix(80))) { opened = run }
+                }
+              }
+            }
+          }
+          Button("Review with pmai", systemImage: "sparkles") { task = .review }
             .disabled(changes?.files.isEmpty != false)
           more
         }
@@ -396,8 +409,18 @@ struct Changes: View {
           shareURL: project.fileURL(path, in: repository))
       }
     }
-    .sheet(isPresented: $task) {
-      TaskComposer(project: project, title: commit?.subject ?? "Review changes", source: changes?.patch ?? "", initial: .review)
+    .sheet(item: $opened) { run in
+      TaskComposer(project: project, title: run.record.title, resumed: run)
+    }
+    .sheet(item: $task) { action in
+      let patch = changes?.patch ?? ""
+      if let commit {
+        let reference = [project.repo, commit.id, commit.author, commit.message, patch].joined(separator: "\n\n")
+        TaskComposer(project: project, title: commit.subject, context: "commit/" + commit.id,
+          source: reference, initial: action)
+      } else {
+        TaskComposer(project: project, title: "Review changes", source: patch, initial: action)
+      }
     }
     .task { if !offline && changes == nil { await load(refresh: false) } }
     .offlineIndicator(offline) { await load() }
