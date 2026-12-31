@@ -21,13 +21,33 @@ extension Desk {
   }
 }
 
+extension CodingTask.State {
+  var chatStatus: (label: String, color: Color) {
+    switch self {
+    case .running: ("Running", .green)
+    case .waiting: ("Needs input", .orange)
+    case .failed: ("Failed", .red)
+    case .stopped: ("Stopped", .gray)
+    case .interrupted: ("Interrupted", .gray)
+    case .done, .draft: ("Inactive", .secondary)
+    }
+  }
+}
+
+private enum DockRequest {
+  case open(DockedChat)
+  case retry(DockedChat)
+}
+
 struct ChatDock: View {
   @Environment(Desk.self) private var desk
+  @State private var listing = false
+  @State private var request: DockRequest?
 
   var body: some View {
     if let chat = desk.docked.first {
       HStack(spacing: 0) {
-        Button { open(chat) } label: {
+        Button { stack(chat) } label: {
           HStack(spacing: 10) {
             Image(systemName: "bubble.left.and.bubble.right.fill").foregroundStyle(.tint)
             Text(chat.run.record.title).font(.subheadline.weight(.medium)).lineLimit(1)
@@ -43,18 +63,13 @@ struct ChatDock: View {
           }
           .font(.caption).lineLimit(1)
           .padding(.leading, 14).frame(minHeight: 44).contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityHint("Resume conversation")
+        }.buttonStyle(.plain)
+          .accessibilityHint(desk.docked.count > 1 ? "Show all conversations" : "Resume conversation")
         if desk.docked.count > 1 {
-          Menu {
-            ForEach(desk.docked) { other in
-              Button { open(other) } label: {
-                Text(other.run.record.title)
-                Text(other.project.shortTitle)
-              }
-            }
-          } label: {
-            Text("\(desk.docked.count)").font(.caption.bold()).frame(width: 44, height: 44)
-          }.accessibilityLabel("Minimized conversations")
+          Button { listing = true } label: {
+            Text("\(desk.docked.count)").font(.caption.bold())
+              .frame(width: 44, height: 44).contentShape(Rectangle())
+          }.buttonStyle(.plain).accessibilityLabel("All conversations")
         }
         Button("Remove from dock", systemImage: "xmark") { desk.undock(chat.id) }
           .labelStyle(.iconOnly).font(.caption.bold()).foregroundStyle(.secondary)
@@ -63,11 +78,83 @@ struct ChatDock: View {
       .frame(maxWidth: 640)
       .floatingSurface()
       .padding(.horizontal, 12).padding(.bottom, 4)
+      .sheet(isPresented: $listing, onDismiss: perform) {
+        ChatList {
+          request = .open($0)
+          listing = false
+        } retry: {
+          request = .retry($0)
+          listing = false
+        } done: { listing = false }
+      }
+    }
+  }
+
+  private func stack(_ chat: DockedChat) {
+    if desk.docked.count > 1 { listing = true } else { open(chat) }
+  }
+
+  private func perform() {
+    guard let request else { return }
+    self.request = nil
+    switch request {
+    case .open(let chat): open(chat)
+    case .retry(let chat): desk.retryChat = chat
     }
   }
 
   private func open(_ chat: DockedChat) {
     desk.undock(chat.id)
     desk.reopened = chat
+  }
+}
+
+private struct ChatList: View {
+  @Environment(Desk.self) private var desk
+  let open: (DockedChat) -> Void
+  let retry: (DockedChat) -> Void
+  let done: () -> Void
+
+  var body: some View {
+    NavigationStack {
+      List {
+        ForEach(desk.docked) { chat in
+          let status = desk.conversationStatus(chat.run).chatStatus
+          Button { open(chat) } label: {
+            HStack(spacing: 10) {
+              Circle().fill(status.color).frame(width: 10, height: 10)
+                .accessibilityHidden(true)
+              VStack(alignment: .leading, spacing: 2) {
+                Text(chat.run.record.title).font(.subheadline.weight(.medium)).lineLimit(2)
+                Text(chat.project.shortTitle).font(.caption).foregroundStyle(.secondary)
+              }
+              Spacer(minLength: 8)
+              Text(status.label).font(.caption.weight(.medium)).foregroundStyle(status.color)
+            }
+            .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+          .accessibilityValue(status.label)
+          .accessibilityHint("Opens conversation. Touch and hold to close or retry.")
+          .contextMenu {
+            Button("Retry with preview", systemImage: "arrow.clockwise") { retry(chat) }
+            Button("Close chat", systemImage: "xmark", role: .destructive) { close(chat) }
+          }
+        }
+      }
+      .navigationTitle("Conversations")
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .confirmationAction) { Button("Done") { done() } }
+      }
+    }
+    .presentationDetents([.medium, .large])
+    .presentationDragIndicator(.visible)
+  }
+
+  private func close(_ chat: DockedChat) {
+    if chat.run.busy { chat.run.stop() }
+    desk.undock(chat.id)
+    if desk.docked.isEmpty { done() }
   }
 }

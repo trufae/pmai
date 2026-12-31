@@ -29,6 +29,7 @@ struct DraftAction {
 struct TaskComposer: View {
   let project: Project
   let title: String
+  var initialPrompt = ""
   var context: String? = nil
   var source = ""
   var pull: Ticket? = nil
@@ -153,7 +154,11 @@ struct TaskComposer: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .navigationTitle(reviewingPull ? "PR review" : "New task").navigationBarTitleDisplayMode(.inline)
-        .onAppear { if !reviewingPull, prompt.isEmpty, let initial { prompt = initial.prompt; isolate = initial == .fix } }
+        .onAppear {
+          guard prompt.isEmpty else { return }
+          if !initialPrompt.isEmpty { prompt = initialPrompt }
+          else if !reviewingPull, let initial { prompt = initial.prompt; isolate = initial == .fix }
+        }
         .disabled(busy)
         .interactiveDismissDisabled(busy)
         .toolbar {

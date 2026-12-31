@@ -70,6 +70,7 @@ struct Credentials: Codable {
   var runs: [CodingRun] = []
   var docked: [DockedChat] = []
   var reopened: DockedChat?
+  var retryChat: DockedChat?
   var lastOpenedChat: [UUID: [String: UUID]] = [:]
   @ObservationIgnored private var inputs: [UUID: ConversationInput] = [:]
 
@@ -612,6 +613,10 @@ struct Home: View {
     }
     .sheet(item: $desk.reopened) { chat in
       TaskComposer(project: chat.project, title: chat.run.record.title, resumed: chat.run, onResult: chat.onResult)
+    }
+    .sheet(item: $desk.retryChat) { chat in
+      TaskComposer(project: chat.project, title: chat.run.record.title,
+        initialPrompt: chat.run.record.prompt, context: chat.run.record.context, onResult: chat.onResult)
     }
     .sheet(item: $desk.settings) { settingsPage in
       NavigationStack {
