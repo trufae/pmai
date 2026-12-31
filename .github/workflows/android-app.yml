@@ -6,21 +6,6 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
-  workflow_call:
-    inputs:
-      release:
-        description: Build only the Kotlin app for GitHub release assets
-        type: boolean
-        default: false
-    secrets:
-      PMAI_ANDROID_KEYSTORE_BASE64:
-        required: false
-      PMAI_ANDROID_KEY_ALIAS:
-        required: false
-      PMAI_ANDROID_STORE_PASSWORD:
-        required: false
-      PMAI_ANDROID_KEY_PASSWORD:
-        required: false
 
 concurrency:
   group: android-app-${{ github.event.pull_request.number || github.ref }}
@@ -37,137 +22,17 @@ jobs:
   apk:
     name: GUI (Android) - ${{ matrix.app }}
     runs-on: ubuntu-24.04
-    env:
-      # Cold Gradle builds can be rate limited at Maven Central.
-      PMAI_MAVEN_CENTRAL_URL: https://maven-central.storage-download.googleapis.com/maven2/
     strategy:
       fail-fast: false
       matrix:
-        app: ${{ fromJSON(inputs.release && '["PocketMaiKotlin"]' || '["PocketMaiAndroid", "PocketMaiKotlin"]') }}
+        app: [PocketMaiAndroid, PocketMaiKotlin]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: SwiftyLab/setup-swift@d60245579ea3836a3f2fa65ebbe1e8891d577c76 # v1.14.2
+      - uses: ./.github/actions/build-android
         with:
-          swift-version: swift-${{ env.SWIFT_VERSION }}-RELEASE
-          check-latest: true
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: "21"
-          cache: ${{ matrix.app == 'PocketMaiKotlin' && 'gradle' || '' }}
-          cache-jdk: false
-          cache-dependency-path: |
-            PocketMaiKotlin/**/*.gradle.kts
-            PocketMaiKotlin/gradle.properties
-            PocketMaiKotlin/gradle/wrapper/gradle-wrapper.properties
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
-      - name: Install Android build tools and NDK 30
-        run: |
-          sdkmanager "platforms;android-35" "build-tools;35.0.0" "platforms;android-36" "build-tools;36.0.0"
-          curl -fL -o "$RUNNER_TEMP/android-ndk.zip" https://dl.google.com/android/repository/android-ndk-r30-linux.zip
-          unzip -q "$RUNNER_TEMP/android-ndk.zip" -d "$RUNNER_TEMP"
-          echo "ANDROID_NDK_HOME=$RUNNER_TEMP/android-ndk-r30" >> "$GITHUB_ENV"
-          echo "ANDROID_NDK_ROOT=$RUNNER_TEMP/android-ndk-r30" >> "$GITHUB_ENV"
-      - name: Install and configure Swift Android SDK
-        run: |
-          swift sdk install \
-            "https://download.swift.org/swift-${SWIFT_VERSION}-release/android-sdk/swift-${SWIFT_VERSION}-RELEASE/swift-${SWIFT_VERSION}-RELEASE_android.artifactbundle.tar.gz" \
-            --checksum 21fb555122a3d801ad943d48df7ebffdd8824de61c25c180bb792d3edaee0b43
-          swiftpm_root="${XDG_CONFIG_HOME:+$XDG_CONFIG_HOME/swiftpm}"
-          bash "${swiftpm_root:-$HOME/.swiftpm}/swift-sdks/swift-${SWIFT_VERSION}-RELEASE_android.artifactbundle/swift-android/scripts/setup-android-sdk.sh"
-      - name: Restore Swift build outputs
-        id: build-cache
-        uses: ./.github/actions/restore-swift-build
-        with:
-          profile: android-ndk30-arm64-release-${{ matrix.app }}
-          package: ${{ matrix.app }}
-          path: |
-            ${{ matrix.app }}/.build
-
-      - name: Restore Android CLI build outputs
-        if: matrix.app == 'PocketMaiKotlin'
-        id: cli-build-cache
-        uses: ./.github/actions/restore-swift-build
-        with:
-          profile: android-ndk30-cli-native-static-osize
-
-      # Avoid Swift Build 6.4's Linux planner crash.
-      - name: Build Android arm64 release CLI
-        if: matrix.app == 'PocketMaiKotlin'
-        run: |
-          args=(--build-system native --package-path MaiCore -c release --disable-index-store --disable-prefetching
-            --swift-sdk swift-${SWIFT_VERSION}-RELEASE_android
-            --triple aarch64-unknown-linux-android28 --static-swift-stdlib -Xswiftc -Osize)
-          swift build "${args[@]}" --product pmai
-          cp "$(swift build "${args[@]}" --show-bin-path)/pmai" pmai
-
-      - name: Package Android CLI
-        if: matrix.app == 'PocketMaiKotlin'
-        run: |
-          set -eu
-          package="$RUNNER_TEMP/pmai-android-arm64"
-          mkdir -p "$package"
-          cp pmai "$package/pmai"
-          cp "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" "$package/"
-          "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" -x "$package/pmai"
-          (cd "$package" && zip -9 "$GITHUB_WORKSPACE/pmai-android-arm64.zip" pmai libc++_shared.so)
-          unzip -l pmai-android-arm64.zip
-
-      - name: Upload Android CLI artifact
-        if: matrix.app == 'PocketMaiKotlin'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: pmai-android-arm64
-          path: pmai-android-arm64.zip
-          if-no-files-found: error
-
-      - name: Save Android CLI build outputs
-        if: ${{ !cancelled() && matrix.app == 'PocketMaiKotlin' && github.ref == 'refs/heads/main' && steps.cli-build-cache.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: MaiCore/.build
-          key: ${{ steps.cli-build-cache.outputs.cache-primary-key }}
-      - name: Build Swift Android preview APK (arm64-v8a)
-        if: matrix.app == 'PocketMaiAndroid'
-        env:
-          ANDROID_ABIS: "arm64-v8a"
-        run: make -C PocketMaiAndroid release
-      - name: Build PocketMai Android APK (arm64-v8a)
-        if: matrix.app == 'PocketMaiKotlin'
-        env:
-          ANDROID_ABIS: "arm64-v8a"
-          PMAI_ANDROID_KEYSTORE_BASE64: ${{ (github.ref == 'refs/heads/main' || (inputs.release && startsWith(github.ref, 'refs/tags/'))) && secrets.PMAI_ANDROID_KEYSTORE_BASE64 || '' }}
-          PMAI_ANDROID_KEY_ALIAS: ${{ (github.ref == 'refs/heads/main' || (inputs.release && startsWith(github.ref, 'refs/tags/'))) && secrets.PMAI_ANDROID_KEY_ALIAS || '' }}
-          PMAI_ANDROID_STORE_PASSWORD: ${{ (github.ref == 'refs/heads/main' || (inputs.release && startsWith(github.ref, 'refs/tags/'))) && secrets.PMAI_ANDROID_STORE_PASSWORD || '' }}
-          PMAI_ANDROID_KEY_PASSWORD: ${{ (github.ref == 'refs/heads/main' || (inputs.release && startsWith(github.ref, 'refs/tags/'))) && secrets.PMAI_ANDROID_KEY_PASSWORD || '' }}
-          PMAI_ANDROID_CERT_SHA256: ${{ (github.ref == 'refs/heads/main' || (inputs.release && startsWith(github.ref, 'refs/tags/'))) && vars.PMAI_ANDROID_CERT_SHA256 || '' }}
-        run: make -C PocketMaiKotlin release
-      - name: Name Android APK artifacts
-        run: |
-          mkdir -p "$RUNNER_TEMP/android-artifacts"
-          if [ "${{ matrix.app }}" = PocketMaiAndroid ]; then
-            cp PocketMaiAndroid/app/build/outputs/apk/release/app-release-unsigned.apk \
-              "$RUNNER_TEMP/android-artifacts/PocketMai-Android-pureswift-release.apk"
-          else
-            cp PocketMaiKotlin/app/build/outputs/apk/release/app-release.apk \
-              "$RUNNER_TEMP/android-artifacts/PocketMai-Android.apk"
-          fi
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: matrix.app == 'PocketMaiAndroid'
-        with:
-          name: PocketMai-Android-pureswift-release
-          path: ${{ runner.temp }}/android-artifacts/PocketMai-Android-pureswift-release.apk
-          if-no-files-found: error
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: matrix.app == 'PocketMaiKotlin'
-        with:
-          name: PocketMai-Android-release
-          path: ${{ runner.temp }}/android-artifacts/PocketMai-Android.apk
-          if-no-files-found: error
-      - name: Save Android GUI build outputs
-        if: ${{ !cancelled() && github.ref == 'refs/heads/main' && steps.build-cache.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ matrix.app }}/.build
-          key: ${{ steps.build-cache.outputs.cache-primary-key }}
+          app: ${{ matrix.app }}
+          keystore-base64: ${{ matrix.app == 'PocketMaiKotlin' && github.ref == 'refs/heads/main' && secrets.PMAI_ANDROID_KEYSTORE_BASE64 || '' }}
+          key-alias: ${{ matrix.app == 'PocketMaiKotlin' && github.ref == 'refs/heads/main' && secrets.PMAI_ANDROID_KEY_ALIAS || '' }}
+          store-password: ${{ matrix.app == 'PocketMaiKotlin' && github.ref == 'refs/heads/main' && secrets.PMAI_ANDROID_STORE_PASSWORD || '' }}
+          key-password: ${{ matrix.app == 'PocketMaiKotlin' && github.ref == 'refs/heads/main' && secrets.PMAI_ANDROID_KEY_PASSWORD || '' }}
+          cert-sha256: ${{ matrix.app == 'PocketMaiKotlin' && github.ref == 'refs/heads/main' && vars.PMAI_ANDROID_CERT_SHA256 || '' }}

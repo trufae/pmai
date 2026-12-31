@@ -146,14 +146,25 @@ jobs:
 
   android-app:
     name: GUI (Android)
-    uses: ./.github/workflows/android-app.yml
-    with:
-      release: true
-    secrets:
-      PMAI_ANDROID_KEYSTORE_BASE64: ${{ secrets.PMAI_ANDROID_KEYSTORE_BASE64 }}
-      PMAI_ANDROID_KEY_ALIAS: ${{ secrets.PMAI_ANDROID_KEY_ALIAS }}
-      PMAI_ANDROID_STORE_PASSWORD: ${{ secrets.PMAI_ANDROID_STORE_PASSWORD }}
-      PMAI_ANDROID_KEY_PASSWORD: ${{ secrets.PMAI_ANDROID_KEY_PASSWORD }}
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: android-app-${{ github.ref }}
+      cancel-in-progress: true
+    env:
+      PMAI_NO_MLX: "1"
+      PMAI_FORWIROH_PLATFORM: native
+      # Cold Gradle builds can be rate limited at Maven Central.
+      PMAI_MAVEN_CENTRAL_URL: https://maven-central.storage-download.googleapis.com/maven2/
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/build-android
+        with:
+          app: PocketMaiKotlin
+          keystore-base64: ${{ startsWith(github.ref, 'refs/tags/') && secrets.PMAI_ANDROID_KEYSTORE_BASE64 || '' }}
+          key-alias: ${{ startsWith(github.ref, 'refs/tags/') && secrets.PMAI_ANDROID_KEY_ALIAS || '' }}
+          store-password: ${{ startsWith(github.ref, 'refs/tags/') && secrets.PMAI_ANDROID_STORE_PASSWORD || '' }}
+          key-password: ${{ startsWith(github.ref, 'refs/tags/') && secrets.PMAI_ANDROID_KEY_PASSWORD || '' }}
+          cert-sha256: ${{ startsWith(github.ref, 'refs/tags/') && vars.PMAI_ANDROID_CERT_SHA256 || '' }}
 
   release:
     name: Prepare draft release
