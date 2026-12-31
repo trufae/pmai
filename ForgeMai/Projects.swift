@@ -162,6 +162,13 @@ struct SettingsView: View {
     }
   }
 
+  private var appVersion: String {
+    let info = Bundle.main.infoDictionary
+    let version = info?["CFBundleShortVersionString"] as? String ?? "—"
+    guard let build = info?["CFBundleVersion"] as? String else { return version }
+    return "\(version) (\(build))"
+  }
+
   private var preferences: some View {
     List {
       Section {
@@ -194,6 +201,11 @@ struct SettingsView: View {
             .font(.footnote).foregroundStyle(.secondary)
         }
       }
+      Section("Versions") {
+        LabeledContent("ForgeMai", value: appVersion)
+        LabeledContent("MaiCore", value: MaiCoreRelease.version)
+        LabeledContent("Forwiroh", value: ForwirohRemote.version)
+      }.textSelection(.enabled)
       privacyPolicy
     }
   }

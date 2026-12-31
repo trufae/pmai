@@ -8,6 +8,9 @@ Device builds need a signing team and a provisioning profile for
 
 ## Release ForgeMai
 
+**Settings → App → Versions** shows the installed ForgeMai version and
+build number alongside the bundled MaiCore and Forwiroh versions.
+
 ForgeMai uses its own version and build number in `sys/ForgeMai.xcconfig`.
 Read it with `./version.sh --forgemai`. To set a specific version and
 increment only its build number, use `./version.sh --forgemai X.Y.Z`.

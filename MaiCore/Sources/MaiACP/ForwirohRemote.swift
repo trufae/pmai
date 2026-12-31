@@ -79,6 +79,7 @@ public struct ForwirohPeerSummary: Sendable {
   /// Servers use a separate instance/state directory so client trust never grants hosting access.
   public actor ForwirohRemote {
     public static let shared = ForwirohRemote(directory: defaultDirectory)
+    public static var version: String { Forwiroh.version }
     private var directory: URL
     private var identity: Data?
     private var core: Forwiroh?
