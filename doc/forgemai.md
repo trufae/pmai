@@ -295,8 +295,9 @@ red counts show lines added and removed in the list and the PR title bar.
 Activity indicators show linked pmai conversations running or waiting for
 input. Local activity updates immediately. While Repository is visible, ForgeMai
 checks the host once a minute for activity on linked sessions known to
-this device. Open a conversation from **Overview** or **Review**. Touch and hold a
-pull request to preview the description, edit its title or manage labels.
+this device. Open the **Review** tab to resume a PR conversation. Issue
+conversations appear below the discussion. Touch and hold a pull request
+to preview the description, edit its title or manage labels.
 
 Open a pull request to see the Markdown description followed by commits,
 comments, reviews and inline feedback in date order. Tap a short commit ID
@@ -356,7 +357,7 @@ must have a matching GitHub origin and the host must support workspace Git
 and `run_shell`. Use **… → Open terminal** in the chat to run tests there.
 
 Inspect the result, then tap **Add to review** to append it to the local draft.
-In conversations opened from **Overview**, **Use as comment** fills the comment field instead.
+For a task started from **Overview → … → Ask pmai**, **Use as comment** fills the comment field instead.
 Neither action posts anything. Review drafts are local to the project, request and head commit.
 Tap **Write a review** or **Continue review** to choose a decision and
 write a summary. **Import from gsadv** appends the latest unposted review

@@ -179,7 +179,7 @@ struct TicketDetail: View {
           }.id(revision)
           if let next { Button("More comments") { Task { await load(next) } } }
         }
-        if item.board != .advisories {
+        if item.board == .issues {
           TicketConversations(project: project, item: item, use: commentDraft)
         }
       }
