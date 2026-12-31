@@ -114,7 +114,7 @@ enum SimulatorPreview {
         data = #"[{"id":11,"user":{"login":"sam"},"body":"Could we test **empty files** too?"}]"#
       case "42":
         data = request.value(forHTTPHeaderField: "Accept") == "application/vnd.github.diff"
-          ? SimulatorPreview.diff : ###"{"number":42,"created_at":"\###(Date.now.addingTimeInterval(-0).ISO8601Format())","node_id":"preview42","draft":false,"base":{"ref":"main"},"comments":3,"review_comments":1,"html_url":"https://github.com/example/editor/pull/42","additions":8,"deletions":2,"title":"Keep the cursor visible when switching files","state":"open","user":{"login":"alex"},"body":"## Changes\n\nRestore the **cursor** when reopening a file.\n\n- Save each position\n- Clamp to `file.length`","head":{"sha":"abc1234567890123456789012345678901234567"}}"###
+          ? SimulatorPreview.diff : ###"{"number":42,"commits":1,"created_at":"\###(Date.now.addingTimeInterval(-0).ISO8601Format())","node_id":"preview42","draft":false,"base":{"ref":"main"},"comments":3,"review_comments":1,"html_url":"https://github.com/example/editor/pull/42","additions":8,"deletions":2,"title":"Keep the cursor visible when switching files","state":"open","user":{"login":"alex"},"body":"## Changes\n\nRestore the **cursor** when reopening a file.\n\n- Save each position\n- Clamp to `file.length`","head":{"sha":"abc1234567890123456789012345678901234567"}}"###
       default: data = "[]"
       }
       client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: 200,

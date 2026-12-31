@@ -432,7 +432,13 @@ struct PullTitle: View {
 
   var body: some View {
     HStack(spacing: 10) {
-      Text("#" + number).font(.headline)
+      VStack(spacing: 0) {
+        Text("#" + number).font(.headline)
+        if let count = item?.commitCount {
+          Text(count == 1 ? "1 commit" : "\(count) commits")
+            .font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+        }
+      }
       if let item { TicketStatus(item: item) }
       if let counts { counts.badge }
     }.lineLimit(1).minimumScaleFactor(0.75)

@@ -59,6 +59,7 @@ public struct Ticket: Identifiable, Hashable, Codable, Sendable {
   public var postedAt: Date? { publishedAt ?? createdAt.flatMap(RepositoryActivity.date) }
   public let updatedAt: String?
   public let comments: Int?
+  public let commitCount: Int?
   public let additions: Int?
   public let deletions: Int?
 }
@@ -372,6 +373,7 @@ public struct Forge: Sendable {
       comments: (row[gitlab ? "user_notes_count" : "comments"] as? Int).map {
         $0 + (board == .pulls && kind == .github ? row["review_comments"] as? Int ?? 0 : 0)
       },
+      commitCount: board == .pulls ? row["commits"] as? Int : nil,
       additions: row["additions"] as? Int, deletions: row["deletions"] as? Int)
   }
 

@@ -137,7 +137,7 @@ private final class Fixture: URLProtocol {
     case "https://api.github.com/repos/a/b/pulls/7/commits?page=1&per_page=30":
       body = #"[{"sha":"abc","author":null,"commit":{"message":"Fix crash\n\nDetails","author":{"name":"Sam"},"committer":{"date":"2026-01-03T00:00:00Z"}}}]"#
     case "https://api.github.com/repos/a/b/pulls/7" where request.httpMethod == "PATCH":
-      body = #"{"number":7,"title":"Updated","body":"New description","additions":14,"deletions":3}"#
+      body = #"{"number":7,"title":"Updated","body":"New description","commits":312,"additions":14,"deletions":3}"#
     case "https://api.github.com/repos/a/b/pulls/7":
       body = #"{"number":7,"title":"New","head":{"sha":"def"}}"#
     case "https://api.github.com/repos/a/b/issues?state=open&page=1&per_page=30":
@@ -189,6 +189,7 @@ private func fixture(_ kind: ForgeKind, project: String = "a/b") throws -> Forge
   let item = try forge.ticket(["number": 7, "title": "New"], board: .pulls)
   let updated = try await forge.renamePull(item, title: "Updated")
   #expect(updated.title == "Updated")
+  #expect(item.commitCount == nil && updated.commitCount == 312)
   #expect(updated.additions == 14 && updated.deletions == 3)
   await #expect(throws: ForgeError.edited) { _ = try await forge.renamePull(updated, title: "Again") }
 }
