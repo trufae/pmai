@@ -64,11 +64,13 @@ struct TaskComposer: View {
             }
           }
       } else if chat {
-        VStack(alignment: .leading, spacing: 12) {
-          Label(project.hostName, systemImage: "desktopcomputer").font(.headline)
-          Text(project.cwd).font(.caption.monospaced()).foregroundStyle(.secondary)
-          if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
-          Spacer()
+        ScrollView {
+          VStack(alignment: .leading, spacing: 12) {
+            modelPicker.buttonStyle(.bordered)
+            Label(project.hostName, systemImage: "desktopcomputer").font(.headline)
+            Text(project.cwd).font(.caption.monospaced()).foregroundStyle(.secondary)
+            if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
+          }.frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding()
         .safeAreaInset(edge: .bottom) {
@@ -123,6 +125,7 @@ struct TaskComposer: View {
               DraftDestination(project: project, provider: $providerID)
             }
             if providerID.isEmpty && !project.hostName.isEmpty {
+              modelPicker
               if desk.profiles.isEmpty {
                 Label(project.hostName, systemImage: "desktopcomputer").font(.subheadline)
               }
@@ -183,6 +186,15 @@ struct TaskComposer: View {
     .onDisappear {
       guard !finished, let run = active ?? resumed else { return }
       desk.minimize(DockedChat(project: project, run: run, onResult: onResult))
+    }
+  }
+
+  private var modelPicker: some View {
+    Button {
+      draft.showingSettings = true
+    } label: {
+      Label("Provider, model and effort", systemImage: "slider.horizontal.3")
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
     }
   }
 

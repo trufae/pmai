@@ -220,6 +220,7 @@ struct ChatSettings: View {
 @Observable @MainActor final class ChatDraft {
   let id = UUID()
   var sessionID: String?
+  var showingSettings = false
   var options: [RemoteSessionOption] = []
   var settings = CodingSettings()
   var models: [String: String] = [:]
@@ -341,12 +342,17 @@ struct ChatControls: View {
     return labels.isEmpty ? (fallbackSummary ?? "Chat settings") : labels.joined(separator: " · ")
   }
 
+  private var presented: Binding<Bool> {
+    guard let draft else { return $showing }
+    return Binding(get: { draft.showingSettings }, set: { draft.showingSettings = $0 })
+  }
+
   var body: some View {
-    Button { showing = true } label: {
+    Button { presented.wrappedValue = true } label: {
       ChatTitle(title: title, summary: summary)
     }
     .buttonStyle(.plain)
-    .sheet(isPresented: $showing) {
+    .sheet(isPresented: presented) {
       ChatSettings(project: project, cwd: cwd, runID: runID, sessionID: sessionID,
         draft: draft, toolsDisabled: toolsDisabled, running: running, options: options, configured: configured)
     }

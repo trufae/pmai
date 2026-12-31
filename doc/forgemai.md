@@ -433,8 +433,9 @@ On hosts that support live input, send another message while a tool runs.
 If another device controls the turn, you can draft a reply and send it
 when that turn ends.
 
-Tap the title to open **Chat settings** before starting a chat, task,
-PR review or writing request, or between replies. The title shows the
+Tap **Provider, model and effort** before sending your first message,
+starting a task or running a PR review. You can also tap the title to
+open **Chat settings**, including for writing requests and follow-ups. The title shows the
 provider and model when the host supports previewing defaults. Opening
 settings starts or resumes a remote session without sending your draft.
 The host can keep an empty conversation if you cancel or run in a new
