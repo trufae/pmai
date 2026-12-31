@@ -76,6 +76,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		AC000000000000000000000C /* ForgeMai.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = ForgeMai.xcconfig; path = sys/ForgeMai.xcconfig; sourceTree = "<group>"; };
 		A00000000000000000000007 /* PocketMai.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = PocketMai.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		AC0000000000000000000002 /* ForgeMai.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ForgeMai.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		B00000000000000000000002 /* PocketMaiTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = PocketMaiTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -232,6 +233,7 @@
 			children = (
 				A0000000000000000000000B /* PocketMai */,
 				AC0000000000000000000003 /* ForgeMai */,
+				AC000000000000000000000C /* ForgeMai.xcconfig */,
 				F10000000000000000000006 /* MaiMac */,
 				F10000000000000000000005 /* Mac sources */,
 				A0000000000000000000000D /* Shared */,
@@ -803,11 +805,11 @@
 		};
 		AC000000000000000000000A /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = AC000000000000000000000C /* ForgeMai.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = ForgeMai/ForgeMai.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 162;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_NSCameraUsageDescription = "ForgeMai uses the camera to scan pmai connection QR codes.";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Connect to your pmai workstations.";
@@ -815,7 +817,6 @@
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight UIInterfaceOrientationPortraitUpsideDown";
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
-				MARKETING_VERSION = 1.17.20;
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.trufae.forgemai;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -827,11 +828,11 @@
 		};
 		AC000000000000000000000B /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = AC000000000000000000000C /* ForgeMai.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = ForgeMai/ForgeMai.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 162;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_NSCameraUsageDescription = "ForgeMai uses the camera to scan pmai connection QR codes.";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Connect to your pmai workstations.";
@@ -839,7 +840,6 @@
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight UIInterfaceOrientationPortraitUpsideDown";
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
-				MARKETING_VERSION = 1.17.20;
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.trufae.forgemai;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;

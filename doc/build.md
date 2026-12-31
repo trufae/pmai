@@ -115,6 +115,8 @@ keep updating; they omit native plugin loading.
 
 ### Release checklist
 
+For the independent ForgeMai app, see [Release ForgeMai](forgemai.md#release-forgemai).
+
 Use the Apple silicon build Mac with Xcode, Metal, and `gh` authenticated
 for Actions read and release write access. For a big release, sign in to
 Xcode with access to PocketMai signing and App Store Connect. Run the

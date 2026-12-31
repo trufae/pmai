@@ -6,6 +6,30 @@ and run it. For an unsigned simulator build use `make build SCHEME=ForgeMai`.
 Device builds need a signing team and a provisioning profile for
 `io.github.trufae.forgemai` with the `group.io.github.trufae.mai` App Group.
 
+## Release ForgeMai
+
+ForgeMai uses its own version and build number in `sys/ForgeMai.xcconfig`.
+PocketMai's `version.sh` leaves them unchanged. Start on clean main synced
+with origin, with `gh` authenticated and Xcode set up for signing and App
+Store Connect. Preview either command by adding `--dry-run` before the mode.
+
+| Command | Change from A.B.C |
+| --- | --- |
+| `bash sys/release-forgemai.sh small` | Increment C |
+| `bash sys/release-forgemai.sh big` | Increment B and reset C to zero |
+
+Both commands check main CI and Android, build the ForgeMai simulator app,
+increment the build number, commit the version and verify a local iOS archive.
+They push main and the `forgemai-X.Y.Z` tag together and upload to App Store
+Connect. These tags skip the numeric GitHub release workflow. Submit for
+App Review separately.
+
+If archiving fails before tagging, the version commit stays local. Resolve
+the signing or build issue before tagging and pushing that commit. If the
+upload fails after pushing, check whether App Store Connect received the build.
+If missing, run `bash sys/release-forgemai.sh resume` from the clean pushed
+tag to rebuild and upload without another bump.
+
 ## Switch between views
 
 Swipe left or right within **Repository** to switch queues and within **Code**

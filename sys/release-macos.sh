@@ -2,10 +2,9 @@
 # Run from the Apple silicon release Mac. See doc/build.md for recovery.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-repo=trufae/pmai
+source sys/release-common.sh
 project=PocketMai.xcodeproj/project.pbxproj
 cli=MaiCore/Sources/MaiCLI/MaiCLI.swift
-die() { echo "$*" >&2; exit 1; }
 usage() {
   echo "Usage: bash sys/release-macos.sh [--dry-run] small|big|resume|TAG"
   echo "small bumps C, big bumps B and uploads PocketMai to App Store Connect."
@@ -34,51 +33,15 @@ echo "$mode release $tag (App Store Connect upload: $ios)"
 if $dry; then exit 0; fi
 
 [[ $(uname -sm) == "Darwin arm64" ]] || die "Use an Apple silicon Mac."
-export GH_REPO=$repo
 unset PMAI_NO_MLX PMAI_TEST_PROFILE
 check_tree() {
-  local changes current
-  changes=$(git status --porcelain)
-  current=$(git rev-parse HEAD)
-  [[ -z "$changes" && "$current" == "$head" ]] || die "Expected clean checkout of $head."
+  check_checkout
   grep -Fq "static let version = \"$version\"" "$cli" || die "CLI and project versions disagree."
-}
-
-# A missing run can mean GitHub hasn't registered the push yet. Never
-# substitute the latest green run from another commit.
-wait_run() {
-  local workflow=$1 ref=$2 run status url deadline=$((SECONDS + 7200))
-  echo "Waiting for $workflow on $ref at $head"
-  while (( SECONDS < deadline )); do
-    run=$(gh run list --workflow "$workflow" --commit "$head" --event push \
-      --json headBranch,status,conclusion,url \
-      --jq "map(select(.headBranch == \"$ref\"))[0]"' | select(. != null) |
-        [if .status == "completed" then .conclusion else .status end, .url] | join(" ")')
-    read -r status url <<< "$run"
-    case "$status" in
-      success) echo "$workflow passed $url"; return ;;
-      ''|queued|in_progress|requested|waiting|pending) sleep 20 ;;
-      *) die "$workflow: $run. Resolve the failed run before continuing." ;;
-    esac
-  done
-  die "Timed out waiting for $workflow at $head."
-}
-
-check_main() {
-  local remote
-  remote=$(git ls-remote origin refs/heads/main "refs/tags/$tag")
-  [[ "$remote" == "$head"$'\t'refs/heads/main ]] || die "Sync main with origin and check that tag $tag is unused."
-  if git show-ref --verify --quiet "refs/tags/$tag"; then die "Local tag $tag already exists."; fi
-  [[ $(git branch --show-current) == main ]] || die "Start on main."
-  check_tree
 }
 
 head=$(git rev-parse HEAD)
 check_tree
-case "$(git remote get-url --push origin)" in
-  git@github.com:$repo.git|https://github.com/$repo.git|https://github.com/$repo) ;;
-  *) die "Expected origin to push to github.com/$repo." ;;
-esac
+check_origin
 if [[ $mode == small || $mode == big ]]; then
   check_main
   python3 sys/build-mlx-metal.py --ensure-toolchain
@@ -96,12 +59,6 @@ else
   python3 sys/build-mlx-metal.py --ensure-toolchain
 fi
 
-check_tag() {
-  local local_commit remote
-  local_commit=$(git rev-parse "refs/tags/$tag^{commit}")
-  remote=$(gh api "repos/$repo/commits/$tag" --jq .sha)
-  [[ "$local_commit" == "$head" && "$remote" == "$head" ]] || die "Expected local and remote tag $tag at $head."
-}
 check_draft() {
   local draft
   check_tag
@@ -153,16 +110,7 @@ build_mac() (
 )
 build_mac
 if $ios; then
-  archive="$out/PocketMai.xcarchive"
-  xcodebuild -project PocketMai.xcodeproj -scheme PocketMai -configuration Release \
-    -destination 'generic/platform=iOS' -allowProvisioningUpdates -archivePath "$archive" archive
-  cat > "$out/ExportOptions.plist" <<'PLIST'
-<plist version="1.0"><dict>
-  <key>method</key><string>app-store-connect</string>
-  <key>destination</key><string>upload</string>
-  <key>manageAppVersionAndBuildNumber</key><false/>
-</dict></plist>
-PLIST
+  archive_ios PocketMai "$out"
 fi
 
 wait_run release.yml "$tag"
@@ -193,7 +141,5 @@ if [[ $mode == draft ]]; then
 fi
 gh release edit "$tag" --draft=false
 if $ios; then
-  echo "GitHub release published. Uploading $archive to App Store Connect."
-  xcodebuild -exportArchive -allowProvisioningUpdates -archivePath "$archive" \
-    -exportPath "$out/export" -exportOptionsPlist "$out/ExportOptions.plist"
+  upload_ios PocketMai "$out"
 fi
