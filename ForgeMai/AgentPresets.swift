@@ -17,6 +17,7 @@ struct AgentPreset: Identifiable, Codable {
       Find related bugs, missing tests and small follow-ups. Separate blockers from optional improvements. \
       Cite the evidence and avoid duplicating work already discussed. Do not edit or publish.
       """),
+    AgentPreset(name: "Plan only", prompt: Shortcut.plan.prompt),
   ]
 }
 

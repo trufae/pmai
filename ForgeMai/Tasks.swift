@@ -6,15 +6,18 @@ import SwiftUI
 import MaiUI
 
 enum Shortcut: String, CaseIterable, Identifiable {
-  case ask = "Blank message", review = "Review", simplify = "Simplify", tests = "Check tests", fix = "Implement", explain = "Explain"
+  case ask = "Blank message", discuss = "Discuss", plan = "Plan only"
+  case review = "Review", simplify = "Simplify", tests = "Check tests", fix = "Implement", explain = "Explain"
   var id: String { rawValue }
   var prompt: String {
     switch self {
     case .ask: ""
-    case .review: "Draft a short, colloquial code review. Focus on correctness, regressions, performance and missing tests. Cite files and lines. If ready, say so. Do not edit or publish."
+    case .discuss: "Explain the goal, what is known and what is unclear. Ask me about decisions that affect the approach. Do not edit files, change branches, publish or update the to-do."
+    case .plan: "Inspect the relevant code without making changes. Propose a short plan, risks, tests and whether to use a separate worktree. Stop and wait for approval."
+    case .review: "Draft a short, colloquial code review. Focus on correctness, regressions, performance and missing tests. Cite files and lines. Separate blockers from follow-ups. If ready, say so. Do not edit or publish."
     case .simplify: "Suggest a smaller, clearer patch. Minimize allocations and duplicated code. Show the proposed diff without modifying the checkout."
-    case .tests: "Run the smallest relevant test suite in this checkout and report the commands, results and any gaps. Do not push."
-    case .fix: "Implement the requested change in this checkout with a minimal patch. Test it and summarize the diff. Leave the changes uncommitted."
+    case .tests: "Run the smallest relevant test suite in this checkout. Report the commands, results and gaps. Do not fix failures, edit files or push."
+    case .fix: "If the scope is unclear, ask before editing. Otherwise implement the requested change in this checkout with a minimal patch. Test it and summarize the diff. Do not commit, push or mark the to-do complete."
     case .explain: "Explain the relevant code and its tradeoffs concisely. Do not modify the checkout."
     }
   }
@@ -40,7 +43,7 @@ struct TaskComposer: View {
   var onResult: DraftAction? = nil
   @Environment(Desk.self) private var desk
   @Environment(\.dismiss) private var dismiss
-  private var composerTitle: String { context == nil ? "New task" : "Ask AI" }
+  private var composerTitle: String { context == nil ? "New chat" : "Ask AI" }
   @State private var initialized = false
   @State private var prompt = ""
   @State private var isolate = false
@@ -95,7 +98,7 @@ struct TaskComposer: View {
             HStack {
               Menu {
                 ForEach(Shortcut.allCases) { action in
-                  Button(action.rawValue) { prompt = action.prompt; isolate = action == .fix }
+                  Button(action.rawValue) { choose(action) }
                 }
                 if !custom.isEmpty { Button("Custom") { prompt = custom; isolate = false } }
                 if !desk.prompts.isEmpty {
@@ -112,7 +115,7 @@ struct TaskComposer: View {
               Spacer()
               EditorAI(project: project, field: "Task", text: $prompt).labelStyle(.iconOnly)
             }.buttonStyle(.borderless)
-            TextField(context == nil ? "Describe a coding task" : "Ask a question or choose a prompt",
+            TextField("Ask a question or choose a prompt",
               text: $prompt, axis: .vertical)
               .lineLimit(4...12).frame(maxWidth: .infinity, alignment: .leading)
             if let pull {
@@ -169,8 +172,7 @@ struct TaskComposer: View {
           } else if initial == .ask && resourcePrompt.hasPrefix("/") {
             prompt = desk.prompts[String(resourcePrompt.dropFirst())] ?? ""
           } else if let action = initial == .ask ? Shortcut(rawValue: resourcePrompt) : initial {
-            prompt = action.prompt
-            isolate = action == .fix
+            choose(action)
           }
         }
         .disabled(busy)
@@ -182,12 +184,12 @@ struct TaskComposer: View {
               .disabled(busy)
           }
           ToolbarItem(placement: .confirmationAction) {
-            Button(busy ? "Starting…" : context == nil ? "Run" : "Start") {
+            Button(busy ? "Starting…" : providerID.isEmpty ? "Start chat" : "Draft") {
               if canPreparePull && checkout == .branch { confirmSwitch = true }
               else { start() }
             }
               .confirmationDialog("Switch \(project.cwd) to a new PR branch?", isPresented: $confirmSwitch, titleVisibility: .visible) {
-                Button("Switch branch and run") { start() }
+                Button("Switch branch and start chat") { start() }
               }
               .disabled(busy || prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
                 (providerID.isEmpty && project.hostName.isEmpty))
@@ -200,6 +202,12 @@ struct TaskComposer: View {
       guard !finished, let run = active ?? resumed else { return }
       desk.minimize(DockedChat(project: project, run: run, onResult: onResult))
     }
+  }
+
+  private func choose(_ action: Shortcut) {
+    prompt = action.prompt
+    isolate = action == .fix
+    if canPreparePull { checkout = isolate ? .worktree : .current }
   }
 
   private var modelPicker: some View {
@@ -327,7 +335,14 @@ struct Tasks: View {
   @Environment(Desk.self) private var desk
   @State private var filter = ""
   @State private var todo = ""
-  @State private var todos: ACPWorkspaceTodos?
+  @Binding var todos: ACPWorkspaceTodos?
+  @Binding var adding: Bool
+  private struct Topic: Identifiable {
+    let id = UUID()
+    let title: String
+    let action: Shortcut
+  }
+  @State private var pending: Topic?
   @State private var deletion: ACPWorkspaceTodoRequest?
   @State private var todoError = ""
   @State private var offline = false
@@ -337,75 +352,54 @@ struct Tasks: View {
 
   var body: some View {
     List {
-      let runs = desk.runs.filter { $0.record.project == project.id && !$0.record.prompt.isEmpty &&
-        (filter.isEmpty || $0.record.title.localizedCaseInsensitiveContains(filter)) }
-      if filter.isEmpty && project.hostName.isEmpty && desk.profiles.isEmpty {
-        LinkMachine(project: project)
-          .frame(maxWidth: .infinity).listRowSeparator(.hidden)
-      }
-      if !filter.isEmpty && runs.isEmpty && !reading && !offline &&
-        todos?.items.contains(where: { $0.title.localizedCaseInsensitiveContains(filter) }) != true {
-        ContentUnavailableView.search(text: filter).listRowSeparator(.hidden)
-      }
-      Section {
-        ForEach(runs) { run in
-          NavigationLink { RunDetail(project: project, run: run) } label: {
-            VStack(alignment: .leading, spacing: 5) {
-              Text(run.record.title).font(.headline).lineLimit(2)
-              HStack {
-                RunStatus(state: desk.conversationStatus(run)).foregroundStyle(.secondary)
-                Spacer()
-                RelativeTime(date: run.record.updated)
-              }.font(.caption)
-            }
-          }
-          .swipeActions { runAction(run) }
-          .contextMenu {
-            Button("Copy prompt", systemImage: "doc.on.doc") { UIPasteboard.general.string = run.record.prompt }
-            if !run.record.result.isEmpty {
-              Button("Copy result", systemImage: "doc.on.clipboard") { UIPasteboard.general.string = run.record.result }
-            }
-            Divider()
-            runAction(run)
-          }
-        }
-      }
-      if !project.hostName.isEmpty {
+      if project.hostName.isEmpty {
+        LinkMachine(project: project).listRowSeparator(.hidden)
+      } else {
         Section {
           if let todos {
-            ForEach(Array(todos.items.enumerated()).filter {
+            let matches = todos.items.enumerated().filter {
               filter.isEmpty || $0.element.title.localizedCaseInsensitiveContains(filter)
-            }, id: \.element.id) { index, item in
+            }
+            if matches.isEmpty && !reading && !offline && todoError.isEmpty {
+              if filter.isEmpty {
+                ContentUnavailableView("No project to-dos", systemImage: "checklist")
+              } else { ContentUnavailableView.search(text: filter) }
+            }
+            ForEach(matches, id: \.element.id) { index, item in
               let toggle = ACPWorkspaceTodoRequest(.setDone, index: index, isDone: !item.isDone, revision: todos.revision)
               let remove = ACPWorkspaceTodoRequest(.delete, index: index, revision: todos.revision)
               HStack {
-                Button(item.title, systemImage: item.isDone ? "checkmark.circle.fill" : "circle") {
-                  update(toggle)
-                }.buttonStyle(.plain).disabled(!todos.canEdit)
-                Spacer()
-                Button("Run", systemImage: "play.fill") { filter = ""; pending = item.title }
-                  .labelStyle(.iconOnly).buttonStyle(.borderless)
+                Button(item.isDone ? "Mark incomplete" : "Mark complete",
+                  systemImage: item.isDone ? "checkmark.circle.fill" : "circle") { update(toggle) }
+                  .labelStyle(.iconOnly).buttonStyle(.borderless).disabled(!todos.canEdit)
+                  .accessibilityValue(item.title)
+                Button {
+                  pending = Topic(title: item.title, action: .discuss)
+                } label: {
+                  HStack {
+                    Text(verbatim: item.title).strikethrough(item.isDone)
+                    Spacer()
+                    Image(systemName: "bubble.left").foregroundStyle(.secondary)
+                  }.frame(minHeight: 44).contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityHint("Start a chat about this to-do")
               }
               .contentShape(Rectangle())
               .swipeActions {
                 if todos.canEdit { deleteTodo(remove) }
               }
               .contextMenu {
-                Button("Run", systemImage: "play.fill") { filter = ""; pending = item.title }
+                Button("Start chat", systemImage: "bubble.left") { pending = Topic(title: item.title, action: .discuss) }
+                Button("Plan only", systemImage: "list.bullet") { pending = Topic(title: item.title, action: .plan) }
+                Button("Implement in new worktree…", systemImage: "arrow.triangle.branch") {
+                  pending = Topic(title: item.title, action: .fix)
+                }
+                Divider()
                 Button("Copy title", systemImage: "doc.on.doc") { UIPasteboard.general.string = item.title }
                 if todos.canEdit {
                   Button(item.isDone ? "Mark incomplete" : "Mark complete",
                     systemImage: item.isDone ? "circle" : "checkmark.circle") { update(toggle) }
                   deleteTodo(remove)
                 }
-              }
-            }
-            if todos.canAdd && filter.isEmpty {
-              HStack {
-                TextField("Add to-do", text: $todo).onSubmit {
-                  if !todo.isEmpty { update(.init(.add, title: todo)) }
-                }
-                EditorAI(project: project, field: "To-do", text: $todo).labelStyle(.iconOnly)
               }
             }
           }
@@ -422,9 +416,30 @@ struct Tasks: View {
       titleVisibility: .visible, presenting: deletion) { request in
         Button("Delete", role: .destructive) { update(request) }
       }
-    .bottomSearch(text: $filter, prompt: "Search runs and to-dos")
-    .sheet(isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } })) {
-      TaskComposer(project: project, title: pending ?? "", source: pending ?? "", initial: .fix)
+    .bottomSearch(text: $filter, prompt: "Search project to-dos")
+    .sheet(item: $pending) { topic in
+      TaskComposer(project: project, title: topic.title, source: topic.title, initial: topic.action)
+    }
+    .sheet(isPresented: $adding) {
+      NavigationStack {
+        Form {
+          HStack {
+            TextField("To-do title", text: $todo)
+            EditorAI(project: project, field: "To-do", text: $todo).labelStyle(.iconOnly)
+          }
+          if !todoError.isEmpty { Text(todoError).foregroundStyle(.red) }
+        }
+        .navigationTitle("Add to-do").navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+          ToolbarItem(placement: .cancellationAction) { Button("Cancel") { adding = false; todo = "" } }
+          ToolbarItem(placement: .confirmationAction) {
+            let title = todo.trimmingCharacters(in: .whitespacesAndNewlines)
+            Button("Add") { update(.init(.add, title: title)) }.disabled(title.isEmpty || todos?.canAdd != true)
+          }
+        }
+        .disabled(busy).interactiveDismissDisabled(busy)
+      }
+      .presentationDetents([.medium, .large])
     }
     .task { if !project.hostName.isEmpty && todos == nil { await perform(.init(.list)) } }
     .refreshable { if !project.hostName.isEmpty { await perform(.init(.list)) } }
@@ -433,16 +448,6 @@ struct Tasks: View {
   private func deleteTodo(_ request: ACPWorkspaceTodoRequest) -> some View {
     Button("Delete", systemImage: "trash", role: .destructive) { deletion = request }
   }
-
-  @ViewBuilder private func runAction(_ run: CodingRun) -> some View {
-    if run.busy {
-      Button("Stop", systemImage: "stop.circle", role: .destructive) { run.stop() }
-    } else {
-      Button("Delete local run", systemImage: "trash", role: .destructive) { desk.forget(run) }
-    }
-  }
-
-  @State private var pending: String?
 
   private func update(_ request: ACPWorkspaceTodoRequest) { Task { await perform(request) } }
 
@@ -457,10 +462,14 @@ struct Tasks: View {
     do {
       let connection = try await desk.host(project).workspace()
       defer { Task { await connection.close() } }
-      let result = try await connection.todos(request)
+      var local = request
+      local.scope = .local
+      let result = try await connection.todos(local)
       guard id == requestID else { return }
-      if todos?.revision != result.revision || todos?.canAdd != result.canAdd || todos?.canEdit != result.canEdit || !read { todos = result }
-      if request.action == .add { todo = "" }
+      if !read || todos?.revision != result.revision || todos?.canAdd != result.canAdd || todos?.canEdit != result.canEdit {
+        todos = result
+      }
+      if request.action == .add { adding = false; todo = ""; filter = "" }
       todoError = ""
       offline = false
     } catch {

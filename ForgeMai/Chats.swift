@@ -6,11 +6,10 @@ struct ChatWorkspace: View {
   @Environment(Desk.self) private var desk
   let project: Project
   let folder: Project
-  private enum Page: String, CaseIterable, Identifiable {
-    case conversations = "Conversations", tasks = "Tasks"
-    var id: Self { self }
-  }
-  @State private var composing: Page?
+  private enum Page: String, CaseIterable { case conversations = "Conversations", tasks = "Tasks" }
+  @State private var composing = false
+  @State private var addingTodo = false
+  @State private var todos: ACPWorkspaceTodos?
   @State private var page = Page.conversations
 
   var body: some View {
@@ -21,24 +20,24 @@ struct ChatWorkspace: View {
       .pickerStyle(.segmented).padding(.horizontal)
       .subtabSwipes($page, in: Page.allCases)
       TabView(selection: $page) {
-        Chats(project: folder) { composing = .conversations }.tag(Page.conversations)
-        Tasks(project: project).tag(Page.tasks)
+        Chats(project: folder) { composing = true }.tag(Page.conversations)
+        Tasks(project: project, todos: $todos, adding: $addingTodo).tag(Page.tasks)
       }
       .tabViewStyle(.page(indexDisplayMode: .never))
     }
     .onChange(of: desk.tabReselections[.chats]) { page = .conversations }
     .toolbar {
       let chat = page == .conversations
-      if chat ? !folder.hostName.isEmpty : (!project.hostName.isEmpty || !desk.profiles.isEmpty) {
+      if chat ? (!folder.hostName.isEmpty || !desk.profiles.isEmpty) : (todos?.canAdd == true) {
         ToolbarItem(placement: .topBarTrailing) {
-          Button(chat ? "New chat" : "New task", systemImage: chat ? "square.and.pencil" : "plus") {
-            composing = page
+          Button(chat ? "New chat" : "Add to-do", systemImage: chat ? "square.and.pencil" : "plus") {
+            if chat { composing = true } else { addingTodo = true }
           }.transaction { $0.animation = nil }
         }
       }
     }
-    .sheet(item: $composing) { target in
-      TaskComposer(project: target == .conversations ? folder : project, title: "", chat: target == .conversations)
+    .sheet(isPresented: $composing) {
+      TaskComposer(project: folder, title: "", chat: !folder.hostName.isEmpty)
     }
     .navigationTitle(project.shortTitle)
     .navigationBarTitleDisplayMode(.inline)
@@ -68,7 +67,7 @@ private struct Chats: View {
 
   private var local: [CodingRun] {
     desk.runs.filter {
-      $0.record.project == project.id && sameFolder($0.record.cwd) && ($0.record.sessionID != nil || $0.busy || !$0.outbox.isEmpty)
+      $0.record.project == project.id && sameFolder($0.record.cwd) && ($0.record.sessionID != nil || !$0.record.prompt.isEmpty || $0.busy || !$0.outbox.isEmpty)
     }
       .sorted { $0.record.updated > $1.record.updated }
   }
@@ -172,7 +171,7 @@ private struct Chats: View {
       titleVisibility: .visible, presenting: deletion) { chat in
         Button("Delete conversation", role: .destructive) { manage(chat, .delete) }
       } message: { chat in
-        Text(project.hostName.isEmpty
+        Text(project.hostName.isEmpty || !chat.onHost
           ? "Remove “\(chat.info.title)” and its local task from this device?"
           : "Delete “\(chat.info.title)” from \(project.hostName) for all devices and remove its local task?")
       }
@@ -248,6 +247,10 @@ private struct Chats: View {
       Button(chat.pinned ? "Unpin" : "Pin", systemImage: chat.pinned ? "pin.slash" : "pin") {
         manage(chat, chat.pinned ? .unpin : .pin)
       }.disabled(unavailable)
+    }
+    if let run = chat.run, !run.record.prompt.isEmpty {
+      Button("Copy prompt", systemImage: "doc.on.doc") { UIPasteboard.general.string = run.record.prompt }
+      if run.busy { Button("Stop", systemImage: "stop.circle", role: .destructive) { run.stop() } }
     }
     Button("Copy title", systemImage: "doc.on.doc") { UIPasteboard.general.string = chat.info.title }
     if let run = chat.run, !run.record.result.isEmpty {

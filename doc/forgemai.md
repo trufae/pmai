@@ -530,16 +530,17 @@ The same applies to interrupted saves.
   turn ends, send a follow-up when the host releases the session. With
   older hosts, use **Reload remote session** to refresh saved messages.
   Update the pmai host and ForgeMai for live viewing.
-- Swipe left in **Chats** to open **Tasks**. It separates chats, runs and drafts saved on this device from the
-  connected machine’s pmai to-dos for the project. Changing a to-do updates
-  the list on that machine. Swipe left to delete a local run, stop an active
-  run or confirm deletion of a remote to-do. Touch and hold a row for
-  additional actions. Start from a preset,
-  edit the prompt, or save a custom action. An isolated worktree starts
-  at the current HEAD. Opening a PR does not check out its branch.
-- Different tasks can run concurrently. Use separate worktrees when changing
-  files in parallel. Open a task to approve a tool, answer a question,
-  stop work, follow up or open the associated checkout.
+- **Chats → Tasks** lists only the linked project's local pmai to-dos, not
+  global items or conversation history. Use **+** to add an item and the
+  circle to mark it done. Tap the title or long press and choose **Start chat**
+  to discuss it. **Plan only** asks for a proposal without changes.
+  **Implement in new worktree…** preselects a fresh worktree from HEAD.
+  Review the prompt and checkout before sending. None of these actions
+  automatically marks the item done.
+- Use **Conversations** for prompts, drafts and replies. The Discuss and
+  Plan only prompts also work on issues, PRs and commits. These prompts
+  guide the agent; configure tools separately to restrict permissions.
+  Selecting Implement on a supported GitHub PR suggests a new PR worktree.
 - **Reload remote session** attaches with the same task ID and requests
   history without resubmitting the prompt. Recovery of active work depends
   on the gateway retaining the worker. A host restart can interrupt a turn.
