@@ -634,3 +634,62 @@ private func linkedForge(_ remote: GitHubCLI) throws -> Forge {
   #expect(checks == ["FAILURE": .failed, "ERROR": .failed, "SUCCESS": .passed,
     "PENDING": .running, "EXPECTED": .running, "none": .notRun])
 }
+
+@Test func inboxStatusUsesHumanTurnsAndCurrentApproval() {
+  func status(_ node: Object) -> TicketAction { InboxStatus(node, viewer: "me").action }
+  let mine: Object = ["author": ["login": "me"], "createdAt": "02"]
+  let theirs: Object = ["author": ["login": "dev"], "createdAt": "03"]
+  let bot: Object = ["author": ["login": "ci", "__typename": "Bot"], "createdAt": "04"]
+  var row: Object = ["__typename": "Issue", "author": ["login": "dev"]]
+  #expect(status(row) == .new)
+  row["comments"] = ["nodes": [mine, bot]]
+  #expect(status(row) == .waiting)
+  row["comments"] = ["nodes": [mine, theirs, bot]]
+  #expect(status(row) == .reply)
+
+  let approval: Object = ["state": "APPROVED", "author": ["login": "me"], "submittedAt": "02", "commit": ["oid": "a"]]
+  func commits(_ sha: String, _ ci: String) -> Object {
+    ["nodes": [["commit": ["oid": sha, "statusCheckRollup": ["state": ci]]]]]
+  }
+  row["__typename"] = "PullRequest"
+  row["commits"] = commits("a", "SUCCESS")
+  row["isDraft"] = false
+  row["mergeable"] = "MERGEABLE"
+  row["mergeStateStatus"] = "CLEAN"
+  row["reviews"] = ["nodes": [approval]]
+  #expect(status(row) == .reply)
+  row["comments"] = nil
+  #expect(status(row) == .merge)
+  row["reviewDecision"] = "REVIEW_REQUIRED"
+  #expect(status(row) != .merge)
+  row["reviewDecision"] = "APPROVED"
+  row["commits"] = commits("a", "FAILURE")
+  #expect(status(row) == .reviewed)
+  row["commits"] = commits("b", "SUCCESS")
+  #expect(status(row) == .again)
+  row["isDraft"] = true
+  #expect(status(row) == .draft)
+  row["isDraft"] = false
+  row["reviews"] = ["nodes": [["state": "PENDING", "author": ["login": "me"]]]]
+  #expect(status(row) == .unsent)
+  row["reviews"] = nil
+  row["reviewDecision"] = "CHANGES_REQUESTED"
+  #expect(status(row) == .waiting)
+  row["author"] = ["login": "me"]
+  #expect(status(row) == .changes)
+}
+
+@Test func inboxStatusBatchesByNodeNotCommit() async throws {
+  let cli = GitHubCLI(run: { _, args, _ in
+    #expect(args.last == "/graphql")
+    let data = Data(#"{"data":{"viewer":{"login":"me"},"nodes":[{"id":"I","__typename":"Issue","comments":{"nodes":[{"author":{"login":"me"}}]}},null,{"id":"P","__typename":"PullRequest","commits":{"nodes":[{"commit":{"oid":"a","statusCheckRollup":{"state":"PENDING"}}}]}}]}}"#.utf8)
+    return "inline:\(data.count):\(data.base64EncodedString())"
+  }, transfer: { _, _, _ in throw ForgeError.invalidResponse })
+  let forge = try Forge(.github, server: "https://github.com", project: "a/b", cli: cli)
+  let issue = try forge.ticket(["number": 1, "title": "Issue", "node_id": "I"], board: .issues)
+  let pull = try forge.ticket(["number": 2, "title": "PR", "node_id": "P"], board: .pulls)
+  let results = try await forge.inboxStatuses([issue, pull])
+  #expect(results["I"]?.action == .waiting)
+  #expect(results["P"]?.action == .new)
+  #expect(results["P"]?.check == .running)
+}

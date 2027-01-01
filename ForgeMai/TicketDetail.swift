@@ -61,7 +61,7 @@ struct TicketDetail: View {
           .subtabSwipes($part, in: [0, 1, 2])
         Review(project: project, item: item, counts: $counts, refresh: revision, part: $part,
           editingMergeMessage: $editingMergeMessage, overview: overview, more: ticketActions,
-          reload: reloadPull).id(item.revision)
+          reload: reloadPull, submitted: changed).id(item.revision)
       } else { overview(nil).workspaceSwipes(.inbox) }
     }
     .syncing(loading || sending)
@@ -286,6 +286,7 @@ struct TicketDetail: View {
         desk.recent.invalidate(project)
         replying = nil
         comment = ""
+        changed()
         await load()
       } catch { failure = error.localizedDescription }
     }

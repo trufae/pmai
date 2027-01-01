@@ -63,6 +63,8 @@ struct Credentials: Codable {
     var chatDefaults: ChatDefaults?
     var projectDefaults: [UUID: ChatDefaults]?
     var marks: [UUID: [String: ItemMark]]?
+    var ticketActions: [String: String]?
+    var reviewDrafts: Set<String>?
     var seenRuns: [UUID: Date]?
     var clearedAlerts: [UUID: Date]?
   }
@@ -321,6 +323,27 @@ struct Credentials: Codable {
 
   func savePrompts(_ prompts: [String: String]) {
     snapshot.prompts = prompts
+    save()
+  }
+
+  func ticketAction(_ key: String) -> TicketAction? {
+    snapshot.ticketActions?[key].flatMap(TicketAction.init(rawValue:))
+  }
+
+  func setTicketAction(_ action: TicketAction?, for key: String) {
+    if snapshot.ticketActions == nil { snapshot.ticketActions = [:] }
+    snapshot.ticketActions?[key] = action?.rawValue
+    save()
+  }
+
+  func hasReviewDraft(_ key: String) -> Bool { snapshot.reviewDrafts?.contains(key) == true }
+
+  func setReviewDraft(_ present: Bool, for key: String) {
+    guard present != hasReviewDraft(key) else { return }
+    if present {
+      if snapshot.reviewDrafts == nil { snapshot.reviewDrafts = [] }
+      snapshot.reviewDrafts?.insert(key)
+    } else { snapshot.reviewDrafts?.remove(key) }
     save()
   }
 

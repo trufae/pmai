@@ -116,6 +116,7 @@ private struct InboxQueue: View {
   @Environment(Desk.self) private var desk
   @State private var query = ""
   @State private var items: [Ticket] = []
+  @State private var statuses: [String: InboxStatus] = [:]
   @State private var checks: [String: PullCheck] = [:]
   @State private var counts: [String: LineCounts] = [:]
   @State private var comments: [String: Int] = [:]
@@ -133,9 +134,10 @@ private struct InboxQueue: View {
   private var state: TicketState { filters[board] ?? .open }
   private var queueKey: String { "\(state)-\(refresh[board]?.uuidString ?? "")" }
   private var isGHSA: Bool { board == .advisories && project.kind == .github }
-  private var checkRevisions: [String] {
-    guard selected, !loading, board == .pulls, project.kind == .github else { return [] }
-    return items.compactMap(\.revision)
+  private var statusIDs: [String] {
+    guard selected, !loading, project.kind == .github, board == .pulls || (board == .issues && state == .open)
+    else { return [] }
+    return items.compactMap(\.nodeID)
   }
 
   var body: some View {
@@ -178,8 +180,8 @@ private struct InboxQueue: View {
         guard !loading, loaded == queueKey, next != nil, board != .advisories else { return }
         await loadPins()
       }
-      .task(id: checkRevisions) {
-        if !checkRevisions.isEmpty { await loadChecks() }
+      .task(id: statusIDs) {
+        if !statusIDs.isEmpty { await loadStatuses() }
       }
       .task(id: queueKey) { if loaded != queueKey { await load(1, refresh: false) } }
   }
@@ -204,6 +206,7 @@ private struct InboxQueue: View {
                 }
                 Button("Run agents…", systemImage: "person.2") { launch = AgentLaunch(ticket: item) }
                 Divider()
+                if state == .open { statusMenu(item) }
                 ItemMarkMenu(project: project, key: project.markKey(item), markPicker: $markPicker)
                 Divider()
                 if item.board == .pulls {
@@ -320,8 +323,11 @@ private struct InboxQueue: View {
             }
           }.lineLimit(1).font(.caption).foregroundStyle(.secondary)
         }
-        if !runs.isEmpty || isGHSA {
+        if state == .open || !runs.isEmpty || isGHSA {
           HStack {
+            if state == .open && item.board != .advisories {
+              statusBadge(item, runs: runs)
+            }
             TicketActivityBadge(states: runs.map { desk.conversationStatus($0) })
             if isGHSA { Text(item.state).foregroundStyle(.secondary) }
           }.font(.caption.weight(.medium))
@@ -335,14 +341,28 @@ private struct InboxQueue: View {
     refresh[board] = UUID()
   }
 
-  private func loadChecks() async {
+  private func loadStatuses() async {
     guard let forge = try? await desk.forge(project) else { return }
-    var pending = items.filter { checks[$0.revision ?? ""] == nil || checks[$0.revision ?? ""] == .running }
+    var pending = items.filter {
+      guard let id = $0.nodeID else { return false }
+      if state != .open { return checks[$0.revision ?? ""] == nil || checks[$0.revision ?? ""] == .running }
+      return statuses[id] == nil || checks[$0.revision ?? ""] == .running
+    }
     while !pending.isEmpty {
       for start in stride(from: 0, to: pending.count, by: 50) {
         let batch = Array(pending.dropFirst(start).prefix(50))
-        guard let results = try? await forge.pullChecks(batch), !Task.isCancelled else { return }
-        checks.merge(results) { _, latest in latest }
+        if state == .open, let results = try? await forge.inboxStatuses(batch) {
+          guard !Task.isCancelled else { return }
+          statuses.merge(results) { _, latest in latest }
+          for status in results.values {
+            if let head = status.head { checks[head] = status.check }
+          }
+        } else {
+          guard board == .pulls, !Task.isCancelled,
+            let results = try? await forge.pullChecks(batch), !Task.isCancelled else { return }
+          checks.merge(results) { _, latest in latest }
+          for item in batch { if let id = item.nodeID { statuses[id] = nil } }
+        }
       }
       pending = items.filter { checks[$0.revision ?? ""] == .running }
       guard !pending.isEmpty else { return }
@@ -438,6 +458,7 @@ private struct InboxQueue: View {
       if page == 1 {
         let unchanged = Set(items).intersection(result.items)
         let retained = Set(unchanged.map(\.id))
+        statuses = [:]
         checks = [:]
         counts = counts.filter { retained.contains($0.key) }
         comments = comments.filter { retained.contains($0.key) }
@@ -555,6 +576,89 @@ struct TicketForm: View {
         } else { saved(try await forge.create(title: title, body: bodyText)) }
         dismiss()
       } catch { failure = error.localizedDescription }
+    }
+  }
+}
+
+extension Ticket {
+  // A new head invalidates private decisions about the old patch.
+  func triageKey(in project: Project) -> String {
+    "\(project.id)/\(project.markKey(self))/\(revision ?? "")"
+  }
+}
+
+private extension InboxQueue {
+  func statusMenu(_ item: Ticket) -> some View {
+    let key = item.triageKey(in: project)
+    let selected = desk.ticketAction(key)
+    let options: [TicketAction] = item.board == .pulls
+      ? [.new, .review, .reply, .waiting, .waitingReview, .unsent, .reviewed, .changes, .merge]
+      : [.new, .triage, .reply, .waiting, .waitingReply, .reviewed]
+    return Menu("Private status", systemImage: "checklist") {
+      Button("Automatic", systemImage: selected == nil ? "checkmark" : "wand.and.stars") {
+        desk.setTicketAction(nil, for: key)
+      }
+      ForEach(options, id: \.self) { action in
+        Button(action.rawValue, systemImage: selected == action ? "checkmark" : action.symbol) {
+          desk.setTicketAction(action, for: key)
+        }
+      }
+    }
+  }
+
+  func statusBadge(_ item: Ticket, runs: [CodingRun]) -> some View {
+    let key = item.triageKey(in: project)
+    let manual = desk.ticketAction(key)
+    let action = manual ?? automaticStatus(item, key: key, runs: runs)
+    let title = action == .new ? (item.board == .pulls ? "New · Review" : "New · Triage") : action.rawValue
+    return Label(title, systemImage: manual == nil ? action.symbol : "person.fill")
+      .font(.caption.weight(.semibold))
+      .foregroundStyle(action.color)
+      .padding(.horizontal, 7).padding(.vertical, 3)
+      .background(action.color.opacity(0.13), in: Capsule())
+      .accessibilityLabel((manual == nil ? "" : "Private status: ") + title)
+  }
+
+  func automaticStatus(_ item: Ticket, key: String, runs: [CodingRun]) -> TicketAction {
+    if desk.hasReviewDraft(key) { return .unsent }
+    if item.draft == true { return .draft }
+    let status = item.nodeID.flatMap { statuses[$0] }
+    if let head = status?.head, head != item.revision { return .again }
+    let fallback: TicketAction = item.board == .pulls ? .review : .triage
+    let action = status?.action ?? fallback
+    // A planning chat isn't a review. Only count a finished review of this exact patch.
+    if [.new, .review, .again].contains(action), let head = item.revision, !head.isEmpty,
+      runs.contains(where: {
+        $0.record.state == .done && !$0.record.result.isEmpty &&
+          $0.record.prompt.hasPrefix(Shortcut.review.prompt) && $0.record.prompt.prefix(2048).contains(head)
+      }) { return .unsent }
+    return action
+  }
+}
+
+private extension TicketAction {
+  var symbol: String {
+    switch self {
+    case .new: "sparkle"
+    case .review, .triage: "eye"
+    case .again: "arrow.clockwise"
+    case .reply: "arrowshape.turn.up.left"
+    case .waiting, .waitingReply, .waitingReview: "hourglass"
+    case .reviewed: "checkmark.circle"
+    case .unsent: "paperplane"
+    case .merge: "arrow.triangle.merge"
+    case .changes: "wrench"
+    case .draft: "pencil"
+    }
+  }
+
+  var color: Color {
+    switch self {
+    case .merge: .green
+    case .reply, .unsent, .changes: .orange
+    case .waiting, .waitingReply, .waitingReview, .draft: .secondary
+    case .reviewed: .purple
+    default: .blue
     }
   }
 }

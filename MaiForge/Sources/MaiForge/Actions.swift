@@ -86,17 +86,18 @@ extension Forge {
     for case let pull as Object in nodes {
       guard let commits = pull["commits"] as? Object, let latest = (commits["nodes"] as? [Object])?.first,
         let commit = latest["commit"] as? Object, let sha = commit["oid"] as? String else { continue }
-      if commit["statusCheckRollup"] is NSNull {
-        checks[sha] = .notRun
-        continue
-      }
-      switch (commit["statusCheckRollup"] as? Object)?["state"] as? String {
-      case "FAILURE", "ERROR": checks[sha] = .failed
-      case "SUCCESS": checks[sha] = .passed
-      case "PENDING", "EXPECTED": checks[sha] = .running
-      default: continue
-      }
+      checks[sha] = Self.rollup(commit)
     }
     return checks
+  }
+
+  static func rollup(_ commit: Object) -> PullCheck? {
+    if commit["statusCheckRollup"] is NSNull { return .notRun }
+    switch (commit["statusCheckRollup"] as? Object)?["state"] as? String {
+    case "FAILURE", "ERROR": return .failed
+    case "SUCCESS": return .passed
+    case "PENDING", "EXPECTED": return .running
+    default: return nil
+    }
   }
 }

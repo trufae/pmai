@@ -32,6 +32,7 @@ struct Review<Overview: View, More: View>: View {
   let overview: (PullActions?) -> Overview
   let more: More
   let reload: () -> Void
+  let submitted: () -> Void
   @Environment(Desk.self) private var desk
 
   private struct Draft: Codable, Equatable {
@@ -277,7 +278,10 @@ struct Review<Overview: View, More: View>: View {
   }
 
   private func storeDraft() {
-    do { try JSONEncoder().encode(draft).write(to: file, options: [.atomic, .completeFileProtection]) }
+    do {
+      try JSONEncoder().encode(draft).write(to: file, options: [.atomic, .completeFileProtection])
+      desk.setReviewDraft(hasReview, for: item.triageKey(in: project))
+    }
     catch { failure = error.localizedDescription }
   }
 
@@ -285,6 +289,7 @@ struct Review<Overview: View, More: View>: View {
     if !restored && FileManager.default.fileExists(atPath: file.path) {
       draft = try JSONDecoder().decode(Draft.self, from: Data(contentsOf: file))
     }
+    desk.setReviewDraft(hasReview, for: item.triageKey(in: project))
     restored = true
   }
 
@@ -364,6 +369,7 @@ struct Review<Overview: View, More: View>: View {
         writing = false
         importError = ""
         sent = true
+        submitted()
         failure = ""
       } catch { failure = error.localizedDescription }
     }
