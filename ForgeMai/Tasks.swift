@@ -474,6 +474,7 @@ struct QuietActivityToggle: View {
 }
 
 struct RunDetail: View {
+  @State private var emojiPicker: PrivateEmojiPicker?
   @AppStorage("chat.quietActivity") private var quiet = false
   let project: Project
   let run: CodingRun
@@ -673,6 +674,7 @@ struct RunDetail: View {
     .onAppear {
       desk.lastOpenedChat[project.id, default: [:]][run.record.cwd] = run.record.id
     }
+    .sheet(item: $emojiPicker) { $0 }
     .fullScreenCover(item: $terminal) { TerminalHost(project: $0) }
     .offlineIndicator(run.reconnecting || (retrying && !run.following && !run.busy))
     .task(id: watchedID) {
@@ -741,7 +743,11 @@ struct RunDetail: View {
       ChatMessageContent(role: role, text: body, streaming: streaming).equatable()
         .contextMenu {
           replyAction(body)
-          ReactionMenu { desk.react($0.emoji, run: run.id, message: key) }
+          Button("Private emoji", systemImage: "face.smiling") {
+            emojiPicker = PrivateEmojiPicker(selected: desk.reaction(run: run.id, message: key)) { emoji in
+              desk.react(emoji, run: run.id, message: key)
+            }
+          }
           Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = body }
         }
       if let emoji = desk.reaction(run: run.id, message: key) {

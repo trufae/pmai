@@ -104,6 +104,7 @@ struct Inbox: View {
 }
 
 private struct InboxQueue: View {
+  @State private var emojiPicker: PrivateEmojiPicker?
   let project: Project
   let board: Board
   let selected: Bool
@@ -142,6 +143,7 @@ private struct InboxQueue: View {
       .syncing(selected && loading && items.isEmpty && !offline)
       .offlineIndicator(selected && offline) { if !loading { await load(failedPage) } }
       .bottomSearch(text: $query, prompt: "Search loaded \(board.rawValue.lowercased())")
+      .sheet(item: $emojiPicker) { $0 }
       .sheet(item: $launch) { AgentLauncher(project: project, request: $0) }
       .sheet(item: $assigning) { item in
         Milestones(project: project, ticket: item) { invalidate() }
@@ -202,7 +204,7 @@ private struct InboxQueue: View {
                 }
                 Button("Run agents…", systemImage: "person.2") { launch = AgentLaunch(ticket: item) }
                 Divider()
-                ItemMarkMenu(project: project, key: project.markKey(item))
+                ItemMarkMenu(project: project, key: project.markKey(item), emojiPicker: $emojiPicker)
                 Divider()
                 if item.board == .pulls {
                   Button("Edit title", systemImage: "pencil") { renaming = item }

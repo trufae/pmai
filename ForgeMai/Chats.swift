@@ -47,6 +47,7 @@ struct ChatWorkspace: View {
 }
 
 private struct Chats: View {
+  @State private var emojiPicker: PrivateEmojiPicker?
   let project: Project
   @Binding var searching: Bool
   @Environment(Desk.self) private var desk
@@ -157,6 +158,7 @@ private struct Chats: View {
       }
     }
     .listStyle(.plain)
+    .sheet(item: $emojiPicker) { $0 }
     .alert("Rename conversation", isPresented: Binding(
       get: { renaming != nil }, set: { if !$0 { renaming = nil } }), presenting: renaming) { chat in
         TextField("Title", text: $newTitle)
@@ -233,7 +235,7 @@ private struct Chats: View {
     let remote = !project.hostName.isEmpty && chat.onHost
     let key = markKey(chat)
     let localPin = !remote || (!chat.pinned && desk.marks(for: project)[key]?.pinned == true)
-    ItemMarkMenu(project: project, key: key, allowsPin: localPin)
+    ItemMarkMenu(project: project, key: key, emojiPicker: $emojiPicker, allowsPin: localPin)
     Button("Rename", systemImage: "pencil") {
       newTitle = chat.info.title
       renaming = chat

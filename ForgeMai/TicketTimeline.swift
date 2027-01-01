@@ -2,6 +2,7 @@ import MaiForge
 import SwiftUI
 
 struct TicketTimeline: View {
+  @State private var emojiPicker: PrivateEmojiPicker?
   let project: Project
   let item: Ticket
   @Binding var replies: [Reply]
@@ -93,6 +94,7 @@ struct TicketTimeline: View {
         }
       }
     }
+    .sheet(item: $emojiPicker) { $0 }
     .task {
       guard project.kind == .github else { return }
       login = try? await desk.recent.read(.githubLogin, in: project, for: .seconds(600), cost: { _ in 256 }) {
@@ -153,7 +155,7 @@ struct TicketTimeline: View {
     }
     .contentShape(Rectangle())
     .contextMenu {
-      ItemMarkMenu(project: project, key: commit.id)
+      ItemMarkMenu(project: project, key: commit.id, emojiPicker: $emojiPicker)
       if let url = commit.url ?? project.commitURL(commit.id) {
         Link("Open in browser", destination: url)
         ShareLink(item: url)

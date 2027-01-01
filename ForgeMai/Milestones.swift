@@ -202,6 +202,7 @@ struct Milestones: View {
 }
 
 private struct MilestoneTickets: View {
+  @State private var emojiPicker: PrivateEmojiPicker?
   let project: Project
   @State var milestone: Milestone
   let saved: (Milestone) -> Void
@@ -248,7 +249,7 @@ private struct MilestoneTickets: View {
                 }
               }
               .markedRow(marks[key])
-              .contextMenu { ItemMarkMenu(project: project, key: key) }
+              .contextMenu { ItemMarkMenu(project: project, key: key, emojiPicker: $emojiPicker) }
             }
           }
         }
@@ -260,6 +261,7 @@ private struct MilestoneTickets: View {
       }
     }
     .listStyle(.plain)
+    .sheet(item: $emojiPicker) { $0 }
     .navigationTitle(milestone.title).navigationBarTitleDisplayMode(.inline)
     .bottomSearch(text: $query, prompt: "Search milestone")
     .toolbar {

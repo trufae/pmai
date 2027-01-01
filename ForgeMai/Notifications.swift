@@ -64,6 +64,7 @@ private extension View {
 }
 
 struct NotificationsView: View {
+  @State private var emojiPicker: PrivateEmojiPicker?
   @Environment(Desk.self) private var desk
   private enum Category: String, CaseIterable {
     case all = "All", chats = "Chats", issues = "Issues", pulls = "PRs", releases = "Releases"
@@ -117,6 +118,7 @@ struct NotificationsView: View {
       }
       .tabViewStyle(.page(indexDisplayMode: .never))
     }
+    .sheet(item: $emojiPicker) { $0 }
     .confirmClearAlerts($clearing, desk: desk)
     .navigationDestination(for: UUID.self) { id in
       if let entry = desk.notices.first(where: { $0.id == id }) {
@@ -235,7 +237,7 @@ struct NotificationsView: View {
         }
         .markedRow(desk.marks(for: entry.project)[entry.markKey])
         .contextMenu {
-          ItemMarkMenu(project: entry.project, key: entry.markKey, allowsPin: false)
+          ItemMarkMenu(project: entry.project, key: entry.markKey, emojiPicker: $emojiPicker, allowsPin: false)
           Button(entry.read ? "Mark as unread" : "Mark as read", systemImage: entry.read ? "envelope" : "envelope.open") {
             desk.markRead([entry], read: !entry.read)
           }
