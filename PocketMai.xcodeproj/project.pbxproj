@@ -76,9 +76,9 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
-		AC000000000000000000000C /* ForgeMai.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = ForgeMai.xcconfig; path = sys/ForgeMai.xcconfig; sourceTree = "<group>"; };
 		A00000000000000000000007 /* PocketMai.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = PocketMai.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		AC0000000000000000000002 /* ForgeMai.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ForgeMai.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		AC000000000000000000000C /* ForgeMai.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = ForgeMai.xcconfig; path = sys/ForgeMai.xcconfig; sourceTree = "<group>"; };
 		B00000000000000000000002 /* PocketMaiTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = PocketMaiTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		C00000000000000000000002 /* PocketMaiWidgetsExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = PocketMaiWidgetsExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		D00000000000000000000002 /* PocketMaiShareExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = PocketMaiShareExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -740,7 +740,7 @@
 				CODE_SIGN_ENTITLEMENTS = "$(POCKETMAI_ENTITLEMENTS)";
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 162;
+				CURRENT_PROJECT_VERSION = 163;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = PocketMai/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = PocketMai;
@@ -749,7 +749,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.17.20;
+				MARKETING_VERSION = 1.17.21;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-framework",
@@ -775,7 +775,7 @@
 				CODE_SIGN_ENTITLEMENTS = "$(POCKETMAI_ENTITLEMENTS)";
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 162;
+				CURRENT_PROJECT_VERSION = 163;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = PocketMai/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = PocketMai;
@@ -784,7 +784,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.17.20;
+				MARKETING_VERSION = 1.17.21;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-framework",
@@ -888,7 +888,7 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = PocketMaiWidgets/PocketMaiWidgets.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 162;
+				CURRENT_PROJECT_VERSION = 163;
 				DEVELOPMENT_TEAM = J5PTVY8BHH;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = PocketMaiWidgets/Info.plist;
@@ -898,7 +898,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.17.20;
+				MARKETING_VERSION = 1.17.21;
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.trufae.mai.PocketMaiWidgetsExtension;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -915,7 +915,7 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = PocketMaiWidgets/PocketMaiWidgets.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 162;
+				CURRENT_PROJECT_VERSION = 163;
 				DEVELOPMENT_TEAM = J5PTVY8BHH;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = PocketMaiWidgets/Info.plist;
@@ -925,7 +925,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.17.20;
+				MARKETING_VERSION = 1.17.21;
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.trufae.mai.PocketMaiWidgetsExtension;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -942,7 +942,7 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = PocketMaiShare/PocketMaiShare.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 162;
+				CURRENT_PROJECT_VERSION = 163;
 				DEVELOPMENT_TEAM = J5PTVY8BHH;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = PocketMaiShare/Info.plist;
@@ -952,7 +952,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.17.20;
+				MARKETING_VERSION = 1.17.21;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-framework",
@@ -974,7 +974,7 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = PocketMaiShare/PocketMaiShare.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 162;
+				CURRENT_PROJECT_VERSION = 163;
 				DEVELOPMENT_TEAM = J5PTVY8BHH;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = PocketMaiShare/Info.plist;
@@ -984,7 +984,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.17.20;
+				MARKETING_VERSION = 1.17.21;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-framework",
@@ -1008,7 +1008,7 @@
 				CODE_SIGN_ENTITLEMENTS = MaiMac/MaiMac.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 162;
+				CURRENT_PROJECT_VERSION = 163;
 				DEAD_CODE_STRIPPING = YES;
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -1017,7 +1017,7 @@
 				INFOPLIST_FILE = MaiMac/Info.plist;
 				INSTALL_PATH = "$(LOCAL_APPS_DIR)";
 				MACOSX_DEPLOYMENT_TARGET = 15.0;
-				MARKETING_VERSION = 1.17.20;
+				MARKETING_VERSION = 1.17.21;
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.trufae.pmai.mac;
 				PRODUCT_NAME = pmai;
 				SDKROOT = macosx;
@@ -1033,7 +1033,7 @@
 				CODE_SIGN_ENTITLEMENTS = MaiMac/MaiMac.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 162;
+				CURRENT_PROJECT_VERSION = 163;
 				DEAD_CODE_STRIPPING = YES;
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -1042,7 +1042,7 @@
 				INFOPLIST_FILE = MaiMac/Info.plist;
 				INSTALL_PATH = "$(LOCAL_APPS_DIR)";
 				MACOSX_DEPLOYMENT_TARGET = 15.0;
-				MARKETING_VERSION = 1.17.20;
+				MARKETING_VERSION = 1.17.21;
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.trufae.pmai.mac;
 				PRODUCT_NAME = pmai;
 				SDKROOT = macosx;
