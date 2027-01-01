@@ -58,7 +58,7 @@ struct Review<Overview: View, More: View>: View {
     project.kind == .github && item.state == "open" && item.draft == false && item.revision != nil
   }
   @State private var reviewing: Shortcut?
-  @State private var focus = ""
+  @State private var question = ReviewPrompt()
   @State private var failure = ""
   @State private var sending = false
   @State private var confirming = false
@@ -91,6 +91,7 @@ struct Review<Overview: View, More: View>: View {
             if patch.files.isEmpty { ContentUnavailableView("No diff", systemImage: "doc") }
             else {
               CodeDiff(patch, note: note, select: select)
+                .reviewReferences(question)
                 .diffTitle { PullTitle(number: item.id, counts: counts, item: item) }
             }
           } else { Color.clear.syncing(loading) }
@@ -98,6 +99,14 @@ struct Review<Overview: View, More: View>: View {
         form.tag(2)
       }
       .tabViewStyle(.page(indexDisplayMode: .never))
+      .safeAreaInset(edge: .bottom, spacing: 0) {
+        if part != 0, let patch {
+          let key = item.conversationKey(in: project)
+          ReviewChatBar(project: project, title: item.title, context: key, prompt: question,
+            onResult: reviewDraft) { item.reviewReference(url: key, patch: patch.patch) }
+            .disabled(sending)
+        }
+      }
     }
     .toolbar {
       if part == 1 && patch?.files.isEmpty != false {
@@ -133,8 +142,8 @@ struct Review<Overview: View, More: View>: View {
         sent = false
       }
     }
-    .sheet(item: $reviewing, onDismiss: { focus = "" }) { action in
-      TaskComposer(project: project, title: item.title, initialPrompt: focus,
+    .sheet(item: $reviewing) { action in
+      TaskComposer(project: project, title: item.title,
         context: item.conversationKey(in: project), source: patch?.patch ?? "", pull: item,
         initial: action, onResult: reviewDraft)
     }
@@ -144,7 +153,6 @@ struct Review<Overview: View, More: View>: View {
 
   private var reviewWithAI: some View {
     Button("Draft review with AI", systemImage: "sparkles") {
-      focus = ""
       openComposer(.review)
     }.disabled(sending)
   }
@@ -154,19 +162,6 @@ struct Review<Overview: View, More: View>: View {
       try restoreDraft()
       reviewing = action
     } catch { failure = error.localizedDescription }
-  }
-
-  private var reviewComposer: some View {
-    HStack(spacing: 8) {
-      TextField("Ask about this PR", text: $focus, axis: .vertical)
-        .textFieldStyle(.plain).lineLimit(1...8).padding(.vertical, 10)
-      Button("Ask AI about this PR", systemImage: "arrow.up.circle.fill") { openComposer(.ask) }
-        .font(.title).labelStyle(.iconOnly)
-        .disabled(focus.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-    }
-    .disabled(sending)
-    .padding(.leading, 14).padding(.trailing, 8).frame(minHeight: 48)
-    .floatingSurface().padding(.horizontal, 12).padding(.vertical, 6)
   }
 
   private var hasReview: Bool { !draft.text.isEmpty || !draft.notes.isEmpty }
@@ -256,7 +251,6 @@ struct Review<Overview: View, More: View>: View {
     .contentMargins(.horizontal, 16, for: .scrollContent)
     .contentMargins(.top, 8, for: .scrollContent)
     .scrollDismissesKeyboard(.interactively)
-    .safeAreaInset(edge: .bottom) { reviewComposer }
     .disabled(sending)
   }
 

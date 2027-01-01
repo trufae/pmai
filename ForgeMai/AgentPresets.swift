@@ -254,18 +254,25 @@ extension Desk {
     let page = try await discussion
     parts += page.items.map { "\($0.author): \($0.body)" }
     if page.hasMore { parts.append("[Further comments not included]") }
-    let reference = referenceSeparator + parts.joined(separator: "\n\n")
+    let reference = parts.joined(separator: "\n\n")
     try Task.checkCancellation()
     for preset in presets.reversed() {
-      let input = preset.prompt + reference
-      let record = CodingTask(project: project.id, title: "\(preset.name) · #\(item.id) \(item.title)",
-        cwd: project.cwd, prompt: input, context: context)
-      let run = makeRun(record)
-      runs.insert(run, at: 0)
-      let settings = preset.configurations[project.machineID ?? project.id]?.settings
-        ?? newChatDefaults(project)?.settings ?? CodingSettings()
-      run.run(prompt: input, settings: settings) { [self] in try await host(project) }
+      let run = startLinkedChat(in: project, title: "\(preset.name) · #\(item.id) \(item.title)",
+        context: context, prompt: preset.prompt, reference: reference, preset: preset)
       minimize(DockedChat(project: project, run: run, onResult: nil))
     }
+  }
+
+  func startLinkedChat(in project: Project, title: String, context: String, pullContext: String? = nil,
+    prompt: String, reference: String, preset: AgentPreset? = nil) -> CodingRun {
+    let input = prompt + referenceSeparator + reference
+    var record = CodingTask(project: project.id, title: title, cwd: project.cwd, prompt: input, context: context)
+    record.pullContext = pullContext
+    let run = makeRun(record)
+    runs.insert(run, at: 0)
+    let settings = preset?.configurations[project.machineID ?? project.id]?.settings
+      ?? newChatDefaults(project)?.settings ?? CodingSettings()
+    run.run(prompt: input, settings: settings) { [self] in try await host(project) }
+    return run
   }
 }

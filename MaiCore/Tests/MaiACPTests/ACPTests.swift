@@ -29,6 +29,23 @@ func workspaceDiffHighlights() {
   #expect(highlights(changes.matching("value13")) == [["3"]])
 }
 
+@Test("Review references use the correct side of a rename even after filtering")
+func workspaceReviewReferences() throws {
+  let changes = WorkspaceChanges.parsePatch("""
+    diff --git a/old.c b/new.c
+    --- a/old.c
+    +++ b/new.c
+    @@ -53,2 +77,2 @@
+    -before
+    +after
+     unchanged
+    """)
+  let file = try #require(changes.files.first)
+  #expect(file.lines.compactMap { file.reference(for: $0) } == ["old.c:53", "new.c:77", "new.c:78"])
+  let filtered = try #require(changes.matching("unchanged")?.files.first)
+  #expect(filtered.lines.compactMap { filtered.reference(for: $0) } == ["new.c:78"])
+}
+
 @Test("ACP state leases report contention and release after their owner leaves scope")
 func acpFileLockContention() throws {
   let directory = FileManager.default.temporaryDirectory.appendingPathComponent("acp-lock-\(UUID())")

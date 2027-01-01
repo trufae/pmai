@@ -130,7 +130,8 @@ public struct CodeDiff: View {
 
   private let sections: [FileSection]
   let note: (File, Line) -> String?
-  let select: (File, Line) -> Void
+  let select: ((File, Line) -> Void)?
+  private var referenceMenu: ((String) -> AnyView)?
   @State private var folded = Set<Int>()
   private var zoom = TextZoom(13)
   @AppStorage("diff.wrapLines") private var wraps = false
@@ -139,10 +140,16 @@ public struct CodeDiff: View {
   private var title: AnyView?
 
   public init(_ changes: WorkspaceChanges, note: @escaping (File, Line) -> String? = { _, _ in nil },
-    select: @escaping (File, Line) -> Void) {
+    select: ((File, Line) -> Void)? = nil) {
     sections = changes.files.map(FileSection.init)
     self.note = note
     self.select = select
+  }
+
+  public func referenceActions<Actions: View>(@ViewBuilder _ actions: @escaping (String) -> Actions) -> Self {
+    var copy = self
+    copy.referenceMenu = { AnyView(actions($0)) }
+    return copy
   }
 
   /// Use the same options on the navigation title and pinned file headers.
@@ -246,15 +253,16 @@ public struct CodeDiff: View {
   @ViewBuilder private func row(_ file: File, _ line: Line, language: String) -> some View {
     DiffRow(line, language: language, numbers: true, minWidth: wraps ? 0 : width, wraps: wraps, size: zoom.size)
       .font(.system(size: zoom.size, design: .monospaced))
-      .onTapGesture { if line.code != nil { select(file, line) } }
+      .onTapGesture { if line.code != nil { select?(file, line) } }
       .contextMenu {
-        if line.code != nil { Button("Select line") { select(file, line) } }
+        if let referenceMenu, let reference = file.reference(for: line) { referenceMenu(reference) }
+        if let select, line.code != nil { Button("Select line") { select(file, line) } }
         ShareLink(item: line.raw)
       }
     if let body = note(file, line) {
       MarkdownBody(text: body, size: zoom.size + 2).padding(10).frame(width: 300, alignment: .leading)
         .background(.blue.opacity(0.12), in: RoundedRectangle(cornerRadius: 12)).padding(8)
-        .onTapGesture { select(file, line) }
+        .onTapGesture { select?(file, line) }
     }
   }
 }

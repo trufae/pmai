@@ -54,6 +54,7 @@ public struct CodingTask: Codable, Identifiable, Sendable {
   public let project: UUID
   public fileprivate(set) var title: String
   public let context: String?
+  public var pullContext: String?
   public var cwd: String
   public var prompt: String
   public var sessionID: String?

@@ -319,6 +319,15 @@ to open it or hold it to share its link. The floating reply field stays
 available as you scroll.
 Swipe to move between **Overview**, **Diff** and **Review**. On a wide
 diff, swipe the segmented control to leave horizontal scrolling to the code.
+The Diff and Review tabs share one draft. Hold a numbered line to **Copy reference**
+or **Insert into prompt**. References use the new path and line, or the old side
+for deletions. The same actions work in commit diffs, even when filtered.
+
+On a linked machine the send arrow starts a chat directly with the full diff.
+Tap the sparkles to launch an agent with any text you typed, or insert a
+prompt to edit first. **Review** lists linked chats, including new chats on
+commits opened from this PR. Chat replies are not submitted as reviews.
+
 The bubble count includes inline review comments when GitHub provides them.
 In the PR list, the sparkles count shows linked AI conversations, including
 completed ones. The date appears below the author beside the line counts.

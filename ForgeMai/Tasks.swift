@@ -35,6 +35,7 @@ struct TaskComposer: View {
   let title: String
   var initialPrompt = ""
   var context: String? = nil
+  var pullContext: String? = nil
   var source = ""
   var pull: Ticket? = nil
   var initial: Shortcut? = nil
@@ -234,7 +235,7 @@ struct TaskComposer: View {
     let url = pull.url?.absoluteString ?? "\(project.server)/\(project.repo)/pull/\(pull.id)"
     if !includePatch { return url }
     let diff = source.isEmpty ? try await desk.reviewPatch(pull, project: project).patch : source
-    return [url, pull.title, pull.revision, pull.body, diff].compactMap { $0 }.joined(separator: "\n\n")
+    return pull.reviewReference(url: url, patch: diff)
   }
 
   private func start() {
@@ -252,6 +253,7 @@ struct TaskComposer: View {
         let reuse = providerID.isEmpty && !newWorktree && (!canPreparePull || checkout == .current)
         var record = CodingTask(project: project.id, title: name, cwd: project.cwd, prompt: input,
           context: context, id: reuse ? draft.id : UUID())
+        record.pullContext = pullContext
         if reuse { record.sessionID = draft.sessionID }
         var host: RemoteHostConnection?
         if canPreparePull, let pull, checkout != .current {
@@ -629,7 +631,7 @@ struct RunDetail: View {
       ToolbarItem(placement: .topBarTrailing) {
         Menu {
           Section {
-            if let number = project.pullNumber(for: run.record.context) {
+            if let number = project.pullNumber(for: run.record.pullContext ?? run.record.context) {
               NavigationLink {
                 ChatPullDiff(project: project, number: number)
               } label: { Label("View PR diff", systemImage: "plus.forwardslash.minus") }

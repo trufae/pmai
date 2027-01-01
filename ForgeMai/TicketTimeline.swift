@@ -130,7 +130,8 @@ struct TicketTimeline: View {
     return Group {
       if project.kind == .github {
         NavigationLink {
-          Changes(project: project, source: .pullCommit(commit)).navigationTitle(commit.subject)
+          Changes(project: project, source: .pullCommit(commit), pullContext: item.conversationKey(in: project))
+            .navigationTitle(commit.subject)
         } label: { row }
       } else if let url = commit.url {
         Link(destination: url) { row }

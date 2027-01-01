@@ -341,6 +341,9 @@ struct Changes: View {
   @Environment(Desk.self) private var desk
   let project: Project
   let source: Source
+  var pullContext: String? = nil
+  @State private var question = ReviewPrompt()
+  @State private var searchingDiff = false
   private var commit: (id: String, subject: String, author: String, message: String)? {
     switch source {
     case .workspace(_, let entry): entry.map { ($0.id, $0.subject, $0.author, $0.subject) }
@@ -363,25 +366,39 @@ struct Changes: View {
       if let changes {
         if changes.files.isEmpty { ScrollView { ContentUnavailableView(commit == nil ? "No unstaged changes" : "Empty commit", systemImage: "checkmark.circle") } }
         else if let results = changes.matching(query) {
-          let diff = CodeDiff(results) { file, row in
-            guard commit == nil, let path = file.newPath, let number = row.newNumber else { return }
-            line = number
-            selected = RemoteWorkspacePath.resolve(path, relativeTo: changes.root)
-          }
           if let commit {
-            diff.diffTitle { Text(verbatim: commit.subject).font(.headline).lineLimit(1) }
-          } else { diff }
+            CodeDiff(results).reviewReferences(question)
+              .diffTitle { Text(verbatim: commit.subject).font(.headline).lineLimit(1) }
+          } else {
+            CodeDiff(results, select: { file, row in
+              guard let path = file.newPath, let number = row.newNumber else { return }
+              line = number
+              selected = RemoteWorkspacePath.resolve(path, relativeTo: changes.root)
+            })
+          }
         } else {
           ContentUnavailableView.search(text: query)
         }
       } else if failure.isEmpty { Color.clear.syncing(!offline) }
       if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
     }
-    .bottomSearch(text: $query, prompt: "Search files and diff text")
+    .bottomSearch(text: $query, prompt: "Search files and diff text", presented: commit == nil ? nil : $searchingDiff)
+    .onChange(of: searchingDiff) { if !searchingDiff { query = "" } }
+    .safeAreaInset(edge: .bottom, spacing: 0) {
+      if let commit, let changes, !changes.files.isEmpty {
+        ReviewChatBar(project: project, title: commit.subject, context: "commit/" + commit.id,
+          pullContext: pullContext, prompt: question) {
+            [project.repo, commit.id, commit.author, commit.message, changes.patch].joined(separator: "\n\n")
+          }
+      }
+    }
     .toolbar(commit != nil ? .hidden : .automatic, for: .tabBar)
     .toolbar {
       ToolbarItemGroup(placement: .topBarTrailing) {
-        if let commit, let url = project.commitURL(commit.id) { ShareLink(item: url) }
+        if let commit {
+          Button("Search diff", systemImage: "magnifyingglass") { searchingDiff.toggle() }
+          if let url = project.commitURL(commit.id) { ShareLink(item: url) }
+        }
         Menu("Workspace actions", systemImage: "ellipsis.circle") {
           if let commit {
             Button("Ask AI about this commit", systemImage: "bubble.left") { task = .ask }
@@ -416,7 +433,7 @@ struct Changes: View {
       if let commit {
         let reference = [project.repo, commit.id, commit.author, commit.message, patch].joined(separator: "\n\n")
         TaskComposer(project: project, title: commit.subject, context: "commit/" + commit.id,
-          source: reference, initial: action)
+          pullContext: pullContext, source: reference, initial: action)
       } else {
         TaskComposer(project: project, title: "Review changes", source: patch, initial: action)
       }

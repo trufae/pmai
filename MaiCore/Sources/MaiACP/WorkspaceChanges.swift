@@ -13,6 +13,13 @@ public struct WorkspaceChanges: Sendable {
     public fileprivate(set) var lines: [Line] = []
 
     public var path: String? { newPath ?? oldPath }
+
+    /// Refer to the post-image when possible, and the original file for deletions.
+    public func reference(for line: Line) -> String? {
+      if let number = line.newNumber, let path = newPath { return "\(path):\(number)" }
+      if let number = line.oldNumber, let path = oldPath { return "\(path):\(number)" }
+      return nil
+    }
   }
 
   public struct Line: Identifiable, Sendable {

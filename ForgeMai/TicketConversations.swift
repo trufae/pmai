@@ -12,7 +12,9 @@ extension Ticket {
 extension Desk {
   func conversations(for item: Ticket, in project: Project) -> [CodingRun] {
     let key = item.conversationKey(in: project)
-    return runs.filter { $0.record.project == project.id && $0.record.context == key }
+    return runs.filter {
+      $0.record.project == project.id && ($0.record.context == key || $0.record.pullContext == key)
+    }
   }
 
   func conversationStatus(_ run: CodingRun) -> CodingTask.State {
@@ -52,11 +54,15 @@ struct TicketConversations: View {
       return a == b ? $0.record.updated > $1.record.updated : a < b
     }
     if !runs.isEmpty {
-      Section("pmai conversations") {
+      Section("Conversations (\(runs.count))") {
         ForEach(runs) { run in
           Button { opened = run } label: {
             VStack(alignment: .leading, spacing: 5) {
-              Text(verbatim: String(run.record.prompt.prefix(140))).lineLimit(2)
+              let preview = String(run.record.prompt.prefix(180))
+              Text(verbatim: preview.components(separatedBy: referenceSeparator)[0]).lineLimit(2)
+              if run.record.pullContext != nil, let context = run.record.context, context.hasPrefix("commit/") {
+                Text(String(context.dropFirst(7).prefix(8))).font(.caption.monospaced()).foregroundStyle(.secondary)
+              }
               HStack {
                 if priority(run) < 2 { TicketActivityBadge(states: [desk.conversationStatus(run)]) }
                 else { Text(desk.conversationStatus(run).rawValue) }
