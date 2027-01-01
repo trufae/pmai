@@ -954,6 +954,7 @@ private struct ChatInput: View {
       }
     }
     .padding(.horizontal, 16).padding(.vertical, 6)
+    .onDisappear { focused = false }
     .onChange(of: reply) { if reply != nil { focused = true } }
   }
 }

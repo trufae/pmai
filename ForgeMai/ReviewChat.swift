@@ -74,6 +74,7 @@ struct ReviewChatBar: View {
     }
     .padding(.horizontal, 4).padding(.vertical, 2).frame(maxWidth: 640)
     .floatingSurface().padding(.horizontal, 12).padding(.vertical, 6)
+    .onDisappear { focused = false }
     .onChange(of: prompt.insertion) { focused = true }
     .sheet(item: $opened) { run in
       TaskComposer(project: project, title: run.record.title, resumed: run, onResult: onResult)

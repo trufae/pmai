@@ -646,6 +646,10 @@ struct Home: View {
       }
       if !keyboardVisible { ChatDock() }
     }
+    .onChange(of: desk.tab) {
+      // TabView can keep the outgoing tab's first responder alive.
+      UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    }
     .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
       keyboardVisible = true
     }

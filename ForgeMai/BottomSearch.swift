@@ -67,6 +67,9 @@ private struct FloatingSearch<Controls: View>: ViewModifier {
           field
         }
       }
+      // Returning from a result should restore the filter, not the keyboard.
+      .onChange(of: expanded) { focused = expanded }
+      .onDisappear { focused = false }
   }
 
   private var field: some View {
@@ -111,7 +114,6 @@ private struct FloatingSearch<Controls: View>: ViewModifier {
       }
       .labelStyle(.iconOnly).frame(width: 48, height: 48).floatingSurface()
     }
-    .onAppear { focused = true }
     .buttonStyle(.plain)
     .frame(maxWidth: 640)
     .padding(.horizontal, 16).padding(.vertical, 6)
