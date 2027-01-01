@@ -196,28 +196,7 @@ private struct InboxQueue: View {
             link(item)
               .markedRow(marks[project.markKey(item)])
               .accessibilityAction(named: "Run agents") { launch = AgentLaunch(ticket: item) }
-              .contextMenu {
-                if !project.hostName.isEmpty {
-                  ForEach(desk.agentPresets.prefix(3)) { preset in
-                    Button("Run " + preset.name, systemImage: "play") {
-                      launch = AgentLaunch(ticket: item, quick: preset)
-                    }
-                  }
-                }
-                Button("Run agents…", systemImage: "person.2") { launch = AgentLaunch(ticket: item) }
-                Divider()
-                if state == .open { statusMenu(item) }
-                ItemMarkMenu(project: project, key: project.markKey(item), markPicker: $markPicker)
-                Divider()
-                if item.board == .pulls {
-                  Button("Edit title", systemImage: "pencil") { renaming = item }
-                }
-                Button("Milestone", systemImage: "flag") { assigning = item }
-                Button("Edit labels", systemImage: "tag") { labeling = item }
-                Divider()
-                Button("Copy title", systemImage: "doc.on.doc") { UIPasteboard.general.string = item.title }
-                if let url = item.url { ShareLink(item: url) }
-              } preview: { preview(item) }
+              .contextMenu { ticketMenu(item) } preview: { preview(item) }
               .task(id: item) { await loadCounts(item) }
           } else { link(item) }
         }
@@ -262,6 +241,35 @@ private struct InboxQueue: View {
     NavigationLink {
       TicketDetail(project: project, ticket: item, counts: counts[item.id]) { invalidate() }
     } label: { row(item) }
+  }
+
+  @ViewBuilder private func ticketMenu(_ item: Ticket) -> some View {
+    Menu("Agents", systemImage: "sparkles") {
+      if !project.hostName.isEmpty {
+        ForEach(desk.agentPresets.prefix(3)) { preset in
+          Button(preset.name, systemImage: "play") { launch = AgentLaunch(ticket: item, quick: preset) }
+        }
+      }
+      Button("Run agents…", systemImage: "person.2") { launch = AgentLaunch(ticket: item) }
+    }
+    if state == .open { statusMenu(item) }
+    Menu("Pin, emoji & color", systemImage: "paintpalette") {
+      ItemMarkMenu(project: project, key: project.markKey(item), markPicker: $markPicker)
+    }
+    Menu("Edit", systemImage: "pencil") {
+      if item.board == .pulls {
+        Button("Edit title", systemImage: "pencil") { renaming = item }
+      }
+      Button("Milestone", systemImage: "flag") { assigning = item }
+      Button("Edit labels", systemImage: "tag") { labeling = item }
+    }
+    Menu("Copy & share", systemImage: "square.and.arrow.up") {
+      Button("Copy title", systemImage: "doc.on.doc") { UIPasteboard.general.string = item.title }
+      if let url = item.url {
+        Button("Copy link", systemImage: "link") { UIPasteboard.general.url = url }
+        ShareLink(item: url)
+      }
+    }
   }
 
   private func preview(_ item: Ticket) -> some View {
