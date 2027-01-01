@@ -52,7 +52,7 @@ public struct CodingTask: Codable, Identifiable, Sendable {
   public fileprivate(set) var outbox: [Outgoing]?
   public let id: UUID
   public let project: UUID
-  public let title: String
+  public fileprivate(set) var title: String
   public let context: String?
   public var cwd: String
   public var prompt: String
@@ -109,6 +109,13 @@ public struct CodingTask: Codable, Identifiable, Sendable {
     self.save = save
     self.onQuestion = onQuestion
     if task.state == .running || task.state == .waiting { record.state = .interrupted }
+  }
+
+  public func rename(_ title: String) {
+    let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !name.isEmpty, name != record.title else { return }
+    record.title = name
+    save()
   }
 
   private func mark(_ state: CodingTask.State) {

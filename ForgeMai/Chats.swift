@@ -84,9 +84,20 @@ private struct Chats: View {
     }
   }
 
+  @State private var renaming: Conversation?
+  @State private var newTitle = ""
   @State private var deletion: Conversation?
   @State private var managing: String?
   @State private var revision = UUID()
+
+  private func markKey(_ chat: Conversation) -> String {
+    // A queued chat can acquire a different session ID after the first send.
+    if let run = chat.run {
+      let key = "chat/" + run.id.uuidString.lowercased()
+      if desk.marks(for: project)[key] != nil { return key }
+    }
+    return "chat/" + chat.id
+  }
 
   private var conversations: [Conversation] {
     var seen = Set<String>()
@@ -103,10 +114,9 @@ private struct Chats: View {
     for info in sessions where seen.insert(info.id.lowercased()).inserted {
       rows.append(Conversation(run: nil, info: info))
     }
-    return rows.sorted {
-      if $0.pinned != $1.pinned { return $0.pinned }
-      return ($0.info.updatedAt ?? .distantPast) > ($1.info.updatedAt ?? .distantPast)
-    }
+    let marks = desk.marks(for: project)
+    return rows.sorted { ($0.info.updatedAt ?? .distantPast) > ($1.info.updatedAt ?? .distantPast) }
+      .pinnedFirst { $0.pinned || marks[markKey($0)]?.pinned == true }
   }
 
   var body: some View {
@@ -118,6 +128,7 @@ private struct Chats: View {
         ContentUnavailableView.search(text: query).listRowSeparator(.hidden)
       }
       ForEach(visible) { chat in
+        let mark = desk.marks(for: project)[markKey(chat)]
         let lastOpened = chat.run.map { desk.lastOpenedChat[project.id]?[$0.record.cwd] == $0.record.id } ?? false
         NavigationLink {
           if let run = chat.run {
@@ -126,9 +137,13 @@ private struct Chats: View {
             SavedChat(project: project, session: chat.info)
           }
         } label: {
-          row(chat)
+          row(chat, mark: mark)
         }
-        .listRowBackground(lastOpened ? Color.gray.opacity(0.16) : nil)
+        .listRowBackground(ZStack {
+          if lastOpened { Color.gray.opacity(0.16) }
+          ItemMarkBackground(tint: mark?.tint)
+        })
+        .accessibilityValue(mark?.tint?.rawValue.capitalized ?? "")
         .accessibilityAddTraits(lastOpened ? .isSelected : [])
         .contextMenu { actions(chat) }
       }
@@ -145,6 +160,13 @@ private struct Chats: View {
       }
     }
     .listStyle(.plain)
+    .alert("Rename conversation", isPresented: Binding(
+      get: { renaming != nil }, set: { if !$0 { renaming = nil } }), presenting: renaming) { chat in
+        TextField("Title", text: $newTitle)
+        Button("Cancel", role: .cancel) {}
+        Button("Save") { manage(chat, .rename, title: newTitle) }
+          .disabled(newTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+      }
     .confirmationDialog("Delete conversation?", isPresented: Binding(
       get: { deletion != nil }, set: { if !$0 { deletion = nil } }),
       titleVisibility: .visible, presenting: deletion) { chat in
@@ -184,11 +206,12 @@ private struct Chats: View {
     return run.record.state
   }
 
-  private func row(_ chat: Conversation) -> some View {
+  private func row(_ chat: Conversation, mark: ItemMark?) -> some View {
     let state = chat.run.map(status) ?? remoteStatus(chat.id)
     return VStack(alignment: .leading, spacing: 5) {
       HStack {
-        if chat.pinned { Image(systemName: "pin.fill").font(.caption).accessibilityLabel("Pinned") }
+        if let emoji = mark?.emoji { Text(verbatim: emoji).fixedSize() }
+        if chat.pinned || mark?.pinned == true { Image(systemName: "pin.fill").font(.caption).accessibilityLabel("Pinned") }
         Text(chat.info.title).font(.headline).lineLimit(2)
       }
       HStack {
@@ -207,10 +230,24 @@ private struct Chats: View {
   }
 
   @ViewBuilder private func actions(_ chat: Conversation) -> some View {
-    if !project.hostName.isEmpty && chat.onHost {
+    let unavailable = managing != nil || inUse(chat)
+    let remote = !project.hostName.isEmpty && chat.onHost
+    let key = markKey(chat)
+    let localPin = !remote || (!chat.pinned && desk.marks(for: project)[key]?.pinned == true)
+    ItemMarkMenu(project: project, key: key, allowsPin: localPin)
+    Button("Rename", systemImage: "pencil") {
+      newTitle = chat.info.title
+      renaming = chat
+    }.disabled(unavailable)
+    if remote {
+      Button("Duplicate (fork)", systemImage: "arrow.triangle.branch") {
+        manage(chat, .fork)
+      }.disabled(unavailable)
+    }
+    if !localPin {
       Button(chat.pinned ? "Unpin" : "Pin", systemImage: chat.pinned ? "pin.slash" : "pin") {
         manage(chat, chat.pinned ? .unpin : .pin)
-      }.disabled(managing != nil || inUse(chat))
+      }.disabled(unavailable)
     }
     Button("Copy title", systemImage: "doc.on.doc") { UIPasteboard.general.string = chat.info.title }
     if let run = chat.run, !run.record.result.isEmpty {
@@ -219,23 +256,45 @@ private struct Chats: View {
     Divider()
     Button("Delete conversation", systemImage: "trash", role: .destructive) {
       deletion = chat
-    }.disabled(managing != nil || inUse(chat))
+    }.disabled(unavailable)
   }
 
-  private func manage(_ chat: Conversation, _ action: ACPSessionAction) {
+  private func manage(_ chat: Conversation, _ action: ACPSessionAction, title: String? = nil) {
     guard managing == nil, !inUse(chat) else { return }
     managing = chat.id
     revision = UUID()
     Task {
       defer { managing = nil }
       do {
+        let name = title?.trimmingCharacters(in: .whitespacesAndNewlines)
         if !project.hostName.isEmpty && chat.onHost {
           let connection = try await desk.host(project).workspace()
           defer { Task { await connection.close() } }
           guard case .remote(let client, _) = connection else { throw JSONRPCError.invalidParams("Requires a pmai host.") }
-          let updated = try await client.manageSession(chat.info.id, cwd: chat.info.cwd, action: action)
-          sessions.removeAll { $0.id.lowercased() == chat.id }
-          if let updated, action != .delete { sessions.append(updated) }
+          let updated = try await client.manageSession(chat.info.id, cwd: chat.info.cwd, action: action, title: name)
+          if action == .fork {
+            guard let copy = updated, copy.id.lowercased() != chat.id else {
+              throw JSONRPCError.invalidParams("The host did not return a new conversation.")
+            }
+            sessions.insert(copy, at: 0)
+            query = ""
+          } else if action == .rename, let name {
+            // pmai acknowledges a rename without returning a session.
+            if let index = sessions.firstIndex(where: { $0.id.lowercased() == chat.id }) {
+              sessions[index].title = name
+            }
+          } else {
+            sessions.removeAll { $0.id.lowercased() == chat.id }
+            if let updated, action != .delete { sessions.append(updated) }
+          }
+        }
+        if action == .rename, let name { chat.run?.rename(name) }
+        if action == .delete || action == .unpin {
+          let key = markKey(chat)
+          if var mark = desk.marks(for: project)[key] {
+            mark.pinned = false
+            desk.setMark(action == .delete ? ItemMark() : mark, for: key, in: project)
+          }
         }
         if action == .delete {
           for run in local where run.id == chat.run?.id || run.record.sessionID?.lowercased() == chat.id {

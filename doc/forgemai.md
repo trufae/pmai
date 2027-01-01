@@ -450,9 +450,12 @@ patch, **Open terminal** for a shell in the chat’s working directory, or
 the conversation. **Close conversation** dismisses the window without
 stopping the agent or deleting the chat.
 
-In **Chats → Conversations**, touch and hold a saved pmai session to pin,
-unpin or delete it on the host. Deletion affects other devices and removes
-the associated local task. Active sessions must finish or stop first.
+In **Chats → Conversations**, touch and hold a saved pmai session to rename,
+pin, unpin, fork or delete it on the host. **Duplicate (fork)** copies history
+to a new session without sending another prompt. Deletion affects other devices
+and removes the associated local task. Active sessions must finish or stop first.
+Colors and private emoji stay on this device and are not exported with repository
+marks. You can also mark, rename and pin unsent chats locally.
 Hold a message to quote it in a reply or attach a personal emoji. Chat
 emoji are saved on this device. Tap the emoji to remove it.
 
