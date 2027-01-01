@@ -602,6 +602,7 @@ struct RunDetail: View {
 
   var body: some View {
     let questions = desk.pending(run)
+    let pull = project.pullNumber(for: run.record.pullContext ?? run.record.context)
     GeometryReader { space in
       transcript
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -630,12 +631,20 @@ struct RunDetail: View {
           ChatTitle(title: run.record.title, summary: sharedSummary, editable: false)
         }
       }
+      if let pull {
+        ToolbarItem(placement: .topBarTrailing) {
+          NavigationLink {
+            ChatPull(project: project, number: pull, opening: .overview)
+          } label: { Text("#\(pull)").font(.subheadline.weight(.semibold)) }
+          .accessibilityLabel("Open PR #\(pull)")
+        }
+      }
       ToolbarItem(placement: .topBarTrailing) {
         Menu {
           Section {
-            if let number = project.pullNumber(for: run.record.pullContext ?? run.record.context) {
+            if let number = pull {
               NavigationLink {
-                ChatPullDiff(project: project, number: number)
+                ChatPull(project: project, number: number, opening: .diff)
               } label: { Label("View PR diff", systemImage: "plus.forwardslash.minus") }
             }
             if !project.hostName.isEmpty {

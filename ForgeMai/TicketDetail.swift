@@ -7,6 +7,7 @@ import SwiftUI
 struct TicketDetail: View {
   let project: Project
   let ticket: Ticket
+  private let resolved: Bool
   let changed: () -> Void
   @Environment(Desk.self) private var desk
   enum Opening: Int { case overview = 0, diff = 1, review = 2 }
@@ -16,10 +17,11 @@ struct TicketDetail: View {
   @State private var revision = UUID()
   @State private var moreActivity = UUID()
 
-  init(project: Project, ticket: Ticket, counts: LineCounts? = nil, opening: Opening = .overview,
+  init(project: Project, ticket: Ticket, counts: LineCounts? = nil, opening: Opening = .overview, resolved: Bool = false,
     changed: @escaping () -> Void) {
     self.project = project
     self.ticket = ticket
+    self.resolved = resolved
     self.changed = changed
     _counts = State(initialValue: LineCounts(ticket) ?? counts)
     _part = State(initialValue: ticket.board == .pulls ? opening.rawValue : 0)
@@ -248,8 +250,13 @@ struct TicketDetail: View {
       let requested = item
       async let discussion: Void = loadReplies(requested, page: page, refresh: refresh)
       if page == 1 {
-        let latest = try await desk.recent.read(.detail(ticket), in: project, refresh: refresh) {
-          try await desk.forge(project).detail(ticket)
+        let latest: Ticket
+        if resolved && !refresh && detail == nil {
+          latest = ticket
+        } else {
+          latest = try await desk.recent.read(.detail(ticket), in: project, refresh: refresh) {
+            try await desk.forge(project).detail(ticket)
+          }
         }
         try Task.checkCancellation()
         if latest.revision != item.revision { counts = nil }
