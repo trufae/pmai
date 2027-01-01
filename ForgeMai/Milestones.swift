@@ -333,7 +333,7 @@ private struct MilestoneEditor: View {
         TextField("Title", text: $title)
         HStack(alignment: .top, spacing: 14) {
           if preview && !description.isEmpty {
-            MarkdownBody(text: description, size: 16).frame(maxWidth: .infinity, alignment: .leading)
+            MarkdownBody(text: description.visibleMarkdown, size: 16).frame(maxWidth: .infinity, alignment: .leading)
           } else {
             TextField("Description", text: $description, axis: .vertical)
               .lineLimit(1...8)

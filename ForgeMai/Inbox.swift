@@ -262,7 +262,7 @@ private struct InboxQueue: View {
   }
 
   private func preview(_ item: Ticket) -> some View {
-    let excerpt = String(item.body.trimmingCharacters(in: .whitespacesAndNewlines).prefix(600))
+    let excerpt = String(item.body.visibleMarkdown.trimmingCharacters(in: .whitespacesAndNewlines).prefix(600))
     return VStack(alignment: .leading, spacing: 10) {
       row(item)
       if !excerpt.isEmpty {

@@ -15,7 +15,7 @@ struct ReplyPreview: View {
       Image(systemName: "arrowshape.turn.up.left").foregroundStyle(.tint)
       VStack(alignment: .leading) {
         Text(author).fontWeight(.semibold)
-        Text(verbatim: text).foregroundStyle(.secondary).lineLimit(1)
+        Text(verbatim: text.visibleMarkdown.trimmingCharacters(in: .whitespacesAndNewlines)).foregroundStyle(.secondary).lineLimit(1)
       }
       Spacer()
       Button("Cancel reply", systemImage: "xmark.circle.fill", action: cancel)

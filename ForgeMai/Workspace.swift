@@ -218,7 +218,7 @@ struct Editor: View {
             line: line, wraps: wrapFiles)
             .ignoresSafeArea(.container, edges: .vertical)
             .opacity(preview ? 0 : 1).allowsHitTesting(!preview).accessibilityHidden(preview)
-          if preview { MarkdownFilePreview(text: text, size: zoom.size) }
+          if preview { MarkdownFilePreview(text: text.visibleMarkdown, size: zoom.size) }
         }
         .simultaneousGesture(zoom.gesture)
       } else if failure.isEmpty { Color.clear.syncing(!offline) }

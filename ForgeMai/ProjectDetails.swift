@@ -79,7 +79,7 @@ struct ProjectDetails: View {
         Divider()
         Label("README", systemImage: "book").font(.headline)
         if let readme, !readme.isEmpty {
-          MarkdownBody(text: readme, size: zoom.size).simultaneousGesture(zoom.gesture)
+          MarkdownBody(text: readme.visibleMarkdown, size: zoom.size).simultaneousGesture(zoom.gesture)
         } else if !offline && !syncing && failure.isEmpty { Text("No README found").foregroundStyle(.secondary) }
       }.padding().frame(maxWidth: 780, alignment: .leading)
     }

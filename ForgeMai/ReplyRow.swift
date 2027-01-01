@@ -21,7 +21,7 @@ struct DiscussionBody: View {
   @AppStorage("discussion.font") private var font = DiscussionFont.system
 
   var body: some View {
-    MarkdownBody(text: text, size: size, design: font.design)
+    MarkdownBody(text: text.visibleMarkdown, size: size, design: font.design)
   }
 }
 
@@ -46,7 +46,7 @@ struct MarkdownEditor: View {
       if preview {
         if text.isEmpty { Text("Nothing to preview").foregroundStyle(.secondary) }
         else if discussion { DiscussionBody(text: text, size: zoom.size) }
-        else { MarkdownBody(text: text, size: zoom.size) }
+        else { MarkdownBody(text: text.visibleMarkdown, size: zoom.size) }
       } else {
         TextEditor(text: $text)
           .font(.system(size: zoom.size, design: .monospaced)).frame(minHeight: minimum)
@@ -198,5 +198,53 @@ struct ReplyRow: View {
         editing = false
       } catch { errorText = error.localizedDescription }
     }
+  }
+}
+
+extension String {
+  // Filter before block parsing or truncating a preview, never in the editor's binding.
+  var visibleMarkdown: String {
+    guard contains("<!--") else { return self }
+    var rest = self[...], start = startIndex
+    var result = ""
+    var fence: Substring?
+    while let ch = rest.first {
+      if rest.startIndex == startIndex || self[index(before: rest.startIndex)].isNewline {
+        let line = rest.prefix { !$0.isNewline }
+        let trimmed = line.drop(while: { $0 == " " || $0 == "\t" })
+        let marker = trimmed.prefix { $0 == trimmed.first }
+        let inFence = fence != nil
+        if let open = fence {
+          if marker.hasPrefix(open) && line[marker.endIndex...].allSatisfy(\.isWhitespace) { fence = nil }
+        } else if marker.count >= 3 && (marker.first == "`" || marker.first == "~") {
+          fence = marker
+        }
+        if inFence || fence != nil || line.hasPrefix("    ") || line.hasPrefix("\t") {
+          rest = self[line.endIndex...].dropFirst()
+          continue
+        }
+      }
+      if ch == "\\" {
+        rest = rest.dropFirst(2)
+      } else if ch == "`" {
+        let ticks = rest.prefix { $0 == "`" }
+        rest = self[ticks.endIndex...]
+        var probe = rest
+        while let next = probe.first, !next.isNewline {
+          if next != "`" { probe = probe.dropFirst(); continue }
+          let run = probe.prefix { $0 == "`" }
+          probe = self[run.endIndex...]
+          if run == ticks { rest = probe; break }
+        }
+      } else if ch == "<", rest.hasPrefix("<!--") {
+        guard let end = rest.dropFirst(4).range(of: "-->") else { break }
+        result += self[start..<rest.startIndex]
+        start = end.upperBound
+        rest = self[start...]
+      } else {
+        rest = rest.dropFirst()
+      }
+    }
+    return result + self[start...]
   }
 }
