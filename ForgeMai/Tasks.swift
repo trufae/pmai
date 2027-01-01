@@ -524,7 +524,8 @@ struct RunDetail: View {
   private var transcript: some View {
     ScrollView {
       VStack(spacing: 0) {
-        LazyVStack(alignment: .leading, spacing: 8) {
+        // Lazy height estimates can scroll past the last bubble as replies stream in.
+        VStack(alignment: .leading, spacing: 8) {
           // Keep the opening bubble mounted when ACP acknowledges the local prompt.
           let first = run.transcript.first
           let startsWithPrompt = first?.role == "user" && first?.toolID == nil
