@@ -72,6 +72,8 @@ struct SettingsView: View {
         }
       }
     }
+    .contentShape(Rectangle())
+    .subtabSwipes($page, in: Page.allCases, enabled: !starting)
     .navigationDestination(item: $details) { ProjectDetails(project: $0) }
     .navigationTitle(starting ? "" : "Settings").navigationBarTitleDisplayMode(.inline)
     .toolbar {
@@ -244,10 +246,6 @@ struct SettingsView: View {
             Button(source.kind == .machine ? "Pair again" : "Update token", systemImage: "key") { connecting = source }
             Button("Remove", systemImage: "trash", role: .destructive) { disconnecting = source }
           }
-          .swipeActions {
-            Button("Remove", role: .destructive) { disconnecting = source }
-            Button(source.kind == .machine ? "Pair again" : "Update token") { connecting = source }
-          }
         }
       }
       .bottomSearch(text: $connectionQuery, prompt: "Search connections")
@@ -289,7 +287,6 @@ struct SettingsView: View {
           Label("Project actions", systemImage: "ellipsis.circle").labelStyle(.iconOnly).frame(minWidth: 40, minHeight: 44)
         }
       }
-      .swipeActions { Button("Remove", role: .destructive) { removing = project } }
     }
   }
 }
