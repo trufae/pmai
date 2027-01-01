@@ -263,6 +263,11 @@ and respects the project, category and search filters. Touch and hold a row for 
 **Mark as read**, **Color** or **Private emoji**. Alert marks are independent
 of ticket marks and stay on this device.
 
+Hold the **Alerts** tab or a notification and choose **Clear all notifications**.
+Confirm to clear the current alerts across all projects, including hidden and
+read alerts. This does not delete conversations or change the forge. New
+activity, including another turn in a cleared chat, still appears.
+
 Visiting the tab or pulling to refresh checks open issues and pull requests
 in saved repositories. The first check establishes a baseline. Later checks
 compare PR heads and comment counts and look for newly opened issues. GitHub

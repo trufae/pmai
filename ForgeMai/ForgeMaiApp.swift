@@ -64,6 +64,7 @@ struct Credentials: Codable {
     var projectDefaults: [UUID: ChatDefaults]?
     var marks: [UUID: [String: ItemMark]]?
     var seenRuns: [UUID: Date]?
+    var clearedAlerts: [UUID: Date]?
   }
 
   private let file = URL.applicationSupportDirectory.appending(path: "desk.json")
@@ -215,6 +216,20 @@ struct Credentials: Codable {
 
   var activity: [UUID: RepositoryActivity] { snapshot.activity ?? [:] }
   var seenRuns: [UUID: Date] { snapshot.seenRuns ?? [:] }
+
+  var notices: [Notice] {
+    let cleared = snapshot.clearedAlerts ?? [:]
+    return allNotices.filter { cleared[$0.id] != $0.date }
+  }
+
+  func clearAlerts(_ entries: [Notice]) {
+    // Preserve polling baselines. A later turn in the same chat has a new date.
+    var cleared = snapshot.clearedAlerts ?? [:]
+    for entry in entries { cleared[entry.id] = entry.date }
+    let live = Set(allNotices.map(\.id))
+    snapshot.clearedAlerts = cleared.filter { live.contains($0.key) }
+    save()
+  }
 
   func markRead(_ entries: [Notice], read: Bool = true) {
     if snapshot.seenRuns == nil { snapshot.seenRuns = [:] }

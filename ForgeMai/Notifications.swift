@@ -25,7 +25,7 @@ struct Notice: Identifiable {
 }
 
 extension Desk {
-  var notices: [Notice] {
+  var allNotices: [Notice] {
     var entries = projects.flatMap { project in
       (activity[project.id]?.notices ?? []).map {
         Notice(id: $0.id, project: project, date: $0.date, message: $0.message, read: $0.read, ticket: $0.ticket)
@@ -50,6 +50,19 @@ extension Desk {
   }
 }
 
+private extension View {
+  @MainActor func confirmClearAlerts(_ pending: Binding<[Notice]?>, desk: Desk) -> some View {
+    confirmationDialog("Clear all notifications across all projects?",
+      isPresented: Binding(get: { pending.wrappedValue != nil }, set: { if !$0 { pending.wrappedValue = nil } }),
+      titleVisibility: .visible, presenting: pending.wrappedValue) { entries in
+        Button("Clear \(entries.count) notifications", role: .destructive) { desk.clearAlerts(entries) }
+        Button("Cancel", role: .cancel) {}
+      } message: { _ in
+        Text("This clears alerts on this device only. Chats and repository activity are not deleted.")
+      }
+  }
+}
+
 struct NotificationsView: View {
   @Environment(Desk.self) private var desk
   private enum Category: String, CaseIterable {
@@ -70,6 +83,7 @@ struct NotificationsView: View {
   @State private var unread = false
   @State private var pending: [Notice] = []
   @State private var confirming = false
+  @State private var clearing: [Notice]?
   @State private var loading = false
   @State private var offlineProjects: Set<UUID> = []
   @State private var failures: [UUID: String] = [:]
@@ -82,7 +96,8 @@ struct NotificationsView: View {
   private var projects: [Project] { desk.projects.filter { projectID == nil || $0.id == projectID } }
 
   var body: some View {
-    let matches = desk.notices.filter { entry in
+    let all = desk.notices
+    let matches = all.filter { entry in
       (projectID == nil || projectID == entry.project.id) && (!unread || !entry.read) &&
         (query.isEmpty || entry.project.matches(query) || entry.message.localizedCaseInsensitiveContains(query)
           || title(entry).localizedCaseInsensitiveContains(query)
@@ -102,6 +117,7 @@ struct NotificationsView: View {
       }
       .tabViewStyle(.page(indexDisplayMode: .never))
     }
+    .confirmClearAlerts($clearing, desk: desk)
     .onChange(of: desk.tabReselections[.notifications]) { category = .all }
     .navigationDestination(for: UUID.self) { id in
       if let entry = desk.notices.first(where: { $0.id == id }) {
@@ -139,6 +155,7 @@ struct NotificationsView: View {
           confirming = true
         }
         .disabled(!entries.contains(where: { !$0.read }))
+        clearButton.disabled(all.isEmpty)
       } label: {
         Label("Alert options", systemImage: unread ? "ellipsis.circle.fill" : "ellipsis.circle")
       }
@@ -223,11 +240,17 @@ struct NotificationsView: View {
           Button(entry.read ? "Mark as unread" : "Mark as read", systemImage: entry.read ? "envelope" : "envelope.open") {
             desk.markRead([entry], read: !entry.read)
           }
+          Divider()
+          clearButton
         }
       }
     }
     .listStyle(.plain)
     .refreshable { await refresh() }
+  }
+
+  private var clearButton: some View {
+    Button("Clear all notifications", systemImage: "trash", role: .destructive) { clearing = desk.notices }
   }
 
   private func title(_ entry: Notice) -> String {
@@ -278,11 +301,13 @@ struct NotificationsView: View {
 
 
 struct AlertProjectsView: View {
+  @State private var clearing: [Notice]?
   @Environment(Desk.self) private var desk
   @Environment(\.dismiss) private var dismiss
 
   var body: some View {
-    let unread = Dictionary(grouping: desk.notices.filter { !$0.read }, by: { $0.project.id })
+    let all = desk.notices
+    let unread = Dictionary(grouping: all.filter { !$0.read }, by: { $0.project.id })
       .mapValues(\.count)
     let total = unread.values.reduce(0, +)
     NavigationStack {
@@ -305,7 +330,12 @@ struct AlertProjectsView: View {
             }
           }
         }
+        Section {
+          Button("Clear all notifications", systemImage: "trash", role: .destructive) { clearing = desk.notices }
+            .disabled(all.isEmpty)
+        }
       }
+      .confirmClearAlerts($clearing, desk: desk)
       .navigationTitle("Alerts by project")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
