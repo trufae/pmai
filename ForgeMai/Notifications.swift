@@ -109,7 +109,6 @@ struct NotificationsView: View {
       Picker("Notifications", selection: $category) {
         ForEach(Category.allCases, id: \.self) { tab in Text(tab.rawValue).tag(tab) }
       }.pickerStyle(.segmented).padding(.horizontal)
-        .subtabSwipes($category, in: Category.allCases)
       TabView(selection: $category) {
         ForEach(Category.allCases, id: \.self) { tab in
           alerts(tab, entries: tab == category ? entries : matches.filter(tab.includes))

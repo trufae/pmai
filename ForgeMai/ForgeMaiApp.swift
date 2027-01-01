@@ -759,6 +759,44 @@ private struct ProjectTools: ViewModifier {
   }
 }
 
+/// Keep the lightweight list pages mounted so they load together and retain their scroll positions.
+struct PagedLists<Page: Hashable & Sendable, Content: View>: View {
+  let title: String
+  let pages: [Page]
+  @Binding var selection: Page
+  let label: (Page) -> String
+  @ViewBuilder let content: (Page) -> Content
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  var body: some View {
+    VStack {
+      Picker(title, selection: $selection.animation(reduceMotion ? nil : .easeOut(duration: 0.2))) {
+        ForEach(pages, id: \.self) { page in Text(label(page)).tag(page) }
+      }
+      .pickerStyle(.segmented).padding(.horizontal)
+      ScrollView(.horizontal) {
+        HStack(spacing: 0) {
+          ForEach(pages, id: \.self) { page in
+            content(page)
+              .containerRelativeFrame(.horizontal)
+              .id(page)
+              .accessibilityHidden(page != selection)
+          }
+        }
+        .scrollTargetLayout()
+      }
+      .scrollIndicators(.hidden, axes: .horizontal)
+      .scrollTargetBehavior(.paging)
+      .scrollPosition(id: Binding<Page?>(get: { selection }, set: { page in
+        if let page, page != selection { selection = page }
+      }), anchor: .center)
+      .onChange(of: selection) {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+      }
+    }
+  }
+}
+
 extension View {
   func workspaceSwipes(_ tab: WorkTab, enabled: Bool = true) -> some View {
     modifier(WorkspaceSwipes(tab: tab, enabled: enabled))
@@ -785,7 +823,7 @@ private struct WorkspaceSwipes: ViewModifier {
       guard enabled, drag.startLocation.x > 32,
         abs(dx) > 70, abs(dx) > abs(drag.translation.height) * 2 else { return }
       if let move {
-        withAnimation(.snappy) { move(dx < 0 ? 1 : -1) }
+        move(dx < 0 ? 1 : -1)
         return
       }
       guard let tab, desk.tab == tab else { return }
@@ -796,7 +834,7 @@ private struct WorkspaceSwipes: ViewModifier {
       case (.code, false) where desk.current?.repo.isEmpty == false: target = .inbox
       default: return
       }
-      withAnimation(.snappy) { desk.tab = target }
+      desk.tab = target
     })
   }
 }

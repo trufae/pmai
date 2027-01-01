@@ -37,21 +37,9 @@ struct Inbox: View {
   }
 
   var body: some View {
-    VStack {
-      Picker("Queue", selection: $board) {
-        ForEach(boards, id: \.self) { board in
-          Text(tabTitle(board)).tag(board)
-        }
-      }.pickerStyle(.segmented).padding(.horizontal)
-        .subtabSwipes($board, in: boards)
-      TabView(selection: $board) {
-        ForEach(boards, id: \.self) { queue in
-          InboxQueue(project: project, board: queue, selected: board == queue,
-            filters: $filters, totals: $totals, partial: $partial, refresh: $refresh, editing: $editing)
-            .tag(queue)
-        }
-      }
-      .tabViewStyle(.page(indexDisplayMode: .never))
+    PagedLists(title: "Queue", pages: boards, selection: $board, label: tabTitle) { queue in
+      InboxQueue(project: project, board: queue, selected: board == queue,
+        filters: $filters, totals: $totals, partial: $partial, refresh: $refresh, editing: $editing)
     }
     .navigationTitle(project.shortTitle).navigationBarTitleDisplayMode(.inline)
     .toolbar {
@@ -142,7 +130,6 @@ private struct InboxQueue: View {
 
   var body: some View {
     queue
-      .syncing(selected && loading && items.isEmpty && !offline)
       .offlineIndicator(selected && offline) { if !loading { await load(failedPage) } }
       .bottomSearch(text: $query, prompt: "Search loaded \(board.rawValue.lowercased())")
       .sheet(item: $markPicker) { $0 }
@@ -176,14 +163,17 @@ private struct InboxQueue: View {
         guard selected, !loading, loaded == queueKey else { return }
         await loadTotals()
       }
-      .task(id: loading ? nil : generation) {
-        guard !loading, loaded == queueKey, next != nil, board != .advisories else { return }
+      .task(id: !selected || loading ? nil : generation) {
+        guard selected, !loading, loaded == queueKey, next != nil, board != .advisories else { return }
         await loadPins()
       }
       .task(id: statusIDs) {
         if !statusIDs.isEmpty { await loadStatuses() }
       }
-      .task(id: queueKey) { if loaded != queueKey { await load(1, refresh: false) } }
+      .task(id: board == .advisories && !selected ? nil : queueKey) {
+        guard board != .advisories || selected, loaded != queueKey else { return }
+        await load(1, refresh: false)
+      }
   }
 
   private var queue: some View {
@@ -197,11 +187,13 @@ private struct InboxQueue: View {
               .markedRow(marks[project.markKey(item)])
               .accessibilityAction(named: "Run agents") { launch = AgentLaunch(ticket: item) }
               .contextMenu { ticketMenu(item) } preview: { preview(item) }
-              .task(id: item) { await loadCounts(item) }
+              .task(id: selected ? item : nil) { if selected { await loadCounts(item) } }
           } else { link(item) }
         }
         if !failure.isEmpty {
           Text(failure).foregroundStyle(.secondary)
+        } else if !offline && items.isEmpty && (loading || loaded != queueKey) {
+          ProgressView().frame(maxWidth: .infinity).listRowSeparator(.hidden)
         } else if !loading && !offline && visible.isEmpty {
           if !query.isEmpty {
             ContentUnavailableView.search(text: query).listRowSeparator(.hidden)

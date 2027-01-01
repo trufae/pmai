@@ -61,19 +61,15 @@ struct SettingsView: View {
       if starting {
         welcome
       } else {
-        Picker("Settings", selection: $page) {
-          ForEach(Page.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-        }
-        .pickerStyle(.segmented).padding(.horizontal).padding(.vertical, 8)
-        switch page {
-        case .app: preferences
-        case .connections: connections
-        case .projects: projects
+        PagedLists(title: "Settings", pages: Page.allCases, selection: $page, label: { $0.rawValue }) { tab in
+          switch tab {
+          case .app: preferences
+          case .connections: connections
+          case .projects: projects
+          }
         }
       }
     }
-    .contentShape(Rectangle())
-    .subtabSwipes($page, in: Page.allCases, enabled: !starting)
     .navigationDestination(item: $details) { ProjectDetails(project: $0) }
     .navigationTitle(starting ? "" : "Settings").navigationBarTitleDisplayMode(.inline)
     .toolbar {

@@ -61,7 +61,6 @@ struct TicketDetail: View {
           Text("Diff").tag(1)
           Text("Review").tag(2)
         }.pickerStyle(.segmented).padding(.horizontal).padding(.vertical, 6)
-          .subtabSwipes($part, in: [0, 1, 2])
         Review(project: project, item: item, counts: $counts, refresh: revision, part: $part,
           editingMergeMessage: $editingMergeMessage, overview: overview, more: ticketActions,
           reload: reloadPull, submitted: changed).id(item.revision)

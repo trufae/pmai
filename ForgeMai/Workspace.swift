@@ -57,7 +57,6 @@ struct Workspace: View {
         Picker("Workspace", selection: $page) {
           ForEach(Page.allCases, id: \.self) { Text($0.rawValue).tag($0) }
         }.pickerStyle(.segmented).padding(.horizontal)
-          .subtabSwipes($page, in: Page.allCases)
         TabView(selection: $page) {
           Group {
             if inspected == nil && repo == nil { Color.clear.syncing(true) }

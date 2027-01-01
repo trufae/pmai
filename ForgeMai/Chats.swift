@@ -12,17 +12,16 @@ struct ChatWorkspace: View {
   @State private var page = Page.conversations
 
   var body: some View {
-    VStack {
-      Picker("Chats", selection: $page) {
-        ForEach(Page.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+    PagedLists(title: "Chats", pages: Page.allCases, selection: $page, label: { $0.rawValue }) { tab in
+      switch tab {
+      case .conversations:
+        Chats(project: folder, searching: $searching)
+          .safeAreaInset(edge: .bottom, spacing: 0) {
+            NewChatBar(project: folder, visible: !searching)
+          }
+      case .tasks:
+        Tasks(project: project, todos: $todos, adding: $addingTodo)
       }
-      .pickerStyle(.segmented).padding(.horizontal)
-      .subtabSwipes($page, in: Page.allCases)
-      TabView(selection: $page) {
-        Chats(project: folder, searching: $searching).tag(Page.conversations)
-        Tasks(project: project, todos: $todos, adding: $addingTodo).tag(Page.tasks)
-      }
-      .tabViewStyle(.page(indexDisplayMode: .never))
     }
     .toolbar {
       let chat = page == .conversations
@@ -35,9 +34,6 @@ struct ChatWorkspace: View {
       }
     }
     .onChange(of: page) { searching = false }
-    .safeAreaInset(edge: .bottom, spacing: 0) {
-      NewChatBar(project: folder, visible: page == .conversations && !searching)
-    }
     .navigationTitle(project.shortTitle)
     .navigationBarTitleDisplayMode(.inline)
     #if DEBUG && targetEnvironment(simulator)
