@@ -35,6 +35,16 @@ import Testing
     #expect(event.name == "future_event" && event.payload["opaque"]?["values"] == .array([.integer(1), .bool(true)]))
 }
 
+@Test func activePeerDiagnostics() throws {
+    let peer = try JSONDecoder().decode(Peer.self, from: Data("""
+        {"id":"p","name":"home","device":"Mac","connected":true,"policy":{},
+         "key_exchange_group":"X25519MLKEM768","handshake_us":2500,"rtt_us":930}
+        """.utf8))
+    #expect(peer.keyExchangeGroup == "X25519MLKEM768")
+    #expect(peer.handshakeMicroseconds == 2500)
+    #expect(peer.rttMicroseconds == 930)
+}
+
 @Test func responseShapesAndErrors() throws {
     #expect(try response(.object(["data": .null])) == .null)
     #expect(try response(.object(["data": .array([])])) == .array([]))
@@ -101,6 +111,7 @@ import Testing
     #expect(api.supports("forward_start") && api.supports("forward") && api.supports("stop"))
     #expect(api.backends.contains("vpn_packet"))
     #expect(snapshot.name == "SwiftPM")
+    #expect(snapshot.requireHybrid == false)
     #expect(snapshot.peers.isEmpty)
     let invitation = try await core.invite()
     #expect(invitation.uri.hasPrefix("forwiroh:"))
@@ -133,7 +144,8 @@ import Testing
     } catch let error as ForwirohError {
         #expect(error.code == "core_stopped")
     }
-    let reopened = try await Forwiroh.open(stateDirectory: path, name: "second")
+    let reopened = try await Forwiroh.open(stateDirectory: path, name: "second", requireHybrid: true)
+    #expect(try await reopened.status().requireHybrid == true)
     #expect(try await reopened.status().id == snapshot.id)
     await reopened.close()
 }

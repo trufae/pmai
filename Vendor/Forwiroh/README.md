@@ -5,6 +5,11 @@ the Swift API and precompiled Rust libraries: consuming it does not run Cargo,
 generate bindings, start a daemon, or require a bridging header. Swift 6.2 or newer
 is required (pmai's Android toolchain is already newer).
 
+Pass `requireHybrid: true` to `Forwiroh.open` to require hybrid peer key
+exchange. `Status.requireHybrid` reports the active setting. Connected peers
+expose `keyExchangeGroup`, `handshakeMicroseconds` and `rttMicroseconds`.
+These fields are optional for older snapshots and disconnected peers.
+
 ## Use from pmai
 
 Download `Forwiroh-<version>-swiftpm.zip` from
@@ -282,9 +287,9 @@ git add Cargo.toml Cargo.lock apps/android/app/build.gradle apps/gtk/meson.build
   apps/ios/Forwiroh/Info.plist apps/ios/PacketTunnel/Info.plist \
   apps/macos/Forwiroh/Info.plist docs/releases/X.Y.Z.md
 git commit -m "Release X.Y.Z"
-git tag -a vX.Y.Z -m "Forwiroh X.Y.Z"
+git tag -a X.Y.Z -m "Forwiroh X.Y.Z"
 git push origin main
-git push origin vX.Y.Z
+git push origin refs/tags/X.Y.Z
 ```
 
 The tag must match the workspace version. The SwiftPM workflow builds and tests
@@ -294,7 +299,16 @@ the release and uploads both package ZIPs, both binary ZIPs, the CLI archives,
 both installers, the Android debug APK, `SHA256SUMS`, `CLI-SHA256SUMS`, and
 `ANDROID-SHA256SUMS`.
 Only the final publishing job has permission to write releases. Pull requests
-and manual runs upload Actions artifacts without publishing a release.
+and manual runs with no `release_tag` upload Actions artifacts.
+
+If an existing tag failed before publishing, dispatch the workflow from `main`
+with its exact tag name. This also accepts older `vX.Y.Z` tags. The workflow
+checks that the tagged source matches the dispatch commit. CI workflow files,
+this guide, and that version's release notes may differ.
+
+```sh
+gh workflow run swiftpm.yml --ref main -f release_tag=X.Y.Z
+```
 
 The source tag itself remains a Rust source checkout. Consumers use the full ZIP
 offline or the smaller remote ZIP, which downloads the binaries on first build.

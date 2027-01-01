@@ -41,6 +41,13 @@ public final class Forwiroh: Sendable {
     /// If identity is supplied it must be a persistent 32-byte seed, kept in the
     /// app's Keychain/Keystore. Otherwise the core persists an owner-only file.
     public static func open(stateDirectory: URL, name: String, identity: Data? = nil) async throws -> Forwiroh {
+        try await open(stateDirectory: stateDirectory, name: name, identity: identity, requireHybrid: false)
+    }
+
+    /// Require X25519MLKEM768 for peer traffic. Relays negotiate TLS independently.
+    public static func open(stateDirectory: URL, name: String, identity: Data? = nil,
+                            requireHybrid: Bool) async throws -> Forwiroh {
+        let flags: UInt32 = requireHybrid ? FORWIROH_REQUIRE_HYBRID : 0
         guard stateDirectory.isFileURL else { throw ForwirohError("State directory must be a file URL") }
         let path = stateDirectory.path
         try validateCString(path)
@@ -55,10 +62,10 @@ public final class Forwiroh: Sendable {
                 name.withCString { name in
                     if let identity {
                         return identity.withUnsafeBytes { bytes in
-                            forwiroh_open(path, name, bytes.bindMemory(to: UInt8.self).baseAddress, &error)
+                            forwiroh_open_with_flags(path, name, bytes.bindMemory(to: UInt8.self).baseAddress, flags, &error)
                         }
                     }
-                    return forwiroh_open_desktop(path, name, &error)
+                    return forwiroh_open_desktop_with_flags(path, name, flags, &error)
                 }
             }
             defer { forwiroh_string_free(error) }

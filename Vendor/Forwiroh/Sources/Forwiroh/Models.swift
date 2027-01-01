@@ -79,6 +79,11 @@ public struct Status: Decodable, Sendable {
     public let version: String
     public let peers: [Peer]
     public let tunnels: [Tunnel]
+    public let requireHybrid: Bool?
+    enum CodingKeys: String, CodingKey {
+        case id, name, version, peers, tunnels
+        case requireHybrid = "require_hybrid"
+    }
 }
 
 public struct Peer: Decodable, Sendable, Identifiable {
@@ -88,10 +93,13 @@ public struct Peer: Decodable, Sendable, Identifiable {
     public let connected: Bool
     public let path: String?
     public let keyExchangeGroup: String?
+    public let handshakeMicroseconds: UInt64?
+    public let rttMicroseconds: UInt64?
     public let policy: PeerPolicy
     public let policyRevision: String?
     enum CodingKeys: String, CodingKey {
         case id, name, device, connected, path, policy
+        case handshakeMicroseconds = "handshake_us", rttMicroseconds = "rtt_us"
         case keyExchangeGroup = "key_exchange_group", policyRevision = "policy_revision"
     }
 }

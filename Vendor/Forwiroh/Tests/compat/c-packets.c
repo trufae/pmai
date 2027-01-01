@@ -32,5 +32,15 @@ int main(int argc, char **argv) {
     free(packet);
     forwiroh_shutdown(core);
     forwiroh_free(core);
+    assert(!forwiroh_open_desktop_with_flags(argv[1], "C consumer", 2, &error));
+    assert(error && strstr(error, "unknown endpoint flags"));
+    forwiroh_string_free(error);
+    core = forwiroh_open_desktop_with_flags(argv[1], "C consumer", FORWIROH_REQUIRE_HYBRID, &error);
+    assert(core && !error);
+    char *status = forwiroh_command(core, "{\"op\":\"status\"}");
+    assert(status && strstr(status, "\"require_hybrid\":true"));
+    forwiroh_string_free(status);
+    forwiroh_shutdown(core);
+    forwiroh_free(core);
     return 0;
 }

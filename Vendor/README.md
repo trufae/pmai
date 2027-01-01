@@ -1,6 +1,6 @@
 # Forwiroh SwiftPM dependency
 
-`Forwiroh/` contains the small SwiftPM **0.3.1** release package from
+`Forwiroh/` contains the small SwiftPM **0.4.0** release package from
 https://github.com/trufae/forwiroh/releases. The Swift sources and license are
 vendored; `Artifacts/manifest.json` pins immutable release binary URLs and
 SHA-256 checksums. SwiftPM fetches only the Apple XCFramework on a Mac or the
@@ -23,4 +23,4 @@ set `native` explicitly, including when run on a Mac.
 Maintainers can set `PMAI_FORWIROH_PATH` to a prepared SDK package when testing
 upstream fixes before release. Ordinary builds use the pinned vendored package.
 
-Release package SHA-256: `3553fc025d73da973c0bada916504dc1fc502e39cc8377a8334df09f64b8f64e`.
+Release package SHA-256: `15e606f8cd8d7c6bf30dba71d685007f18de433ee1c0f6a603a3849d1504a35a`.
