@@ -235,9 +235,9 @@ before links work.
 
 Touch and hold a PR, issue or commit. Choose **Pin** to keep it at the
 top of its list, **Color** to tint its row or **Private emoji** to give
-it a reaction. The grid highlights the current emoji. Tap it again to remove
-it, or pick another, including 🤔. **Unpin** and **Color → None** clear the
-other marks independently. Search for the emoji to find marked items.
+it a reaction. Both grids highlight the current choice. Tap the selected
+emoji or color again to clear it without affecting the other marks.
+Use **Unpin** to remove a pin. Search for the emoji to find marked items.
 ForgeMai stores these choices locally and never posts them to the forge.
 
 To move marks between devices, open **Project details → Private marks → Export**

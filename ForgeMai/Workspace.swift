@@ -521,7 +521,7 @@ struct Changes: View {
 }
 
 private struct Commits: View {
-  @State private var emojiPicker: PrivateEmojiPicker?
+  @State private var markPicker: PrivateMarkPicker?
   @Environment(Desk.self) private var desk
   let connection: WorkspaceConnection
   let project: Project
@@ -578,7 +578,7 @@ private struct Commits: View {
         }
         .markedRow(marks[commit.id])
         .contextMenu {
-          ItemMarkMenu(project: project, key: commit.id, emojiPicker: $emojiPicker)
+          ItemMarkMenu(project: project, key: commit.id, markPicker: $markPicker)
           if let url = project.commitURL(commit.id) { ShareLink(item: url) }
         }
       }
@@ -586,7 +586,7 @@ private struct Commits: View {
       if !errorText.isEmpty { Text(errorText) }
     }
     .listStyle(.plain)
-    .sheet(item: $emojiPicker) { $0 }
+    .sheet(item: $markPicker) { $0 }
     .bottomSearch(text: $query, prompt: "Search loaded commits")
     .loadAtBottom { if query.isEmpty && more && !syncing && !offline { await load() } }
     .syncing(syncing && commits.isEmpty && !offline)

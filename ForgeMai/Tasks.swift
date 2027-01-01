@@ -474,7 +474,7 @@ struct QuietActivityToggle: View {
 }
 
 struct RunDetail: View {
-  @State private var emojiPicker: PrivateEmojiPicker?
+  @State private var markPicker: PrivateMarkPicker?
   @AppStorage("chat.quietActivity") private var quiet = false
   let project: Project
   let run: CodingRun
@@ -674,7 +674,7 @@ struct RunDetail: View {
     .onAppear {
       desk.lastOpenedChat[project.id, default: [:]][run.record.cwd] = run.record.id
     }
-    .sheet(item: $emojiPicker) { $0 }
+    .sheet(item: $markPicker) { $0 }
     .fullScreenCover(item: $terminal) { TerminalHost(project: $0) }
     .offlineIndicator(run.reconnecting || (retrying && !run.following && !run.busy))
     .task(id: watchedID) {
@@ -744,7 +744,7 @@ struct RunDetail: View {
         .contextMenu {
           replyAction(body)
           Button("Private emoji", systemImage: "face.smiling") {
-            emojiPicker = PrivateEmojiPicker(selected: desk.reaction(run: run.id, message: key)) { emoji in
+            markPicker = .emoji(selected: desk.reaction(run: run.id, message: key)) { emoji in
               desk.react(emoji, run: run.id, message: key)
             }
           }

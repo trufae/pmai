@@ -70,23 +70,62 @@ extension Array {
 }
 
 // Present from the list, not the transient context menu that opened it.
-struct PrivateEmojiPicker: View, Identifiable {
-  let id = UUID()
-  let selected: String?
-  let toggle: (String) -> Void
+enum PrivateMarkPicker: View, Identifiable {
+  case emoji(selected: String?, toggle: (String) -> Void)
+  case color(selected: ItemMark.Tint?, toggle: (ItemMark.Tint) -> Void)
+
+  nonisolated var id: String {
+    switch self {
+    case .emoji: "emoji"
+    case .color: "color"
+    }
+  }
+
+  var body: some View {
+    switch self {
+    case let .emoji(selected, toggle):
+      MarkGrid(title: "Private emoji", choices: ItemMark.choices, selected: selected, toggle: toggle) { emoji in
+        Text(verbatim: emoji).font(.system(size: 30))
+      }
+    case let .color(selected, toggle):
+      MarkGrid(title: "Color", choices: ItemMark.Tint.allCases, selected: selected, toggle: toggle,
+        minimum: 66, height: 260) { tint in
+          VStack(spacing: 4) {
+            Circle().fill(tint.color).frame(width: 34, height: 34)
+              .overlay {
+                if tint == selected {
+                  Image(systemName: "checkmark").font(.caption.bold()).foregroundStyle(.black)
+                    .frame(width: 21, height: 21).background(.white, in: Circle())
+                }
+              }
+            Text(tint.rawValue.capitalized).font(.caption)
+          }.padding(.vertical, 6)
+        }
+    }
+  }
+}
+
+private struct MarkGrid<Value: Hashable, Content: View>: View {
+  let title: String
+  let choices: [Value]
+  let selected: Value?
+  let toggle: (Value) -> Void
+  var minimum: CGFloat = 48
+  var height: CGFloat = 310
+  let label: (Value) -> Content
   @Environment(\.dismiss) private var dismiss
 
   var body: some View {
     NavigationStack {
       ScrollView {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 48), spacing: 6)], spacing: 6) {
-          ForEach(ItemMark.choices, id: \.self) { emoji in
-            let active = emoji == selected
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: minimum), spacing: 6)], spacing: 6) {
+          ForEach(choices, id: \.self) { choice in
+            let active = choice == selected
             Button {
-              toggle(emoji)
+              toggle(choice)
               dismiss()
             } label: {
-              Text(verbatim: emoji).font(.system(size: 30))
+              label(choice)
                 .frame(maxWidth: .infinity, minHeight: 50)
                 .background(Color.accentColor.opacity(active ? 0.2 : 0), in: .rect(cornerRadius: 12))
                 .overlay {
@@ -95,14 +134,14 @@ struct PrivateEmojiPicker: View, Identifiable {
                 .contentShape(Rectangle())
             }
             .accessibilityAddTraits(active ? .isSelected : [])
-            .accessibilityHint(active ? "Remove this reaction" : "Set private reaction")
+            .accessibilityHint(active ? "Remove selection" : "Select")
           }
           if let selected {
             Button {
               toggle(selected)
               dismiss()
             } label: {
-              Label("Remove reaction", systemImage: "circle.slash")
+              Label("Clear selection", systemImage: "circle.slash")
                 .labelStyle(.iconOnly).font(.title2).frame(maxWidth: .infinity, minHeight: 50)
                 .contentShape(Rectangle())
             }
@@ -111,10 +150,10 @@ struct PrivateEmojiPicker: View, Identifiable {
         .buttonStyle(.plain)
         .padding(.horizontal, 16).padding(.vertical, 8)
       }
-      .navigationTitle("Private emoji").navigationBarTitleDisplayMode(.inline)
+      .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
       .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
     }
-    .presentationDetents([.height(310), .large])
+    .presentationDetents([.height(height), .large])
     .presentationDragIndicator(.visible)
   }
 }
@@ -123,7 +162,7 @@ struct ItemMarkMenu: View {
   @Environment(Desk.self) private var desk
   let project: Project
   let key: String
-  @Binding var emojiPicker: PrivateEmojiPicker?
+  @Binding var markPicker: PrivateMarkPicker?
   var allowsPin = true
 
   var body: some View {
@@ -136,27 +175,18 @@ struct ItemMarkMenu: View {
       }
     }
     Button("Private emoji", systemImage: "face.smiling") {
-      emojiPicker = PrivateEmojiPicker(selected: mark.emoji) { emoji in
+      markPicker = .emoji(selected: mark.emoji) { emoji in
         var updated = desk.marks(for: project)[key] ?? ItemMark()
         updated.emoji = updated.emoji == emoji ? nil : emoji
         desk.setMark(updated, for: key, in: project)
       }
     }
-    Menu("Color", systemImage: "paintpalette") {
-      Picker("Color", selection: Binding(get: { mark.tint }, set: { tint in
-        var updated = mark
-        updated.tint = tint
+    Button("Color", systemImage: "paintpalette") {
+      markPicker = .color(selected: mark.tint) { tint in
+        var updated = desk.marks(for: project)[key] ?? ItemMark()
+        updated.tint = updated.tint == tint ? nil : tint
         desk.setMark(updated, for: key, in: project)
-      })) {
-        Label("None", systemImage: "circle.slash").tag(ItemMark.Tint?.none)
-        ForEach(ItemMark.Tint.allCases, id: \.self) { tint in
-          Label {
-            Text(tint.rawValue.capitalized)
-          } icon: {
-            Image(systemName: "circle.fill").symbolRenderingMode(.palette).foregroundStyle(tint.color)
-          }.tag(Optional(tint))
-        }
-      }.pickerStyle(.inline)
+      }
     }
   }
 }
