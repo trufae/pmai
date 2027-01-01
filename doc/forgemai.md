@@ -82,8 +82,8 @@ result uses the original line number. Choose **… → Review with pmai** to rev
 
 ## Project details
 
-Tap the project title and choose **Project details**, or choose **… → Project details**
-beside a saved project in **Settings → Projects**. The page shows the repository
+Tap the project title or touch and hold a saved project in **Settings → Projects**,
+then choose **Project details**. The page shows the repository
 link, stars, forks and Markdown README when available. Expand **Repository details**
 for the default branch, language, license and topics. Expand a machine name
 to see the checkout path. Tap **Edit** beside
@@ -110,7 +110,8 @@ name, machine or checkout path. A checkmark identifies a saved folder.
 Tap a folder to open it, or pull down to refresh the list. Tap **Manual**
 at the top right to enter a repository by name. To browse GitHub repositories,
 open **Settings → Connections** and tap the GitHub account.
-Tap the pin next to a saved project to keep it at the top.
+In **Settings → Projects**, touch and hold a saved project and choose **Pin**
+to keep it at the top. The same menu lets you unpin, edit or remove it.
 Opening a project saves it locally. Browsing a connection does not import
 its whole list.
 
@@ -134,7 +135,8 @@ take precedence over origin detection.
 
 From **Code** or **Chats**, tap **Link a machine** to choose a checkout
 on a paired machine or pair a new one. To change the link or add a repository
-to a folder, choose **… → Edit project** under **Settings → Projects**. Check that the checkout matches.
+to a folder, touch and hold the project in **Settings → Projects** and choose
+**Edit project**. Check that the checkout matches.
 Swipe a connection to update credentials or remove it. Removing a saved
 project removes its local tasks and project-specific credentials. Shared
 credentials remain available to other projects.

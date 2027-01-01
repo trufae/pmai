@@ -270,19 +270,19 @@ struct SettingsView: View {
 
   private func rows(_ projects: [Project]) -> some View {
     ForEach(projects) { project in
-      HStack {
-        Button { desk.choose(project) } label: { ProjectLabel(project: project) }.buttonStyle(.plain)
-        if project.id == desk.current?.id { Image(systemName: "checkmark").foregroundStyle(.tint) }
-        Button(project.pinned == true ? "Unpin" : "Pin", systemImage: project.pinned == true ? "pin.fill" : "pin") {
+      Button { desk.choose(project) } label: {
+        HStack {
+          ProjectLabel(project: project)
+          if project.id == desk.current?.id { Image(systemName: "checkmark").foregroundStyle(.tint) }
+        }.contentShape(Rectangle())
+      }.buttonStyle(.plain)
+      .contextMenu {
+        Button(project.pinned == true ? "Unpin" : "Pin", systemImage: project.pinned == true ? "pin.slash" : "pin") {
           desk.pin(project)
-        }.labelStyle(.iconOnly).buttonStyle(.borderless)
-        Menu {
-          Button("Project details", systemImage: "info.circle") { details = project }
-          Button("Edit project", systemImage: "pencil") { editing = project }
-          Button("Remove project", systemImage: "trash", role: .destructive) { removing = project }
-        } label: {
-          Label("Project actions", systemImage: "ellipsis.circle").labelStyle(.iconOnly).frame(minWidth: 40, minHeight: 44)
         }
+        Button("Project details", systemImage: "info.circle") { details = project }
+        Button("Edit project", systemImage: "pencil") { editing = project }
+        Button("Remove project", systemImage: "trash", role: .destructive) { removing = project }
       }
     }
   }
