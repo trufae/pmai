@@ -38,7 +38,7 @@ struct ActionsView: View {
         if query.isEmpty { Text(run == nil ? "No workflow runs" : "No jobs").foregroundStyle(.secondary) }
         else { ContentUnavailableView.search(text: query).listRowSeparator(.hidden) }
       }
-      ForEach(matches) { entry in
+      DayRows(items: matches, date: { $0.timestamp }) { entry in
         HStack {
           NavigationLink {
             if run == nil { ActionsView(project: project, run: entry) }
@@ -54,9 +54,7 @@ struct ActionsView: View {
                 HStack {
                   status(entry)
                   Spacer()
-                  if let value = entry.started_at ?? entry.created_at, let date = try? Date(value, strategy: .iso8601) {
-                    RelativeTime(date: date)
-                  }
+                  if let date = entry.timestamp { Text(date, style: .time) }
                 }.font(.caption)
               }
             }
@@ -155,4 +153,8 @@ struct ActionsView: View {
       failure = ""
     } catch { if !Task.isCancelled { failure = error.localizedDescription } }
   }
+}
+
+private extension ActionEntry {
+  var timestamp: Date? { (started_at ?? created_at).flatMap { try? Date($0, strategy: .iso8601) } }
 }

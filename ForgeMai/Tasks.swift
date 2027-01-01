@@ -517,6 +517,8 @@ struct RunDetail: View {
             && !desk.pending(run).waiting && run.record.failure == nil
             && (run.transcript.last?.role != "assistant" || run.transcript.last?.text.isEmpty == true)
           let activity = quiet ? messages.filter(isActivity) : []
+          let firstDate = startsWithPrompt ? first?.createdAt : nil
+          if let firstDate { DayDivider(day: firstDate) }
           if startsWithPrompt || (first == nil && run.outbox.isEmpty && !run.record.prompt.isEmpty) {
             messageBubble(first?.remoteID ?? first?.id.uuidString ?? "prompt", role: "user",
               body: first?.text ?? run.record.prompt)
@@ -524,18 +526,17 @@ struct RunDetail: View {
           if first == nil && !run.busy && !run.remoteActive && !run.record.result.isEmpty {
             messageBubble("result", role: "assistant", body: run.record.result)
           }
-          ForEach(messages) { message in
+          let visible = messages.filter { message in
+            if !isActivity(message) { return !message.text.isEmpty }
+            if quiet { return message.id == activity.first?.id }
+            return message.role != "thought" || !message.text.isEmpty
+          }
+          DayRows(items: visible, after: firstDate, date: { $0.createdAt }) { message in
             if isActivity(message) {
-              if quiet {
-                if message.id == activity.first?.id {
-                  QuietActivityRow(messages: activity, active: active, log: run.transcript)
-                }
-              } else if message.role == "thought" {
-                if !message.text.isEmpty { ReasoningRow(text: message.text) }
-              } else {
-                ToolRow(message: message).equatable()
-              }
-            } else if !message.text.isEmpty {
+              if quiet { QuietActivityRow(messages: activity, active: active, log: run.transcript) }
+              else if message.role == "thought" { ReasoningRow(text: message.text) }
+              else { ToolRow(message: message).equatable() }
+            } else {
               messageBubble(message.remoteID ?? message.id.uuidString, role: message.role, body: message.text,
                 streaming: (run.busy || run.remoteActive) && message.role == "assistant" && message.id == run.transcript.last?.id)
             }

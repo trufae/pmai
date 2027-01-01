@@ -189,7 +189,7 @@ private struct InboxQueue: View {
       Section {
         let marks = desk.marks(for: project)
         let visible = items.filter(matches).pinnedFirst { marks[project.markKey($0)]?.pinned == true }
-        ForEach(visible) { item in
+        DayRows(items: visible, date: { marks[project.markKey($0)]?.pinned == true ? nil : $0.postedAt }) { item in
           if item.board != .advisories {
             link(item)
               .markedRow(marks[project.markKey(item)])
@@ -297,44 +297,39 @@ private struct InboxQueue: View {
       }
       VStack(alignment: .leading, spacing: 5) {
         Text(item.title).font(.headline).lineLimit(3)
-        VStack(alignment: .leading, spacing: 3) {
-          HStack(spacing: 7) {
-            desk.marks(for: project)[project.markKey(item)]?.badge
-            Text(identifier).monospacedDigit().layoutPriority(1)
-            if !item.author.isEmpty { Text(item.author).lineLimit(1) }
-            Spacer(minLength: 0)
-            if item.board == .pulls {
-              HStack(spacing: 3) {
-                Image(systemName: "sparkles")
-                Text(String(runs.count)).monospacedDigit()
-              }
-              .fixedSize()
-              .accessibilityElement(children: .ignore)
-              .accessibilityLabel(runs.count == 1 ? "1 AI conversation" : "\(runs.count) AI conversations")
+        HStack(spacing: 7) {
+          desk.marks(for: project)[project.markKey(item)]?.badge
+          Text(identifier).monospacedDigit().layoutPriority(1)
+          if !item.author.isEmpty { Text(item.author).lineLimit(1) }
+          Spacer(minLength: 0)
+          if item.board == .pulls {
+            HStack(spacing: 3) {
+              Image(systemName: "sparkles")
+              Text(String(runs.count)).monospacedDigit()
             }
-            if let count = comments[item.id] ?? item.comments, count > 0 { CommentCount(count: count) }
-            if let severity = item.severity { Text(severity.capitalized).foregroundStyle(.orange) }
+            .fixedSize()
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(runs.count == 1 ? "1 AI conversation" : "\(runs.count) AI conversations")
           }
-          HStack(spacing: 7) {
-            TicketTime(ticket: item)
-            if item.board == .pulls, let stats = counts[item.id] {
-              Spacer(minLength: 0)
-              stats.badge.fixedSize()
-            }
-          }
+          if let count = comments[item.id] ?? item.comments, count > 0 { CommentCount(count: count) }
+          if let severity = item.severity { Text(severity.capitalized).foregroundStyle(.orange) }
         }.font(.caption).foregroundStyle(.secondary)
         if let milestone = item.milestone { MilestoneBadge(milestone: milestone) }
         if let labels = item.labels, !labels.isEmpty {
           Label(labels.joined(separator: " · "), systemImage: "tag")
             .lineLimit(1).font(.caption).foregroundStyle(.secondary)
         }
-        if state == .open || !runs.isEmpty || isGHSA {
+        if state == .open || !runs.isEmpty || isGHSA || counts[item.id] != nil {
           HStack {
             if state == .open && item.board != .advisories {
               statusBadge(item, runs: runs)
             }
             TicketActivityBadge(states: runs.map { desk.conversationStatus($0) })
             if isGHSA { Text(item.state).foregroundStyle(.secondary) }
+            if item.board == .pulls, let stats = counts[item.id] {
+              Spacer(minLength: 0)
+              stats.badge.fixedSize()
+            }
           }.font(.caption.weight(.medium))
         }
       }

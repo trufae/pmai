@@ -20,7 +20,7 @@ struct Releases: View {
         if query.isEmpty { Text("No releases").foregroundStyle(.secondary) }
         else { ContentUnavailableView.search(text: query).listRowSeparator(.hidden) }
       }
-      ForEach(matches) { release in
+      DayRows(items: matches, date: { ReleaseContent($0).published }) { release in
         NavigationLink {
           ReleaseDetail(project: project, release: ReleaseContent(release)) { updated in
             if let i = items.firstIndex(where: { $0.id == updated.id }) { items[i] = updated }

@@ -166,7 +166,7 @@ struct TicketDetail: View {
               if !item.author.isEmpty { Text(item.author).font(.subheadline.weight(.semibold)).lineLimit(1) }
               if item.board == .advisories { Text(item.state.capitalized).font(.caption.bold()) }
             }
-            TicketTime(ticket: item.postedAt == nil ? ticket : item, detail: true)
+            TicketTime(ticket: item.postedAt == nil ? ticket : item)
           }
           Spacer(minLength: 0)
           if let count = item.comments, count > 0 { CommentCount(count: count) }

@@ -26,10 +26,16 @@ struct TicketTimeline: View {
       }
     }
 
-    var date: Date {
+    var sortDate: Date {
+      if let date { return date }
+      if case .commit = self { return .distantPast }
+      return .distantFuture
+    }
+
+    var date: Date? {
       switch self {
-      case .note(let note): note.date ?? .distantFuture
-      case .commit(let commit): commit.date ?? .distantPast
+      case .note(let note): note.date
+      case .commit(let commit): commit.date
       }
     }
   }
@@ -52,12 +58,12 @@ struct TicketTimeline: View {
 
   private var events: [Event] {
     let all = replies.map(Event.note) + sources.flatMap { extra[$0] ?? [] }
-    return all.sorted { $0.date < $1.date }
+    return all.sorted { $0.sortDate < $1.sortDate }
   }
 
   var body: some View {
     LazyVStack(alignment: .leading, spacing: 14) {
-      ForEach(events) { event in
+      DayRows(items: events, date: { $0.date }) { event in
         switch event {
         case .commit(let commit):
           commitRow(commit)
@@ -122,7 +128,7 @@ struct TicketTimeline: View {
         HStack {
           mark?.badge
           Text(commit.author).lineLimit(1)
-          if let date = commit.date { RelativeTime(date: date) }
+          if let date = commit.date { Text(date, style: .time) }
           if let stats = counts[commit.id] { stats.badge.fixedSize() }
         }.font(.caption).foregroundStyle(.secondary)
       }

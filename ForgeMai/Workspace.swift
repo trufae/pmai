@@ -555,7 +555,8 @@ private struct Commits: View {
       if matches.isEmpty && !query.isEmpty && !syncing {
         ContentUnavailableView.search(text: query).listRowSeparator(.hidden)
       }
-      ForEach(matches.pinnedFirst { marks[$0.id]?.pinned == true }) { commit in
+      let ordered = matches.pinnedFirst { marks[$0.id]?.pinned == true }
+      DayRows(items: ordered, date: { marks[$0.id]?.pinned == true ? nil : $0.date }) { commit in
         NavigationLink {
           Changes(project: project, source: .workspace(connection, commit)).navigationTitle(commit.subject)
         } label: {

@@ -122,7 +122,9 @@ private struct Chats: View {
       if !query.isEmpty && visible.isEmpty && !loading && failure.isEmpty {
         ContentUnavailableView.search(text: query).listRowSeparator(.hidden)
       }
-      ForEach(visible) { chat in
+      DayRows(items: visible, date: { chat in
+        chat.pinned || desk.marks(for: project)[markKey(chat)]?.pinned == true ? nil : chat.info.updatedAt
+      }) { chat in
         let mark = desk.marks(for: project)[markKey(chat)]
         let lastOpened = chat.run.map { desk.lastOpenedChat[project.id]?[$0.record.cwd] == $0.record.id } ?? false
         NavigationLink {
@@ -211,11 +213,7 @@ private struct Chats: View {
         if chat.pinned || mark?.pinned == true { Image(systemName: "pin.fill").font(.caption).accessibilityLabel("Pinned") }
         Text(chat.info.title).font(.headline).lineLimit(2)
       }
-      HStack {
-        RunStatus(state: state, chat: true)
-        Spacer()
-        if let date = chat.info.updatedAt { RelativeTime(date: date) }
-      }.font(.caption).foregroundStyle(.secondary)
+      RunStatus(state: state, chat: true).font(.caption).foregroundStyle(.secondary)
     }
   }
 

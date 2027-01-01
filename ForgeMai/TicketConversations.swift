@@ -55,7 +55,7 @@ struct TicketConversations: View {
     }
     if !runs.isEmpty {
       Section("Conversations (\(runs.count))") {
-        ForEach(runs) { run in
+        DayRows(items: runs, date: { $0.record.updated }) { run in
           Button { opened = run } label: {
             VStack(alignment: .leading, spacing: 5) {
               let preview = String(run.record.prompt.prefix(180))
@@ -68,7 +68,7 @@ struct TicketConversations: View {
                 else { Text(desk.conversationStatus(run).rawValue) }
                 if let agent = run.record.agent { Text(agent).lineLimit(1) }
                 Spacer()
-                RelativeTime(date: run.record.updated)
+                Text(run.record.updated, style: .time)
               }.font(.caption).foregroundStyle(.secondary)
             }
           }.buttonStyle(.plain)

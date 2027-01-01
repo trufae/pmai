@@ -187,7 +187,7 @@ struct NotificationsView: View {
           ContentUnavailableView("No alerts yet", systemImage: "bell").listRowSeparator(.hidden)
         }
       }
-      ForEach(entries) { entry in
+      DayRows(items: entries, date: { $0.date }) { entry in
         NavigationLink(value: entry.id) {
           HStack(alignment: .center, spacing: 9) {
             if entry.usesIcon {
@@ -212,7 +212,7 @@ struct NotificationsView: View {
                   Text(entry.project.title).lineLimit(1)
                 } else { Text(entry.message).lineLimit(1) }
                 Spacer()
-                RelativeTime(date: entry.date)
+                Text(entry.date, style: .time)
               }.font(.caption).foregroundStyle(.secondary)
               Text(title(entry)).font(.headline).lineLimit(2)
               if let milestone = entry.ticket?.milestone { MilestoneBadge(milestone: milestone) }
