@@ -35,7 +35,7 @@ struct Milestones: View {
   @State private var deleting: Milestone?
   @State private var deleted = Set<Int>()
 
-  private var matches: [Milestone] {
+  private func matches(_ scope: Scope) -> [Milestone] {
     milestones.filter { value in
       (scope == .all || value.closed == (scope == .closed)) &&
         (query.isEmpty || value.title.localizedCaseInsensitiveContains(query) ||
@@ -51,10 +51,7 @@ struct Milestones: View {
 
   var body: some View {
     NavigationStack {
-      VStack {
-        Picker("Milestones", selection: $scope) {
-          ForEach(Scope.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-        }.pickerStyle(.segmented).padding(.horizontal)
+      PagedLists(title: "Milestones", pages: Scope.allCases, selection: $scope, label: { $0.rawValue }) { scope in
         List {
           if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
           if let ticket, let current = ticket.milestone, !deleted.contains(current.id) {
@@ -67,7 +64,7 @@ struct Milestones: View {
               .contextMenu { actions(milestones.first { $0.id == current.id } ?? current) }
             }
           }
-          let visible = matches
+          let visible = matches(scope)
           ForEach(visible.filter { $0.id != ticket?.milestone?.id }) { milestone in
             let label = HStack {
               row(milestone)
@@ -92,10 +89,9 @@ struct Milestones: View {
         }
         .listStyle(.plain)
         .contentMargins(.top, 0, for: .scrollContent)
-        .bottomSearch(text: $query, prompt: "Search milestones")
         .disabled(busy)
       }
-      .subtabSwipes($scope, in: Scope.allCases)
+      .bottomSearch(text: $query, prompt: "Search milestones")
       .navigationTitle("Milestones").navigationBarTitleDisplayMode(.inline).syncing(busy || (loading && !offline))
       .offlineIndicator(offline) { await load() }
       .toolbar {

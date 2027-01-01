@@ -105,17 +105,8 @@ struct NotificationsView: View {
           || desk.marks(for: entry.project)[entry.markKey]?.emoji == query)
     }
     let entries = matches.filter(category.includes)
-    VStack {
-      Picker("Notifications", selection: $category) {
-        ForEach(Category.allCases, id: \.self) { tab in Text(tab.rawValue).tag(tab) }
-      }.pickerStyle(.segmented).padding(.horizontal)
-      TabView(selection: $category) {
-        ForEach(Category.allCases, id: \.self) { tab in
-          alerts(tab, entries: tab == category ? entries : matches.filter(tab.includes))
-            .tag(tab)
-        }
-      }
-      .tabViewStyle(.page(indexDisplayMode: .never))
+    PagedLists(title: "Notifications", pages: Category.allCases, selection: $category, label: { $0.rawValue }) { tab in
+      alerts(tab, entries: tab == category ? entries : matches.filter(tab.includes))
     }
     .sheet(item: $markPicker) { $0 }
     .confirmClearAlerts($clearing, desk: desk)
@@ -436,7 +427,7 @@ struct TabBarBridge: UIViewControllerRepresentable {
     @objc private func doubleTap(_ gesture: UITapGestureRecognizer) {
       guard let bar = tabBar, let hit = bar.hitTest(gesture.location(in: bar), with: nil), hit !== bar,
         let root = findTabs()?.selectedViewController?.viewIfLoaded else { return }
-      // A page-style TabView keeps adjacent panels mounted. Only consider
+      // The pager keeps adjacent panels mounted. Only consider
       // vertical scrollers under the center of the selected panel.
       let center = CGPoint(x: root.bounds.midX, y: root.bounds.midY)
       var current = root.hitTest(center, with: nil)

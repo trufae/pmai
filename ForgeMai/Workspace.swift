@@ -54,20 +54,18 @@ struct Workspace: View {
           LinkMachine(project: project)
         }
       } else if let connection {
-        Picker("Workspace", selection: $page) {
-          ForEach(Page.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-        }.pickerStyle(.segmented).padding(.horizontal)
-        TabView(selection: $page) {
-          Group {
-            if inspected == nil && repo == nil { Color.clear.syncing(true) }
+        PagedLists(title: "Workspace", pages: Page.allCases, selection: $page, label: { $0.rawValue }) { tab in
+          switch tab {
+          case .commits:
+            if inspected == nil && repo == nil { Color.clear.syncing(page == .commits) }
             else { Commits(connection: connection, project: scoped, head: repo?.currentWorktree?.commit) }
-          }.tag(Page.commits)
-          Files(connection: connection, project: scoped, path: cwd, repository: repo)
-            .tag(Page.files)
-          Changes(project: scoped, source: .workspace(connection, nil), repository: repo, more: workspaceActions(connection))
-            .tag(Page.changes)
+          case .files:
+            Files(connection: connection, project: scoped, path: cwd, repository: repo, active: page == .files)
+          case .changes:
+            Changes(project: scoped, source: .workspace(connection, nil), repository: repo,
+              more: workspaceActions(connection), active: page == .changes)
+          }
         }
-        .tabViewStyle(.page(indexDisplayMode: .never))
         .id(cwd)
       } else if !failure.isEmpty {
         ContentUnavailableView {
@@ -351,6 +349,7 @@ struct Changes: View {
   }
   var repository: WorkspaceGitRepository? = nil
   var more: WorkspaceActions? = nil
+  var active = true
   @State private var changes: WorkspaceChanges?
   @State private var query = ""
   @State private var offline = false
@@ -393,27 +392,29 @@ struct Changes: View {
     }
     .toolbar(commit != nil ? .hidden : .automatic, for: .tabBar)
     .toolbar {
-      ToolbarItemGroup(placement: .topBarTrailing) {
-        if let commit {
-          Button("Search diff", systemImage: "magnifyingglass") { searchingDiff.toggle() }
-          if let url = project.commitURL(commit.id) { ShareLink(item: url) }
-        }
-        Menu("Workspace actions", systemImage: "ellipsis.circle") {
+      if active {
+        ToolbarItemGroup(placement: .topBarTrailing) {
           if let commit {
-            Button("Ask AI about this commit", systemImage: "bubble.left") { task = .ask }
-              .disabled(changes == nil)
-            let runs = desk.runs.filter { $0.record.project == project.id && $0.record.context == "commit/" + commit.id }
-            if !runs.isEmpty {
-              Menu("Conversations", systemImage: "bubble.left.and.bubble.right") {
-                ForEach(runs) { run in
-                  Button(String(run.record.prompt.prefix(80))) { opened = run }
+            Button("Search diff", systemImage: "magnifyingglass") { searchingDiff.toggle() }
+            if let url = project.commitURL(commit.id) { ShareLink(item: url) }
+          }
+          Menu("Workspace actions", systemImage: "ellipsis.circle") {
+            if let commit {
+              Button("Ask AI about this commit", systemImage: "bubble.left") { task = .ask }
+                .disabled(changes == nil)
+              let runs = desk.runs.filter { $0.record.project == project.id && $0.record.context == "commit/" + commit.id }
+              if !runs.isEmpty {
+                Menu("Conversations", systemImage: "bubble.left.and.bubble.right") {
+                  ForEach(runs) { run in
+                    Button(String(run.record.prompt.prefix(80))) { opened = run }
+                  }
                 }
               }
             }
+            Button("Review with pmai", systemImage: "sparkles") { task = .review }
+              .disabled(changes?.files.isEmpty != false)
+            more
           }
-          Button("Review with pmai", systemImage: "sparkles") { task = .review }
-            .disabled(changes?.files.isEmpty != false)
-          more
         }
       }
     }

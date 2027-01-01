@@ -43,16 +43,21 @@ struct MarkdownEditor: View {
         }.pickerStyle(.segmented)
         EditorAI(project: project, field: title, text: $text).labelStyle(.iconOnly)
       }
-      if preview {
-        if text.isEmpty { Text("Nothing to preview").foregroundStyle(.secondary) }
-        else if discussion { DiscussionBody(text: text, size: zoom.size) }
-        else { MarkdownBody(text: text.visibleMarkdown, size: zoom.size) }
-      } else {
-        TextEditor(text: $text)
-          .font(.system(size: zoom.size, design: .monospaced)).frame(minHeight: minimum)
-          .autocorrectionDisabled().textInputAutocapitalization(.never)
-          .accessibilityLabel(title)
+      SlidingPages(pages: [false, true], selection: $preview) { showingPreview in
+        if showingPreview {
+          ScrollView {
+            if text.isEmpty { Text("Nothing to preview").foregroundStyle(.secondary) }
+            else if discussion { DiscussionBody(text: text, size: zoom.size) }
+            else { MarkdownBody(text: text.visibleMarkdown, size: zoom.size) }
+          }
+        } else {
+          TextEditor(text: $text)
+            .font(.system(size: zoom.size, design: .monospaced))
+            .autocorrectionDisabled().textInputAutocapitalization(.never)
+            .accessibilityLabel(title)
+        }
       }
+      .frame(height: minimum)
     }
     .textZoom(zoom)
   }

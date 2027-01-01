@@ -9,6 +9,7 @@ struct Files: View {
   let project: Project
   let path: String
   var repository: WorkspaceGitRepository? = nil
+  var active = true
   @State private var files: [WorkspaceFileEntry] = []
   @State var filter: FileFilter = .all
   @State private var changes: [String: Set<WorkspaceFileChange>]?
@@ -154,21 +155,23 @@ struct Files: View {
       }
     }
     .toolbar {
-      Menu("File actions", systemImage: "ellipsis.circle") {
-        if !selecting {
-          Button("Select files", systemImage: "checkmark.circle") { selecting = true }
-        }
-        if writable && !selecting {
-          Button("New file", systemImage: "doc.badge.plus") { input = ""; action = .file }
-          if management {
-            Button("New folder", systemImage: "folder.badge.plus") { input = ""; action = .folder }
+      if active {
+        Menu("File actions", systemImage: "ellipsis.circle") {
+          if !selecting {
+            Button("Select files", systemImage: "checkmark.circle") { selecting = true }
           }
-          Button("Upload from Files", systemImage: "square.and.arrow.up") { importing = true }
-        }
-        if case .remote = connection {
-          Button("Terminal", systemImage: "terminal") { terminal = true }
-        }
-      }.disabled(busy)
+          if writable && !selecting {
+            Button("New file", systemImage: "doc.badge.plus") { input = ""; action = .file }
+            if management {
+              Button("New folder", systemImage: "folder.badge.plus") { input = ""; action = .folder }
+            }
+            Button("Upload from Files", systemImage: "square.and.arrow.up") { importing = true }
+          }
+          if case .remote = connection {
+            Button("Terminal", systemImage: "terminal") { terminal = true }
+          }
+        }.disabled(busy)
+      }
     }
     .fullScreenCover(isPresented: $terminal) { TerminalHost(project: project) }
     .navigationDestination(item: $created) { file in

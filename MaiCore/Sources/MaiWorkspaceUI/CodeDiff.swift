@@ -153,9 +153,9 @@ public struct CodeDiff: View {
   }
 
   /// Use the same options on the navigation title and pinned file headers.
-  public func diffTitle<Title: View>(@ViewBuilder _ content: () -> Title) -> Self {
+  public func diffTitle<Title: View>(active: Bool = true, @ViewBuilder _ content: () -> Title) -> Self {
     var copy = self
-    copy.title = AnyView(content())
+    copy.title = active ? AnyView(content()) : nil
     return copy
   }
 

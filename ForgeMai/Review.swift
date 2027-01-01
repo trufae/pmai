@@ -85,21 +85,21 @@ struct Review<Overview: View, More: View>: View {
         Text(problem).font(.footnote).foregroundStyle(.red).padding(10).textSelection(.enabled)
         Button("Reload PR", action: reload)
       }
-      TabView(selection: $part) {
-        overview(pullActions).disabled(sending).tag(0)
-        Group {
+      SlidingPages(pages: [0, 1, 2], selection: $part) { page in
+        switch page {
+        case 0: overview(pullActions).disabled(sending)
+        case 1:
           if let patch {
             if patch.files.isEmpty { ContentUnavailableView("No diff", systemImage: "doc") }
             else {
               CodeDiff(patch, note: note, select: select)
                 .reviewReferences(question)
-                .diffTitle { PullTitle(number: item.id, counts: counts, item: item) }
+                .diffTitle(active: part == 1) { PullTitle(number: item.id, counts: counts, item: item) }
             }
-          } else { Color.clear.syncing(loading) }
-        }.tag(1)
-        form.tag(2)
+          } else { Color.clear.syncing(loading && part == 1) }
+        default: form
+        }
       }
-      .tabViewStyle(.page(indexDisplayMode: .never))
       .safeAreaInset(edge: .bottom, spacing: 0) {
         if part != 0, let patch {
           let key = item.conversationKey(in: project)
@@ -124,7 +124,6 @@ struct Review<Overview: View, More: View>: View {
         } label: { Label("More actions", systemImage: "ellipsis.circle") }
       }
     }
-    // The page-style TabView may not mount Review until the user swipes.
     .task(id: refresh) {
       guard item.revision != nil, loadedRefresh != refresh else { return }
       await load()

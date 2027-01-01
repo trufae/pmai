@@ -759,40 +759,62 @@ private struct ProjectTools: ViewModifier {
   }
 }
 
-/// Keep the lightweight list pages mounted so they load together and retain their scroll positions.
+/// Let the scroll view track the fingers. Commit selection only after settling,
+/// so a partial swipe cannot resize the pages or swap toolbars under the drag.
+struct SlidingPages<Page: Hashable & Sendable, Content: View>: View {
+  let pages: [Page]
+  @Binding var selection: Page
+  @ViewBuilder let content: (Page) -> Content
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @State private var position: Page?
+
+  init(pages: [Page], selection: Binding<Page>, @ViewBuilder content: @escaping (Page) -> Content) {
+    self.pages = pages
+    _selection = selection
+    _position = State(initialValue: selection.wrappedValue)
+    self.content = content
+  }
+
+  var body: some View {
+    ScrollView(.horizontal) {
+      HStack(spacing: 0) {
+        ForEach(pages, id: \.self) { page in
+          VStack(spacing: 0) { content(page) }
+            .containerRelativeFrame(.horizontal)
+            .accessibilityHidden(page != selection)
+            .id(page)
+        }
+      }
+      .scrollTargetLayout()
+    }
+    .scrollIndicators(.hidden, axes: .horizontal)
+    .scrollTargetBehavior(.paging)
+    .scrollPosition(id: $position, anchor: .center)
+    .onScrollPhaseChange { _, phase in
+      if phase == .idle, let position, position != selection { selection = position }
+    }
+    .onChange(of: selection) {
+      UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+      guard position != selection else { return }
+      withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.23)) { position = selection }
+    }
+  }
+}
+
 struct PagedLists<Page: Hashable & Sendable, Content: View>: View {
   let title: String
   let pages: [Page]
   @Binding var selection: Page
   let label: (Page) -> String
   @ViewBuilder let content: (Page) -> Content
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
     VStack {
-      Picker(title, selection: $selection.animation(reduceMotion ? nil : .easeOut(duration: 0.2))) {
+      Picker(title, selection: $selection) {
         ForEach(pages, id: \.self) { page in Text(label(page)).tag(page) }
       }
       .pickerStyle(.segmented).padding(.horizontal)
-      ScrollView(.horizontal) {
-        HStack(spacing: 0) {
-          ForEach(pages, id: \.self) { page in
-            content(page)
-              .containerRelativeFrame(.horizontal)
-              .id(page)
-              .accessibilityHidden(page != selection)
-          }
-        }
-        .scrollTargetLayout()
-      }
-      .scrollIndicators(.hidden, axes: .horizontal)
-      .scrollTargetBehavior(.paging)
-      .scrollPosition(id: Binding<Page?>(get: { selection }, set: { page in
-        if let page, page != selection { selection = page }
-      }), anchor: .center)
-      .onChange(of: selection) {
-        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-      }
+      SlidingPages(pages: pages, selection: $selection, content: content)
     }
   }
 }
@@ -801,32 +823,20 @@ extension View {
   func workspaceSwipes(_ tab: WorkTab, enabled: Bool = true) -> some View {
     modifier(WorkspaceSwipes(tab: tab, enabled: enabled))
   }
-
-  func subtabSwipes<T: Equatable>(_ selection: Binding<T>, in tabs: [T], enabled: Bool = true) -> some View {
-    modifier(WorkspaceSwipes(tab: nil, enabled: enabled) { step in
-      guard let index = tabs.firstIndex(of: selection.wrappedValue), tabs.indices.contains(index + step) else { return }
-      selection.wrappedValue = tabs[index + step]
-    })
-  }
 }
 
 private struct WorkspaceSwipes: ViewModifier {
   @Environment(Desk.self) private var desk
   @Environment(\.layoutDirection) private var direction
-  let tab: WorkTab?
+  let tab: WorkTab
   let enabled: Bool
-  var move: ((Int) -> Void)? = nil
 
   func body(content: Content) -> some View {
     content.simultaneousGesture(DragGesture(minimumDistance: 32).onEnded { drag in
       let dx = drag.translation.width * (direction == .leftToRight ? 1 : -1)
       guard enabled, drag.startLocation.x > 32,
         abs(dx) > 70, abs(dx) > abs(drag.translation.height) * 2 else { return }
-      if let move {
-        move(dx < 0 ? 1 : -1)
-        return
-      }
-      guard let tab, desk.tab == tab else { return }
+      guard desk.tab == tab else { return }
       let target: WorkTab
       switch (tab, dx < 0) {
       case (.inbox, true), (.chats, false): target = .code
