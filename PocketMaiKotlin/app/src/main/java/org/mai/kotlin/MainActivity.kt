@@ -81,6 +81,20 @@ class MainActivity : ComponentActivity() {
                         onDispose { window.clearFlags(flag) }
                     }
                 }
+                val ready = state.ready
+                DisposableEffect(ready) {
+                    val receiver = object : android.content.BroadcastReceiver() {
+                        override fun onReceive(context: android.content.Context, intent: android.content.Intent) {
+                            val level = intent.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1)
+                            val scale = intent.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, 0)
+                            val plugged = intent.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0) != 0
+                            val percent = if (scale > 0 && level >= 0) level * 100 / scale else -1
+                            model.command("deviceBattery", "percent" to percent.toString(), "pluggedIn" to plugged.toString())
+                        }
+                    }
+                    if (ready) registerReceiver(receiver, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))
+                    onDispose { if (ready) unregisterReceiver(receiver) }
+                }
                 DisposableEffect(state.awake) {
                     val flag = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
                     if (state.awake) window.addFlags(flag) else window.clearFlags(flag)

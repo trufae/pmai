@@ -23,6 +23,11 @@ struct RemoteHostView: @preconcurrency View {
         ForEach(remote.hosts) { host in
           Button("Connect to " + host.name) { remote.connect(host) }.disabled(remote.busy)
         }
+        if let battery = remote.battery, let host = remote.selected {
+          Text("🔋 " + host.name + " · " + battery.summary + (battery.isLow ? " · Plug in now" : ""))
+            .foregroundStyle(battery.pluggedIn ? Color.green : battery.isLow ? .red :
+              battery.percent <= 30 ? .orange : .white)
+        }
         if !remote.status.isEmpty { Text(remote.status).font(.caption) }
         if let error = remote.error { Text(error) }
         if remote.busy { ProgressView() }

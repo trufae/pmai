@@ -67,7 +67,19 @@ public final class PortableRemoteChat {
   public private(set) var hosts: [ACPRemoteHost] = []
   public private(set) var selected: ACPRemoteHost?
   public private(set) var busy = false
-  public private(set) var connected = false
+  @ObservationIgnored private var batteryTask: Task<Void, Never>?
+  deinit { batteryTask?.cancel() }
+  private(set) var battery: BatteryStatus?
+  public private(set) var connected = false {
+    didSet {
+      batteryTask?.cancel()
+      battery = nil
+      guard connected, let host = client else { return }
+      batteryTask = Task { [weak self] in
+        await host.monitorBattery { [weak self] reading in self?.battery = reading }
+      }
+    }
+  }
   public private(set) var messages: [Message] = []
   public private(set) var streamed = ""
   private let preparation: Task<Void, any Error>?

@@ -226,6 +226,14 @@ private val workspaceLocationSaver = listSaver<RemoteWorkspaceLocation?, String>
         }
     }
     val snackbar = remember { SnackbarHostState() }
+    val lowBattery = state.remote.connected && !state.remote.pluggedIn && state.remote.batteryPercent in 0..15
+    LaunchedEffect(state.remote.hostID, lowBattery) {
+        if (lowBattery) {
+            val name = state.remote.hosts.find { it.id == state.remote.hostID }?.name ?: "remote host"
+            snackbar.showSnackbar("Low battery on $name (${state.remote.batteryPercent}%). Plug it in to stay connected.",
+                duration = SnackbarDuration.Long)
+        }
+    }
     val scope = rememberCoroutineScope()
     val alertKey by model.chatAlert.collectAsStateWithLifecycle()
     val share by model.incomingShares.state.collectAsStateWithLifecycle()
@@ -937,7 +945,10 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                 horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (state.awake) AwakeIndicator()
                 Column(Modifier.weight(1f, fill = false)) {
-                    Text(state.activeTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (state.isRemote) HostBattery(state.remote)
+                        Text(state.activeTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                     val contextLabel = if (state.isRemote) {
                         val agent = state.remote.options.firstOrNull { it.id == "agent" }?.displayValue.orEmpty()
                         listOf(agent, state.remote.workspaceLabel(chatWorkspace?.cwd.orEmpty()))
@@ -1437,7 +1448,12 @@ private data class SidebarChatRow(val chat: ChatSummary, val heading: String?)
                 item { SectionLabel(name) }
                 items(hosts, key = { it.id }) { host ->
                     var menu by remember { mutableStateOf(false) }
-                    ListItem(headlineContent = { Text(host.name) }, supportingContent = {
+                    ListItem(headlineContent = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(host.name)
+                            if (host.id == state.remote.hostID) HostBattery(state.remote)
+                        }
+                    }, supportingContent = {
                         Text(if (host.connected) "Connected" else host.address, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }, leadingContent = { Icon(if (host.pinned) Icons.Outlined.PushPin else Icons.Outlined.Dns, null,
                         tint = if (host.connected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant) },
@@ -1617,6 +1633,19 @@ private fun dateGroup(timestamp: Long): String {
 internal fun copyText(context: Context, text: String) {
     (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("PocketMai", text))
 }
+@Composable private fun HostBattery(remote: RemoteState) {
+    if (!remote.connected || remote.batteryPercent !in 0..100) return
+    val color = when {
+        remote.pluggedIn -> androidx.compose.ui.graphics.Color(0xFF31B86A)
+        remote.batteryPercent <= 15 -> MaterialTheme.colorScheme.error
+        remote.batteryPercent <= 30 -> androidx.compose.ui.graphics.Color(0xFFFF9800)
+        else -> MaterialTheme.colorScheme.onSurface
+    }
+    Icon(if (remote.pluggedIn) Icons.Outlined.BatteryChargingFull else Icons.Outlined.BatteryStd,
+        if (remote.pluggedIn) "Host plugged in" else "Host on battery", Modifier.size(18.dp), tint = color)
+    Text("${remote.batteryPercent}%", Modifier.padding(end = 4.dp), color = color, style = MaterialTheme.typography.labelSmall)
+}
+
 @Composable private fun AwakeIndicator() {
     val transition = rememberInfiniteTransition(label = "awake")
     val opacity by transition.animateFloat(initialValue = 0.35f, targetValue = 1f,

@@ -416,6 +416,11 @@ import Observation
           }
         }
         preferences.set(try JSONEncoder().encode(pebblePrompts), forKey: "pebble.prompts")
+      #if os(Android)
+      case "deviceBattery":
+        BatteryStatus.androidReading = BatteryStatus(percent: Int(value("percent")) ?? -1,
+          pluggedIn: value("pluggedIn") == "true")
+      #endif
       case "awake":
         guard ["true", "false"].contains(value("enabled")) else {
           throw JSONRPCError.invalidParams("awake requires enabled=true or false")

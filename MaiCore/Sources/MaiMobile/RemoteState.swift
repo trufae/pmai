@@ -51,7 +51,19 @@ private typealias RemoteMessage = ACPConversationMessage
   var selectedHostID = ""
   var selectedFolder = ""
   var conversationID = ""
-  var connected = false
+  @ObservationIgnored private var batteryTask: Task<Void, Never>?
+  deinit { batteryTask?.cancel() }
+  private(set) var battery: BatteryStatus?
+  var connected = false {
+    didSet {
+      batteryTask?.cancel()
+      battery = nil
+      guard connected, let host = client as? ACPClient else { return }
+      batteryTask = Task { [weak self] in
+        await host.monitorBattery { [weak self] reading in self?.battery = reading }
+      }
+    }
+  }
   var busy = false
   private(set) var discovering = false
   var status = ""
@@ -1331,6 +1343,7 @@ private typealias RemoteMessage = ACPConversationMessage
     let messages = cachedHistory ?? messages
     let state = MobileSnapshotFields(values: workspace.snapshot.merging([
       "selectedHostID": selectedHostID, "selectedFolder": selectedFolder,
+      "batteryPercent": battery?.percent ?? -1, "pluggedIn": battery?.pluggedIn ?? false,
       "selectedBackend": (selected?.profile.backend ?? .acp).rawValue,
       "conversationID": conversationID, "connected": connected, "busy": busy, "discovering": discovering,
       "connectingConversation": connectingConversation, "reconnectScheduled": reconnectTask != nil,

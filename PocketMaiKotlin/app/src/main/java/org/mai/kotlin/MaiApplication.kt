@@ -75,6 +75,7 @@ data class AgentState(val question: JSONObject? = null, val enabled: Boolean = f
 data class RemotePromptDelivery(val id: String, val target: ChatTarget)
 
 data class RemoteState(
+    val batteryPercent: Int = -1, val pluggedIn: Boolean = false,
     val hostID: String = "", val folder: String = "", val conversationID: String = "",
     val backend: String = "acp",
     val connected: Boolean = false, val busy: Boolean = false, val discovering: Boolean = false, val status: String = "",
@@ -222,6 +223,7 @@ data class AppState(
                         isPinned = it.optBoolean("pinned"), isArchived = it.optBoolean("archived"))
                 },
                 remote = RemoteState(
+                    batteryPercent = r.optInt("batteryPercent", -1), pluggedIn = r.optBoolean("pluggedIn"),
                     hostID = r.optString("selectedHostID"), folder = r.optString("selectedFolder"), conversationID = r.optString("conversationID"),
                     backend = r.optString("selectedBackend", "acp"),
                     connected = r.optBoolean("connected"), busy = r.optBoolean("busy"), discovering = r.optBoolean("discovering"),
