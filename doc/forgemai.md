@@ -19,6 +19,9 @@ and its companion targets.
 
 ### Internal TestFlight
 
+To prepare a build for a separate upload, follow the
+[local release commit steps](releases.md#commit-a-forgemai-version).
+
 Run `bash sys/release-forgemai.sh testflight` from a clean checkout with
 Xcode signing configured. This archives and uploads the configured version
 and build for internal testing only. It skips GitHub CI, commits, tags and
