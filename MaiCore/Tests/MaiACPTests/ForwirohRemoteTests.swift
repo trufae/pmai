@@ -109,6 +109,27 @@ import Testing
     #expect(!index.contains("approved-token"))
   }
 
+  @Test func sameNamedForwirohHostsRemainIndependentlySelectable() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = ACPRemoteHostStore(directory: directory)
+    var profile = try ACPRemoteConnection(name: "Studio",
+      url: #require(URL(string: "forwiroh://\(peerID)/acp")), token: "first", cwd: "/work",
+      connectionProtocol: .forwiroh)
+    let first = try store.pair(profile)
+    profile.url = try #require(URL(string: "forwiroh://\(String(repeating: "b", count: 64))/acp"))
+    profile.token = "second"
+    let second = try store.pair(profile)
+    #expect(first.id != second.id)
+    #expect(try store.host("Studio-2").url == profile.url)
+    try store.rename(second, to: "Laptop")
+    profile.token = "renewed"
+    #expect(try store.pair(profile).id == second.id)
+    #expect(try store.hosts().count == 2)
+    #expect(try store.connection(for: store.host("Laptop")).token == "renewed")
+    #expect(try store.connection(for: store.host("Studio")).token == "first")
+  }
+
   @Test func forwirohRejectsMalformedOrConflictingProfiles() throws {
     for raw in [
       "forwiroh://short/acp", "forwiroh://\(peerID):80/acp",

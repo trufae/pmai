@@ -119,9 +119,9 @@ public struct ACPRemoteHostStore: Sendable {
   }
 
   @discardableResult
-  public func pair(_ profile: RemoteHostConnection, name: String? = nil) throws -> ACPRemoteHost {
+  public func pair(_ profile: RemoteHostConnection, name requestedName: String? = nil) throws -> ACPRemoteHost {
     _ = try profile.makeSession()
-    let name = (name ?? profile.name).trimmingCharacters(in: .whitespacesAndNewlines)
+    var name = (requestedName ?? profile.name).trimmingCharacters(in: .whitespacesAndNewlines)
     guard !name.isEmpty,
       !name.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
     else {
@@ -132,11 +132,23 @@ public struct ACPRemoteHostStore: Sendable {
     defer { withExtendedLifetime(lock) {} }
     var hosts = try hosts()
     let existing = hosts.firstIndex { $0.url == profile.url }
-    guard
-      !hosts.contains(where: {
-        $0.name.caseInsensitiveCompare(name) == .orderedSame && $0.url != profile.url
-      })
-    else {
+    func taken(_ candidate: String) -> Bool {
+      hosts.contains { $0.url != profile.url && $0.name.caseInsensitiveCompare(candidate) == .orderedSame }
+    }
+    // A Forwiroh peer ID identifies the machine. Its advertised name may be shared.
+    if requestedName == nil, profile.url.scheme == "forwiroh" {
+      if let existing {
+        name = hosts[existing].name
+      } else {
+        let base = name
+        var suffix = 2
+        while taken(name) {
+          name = "\(base)-\(suffix)"
+          suffix += 1
+        }
+      }
+    }
+    guard !taken(name) else {
       throw JSONRPCError.invalidParams(
         "A different host is already named '\(name)'. Supply another name after the profile.")
     }

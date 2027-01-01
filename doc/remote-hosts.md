@@ -35,6 +35,12 @@ or run `/remote pair '<URI>'` on another CLI. Saved hosts reconnect
 without scanning again; `/remote qr` creates a fresh five-minute invitation for
 another device. Forwiroh grants access only to pmai's loopback ACP endpoint.
 
+Pair each workstation once. In the CLI, open `/remote connect` in buffer mode
+to pick a saved host, or use `/remote list` and `/remote connect NAME`.
+If two Forwiroh hosts advertise the same name, the CLI and Mac app save them
+as separate entries such as `Studio` and `Studio-2`. Pairing the same device
+again keeps its saved name unless you supply a new one.
+
 ## Remote files and commands
 
 CLI users can use `/remote ls HOST`, `/remote get HOST REMOTE [LOCAL]`,
