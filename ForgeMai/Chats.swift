@@ -7,7 +7,7 @@ struct ChatWorkspace: View {
   let project: Project
   let folder: Project
   private enum Page: String, CaseIterable { case conversations = "Conversations", tasks = "Tasks" }
-  @State private var composing = false
+  @State private var searching = false
   @State private var addingTodo = false
   @State private var todos: ACPWorkspaceTodos?
   @State private var page = Page.conversations
@@ -20,7 +20,7 @@ struct ChatWorkspace: View {
       .pickerStyle(.segmented).padding(.horizontal)
       .subtabSwipes($page, in: Page.allCases)
       TabView(selection: $page) {
-        Chats(project: folder) { composing = true }.tag(Page.conversations)
+        Chats(project: folder, searching: $searching).tag(Page.conversations)
         Tasks(project: project, todos: $todos, adding: $addingTodo).tag(Page.tasks)
       }
       .tabViewStyle(.page(indexDisplayMode: .never))
@@ -28,16 +28,17 @@ struct ChatWorkspace: View {
     .onChange(of: desk.tabReselections[.chats]) { page = .conversations }
     .toolbar {
       let chat = page == .conversations
-      if chat ? (!folder.hostName.isEmpty || !desk.profiles.isEmpty) : (todos?.canAdd == true) {
+      if chat || todos?.canAdd == true {
         ToolbarItem(placement: .topBarTrailing) {
-          Button(chat ? "New chat" : "Add to-do", systemImage: chat ? "square.and.pencil" : "plus") {
-            if chat { composing = true } else { addingTodo = true }
+          Button(chat ? "Search conversations" : "Add to-do", systemImage: chat ? "magnifyingglass" : "plus") {
+            if chat { searching.toggle() } else { addingTodo = true }
           }.transaction { $0.animation = nil }
         }
       }
     }
-    .sheet(isPresented: $composing) {
-      TaskComposer(project: folder, title: "", chat: !folder.hostName.isEmpty)
+    .onChange(of: page) { searching = false }
+    .safeAreaInset(edge: .bottom, spacing: 0) {
+      NewChatBar(project: folder, visible: page == .conversations && !searching)
     }
     .navigationTitle(project.shortTitle)
     .navigationBarTitleDisplayMode(.inline)
@@ -49,7 +50,7 @@ struct ChatWorkspace: View {
 
 private struct Chats: View {
   let project: Project
-  let startChat: () -> Void
+  @Binding var searching: Bool
   @Environment(Desk.self) private var desk
   @State private var sessions: [ACPSessionInfo] = []
   @State private var activeIDs: Set<String>?
@@ -153,7 +154,6 @@ private struct Chats: View {
           if project.hostName.isEmpty { Text("Link a project folder to chat with pmai.") }
         } actions: {
           if project.hostName.isEmpty { LinkMachine(project: project) }
-          else { Button("Start a chat", action: startChat).buttonStyle(.borderedProminent) }
         }
         .listRowSeparator(.hidden)
       }
@@ -177,7 +177,9 @@ private struct Chats: View {
       }
     .syncing(loading && !offline)
     .offlineIndicator(offline) { await load(silent: true) }
-    .bottomSearch(text: $query, prompt: "Search conversations")
+    .bottomSearch(text: $query, prompt: "Search conversations", presented: $searching)
+    .onChange(of: searching) { if !searching { query = "" } }
+    .scrollDismissesKeyboard(.interactively)
     .task {
       await load(silent: !sessions.isEmpty || !local.isEmpty)
       while !Task.isCancelled && (activeIDs != nil || offline) {

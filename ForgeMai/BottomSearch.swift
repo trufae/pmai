@@ -22,15 +22,17 @@ enum FileFilter: Hashable {
 }
 
 extension View {
-  func bottomSearch<Controls: View>(text: Binding<String>, prompt: String, hiddenFiles: Binding<Bool>? = nil,
+  func bottomSearch<Controls: View>(text: Binding<String>, prompt: String, presented: Binding<Bool>? = nil,
+    hiddenFiles: Binding<Bool>? = nil,
     filter: Binding<FileFilter>? = nil, @ViewBuilder controls: @escaping () -> Controls = { EmptyView() }) -> some View {
-    modifier(FloatingSearch(text: text, prompt: prompt, hiddenFiles: hiddenFiles, filter: filter, controls: controls))
+    modifier(FloatingSearch(text: text, prompt: prompt, presented: presented, hiddenFiles: hiddenFiles, filter: filter, controls: controls))
   }
 }
 
 private struct FloatingSearch<Controls: View>: ViewModifier {
   @Binding var text: String
   let prompt: String
+  let presented: Binding<Bool>?
   let hiddenFiles: Binding<Bool>?
   let filter: Binding<FileFilter>?
   let controls: () -> Controls
@@ -39,15 +41,16 @@ private struct FloatingSearch<Controls: View>: ViewModifier {
     hiddenFiles?.wrappedValue == true || (filter?.wrappedValue ?? .all) != .all
   }
 
-  @State private var expanded = false
+  @State private var showing = false
+  private var expanded: Bool { presented?.wrappedValue ?? showing }
 
   func body(content: Content) -> some View {
     content
-      .contentMargins(.bottom, expanded ? 12 : 68, for: .scrollContent)
+      .contentMargins(.bottom, presented != nil ? 0 : (expanded ? 12 : 68), for: .scrollContent)
       .overlay(alignment: .bottomTrailing) {
-        if !expanded {
+        if presented == nil && !expanded {
           Button {
-            expanded = true
+            showing = true
           } label: {
             Image(systemName: "magnifyingglass").font(.title3)
               .foregroundStyle(activeFilter ? Color.accentColor : .primary)
@@ -59,7 +62,7 @@ private struct FloatingSearch<Controls: View>: ViewModifier {
           .padding(.trailing, 16).padding(.bottom, 8)
         }
       }
-      .safeAreaInset(edge: .bottom, spacing: 0) {
+      .safeAreaInset(edge: presented == nil ? .bottom : .top, spacing: 0) {
         if expanded {
           field
         }
@@ -104,7 +107,7 @@ private struct FloatingSearch<Controls: View>: ViewModifier {
       Button("Cancel search", systemImage: "xmark") {
         text = ""
         focused = false
-        expanded = false
+        if let presented { presented.wrappedValue = false } else { showing = false }
       }
       .labelStyle(.iconOnly).frame(width: 48, height: 48).floatingSurface()
     }

@@ -59,7 +59,11 @@ refresh the inbox or discussion. Tap the project title on a main tab to
 switch among pinned, active and recent projects. The same menu lets you
 pin the current project or open **All projects** to search your saved list.
 
-Tap the floating magnifier at the bottom right to search or filter a list
+In **Chats → Conversations**, use the top-right magnifier to search titles.
+Cancel search to return to the floating composer without losing your draft.
+Use the sliders to choose the model and effort before sending.
+
+On other lists, tap the floating magnifier at the bottom right to search
 or find text in a job log. Tap the outer **×** to clear the query and
 collapse the field. In Files, Git status and hidden-file settings stay
 active when search closes. A tinted magnifier indicates an active filter.

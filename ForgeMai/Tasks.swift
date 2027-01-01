@@ -38,9 +38,9 @@ struct TaskComposer: View {
   var source = ""
   var pull: Ticket? = nil
   var initial: Shortcut? = nil
-  var chat = false
   var resumed: CodingRun? = nil
   var onResult: DraftAction? = nil
+  var onStarted: (() -> Void)? = nil
   @Environment(Desk.self) private var desk
   @Environment(\.dismiss) private var dismiss
   private var composerTitle: String { context == nil ? "New chat" : "Ask AI" }
@@ -69,29 +69,6 @@ struct TaskComposer: View {
               Button("Minimize conversation", systemImage: "chevron.down") { dismiss() }
             }
           }
-      } else if chat {
-        ScrollView {
-          VStack(alignment: .leading, spacing: 12) {
-            modelPicker.buttonStyle(.bordered)
-            Label(project.hostName, systemImage: "desktopcomputer").font(.headline)
-            Text(project.cwd).font(.caption.monospaced()).foregroundStyle(.secondary)
-            if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
-          }.frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding()
-        .safeAreaInset(edge: .bottom) {
-          ChatInput(project: project, text: $prompt, newChat: true) { start() }
-        }
-        .disabled(busy)
-        .interactiveDismissDisabled(busy)
-        .navigationTitle("New chat").navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-          ToolbarItem(placement: .principal) {
-            DraftChatControls(title: "New chat", project: project, draft: draft, providerID: providerID)
-              .disabled(busy)
-          }
-          ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(busy) }
-        }
       } else {
         Form {
           Section {
@@ -298,6 +275,7 @@ struct TaskComposer: View {
         desk.runs.insert(run, at: 0)
         desk.save()
         active = run
+        onStarted?()
         if providerID.isEmpty {
           // A fast send may beat the preview. Only a configured session already has its settings.
           let settings = draft.sessionID == nil ? desk.newChatDefaults(project)?.settings ?? .init() : draft.settings
@@ -838,10 +816,55 @@ private struct StopRunButton: View {
   }
 }
 
+struct NewChatBar: View {
+  let project: Project
+  let visible: Bool
+  @Environment(Desk.self) private var desk
+  @State private var text = ""
+  @State private var draft = ChatDraft()
+  @State private var choosingProvider = false
+
+  var body: some View {
+    if visible && (!project.hostName.isEmpty || !desk.profiles.isEmpty) {
+      @Bindable var draft = self.draft
+      ChatInput(project: project, text: $text, settings: { draft.showingSettings = true }) {
+        if project.hostName.isEmpty { choosingProvider = true }
+        else { send() }
+      }
+      .sheet(isPresented: $draft.showingSettings) {
+        ChatSettings(project: project, cwd: project.cwd, runID: draft.id, sessionID: draft.sessionID,
+          draft: draft, options: draft.options) { id, options in
+            draft.sessionID = id
+            draft.options = options
+          }
+      }
+      .sheet(isPresented: $choosingProvider) {
+        TaskComposer(project: project, title: "", initialPrompt: text, onStarted: { text = "" })
+      }
+    }
+  }
+
+  private func send() {
+    guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+    var record = CodingTask(project: project.id, title: String(text.prefix(80)), cwd: project.cwd,
+      prompt: text, id: draft.id)
+    record.sessionID = draft.sessionID
+    let run = desk.makeRun(record)
+    desk.runs.insert(run, at: 0)
+    let settings = draft.sessionID == nil ? desk.newChatDefaults(project)?.settings ?? .init() : CodingSettings()
+    run.run(prompt: text, settings: settings, initialOptions: draft.options) { [desk, project] in
+      try await desk.host(project)
+    }
+    text = ""
+    draft = ChatDraft()
+    desk.reopened = DockedChat(project: project, run: run, onResult: nil)
+  }
+}
+
 private struct ChatInput: View {
   let project: Project
   @Binding var text: String
-  var newChat = false
+  var settings: (() -> Void)? = nil
   var reply: String? = nil
   var activeRun: CodingRun? = nil
   var canSend = true
@@ -884,9 +907,14 @@ private struct ChatInput: View {
           .buttonStyle(.bordered)
       }
       HStack(alignment: .bottom, spacing: 8) {
-        EditorAI(project: project, field: "Chat message", text: $text)
-          .labelStyle(.iconOnly).frame(width: 44, height: 44)
-        TextField(newChat ? "Message pmai" : "Follow up with pmai", text: $text, axis: .vertical)
+        if let settings, !project.hostName.isEmpty {
+          Button("Provider, model and effort", systemImage: "slider.horizontal.3", action: settings)
+            .labelStyle(.iconOnly).frame(width: 44, height: 44)
+        } else {
+          EditorAI(project: project, field: "Chat message", text: $text)
+            .labelStyle(.iconOnly).frame(width: 44, height: 44)
+        }
+        TextField(settings == nil ? "Follow up with pmai" : "New conversation", text: $text, axis: .vertical)
           .focused($focused).textFieldStyle(.plain).lineLimit(1...8).padding(.vertical, 11)
         let typing = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let ready = canSend && typing
@@ -918,7 +946,6 @@ private struct ChatInput: View {
       }
     }
     .padding(.horizontal, 16).padding(.vertical, 6)
-    .onAppear { if newChat { focused = true } }
     .onChange(of: reply) { if reply != nil { focused = true } }
   }
 }
