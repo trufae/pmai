@@ -96,7 +96,39 @@ private struct HighlightedCode: View, Equatable {
 public struct CodeDiff: View {
   public typealias File = WorkspaceChanges.File
   public typealias Line = WorkspaceChanges.Line
-  let changes: WorkspaceChanges
+  // Build one stable identity per visible patch line, independent of wrapping and notes.
+  private struct FileSection: Identifiable {
+    struct Row: Identifiable {
+      let id: Int
+      let index: Int
+    }
+
+    let file: File
+    var id: Int { file.id }
+    let language: String
+    var rows: [Row] = []
+    var added = 0
+    var removed = 0
+
+    init(_ file: File) {
+      self.file = file
+      language = (file.path as NSString?)?.pathExtension ?? ""
+      let samePath = file.path != nil && file.oldPath == file.newPath
+      rows.reserveCapacity(file.lines.count)
+      for (index, line) in file.lines.enumerated() {
+        switch line.kind {
+        case .fileHeader: continue
+        case .metadata where samePath && (line.raw.hasPrefix("--- ") || line.raw.hasPrefix("+++ ")): continue
+        case .addition: added += 1
+        case .deletion: removed += 1
+        default: break
+        }
+        rows.append(Row(id: line.id, index: index))
+      }
+    }
+  }
+
+  private let sections: [FileSection]
   let note: (File, Line) -> String?
   let select: (File, Line) -> Void
   @State private var folded = Set<Int>()
@@ -108,7 +140,7 @@ public struct CodeDiff: View {
 
   public init(_ changes: WorkspaceChanges, note: @escaping (File, Line) -> String? = { _, _ in nil },
     select: @escaping (File, Line) -> Void) {
-    self.changes = changes
+    sections = changes.files.map(FileSection.init)
     self.note = note
     self.select = select
   }
@@ -121,43 +153,29 @@ public struct CodeDiff: View {
   }
 
   public var body: some View {
-    ScrollView(.vertical) {
-      LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
-        ForEach(changes.files) { file in
-          if filter.isEmpty || filter == file.path {
-            Section {
-              if !folded.contains(file.id) {
-                // Wrapped rows belong to the pinned stack, not a second height estimator.
-                if wraps {
-                  lines(file)
-                } else {
-                  ScrollView(.horizontal) {
-                    VStack(alignment: .leading, spacing: 0) { lines(file) }
-                  }
-                }
+    List {
+      ForEach(filter.isEmpty ? sections : sections.filter { $0.file.path == filter }) { section in
+        Section {
+          if !folded.contains(section.id) {
+            if wraps {
+              lines(section)
+            } else {
+              ScrollView(.horizontal) {
+                VStack(alignment: .leading, spacing: 0) { lines(section) }
               }
-            } header: {
-              Button {
-                if !folded.insert(file.id).inserted { folded.remove(file.id) }
-              } label: {
-                HStack {
-                  Image(systemName: folded.contains(file.id) ? "chevron.right" : "chevron.down")
-                  Text(file.path ?? "Patch").lineLimit(1).truncationMode(.middle)
-                  Spacer()
-                  Text("+\(file.lines.count { $0.kind == .addition })").foregroundStyle(.green)
-                  Text("−\(file.lines.count { $0.kind == .deletion })").foregroundStyle(.red)
-                }
-                .font(.system(.footnote, design: .monospaced).weight(.semibold))
-                .padding(10).background(.regularMaterial)
-              }
-              .buttonStyle(.plain)
-              .contextMenu { options }
-              .accessibilityHint("Tap to fold or expand. Touch and hold for files and line wrapping.")
+              .listRowInsets(EdgeInsets())
+              .listRowSeparator(.hidden)
             }
           }
+        } header: {
+          header(section).listRowInsets(EdgeInsets()).textCase(nil)
         }
       }
     }
+    .listStyle(.plain)
+    .environment(\.defaultMinListRowHeight, 0)
+    .listRowSpacing(0)
+    .contentMargins(.horizontal, 0, for: .scrollContent)
     .simultaneousGesture(zoom.gesture)
     .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
     .toolbar {
@@ -171,8 +189,8 @@ public struct CodeDiff: View {
         }
       }
     }
-    .onChange(of: changes.files.map(\.path)) {
-      if !filter.isEmpty && !changes.files.contains(where: { $0.path == filter }) { filter = "" }
+    .onChange(of: sections.map(\.file.path)) {
+      if !filter.isEmpty && !sections.contains(where: { $0.file.path == filter }) { filter = "" }
     }
   }
 
@@ -180,12 +198,12 @@ public struct CodeDiff: View {
     Menu {
       Picker("Files", selection: $filter) {
         Text("All files").tag("")
-        ForEach(changes.files) { file in
-          if let path = file.path { Text(verbatim: path).tag(path) }
+        ForEach(sections) { section in
+          if let path = section.file.path { Text(verbatim: path).tag(path) }
         }
       }.pickerStyle(.inline)
     } label: {
-      Label("\(changes.files.count) files", systemImage: "doc.on.doc")
+      Label("\(sections.count) files", systemImage: "doc.on.doc")
     }
     if !filter.isEmpty {
       Button("Show all files", systemImage: "line.3.horizontal.decrease.circle") { filter = "" }
@@ -196,19 +214,33 @@ public struct CodeDiff: View {
     }.pickerStyle(.inline)
   }
 
-  private func lines(_ file: File) -> some View {
-    let language = (file.path as NSString?)?.pathExtension ?? ""
-    return ForEach(file.lines) { line in
-      if visible(file, line) { row(file, line, language: language) }
+  private func header(_ section: FileSection) -> some View {
+    Button {
+      if !folded.insert(section.id).inserted { folded.remove(section.id) }
+    } label: {
+      HStack {
+        Image(systemName: folded.contains(section.id) ? "chevron.right" : "chevron.down")
+        Text(section.file.path ?? "Patch").lineLimit(1).truncationMode(.middle)
+        Spacer()
+        Text("+\(section.added)").foregroundStyle(.green)
+        Text("−\(section.removed)").foregroundStyle(.red)
+      }
+      .font(.system(.footnote, design: .monospaced).weight(.semibold))
+      .padding(10).background(.regularMaterial)
     }
+    .buttonStyle(.plain)
+    .contextMenu { options }
+    .accessibilityHint("Tap to fold or expand. Touch and hold for files and line wrapping.")
   }
 
-  private func visible(_ file: File, _ line: Line) -> Bool {
-    if line.kind == .fileHeader { return false }
-    if line.kind == .metadata, file.path != nil, file.oldPath == file.newPath {
-      return !line.raw.hasPrefix("--- ") && !line.raw.hasPrefix("+++ ")
+  private func lines(_ section: FileSection) -> some View {
+    ForEach(section.rows) { entry in
+      VStack(alignment: .leading, spacing: 0) {
+        row(section.file, section.file.lines[entry.index], language: section.language)
+      }
+      .listRowInsets(EdgeInsets())
+      .listRowSeparator(.hidden)
     }
-    return true
   }
 
   @ViewBuilder private func row(_ file: File, _ line: Line, language: String) -> some View {
