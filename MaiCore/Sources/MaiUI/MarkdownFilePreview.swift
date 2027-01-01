@@ -46,19 +46,14 @@ public struct MarkdownBody: View {
     ForEach(blocks.indices, id: \.self) { index in block(blocks[index]) }
   }
 
-  private func inline(_ text: String) -> Text {
-    let value = try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
-    return Text(value ?? AttributedString(text))
-  }
-
   @ViewBuilder private func block(_ block: MarkdownBlock) -> some View {
     switch block {
     case .heading(let level, let text):
-      inline(text).font(.system(size: size + CGFloat(max(1, 4 - level)) * 4, weight: .bold, design: design))
+      InlineMarkdown(text, heading: level).font(.system(size: size + CGFloat(max(1, 4 - level)) * 4, weight: .bold, design: design))
         .accessibilityAddTraits(.isHeader)
-    case .paragraph(let text): inline(text)
+    case .paragraph(let text): InlineMarkdown(text)
     case .quote(let text):
-      inline(text).foregroundStyle(.secondary).padding(.leading, 12)
+      InlineMarkdown(text).foregroundStyle(.secondary).padding(.leading, 12)
         .overlay(alignment: .leading) { Rectangle().fill(.tertiary).frame(width: 3) }
     case .rule: Divider()
     case .code(let language, let code):
@@ -69,33 +64,74 @@ public struct MarkdownBody: View {
         else { ScrollView(.horizontal) { snippet } }
       }.background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
     case .bullets(let items):
-      ForEach(items.indices, id: \.self) { i in inline("•  " + items[i]) }
+      ForEach(items.indices, id: \.self) { i in InlineMarkdown("•  " + items[i]) }
     case .ordered(let items):
-      ForEach(items.indices, id: \.self) { i in inline(items[i].label + "  " + items[i].text) }
+      ForEach(items.indices, id: \.self) { i in InlineMarkdown(items[i].label + "  " + items[i].text) }
     case .tasks(let items):
       ForEach(items.indices, id: \.self) { i in
         HStack(alignment: .firstTextBaseline) {
           Image(systemName: items[i].checked ? "checkmark.square" : "square")
             .font(.system(size: size))
-          inline(items[i].text)
+          InlineMarkdown(items[i].text)
         }
       }
     case .footnotes(let items):
-      ForEach(items.indices, id: \.self) { i in inline(items[i].key + "  " + items[i].text).font(.system(size: size * 0.85, design: design)) }
+      ForEach(items.indices, id: \.self) { i in InlineMarkdown(items[i].key + "  " + items[i].text).font(.system(size: size * 0.85, design: design)) }
     case .table(let table):
       ScrollView(.horizontal) {
         Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 8) {
           GridRow {
-            ForEach(table.headers.indices, id: \.self) { i in inline(table.headers[i]).bold() }
+            ForEach(table.headers.indices, id: \.self) { i in InlineMarkdown(table.headers[i]).bold() }
           }
           Divider()
           ForEach(table.rows.indices, id: \.self) { row in
             GridRow {
-              ForEach(table.rows[row].indices, id: \.self) { column in inline(table.rows[row][column]) }
+              ForEach(table.rows[row].indices, id: \.self) { column in InlineMarkdown(table.rows[row][column]) }
             }
           }
         }
       }
     }
+  }
+}
+
+public struct InlineMarkdown: View {
+  @Environment(\.colorScheme) private var scheme
+  private let text: String
+  private let heading: Int?
+
+  public init(_ text: String, heading: Int? = nil) {
+    self.text = text
+    self.heading = heading
+  }
+
+  public var body: some View { Text(styled) }
+
+  private var styled: AttributedString {
+    var value = (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+      ?? AttributedString(text)
+    let dark = scheme == .dark
+    let teal = dark ? Color(red: 0.39, green: 0.88, blue: 0.90) : Color(red: 0, green: 0.34, blue: 0.38)
+    let violet = dark ? Color(red: 0.81, green: 0.71, blue: 1) : Color(red: 0.33, green: 0.19, blue: 0.66)
+    let amber = dark ? Color(red: 1, green: 0.75, blue: 0.48) : Color(red: 0.55, green: 0.23, blue: 0.02)
+
+    for run in value.runs where run.link == nil {
+      let intent = run.inlinePresentationIntent ?? []
+      if intent.contains(.code) {
+        value[run.range].foregroundColor = teal
+      } else if intent.contains(.stronglyEmphasized) {
+        value[run.range].foregroundColor = violet
+      } else if intent.contains(.emphasized) {
+        value[run.range].foregroundColor = amber
+      } else {
+        switch heading {
+        case 1: value[run.range].foregroundColor = violet
+        case 2: value[run.range].foregroundColor = teal
+        case 3: value[run.range].foregroundColor = amber
+        default: break
+        }
+      }
+    }
+    return value
   }
 }

@@ -1,6 +1,7 @@
 import MaiACP
 import MaiCoding
 import MaiForge
+import MaiUI
 import SwiftUI
 
 private extension Project {
@@ -253,8 +254,7 @@ private struct InboxQueue: View {
       row(item)
       if !excerpt.isEmpty {
         Divider()
-        Text((try? AttributedString(markdown: excerpt, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
-          ?? AttributedString(excerpt))
+        InlineMarkdown(excerpt)
           .font(.subheadline).lineLimit(6)
       }
     }
