@@ -181,7 +181,9 @@ public struct CodeDiff: View {
     }
     .listStyle(.plain)
     .environment(\.defaultMinListRowHeight, 0)
+    #if os(iOS)
     .listRowSpacing(0)
+    #endif
     .contentMargins(.horizontal, 0, for: .scrollContent)
     .textZoom(zoom)
     .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }

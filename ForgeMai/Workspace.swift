@@ -54,6 +54,12 @@ struct Workspace: View {
           LinkMachine(project: project)
         }
       } else if let connection {
+        if case .remote(let client, _) = connection {
+          HStack {
+            Text(project.hostName).font(.caption)
+            HostBatteryBadge(project.hostName, client: client)
+          }
+        }
         PagedLists(title: "Workspace", pages: Page.allCases, selection: $page, label: { $0.rawValue }) { tab in
           switch tab {
           case .commits:

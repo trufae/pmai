@@ -1004,6 +1004,7 @@ final class RemoteAgentChat {
   private var configurationLoaded = false
   var permissions: [RemoteAgentPermission] = []
   private var sessionID: String?
+  var batteryClient: ACPClient? { connected ? client as? ACPClient : nil }
   private var client: (any RemoteSessionClient)?
   private var operation: Task<Void, Never>?
   private var pendingPrompt: UUID?

@@ -1,3 +1,4 @@
+import MaiWorkspaceUI
 import MaiCore
 import MaiLocalProviders
 import MaiUI
@@ -800,6 +801,10 @@ struct ChatView: View {
         }
         if let metadata = chatTitleMetadata {
           HStack(spacing: 4) {
+            if let chat = remoteChat, let client = chat.batteryClient {
+              Text(chat.bookmark.name)
+              HostBatteryBadge(chat.bookmark.name, client: client)
+            }
             if let currentWorktreeLabel {
               Label(currentWorktreeLabel, systemImage: "arrow.triangle.branch")
                 .truncationMode(.middle).layoutPriority(1)

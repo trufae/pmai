@@ -1,3 +1,4 @@
+import MaiWorkspaceUI
 import MaiACP
 import MaiCoding
 import MaiCore
@@ -650,11 +651,19 @@ struct RunDetail: View {
     .toolbar {
       if !project.hostName.isEmpty {
         ToolbarItem(placement: .principal) {
-          ChatControls(title: run.record.title, project: project, cwd: run.record.cwd, runID: run.id,
-            sessionID: run.record.sessionID, options: run.options, fallbackSummary: sharedSummary,
-            running: run.busy || run.remoteActive) { id, options in
-              run.configured(sessionID: id, options: options)
+          HStack(spacing: 4) {
+            if let client = run.batteryClient {
+              VStack {
+                Text(project.hostName).font(.caption).lineLimit(1)
+                HostBatteryBadge(project.hostName, client: client)
+              }
             }
+            ChatControls(title: run.record.title, project: project, cwd: run.record.cwd, runID: run.id,
+              sessionID: run.record.sessionID, options: run.options, fallbackSummary: sharedSummary,
+              running: run.busy || run.remoteActive) { id, options in
+                run.configured(sessionID: id, options: options)
+              }
+          }
         }
       } else if let sharedSummary {
         ToolbarItem(placement: .principal) {

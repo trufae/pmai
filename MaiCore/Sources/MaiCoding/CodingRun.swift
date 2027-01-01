@@ -101,7 +101,8 @@ public struct CodingTask: Codable, Identifiable, Sendable {
   @ObservationIgnored private var observer: CheckedContinuation<Void, Error>?
   @ObservationIgnored private var answer: CheckedContinuation<String?, Never>?
   @ObservationIgnored private var operation: Task<Void, Never>?
-  @ObservationIgnored private var client: (any RemoteSessionClient)?
+  private var client: (any RemoteSessionClient)?
+  public var batteryClient: ACPClient? { client as? ACPClient }
   @ObservationIgnored private let save: @MainActor () -> Void
 
   public init(_ task: CodingTask, onQuestion: QuestionHandler? = nil, save: @escaping @MainActor () -> Void) {

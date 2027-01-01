@@ -1,3 +1,4 @@
+import MaiWorkspaceUI
 import AppKit
 import MaiACP
 import MaiUI
@@ -226,7 +227,12 @@ struct MacSidebar: View {
       .messageScrollBounce()
       ForEach(workspace.hosts) { host in
         Button { workspace.selectHost(host.id) } label: {
-          row(host.name, icon: "network", selected: workspace.hostID == host.id)
+          HStack {
+            row(host.name, icon: "network", selected: workspace.hostID == host.id)
+            if let chat = workspace.selected, chat.hostID == host.id, let client = chat.client as? ACPClient {
+              HostBatteryBadge(host.name, client: client)
+            }
+          }
         }
         .contextMenu {
           Button("Show Folders", systemImage: "folder") { workspace.selectHost(host.id) }
