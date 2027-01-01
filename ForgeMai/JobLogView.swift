@@ -20,7 +20,7 @@ struct JobLogView: View {
       if let log {
         LogTable(log: log, size: zoom.size, search: searched,
           target: hits.indices.contains(index) ? hits[index] : nil)
-          .simultaneousGesture(zoom.gesture)
+          .textZoom(zoom)
           .bottomSearch(text: $query, prompt: "Find in log") {
             if !query.isEmpty {
               HStack(spacing: 0) {

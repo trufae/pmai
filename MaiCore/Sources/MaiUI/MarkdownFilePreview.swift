@@ -19,8 +19,9 @@ public struct MarkdownBody: View {
   private let blocks: [MarkdownBlock]
   private let design: Font.Design
   private let fixedSize: CGFloat?
+  @Environment(\.markdownZoomPoints) private var sharedZoom: CGFloat?
   private var zoom = TextZoom(16)
-  private var size: CGFloat { fixedSize ?? (bodySize * zoom.size / 16) }
+  private var size: CGFloat { fixedSize ?? (bodySize * (sharedZoom ?? zoom.size) / 16) }
 
   public init(text: String, size: CGFloat? = nil, design: Font.Design = .default) {
     self.design = design
@@ -32,9 +33,10 @@ public struct MarkdownBody: View {
     Group {
       if fixedSize != nil {
         LazyVStack(alignment: .leading, spacing: 12) { content }
-      } else {
+      } else if sharedZoom != nil {
         VStack(alignment: .leading, spacing: 12) { content }
-          .simultaneousGesture(zoom.gesture)
+      } else {
+        VStack(alignment: .leading, spacing: 12) { content }.textZoom(zoom)
       }
     }
     .font(.system(size: size, design: design))

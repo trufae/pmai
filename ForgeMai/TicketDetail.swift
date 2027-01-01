@@ -186,6 +186,7 @@ struct TicketDetail: View {
       .frame(maxWidth: .infinity, alignment: .leading)
       .padding(.horizontal, 14).padding(.vertical, 10)
     }
+    .markdownZoom()
     .loadAtBottom {
       guard !loading, !sending else { return }
       moreActivity = UUID()

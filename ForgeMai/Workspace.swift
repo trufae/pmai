@@ -220,7 +220,7 @@ struct Editor: View {
             .opacity(preview ? 0 : 1).allowsHitTesting(!preview).accessibilityHidden(preview)
           if preview { MarkdownFilePreview(text: text.visibleMarkdown, size: zoom.size) }
         }
-        .simultaneousGesture(zoom.gesture)
+        .textZoom(zoom)
       } else if failure.isEmpty { Color.clear.syncing(!offline) }
     }
     .navigationTitle((path as NSString).lastPathComponent).navigationBarTitleDisplayMode(.inline)

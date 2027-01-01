@@ -183,7 +183,7 @@ public struct CodeDiff: View {
     .environment(\.defaultMinListRowHeight, 0)
     .listRowSpacing(0)
     .contentMargins(.horizontal, 0, for: .scrollContent)
-    .simultaneousGesture(zoom.gesture)
+    .textZoom(zoom)
     .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
     .toolbar {
       if let title {

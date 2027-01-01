@@ -54,7 +54,7 @@ struct MarkdownEditor: View {
           .accessibilityLabel(title)
       }
     }
-    .simultaneousGesture(zoom.gesture)
+    .textZoom(zoom)
   }
 }
 

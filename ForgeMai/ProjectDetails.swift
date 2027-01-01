@@ -79,10 +79,11 @@ struct ProjectDetails: View {
         Divider()
         Label("README", systemImage: "book").font(.headline)
         if let readme, !readme.isEmpty {
-          MarkdownBody(text: readme.visibleMarkdown, size: zoom.size).simultaneousGesture(zoom.gesture)
+          MarkdownBody(text: readme.visibleMarkdown, size: zoom.size)
         } else if !offline && !syncing && failure.isEmpty { Text("No README found").foregroundStyle(.secondary) }
       }.padding().frame(maxWidth: 780, alignment: .leading)
     }
+    .textZoom(zoom)
     .navigationTitle("Project details").navigationBarTitleDisplayMode(.inline).syncing(syncing && !offline && info == nil)
     .offlineIndicator(offline) { if !editing { await load() } }
     .task { if info == nil && readme == nil { await load() } }

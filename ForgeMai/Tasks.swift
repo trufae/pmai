@@ -582,6 +582,7 @@ struct RunDetail: View {
           .onScrollVisibilityChange(threshold: 0.1) { visible in awayFromBottom = !visible }
       }
     }
+    .markdownZoom()
     .scrollPosition($position)
     .onChange(of: run.sendingID) { if run.sendingID != nil { position.scrollTo(edge: .bottom) } }
     .overlay(alignment: .bottomTrailing) {

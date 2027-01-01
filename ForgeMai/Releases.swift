@@ -139,7 +139,7 @@ private struct ReleaseDetail: View {
       }
       Section("Release notes") {
         if let body = release.body, !body.isEmpty {
-          MarkdownBody(text: body.visibleMarkdown, size: zoom.size).simultaneousGesture(zoom.gesture)
+          MarkdownBody(text: body.visibleMarkdown, size: zoom.size)
         } else {
           Button("Write release notes", systemImage: "pencil", action: edit)
         }
@@ -158,6 +158,7 @@ private struct ReleaseDetail: View {
       }
     }
     .listStyle(.plain)
+    .textZoom(zoom)
     .navigationTitle(release.tag).navigationBarTitleDisplayMode(.inline)
     .toolbar {
       ToolbarItemGroup(placement: .topBarTrailing) {
