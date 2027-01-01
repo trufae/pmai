@@ -368,7 +368,7 @@ actor TerminalWriter {
       let model = selection?.model ?? ""
       let id = (selection?.provider ?? provider.id).rawValue
       let label = endpoints?.overrideLabel(for: id) ?? id
-      let identity = "\(context.agentID)@\(label)::\(model.isEmpty ? "default" : model)"
+      let identity = "Using: \(context.agentID)@\(label)::\(model.isEmpty ? "default" : model)"
       status(MaiCLI.visibleUITitle(identity), color: .infoForeground)
     }
     let redactor = redactor ?? self.redactor
