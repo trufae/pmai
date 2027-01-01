@@ -118,9 +118,17 @@ private struct InboxQueue: View {
   @State private var assigning: Ticket?
   @State private var labeling: Ticket?
   @State private var generation = UUID()
-  @State private var loaded: String?
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  private struct QueueKey: Equatable {
+    let state: TicketState
+    let revision: UUID?
+  }
+  @State private var loaded: QueueKey?
+  @State private var lastPage = 1
+  @State private var retainedPins = Set<String>()
+  @State private var refreshStatuses = false
   private var state: TicketState { filters[board] ?? .open }
-  private var queueKey: String { "\(state)-\(refresh[board]?.uuidString ?? "")" }
+  private var queueKey: QueueKey { QueueKey(state: state, revision: refresh[board]) }
   private var isGHSA: Bool { board == .advisories && project.kind == .github }
   private var statusIDs: [String] {
     guard selected, !loading, project.kind == .github, board == .pulls || (board == .issues && state == .open)
@@ -192,9 +200,9 @@ private struct InboxQueue: View {
         }
         if !failure.isEmpty {
           Text(failure).foregroundStyle(.secondary)
-        } else if !offline && items.isEmpty && (loading || loaded != queueKey) {
+        } else if !offline && items.isEmpty && loaded == nil {
           ProgressView().frame(maxWidth: .infinity).listRowSeparator(.hidden)
-        } else if !loading && !offline && visible.isEmpty {
+        } else if !offline && visible.isEmpty {
           if !query.isEmpty {
             ContentUnavailableView.search(text: query).listRowSeparator(.hidden)
           } else if next == nil {
@@ -207,7 +215,7 @@ private struct InboxQueue: View {
             }.listRowSeparator(.hidden)
           }
         }
-        if let next, !loading { Button("Load more") { Task { await load(next) } } }
+        if let next { Button("Load more") { Task { await load(next) } }.disabled(loading) }
         if isGHSA && !loading && project.server == ForgeKind.github.defaultServer {
           DisclosureGroup("Missing private advisories?") {
             Text("Check that your GitHub account can access these advisories and that its token includes this repository with Repository security advisories set to Read. Choose Read and write to edit drafts.")
@@ -342,6 +350,7 @@ private struct InboxQueue: View {
     guard let forge = try? await desk.forge(project) else { return }
     var pending = items.filter {
       guard let id = $0.nodeID else { return false }
+      if refreshStatuses { return true }
       if state != .open { return checks[$0.revision ?? ""] == nil || checks[$0.revision ?? ""] == .running }
       return statuses[id] == nil || checks[$0.revision ?? ""] == .running
     }
@@ -361,6 +370,7 @@ private struct InboxQueue: View {
           for item in batch { if let id = item.nodeID { statuses[id] = nil } }
         }
       }
+      refreshStatuses = false
       pending = items.filter { checks[$0.revision ?? ""] == .running }
       guard !pending.isEmpty else { return }
       do { try await Task.sleep(for: .seconds(60)) } catch { return }
@@ -402,17 +412,22 @@ private struct InboxQueue: View {
     let request = generation
     let missing = desk.marks(for: project).compactMap { key, mark in
       mark.pinned && key.hasPrefix(prefix) ? String(key.dropFirst(prefix.count)) : nil
-    }.filter { id in !items.contains { $0.id == id } }
+    }.filter { id in retainedPins.contains(id) || !items.contains { $0.id == id } }
     guard !missing.isEmpty, let forge = try? await desk.forge(project) else { return }
     for id in missing.sorted() {
       guard !Task.isCancelled, generation == request else { return }
       let selected = board
-      guard let item = try? await desk.recent.read(.pinnedTicket(selected, id), in: project, fetch: {
+      guard let item = try? await desk.recent.read(.pinnedTicket(selected, id), in: project, refresh: retainedPins.contains(id), fetch: {
         try await forge.pinnedTicket(selected, id: id)
       }), !Task.isCancelled, generation == request, desk.marks(for: project)[prefix + id]?.pinned == true else { continue }
       let status = item.state == "opened" ? "open" : item.state
-      if status == state.rawValue.lowercased() && !items.contains(where: { $0.id == id }) {
-        items.append(item)
+      retainedPins.remove(id)
+      if status != state.rawValue.lowercased() {
+        withAnimation(rowAnimation) { items.removeAll { $0.id == id } }
+      } else if let i = items.firstIndex(where: { $0.id == id }) {
+        items[i] = item
+      } else {
+        withAnimation(rowAnimation) { items.append(item) }
       }
     }
   }
@@ -430,46 +445,73 @@ private struct InboxQueue: View {
     }
   }
 
+  private var rowAnimation: Animation? {
+    reduceMotion ? nil : .easeInOut(duration: 0.22)
+  }
+
   private func load(_ page: Int, refresh: Bool = true) async {
     let request = UUID()
     generation = request
-    let selected = board
-    let requestedState = state
-    if page == 1 && loaded != queueKey { items = []; counts = [:]; comments = [:]; next = nil; partial[board] = nil }
+    let key = queueKey
+    let replacing = page == 1
+    // A changed filter is a different queue. A refresh token is not.
+    if replacing, let previous = loaded?.state, previous != key.state {
+      loaded = nil
+      items = []
+      next = nil
+      partial[board] = nil
+      lastPage = 1
+    }
     loading = true
     failure = ""
     defer { if generation == request { loading = false } }
     do {
-      let (result, cursor) = try await desk.recent.read(.board(selected, requestedState, page), in: project,
-        refresh: refresh, cost: { $0.0.items.reduce(0) { $0 + 2048 + $1.body.utf8.count } }) {
-          let forge = try await desk.forge(project)
-          var cursor = page
-          var result = try await forge.list(selected, page: cursor, state: requestedState)
-          // A server page can contain only merged pulls, or only unmerged ones.
-          while result.items.isEmpty && result.hasMore && cursor < page + 4 {
-            guard !Task.isCancelled, generation == request else { throw CancellationError() }
-            cursor += 1
-            result = try await forge.list(selected, page: cursor, state: requestedState)
+      // Stage the full visible range before changing the list, even on a multi-page refresh.
+      let forge = try await desk.forge(project)
+      var updated = replacing ? [] : items
+      let initialCount = updated.count
+      var ids = Set(updated.map(\.id))
+      var cursor = page
+      var more = false
+      repeat {
+        let current = cursor
+        let result: Page<Ticket> = try await desk.recent.read(.board(board, key.state, current), in: project,
+          refresh: refresh, cost: { $0.items.reduce(0) { $0 + 2048 + $1.body.utf8.count } }) {
+            try await forge.list(board, page: current, state: key.state)
           }
-          return (result, cursor)
-        }
-      guard !Task.isCancelled, generation == request, selected == board, requestedState == state else { return }
+        guard !Task.isCancelled, generation == request, queueKey == key else { return }
+        updated += result.items.filter { ids.insert($0.id).inserted }
+        more = result.hasMore
+        cursor += 1
+        // Some server pages contain only tickets excluded by the current filter.
+      } while more && (cursor <= lastPage || (updated.count == initialCount && cursor < page + 5))
+
       offline = false
-      if page == 1 {
-        let unchanged = Set(items).intersection(result.items)
-        let retained = Set(unchanged.map(\.id))
-        statuses = [:]
-        checks = [:]
-        counts = counts.filter { retained.contains($0.key) }
-        comments = comments.filter { retained.contains($0.key) }
-        loaded = queueKey
-        items = []
+      if replacing {
+        // Keep off-page pins in place while loadPins verifies them.
+        let marks = desk.marks(for: project)
+        let pins = more ? items.filter { !ids.contains($0.id) && marks[project.markKey($0)]?.pinned == true } : []
+        retainedPins = Set(pins.map(\.id))
+        updated += pins
+        let retained = Set(items).intersection(updated)
+        let retainedIDs = Set(retained.map(\.id))
+        let nodes = Set(retained.compactMap(\.nodeID))
+        let heads = Set(retained.compactMap(\.revision))
+        statuses = statuses.filter { nodes.contains($0.key) }
+        checks = checks.filter { heads.contains($0.key) }
+        refreshStatuses = true
+        counts = counts.filter { retainedIDs.contains($0.key) }
+        comments = comments.filter { retainedIDs.contains($0.key) }
       }
-      let ids = Set(items.map(\.id))
-      items += result.items.filter { !ids.contains($0.id) }
-      next = result.hasMore ? cursor + 1 : nil
-      partial[board] = next == nil ? nil : items.count
-      if next == nil { totals[selected, default: [:]][requestedState] = items.count }
+      let animate = loaded != nil && !items.elementsEqual(updated, by: { $0.id == $1.id })
+      loaded = key
+      lastPage = cursor - 1
+      withAnimation(animate ? rowAnimation : nil) {
+        if items != updated { items = updated }
+        next = more ? cursor : nil
+      }
+      partial[board] = more ? updated.count : nil
+      if !more { totals[board, default: [:]][key.state] = updated.count }
     } catch {
       guard generation == request, !Task.isCancelled else { return }
       failedPage = page
