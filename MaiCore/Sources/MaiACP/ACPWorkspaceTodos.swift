@@ -4,7 +4,7 @@ import MaiCore
 
 public struct ACPWorkspaceTodoRequest: Codable, Sendable {
   public enum Action: String, Codable, Sendable {
-    case list, add, setDone, delete
+    case list, add, setDone, delete, clearCompleted
   }
 
   public var scope: AgentTodoScope?
@@ -36,14 +36,19 @@ public struct ACPWorkspaceTodoRequest: Codable, Sendable {
       guard list.add(title) != nil else {
         throw JSONRPCError.invalidParams("This todo is already pending")
       }
-    case .setDone, .delete:
+    case .setDone, .delete, .clearCompleted:
       // Markdown items are numbered on read. A concurrent change can move a
       // different task into the same row between display and a long press.
-      guard revision == ACPWorkspaceTodos.revision(of: list),
-        let index, list.items.indices.contains(index)
-      else {
-        throw JSONRPCError.invalidParams(
-          "The todo list changed. Refresh it before editing this item.")
+      guard revision == ACPWorkspaceTodos.revision(of: list) else {
+        throw JSONRPCError.invalidParams("The todo list changed. Refresh it before editing.")
+      }
+      if action == .clearCompleted {
+        guard scope == .local else { throw JSONRPCError.invalidParams("Choose a project todo list") }
+        list.removeCompleted()
+        return
+      }
+      guard let index, list.items.indices.contains(index) else {
+        throw JSONRPCError.invalidParams("Invalid todo index")
       }
       if action == .delete {
         list.remove(at: index)
@@ -60,12 +65,33 @@ public struct ACPWorkspaceTodos: Codable, Sendable {
   public let revision: String
   public let canAdd: Bool
   public let canEdit: Bool
+  public let supportsClearCompleted: Bool?
 
   init(list: AgentTodoList, canAdd: Bool, canEdit: Bool) {
     items = list.items
     revision = Self.revision(of: list)
     self.canAdd = canAdd
     self.canEdit = canEdit
+    supportsClearCompleted = true
+  }
+
+  /// Use a single locked edit when available. Older hosts number rows on each
+  /// read, so delete backwards and chain revisions, never retrying a stale row.
+  public func clearCompleted(using send: @Sendable (ACPWorkspaceTodoRequest) async throws -> Self) async throws -> Self {
+    guard canEdit else { throw JSONRPCError.invalidParams("This todo list is read-only") }
+    if supportsClearCompleted == true {
+      var request = ACPWorkspaceTodoRequest(.clearCompleted, revision: revision)
+      request.scope = .local
+      return try await send(request)
+    }
+    var current = self
+    for index in items.indices.reversed() where items[index].isDone {
+      try Task.checkCancellation()
+      var request = ACPWorkspaceTodoRequest(.delete, index: index, revision: current.revision)
+      request.scope = .local
+      current = try await send(request)
+    }
+    return current
   }
 
   /// Reads or updates the same todo lists used by local CLI tools.

@@ -324,6 +324,7 @@ struct Tasks: View {
   }
   @State private var pending: Topic?
   @State private var deletion: ACPWorkspaceTodoRequest?
+  @State private var clearing: ACPWorkspaceTodos?
   @State private var todoError = ""
   @State private var offline = false
   @State private var reading = false
@@ -337,6 +338,13 @@ struct Tasks: View {
       } else {
         Section {
           if let todos {
+            let completed = todos.items.count(where: \.isDone)
+            if completed > 0 && todos.canEdit {
+              Button("Clear completed (\(completed))", systemImage: "checkmark.circle") {
+                clearing = todos
+              }
+              .font(.subheadline).buttonStyle(.borderless).disabled(reading)
+            }
             let matches = todos.items.enumerated().filter {
               filter.isEmpty || $0.element.title.localizedCaseInsensitiveContains(filter)
             }
@@ -391,6 +399,16 @@ struct Tasks: View {
     .listStyle(.plain)
     .syncing(reading && todos == nil && !offline)
     .offlineIndicator(offline) { await perform(.init(.list)) }
+    .confirmationDialog("Clear completed to-dos in \(project.shortTitle)?",
+      isPresented: Binding(get: { clearing != nil }, set: { if !$0 { clearing = nil } }),
+      titleVisibility: .visible, presenting: clearing) { snapshot in
+        Button("Delete \(snapshot.items.count(where: \.isDone)) completed", role: .destructive) {
+          update(.init(.clearCompleted, revision: snapshot.revision))
+        }
+        Button("Cancel", role: .cancel) {}
+      } message: { _ in
+        Text("This removes all completed tasks in this project on \(project.hostName), including those hidden by search. Open tasks stay.")
+      }
     .confirmationDialog("Delete this to-do from \(project.hostName)?",
       isPresented: Binding(get: { deletion != nil }, set: { if !$0 { deletion = nil } }),
       titleVisibility: .visible, presenting: deletion) { request in
@@ -442,11 +460,21 @@ struct Tasks: View {
     do {
       let connection = try await desk.host(project).workspace()
       defer { Task { await connection.close() } }
-      var local = request
-      local.scope = .local
-      let result = try await connection.todos(local)
+      let result: ACPWorkspaceTodos
+      if request.action == .clearCompleted {
+        guard let snapshot = todos, snapshot.revision == request.revision else {
+          todoError = "The list changed. Check the completed tasks and try again."
+          return
+        }
+        result = try await snapshot.clearCompleted { try await connection.todos($0) }
+      } else {
+        var local = request
+        local.scope = .local
+        result = try await connection.todos(local)
+      }
       guard id == requestID else { return }
-      if !read || todos?.revision != result.revision || todos?.canAdd != result.canAdd || todos?.canEdit != result.canEdit {
+      if !read || todos?.revision != result.revision || todos?.canAdd != result.canAdd || todos?.canEdit != result.canEdit
+        || todos?.supportsClearCompleted != result.supportsClearCompleted {
         todos = result
       }
       if request.action == .add { adding = false; todo = ""; filter = "" }
@@ -456,6 +484,7 @@ struct Tasks: View {
       guard !Task.isCancelled, id == requestID else { return }
       offline = connectionLost(error)
       todoError = offline && request.action == .list ? "" : error.localizedDescription
+      if request.action == .clearCompleted { todoError += " Refresh to check the remaining tasks." }
     }
   }
 }

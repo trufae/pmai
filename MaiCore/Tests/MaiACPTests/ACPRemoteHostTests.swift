@@ -86,3 +86,44 @@ func acpRemoteHostPairing() throws {
   #expect(!FileManager.default.fileExists(atPath: store.sessionFile(for: renamed).path))
   #expect(try store.connection(for: other).token == "other-token")
 }
+
+@Test("Clear completed keeps pending items in order and rejects stale project snapshots")
+func clearCompletedProjectTodos() async throws {
+  let cwd = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: cwd) }
+  let home = AgentHome(rootURL: cwd.appendingPathComponent("home"))
+  let file = cwd.appendingPathComponent(".pmai/todo.md")
+  let list = AgentTodoList(markdown: "- [x] A\n- [ ] A\n- [X] B\n- [ ] C")
+  try list.save(to: file)
+  try list.save(to: home.globalTodoURL)
+  let snapshot = try await ACPWorkspaceTodos.local(home: home, cwd: cwd, request: .init(.list))
+  let send: @Sendable (ACPWorkspaceTodoRequest) async throws -> ACPWorkspaceTodos = { request in
+    #expect(request.scope == .local)
+    #expect(request.action == .clearCompleted)
+    return try await ACPWorkspaceTodos.local(home: home, cwd: cwd, request: request)
+  }
+  let result = try await snapshot.clearCompleted(using: send)
+  #expect(result.items.map(\.title) == ["A", "C"])
+  #expect(try AgentTodoList.load(from: home.globalTodoURL).markdown == list.markdown)
+  await #expect(throws: JSONRPCError.self) { try await snapshot.clearCompleted(using: send) }
+  #expect(try AgentTodoList.load(from: file).markdown == "- [ ] A\n- [ ] C")
+}
+
+@Test("A legacy host receives revision-checked deletes from the end of the project list")
+func clearCompletedLegacyTodos() async throws {
+  let cwd = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: cwd) }
+  let home = AgentHome(rootURL: cwd.appendingPathComponent("home"))
+  let file = cwd.appendingPathComponent(".pmai/todo.md")
+  try AgentTodoList(markdown: "- [x] A\n- [ ] keep\n- [x] B").save(to: file)
+  let list = try await ACPWorkspaceTodos.local(home: home, cwd: cwd, request: .init(.list))
+  var fields = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(list)) as? [String: Any])
+  fields["supportsClearCompleted"] = nil
+  let old = try JSONDecoder().decode(ACPWorkspaceTodos.self, from: JSONSerialization.data(withJSONObject: fields))
+  let result = try await old.clearCompleted { request in
+    #expect(request.action == .delete)
+    #expect(request.scope == .local)
+    return try await ACPWorkspaceTodos.local(home: home, cwd: cwd, request: request)
+  }
+  #expect(result.items.map(\.title) == ["keep"])
+}
