@@ -181,6 +181,7 @@ struct SettingsView: View {
       if let host = desk.projects.first(where: { !$0.hostName.isEmpty }) {
         ChatDefaultsButton(project: host, scope: .global)
       }
+      NavigationLink { AgentPresets(project: desk.current) } label: { Label("Agent presets", systemImage: "person.2") }
       NavigationLink { PromptSettings() } label: { Label("Chat prompts", systemImage: "text.bubble") }
       Section("Bodies and comments") {
         Picker("Font", selection: $discussionFont) {

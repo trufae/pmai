@@ -405,6 +405,24 @@ with package, severity and version information and edit draft text. Use
 GitHub for publication. GitLab **Private** manages confidential issues.
 Gitea omits this queue. Private reports have no automatic model actions.
 
+## Run agent presets
+
+On a project linked to pmai, long press a PR or issue. Tap **Run Code review**
+or **Run Follow-ups** for an immediate run, or **Run agents…** to select several.
+The same picker is in the ticket’s actions menu and VoiceOver actions.
+Open the chat dock to follow each conversation or answer approvals.
+
+Use **Settings → App → Agent presets** to add, edit and reorder shortcuts.
+The first three are shown directly. Each prompt can start from an existing
+chat prompt. **Model, effort and tools** uses the paired machine's chat settings.
+Press **Apply**, then **Save**. Prompts are shared on this device. Overrides
+are specific to that machine; other machines use their normal chat defaults.
+
+Each launch attaches the description, first discussion page and, for PRs,
+the diff. Sessions are independent but use the same project checkout.
+Use read-only prompts for parallel reviews. Presets don't switch branches
+or post reviews themselves. Private advisories are excluded.
+
 ## Configure a chat
 
 By default, tap a tool in the conversation to inspect its input and output.

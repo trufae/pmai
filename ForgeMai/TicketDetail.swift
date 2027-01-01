@@ -38,6 +38,7 @@ struct TicketDetail: View {
   @State private var replying: Reply?
   @FocusState private var writing: Bool
   @FocusState private var editingMergeMessage: Bool
+  @State private var launch: AgentLaunch?
   @State private var action: Shortcut?
 
   private var item: Ticket { detail ?? ticket }
@@ -102,6 +103,7 @@ struct TicketDetail: View {
         }
       }
     }
+    .sheet(item: $launch) { AgentLauncher(project: project, request: $0) }
     .sheet(item: $action) { action in
       TaskComposer(project: project, title: item.title, context: item.conversationKey(in: project),
         source: item.board == .pulls ? "" : context, pull: item.board == .pulls ? item : nil, initial: action,
@@ -115,6 +117,9 @@ struct TicketDetail: View {
   }
 
   @ViewBuilder private var ticketActions: some View {
+    if item.board != .advisories {
+      Button("Run agents…", systemImage: "person.2") { launch = AgentLaunch(ticket: item) }
+    }
     if item.board == .issues {
       Button("Ask AI about this issue", systemImage: "bubble.left") { action = .ask }
     } else if item.board == .pulls && part == 0 {

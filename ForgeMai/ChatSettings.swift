@@ -19,6 +19,7 @@ struct ChatSettings: View {
   var toolsDisabled = false
   var running = false
   var scope: ChatScope? = nil
+  var preset: Binding<AgentConfiguration?>? = nil
   @State var options: [RemoteSessionOption]
   let configured: (String, [RemoteSessionOption]) -> Void
   @Environment(Desk.self) private var desk
@@ -33,6 +34,8 @@ struct ChatSettings: View {
   @State private var query = ""
   @State private var profilesSupported = false
   @State private var editingPrompt = false
+  @State private var overrides = AgentConfiguration()
+  @State private var changed = Set<String>()
 
   private var checkout: Project {
     var checkout = project
@@ -64,14 +67,14 @@ struct ChatSettings: View {
               ? "Choose from \(project.hostName) for new chats on this device. Project defaults take priority."
               : "Override global defaults for new chats in \(project.title), including its worktrees.")
           }
-        } else {
+        } else if preset == nil {
           Section { QuietActivityToggle() }
         }
         if running {
           Section { Text("You can change the model and tools when this turn ends.").foregroundStyle(.secondary) }
         } else {
-          sessionControls.disabled(saving || (scope != nil && loading) || (!loading && client == nil))
-          if scope == nil, !loading, client != nil, let selection = ChatDefaults(options) {
+          sessionControls.disabled(saving || ((scope != nil || preset != nil) && loading) || (!loading && client == nil))
+          if preset == nil, scope == nil, !loading, client != nil, let selection = ChatDefaults(options) {
             Section("New chats") {
               saveButton(selection, .project)
               saveButton(selection, .global)
@@ -83,11 +86,17 @@ struct ChatSettings: View {
         // Only resume a known session. A lost session/new reply may already have created one.
         if !running && !loading && !saving && (connectedID ?? sessionID) != nil { await connect() }
       }
-      .navigationTitle(scope?.title ?? "Chat settings").navigationBarTitleDisplayMode(.inline)
+      .navigationTitle(scope?.title ?? (preset == nil ? "Chat settings" : "Agent settings")).navigationBarTitleDisplayMode(.inline)
       .syncing(!running && loading && !offline && !options.contains { !$0.choices.isEmpty })
       .toolbar {
         ToolbarItem(placement: .confirmationAction) {
-          if let scope {
+          if let preset {
+            Button("Apply") {
+              overrides.capture(options, changed: changed)
+              preset.wrappedValue = overrides
+              dismiss()
+            }.disabled(saving || loading || client == nil || options.isEmpty)
+          } else if let scope {
             Button("Save") {
               guard let selection = ChatDefaults(options) else { return }
               desk.saveDefaults(selection, scope: scope, project: project)
@@ -97,7 +106,7 @@ struct ChatSettings: View {
             Button("Done") { dismiss() }.disabled(saving)
           }
         }
-        if scope != nil {
+        if scope != nil || preset != nil {
           ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(saving) }
         }
       }
@@ -144,7 +153,7 @@ struct ChatSettings: View {
       if scope == nil, let agent = options.first(where: { $0.id == "agent" }) {
         Section {
           control(agent)
-          if profilesSupported {
+          if profilesSupported && preset == nil {
             Button("System prompt", systemImage: "text.alignleft") { editingPrompt = true }
           }
         } footer: {
@@ -230,7 +239,11 @@ struct ChatSettings: View {
       try Task.checkCancellation()
       connectedID = id
       var live = try await session.configurationOptions()
-      if sessionID == nil, draft != nil || scope != nil, let defaults {
+      if let saved = preset?.wrappedValue {
+        try await saved.settings.apply(to: session)
+        live = try await session.configurationOptions()
+        overrides = saved
+      } else if sessionID == nil, draft != nil || scope != nil || preset != nil, let defaults {
         let available = try await defaults.configure(session, options: &live)
         if !available {
           failure = "The saved AI is unavailable on this host. Check the provider, model and effort."
@@ -241,7 +254,7 @@ struct ChatSettings: View {
       try Task.checkCancellation()
       options = live
       configured(id, options)
-      if let acp = session as? ACPClient { profilesSupported = await acp.agentProfilesSupported() }
+      if preset == nil, let acp = session as? ACPClient { profilesSupported = await acp.agentProfilesSupported() }
       try Task.checkCancellation()
       desk.recent.rememberChoices(options, in: checkout)
       offline = false
@@ -291,6 +304,13 @@ struct ChatSettings: View {
         guard let connectedID else { return }
         options = try await client.setConfigurationOption(id: option.id, value: value)
         desk.recent.rememberChoices(options, in: checkout)
+        if preset != nil {
+          if option.id == "agent" {
+            overrides.values = overrides.values.filter { ["tools.enabled", "tools.review"].contains($0.key) }
+            changed.formIntersection(["tools.enabled", "tools.review"])
+          }
+          changed.insert(option.id)
+        }
         draft?.settings.record(option.id, value)
         configured(connectedID, options)
       } catch { failure = error.localizedDescription }

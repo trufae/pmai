@@ -59,6 +59,7 @@ struct Credentials: Codable {
     var activity: [UUID: RepositoryActivity]?
     var reactions: [UUID: [String: String]]?
     var prompts: [String: String]?
+    var agentPresets: [AgentPreset]?
     var chatDefaults: ChatDefaults?
     var projectDefaults: [UUID: ChatDefaults]?
     var marks: [UUID: [String: ItemMark]]?
@@ -295,6 +296,11 @@ struct Credentials: Codable {
       snapshot.projectDefaults?[project.id] = value
     }
     save()
+  }
+
+  var agentPresets: [AgentPreset] {
+    get { snapshot.agentPresets ?? AgentPreset.starters }
+    set { snapshot.agentPresets = newValue; save() }
   }
 
   var prompts: [String: String] { snapshot.prompts ?? [:] }

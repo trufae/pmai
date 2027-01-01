@@ -124,6 +124,7 @@ private struct InboxQueue: View {
   @State private var offline = false
   @State private var failedPage = 1
   @State private var failure = ""
+  @State private var launch: AgentLaunch?
   @State private var renaming: Ticket?
   @State private var assigning: Ticket?
   @State private var labeling: Ticket?
@@ -142,6 +143,7 @@ private struct InboxQueue: View {
       .syncing(selected && loading && items.isEmpty && !offline)
       .offlineIndicator(selected && offline) { if !loading { await load(failedPage) } }
       .bottomSearch(text: $query, prompt: "Search loaded \(board.rawValue.lowercased())")
+      .sheet(item: $launch) { AgentLauncher(project: project, request: $0) }
       .sheet(item: $assigning) { item in
         Milestones(project: project, ticket: item) { invalidate() }
       }
@@ -190,7 +192,17 @@ private struct InboxQueue: View {
           if item.board != .advisories {
             link(item)
               .markedRow(marks[project.markKey(item)])
+              .accessibilityAction(named: "Run agents") { launch = AgentLaunch(ticket: item) }
               .contextMenu {
+                if !project.hostName.isEmpty {
+                  ForEach(desk.agentPresets.prefix(3)) { preset in
+                    Button("Run " + preset.name, systemImage: "play") {
+                      launch = AgentLaunch(ticket: item, quick: preset)
+                    }
+                  }
+                }
+                Button("Run agents…", systemImage: "person.2") { launch = AgentLaunch(ticket: item) }
+                Divider()
                 ItemMarkMenu(project: project, key: project.markKey(item))
                 Divider()
                 if item.board == .pulls {
