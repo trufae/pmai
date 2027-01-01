@@ -333,6 +333,9 @@ public actor ACPServer {
       return try await sessionAgents(params: params)
     case "_pmai/session/voice":
       return try await voicePrompt(params: params)
+    case ACP.Method.battery:
+      guard let battery = await BatteryStatus.current() else { return .object([:]) }
+      return .object(["percent": .number(Double(battery.percent)), "pluggedIn": .bool(battery.pluggedIn)])
     case ACP.Method.providerStatus:
       return try await providerStatus(params: params)
     case ACP.Method.sessionPrompt:

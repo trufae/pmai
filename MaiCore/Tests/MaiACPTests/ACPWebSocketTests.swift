@@ -110,6 +110,27 @@ func acpClientAirplaneMode() async throws {
 }
 
 #if os(macOS) || os(Linux)
+  @Test("A low remote battery stops warning when plugged in, and missing readings stay unavailable")
+  func acpHostBattery() async throws {
+    let script = """
+      import json, sys
+      readings = iter([{'percent': 15, 'pluggedIn': False}, {'percent': 15, 'pluggedIn': True}, {}])
+      for line in sys.stdin:
+          request = json.loads(line)
+          if 'id' not in request: continue
+          method = request['method']
+          if method == 'initialize': result = {'protocolVersion': 1}
+          elif method == '_pmai/battery': result = next(readings)
+          else: raise ValueError(method)
+          print(json.dumps({'jsonrpc':'2.0', 'id':request['id'], 'result':result}), flush=True)
+      """
+    let client = ACPClient(configuration: .init(command: "/usr/bin/python3", arguments: ["-u", "-c", script]))
+    #expect(try await client.batteryStatus()?.isLow == true)
+    #expect(try await client.batteryStatus()?.isLow == false)
+    #expect(try await client.batteryStatus() == nil)
+    await client.disconnect()
+  }
+
   @Test("ACP discovery reads optional project update times without inventing missing dates")
   func acpWorkspaceFolderDates() async throws {
     let script = """

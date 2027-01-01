@@ -472,6 +472,45 @@ public actor ACPClient {
     return try JSONDecoder().decode(ToolResult.self, from: JSONEncoder().encode(result))
   }
 
+  /// No chat is created. Older servers and hosts without a battery return nil.
+  public func batteryStatus() async throws -> BatteryStatus? {
+    try await readBattery(connectedPeer())
+  }
+
+  /// Observe an existing transport without opening or reconnecting a session.
+  public func monitorBattery(_ update: @MainActor @Sendable (BatteryStatus?) -> Void) async {
+    while !Task.isCancelled {
+      // The transport can be running while the initialize handshake is pending.
+      guard !initializing, isConnected, let peer else {
+        await update(nil)
+        do { try await Task.sleep(for: .seconds(5)) } catch { return }
+        continue
+      }
+      do {
+        let reading = try await readBattery(peer)
+        guard !Task.isCancelled, self.peer === peer else { return }
+        await update(reading)
+        // Avoid polling unsupported hosts for the lifetime of the chat.
+        if reading == nil { return }
+      } catch {
+        guard !Task.isCancelled else { return }
+        await update(nil)
+      }
+      do { try await Task.sleep(for: .seconds(60)) } catch { return }
+    }
+  }
+
+  private func readBattery(_ peer: JSONRPCPeer) async throws -> BatteryStatus? {
+    do {
+      let result = try await peer.request(ACP.Method.battery, params: .object([:]), timeout: 10)
+      guard let data = result.objectValue, let level = data["percent"]?.intValue,
+        let plugged = data["pluggedIn"]?.boolValue else { return nil }
+      return BatteryStatus(percent: level, pluggedIn: plugged)
+    } catch let error as JSONRPCError where error.code == JSONRPCError.methodNotFound {
+      return nil
+    }
+  }
+
   /// The host's provider limits. The host owns the API key, so an agent that
   /// runs as an ACP provider reports its numbers this way. A host that
   /// publishes none, or is older than this call, reports nil.

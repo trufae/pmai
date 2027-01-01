@@ -12,6 +12,15 @@ over stdio between an editor and a coding agent — in both directions, and serv
 `MaiCore/Sources/MaiACP`; only the method vocabulary and the peer's handlers
 differ.
 
+## Host battery
+
+After initialization, `_pmai/battery` accepts empty parameters and returns
+`{"percent":15,"pluggedIn":false}` or `{}` when unavailable. No chat is required.
+Clients also treat method-not-found as unavailable. Connected views refresh
+once a minute. Green indicates external power. On battery, the icon uses the
+normal text color above 30%, orange at 16–30%, and red at 15% or below.
+Low charge triggers an in-app warning while using the host.
+
 ## The one idea
 
 **A remote ACP agent is a `ChatProvider`.** That is the whole design. An ACP
