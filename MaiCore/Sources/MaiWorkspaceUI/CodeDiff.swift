@@ -37,6 +37,7 @@ public struct DiffRow: View {
   }
 
   public var body: some View {
+    let minimum: CGFloat = numbers ? (size ?? 13) * 1.5 : 18
     HStack(alignment: wraps ? .firstTextBaseline : .center, spacing: 0) {
       if let code = line.code {
         HStack(spacing: 0) {
@@ -44,38 +45,51 @@ public struct DiffRow: View {
             number(line.oldNumber)
             number(line.newNumber)
           }
-          Text(String(line.raw.prefix(line.raw.count - code.count))).bold().foregroundStyle(.primary)
+          // Diff prefixes are ASCII, including combined merge markers.
+          let markers = line.raw.utf8.count - code.utf8.count
+          Text(String(line.raw.prefix(markers))).bold()
         }
         .fixedSize(horizontal: true, vertical: false)
         .padding(.leading, 8).padding(.trailing, 4)
-        .frame(minHeight: numbers ? 25 : 18)
+        .frame(minHeight: minimum)
         .background(changeColor.opacity(0.17))
-        Text(highlighted(code))
+        HighlightedCode(code: code, language: language, ranges: line.changedRanges, color: changeColor)
+          .equatable()
       } else {
         Text(line.raw).foregroundStyle(line.kind == .fileHeader ? Color.accentColor : .secondary).padding(.leading, 8)
       }
     }
-    .fixedSize(horizontal: !wraps, vertical: wraps)
+    .fixedSize(horizontal: !wraps, vertical: true)
     .padding(.trailing, 8)
-    .frame(minWidth: minWidth, maxWidth: .infinity, minHeight: numbers ? 25 : 18, alignment: .leading)
+    .frame(minWidth: minWidth, maxWidth: .infinity, minHeight: minimum, alignment: .leading)
     .background(tint)
     .overlay(alignment: .leading) { changeColor.frame(width: 3) }
     .contentShape(Rectangle())
   }
 
-  private func highlighted(_ code: String) -> AttributedString {
+  private func number(_ number: Int?) -> some View {
+    let points = (size ?? 13) * 11 / 13
+    return Text(number.map { String($0) } ?? "")
+      .font(.system(size: points, design: .monospaced))
+      .foregroundStyle(.secondary).frame(minWidth: points * 2, alignment: .trailing).padding(.trailing, 5)
+  }
+}
+
+// Font size is inherited, not an input to tokenization.
+private struct HighlightedCode: View, Equatable {
+  let code: String
+  let language: String
+  let ranges: [Range<String.Index>]
+  let color: Color
+
+  var body: some View {
     var text = SyntaxHighlighter.highlight(code, language: language)
-    for range in line.changedRanges {
+    for range in ranges {
       if let span = Range(range, in: text) {
-        text[span].backgroundColor = changeColor.opacity(0.42)
+        text[span].backgroundColor = color.opacity(0.42)
       }
     }
-    return text
-  }
-
-  private func number(_ number: Int?) -> some View {
-    Text(number.map { String($0) } ?? "").font(.system(size: size.map { $0 * 11 / 13 } ?? 11, design: .monospaced))
-      .foregroundStyle(.secondary).frame(minWidth: 30, alignment: .trailing).padding(.trailing, 5)
+    return Text(text)
   }
 }
 
@@ -113,8 +127,14 @@ public struct CodeDiff: View {
           if filter.isEmpty || filter == file.path {
             Section {
               if !folded.contains(file.id) {
-                if wraps { lines(file) }
-                else { ScrollView(.horizontal) { lines(file) } }
+                // Wrapped rows belong to the pinned stack, not a second height estimator.
+                if wraps {
+                  lines(file)
+                } else {
+                  ScrollView(.horizontal) {
+                    VStack(alignment: .leading, spacing: 0) { lines(file) }
+                  }
+                }
               }
             } header: {
               Button {
@@ -177,10 +197,9 @@ public struct CodeDiff: View {
   }
 
   private func lines(_ file: File) -> some View {
-    LazyVStack(alignment: .leading, spacing: 0) {
-      ForEach(file.lines) { line in
-        if visible(file, line) { row(file, line) }
-      }
+    let language = (file.path as NSString?)?.pathExtension ?? ""
+    return ForEach(file.lines) { line in
+      if visible(file, line) { row(file, line, language: language) }
     }
   }
 
@@ -192,8 +211,7 @@ public struct CodeDiff: View {
     return true
   }
 
-  @ViewBuilder private func row(_ file: File, _ line: Line) -> some View {
-    let language = (file.path as NSString?)?.pathExtension ?? ""
+  @ViewBuilder private func row(_ file: File, _ line: Line, language: String) -> some View {
     DiffRow(line, language: language, numbers: true, minWidth: wraps ? 0 : width, wraps: wraps, size: zoom.size)
       .font(.system(size: zoom.size, design: .monospaced))
       .onTapGesture { if line.code != nil { select(file, line) } }
