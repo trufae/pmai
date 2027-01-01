@@ -224,6 +224,7 @@ struct NotificationsView: View {
                 RelativeTime(date: entry.date)
               }.font(.caption).foregroundStyle(.secondary)
               Text(title(entry)).font(.headline).lineLimit(2)
+              if let milestone = entry.ticket?.milestone { MilestoneBadge(milestone: milestone) }
               if projectID == nil {
                 Group {
                   if entry.usesIcon {

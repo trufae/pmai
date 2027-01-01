@@ -2,6 +2,17 @@ import MaiForge
 import MaiUI
 import SwiftUI
 
+struct MilestoneBadge: View {
+  let milestone: Milestone
+
+  var body: some View {
+    Label(milestone.title, systemImage: "flag.fill")
+      .font(.caption.weight(.medium)).foregroundStyle(.tint)
+      .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+      .accessibilityLabel("Milestone: \(milestone.title)")
+  }
+}
+
 struct Milestones: View {
   let project: Project
   var ticket: Ticket? = nil

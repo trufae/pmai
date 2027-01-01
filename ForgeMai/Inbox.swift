@@ -315,13 +315,10 @@ private struct InboxQueue: View {
             }
           }
         }.font(.caption).foregroundStyle(.secondary)
-        if item.milestone != nil || item.labels?.isEmpty == false {
-          HStack(spacing: 10) {
-            if let milestone = item.milestone { Label(milestone.title, systemImage: "flag") }
-            if let labels = item.labels, !labels.isEmpty {
-              Label(labels.joined(separator: " · "), systemImage: "tag")
-            }
-          }.lineLimit(1).font(.caption).foregroundStyle(.secondary)
+        if let milestone = item.milestone { MilestoneBadge(milestone: milestone) }
+        if let labels = item.labels, !labels.isEmpty {
+          Label(labels.joined(separator: " · "), systemImage: "tag")
+            .lineLimit(1).font(.caption).foregroundStyle(.secondary)
         }
         if state == .open || !runs.isEmpty || isGHSA {
           HStack {
@@ -385,6 +382,9 @@ private struct InboxQueue: View {
           let detail = try await desk.recent.read(.detail(item), in: project) { try await forge.detail(item) }
           guard !Task.isCancelled, loaded == request, detail.revision == item.revision else { return }
           comments[item.id] = detail.comments
+          if item.milestone == nil, let milestone = detail.milestone, let index = items.firstIndex(of: item) {
+            items[index].milestone = milestone
+          }
           if let supplied = LineCounts(detail) ?? counts[item.id] { counts[item.id] = supplied; return }
         }
         let changes = try await desk.reviewPatch(item, project: project)
