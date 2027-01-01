@@ -6,7 +6,11 @@ struct ChatWorkspace: View {
   @Environment(Desk.self) private var desk
   let project: Project
   let folder: Project
-  private enum Page: String, CaseIterable { case conversations = "Conversations", tasks = "Tasks" }
+  private enum Page: String, CaseIterable, Identifiable {
+    case conversations = "Conversations", tasks = "Tasks"
+    var id: Self { self }
+  }
+  @State private var composing: Page?
   @State private var page = Page.conversations
 
   var body: some View {
@@ -17,12 +21,25 @@ struct ChatWorkspace: View {
       .pickerStyle(.segmented).padding(.horizontal)
       .subtabSwipes($page, in: Page.allCases)
       TabView(selection: $page) {
-        Chats(project: folder).tag(Page.conversations)
+        Chats(project: folder) { composing = .conversations }.tag(Page.conversations)
         Tasks(project: project).tag(Page.tasks)
       }
       .tabViewStyle(.page(indexDisplayMode: .never))
     }
     .onChange(of: desk.tabReselections[.chats]) { page = .conversations }
+    .toolbar {
+      let chat = page == .conversations
+      if chat ? !folder.hostName.isEmpty : (!project.hostName.isEmpty || !desk.profiles.isEmpty) {
+        ToolbarItem(placement: .topBarTrailing) {
+          Button(chat ? "New chat" : "New task", systemImage: chat ? "square.and.pencil" : "plus") {
+            composing = page
+          }.transaction { $0.animation = nil }
+        }
+      }
+    }
+    .sheet(item: $composing) { target in
+      TaskComposer(project: target == .conversations ? folder : project, title: "", chat: target == .conversations)
+    }
     .navigationTitle(project.shortTitle)
     .navigationBarTitleDisplayMode(.inline)
     #if DEBUG && targetEnvironment(simulator)
@@ -33,11 +50,11 @@ struct ChatWorkspace: View {
 
 private struct Chats: View {
   let project: Project
+  let startChat: () -> Void
   @Environment(Desk.self) private var desk
   @State private var sessions: [ACPSessionInfo] = []
   @State private var activeIDs: Set<String>?
   @State private var query = ""
-  @State private var composing = false
   @State private var loading = false
   @State private var checking = false
   @State private var offline = false
@@ -122,7 +139,7 @@ private struct Chats: View {
           if project.hostName.isEmpty { Text("Link a project folder to chat with pmai.") }
         } actions: {
           if project.hostName.isEmpty { LinkMachine(project: project) }
-          else { Button("Start a chat") { composing = true }.buttonStyle(.borderedProminent) }
+          else { Button("Start a chat", action: startChat).buttonStyle(.borderedProminent) }
         }
         .listRowSeparator(.hidden)
       }
@@ -140,12 +157,6 @@ private struct Chats: View {
     .syncing(loading && !offline)
     .offlineIndicator(offline) { await load(silent: true) }
     .bottomSearch(text: $query, prompt: "Search conversations")
-    .toolbar {
-      if !project.hostName.isEmpty && (!all.isEmpty || offline || !failure.isEmpty) {
-        Button("New chat", systemImage: "square.and.pencil") { composing = true }
-      }
-    }
-    .sheet(isPresented: $composing) { TaskComposer(project: project, title: "", chat: true) }
     .task {
       await load(silent: !sessions.isEmpty || !local.isEmpty)
       while !Task.isCancelled && (activeIDs != nil || offline) {

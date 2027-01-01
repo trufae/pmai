@@ -325,7 +325,6 @@ struct RunStatus: View {
 struct Tasks: View {
   let project: Project
   @Environment(Desk.self) private var desk
-  @State private var adding = false
   @State private var filter = ""
   @State private var todo = ""
   @State private var todos: ACPWorkspaceTodos?
@@ -424,12 +423,6 @@ struct Tasks: View {
         Button("Delete", role: .destructive) { update(request) }
       }
     .bottomSearch(text: $filter, prompt: "Search runs and to-dos")
-    .toolbar {
-      if !project.hostName.isEmpty || !desk.profiles.isEmpty {
-        Button("New task", systemImage: "plus") { adding = true }
-      }
-    }
-    .sheet(isPresented: $adding) { TaskComposer(project: project, title: "") }
     .sheet(isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } })) {
       TaskComposer(project: project, title: pending ?? "", source: pending ?? "", initial: .fix)
     }
