@@ -5860,6 +5860,25 @@ extension MaiCLI {
           guard arguments.count == 1 else { throw JSONRPCError.invalidParams("Usage: /remote del CLIENT_ID") }
           try await remoteServer.revokeClient(arguments[0])
           await terminal.line("Revoked client \(arguments[0]).")
+        case "battery":
+          guard arguments.count <= 1 else { throw JSONRPCError.invalidParams("Usage: /remote battery [NAME]") }
+          if let name = arguments.first {
+            guard !(await runtime.internetAccessPolicy().isOffline) else {
+              throw JSONRPCError.invalidParams("Turn off Airplane Mode before accessing remote hosts.")
+            }
+            let host = try hosts.host(name)
+            let probe = try hosts.connection(for: host).makeSession()
+            _ = await runForeground("/remote battery", resumeInput: false) { [terminal] in
+              do {
+                let reading = try await (probe as? ACPClient)?.batteryStatus()
+                await terminal.line("\(host.name): " + (reading?.summary ?? "Battery unavailable"))
+              } catch { await terminal.line("error: \(error.localizedDescription)", to: .standardError) }
+              await probe.disconnect()
+              return true
+            }
+          } else {
+            await terminal.line(await BatteryStatus.current()?.summary ?? "Battery unavailable")
+          }
         case "connect":
           guard arguments.count == 1 else {
             throw JSONRPCError.invalidParams("Usage: /remote connect NAME")

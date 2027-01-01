@@ -992,6 +992,11 @@ conversation, `bgcolor` in the `/view` split. Diff additions and removals
 keep their own colors.
 
 All theme colors accept named ANSI colors, `rgb:RGB`, `#RRGGBB`, or `none`.
+`/remote battery` reports local charge and external power. Add a paired host
+name to query it over ACP, for example `/remote battery laptop`. The Swift
+APIs are `await BatteryStatus.current()` and `try await client.batteryStatus()`.
+Both return nil when a reading is unavailable.
+
 `/set awake` shows whether the local machine's sleep inhibitor is active.
 `/set awake on` prevents automatic system sleep; `/set awake off` releases it.
 The option defaults off, is saved in the shared configuration, and is restored

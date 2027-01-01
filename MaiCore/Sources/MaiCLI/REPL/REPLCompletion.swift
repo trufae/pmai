@@ -59,7 +59,7 @@ extension MaiCLI {
       "/agent acp list", "/agent acp add ",
       "/help remote", "/remote", "/remote serve", "/remote stop", "/remote qr",
       "/remote serve --protocol local", "/remote serve --protocol opentunnel", "/remote serve --protocol forwiroh", "/remote serve --protocol openai",
-      "/remote list", "/remote pair ", "/remote connect ", "/remote disconnect",
+      "/remote list", "/remote battery", "/remote pair ", "/remote connect ", "/remote disconnect",
       "/remote ls ", "/remote get ", "/remote put ", "/remote run ",
       "/remote shell ", "/remote shell off",
       "/remote pending", "/remote accept", "/remote reject", "/remote clients", "/remote del ",

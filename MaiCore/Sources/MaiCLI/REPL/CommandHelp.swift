@@ -166,6 +166,7 @@ extension MaiCLI {
     /remote serve --protocol local --loopback --url wss://HOST/acp  Advertise an existing tunnel or TLS proxy
     /remote stop           Stop the server and disconnect its clients
     /remote qr             Show the running server's pairing QR and connection URI again
+    /remote battery [NAME]  Show local battery or query a paired ACP host
     /remote list            List paired hosts and server status
     /remote tools HOST on|off  Allow or revoke local agents' access to a paired host
     /remote pair PROFILE [NAME] [CWD]  Save a connection URI, profile text file, or QR image
