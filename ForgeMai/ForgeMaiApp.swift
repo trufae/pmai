@@ -107,7 +107,6 @@ struct Credentials: Codable {
   }
   var failure: String?
   var tab: WorkTab = .inbox
-  var tabReselections: [WorkTab: Int] = [:]
   var alertFilterProjectID: UUID?
   var alertFilterAll = false
   var alertsProjectID: UUID? {
@@ -622,10 +621,7 @@ struct Home: View {
     @Bindable var desk = desk
     VStack(spacing: 0) {
       if let project = desk.current {
-        TabView(selection: Binding(get: { desk.tab }, set: { selected in
-          if selected == desk.tab { desk.tabReselections[selected, default: 0] += 1 }
-          else { desk.tab = selected }
-        })) {
+        TabView(selection: $desk.tab) {
           if !project.repo.isEmpty {
             Tab("Repository", systemImage: "book.closed", value: WorkTab.inbox) {
               NavigationStack { Inbox(project: project).modifier(ProjectTools(project: project)) }

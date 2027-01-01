@@ -3,7 +3,6 @@ import MaiCoding
 import SwiftUI
 
 struct ChatWorkspace: View {
-  @Environment(Desk.self) private var desk
   let project: Project
   let folder: Project
   private enum Page: String, CaseIterable { case conversations = "Conversations", tasks = "Tasks" }
@@ -25,7 +24,6 @@ struct ChatWorkspace: View {
       }
       .tabViewStyle(.page(indexDisplayMode: .never))
     }
-    .onChange(of: desk.tabReselections[.chats]) { page = .conversations }
     .toolbar {
       let chat = page == .conversations
       if chat || todos?.canAdd == true {

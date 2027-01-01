@@ -51,6 +51,7 @@ tag to rebuild and upload without another bump.
 
 ## Switch between views
 
+Double-tap a bottom tab to scroll the current panel to the top without changing its subtab.
 Swipe left or right within **Repository** to switch queues and within **Code**
 to move between Commits, Files and Changes. On wide diffs, swipe the
 segmented control to switch pages. Swiping the lines scrolls horizontally.

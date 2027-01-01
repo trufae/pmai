@@ -53,7 +53,6 @@ struct Inbox: View {
       }
       .tabViewStyle(.page(indexDisplayMode: .never))
     }
-    .onChange(of: desk.tabReselections[.inbox]) { board = .pulls }
     .navigationTitle(project.shortTitle).navigationBarTitleDisplayMode(.inline)
     .toolbar {
       ToolbarItem(placement: .topBarTrailing) {

@@ -118,7 +118,6 @@ struct NotificationsView: View {
       .tabViewStyle(.page(indexDisplayMode: .never))
     }
     .confirmClearAlerts($clearing, desk: desk)
-    .onChange(of: desk.tabReselections[.notifications]) { category = .all }
     .navigationDestination(for: UUID.self) { id in
       if let entry = desk.notices.first(where: { $0.id == id }) {
         Group {
@@ -384,7 +383,7 @@ struct TabBarBridge: UIViewControllerRepresentable {
     }
     private weak var hiddenForKeyboard: UITabBarController?
     private weak var tabBar: UITabBar?
-    private var recognizer: UILongPressGestureRecognizer?
+    private var recognizers: [UIGestureRecognizer] = []
 
     override func loadView() {
       let view = UIView()
@@ -416,15 +415,40 @@ struct TabBarBridge: UIViewControllerRepresentable {
         tabs.setTabBarHidden(false, animated: false)
       }
       let current = tabs.tabBar
-      if current === tabBar, recognizer != nil { return }
-      if let recognizer { tabBar?.removeGestureRecognizer(recognizer) }
-      let gesture = UILongPressGestureRecognizer(target: self, action: #selector(longPress(_:)))
-      gesture.minimumPressDuration = 0.45
-      gesture.cancelsTouchesInView = false
-      gesture.delegate = self
-      current.addGestureRecognizer(gesture)
+      guard current !== tabBar else { return }
+      for gesture in recognizers { tabBar?.removeGestureRecognizer(gesture) }
+      let hold = UILongPressGestureRecognizer(target: self, action: #selector(longPress(_:)))
+      hold.minimumPressDuration = 0.45
+      let twice = UITapGestureRecognizer(target: self, action: #selector(doubleTap(_:)))
+      twice.numberOfTapsRequired = 2
+      twice.delaysTouchesEnded = false
+      recognizers = [hold, twice]
+      for gesture in recognizers {
+        gesture.cancelsTouchesInView = false
+        gesture.delegate = self
+        current.addGestureRecognizer(gesture)
+      }
       tabBar = current
-      recognizer = gesture
+    }
+
+    @objc private func doubleTap(_ gesture: UITapGestureRecognizer) {
+      guard let bar = tabBar, let hit = bar.hitTest(gesture.location(in: bar), with: nil), hit !== bar,
+        let root = findTabs()?.selectedViewController?.viewIfLoaded else { return }
+      // A page-style TabView keeps adjacent panels mounted. Only consider
+      // vertical scrollers under the center of the selected panel.
+      let center = CGPoint(x: root.bounds.midX, y: root.bounds.midY)
+      var current = root.hitTest(center, with: nil)
+      while let view = current, view !== root {
+        if let scroll = view as? UIScrollView, scroll.isScrollEnabled {
+          let inset = scroll.adjustedContentInset
+          if scroll.contentSize.height + inset.top + inset.bottom > scroll.bounds.height + 1 {
+            scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: -inset.top),
+              animated: !UIAccessibility.isReduceMotionEnabled)
+            return
+          }
+        }
+        current = view.superview
+      }
     }
 
     private func findTabs() -> UITabBarController? {
