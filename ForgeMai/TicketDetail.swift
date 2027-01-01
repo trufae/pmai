@@ -38,6 +38,7 @@ struct TicketDetail: View {
   @State private var failure = ""
   @State private var comment = ""
   @State private var replying: Reply?
+  @State private var deleting: Reply?
   @FocusState private var writing: Bool
   @FocusState private var editingMergeMessage: Bool
   @State private var launch: AgentLaunch?
@@ -90,6 +91,14 @@ struct TicketDetail: View {
     .sheet(isPresented: $editing) {
       TicketForm(project: project, board: item.board, item: item) { _ in changed(); Task { await load() } }
     }
+    .confirmationDialog("Delete this GitHub comment from #\(item.id)?", isPresented: Binding(
+      get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+      titleVisibility: .visible, presenting: deleting) { note in
+        Button("Delete comment", role: .destructive) { deleteComment(note) }
+        Button("Cancel", role: .cancel) {}
+      } message: { note in
+        Text(verbatim: "@\(note.author): \(note.body.prefix(180))")
+      }
     .confirmationDialog(toggleTitle, isPresented: $confirming) {
       Button(toggleTitle) { updateState() }
     }
@@ -174,7 +183,8 @@ struct TicketDetail: View {
         if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
         if !isGHSA {
           Divider()
-          TicketTimeline(project: project, item: item, replies: $replies, moreActivity: moreActivity, reload: reloadPull) { note in
+          TicketTimeline(project: project, item: item, replies: $replies, moreActivity: moreActivity,
+            reload: reloadPull, delete: { if !sending { deleting = $0 } }) { note in
             guard !sending else { return }
             replying = note
             writing = true
@@ -276,6 +286,22 @@ struct TicketDetail: View {
     try Task.checkCancellation()
     replies = page == 1 ? result.items : replies + result.items
     next = result.hasMore ? page + 1 : nil
+  }
+
+  private func deleteComment(_ note: Reply) {
+    guard !sending else { return }
+    sending = true
+    Task {
+      defer { sending = false }
+      do {
+        try await desk.forge(project).deleteReply(note, on: item)
+        replies.removeAll { $0.kind == note.kind && $0.id == note.id }
+        if replying?.kind == note.kind && replying?.id == note.id { replying = nil }
+        reloadPull()
+      } catch ForgeError.edited {
+        desk.failure = "This comment changed on GitHub. Reload it before deleting."
+      } catch { desk.failure = error.localizedDescription }
+    }
   }
 
   private func post() {

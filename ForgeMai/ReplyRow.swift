@@ -64,6 +64,7 @@ struct ReplyRow: View {
   let note: Reply
   let reload: () -> Void
   let reply: () -> Void
+  let delete: () -> Void
   let saved: (Reply) -> Void
   @Environment(Desk.self) private var desk
   @State private var editing = false
@@ -73,7 +74,7 @@ struct ReplyRow: View {
   @State private var selected: ReviewSuggestion?
   @State private var applying = false
   @State private var reacting = false
-  private var canReact: Bool {
+  private var githubComment: Bool {
     project.kind == .github && ticket.board != .advisories && (note.kind == .discussion || note.kind == .inline)
   }
 
@@ -96,7 +97,7 @@ struct ReplyRow: View {
         let revision = ticket.revision, note.suggestions.first?.revision == revision {
         suggestionActions(target: "\(repo):\(branch)")
       }
-      if canReact {
+      if githubComment {
         let reactions = CommentReaction.allCases.filter { (note.reactions[$0.rawValue] ?? 0) > 0 }
         if !reactions.isEmpty {
           ScrollView(.horizontal) {
@@ -113,8 +114,12 @@ struct ReplyRow: View {
     .contentShape(Rectangle())
     .contextMenu {
       Button("Reply", systemImage: "arrowshape.turn.up.left", action: reply)
-      if canReact { ReactionMenu(choose: react).disabled(reacting) }
+      if githubComment { ReactionMenu(choose: react).disabled(reacting) }
       Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = note.body }
+      if githubComment {
+        Button("Delete comment…", systemImage: "trash", role: .destructive, action: delete)
+          .disabled(busy || applying || reacting)
+      }
     }
     .sheet(isPresented: $editing) {
       NavigationStack {

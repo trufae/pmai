@@ -505,9 +505,8 @@ public struct Forge: Sendable {
       date: ((row["submitted_at"] ?? row["created_at"]) as? String).flatMap(RepositoryActivity.date), avatar: person?.avatar_url)
   }
 
-  public func updateReply(_ note: Reply, on item: Ticket, body: String) async throws -> Reply {
-    guard !note.id.isEmpty, note.id.utf8.allSatisfy({ (48...57).contains($0) }),
-      !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw ForgeError.invalidResponse }
+  private func checkedReply(_ note: Reply, on item: Ticket) async throws -> (String, String) {
+    guard !note.id.isEmpty, note.id.utf8.allSatisfy({ (48...57).contains($0) }) else { throw ForgeError.invalidResponse }
     let path: String
     let method: String
     switch note.kind {
@@ -525,8 +524,25 @@ public struct Forge: Sendable {
       method = "PUT"
     case .readOnly: throw ForgeError.unsupported
     }
-    let current = try reply(object(await send(path)))
+    let row = try object(await send(path))
+    let current = try reply(row)
     guard current.id == note.id, current.body == note.body else { throw ForgeError.edited }
+    if kind == .github, let parent = row[note.kind == .inline ? "pull_request_url" : "issue_url"] as? String,
+      URL(string: parent)?.lastPathComponent != item.id { throw ForgeError.invalidResponse }
+    return (path, method)
+  }
+
+  public func deleteReply(_ note: Reply, on item: Ticket) async throws {
+    guard kind == .github, note.kind == .discussion || note.kind == .inline else { throw ForgeError.unsupported }
+    let (path, _) = try await checkedReply(note, on: item)
+    try Task.checkCancellation()
+    // Never retry a destructive action under a different account.
+    _ = try await send(path, "DELETE")
+  }
+
+  public func updateReply(_ note: Reply, on item: Ticket, body: String) async throws -> Reply {
+    guard !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw ForgeError.invalidResponse }
+    let (path, method) = try await checkedReply(note, on: item)
     let updated = try reply(object(await withGitHubFallback { try await $0.send(path, method, ["body": body]) }))
     guard updated.id == note.id else { throw ForgeError.invalidResponse }
     return Reply(kind: note.kind, reactions: updated.reactions,

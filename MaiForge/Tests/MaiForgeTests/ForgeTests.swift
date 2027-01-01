@@ -693,3 +693,34 @@ private func linkedForge(_ remote: GitHubCLI) throws -> Forge {
   #expect(results["P"]?.action == .new)
   #expect(results["P"]?.check == .running)
 }
+
+@Test func deleteGitHubCommentChecksSourceAndUsesTheSelectedReply() async throws {
+  for (board, kind, path) in [(Board.issues, Reply.Kind.discussion, "issues"), (.pulls, .discussion, "issues"),
+    (.pulls, .inline, "pulls")] {
+    try await confirmation("Only the unchanged comment is deleted") { deleted in
+      let cli = GitHubCLI(run: { _, args, stdin in
+        #expect(args.last == "/repos/a/b/\(path)/comments/81")
+        if args.contains("DELETE") {
+          #expect(stdin == nil)
+          deleted()
+          return "inline:0:"
+        }
+        #expect(args.contains("GET"))
+        let field = path == "issues" ? "issue_url" : "pull_request_url"
+        let data = try JSONSerialization.data(withJSONObject: ["id": 81, "body": "Original",
+          field: "https://api.github.com/repos/a/b/\(path)/7"] as Object)
+        return "inline:\(data.count):\(data.base64EncodedString())"
+      }, transfer: { _, _, _ in throw ForgeError.invalidResponse })
+      let forge = try Forge(.github, server: "https://github.com", project: "a/b", cli: cli)
+      let item = try forge.ticket(["number": 7, "title": "Fix"], board: board)
+      let other = try forge.ticket(["number": 8, "title": "Other"], board: board)
+      let note = Reply(kind: kind, rootCommentID: "42", id: "81", author: "alex", body: "Original", location: nil)
+      try await forge.deleteReply(note, on: item)
+      await #expect(throws: ForgeError.invalidResponse) { try await forge.deleteReply(note, on: other) }
+      let stale = Reply(kind: kind, id: "81", author: "alex", body: "Old", location: nil)
+      await #expect(throws: ForgeError.edited) { try await forge.deleteReply(stale, on: item) }
+      let review = Reply(kind: .review, id: "81", author: "alex", body: "Original", location: nil)
+      await #expect(throws: ForgeError.unsupported) { try await forge.deleteReply(review, on: item) }
+    }
+  }
+}
