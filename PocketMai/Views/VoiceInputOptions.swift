@@ -223,6 +223,47 @@ struct VoiceInputOptions: View {
   @State var target: String
   @State var vocabulary: String
   @State private var ready = true
+  @State private var replyVoiceEdits: [String: String] = [:]
+
+  private var assistantVoice: RoleVoiceSettings {
+    let voice = store.settings.toolSettings.voices.assistant
+    return store.settings.isOffline ? voice.withoutOnlineProvider() : voice
+  }
+
+  private var replyLocale: String? {
+    guard assistantVoice.provider == .system else { return nil }
+    let input = provider != nil && detectLanguage ? session.replyLanguage : language
+    guard let requested = target.isEmpty ? input : target else { return nil }
+    return assistantVoice.forVoiceReply(in: requested).language
+  }
+
+  @ViewBuilder
+  private var replyOptions: some View {
+    if assistantVoice.provider == .system {
+      Section("Spoken replies") {
+        if let locale = replyLocale, !locale.isEmpty {
+          let voices = TTSVoiceCache.voiceOptions(for: locale)
+          let selected = replyVoiceEdits[locale] ?? assistantVoice.replyVoiceIdentifiers[locale] ?? ""
+          Picker("Voice", selection: Binding(
+            get: { selected }, set: { replyVoiceEdits[locale] = $0 }
+          )) {
+            Text("Default").tag("")
+            if !selected.isEmpty && !voices.contains(where: { $0.identifier == selected }) {
+              Text("Unavailable voice").tag(selected).disabled(true)
+            }
+            ForEach(voices, id: \.identifier) { voice in
+              Text(voice.name).tag(voice.identifier)
+            }
+          }
+          Text("Voice for \(SystemLanguageSupport.languageDisplayName(locale)) across voice chats.")
+            .font(.caption).foregroundStyle(.secondary)
+        } else {
+          Text("The reply voice follows the language detected in each transcript.")
+            .font(.caption).foregroundStyle(.secondary)
+        }
+      }
+    }
+  }
 
   private var recording: Bool {
     session.state == .listening || session.state == .requestingPermission
@@ -255,6 +296,7 @@ struct VoiceInputOptions: View {
           Text("This chat has its own language for voice input and spoken replies.")
             .font(.caption).foregroundStyle(.secondary)
         }
+        replyOptions
         Section("Voice and imported audio") {
           SpeechProviderPicker(endpoints: store.transcriptionProviders, selection: $provider,
             offline: store.settings.isOffline)
@@ -288,6 +330,12 @@ struct VoiceInputOptions: View {
   }
 
   private func apply() {
+    let previous = hasChatOverride ? store.currentConversation?.effectiveLanguageOverrideIdentifier
+      : store.settings.conversation.speechRecognitionLanguageIdentifier
+    let languageChanged = previous != language || target != store.settings.conversation.speechTranslationTarget
+    for (locale, id) in replyVoiceEdits {
+      store.settings.toolSettings.voices.assistant.replyVoiceIdentifiers[locale] = id.isEmpty ? nil : id
+    }
     if hasChatOverride {
       store.setCurrentConversationLanguageOverride(language)
     } else {
@@ -304,6 +352,9 @@ struct VoiceInputOptions: View {
     store.settings.conversation.speechVocabulary = vocabulary
     store.settings.allowAppleServerTranscription = allowServer
     store.saveSettings()
+    if let locale = replyLocale, languageChanged || replyVoiceEdits[locale] != nil {
+      session.updateReplyLanguage(locale)
+    }
     if recording || session.state.isError { session.restartRecording() }
   }
 }

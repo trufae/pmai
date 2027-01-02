@@ -23,7 +23,7 @@ extension AppStore {
         else { return }
         TTSPlayer.shared.speakVoiceover(
           for: message,
-          voice: self.effectiveToolSettings(for: current).voices.assistant,
+          voice: LiveVoiceSession.voiceoverVoice(in: self, conversation: current),
           openAIEndpoints: self.settings.isOffline ? [] : self.settings.openAIEndpoints)
       },
       onError: { [weak self] message in self?.errorMessage = "Voiceover: \(message)" })

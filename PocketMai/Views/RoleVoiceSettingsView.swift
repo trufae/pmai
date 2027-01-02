@@ -4,7 +4,7 @@ import MaiOpenAI
 import SwiftUI
 
 @MainActor
-private enum TTSVoiceCache {
+enum TTSVoiceCache {
   static var voices: [AVSpeechSynthesisVoice] {
     SystemLanguageSupport.textToSpeechVoices.sorted {
       $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
@@ -23,10 +23,11 @@ private enum TTSVoiceCache {
 
   static func voiceOptions(for language: String) -> [AVSpeechSynthesisVoice] {
     let normalized = SystemLanguageSupport.canonicalLanguageIdentifier(language)
+    let available = SystemLanguageSupport.textToSpeechVoices
     let filtered =
       normalized.isEmpty
-      ? voices
-      : voices.filter {
+      ? available
+      : available.filter {
         SystemLanguageSupport.canonicalLanguageIdentifier($0.language) == normalized
       }
     return filtered.sorted {

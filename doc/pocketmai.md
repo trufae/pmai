@@ -130,6 +130,17 @@ use **Download a Speech Language** to add an offline model, then save. For
 example, Catalan can use Apple Dictation while Spanish can use SpeechTranscriber.
 The models available depend on the device.
 
+With system speech, each reply follows the input language for that turn. Choose
+a voice under **Voice Input > Spoken replies** to remember it for that language
+and region across chats. A successful translation uses the target language.
+With automatic input detection, PocketMai estimates the language on device
+from the transcript. A selected online speech provider keeps its own voice.
+
+To switch languages while listening, change **Language** in Voice Input and
+tap **Save and Restart**. During playback, the language menu in the speaking
+bar changes the current reply, including upcoming sentences. The next turn
+follows its own input language again.
+
 For multilingual recordings, choose a transcription provider such as Groq or
 OpenAI and enable **Detect language automatically**. This leaves the language
 unspecified for each recording. Detection and handling of mixed speech depend

@@ -192,6 +192,52 @@ final class RemoteMessageActionTests: XCTestCase {
     }
   }
 
+  func testSpokenRepliesFollowSuccessiveInputLanguagesInOneChat() async throws {
+    StubChatEndpoint.install()
+    defer { StubChatEndpoint.uninstall() }
+    StubChatEndpoint.script = { _ in (StubChatEndpoint.completion(content: "OK."), 0) }
+    try await withLocalStore { store in
+      let endpoint = OpenAIEndpoint(baseURL: "https://\(StubChatEndpoint.host)/v1", defaultModel: "stub")
+      store.settings.openAIEndpoints = [endpoint]
+      store.settings.followUps.isEnabled = false
+      store.updateCurrentConversation {
+        $0.provider = .openAICompatible
+        $0.endpointID = endpoint.id
+        $0.modelID = "stub"
+        $0.usesStreaming = false
+        $0.toolsEnabled = false
+      }
+      var defaults = RoleVoiceSettings(language: "en-US", voiceIdentifier: "english")
+      defaults.replyVoiceIdentifiers = ["es-ES": "spanish", "ca-ES": "catalan"]
+      store.settings.toolSettings.voices.assistant = defaults
+      let engine = ComposerSpeechEngine()
+      let session = LiveVoiceSession { _, _ in engine }
+      let synth = PlaybackSpeechSynthesizer()
+      let player = TTSPlayer(integratesWithSystemPlayback: false, synthesizer: synth)
+      defer { session.stop(cancelResponse: false) }
+      session.start(store: store, ttsPlayer: player)
+      for (language, text, voice, stream) in [
+        ("es-ES", "Buenos días", "spanish", false), ("ca-ES", "Bon dia", "catalan", true),
+      ] {
+        let listening = self.expectation(description: "Listening for \(language)")
+        let token = session.$state.first { $0 == .listening }.sink { _ in listening.fulfill() }
+        await self.fulfillment(of: [listening], timeout: 10)
+        token.cancel()
+        store.settings.conversation.streamTTS = stream
+        let spoken = self.expectation(description: "Speaking \(language)")
+        synth.onSpeak = { _ in spoken.fulfill() }
+        engine.languageIdentifier = language
+        engine.finalText = text
+        session.submitCurrentTurn(store: store, ttsPlayer: player)
+        await self.fulfillment(of: [spoken], timeout: 10)
+        XCTAssertEqual(player.currentVoice?.language, language)
+        XCTAssertEqual(player.currentVoice?.voiceIdentifier, voice)
+        synth.finish()
+      }
+      XCTAssertEqual(store.settings.toolSettings.voices.assistant, defaults)
+    }
+  }
+
   func testFinalVoiceTranslationReplacesPartialPreview() async throws {
     StubChatEndpoint.install()
     defer { StubChatEndpoint.uninstall() }

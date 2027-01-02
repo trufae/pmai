@@ -2948,6 +2948,7 @@ struct RoleVoiceSettings: Codable, Equatable, Sendable {
   var provider: TTSVoiceProviderKind = .system
   var language: String = ""
   var voiceIdentifier: String = ""
+  var replyVoiceIdentifiers: [String: String] = [:]
   var openAIEndpointID: UUID? = nil
   var openAIVoice: String = ""
   var rate: Double = 0.5
@@ -2972,7 +2973,7 @@ struct RoleVoiceSettings: Codable, Equatable, Sendable {
   }
 
   enum CodingKeys: String, CodingKey {
-    case provider, language, voiceIdentifier, openAIEndpointID, openAIVoice, rate, pitch
+    case provider, language, voiceIdentifier, replyVoiceIdentifiers, openAIEndpointID, openAIVoice, rate, pitch
   }
 
   init(from decoder: Decoder) throws {
@@ -2980,6 +2981,7 @@ struct RoleVoiceSettings: Codable, Equatable, Sendable {
     provider = (try? c.decode(TTSVoiceProviderKind.self, forKey: .provider)) ?? .system
     language = (try? c.decode(String.self, forKey: .language)) ?? ""
     voiceIdentifier = (try? c.decode(String.self, forKey: .voiceIdentifier)) ?? ""
+    replyVoiceIdentifiers = (try? c.decode([String: String].self, forKey: .replyVoiceIdentifiers)) ?? [:]
     openAIEndpointID = try? c.decode(UUID.self, forKey: .openAIEndpointID)
     openAIVoice = (try? c.decode(String.self, forKey: .openAIVoice)) ?? ""
     rate = (try? c.decode(Double.self, forKey: .rate)) ?? 0.5
@@ -3001,6 +3003,27 @@ struct RoleVoiceSettings: Codable, Equatable, Sendable {
     }
     provider = .openAICompatible
     openAIEndpointID = endpoint.id
+  }
+
+  // The recognizer supplies a locale, but translation and auto-detection
+  // can supply just a language code. Prefer a matching configured region.
+  func forVoiceReply(in identifier: String?) -> Self {
+    guard provider == .system,
+      let requested = SystemLanguageSupport.normalizedLanguageIdentifier(identifier)
+    else { return self }
+    let saved = SystemLanguageSupport.canonicalLanguageIdentifier(language)
+    var locale = requested
+    if requested == SystemLanguageSupport.primaryLanguageCode(requested) {
+      if !saved.isEmpty, requested == SystemLanguageSupport.primaryLanguageCode(saved) {
+        locale = saved
+      } else if let region = Locale.Language(identifier: requested).region {
+        locale = "\(requested)-\(region.identifier)"
+      }
+    }
+    var voice = self
+    voice.language = locale
+    voice.voiceIdentifier = replyVoiceIdentifiers[locale] ?? (locale == saved ? voiceIdentifier : "")
+    return voice
   }
 
   func withoutOnlineProvider() -> RoleVoiceSettings {

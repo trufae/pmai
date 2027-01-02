@@ -1,6 +1,7 @@
 import AVFoundation
 import CoreMedia
 import Foundation
+import NaturalLanguage
 import Speech
 
 enum LiveVoiceState: Equatable {
@@ -124,6 +125,34 @@ final class LiveVoiceSession: ObservableObject {
     store.map { ChatInputSession(store: $0, remoteChat: remoteChat, conversationID: conversationID) }
   }
   private var engine: LiveSpeechRecognitionEngine?
+  @Published private(set) var replyLanguage: String?
+  private var replyMessageID: UUID?
+
+  private func replyVoice(in store: AppStore) -> RoleVoiceSettings {
+    guard let replyLanguage else {
+      return store.effectiveToolSettings(for: inputSession?.conversation).voices.assistant
+    }
+    let voice = store.settings.toolSettings.voices.assistant
+    return (store.settings.isOffline ? voice.withoutOnlineProvider() : voice)
+      .forVoiceReply(in: replyLanguage)
+  }
+
+  static func voiceoverVoice(in store: AppStore, conversation: Conversation) -> RoleVoiceSettings {
+    guard let session = activeSession, session.store === store,
+      session.inputSession?.usesVoiceover == true, session.inputSession?.conversation?.id == conversation.id,
+      session.state == .thinking, session.replyLanguage != nil
+    else { return store.effectiveToolSettings(for: conversation).voices.assistant }
+    session.replyMessageID = conversation.messages.last?.id
+    return session.replyVoice(in: store)
+  }
+
+  func updateReplyLanguage(_ identifier: String) {
+    guard state == .thinking || state == .speaking, let store else { return }
+    replyLanguage = identifier
+    guard let replyMessageID else { return }
+    ttsPlayer?.updateReplyVoice(replyVoice(in: store), for: replyMessageID)
+  }
+
   private var activityTask: Task<Void, Never>?
   private var silenceTask: Task<Void, Never>?
   private var sessionGeneration = 0
@@ -297,6 +326,8 @@ final class LiveVoiceSession: ObservableObject {
     if cancelResponse, conversationID == nil || isCommittingTurn { inputSession?.cancelResponse() }
     ttsPlayer?.stop()
     state = .idle
+    replyLanguage = nil
+    replyMessageID = nil
     mode = .conversation
     transcript = ""
     errorMessage = nil
@@ -403,6 +434,8 @@ final class LiveVoiceSession: ObservableObject {
       transcript = ""
     }
     state = .requestingPermission
+    replyLanguage = nil
+    replyMessageID = nil
     errorMessage = nil
     var settings = store.effectiveConversationSettings(for: inputSession?.conversation)
     languageIdentifier = Self.configuredLanguageIdentifier(from: settings)
@@ -664,6 +697,17 @@ final class LiveVoiceSession: ObservableObject {
     preset: PromptShortcutSelection? = nil
   ) async {
     guard generation == sessionGeneration, let store, let ttsPlayer, let inputSession else { return }
+    replyMessageID = nil
+    replyLanguage = preset == nil ? SystemLanguageSupport.normalizedLanguageIdentifier(languageIdentifier) : nil
+    if preset == nil, replyLanguage == nil {
+      // Auto-detecting providers return plain text without a locale.
+      let text = String(visibleTranscript.prefix(1024))
+      let detected = await Task.detached {
+        NLLanguageRecognizer.dominantLanguage(for: text)?.rawValue
+      }.value
+      guard generation == sessionGeneration else { return }
+      if replyLanguage == nil { replyLanguage = detected }
+    }
     let conversationIDBeforeSend = inputSession.conversation?.id
     // Capture the set of assistant message IDs that already exist BEFORE we
     // submit the new user turn. `store.send` returns as soon as it has
@@ -764,9 +808,10 @@ final class LiveVoiceSession: ObservableObject {
     transcript = ""
     previewMessageID = UUID()
     state = .speaking
+    replyMessageID = assistant.id
     ttsPlayer.speak(
       text: assistant.text,
-      voice: store.effectiveToolSettings(for: inputSession.conversation).voices.assistant,
+      voice: replyVoice(in: store),
       role: .assistant,
       title: "Assistant",
       messageID: assistant.id,
@@ -816,7 +861,8 @@ final class LiveVoiceSession: ObservableObject {
     previewMessageID = UUID()
     state = .speaking
 
-    let voice = store.effectiveToolSettings(for: inputSession?.conversation).voices.assistant
+    replyMessageID = id
+    let voice = replyVoice(in: store)
     let endpoints = store.settings.isOffline ? [] : store.settings.openAIEndpoints
     ttsPlayer.dismissError()
     var consumed = 0

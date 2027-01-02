@@ -432,6 +432,27 @@ final class OpenAISpeechTests: XCTestCase {
     XCTAssertNil(player.errorMessage)
   }
 
+  func testLanguageChangeFollowsQueuedAndIncomingSentencesOfOneReply() async {
+    let synth = PlaybackSpeechSynthesizer()
+    let player = TTSPlayer(integratesWithSystemPlayback: false, synthesizer: synth)
+    defer { player.stop() }
+    let id = UUID()
+    let voice = RoleVoiceSettings(language: "es-ES")
+    player.enqueue(text: "Un.", voice: voice, role: .assistant, messageID: id)
+    player.enqueue(text: "Deux.", voice: voice, role: .assistant, messageID: id)
+    player.changeLanguage("fr-FR")
+    XCTAssertEqual(player.currentVoice?.language, "fr-FR")
+    player.enqueue(text: "Trois.", voice: voice, role: .assistant, messageID: id)
+    player.enqueue(text: "Otro turno.", voice: voice, role: .assistant, messageID: UUID())
+    for language in ["fr-FR", "fr-FR", "es-ES"] {
+      let next = expectation(description: "Next sentence in \(language)")
+      synth.onSpeak = { _ in next.fulfill() }
+      synth.finish()
+      await fulfillment(of: [next], timeout: 5)
+      XCTAssertEqual(player.currentVoice?.language, language)
+    }
+  }
+
   func testChangingLanguageCancelsProviderChunksAndKeepsNextMessage() async throws {
     let endpoint = OpenAIEndpoint()
     let voice = RoleVoiceSettings(
@@ -618,7 +639,7 @@ final class OpenAISpeechTests: XCTestCase {
 }
 
 /// Drives speech completion explicitly without a voice service or audio hardware.
-private final class PlaybackSpeechSynthesizer: AVSpeechSynthesizer {
+final class PlaybackSpeechSynthesizer: AVSpeechSynthesizer {
   var utterances: [AVSpeechUtterance] = []
   var activeUtterance: AVSpeechUtterance?
   var onSpeak: ((AVSpeechUtterance) -> Void)?

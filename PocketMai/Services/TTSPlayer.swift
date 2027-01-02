@@ -39,6 +39,8 @@ final class TTSPlayer: NSObject, ObservableObject {
   private var originalSpeech: QueuedSpeech?
   private var remoteCommandsConfigured = false
   private var queuedSpeech: [QueuedSpeech] = []
+  // A streamed reply may run out of queued sentences before more text arrives.
+  private var streamVoice: (messageID: UUID, voice: RoleVoiceSettings)?
   private var pendingSpeechAfterCancel: QueuedSpeech?
   private var providerSpeechTask: Task<Void, Never>?
   private var audioPlayer: AVAudioPlayer?
@@ -153,10 +155,11 @@ final class TTSPlayer: NSObject, ObservableObject {
     openAIEndpoints: [OpenAIEndpoint] = [],
     skipTechnicalContent: Bool = true
   ) {
+    if streamVoice?.messageID != messageID { streamVoice = nil }
     guard
       let speech = QueuedSpeech(
         text: text,
-        voice: voice,
+        voice: streamVoice?.voice ?? voice,
         role: role,
         title: title,
         tag: tag,
@@ -521,10 +524,38 @@ final class TTSPlayer: NSObject, ObservableObject {
   }
 
   func changeLanguage(_ identifier: String) {
-    guard var speech = originalSpeech, canChangeLanguage else { return }
-    speech.voice = Self.speechVoice(speech.voice, language: identifier)
+    guard let speech = originalSpeech, canChangeLanguage else { return }
+    let voice = Self.speechVoice(speech.voice, language: identifier)
     rememberLanguage(identifier)
-    restart(speech)
+    if let id = speech.messageID {
+      updateReplyVoice(voice, for: id)
+    } else {
+      replaceCurrentVoice(voice)
+    }
+  }
+
+  func updateReplyVoice(_ voice: RoleVoiceSettings, for messageID: UUID) {
+    guard voice.provider == .system else { return }
+    streamVoice = (messageID, voice)
+    for index in queuedSpeech.indices where queuedSpeech[index].messageID == messageID {
+      queuedSpeech[index].voice = voice
+    }
+    if currentMessageID == messageID, canChangeLanguage { replaceCurrentVoice(voice) }
+  }
+
+  private func replaceCurrentVoice(_ voice: RoleVoiceSettings) {
+    guard var speech = originalSpeech, speech.voice != voice else { return }
+    speech.voice = voice
+    if currentUtterance != nil {
+      let position = systemSpeechPosition
+      stopSystemSpeech()
+      originalSpeech = speech
+      currentSpeech = speech
+      currentVoice = voice
+      beginSystemSpeaking(speech, from: position)
+    } else {
+      restart(speech)
+    }
   }
 
   private func rememberLanguage(_ identifier: String?) {
@@ -552,7 +583,7 @@ final class TTSPlayer: NSObject, ObservableObject {
     var voice = defaults
     voice.provider = .system
     voice.language = SystemLanguageSupport.canonicalLanguageIdentifier(language)
-    voice.voiceIdentifier = ""
+    voice.voiceIdentifier = voice.replyVoiceIdentifiers[voice.language] ?? ""
     return voice
   }
 
@@ -632,6 +663,7 @@ final class TTSPlayer: NSObject, ObservableObject {
   }
 
   func stop() {
+    streamVoice = nil
     queuedSpeech.removeAll()
     pendingSpeechAfterCancel = nil
     if synthesizer?.isSpeaking == true {
