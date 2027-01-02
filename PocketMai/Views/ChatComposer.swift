@@ -37,6 +37,7 @@ struct ChatComposer: View {
   @Binding var queuedMessagePendingEdit: QueuedChatMessage?
   @ObservedObject var liveVoiceSession: LiveVoiceSession
   @FocusState private var composerFocused: Bool
+  @State private var showingVoiceOptions = false
   @State private var showingToolMenu = false
   @State private var showingToolPicker = false
   @State private var showingFileImporter = false
@@ -341,6 +342,7 @@ struct ChatComposer: View {
       }
     }
     .onChange(of: conversationID) { oldID, newID in
+      showingVoiceOptions = false
       if oldID != newID, liveVoiceSession.isActive {
         liveVoiceSession.stop(cancelResponse: false)
       }
@@ -363,8 +365,9 @@ struct ChatComposer: View {
     }
     .onChange(of: scenePhase) { _, phase in
       guard phase == .background else { return }
-      guard liveVoiceSession.isActive else { return }
-      guard !store.settings.conversation.allowsBackgroundVoiceListening else { return }
+      guard liveVoiceSession.isActive, !liveVoiceSession.isTranscribing else { return }
+      guard liveVoiceSession.activeBackend != .nativeIOSSpeechTranscriber
+        || !store.settings.conversation.allowsBackgroundVoiceListening else { return }
       Task { @MainActor in
         if liveVoiceSession.mode == .voiceNoteAttachment {
           await stopVoiceAndAttachTranscript(focusComposer: false)
@@ -385,6 +388,16 @@ struct ChatComposer: View {
     .onChange(of: selectedPhotoItems) { _, items in
       guard !items.isEmpty else { return }
       Task { await importImageAttachments(items) }
+    }
+    .sheet(isPresented: $showingVoiceOptions) {
+      let chatLanguage = remoteChat == nil
+        ? store.currentConversation?.effectiveLanguageOverrideIdentifier : nil
+      let settings = store.settings
+      VoiceInputOptions(
+        store: store, session: liveVoiceSession, hasChatOverride: chatLanguage != nil,
+        language: chatLanguage ?? settings.conversation.speechRecognitionLanguageIdentifier,
+        backend: settings.conversation.speechRecognitionBackend,
+        provider: settings.transcriptionEndpointID, allowServer: settings.allowAppleServerTranscription)
     }
     .sheet(isPresented: $showingCameraPicker) {
       CameraImagePicker(isPresented: $showingCameraPicker) { image in
@@ -681,6 +694,11 @@ struct ChatComposer: View {
             !isResponding && (liveVoiceSession.isActive || !inputSession.canSubmit)
           )
           .help(trailingActionHelp)
+          .contextMenu {
+            if !canSubmitDraft && !isResponding {
+              Button("Voice Input", systemImage: "waveform.and.mic") { showingVoiceOptions = true }
+            }
+          }
         }
         .background { composerInputBackground }
       }
@@ -788,18 +806,31 @@ struct ChatComposer: View {
     HStack(spacing: 12) {
       voiceLeadingControl
 
-      VStack(alignment: .leading, spacing: 2) {
-        Text(voiceStatusTitle)
-          .font(.caption.weight(.semibold))
-          .foregroundStyle(.primary)
-        Text(liveVoiceSession.errorMessage ?? voiceStatusDetail)
-          .font(.caption2)
-          .foregroundStyle(.secondary)
-          .lineLimit(1)
+      Button {
+        showingVoiceOptions = true
+      } label: {
+        VStack(alignment: .leading, spacing: 3) {
+          HStack(spacing: 5) {
+            if liveVoiceSession.isTranscribing {
+              ProgressView().controlSize(.mini)
+            }
+            Text(voiceStatusTitle).font(.subheadline.weight(.semibold))
+            Image(systemName: "chevron.up").font(.caption2.weight(.bold))
+          }
+          Text(liveVoiceSession.errorMessage ?? voiceStatusDetail)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .lineLimit(2)
+            .truncationMode(hasVoiceTranscript ? .head : .tail)
+        }
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .contentShape(Rectangle())
       }
-      .frame(maxWidth: .infinity, alignment: .leading)
+      .buttonStyle(.plain)
+      .accessibilityHint("Change voice language and transcription options")
 
       voiceTrailingControl
+        .disabled(liveVoiceSession.isTranscribing)
     }
   }
 
@@ -815,8 +846,10 @@ struct ChatComposer: View {
       .help("Cancel voice note")
     } else {
       Button {
-        Task { @MainActor in
-          await stopVoiceAndKeepTranscript()
+        if liveVoiceSession.isTranscribing {
+          liveVoiceSession.stop(cancelResponse: false)
+        } else {
+          Task { @MainActor in await stopVoiceAndKeepTranscript() }
         }
       } label: {
         voiceControlImage("stop.fill", color: .red)
@@ -830,15 +863,19 @@ struct ChatComposer: View {
   private var voiceTrailingControl: some View {
     if liveVoiceSession.mode == .voiceNoteAttachment {
       Button {
-        Task { @MainActor in
-          await stopVoiceAndAttachTranscript()
+        if liveVoiceSession.state.isError {
+          showingVoiceOptions = true
+        } else {
+          Task { @MainActor in await stopVoiceAndAttachTranscript() }
         }
       } label: {
-        voiceControlImage("checkmark.circle.fill", color: .accentColor)
+        voiceControlImage(
+          liveVoiceSession.state.isError ? "arrow.clockwise.circle" : "checkmark.circle.fill",
+          color: .accentColor)
       }
       .adaptiveGlassButtonStyle()
       .disabled(liveVoiceSession.state == .requestingPermission)
-      .help("Attach voice note")
+      .help(liveVoiceSession.state.isError ? "Retry voice note" : "Attach voice note")
     } else {
       Button {
         if hasVoiceTranscript {
@@ -856,7 +893,8 @@ struct ChatComposer: View {
   }
 
   private var hasVoiceTranscript: Bool {
-    !liveVoiceSession.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    !liveVoiceSession.state.isError
+      && !liveVoiceSession.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
 
   private var voiceTrailingSystemImage: String {
@@ -882,6 +920,7 @@ struct ChatComposer: View {
   }
 
   private var voiceStatusTitle: String {
+    if liveVoiceSession.isTranscribing { return "Transcribing…" }
     guard liveVoiceSession.mode == .voiceNoteAttachment else {
       return liveVoiceSession.state.statusText
     }
@@ -953,8 +992,9 @@ struct ChatComposer: View {
     if !trimmed.isEmpty {
       return trimmed
     }
-    return
-      "\(store.settings.conversation.speechRecognitionBackend.displayName) · \(liveVoiceSession.languageIdentifier)"
+    let backend = store.speechTranscriptionPolicy.providerEndpoint?.displayName
+      ?? liveVoiceSession.activeBackend.displayName
+    return "\(backend) · \(liveVoiceSession.languageIdentifier)"
   }
 
   private var draftBinding: Binding<String> {
@@ -1215,6 +1255,12 @@ struct ChatComposer: View {
       toolMenuButton("Attach File", systemImage: "doc") {
         showingToolMenu = false
         showingFileImporter = true
+      }
+      toolMenuButton("Voice Input", systemImage: "waveform.and.mic",
+        trailingText: store.effectiveConversationSettings(for: inputSession.conversation)
+          .speechRecognitionLanguageIdentifier) {
+        showingToolMenu = false
+        showingVoiceOptions = true
       }
       toolMenuButton("Record voice", systemImage: "mic.badge.plus") {
         showingToolMenu = false

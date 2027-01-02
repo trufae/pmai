@@ -798,16 +798,9 @@ struct SettingsView: View {
       .font(.caption)
       .foregroundStyle(.secondary)
 
-    Picker("File / Recorded Audio Provider", selection: settingsBinding(\.transcriptionEndpointID))
-    {
-      Text("On-device Apple Speech").tag(Optional<UUID>.none)
-      ForEach(
-        store.settings.openAIEndpoints.filter { $0.isEnabled && $0.kind == .openAICompatible }
-      ) { endpoint in
-        Text(endpoint.displayName).tag(Optional(endpoint.id))
-      }
-    }
-    .disabled(store.settings.isOffline)
+    SpeechProviderPicker(
+      endpoints: store.settings.openAIEndpoints,
+      selection: settingsBinding(\.transcriptionEndpointID), offline: store.settings.isOffline)
     if let id = store.settings.transcriptionEndpointID {
       TextField("Transcription Model", text: settingsBinding(\.transcriptionModel))
         .textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -827,24 +820,9 @@ struct SettingsView: View {
       .font(.caption).foregroundStyle(.secondary)
     }
 
-    Toggle(
-      "Allow Apple Server Transcription",
-      isOn: Binding(
-        get: { store.settings.appleServerTranscriptionAllowed },
-        set: { value in
-          store.settings.allowAppleServerTranscription = value
-          store.saveSettings()
-        })
-    )
-    .disabled(store.settings.isOffline)
-    Text(
-      store.settings.isOffline
-        ? "Offline mode requires on-device transcription, even when Apple server transcription is permitted."
-        : "Off by default. Allows recordings and imported audio to be sent to Apple if on-device transcription fails or is unavailable. Native iOS Live always stays on device."
-    )
-    .font(.caption)
-    .foregroundStyle(.secondary)
-    Text("Transcription uses installed speech models only; PocketMai does not download them.")
+    AppleServerOption(
+      allowed: settingsBinding(\.allowAppleServerTranscription), offline: store.settings.isOffline)
+    Text("PocketMai uses installed models for on-device speech and does not download them.")
       .font(.caption)
       .foregroundStyle(.secondary)
   }
@@ -873,56 +851,21 @@ struct SettingsView: View {
       )
     }
 
-    Picker("Speech to Text", selection: settingsBinding(\.conversation.speechRecognitionBackend)) {
-      ForEach(LiveSpeechRecognitionBackend.allCases) { backend in
-        Label(
-          backend.displayName,
-          systemImage: backend.systemImage
-        )
-        .tag(backend)
-        .disabled(!backend.isRuntimeAvailable)
-      }
-    }
-    .pickerStyle(.menu)
-    .disabled(store.settings.transcriptionEndpointID != nil)
+    SpeechInputPickers(
+      language: settingsBinding(\.conversation.speechRecognitionLanguageIdentifier),
+      backend: settingsBinding(\.conversation.speechRecognitionBackend),
+      usesProvider: store.settings.transcriptionEndpointID != nil
+    )
     .onChange(of: store.settings.conversation.speechRecognitionBackend) { _, backend in
       guard backend != .nativeIOSSpeechTranscriber,
-        store.settings.conversation.backgroundVoiceListeningEnabled
-      else {
-        return
-      }
+        store.settings.conversation.backgroundVoiceListeningEnabled else { return }
       store.settings.conversation.backgroundVoiceListeningEnabled = false
       store.saveSettings()
     }
-    if let reason = store.settings.conversation.speechRecognitionBackend.unavailableReason {
-      Text(reason)
-        .font(.caption)
-        .foregroundStyle(.secondary)
-    }
-
-    Picker("Language", selection: speechRecognitionPrimaryLanguageBinding) {
-      ForEach(speechRecognitionPrimaryLanguages, id: \.self) { primary in
-        Text(SystemLanguageSupport.primaryLanguageDisplayName(primary)).tag(primary)
-      }
-    }
-    .pickerStyle(.menu)
-
-    let variants = speechRecognitionVariants(
-      forPrimary: speechRecognitionPrimaryLanguageBinding.wrappedValue)
-    if variants.count > 1 {
-      Picker(
-        "Region",
-        selection: settingsBinding(\.conversation.speechRecognitionLanguageIdentifier)
-      ) {
-        ForEach(variants, id: \.self) { id in
-          Text(SystemLanguageSupport.variantDisplayName(id)).tag(id)
-        }
-      }
-      .pickerStyle(.menu)
-    }
 
     Toggle("Continue Voice Chat When Locked", isOn: backgroundVoiceListeningBinding)
-      .disabled(!store.settings.conversation.canUseBackgroundVoiceListening)
+      .disabled(!store.settings.conversation.canUseBackgroundVoiceListening
+        || store.settings.transcriptionEndpointID != nil)
 
     Toggle("StreamTTS", isOn: settingsBinding(\.conversation.streamTTS))
 
@@ -930,55 +873,6 @@ struct SettingsView: View {
       "Skip Code and Links in TTS",
       isOn: settingsBinding(\.conversation.skipTechnicalContentInTTS))
 
-  }
-
-  private var speechRecognitionLocaleIdentifiers: [String] {
-    let selected = store.settings.conversation.speechRecognitionLanguageIdentifier
-      .trimmingCharacters(in: .whitespacesAndNewlines)
-    var ids = SystemLanguageSupport.speechRecognitionLocaleIdentifiers
-    if !selected.isEmpty, !ids.contains(selected) {
-      ids.append(selected)
-    }
-    return SystemLanguageSupport.sortedLanguageIdentifiers(ids)
-  }
-
-  private var speechRecognitionPrimaryLanguages: [String] {
-    let primaries = Set(
-      speechRecognitionLocaleIdentifiers.compactMap {
-        SystemLanguageSupport.primaryLanguageCode($0)
-      })
-    return Array(primaries).sorted {
-      SystemLanguageSupport.primaryLanguageDisplayName($0)
-        .localizedCaseInsensitiveCompare(SystemLanguageSupport.primaryLanguageDisplayName($1))
-        == .orderedAscending
-    }
-  }
-
-  private func speechRecognitionVariants(forPrimary primary: String) -> [String] {
-    speechRecognitionLocaleIdentifiers
-      .filter { SystemLanguageSupport.primaryLanguageCode($0) == primary }
-      .sorted {
-        SystemLanguageSupport.variantDisplayName($0)
-          .localizedCaseInsensitiveCompare(SystemLanguageSupport.variantDisplayName($1))
-          == .orderedAscending
-      }
-  }
-
-  private var speechRecognitionPrimaryLanguageBinding: Binding<String> {
-    Binding(
-      get: {
-        let id = store.settings.conversation.speechRecognitionLanguageIdentifier
-        return SystemLanguageSupport.primaryLanguageCode(id) ?? id
-      },
-      set: { newPrimary in
-        let variants = speechRecognitionVariants(forPrimary: newPrimary)
-        let current = store.settings.conversation.speechRecognitionLanguageIdentifier
-        if variants.contains(current) { return }
-        store.settings.conversation.speechRecognitionLanguageIdentifier =
-          variants.first ?? newPrimary
-        store.saveSettings()
-      }
-    )
   }
 
   private var backgroundVoiceListeningBinding: Binding<Bool> {

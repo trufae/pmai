@@ -12,6 +12,11 @@ enum LiveVoiceState: Equatable {
   case speaking
   case error(String)
 
+  var isError: Bool {
+    if case .error = self { return true }
+    return false
+  }
+
   var statusText: String {
     switch self {
     case .idle:
@@ -55,12 +60,10 @@ protocol LiveSpeechRecognitionEngine: AnyObject {
   func stop()
 }
 
-private enum LiveSpeechRecognitionError: LocalizedError {
+enum LiveSpeechRecognitionError: LocalizedError {
   case microphoneDenied
   case audioInputUnavailable
-  case speechTranscriberUnsupportedOS
-  case speechTranscriberUnavailable(String)
-  case speechTranscriberAssetsUnavailable(String)
+  case liveUnavailable
 
   var errorDescription: String? {
     switch self {
@@ -68,14 +71,8 @@ private enum LiveSpeechRecognitionError: LocalizedError {
       return "Microphone access is required for voice conversation."
     case .audioInputUnavailable:
       return "No microphone input is available."
-    case .speechTranscriberUnsupportedOS:
-      return "Native iOS Live transcription requires iOS 26 or later. Select Native iOS File."
-    case .speechTranscriberUnavailable(let language):
-      return
-        "Native live transcription is not available for \(language). Select Native iOS File or choose another language."
-    case .speechTranscriberAssetsUnavailable(let language):
-      return
-        "Native live transcription needs an installed speech model for \(language). Select Native iOS File or choose another language."
+    case .liveUnavailable:
+      return "Live transcription is unavailable for this language."
     }
   }
 }
@@ -103,6 +100,8 @@ final class LiveVoiceSession: ObservableObject {
   @Published private(set) var transcript: String = ""
   @Published private(set) var languageIdentifier: String = Locale.current.identifier
   @Published private(set) var errorMessage: String?
+  @Published private(set) var activeBackend: LiveSpeechRecognitionBackend = .defaultBackend
+  @Published private(set) var isTranscribing = false
 
   private weak var store: AppStore?
   private weak var ttsPlayer: TTSPlayer?
@@ -165,16 +164,8 @@ final class LiveVoiceSession: ObservableObject {
 
   var previewMessage: ChatMessage? {
     let text = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard isActive else { return nil }
-    if !text.isEmpty {
-      return ChatMessage(id: previewMessageID, role: .user, text: text)
-    }
-    switch state {
-    case .requestingPermission, .listening:
-      return ChatMessage(id: previewMessageID, role: .user, text: "")
-    default:
-      return nil
-    }
+    guard isActive, !text.isEmpty else { return nil }
+    return ChatMessage(id: previewMessageID, role: .user, text: text)
   }
 
   func start(
@@ -260,6 +251,12 @@ final class LiveVoiceSession: ObservableObject {
     }
   }
 
+  func restartRecording() {
+    guard isActive, !isTranscribing else { return }
+    stopRecognition()
+    beginListening(resetTranscript: true)
+  }
+
   private func beginListening(resetTranscript: Bool) {
     guard let store else { return }
     sessionGeneration += 1
@@ -314,8 +311,15 @@ final class LiveVoiceSession: ObservableObject {
     silenceTask?.cancel()
     silenceTask = nil
 
-    let draft = await finalizedDraftTranscript()
-    guard generation == sessionGeneration else { return draft }
+    let draft: String
+    do {
+      draft = try await finalizedTranscript()
+    } catch {
+      guard generation == sessionGeneration else { return "" }
+      recognitionFailed(error)
+      return ""
+    }
+    guard generation == sessionGeneration else { return "" }
     if Self.activeSession === self { Self.activeSession = nil }
     stopRecognition()
     inputSession?.cancelVoiceover()
@@ -335,24 +339,35 @@ final class LiveVoiceSession: ObservableObject {
     self.ttsPlayer = ttsPlayer
   }
 
-  private func finalizedDraftTranscript() async -> String {
-    var draft = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard let engine else { return draft }
-
+  private func finalizedTranscript() async throws -> String {
+    let partial = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard let engine else { return partial }
     recognitionGeneration += 1
+    let generation = recognitionGeneration
     engine.onTranscript = nil
+    engine.onError = nil
+    isTranscribing = true
+    defer {
+      if generation == recognitionGeneration { isTranscribing = false }
+    }
     do {
-      if let event = try await engine.finalize() {
+      if let event = try await engine.finalize(), generation == recognitionGeneration {
         languageIdentifier = event.languageIdentifier
-        let finalized = event.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !finalized.isEmpty {
-          draft = finalized
-        }
+        let text = event.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !text.isEmpty { return text }
       }
     } catch {
-      // Keep the best partial transcript already visible in the UI.
+      if partial.isEmpty { throw error }
     }
-    return draft
+    return partial
+  }
+
+  private func recognitionFailed(_ error: Error) {
+    silenceTask?.cancel()
+    errorMessage = error.localizedDescription
+    state = .error(error.localizedDescription)
+    stopRecognition()
+    isCommittingTurn = false
   }
 
   @discardableResult
@@ -370,40 +385,58 @@ final class LiveVoiceSession: ObservableObject {
     }
     state = .requestingPermission
     errorMessage = nil
-    let conversationSettings = store.effectiveConversationSettings(for: inputSession?.conversation)
-    languageIdentifier = Self.configuredLanguageIdentifier(from: conversationSettings)
+    var settings = store.effectiveConversationSettings(for: inputSession?.conversation)
+    languageIdentifier = Self.configuredLanguageIdentifier(from: settings)
+    let policy = store.speechTranscriptionPolicy
+    policy.configure(store.settings)
+    if policy.providerEndpoint != nil { settings.speechRecognitionBackend = .nativeIOS }
 
     do {
-      let engine = try makeSpeechRecognitionEngine(
-        settings: conversationSettings, policy: store.speechTranscriptionPolicy)
-      recognitionGeneration += 1
-      let engineGeneration = recognitionGeneration
-      engine.onTranscript = { [weak self] event in
-        Task { @MainActor in
-          guard let self, engineGeneration == self.recognitionGeneration else { return }
-          self.handleTranscript(event)
-        }
+      do {
+        try await startRecognition(settings: settings, policy: policy)
+      } catch LiveSpeechRecognitionError.liveUnavailable
+        where settings.speechRecognitionBackend == .nativeIOSSpeechTranscriber {
+        guard generation == sessionGeneration, !Task.isCancelled else { return false }
+        // Only change this recording. A different locale or a later model install can restore live.
+        stopRecognition()
+        settings.speechRecognitionBackend = .nativeIOS
+        try await startRecognition(settings: settings, policy: policy)
       }
-      engine.onError = { [weak self] error in
-        guard let self, engineGeneration == self.recognitionGeneration else { return }
-        self.errorMessage = error.localizedDescription
-        self.state = .error(error.localizedDescription)
-        self.stopRecognition()
-      }
-      self.engine = engine
-      try await engine.start()
-      guard generation == sessionGeneration else { return false }
+      guard generation == sessionGeneration, let engine else { return false }
       languageIdentifier = engine.languageIdentifier
       state = displayState
       return true
     } catch {
       guard generation == sessionGeneration else { return false }
-      let text = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-      errorMessage = text
-      state = .error(text)
-      stopRecognition()
+      recognitionFailed(error)
       return false
     }
+  }
+
+  private func startRecognition(
+    settings: ConversationSettings, policy: SpeechTranscriptionPolicy
+  ) async throws {
+    activeBackend = settings.speechRecognitionBackend
+    let engine = try makeSpeechRecognitionEngine(settings: settings, policy: policy)
+    let generation = recognitionGeneration
+    engine.onTranscript = { [weak self] event in
+      Task { @MainActor in
+        guard let self, generation == self.recognitionGeneration else { return }
+        self.handleTranscript(event)
+      }
+    }
+    engine.onError = { [weak self] error in
+      guard let self, generation == self.recognitionGeneration else { return }
+      self.recognitionFailed(error)
+    }
+    if let recorder = engine as? NativeIOSSpeechRecognitionEngine, mode == .conversation {
+      recorder.onSilence = { [weak self] in
+        guard let self, generation == self.recognitionGeneration else { return }
+        self.commitCurrentTurn()
+      }
+    }
+    self.engine = engine
+    try await engine.start()
   }
 
   private func makeSpeechRecognitionEngine(
@@ -411,13 +444,13 @@ final class LiveVoiceSession: ObservableObject {
   ) throws
     -> LiveSpeechRecognitionEngine
   {
-    if let store { policy.configure(store.settings) }
     if let recognitionEngineFactory { return try recognitionEngineFactory(settings, policy) }
     return try SpeechRecognitionEngineFactory.make(
       settings: settings, policy: policy, carPlay: conversationID != nil)
   }
 
   private func stopRecognition(keepingRecording: Bool = false) {
+    isTranscribing = false
     let recordingFilename = engine?.recordingFilename
     recognitionGeneration += 1
     engine?.onTranscript = nil
@@ -477,7 +510,7 @@ final class LiveVoiceSession: ObservableObject {
   }
 
   private func commitCurrentTurn() {
-    guard isActive, !isCommittingTurn else { return }
+    guard state == .listening || state == .paused, !isCommittingTurn, !isTranscribing else { return }
     silenceTask?.cancel()
     silenceTask = nil
     let generation = sessionGeneration
@@ -496,27 +529,16 @@ final class LiveVoiceSession: ObservableObject {
       return
     }
 
-    var finalTranscript = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
-    if finalTranscript.isEmpty {
-      do {
-        let event = try await engine?.finalize()
-        guard generation == sessionGeneration else { return }
-        if let event {
-          languageIdentifier = event.languageIdentifier
-          finalTranscript = event.text.trimmingCharacters(in: .whitespacesAndNewlines)
-          transcript = finalTranscript
-        }
-      } catch {
-        guard generation == sessionGeneration else { return }
-        let text = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-        errorMessage = text
-        state = .error(text)
-        stopRecognition()
-        isCommittingTurn = false
-        return
-      }
+    let finalTranscript: String
+    do {
+      finalTranscript = try await finalizedTranscript()
+    } catch {
+      guard generation == sessionGeneration else { return }
+      recognitionFailed(error)
+      return
     }
-
+    guard generation == sessionGeneration else { return }
+    transcript = finalTranscript
     guard !finalTranscript.isEmpty else {
       stopRecognition()
       state = .paused
@@ -870,30 +892,21 @@ private final class NativeIOSSpeechTranscriberRecognitionEngine: LiveSpeechRecog
     let microphoneGranted = await LiveSpeechPermissionRequester.requestMicrophonePermission()
     guard microphoneGranted else { throw LiveSpeechRecognitionError.microphoneDenied }
 
-    guard SpeechTranscriber.isAvailable else {
-      throw LiveSpeechRecognitionError.speechTranscriberUnavailable(requestedLocale.identifier)
-    }
-    guard
-      let supportedLocale = await SpeechTranscriber.supportedLocale(equivalentTo: requestedLocale)
+    guard SpeechTranscriber.isAvailable,
+      let supportedLocale = await SpeechTranscriber.supportedLocale(equivalentTo: requestedLocale),
+      await SpeechTranscriber.installedLocales.contains(where: {
+        $0.identifier == supportedLocale.identifier
+      })
     else {
-      throw LiveSpeechRecognitionError.speechTranscriberUnavailable(requestedLocale.identifier)
+      throw LiveSpeechRecognitionError.liveUnavailable
     }
-
+    try Task.checkCancellation()
     languageIdentifier = supportedLocale.identifier
     let transcriber = SpeechTranscriber(
       locale: supportedLocale,
       transcriptionOptions: [],
       reportingOptions: [.volatileResults, .fastResults],
       attributeOptions: [.audioTimeRange])
-    guard
-      await SpeechTranscriber.installedLocales.contains(where: {
-        $0.identifier == supportedLocale.identifier
-      })
-    else {
-      throw LiveSpeechRecognitionError.speechTranscriberAssetsUnavailable(
-        supportedLocale.identifier)
-    }
-    try Task.checkCancellation()
 
     try activateAudioSession()
     let audioEngine = AVAudioEngine()
@@ -920,9 +933,13 @@ private final class NativeIOSSpeechTranscriberRecognitionEngine: LiveSpeechRecog
       options: SpeechAnalyzer.Options(priority: .userInitiated, modelRetention: .whileInUse))
     self.transcriber = transcriber
     self.analyzer = analyzer
-    self.audioEngine = audioEngine
     self.audioSink = audioSink
-    try await analyzer.prepareToAnalyze(in: analysisFormat)
+    do {
+      try await analyzer.prepareToAnalyze(in: analysisFormat)
+    } catch {
+      try Task.checkCancellation()
+      throw LiveSpeechRecognitionError.liveUnavailable
+    }
     try Task.checkCancellation()
 
     resultsTask = Task { @MainActor [weak self, transcriber] in
@@ -946,6 +963,7 @@ private final class NativeIOSSpeechTranscriberRecognitionEngine: LiveSpeechRecog
       }
     }
 
+    self.audioEngine = audioEngine
     NativeSpeechTranscriberAudioTap.install(
       on: inputNode,
       format: inputFormat,
@@ -957,10 +975,8 @@ private final class NativeIOSSpeechTranscriberRecognitionEngine: LiveSpeechRecog
   func finalize() async throws -> LiveSpeechRecognitionEvent? {
     stopAudioCapture()
     audioSink?.finish()
-    try? await analyzer?.finalizeAndFinishThroughEndOfInput()
-    if latestTranscript.isEmpty {
-      try? await Task.sleep(for: .milliseconds(200))
-    }
+    try await analyzer?.finalizeAndFinishThroughEndOfInput()
+    await resultsTask?.value
     return currentEvent(isFinal: true)
   }
 
@@ -1229,6 +1245,7 @@ private final class NativeIOSSpeechRecognitionEngine: NSObject, LiveSpeechRecogn
 
   private let silenceTimeoutSeconds: Double
   private let policy: SpeechTranscriptionPolicy
+  var onSilence: (() -> Void)?
   private var recorder: AVAudioRecorder?
   private var meteringTask: Task<Void, Never>?
   private var cachedFinalEvent: LiveSpeechRecognitionEvent?
@@ -1374,7 +1391,11 @@ private final class NativeIOSSpeechRecognitionEngine: NSObject, LiveSpeechRecogn
     else {
       return
     }
-    finalizeFromEndpoint()
+    if let onSilence {
+      onSilence()
+    } else {
+      finalizeFromEndpoint()
+    }
   }
 
   private func finalizeFromEndpoint() {
@@ -1422,7 +1443,7 @@ enum SpeechRecognitionEngineFactory {
     switch settings.speechRecognitionBackend {
     case .nativeIOSSpeechTranscriber:
       guard #available(iOS 26.0, *) else {
-        throw LiveSpeechRecognitionError.speechTranscriberUnsupportedOS
+        throw LiveSpeechRecognitionError.liveUnavailable
       }
       return NativeIOSSpeechTranscriberRecognitionEngine(
         localeIdentifier: settings.speechRecognitionLanguageIdentifier, carPlay: carPlay)

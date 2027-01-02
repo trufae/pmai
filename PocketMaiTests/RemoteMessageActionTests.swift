@@ -162,6 +162,35 @@ final class RemoteMessageActionTests: XCTestCase {
     }
   }
 
+  func testMissingLiveModelFallsBackWithoutChangingLanguageOrPrivacy() async throws {
+    try await withLocalStore { local in
+      local.settings.conversation.speechRecognitionBackend = .nativeIOSSpeechTranscriber
+      local.settings.conversation.speechRecognitionLanguageIdentifier = "ca-ES"
+      let live = ComposerSpeechEngine()
+      live.startError = .liveUnavailable
+      let file = ComposerSpeechEngine()
+      file.languageIdentifier = "ca-ES"
+      file.finalText = "Bon dia"
+      let voice = LiveVoiceSession { settings, policy in
+        XCTAssertEqual(settings.speechRecognitionLanguageIdentifier, "ca-ES")
+        XCTAssertFalse(policy.allowsServerRecognition)
+        return settings.speechRecognitionBackend == .nativeIOS ? file : live
+      }
+      let player = TTSPlayer()
+      defer { voice.stop(cancelResponse: false) }
+      voice.startVoiceNoteAttachment(store: local, ttsPlayer: player)
+      for _ in 0..<500 {
+        if voice.state == .listening || voice.state.isError { break }
+        try await Task.sleep(for: .milliseconds(10))
+      }
+      XCTAssertEqual(voice.state, .listening)
+      XCTAssertEqual(voice.activeBackend, .nativeIOS)
+      XCTAssertEqual(local.settings.conversation.speechRecognitionBackend, .nativeIOSSpeechTranscriber)
+      let draft = await voice.stopForDraft(cancelResponse: false)
+      XCTAssertEqual(draft, "Bon dia")
+    }
+  }
+
   func testLiveVoiceSubmitsToRemoteAndPausesOnRemoteFailure() async throws {
     for streamTTS in [false, true] {
       try await withChat { chat, _, fixture, _ in
@@ -169,6 +198,7 @@ final class RemoteMessageActionTests: XCTestCase {
           local.settings.conversation.streamTTS = streamTTS
           let original = local.currentConversation
           let engine = ComposerSpeechEngine()
+          engine.finalText = "Use the remote host"
           let voice = LiveVoiceSession(recognitionEngineFactory: { _, _ in engine })
           let player = TTSPlayer()
           defer { voice.stop(cancelResponse: false) }
@@ -179,8 +209,19 @@ final class RemoteMessageActionTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(10))
           }
           XCTAssertEqual(voice.state, .listening)
-          engine.onTranscript?(
-            .init(text: "Use the remote host", isFinal: true, languageIdentifier: "en-US"))
+          if streamTTS {
+            engine.onTranscript?(
+              .init(text: "Use the remote", isFinal: false, languageIdentifier: "en-US"))
+            for _ in 0..<500 {
+              if voice.previewMessage?.text == "Use the remote" { break }
+              try await Task.sleep(for: .milliseconds(10))
+            }
+            XCTAssertEqual(voice.previewMessage?.text, "Use the remote")
+            voice.submitCurrentTurn(store: local, ttsPlayer: player)
+          } else {
+            engine.onTranscript?(
+              .init(text: "Use the remote host", isFinal: true, languageIdentifier: "en-US"))
+          }
           for _ in 0..<500 {
             if voice.state == .paused { break }
             try await Task.sleep(for: .milliseconds(10))
@@ -704,10 +745,16 @@ final class RemoteMessageActionTests: XCTestCase {
 private final class ComposerSpeechEngine: LiveSpeechRecognitionEngine {
   var onTranscript: ((LiveSpeechRecognitionEvent) -> Void)?
   var onError: ((Error) -> Void)?
-  let languageIdentifier = "en-US"
+  var languageIdentifier = "en-US"
   let recordingFilename: String? = nil
-  func start() async throws {}
-  func finalize() async throws -> LiveSpeechRecognitionEvent? { nil }
+  var startError: LiveSpeechRecognitionError?
+  var finalText: String?
+  func start() async throws {
+    if let startError { throw startError }
+  }
+  func finalize() async throws -> LiveSpeechRecognitionEvent? {
+    finalText.map { .init(text: $0, isFinal: true, languageIdentifier: languageIdentifier) }
+  }
   func stop() {}
 }
 
