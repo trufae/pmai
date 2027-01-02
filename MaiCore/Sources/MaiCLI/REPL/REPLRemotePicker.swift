@@ -6,7 +6,7 @@ import MaiACP
 struct REPLRemotePicker: Sendable {
   private enum Action: Sendable {
     case command([String])
-    case menu(String, [Row])
+    case menu(String, [Row], deletable: Bool = false)
     case pair
     case back
   }
@@ -57,7 +57,7 @@ struct REPLRemotePicker: Sendable {
       ]))
     }
     items.append(("Approved clients (\(clients.count))", .menu("Approved clients",
-      clients.isEmpty ? [("No approved clients · Back", .back)] : clients)))
+      clients.isEmpty ? [("No approved clients · Back", .back)] : clients, deletable: !clients.isEmpty)))
     items.append(("Pair a host", .pair))
     for host in hosts {
       let id = host.id.uuidString
@@ -76,14 +76,16 @@ struct REPLRemotePicker: Sendable {
   }
 
   func read(editor: TerminalLineEditor, screen: TerminalScreen, cancelled: @escaping () -> Bool) -> [String]? {
-    func choose(_ title: String, _ items: [Row], root: Bool = false) -> TerminalDialogResult<[String]>? {
-      var picker = TerminalListPicker(title: title, labels: items.map(\.label), selected: 0, returnsOnEscape: !root)
+    func choose(_ title: String, _ items: [Row], root: Bool = false, deletable: Bool = false) -> TerminalDialogResult<[String]>? {
+      var picker = TerminalListPicker(title: title, labels: items.map(\.label), selected: 0, returnsOnEscape: !root,
+        deletable: deletable ? Set(items.indices) : [])
       if root { picker.feedback = TerminalListPicker.singleLine(status) }
       return editor.readListDialog(picker, on: screen, cancelled: cancelled) { choice in
         switch items[choice.index].action {
         case .back: return .back
         case .command(let fields): return .submit(fields)
-        case .menu(let heading, let children): return choose(heading, children)
+        case .menu(let heading, let children, let deletable):
+          return choose(heading, children, deletable: deletable)
         case .pair:
           guard let result = editor.readDialogValue(title: "Pair a host", initial: "",
             detail: "Connection URI, profile file or QR image path", on: screen, cancelled: cancelled)
