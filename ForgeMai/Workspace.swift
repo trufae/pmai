@@ -194,6 +194,14 @@ struct Editor: View {
   let writable: Bool
   var line: Int? = nil
   var shareURL: URL? = nil
+  @State var book = BookIndex()
+  var initialAnchor: String? = nil
+  @State private var jump: SectionJump?
+  @State private var linkedPage: BookLocation?
+  @State private var pendingPage: BookLocation?
+  @State private var browsing = false
+  @State private var inserting = false
+  @State private var browserTab = BookBrowser.Tab.pages
   @Environment(\.dismiss) private var dismiss
   @State private var offline = false
   @State private var original = ""
@@ -221,10 +229,12 @@ struct Editor: View {
             line: line, wraps: markdown || wrapFiles, selection: markdown ? selection : nil)
             .ignoresSafeArea(.container, edges: .vertical)
             .opacity(preview ? 0 : 1).allowsHitTesting(!preview).accessibilityHidden(preview)
-          if preview { MarkdownFilePreview(text: text.visibleMarkdown, size: zoom.size) }
+          if preview { rendered }
         }
         .textZoom(zoom)
-        if markdown && editing && !preview { MarkdownTools(selection: selection).disabled(saving) }
+        if markdown && editing && !preview {
+          MarkdownTools(selection: selection, pickPage: { browse(.pages, insert: true) }).disabled(saving)
+        }
       } else if failure.isEmpty { Color.clear.syncing(!offline) }
     }
     .navigationTitle((path as NSString).lastPathComponent).navigationBarTitleDisplayMode(.inline)
@@ -237,6 +247,8 @@ struct Editor: View {
       if version != nil || dirty {
         if markdown {
           ToolbarItemGroup(placement: .topBarTrailing) {
+            Button("Pages, sections and links", systemImage: "list.bullet.indent") { browse(.pages) }
+              .disabled(saving)
             if dirty {
               Button("Save", systemImage: "checkmark") { save() }.disabled(saving || version == nil)
             }
@@ -257,6 +269,10 @@ struct Editor: View {
                   editing.toggle()
                 }
               }
+            }
+            if markdown {
+              Button("Sections", systemImage: "text.alignleft") { browse(.outline) }
+              Button("Links and backlinks", systemImage: "link") { browse(.links) }
             }
             if markdown && !preview {
               if writable && !editing && version != nil {
@@ -285,6 +301,13 @@ struct Editor: View {
         }
       }
     }
+    .sheet(isPresented: $browsing, onDismiss: finishBrowsing) { navigator }
+    .navigationDestination(item: $linkedPage) { target in
+      if let file = RemoteWorkspacePath.resolve(target.path, relativeTo: project.cwd) {
+        Editor(connection: connection, project: project, path: file, writable: writable,
+          line: target.line, book: book, initialAnchor: target.anchor)
+      }
+    }
     .sheet(isPresented: $writing) {
       WritingSheet(project: project, field: path, text: $text, readOnly: !writable || version == nil)
     }
@@ -294,6 +317,76 @@ struct Editor: View {
     .sheet(isPresented: $asking) { TaskComposer(project: project, title: path, source: path + "\n" + text) }
     .offlineIndicator(offline) { await openFile() }
     .task { if !offline { await openFile() } }
+  }
+
+  private var pagePath: String {
+    let root = project.cwd.hasSuffix("/") ? project.cwd : project.cwd + "/"
+    return path.hasPrefix(root) ? String(path.dropFirst(root.count)) : (path as NSString).lastPathComponent
+  }
+
+  private var rendered: some View {
+    ScrollViewReader { reader in
+      MarkdownFilePreview(text: text.visibleMarkdown, size: zoom.size, navigable: true)
+        .onChange(of: jump, initial: true) {
+          if let anchor = jump?.anchor ?? initialAnchor { reader.scrollTo(anchor, anchor: .top) }
+        }
+        .environment(\.openURL, OpenURLAction { url in
+          if url.scheme != nil { return .systemAction }
+          guard let target = MarkdownPage.Target(url.relativeString, from: pagePath) else { return .discarded }
+          follow(BookLocation(path: target.path, anchor: target.anchor))
+          return .handled
+        })
+    }
+  }
+
+  private func browse(_ tab: BookBrowser.Tab, insert: Bool = false) {
+    inserting = insert
+    browserTab = tab
+    browsing = true
+  }
+
+  private var navigator: some View {
+    NavigationStack {
+      BookBrowser(connection: connection, root: project.cwd, book: book, current: pagePath,
+        page: MarkdownPage(path: pagePath, text: text), inserting: inserting, tab: browserTab) { target in
+        pendingPage = target
+        browsing = false
+      }
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) { Button("Close") { browsing = false } }
+      }
+    }
+    .presentationDetents([.medium, .large])
+    .presentationDragIndicator(.visible)
+  }
+
+  private func finishBrowsing() {
+    guard let target = pendingPage else { return }
+    pendingPage = nil
+    if inserting {
+      let url = MarkdownPage.destination(to: target.path, from: pagePath)
+      let label = (target.title ?? target.path).replacingOccurrences(of: "]", with: "\\]")
+      selection.replace("[", "](\(url))", placeholder: label)
+    } else { follow(target) }
+  }
+
+  private func follow(_ target: BookLocation) {
+    guard !saving else { return }
+    if target.path != pagePath {
+      linkedPage = target
+    } else if preview {
+      jump = SectionJump(anchor: target.anchor)
+    } else if let view = selection.view, let line = target.line ?? MarkdownPage(path: pagePath, text: text)
+      .headings.first(where: { $0.anchor == target.anchor })?.line {
+      let range = view.sourceLine(line)
+      view.selectedRange = NSRange(location: range.location, length: 0)
+      view.scrollRangeToVisible(range)
+    }
+  }
+
+  private struct SectionJump: Equatable {
+    let id = UUID()
+    let anchor: String?
   }
 
   private func openFile() async {
@@ -330,7 +423,10 @@ struct Editor: View {
         original = snapshot
         failure = self.version == nil ? "Saved. Reopen to edit again." : ""
         editing = false
-        if markdown { preview = true }
+        if markdown {
+          book.saved(pagePath, text: snapshot)
+          preview = true
+        }
       } catch {
         // A version conflict must reopen the host copy even inside the file cache window.
         desk.recent.invalidate(project)

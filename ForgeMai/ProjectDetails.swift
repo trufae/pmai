@@ -13,6 +13,7 @@ struct ProjectDetails: View {
   @State private var syncing = false
   @State private var offline = false
   @State private var editing = false
+  @State private var documents = false
   private var local: Bool { project.repo.isEmpty }
   private var description: String { local ? desk.description(for: project) : info?.description ?? "" }
 
@@ -76,6 +77,8 @@ struct ProjectDetails: View {
           Text(failure).foregroundStyle(.red)
         }
         Divider()
+        Button("Markdown documents", systemImage: "books.vertical") { documents = true }
+          .buttonStyle(.bordered)
         Label("README", systemImage: "book").font(.headline)
         if let readme, !readme.isEmpty {
           MarkdownBody(text: readme.visibleMarkdown)
@@ -88,6 +91,11 @@ struct ProjectDetails: View {
     .offlineIndicator(offline) { if !editing { await load() } }
     .task { if info == nil && readme == nil { await load() } }
     .refreshable { await load() }
+    .fullScreenCover(isPresented: $documents, onDismiss: {
+      if local { Task { await load() } }
+    }) {
+      ProjectDocuments(project: desk.projects.first { $0.id == project.id } ?? project)
+    }
     .sheet(isPresented: $editing) {
       DescriptionEditor(project: project, original: description) { info = $0 }
     }

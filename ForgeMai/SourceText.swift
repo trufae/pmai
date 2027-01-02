@@ -39,14 +39,9 @@ struct SourceText: UIViewRepresentable {
     view.delegate = context.coordinator
     context.coordinator.paint(view)
     if let line {
-      let string = text as NSString
-      var index = 0
-      for _ in 1..<max(1, line) where index < string.length {
-        index = NSMaxRange(string.lineRange(for: NSRange(location: index, length: 0)))
-      }
-      let range = string.lineRange(for: NSRange(location: index, length: 0))
+      let range = view.sourceLine(line)
       view.textStorage.addAttribute(.backgroundColor, value: UIColor.systemYellow.withAlphaComponent(0.2), range: range)
-      view.selectedRange = NSRange(location: index, length: 0)
+      view.selectedRange = NSRange(location: range.location, length: 0)
       DispatchQueue.main.async { view.scrollRangeToVisible(range) }
     }
     return view
@@ -249,5 +244,16 @@ private struct FileSyntax {
         break
       }
     }
+  }
+}
+
+extension UITextView {
+  func sourceLine(_ line: Int) -> NSRange {
+    let source = text as NSString
+    var index = 0
+    for _ in 1..<max(1, line) where index < source.length {
+      index = NSMaxRange(source.lineRange(for: NSRange(location: index, length: 0)))
+    }
+    return source.lineRange(for: NSRange(location: index, length: 0))
   }
 }
