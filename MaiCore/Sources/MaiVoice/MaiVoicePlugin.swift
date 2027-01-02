@@ -67,9 +67,7 @@ private struct VoiceFactory: ConfiguredVoiceProviderFactory {
           try await client.transcribeAudio(
             audio: audio, filename: "voice.wav",
             model: settings.transcriptionModel,
-            language: settings.language.replacingOccurrences(of: "_", with: "-").split(
-              separator: "-"
-            ).first.map(String.init),
+            language: settings.languageIdentifier.split(separator: "-").first.map(String.init),
             contentType: "audio/wav")
         }
       }

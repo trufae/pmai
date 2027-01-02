@@ -187,10 +187,10 @@ import MaiCore
         preview = Task { [transcribe, vocabulary] in
           for await pcm in snapshots.stream {
             guard !Task.isCancelled else { return }
-            if let text = try? await transcribe(pcmWave(pcm), vocabulary),
-              !Task.isCancelled, !text.isEmpty {
-              receive(.preview(text))
-            }
+            // Stop retrying an unsupported preview. finish() still transcribes the full recording.
+            guard let text = try? await transcribe(pcmWave(pcm), vocabulary),
+              !Task.isCancelled else { return }
+            if !text.isEmpty { receive(.preview(text)) }
           }
         }
       }
