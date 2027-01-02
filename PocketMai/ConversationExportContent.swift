@@ -517,6 +517,8 @@ enum ConversationExportContent {
     for block in MarkdownParser.blocks(from: text) {
       if case .mermaid(let source) = block.kind {
         await catalog.addMermaidDiagram(source: source)
+      } else if case .details(let details) = block.kind {
+        await addMermaidDiagrams(in: details.body, to: &catalog)
       }
     }
   }

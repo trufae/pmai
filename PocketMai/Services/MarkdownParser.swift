@@ -1,4 +1,5 @@
 import Foundation
+import struct MaiMarkdown.MarkdownDetails
 import struct MaiMarkdown.MarkdownTable
 import SwiftUI
 
@@ -8,6 +9,7 @@ struct MarkdownBlock: Identifiable {
     case text(String)
     case blockquote(String)
     case horizontalRule
+    case details(MarkdownDetails)
     case code(language: String, code: String)
     case mermaid(String)
     case table(headers: [String], rows: [[String]], alignments: [TextAlignment])
@@ -47,7 +49,7 @@ extension MarkdownBlock {
       return items.isEmpty
     case .footnotes(let items):
       return items.isEmpty
-    case .horizontalRule:
+    case .horizontalRule, .details:
       return false
     }
   }
@@ -55,6 +57,21 @@ extension MarkdownBlock {
 
 enum MarkdownParser {
   static func blocks(from text: String, idOffset: Int = 0) -> [MarkdownBlock] {
+    if let parts = MarkdownDetails.split(text) {
+      var result: [MarkdownBlock] = []
+      for part in parts {
+        let id = idOffset + result.count
+        switch part {
+        case .markdown(let source):
+          if source.contains(where: { !$0.isWhitespace }) {
+            result += blocks(from: source, idOffset: id)
+          }
+        case .details(let details):
+          result.append(MarkdownBlock(id: id, kind: .details(details)))
+        }
+      }
+      return result
+    }
     let lines = text.components(separatedBy: .newlines)
     var blocks: [MarkdownBlock] = []
     var textBuffer: [String] = []

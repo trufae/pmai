@@ -44,6 +44,8 @@ struct MarkdownText: View {
           .frame(maxWidth: .infinity, alignment: .leading)
           .background(subtle)
           .cornerRadius(8))
+    case .details(let details):
+      return AnyView(Disclosure(details: details))
     case .rule:
       return AnyView(Divider())
     case .code(let language, let code):
@@ -66,6 +68,19 @@ struct MarkdownText: View {
               .opacity(0.7)
           }
         })
+    }
+  }
+
+  private struct Disclosure: View {
+    let details: MarkdownDetails
+    @State private var toggled = false
+
+    var body: some View {
+      let expanded = details.open != toggled
+      VStack(alignment: .leading, spacing: 8) {
+        Button((expanded ? "▾ " : "▸ ") + MarkdownInlineParser.plainText(details.summary)) { toggled.toggle() }
+        if expanded { MarkdownText(details.body) }
+      }
     }
   }
 

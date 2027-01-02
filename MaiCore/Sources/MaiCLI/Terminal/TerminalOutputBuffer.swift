@@ -158,6 +158,7 @@ struct TerminalOutputBuffer {
     /// Exclude background fill and message borders from the copied text.
     var contentCells = 0..<Int.max
     fileprivate var toolGroupHeader: Int?
+    fileprivate var disclosure: [Int]?
 
     static func placeholder(_ text: String = "") -> Row {
       Row(position: Position(line: 0, glyph: 0), text: text)
@@ -198,6 +199,8 @@ struct TerminalOutputBuffer {
     var renderer: MarkdownTerminalRenderer?
     var width = 0
     var finished = false
+    var toggled: Set<[Int]> = []
+    var headers: [Int: [Int]] = [:]
     var rating: MessageRating?
 
     mutating func append(_ text: String) {
@@ -210,7 +213,7 @@ struct TerminalOutputBuffer {
     mutating func configure(
       _ template: MarkdownTerminalRenderer?, width: Int, colors: ConfiguredTerminalUI?
     ) {
-      if self.width > 0, renderer?.hasWidthDependentOutput != true {
+      if self.width > 0, headers.isEmpty, renderer?.hasWidthDependentOutput != true {
         // The output buffer can rewrap plain replies and rendered Markdown prose.
         // Pending Markdown still needs the new width before it emits a table or fence.
         self.width = width
@@ -225,9 +228,35 @@ struct TerminalOutputBuffer {
       self.width = width
       output = TerminalOutputBuffer()
       output.configureColors(colors)
-      output.append(renderer?.feed(source) ?? source)
-      if finished { output.append(renderer?.flush() ?? "") }
+      headers.removeAll()
+      if finished, let renderer, let parts = MarkdownDetails.split(source) {
+        render(parts, path: [], with: renderer)
+      } else {
+        output.append(renderer?.feed(source) ?? source)
+        if finished { output.append(renderer?.flush() ?? "") }
+      }
       if let rating { output.append("\n" + rating.emoji) }
+    }
+
+    // Paths stay stable when a sibling opens or the terminal rewraps.
+    private mutating func render(_ parts: [MarkdownDetails.Part], path: [Int], with renderer: MarkdownTerminalRenderer) {
+      for (index, part) in parts.enumerated() {
+        if index > 0 { output.append("\n") }
+        switch part {
+        case .markdown(let text):
+          output.append(renderer.render(text))
+        case .details(let details):
+          let key = path + [index]
+          let expanded = details.open != toggled.contains(key)
+          headers[output.lines.count - 1] = key
+          let arrow = renderer.options.unicode ? (expanded ? "▾ " : "▸ ") : (expanded ? "[-] " : "[+] ")
+          output.append(renderer.render(arrow + details.summary))
+          if expanded && !details.body.isEmpty {
+            output.append("\n")
+            render(MarkdownDetails.split(details.body) ?? [.markdown(details.body)], path: key, with: renderer)
+          }
+        }
+      }
     }
   }
 
@@ -831,9 +860,22 @@ struct TerminalOutputBuffer {
     if var reply = replyBlocks.removeValue(forKey: block) {
       reply.output.append(reply.renderer?.flush() ?? "")
       reply.finished = true
+      if reply.width > 0, reply.renderer != nil, MarkdownDetails.mayContainDetails(reply.source) {
+        reply.width = 0
+      }
       replyBlocks[block] = reply
     }
     invalidateLine(block)
+  }
+
+  mutating func toggleDetails(row: Int) -> Bool {
+    guard visibleRows.indices.contains(row), let key = visibleRows[row].disclosure else { return false }
+    let index = visibleRows[row].position.line
+    pinViewport()
+    if replyBlocks[index]?.toggled.remove(key) == nil { replyBlocks[index]?.toggled.insert(key) }
+    replyBlocks[index]?.width = 0
+    invalidateLine(index)
+    return true
   }
 
   mutating func setReplyRating(_ rating: MessageRating, at block: Int) {
@@ -1136,7 +1178,8 @@ struct TerminalOutputBuffer {
       }
       replyBlocks[index]?.output.configureWrap(wrap)
       replyBlocks[index]?.output.configureHighlight(highlight)
-      return Self.blockRows(&replyBlocks[index]!.output, index: index, width: width)
+      let headers = replyBlocks[index]!.headers
+      return Self.blockRows(&replyBlocks[index]!.output, index: index, width: width, headers: headers)
     }
     if thinkingBlocks[index] != nil {
       var result: [Row] = []
@@ -1427,7 +1470,8 @@ struct TerminalOutputBuffer {
   }
 
   /// Block-local row positions become positions in their parent logical line.
-  private static func blockRows(_ buffer: inout TerminalOutputBuffer, index: Int, width: Int)
+  private static func blockRows(_ buffer: inout TerminalOutputBuffer, index: Int, width: Int,
+    headers: [Int: [Int]] = [:])
     -> [Row]
   {
     let rows = buffer.allRows(width: width)
@@ -1441,6 +1485,7 @@ struct TerminalOutputBuffer {
     }
     var result = rows.map { row in
       var row = row
+      if !headers.isEmpty { row.disclosure = headers[row.position.line] }
       row.position = Position(line: index, glyph: offsets[row.position.line] + row.position.glyph)
       return row
     }

@@ -23,7 +23,7 @@ public struct ConversationCodeBlock: Identifiable, Sendable {
       guard role == "user" || role == "assistant", text.contains("```") else { continue }
       for part in MessageContentFilter.render(text).parts {
         guard case .visible(let source) = part.kind else { continue }
-        for case .code(let language, let code) in MarkdownBlockParser.blocks(from: source) {
+        for case .code(let language, let code) in MarkdownBlockParser.codeBlocks(from: source) {
           guard code.contains(where: { !$0.isWhitespace }) else { continue }
           result.append(Self(id: result.count, language: language, code: code))
         }

@@ -31,6 +31,8 @@ public enum TextExport {
         return inlineText(text)
       case .code(_, let code):
         return code
+      case .details(let details):
+        return inlineText(details.summary) + "\n" + plainText(details.body)
       case .rule:
         return "---"
       case .bullets(let items):

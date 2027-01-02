@@ -303,6 +303,26 @@ func terminalBufferInterleavedMarkdown() {
   #expect(raw.contains("**Check this** and `that`"))
 }
 
+@Test("Clicking a Markdown summary only toggles that section, even after reflow")
+func terminalBufferDetails() throws {
+  var buffer = TerminalOutputBuffer()
+  buffer.configureMarkdown(MarkdownTerminalRenderer(theme: .plain))
+  let reply = buffer.appendReply("<details><summary>First</summary>\n")
+  _ = buffer.visibleRows(width: 40, height: 12)
+  buffer.appendReply("hidden\n</details>\n<details open><summary>Next</summary>shown</details>", to: reply)
+  buffer.finishReply(reply)
+  let rows = buffer.visibleRows(width: 40, height: 12)
+  #expect(!rows.contains("hidden"))
+  #expect(rows.contains("shown"))
+  let row = try #require(rows.firstIndex { $0.contains("First") })
+  _ = buffer.toggleDetails(row: row)
+  let expanded = buffer.visibleRows(width: 24, height: 12)
+  #expect(expanded.contains("hidden"))
+  #expect(expanded.contains("shown"))
+  _ = buffer.toggleDetails(row: row)
+  #expect(buffer.visibleRows(width: 24, height: 12) == rows)
+}
+
 @Test("Markdown can be toggled during a stream and reflows after resize")
 func terminalBufferLiveMarkdown() {
   var buffer = TerminalOutputBuffer()

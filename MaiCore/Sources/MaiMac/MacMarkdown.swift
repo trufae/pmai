@@ -106,6 +106,10 @@ struct MacMarkdown: View, @MainActor Equatable {
             .frame(width: 3).padding(.vertical, 8)
         }
     case .rule: Divider()
+    case .details(let details):
+      MarkdownDisclosure(details) {
+        MacMarkdown(text: details.body, searchQuery: searchQuery, role: role)
+      }
     case .code(let language, let code):
       VStack(alignment: .leading, spacing: 10) {
         HStack {
@@ -254,7 +258,7 @@ final class MacMarkdownDocument: Sendable {
       case .code(let language, let code):
         codeText[index] = SyntaxHighlighter.highlight(code, language: language)
         strings = []
-      case .rule: strings = []
+      case .rule, .details: strings = []
       }
       for text in strings where inlineText[text] == nil {
         try Task.checkCancellation()

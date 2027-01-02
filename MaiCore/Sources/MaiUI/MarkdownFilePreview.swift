@@ -58,6 +58,10 @@ public struct MarkdownBody: View {
       InlineMarkdown(text).foregroundStyle(.secondary).padding(.leading, 12)
         .overlay(alignment: .leading) { Rectangle().fill(.tertiary).frame(width: 3) }
     case .rule: Divider()
+    case .details(let details):
+      MarkdownDisclosure(details) {
+        MarkdownBody(text: details.body, size: size, design: design)
+      }
     case .code(let language, let code):
       let snippet = Text(SyntaxHighlighter.highlight(code, language: language))
         .font(.system(size: size, design: .monospaced)).padding(12)
@@ -93,6 +97,38 @@ public struct MarkdownBody: View {
           }
         }
       }
+    }
+  }
+}
+
+public struct MarkdownDisclosure<Content: View>: View {
+  private let details: MarkdownDetails
+  private let content: () -> Content
+  @State private var toggled = false
+
+  public init(_ details: MarkdownDetails, @ViewBuilder content: @escaping () -> Content) {
+    self.details = details
+    self.content = content
+  }
+
+  public var body: some View {
+    let expanded = details.open != toggled
+    VStack(alignment: .leading, spacing: 8) {
+      Button {
+        withAnimation(.snappy) { toggled.toggle() }
+      } label: {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+          Image(systemName: expanded ? "chevron.down" : "chevron.forward")
+            .font(.caption.bold()).foregroundStyle(.secondary).accessibilityHidden(true)
+          InlineMarkdown(details.summary).fontWeight(.semibold)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+      if expanded { content() }
     }
   }
 }

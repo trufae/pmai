@@ -38,6 +38,7 @@ public enum MarkdownBlock: Equatable, Sendable {
   case paragraph(String)
   case quote(String)
   case rule
+  case details(MarkdownDetails)
   case code(language: String, code: String)
   case table(MarkdownTable)
   case bullets([String])
@@ -51,6 +52,14 @@ public enum MarkdownBlock: Equatable, Sendable {
 /// the streaming renderer applies.
 public enum MarkdownBlockParser {
   public static func blocks(from text: String) -> [MarkdownBlock] {
+    if let parts = MarkdownDetails.split(text) {
+      return parts.flatMap { part -> [MarkdownBlock] in
+        switch part {
+        case .markdown(let source): return blocks(from: source)
+        case .details(let details): return [.details(details)]
+        }
+      }
+    }
     let lines = text.components(separatedBy: .newlines)
     var state = State()
     var index = 0
@@ -101,6 +110,19 @@ public enum MarkdownBlockParser {
     state.closeFence()
     state.flush()
     return state.blocks
+  }
+
+  /// Code and diagram collectors must also see examples in closed sections.
+  public static func codeBlocks(from text: String) -> [MarkdownBlock] {
+    var result: [MarkdownBlock] = []
+    for block in blocks(from: text) {
+      switch block {
+      case .code: result.append(block)
+      case .details(let details): result += codeBlocks(from: details.body)
+      default: break
+      }
+    }
+    return result
   }
 
   private enum PendingKind {

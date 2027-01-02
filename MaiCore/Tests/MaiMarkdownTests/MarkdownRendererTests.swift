@@ -522,3 +522,37 @@ func streamedMeters() {
   #expect(lines.contains("Progress: 105%"))
   #expect(lines.contains("Progress: 50%"))
 }
+
+@Test("GitHub disclosures preserve code, nesting and surrounding Markdown")
+func markdownDetails() {
+  let source = """
+    Before
+    <details>
+    <summary>Tested **C** snippet</summary>
+
+    ```c
+    </details>
+    ```
+    <details open><summary>Tests</summary>Run</details>
+    </details>
+
+    <details>More</details>
+    After
+    """
+  let blocks = MarkdownBlockParser.blocks(from: source)
+  guard blocks.count == 4, case .details(let first) = blocks[1], case .details(let second) = blocks[2] else {
+    Issue.record("Expected independent disclosures")
+    return
+  }
+  #expect(blocks.first == .paragraph("Before"))
+  #expect(blocks.last == .paragraph("After"))
+  #expect(first.summary == "Tested **C** snippet")
+  #expect(!first.open)
+  #expect(second.summary == "Details")
+  #expect(second.body == "More")
+  #expect(MarkdownBlockParser.codeBlocks(from: source) == [.code(language: "c", code: "</details>")])
+  #expect(MarkdownBlockParser.blocks(from: first.body).last == .details(
+    MarkdownDetails(summary: "Tests", open: true, body: "Run")))
+  #expect(MarkdownDetails.split("````html\n" + source + "\n````") == nil)
+  #expect(MarkdownDetails.split("<details><summary>Pending</summary>\n\nbody") == nil)
+}

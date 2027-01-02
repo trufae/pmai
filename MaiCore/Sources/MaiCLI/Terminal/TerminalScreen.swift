@@ -1177,7 +1177,8 @@ final class TerminalScreen: LineEditorSurface, @unchecked Sendable {
     if let index = transcript.toolCall(at: row) {
       transcript.pinViewport()
       transcript.toggleToolCall(index)
-    } else if !transcript.toggleActivityFrame(row: row) && !transcript.toggleToolGroup(row: row, showLatest: true) {
+    } else if !transcript.toggleDetails(row: row) && !transcript.toggleActivityFrame(row: row)
+      && !transcript.toggleToolGroup(row: row, showLatest: true) {
       return nil
     }
     drawOutputRows()

@@ -385,6 +385,8 @@ enum MessageRenderCache {
       let line = tail[lineStart..<index].trimmingCharacters(in: .whitespaces)
       lineStart = tail.index(after: index)
       if line.hasPrefix("```") { inCode.toggle() }
+      // A blank line can still belong to a disclosure whose end has not arrived.
+      if !inCode && line.first == "<" && line.lowercased().hasPrefix("<details") { break }
       if !inCode && line.isEmpty { stableEnd = lineStart }
     }
     return stableEnd

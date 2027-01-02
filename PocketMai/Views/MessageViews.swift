@@ -2555,6 +2555,14 @@ struct MarkdownContentView: View {
         fontFamily: fontFamily,
         allowsTextSelection: allowsTextSelection,
         italic: italic)
+    case .details(let details):
+      MarkdownDisclosure(details) {
+        MarkdownContentView(
+          text: details.body, appearance: appearance, fontFamily: fontFamily,
+          allowsTextSelection: allowsTextSelection, foregroundStyle: foregroundStyle,
+          uiForegroundColor: uiForegroundColor, renderImages: renderImages, italic: italic)
+      }
+      .font(fontFamily.swiftUIFont(size: appearance.fontSize))
     case .horizontalRule:
       MarkdownHorizontalRuleView(appearance: appearance)
     case .code(let language, let code):
@@ -5810,6 +5818,7 @@ extension MarkdownParser {
     if containsBlockquoteLine(text) || containsHorizontalRuleLine(text)
       || containsOrderedListLine(text)
       || MarkdownInlineSymbols.containsMathSyntax(text)
+      || text.range(of: "<details", options: .caseInsensitive) != nil
       || text.range(of: "<br", options: .caseInsensitive) != nil
     {
       return true

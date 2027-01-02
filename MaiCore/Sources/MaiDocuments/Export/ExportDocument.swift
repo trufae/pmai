@@ -47,7 +47,7 @@ public struct ExportDocument: Equatable, Sendable {
   /// The source of every ```mermaid fence in a markdown text, for a host that
   /// renders diagrams to fill `diagrams` with.
   public static func mermaidSources(in text: String) -> [String] {
-    MarkdownBlockParser.blocks(from: text).compactMap { block in
+    MarkdownBlockParser.codeBlocks(from: text).compactMap { block in
       guard case .code(let language, let code) = block, language.lowercased() == "mermaid"
       else { return nil }
       return code

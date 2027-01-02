@@ -191,6 +191,10 @@ public enum EPUBExport {
         return "<p>\(lines(text))</p>"
       case .quote(let text):
         return "<blockquote><p>\(lines(text))</p></blockquote>"
+      case .details(let details):
+        let content = MarkdownBlockParser.blocks(from: details.body).map(html(for:)).joined(separator: "\n")
+        let attribute = details.open ? " open=\"open\"" : ""
+        return "<details\(attribute)><summary>\(inline(details.summary))</summary>\(content)</details>"
       case .rule:
         return "<hr/>"
       case .code(let language, let code):

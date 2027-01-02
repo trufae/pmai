@@ -112,6 +112,9 @@ private final class DocumentBuilder {
       body += paragraph(properties(indentLeft: indentLeft), lineRuns(text))
     case .quote(let text):
       body += paragraph(properties(style: "Quote", indentLeft: 360 + indent), lineRuns(text))
+    case .details(let details):
+      append(.paragraph(details.summary), indent: indent)
+      for child in MarkdownBlockParser.blocks(from: details.body) { append(child, indent: indent + 360) }
     case .rule:
       appendRule(indent: indent)
     case .code(let language, let code):

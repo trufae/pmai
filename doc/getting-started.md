@@ -221,6 +221,9 @@ seconds each. Click the box to dismiss them. Queries such as `/set ui.scroll`
 and errors remain in the transcript. Classic mode and redirects keep the
 regular text output.
 
+In buffer mode, click the summary of a GitHub-style `<details>` block in
+a completed reply to show or hide its contents. Blocks with `open` start expanded.
+
 `/tools` lists groups in an aligned table with shared mode and call-count columns;
 `/tools full` adds each group's individual tools. Terminal Markdown tables are
 frameless by default to save space. Use `/set ui.tableborders on` to draw frames

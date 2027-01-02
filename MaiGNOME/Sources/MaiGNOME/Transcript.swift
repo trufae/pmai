@@ -305,7 +305,10 @@ private func consoleBlock(_ text: String) -> Widget {
   return output
 }
 
-private enum MarkdownSection: Sendable { case prose(String), code(language: String, text: String) }
+private enum MarkdownSection: Sendable {
+  case prose(String), code(language: String, text: String)
+  case details(String, Bool, [MarkdownSection])
+}
 
 private func markdownSections(_ text: String) -> [MarkdownSection] {
   var sections: [MarkdownSection] = []
@@ -317,7 +320,10 @@ private func markdownSections(_ text: String) -> [MarkdownSection] {
   }
   for block in MarkdownBlockParser.blocks(from: text) {
     if Task.isCancelled { return [] }
-    if case .code(let language, let code) = block {
+    if case .details(let details) = block {
+      flushProse()
+      sections.append(.details(MarkdownInlineParser.plainText(details.summary), details.open, markdownSections(details.body)))
+    } else if case .code(let language, let code) = block {
       flushProse()
       sections.append(.code(language: language, text: code))
     } else {
@@ -332,6 +338,13 @@ private func renderMarkdown(_ sections: [MarkdownSection], in body: Widget) {
   clear(body)
   for section in sections {
     switch section {
+    case .details(let title, let open, let children):
+      let expander = gtk_expander_new(title)!
+      let content = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8)!
+      renderMarkdown(children, in: content)
+      gtk_expander_set_child(OpaquePointer(expander), content)
+      gtk_expander_set_expanded(OpaquePointer(expander), open ? 1 : 0)
+      append(body, expander)
     case .prose(let markup):
       let output = label("")
       gtk_label_set_selectable(OpaquePointer(output), 1)
@@ -354,6 +367,7 @@ private func markdownMarkup(_ block: MarkdownBlock) -> String {
       "<span weight=\"bold\" size=\"\(level <= 2 ? "large" : "medium")\">\(inline(text))</span>"
     case .paragraph(let text): inline(text)
     case .quote(let text): "<i>\(inline(text))</i>"
+    case .details(let details): inline(details.summary)
     case .rule: "────────"
     case .code(_, let code): escape(code)
     case .table(let table):

@@ -324,7 +324,8 @@ to preview the description, edit its title or manage labels.
 Open a pull request to see the Markdown description followed by commits,
 comments, reviews and inline feedback in date order. Tap a short commit ID
 to open it or hold it to share its link. The floating reply field stays
-available as you scroll.
+available as you scroll. Tap a Markdown `<summary>` to show or hide its
+`<details>` block. Use `<details open>` to show it initially.
 Swipe to move between **Overview**, **Diff** and **Review**. On a wide
 diff, swipe the segmented control to leave horizontal scrolling to the code.
 The Diff and Review tabs share one draft. Hold a numbered line to **Copy reference**
