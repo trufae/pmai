@@ -29,6 +29,7 @@ struct Review<Overview: View, More: View>: View {
   let refresh: UUID
   @Binding var part: Int
   @FocusState.Binding var editingMergeMessage: Bool
+  @Binding var conversation: DockedChat?
   let overview: (PullActions?) -> Overview
   let more: More
   let reload: () -> Void
@@ -245,7 +246,7 @@ struct Review<Overview: View, More: View>: View {
           }
         }.onDelete { draft.notes.remove(atOffsets: $0) }
       }
-      TicketConversations(project: project, item: item, use: reviewDraft)
+      TicketConversations(project: project, item: item, use: reviewDraft, conversation: $conversation)
     }
     .markdownZoom()
     .listSectionSpacing(12)

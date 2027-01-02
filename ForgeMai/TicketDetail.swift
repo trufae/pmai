@@ -42,6 +42,7 @@ struct TicketDetail: View {
   @FocusState private var writing: Bool
   @FocusState private var editingMergeMessage: Bool
   @State private var launch: AgentLaunch?
+  @State private var conversation: DockedChat?
   @State private var action: Shortcut?
 
   private var item: Ticket { detail ?? ticket }
@@ -62,7 +63,8 @@ struct TicketDetail: View {
           Text("Review").tag(2)
         }.pickerStyle(.segmented).padding(.horizontal).padding(.vertical, 6)
         Review(project: project, item: item, counts: $counts, refresh: revision, part: $part,
-          editingMergeMessage: $editingMergeMessage, overview: overview, more: ticketActions,
+          editingMergeMessage: $editingMergeMessage, conversation: $conversation,
+          overview: overview, more: ticketActions,
           reload: reloadPull, submitted: changed).id(item.revision)
       } else { overview(nil).workspaceSwipes(.inbox) }
     }
@@ -112,6 +114,10 @@ struct TicketDetail: View {
           } catch { desk.failure = error.localizedDescription }
         }
       }
+    }
+    // Keep the presenter alive when loading a transcript reorders the conversation rows.
+    .sheet(item: $conversation) { chat in
+      TaskComposer(project: chat.project, title: chat.run.record.title, resumed: chat.run, onResult: chat.onResult)
     }
     .sheet(item: $launch) { AgentLauncher(project: project, request: $0) }
     .sheet(item: $action) { action in
@@ -191,7 +197,7 @@ struct TicketDetail: View {
           if let next { Button("More comments") { Task { await load(next) } } }
         }
         if item.board == .issues {
-          TicketConversations(project: project, item: item, use: commentDraft)
+          TicketConversations(project: project, item: item, use: commentDraft, conversation: $conversation)
         }
       }
       .frame(maxWidth: .infinity, alignment: .leading)

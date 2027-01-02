@@ -45,7 +45,7 @@ struct TicketConversations: View {
   let project: Project
   let item: Ticket
   let use: DraftAction
-  @State private var opened: CodingRun?
+  @Binding var conversation: DockedChat?
   @Environment(Desk.self) private var desk
 
   var body: some View {
@@ -56,7 +56,10 @@ struct TicketConversations: View {
     if !runs.isEmpty {
       Section("Conversations (\(runs.count))") {
         DayRows(items: runs, date: { $0.record.updated }) { run in
-          Button { opened = run } label: {
+          Button {
+            desk.docked.removeAll { $0.id == run.id }
+            conversation = DockedChat(project: project, run: run, onResult: use)
+          } label: {
             VStack(alignment: .leading, spacing: 5) {
               let preview = String(run.record.prompt.prefix(180))
               Text(verbatim: preview.components(separatedBy: referenceSeparator)[0]).lineLimit(2)
@@ -73,9 +76,6 @@ struct TicketConversations: View {
             }
           }.buttonStyle(.plain)
         }
-      }
-      .sheet(item: $opened) { run in
-        TaskComposer(project: project, title: run.record.title, resumed: run, onResult: use)
       }
     }
   }
