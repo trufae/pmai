@@ -185,7 +185,7 @@ struct VoiceInputOptions: View {
   }
 
   private var saveTitle: String {
-    if recording { return "Save and Restart Recording" }
+    if recording { return "Save and Restart" }
     return session.state.isError ? "Save and Retry" : "Save"
   }
 
@@ -224,22 +224,18 @@ struct VoiceInputOptions: View {
         Section("Voice processing") {
           VoiceProcessingOptions(refine: $refine, target: $target, vocabulary: $vocabulary)
         }
-        Section {
+      }
+      .navigationTitle("Voice Input")
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .confirmationAction) {
           Button(saveTitle) {
             apply()
             dismiss()
           }
           .disabled(!ready || session.isTranscribing || (provider != nil &&
             (store.settings.isOffline || !store.transcriptionProviders.contains { $0.id == provider })))
-        } footer: {
-          if recording {
-            Text("Restarting discards this recording. Cancel to keep listening.")
-          }
         }
-      }
-      .navigationTitle("Voice Input")
-      .navigationBarTitleDisplayMode(.inline)
-      .toolbar {
         ToolbarItem(placement: .cancellationAction) {
           Button("Cancel") { dismiss() }
         }
