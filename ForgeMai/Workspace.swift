@@ -255,6 +255,7 @@ struct Editor: View {
             }
             Button(preview ? (writable ? "Write" : "Source") : "Preview",
               systemImage: preview ? (writable ? "pencil" : "chevron.left.forwardslash.chevron.right") : "eye") {
+              if !preview { rememberSection() }
               preview.toggle()
               editing = !preview && writable && version != nil
             }.disabled(saving)
@@ -329,7 +330,12 @@ struct Editor: View {
     ScrollViewReader { reader in
       MarkdownFilePreview(text: text.visibleMarkdown, size: zoom.size, navigable: true)
         .onChange(of: jump, initial: true) {
-          if let anchor = jump?.anchor ?? initialAnchor { reader.scrollTo(anchor, anchor: .top) }
+          if let anchor = jump?.anchor {
+            reader.scrollTo(anchor, anchor: .top)
+          } else if jump == nil, let initialAnchor {
+            reader.scrollTo(initialAnchor, anchor: .top)
+            selectSection(BookLocation(path: pagePath, anchor: initialAnchor))
+          }
         }
         .environment(\.openURL, OpenURLAction { url in
           if url.scheme != nil { return .systemAction }
@@ -401,14 +407,27 @@ struct Editor: View {
     guard !saving else { return }
     if target.path != pagePath {
       linkedPage = target
-    } else if preview {
-      jump = SectionJump(anchor: target.anchor)
-    } else if let view = selection.view, let line = target.line ?? MarkdownPage(path: pagePath, text: text)
-      .headings.first(where: { $0.anchor == target.anchor })?.line {
-      let range = view.sourceLine(line)
-      view.selectedRange = NSRange(location: range.location, length: 0)
-      view.scrollRangeToVisible(range)
+    } else {
+      selectSection(target)
+      if preview { jump = SectionJump(anchor: target.anchor) }
     }
+  }
+
+  // The source stays mounted behind the preview. Keep its caret at explicit section jumps.
+  private func selectSection(_ target: BookLocation) {
+    guard let view = selection.view, let line = target.line ?? MarkdownPage(path: pagePath, text: text)
+      .headings.first(where: { $0.anchor == target.anchor })?.line else { return }
+    let range = view.sourceLine(line)
+    view.selectedRange = NSRange(location: range.location, length: 0)
+    view.scrollRangeToVisible(range)
+  }
+
+  private func rememberSection() {
+    guard let view = selection.view, view.selectedRange.location <= view.textStorage.length else { return }
+    let prefix = (view.text as NSString).substring(to: view.selectedRange.location)
+    let line = 1 + prefix.lazy.filter(\.isNewline).count
+    let heading = MarkdownPage(path: pagePath, text: text).headings.last { $0.line <= line }
+    jump = SectionJump(anchor: heading?.anchor)
   }
 
   private struct SectionJump: Equatable {
@@ -452,6 +471,7 @@ struct Editor: View {
         editing = false
         if markdown {
           book.saved(pagePath, text: snapshot)
+          if !preview { rememberSection() }
           preview = true
         }
       } catch {
