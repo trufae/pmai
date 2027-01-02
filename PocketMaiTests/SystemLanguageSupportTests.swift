@@ -6,6 +6,15 @@ import XCTest
 
 @MainActor
 final class SystemLanguageSupportTests: XCTestCase {
+  func testOfflineSpeechSeparatesReadyLanguagesFromDownloads() {
+    let languages = SpeechLanguages(
+      installed: ["ca_ES", "en_US"], supported: ["es_ES", "ca-ES", "en-US"],
+      legacy: ["ca-ES", "ja-JP"])
+    XCTAssertEqual(Set(languages.live), ["ca-ES", "en-US"])
+    XCTAssertEqual(Set(languages.recorded), ["ca-ES", "en-US", "ja-JP"])
+    XCTAssertEqual(languages.downloads, ["es-ES"])
+  }
+
   func testSlowCatalogLoadDoesNotBlockReadersAndPublishesOnce() async throws {
     let loader = SystemLanguageSupport.CatalogLoader()
     let started = expectation(description: "Background load started")

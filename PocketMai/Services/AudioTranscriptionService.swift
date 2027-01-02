@@ -90,7 +90,7 @@ enum AudioTranscriptionService {
       case .recognizerUnavailable(let language):
         "Speech recognition is not available for \(language)."
       case .onDeviceUnavailable(let language):
-        "On-device transcription is not available for \(language). Choose a language installed on this device."
+        "No offline speech model for \(language). Open Voice Input to download a language or change providers."
       case .serverRecognitionDisabled:
         "Apple server transcription is disabled. Use an installed on-device language."
       case .unsupportedFormat(let name):
@@ -133,17 +133,8 @@ enum AudioTranscriptionService {
       }
     }
     try Task.checkCancellation()
-    guard let recognizer = SFSpeechRecognizer(locale: locale), recognizer.isAvailable else {
-      throw TranscriptionError.recognizerUnavailable(locale.identifier)
-    }
-    guard recognizer.supportsOnDeviceRecognition || policy.allowsServerRecognition else {
-      throw TranscriptionError.onDeviceUnavailable(locale.identifier)
-    }
-    let authorization = requestSpeechPermission
-      ? await requestAuthorization() : SFSpeechRecognizer.authorizationStatus()
-    guard authorization == .authorized else {
-      throw TranscriptionError.permissionDenied
-    }
+    let recognizer = try await legacyRecognizer(
+      locale, policy: policy, requestSpeechPermission: requestSpeechPermission)
 
     if recognizer.supportsOnDeviceRecognition {
       do {
@@ -161,6 +152,41 @@ enum AudioTranscriptionService {
     return try recognizedText(transcript, name: name)
   }
 
+  /// Fail before the user dictates a whole turn with no usable recognizer.
+  @MainActor
+  static func prepareRecording(
+    language: String, policy: SpeechTranscriptionPolicy, requestPermission: Bool
+  ) async throws {
+    if policy.providerEndpoint != nil {
+      guard !policy.isOffline else {
+        throw AudioAPIError.invalidRequest("Select Apple Speech to dictate in Airplane Mode.")
+      }
+      return
+    }
+    let locale = Locale(identifier: language)
+    if #available(iOS 26, *), await SpeechLanguages.model(for: locale, live: false) != nil { return }
+    _ = try await legacyRecognizer(locale, policy: policy, requestSpeechPermission: requestPermission)
+  }
+
+  @MainActor
+  private static func legacyRecognizer(
+    _ locale: Locale, policy: SpeechTranscriptionPolicy, requestSpeechPermission: Bool
+  ) async throws -> SFSpeechRecognizer {
+    guard let recognizer = SFSpeechRecognizer(locale: locale), recognizer.isAvailable else {
+      throw TranscriptionError.recognizerUnavailable(locale.identifier)
+    }
+    guard recognizer.supportsOnDeviceRecognition || policy.allowsServerRecognition else {
+      throw TranscriptionError.onDeviceUnavailable(locale.identifier)
+    }
+    let authorization = requestSpeechPermission
+      ? await requestAuthorization() : SFSpeechRecognizer.authorizationStatus()
+    guard authorization == .authorized else {
+      throw TranscriptionError.permissionDenied
+    }
+
+    return recognizer
+  }
+
   private static func recognizedText(_ transcript: String, name: String) throws -> String {
     let text = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !text.isEmpty else { throw TranscriptionError.noSpeech(name) }
@@ -169,13 +195,10 @@ enum AudioTranscriptionService {
 
   @available(iOS 26.0, *)
   private static func transcribeOnDevice(_ url: URL, locale: Locale) async throws -> String? {
-    guard SpeechTranscriber.isAvailable,
-      let locale = await SpeechTranscriber.supportedLocale(equivalentTo: locale),
-      await SpeechTranscriber.installedLocales.contains(where: { $0.identifier == locale.identifier })
+    guard let transcriber = await SpeechLanguages.model(for: locale, live: false)
     else { return nil }
     try Task.checkCancellation()
-    let transcriber = SpeechTranscriber(locale: locale, preset: .transcription)
-    let analyzer = SpeechAnalyzer(modules: [transcriber])
+    let analyzer = SpeechAnalyzer(modules: [transcriber.module])
     let file = try AVAudioFile(forReading: url)
     return try await withTaskCancellationHandler {
       async let transcript = transcriber.results.reduce("") { $0 + String($1.text.characters) }

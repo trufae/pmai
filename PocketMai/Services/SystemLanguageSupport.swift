@@ -153,3 +153,121 @@ enum SystemLanguageSupport {
     return "\(name) (\(normalized))"
   }
 }
+
+/// Live recognition needs an installed analyzer model. Recorded audio can also
+/// use the older recognizer, whose offline coverage varies by device.
+struct SpeechLanguages: Sendable {
+  let live: [String]
+  let recorded: [String]
+  let downloads: [String]
+
+  init(installed: [String], supported: [String], legacy: [String]) {
+    live = SystemLanguageSupport.sortedLanguageIdentifiers(installed)
+    recorded = SystemLanguageSupport.sortedLanguageIdentifiers(live + legacy)
+    let available = Set(live)
+    downloads = SystemLanguageSupport.sortedLanguageIdentifiers(supported).filter {
+      !available.contains($0)
+    }
+  }
+
+  static func load(allowServer: Bool) async -> Self {
+    var installed: [String] = []
+    var supported: [String] = []
+    if #available(iOS 26, *), SpeechTranscriber.isAvailable {
+      installed = await SpeechTranscriber.installedLocales.map(\.identifier)
+      supported = await SpeechTranscriber.supportedLocales.map(\.identifier)
+    }
+    if #available(iOS 26, *) {
+      installed += await DictationTranscriber.installedLocales.map(\.identifier)
+      supported += await DictationTranscriber.supportedLocales.map(\.identifier)
+    }
+    let legacy: [String] = await withCheckedContinuation { continuation in
+      DispatchQueue.global(qos: .utility).async {
+        let status = SFSpeechRecognizer.authorizationStatus()
+        guard status == .authorized || status == .notDetermined else {
+          continuation.resume(returning: [])
+          return
+        }
+        continuation.resume(returning: SFSpeechRecognizer.supportedLocales().compactMap { locale in
+          guard let recognizer = SFSpeechRecognizer(locale: locale), recognizer.isAvailable,
+            allowServer || recognizer.supportsOnDeviceRecognition else { return nil }
+          return recognizer.locale.identifier
+        })
+      }
+    }
+    return Self(installed: installed, supported: supported, legacy: legacy)
+  }
+
+  @available(iOS 26, *)
+  static func model(for requested: Locale, live: Bool) async -> LocalSpeechModel? {
+    if SpeechTranscriber.isAvailable,
+      let locale = await SpeechTranscriber.supportedLocale(equivalentTo: requested),
+      await SpeechTranscriber.installedLocales.contains(where: {
+        $0.identifier(.bcp47) == locale.identifier(.bcp47)
+      })
+    {
+      return .speech(SpeechTranscriber(
+        locale: locale, preset: live ? .progressiveTranscription : .transcription))
+    }
+    if let locale = await DictationTranscriber.supportedLocale(equivalentTo: requested),
+      await DictationTranscriber.installedLocales.contains(where: {
+        $0.identifier(.bcp47) == locale.identifier(.bcp47)
+      })
+    {
+      return .dictation(DictationTranscriber(
+        locale: locale, preset: live ? .progressiveLongDictation : .longDictation))
+    }
+    return nil
+  }
+
+  @available(iOS 26, *)
+  static func install(_ identifier: String) async throws {
+    let locale = Locale(identifier: identifier)
+    let module: any SpeechModule
+    if SpeechTranscriber.isAvailable,
+      let supported = await SpeechTranscriber.supportedLocale(equivalentTo: locale) {
+      module = SpeechTranscriber(locale: supported, preset: .transcription)
+    } else {
+      module = DictationTranscriber(locale: locale, preset: .longDictation)
+    }
+    if let request = try await AssetInventory.assetInstallationRequest(supporting: [module]) {
+      try await request.downloadAndInstall()
+    }
+    guard await AssetInventory.status(forModules: [module]) == .installed else {
+      throw AudioTranscriptionService.TranscriptionError.onDeviceUnavailable(identifier)
+    }
+  }
+}
+
+@available(iOS 26, *)
+enum LocalSpeechModel: Sendable {
+  case speech(SpeechTranscriber)
+  case dictation(DictationTranscriber)
+
+  var module: any LocaleDependentSpeechModule {
+    switch self {
+    case .speech(let model): model
+    case .dictation(let model): model
+    }
+  }
+
+  struct Segment: Sendable {
+    let text: AttributedString
+    let range: CMTimeRange
+  }
+
+  var results: any AsyncSequence<Segment, Error> & Sendable {
+    switch self {
+    case .speech(let model): model.results.map { Segment(text: $0.text, range: $0.range) }
+    case .dictation(let model): model.results.map { Segment(text: $0.text, range: $0.range) }
+    }
+  }
+}
+
+extension SpeechLanguages {
+  // Multilingual transcription providers take a language code, not a regional model.
+  static let providerLanguages = SystemLanguageSupport.sortedLanguageIdentifiers(
+    ("af ar hy az be bs bg ca zh hr cs da nl en et fi fr gl de el he hi hu is id it ja kn kk "
+      + "ko lv lt mk ms mr mi ne no fa pl pt ro ru sr sk sl es sw sv tl ta th tr uk ur vi cy")
+      .split(separator: " ").map(String.init))
+}

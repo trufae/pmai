@@ -869,7 +869,7 @@ private final class NativeIOSSpeechTranscriberRecognitionEngine: LiveSpeechRecog
   private(set) var recordingFilename: String?
 
   private let requestedLocale: Locale
-  private var transcriber: SpeechTranscriber?
+  private var transcriber: LocalSpeechModel?
   private var analyzer: SpeechAnalyzer?
   private var audioEngine: AVAudioEngine?
   private var audioSink: NativeSpeechTranscriberAudioSink?
@@ -892,21 +892,11 @@ private final class NativeIOSSpeechTranscriberRecognitionEngine: LiveSpeechRecog
     let microphoneGranted = await LiveSpeechPermissionRequester.requestMicrophonePermission()
     guard microphoneGranted else { throw LiveSpeechRecognitionError.microphoneDenied }
 
-    guard SpeechTranscriber.isAvailable,
-      let supportedLocale = await SpeechTranscriber.supportedLocale(equivalentTo: requestedLocale),
-      await SpeechTranscriber.installedLocales.contains(where: {
-        $0.identifier == supportedLocale.identifier
-      })
-    else {
+    guard let transcriber = await SpeechLanguages.model(for: requestedLocale, live: true) else {
       throw LiveSpeechRecognitionError.liveUnavailable
     }
     try Task.checkCancellation()
-    languageIdentifier = supportedLocale.identifier
-    let transcriber = SpeechTranscriber(
-      locale: supportedLocale,
-      transcriptionOptions: [],
-      reportingOptions: [.volatileResults, .fastResults],
-      attributeOptions: [.audioTimeRange])
+    languageIdentifier = transcriber.module.selectedLocales.first?.identifier ?? requestedLocale.identifier
 
     try activateAudioSession()
     let audioEngine = AVAudioEngine()
@@ -917,7 +907,7 @@ private final class NativeIOSSpeechTranscriberRecognitionEngine: LiveSpeechRecog
     }
     let analysisFormat =
       await SpeechAnalyzer.bestAvailableAudioFormat(
-        compatibleWith: [transcriber],
+        compatibleWith: [transcriber.module],
         considering: inputFormat)
       ?? NativeSpeechTranscriberAudioSink.preferredAnalysisFormat(matching: inputFormat)
     try Task.checkCancellation()
@@ -929,7 +919,7 @@ private final class NativeIOSSpeechTranscriberRecognitionEngine: LiveSpeechRecog
       analysisFormat: analysisFormat,
       recordingFile: recordingFile)
     let analyzer = SpeechAnalyzer(
-      modules: [transcriber],
+      modules: [transcriber.module],
       options: SpeechAnalyzer.Options(priority: .userInitiated, modelRetention: .whileInUse))
     self.transcriber = transcriber
     self.analyzer = analyzer
@@ -1031,7 +1021,7 @@ private final class NativeIOSSpeechTranscriberRecognitionEngine: LiveSpeechRecog
     self.audioEngine = nil
   }
 
-  private func receiveTranscriberResult(_ result: SpeechTranscriber.Result) {
+  private func receiveTranscriberResult(_ result: LocalSpeechModel.Segment) {
     let text = String(result.text.characters)
       .trimmingCharacters(in: .whitespacesAndNewlines)
     guard !text.isEmpty else { return }
@@ -1274,6 +1264,8 @@ private final class NativeIOSSpeechRecognitionEngine: NSObject, LiveSpeechRecogn
     let microphoneGranted = await LiveSpeechPermissionRequester.requestMicrophonePermission()
     guard microphoneGranted else { throw LiveSpeechRecognitionError.microphoneDenied }
 
+    try await AudioTranscriptionService.prepareRecording(
+      language: languageIdentifier, policy: policy, requestPermission: !carPlay)
     try Task.checkCancellation()
     try activateAudioSession()
     try startRecording()
