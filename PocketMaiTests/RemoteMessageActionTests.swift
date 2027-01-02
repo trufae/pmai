@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import MaiACP
 import MaiCore
@@ -188,6 +189,44 @@ final class RemoteMessageActionTests: XCTestCase {
       XCTAssertEqual(local.settings.conversation.speechRecognitionBackend, .nativeIOSSpeechTranscriber)
       let draft = await voice.stopForDraft(cancelResponse: false)
       XCTAssertEqual(draft, "Bon dia")
+    }
+  }
+
+  func testFinalVoiceTranslationReplacesPartialPreview() async throws {
+    StubChatEndpoint.install()
+    defer { StubChatEndpoint.uninstall() }
+    StubChatEndpoint.script = { request in
+      let text = String(describing: request["messages"])
+      let translation = text.contains("Bon dia") ? "Buenos días" : "Buen"
+      return (StubChatEndpoint.completion(content: translation), 0)
+    }
+    try await withLocalStore { store in
+      let endpoint = OpenAIEndpoint(
+        baseURL: "https://\(StubChatEndpoint.host)/v1", defaultModel: "small")
+      store.settings.openAIEndpoints = [endpoint]
+      store.settings.conversation.speechTranslationTarget = "es"
+      store.updateCurrentConversationSettings {
+        $0.provider = .openAICompatible
+        $0.endpointID = endpoint.id
+        $0.modelID = "small"
+      }
+      let engine = ComposerSpeechEngine()
+      engine.finalText = "Bon dia"
+      let session = LiveVoiceSession { _, _ in engine }
+      let player = TTSPlayer()
+      defer { session.stop(cancelResponse: false) }
+      let listening = self.expectation(description: "Listening")
+      let preview = self.expectation(description: "Translated preview")
+      let started = session.$state.first { $0 == .listening }.sink { _ in listening.fulfill() }
+      let translated = session.$processedTranscript.first { $0 == "Buen" }.sink { _ in preview.fulfill() }
+      defer { started.cancel(); translated.cancel() }
+      session.startVoiceNoteAttachment(store: store, ttsPlayer: player)
+      await self.fulfillment(of: [listening], timeout: 5)
+      engine.onTranscript?(.init(text: "Bon", isFinal: false, languageIdentifier: "ca-ES"))
+      await self.fulfillment(of: [preview], timeout: 10)
+      let draft = await session.stopForDraft(cancelResponse: false)
+      XCTAssertEqual(draft, "Buenos días")
+      XCTAssertNil(StubChatEndpoint.requests.last?["tools"])
     }
   }
 

@@ -1072,7 +1072,7 @@ enum OpenAICompatibleProvider {
 
   static func transcribeAudio(
     endpoint: OpenAIEndpoint, fileURL: URL, model: String,
-    language: String?
+    language: String?, prompt: String?
   ) async throws -> String {
     if let size = try fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize,
       size > AudioMultipart.maximumBytes
@@ -1082,7 +1082,7 @@ enum OpenAICompatibleProvider {
     let audio = try Data(contentsOf: fileURL, options: .mappedIfSafe)
     return try await coreProvider(endpoint: endpoint).transcribeAudio(
       audio: audio,
-      filename: fileURL.lastPathComponent, model: model, language: language)
+      filename: fileURL.lastPathComponent, model: model, language: language, prompt: prompt)
   }
 
   static func forwardAudio(

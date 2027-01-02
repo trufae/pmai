@@ -6,6 +6,7 @@ struct ConversationModelSettingsView: View {
   @EnvironmentObject private var store: AppStore
   @Environment(\.dismiss) private var dismiss
   @AppStorage("usage.warningPercent") private var usageWarningPercent = 80
+  @State private var speechLanguages: SpeechLanguages?
   @State private var showingNewFolder = false
   @State private var showingFolderManager = false
   @State private var showingCompactSheet = false
@@ -81,11 +82,19 @@ struct ConversationModelSettingsView: View {
             .pickerStyle(.menu)
             Picker("Language", selection: languageBinding) {
               Text("Defaults").tag("")
+              if !languageBinding.wrappedValue.isEmpty,
+                !languageOptions.contains(languageBinding.wrappedValue) {
+                Text("Unavailable language").tag(languageBinding.wrappedValue).disabled(true)
+              }
               ForEach(languageOptions, id: \.self) { identifier in
                 Text(SystemLanguageSupport.languageDisplayName(identifier)).tag(identifier)
               }
             }
             .pickerStyle(.menu)
+            .task(id: store.settings.appleServerTranscriptionAllowed) {
+              let loaded = await SpeechLanguages.load(allowServer: store.settings.appleServerTranscriptionAllowed)
+              if !Task.isCancelled { speechLanguages = loaded }
+            }
           }
 
           folderSection
@@ -368,9 +377,14 @@ struct ConversationModelSettingsView: View {
   }
 
   private var languageOptions: [String] {
-    SystemLanguageSupport.chatLanguageIdentifiers(
-      including: store.currentConversation?.effectiveLanguageOverrideIdentifier
-    )
+    let spoken = SystemLanguageSupport.textToSpeechLanguageIdentifiers
+    if store.settings.transcriptionEndpointID != nil {
+      return spoken.filter { id in
+        SpeechLanguages.providerLanguages.contains(SystemLanguageSupport.primaryLanguageCode(id) ?? "")
+      }
+    }
+    let available = Set(speechLanguages?.recorded ?? [])
+    return spoken.filter { available.contains($0) }
   }
 
   private var languageBinding: Binding<String> {

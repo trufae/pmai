@@ -22,6 +22,22 @@ final class OpenAISpeechTests: XCTestCase {
     XCTAssertEqual(compatible.speechVoices(discovered: ["custom"]), ["custom"])
   }
 
+  func testChatAudioDoesNotAdvertiseDedicatedSpeechEndpoints() throws {
+    let endpoint = OpenAIEndpoint(baseURL: "https://example.test/v1")
+    let chat = try XCTUnwrap(ModelDescriptor.catalogEntry([
+      "id": .string("chat"), "input_modalities": .array([.string("audio")]),
+      "output_modalities": .array([.string("audio")]),
+    ]))
+    let speech = try XCTUnwrap(ModelDescriptor.catalogEntry([
+      "id": .string("reader"), "capabilities": .array([.string("tts")]),
+    ]))
+    let whisper = try XCTUnwrap(ModelDescriptor.catalogEntry(["id": .string("whisper-1")]))
+    XCTAssertEqual(endpoint.transcriptionModels([chat, speech, whisper]), ["whisper-1"])
+    XCTAssertFalse(endpoint.offersSynthesis(models: [chat, whisper], voices: []))
+    XCTAssertTrue(endpoint.offersSynthesis(models: [speech], voices: []))
+    XCTAssertTrue(endpoint.offersSynthesis(models: [], voices: ["custom"]))
+  }
+
   func testSwitchingProvidersDoesNotCarryAnUnsupportedVoice() {
     let compatible = OpenAIEndpoint(baseURL: "http://localhost:8880/v1")
     let openAI = OpenAIEndpoint()

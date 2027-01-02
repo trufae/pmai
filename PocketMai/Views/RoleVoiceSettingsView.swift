@@ -149,9 +149,9 @@ struct RoleVoiceSettingsView: View {
             Text("Select a provider").tag(VoiceProviderSelection.unavailable)
           }
           if let id = voice.openAIEndpointID,
-            !store.settings.openAIEndpoints.contains(where: { $0.id == id })
+            !openAIVoiceEndpoints.contains(where: { $0.id == id })
           {
-            Text("Unavailable saved provider").tag(VoiceProviderSelection.openAI(id))
+            Text("Unavailable saved provider").tag(VoiceProviderSelection.openAI(id)).disabled(true)
           }
           ForEach(openAIVoiceEndpoints) { endpoint in
             Text(endpoint.displayName + (endpoint.isSelectableForSpeech ? "" : " (unavailable)"))
@@ -441,8 +441,8 @@ struct RoleVoiceSettingsView: View {
   private var openAIVoiceEndpoints: [OpenAIEndpoint] {
     guard !store.settings.isOffline else { return [] }
     return store.settings.openAIEndpoints.filter { endpoint in
-      endpoint.isSelectableForSpeech
-        || endpoint.id == voice.openAIEndpointID
+      endpoint.offersSynthesis(models: store.endpointModelDescriptors[endpoint.id] ?? [],
+        voices: store.endpointVoices[endpoint.id] ?? [])
     }
   }
 

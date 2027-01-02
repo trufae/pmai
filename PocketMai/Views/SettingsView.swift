@@ -188,7 +188,7 @@ struct SettingsView: View {
         }
       } message: {
         Text(
-          "Voice capture can continue after the screen locks while an active voice conversation is running. Native iOS Live transcribes on device; raw microphone audio is not uploaded by PocketMai."
+          "Voice capture can continue after the screen locks while an active voice conversation is running. Live transcribes on device. After Speaking uses your selected speech settings."
         )
       }
       .navigationTitle("Settings")
@@ -799,19 +799,20 @@ struct SettingsView: View {
       .foregroundStyle(.secondary)
 
     SpeechProviderPicker(
-      endpoints: store.settings.openAIEndpoints,
-      selection: settingsBinding(\.transcriptionEndpointID), offline: store.settings.isOffline)
+      endpoints: store.transcriptionProviders,
+      selection: Binding(get: { store.settings.transcriptionEndpointID }, set: {
+        store.selectTranscriptionProvider($0)
+        store.saveSettings()
+      }), offline: store.settings.isOffline)
     if let id = store.settings.transcriptionEndpointID {
-      TextField("Transcription Model", text: settingsBinding(\.transcriptionModel))
-        .textInputAutocapitalization(.never).autocorrectionDisabled()
-      if store.settings.openAIEndpoints.first(where: { $0.id == id })?.isDirectGroq == true {
-        Menu("Choose Transcription Model") {
-          ForEach(GroqSpeech.transcriptionModels, id: \.self) { model in
-            Button(model) {
-              store.settings.transcriptionModel = model
-              store.saveSettings()
-            }
+      if let endpoint = store.transcriptionProviders.first(where: { $0.id == id }) {
+        let models = endpoint.transcriptionModels(store.endpointModelDescriptors[id] ?? [])
+        Picker("Transcription Model", selection: settingsBinding(\.transcriptionModel)) {
+          if !models.contains(store.settings.transcriptionModel) {
+            Text(store.settings.transcriptionModel.isEmpty ? "Default" : store.settings.transcriptionModel)
+              .tag(store.settings.transcriptionModel)
           }
+          ForEach(models, id: \.self) { Text($0).tag($0) }
         }
       }
       Text(
@@ -822,7 +823,7 @@ struct SettingsView: View {
 
     AppleServerOption(
       allowed: settingsBinding(\.allowAppleServerTranscription), offline: store.settings.isOffline)
-    Text("PocketMai uses installed models for on-device speech and does not download them.")
+    Text("Download offline languages in Voice Input.")
       .font(.caption)
       .foregroundStyle(.secondary)
   }
@@ -854,7 +855,9 @@ struct SettingsView: View {
     SpeechInputPickers(
       language: settingsBinding(\.conversation.speechRecognitionLanguageIdentifier),
       backend: settingsBinding(\.conversation.speechRecognitionBackend),
-      usesProvider: store.settings.transcriptionEndpointID != nil
+      usesProvider: store.settings.transcriptionEndpointID != nil,
+      allowServer: store.settings.appleServerTranscriptionAllowed, offline: store.settings.isOffline,
+      detectLanguage: settingsBinding(\.conversation.detectSpeechLanguage)
     )
     .onChange(of: store.settings.conversation.speechRecognitionBackend) { _, backend in
       guard backend != .nativeIOSSpeechTranscriber,
@@ -862,6 +865,11 @@ struct SettingsView: View {
       store.settings.conversation.backgroundVoiceListeningEnabled = false
       store.saveSettings()
     }
+
+    VoiceProcessingOptions(
+      refine: settingsBinding(\.conversation.refineSpeech),
+      target: settingsBinding(\.conversation.speechTranslationTarget),
+      vocabulary: settingsBinding(\.conversation.speechVocabulary))
 
     Toggle("Continue Voice Chat When Locked", isOn: backgroundVoiceListeningBinding)
       .disabled(!store.settings.conversation.canUseBackgroundVoiceListening

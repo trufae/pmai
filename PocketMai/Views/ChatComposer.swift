@@ -397,7 +397,10 @@ struct ChatComposer: View {
         store: store, session: liveVoiceSession, hasChatOverride: chatLanguage != nil,
         language: chatLanguage ?? settings.conversation.speechRecognitionLanguageIdentifier,
         backend: settings.conversation.speechRecognitionBackend,
-        provider: settings.transcriptionEndpointID, allowServer: settings.allowAppleServerTranscription)
+        provider: settings.transcriptionEndpointID, allowServer: settings.allowAppleServerTranscription,
+        detectLanguage: settings.conversation.detectSpeechLanguage,
+        refine: settings.conversation.refineSpeech, target: settings.conversation.speechTranslationTarget,
+        vocabulary: settings.conversation.speechVocabulary)
     }
     .sheet(isPresented: $showingCameraPicker) {
       CameraImagePicker(isPresented: $showingCameraPicker) { image in
@@ -988,6 +991,7 @@ struct ChatComposer: View {
   }
 
   private var voiceStatusDetail: String {
+    if !liveVoiceSession.processedTranscript.isEmpty { return liveVoiceSession.processedTranscript }
     let trimmed = liveVoiceSession.transcript.trimmingCharacters(in: .whitespacesAndNewlines)
     if !trimmed.isEmpty {
       return trimmed

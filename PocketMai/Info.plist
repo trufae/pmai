@@ -87,7 +87,7 @@
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>PocketMai can include your current location in prompts when the Location tool is enabled.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>PocketMai uses the microphone for active voice conversations. When Native iOS Live is selected, raw microphone audio stays on this device.</string>
+	<string>PocketMai uses the microphone for active voice conversations. Speech stays on device by default. You can enable Apple server recognition or choose a transcription provider.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>PocketMai saves chat images to your photo library when you choose Save Image.</string>
 	<key>NSRemindersFullAccessUsageDescription</key>

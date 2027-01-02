@@ -8,9 +8,16 @@ import UniformTypeIdentifiers
 final class SpeechTranscriptionPolicy {
   var providerEndpoint: OpenAIEndpoint?
   var providerModel = ""
+  var detectLanguage = true
+  private var vocabulary = ""
   var providerRequests: [UUID: Task<String, Error>] = [:]
+  var onlineProcessing: [UUID: Task<String?, Never>] = [:]
   var isOffline = false {
-    didSet { if isOffline { for task in providerRequests.values { task.cancel() } } }
+    didSet {
+      guard isOffline else { return }
+      for task in providerRequests.values { task.cancel() }
+      for task in onlineProcessing.values { task.cancel() }
+    }
   }
 
   func configure(_ settings: AppSettings) {
@@ -20,6 +27,8 @@ final class SpeechTranscriptionPolicy {
       settings.openAIEndpoints.first { $0.id == id && $0.isEnabled && $0.kind == .openAICompatible }
     }
     providerModel = settings.transcriptionModel
+    detectLanguage = settings.conversation.detectSpeechLanguage
+    vocabulary = String(settings.conversation.speechVocabulary.prefix(500))
   }
 
   func providerTranscript(fileURL: URL, locale: String) async throws -> String? {
@@ -31,13 +40,14 @@ final class SpeechTranscriptionPolicy {
     let model =
       chosen.isEmpty
       ? (endpoint.isDirectGroq ? GroqSpeech.defaultTranscriptionModel : "whisper-1") : chosen
-    let language = locale.replacingOccurrences(of: "_", with: "-").split(separator: "-").first.map(
+    let language = detectLanguage ? nil : locale.replacingOccurrences(of: "_", with: "-").split(separator: "-").first.map(
       String.init)
     let id = UUID()
+    let prompt = vocabulary
     let task = Task {
       try await OpenAICompatibleProvider.transcribeAudio(
         endpoint: endpoint,
-        fileURL: fileURL, model: model, language: language)
+        fileURL: fileURL, model: model, language: language, prompt: prompt)
     }
     providerRequests[id] = task
     defer { providerRequests[id] = nil }

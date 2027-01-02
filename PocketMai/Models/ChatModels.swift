@@ -458,8 +458,8 @@ enum LiveSpeechRecognitionBackend: String, Codable, CaseIterable, Identifiable, 
 
   var displayName: String {
     switch self {
-    case .nativeIOSSpeechTranscriber: "Native iOS Live"
-    case .nativeIOS: "Native iOS File"
+    case .nativeIOSSpeechTranscriber: "Live"
+    case .nativeIOS: "After Speaking"
     }
   }
 
@@ -509,6 +509,10 @@ struct ConversationSettings: Codable, Equatable, Sendable {
   var speechRecognitionBackend: LiveSpeechRecognitionBackend = LiveSpeechRecognitionBackend
     .defaultBackend
   var speechRecognitionLanguageIdentifier: String = Locale.current.identifier
+  var detectSpeechLanguage = true
+  var refineSpeech = false
+  var speechTranslationTarget = ""
+  var speechVocabulary = ""
   var streamTTS: Bool = true
   var skipTechnicalContentInTTS: Bool = true
   var backgroundVoiceListeningEnabled: Bool = false
@@ -527,6 +531,7 @@ struct ConversationSettings: Codable, Equatable, Sendable {
 
   enum CodingKeys: String, CodingKey {
     case silenceTimeoutSeconds, speechRecognitionBackend, speechRecognitionLanguageIdentifier,
+      detectSpeechLanguage, refineSpeech, speechTranslationTarget, speechVocabulary,
       streamTTS, skipTechnicalContentInTTS, backgroundVoiceListeningEnabled
   }
 
@@ -550,6 +555,10 @@ struct ConversationSettings: Codable, Equatable, Sendable {
       languageIdentifier.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
       ? defaults.speechRecognitionLanguageIdentifier
       : languageIdentifier
+    detectSpeechLanguage = (try? c.decode(Bool.self, forKey: .detectSpeechLanguage)) ?? true
+    refineSpeech = (try? c.decode(Bool.self, forKey: .refineSpeech)) ?? false
+    speechTranslationTarget = (try? c.decode(String.self, forKey: .speechTranslationTarget)) ?? ""
+    speechVocabulary = (try? c.decode(String.self, forKey: .speechVocabulary)) ?? ""
     streamTTS =
       (try? c.decode(Bool.self, forKey: .streamTTS)) ?? defaults.streamTTS
     skipTechnicalContentInTTS =
@@ -2676,6 +2685,19 @@ extension OpenAIEndpoint {
     guard kind == .openAICompatible else { return [] }
     if isDirectGroq { return GroqSpeech.voices(for: effectiveSpeechModel) }
     return isDirectOpenAI ? OpenAISpeech.voices(for: effectiveSpeechModel) : discovered
+  }
+
+  func transcriptionModels(_ models: [ModelDescriptor]) -> [String] {
+    guard isSelectableForSpeech else { return [] }
+    if isDirectGroq { return GroqSpeech.transcriptionModels }
+    if isDirectOpenAI { return ["whisper-1", "gpt-4o-mini-transcribe", "gpt-4o-transcribe"] }
+    return models.filter { $0.capabilities.contains(.transcription) }.map(\.id)
+  }
+
+  func offersSynthesis(models: [ModelDescriptor], voices: [String]) -> Bool {
+    isSelectableForSpeech && (isDirectOpenAI || isDirectGroq || !voices.isEmpty
+      || models.contains { $0.capabilities.contains(.speechSynthesis) || $0.voices?.isEmpty == false }
+      || (!speechModel.isEmpty && speechModel != defaultModel))
   }
 
   var isSelectableForSpeech: Bool {

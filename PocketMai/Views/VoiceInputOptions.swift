@@ -4,78 +4,129 @@ struct SpeechInputPickers: View {
   @Binding var language: String
   @Binding var backend: LiveSpeechRecognitionBackend
   let usesProvider: Bool
+  let allowServer: Bool
+  let offline: Bool
+  @Binding var detectLanguage: Bool
+  var ready: Binding<Bool> = .constant(false)
+  @State private var catalog: SpeechLanguages?
+  @State private var installing: String?
+  @State private var installError: String?
+  @Environment(\.scenePhase) private var phase
+
+  private var selected: String {
+    if usesProvider { return SystemLanguageSupport.primaryLanguageCode(language) ?? language }
+    return SystemLanguageSupport.canonicalLanguageIdentifier(language)
+  }
+  private var options: [String] {
+    if usesProvider { return SpeechLanguages.providerLanguages }
+    return catalog?.recorded ?? []
+  }
 
   var body: some View {
-    Picker("Speech to Text", selection: $backend) {
-      ForEach(LiveSpeechRecognitionBackend.allCases) { backend in
-        Label(
-          backend.displayName,
-          systemImage: backend.systemImage
-        )
-        .tag(backend)
-        .disabled(!backend.isRuntimeAvailable)
+    Section {
+      if usesProvider {
+        LabeledContent("Transcribe", value: "After Speaking")
+        Toggle("Detect language automatically", isOn: $detectLanguage)
       }
-    }
-    .pickerStyle(.menu)
-    .disabled(usesProvider)
-    Picker("Language", selection: speechRecognitionPrimaryLanguageBinding) {
-      ForEach(speechRecognitionPrimaryLanguages, id: \.self) { primary in
-        Text(SystemLanguageSupport.primaryLanguageDisplayName(primary)).tag(primary)
-      }
-    }
-    .pickerStyle(.menu)
-
-    let variants = speechRecognitionVariants(
-      forPrimary: speechRecognitionPrimaryLanguageBinding.wrappedValue)
-    if variants.count > 1 {
-      Picker("Region", selection: Binding(
-        get: { SystemLanguageSupport.canonicalLanguageIdentifier(language) },
-        set: { language = $0 }
-      )) {
-        ForEach(variants, id: \.self) { id in
-          Text(SystemLanguageSupport.variantDisplayName(id)).tag(id)
+      if !usesProvider && catalog == nil {
+        ProgressView("Checking speech languages…")
+      } else if !usesProvider || !detectLanguage {
+        if !options.isEmpty {
+          Picker("Language", selection: Binding(
+            get: { options.contains(selected) ? selected : "" },
+            set: { code in
+              // Preserve a regional preference when switching back to Apple Speech.
+              if usesProvider, let region = Locale.Language(identifier: code).region {
+                language = "\(code)-\(region.identifier)"
+              } else {
+                language = code
+              }
+            }
+          )) {
+            if !options.contains(selected) {
+              Text("Choose a language").tag("").disabled(true)
+            }
+            ForEach(options, id: \.self) { id in
+              Text(SystemLanguageSupport.languageDisplayName(id)).tag(id)
+            }
+          }
+        }
+        if !options.contains(selected) {
+          Text("\(SystemLanguageSupport.languageDisplayName(selected)) is unavailable. Choose another language or provider.")
+            .font(.caption).foregroundStyle(.secondary)
         }
       }
-      .pickerStyle(.menu)
+      if !usesProvider, let catalog {
+        if catalog.live.contains(selected) {
+          Picker("Transcribe", selection: $backend) {
+            ForEach(LiveSpeechRecognitionBackend.allCases) { mode in
+              Label(mode.displayName, systemImage: mode.systemImage).tag(mode)
+            }
+          }
+        } else if options.contains(selected) {
+          LabeledContent("Transcribe", value: "After Speaking")
+        }
+        if #available(iOS 26, *), !offline, !catalog.downloads.isEmpty {
+          if let installing {
+            ProgressView("Downloading \(installing)…")
+          } else {
+            if catalog.downloads.contains(selected) {
+              Button("Download \(SystemLanguageSupport.languageDisplayName(selected))") {
+                install(selected)
+              }
+            }
+            Menu("Download a Speech Language", systemImage: "arrow.down.circle") {
+              ForEach(catalog.downloads, id: \.self) { id in
+                Button(SystemLanguageSupport.languageDisplayName(id)) { install(id) }
+              }
+            }
+          }
+          if let installError { Text(installError).foregroundStyle(.red) }
+        }
+      }
+    }
+    .task(id: [allowServer, usesProvider, phase == .active]) {
+      guard !usesProvider, phase == .active else { return }
+      catalog = nil
+      let loaded = await SpeechLanguages.load(allowServer: allowServer)
+      if !Task.isCancelled { catalog = loaded }
+    }
+    .onChange(of: (usesProvider && detectLanguage || options.contains(selected)) && installing == nil,
+              initial: true) { _, value in ready.wrappedValue = value }
+  }
+
+  @available(iOS 26, *)
+  private func install(_ id: String) {
+    installing = id
+    installError = nil
+    Task {
+      defer { installing = nil }
+      do {
+        try await SpeechLanguages.install(id)
+        catalog = await SpeechLanguages.load(allowServer: allowServer)
+        if !usesProvider { language = id }
+      } catch {
+        installError = error.localizedDescription
+      }
+    }
+  }
+}
+
+extension AppStore {
+  var transcriptionProviders: [OpenAIEndpoint] {
+    settings.openAIEndpoints.filter {
+      !$0.transcriptionModels(endpointModelDescriptors[$0.id] ?? []).isEmpty
     }
   }
 
-  private var speechRecognitionLocaleIdentifiers: [String] {
-    SystemLanguageSupport.sortedLanguageIdentifiers(
-      SystemLanguageSupport.speechRecognitionLocaleIdentifiers + [language])
-  }
-
-  private var speechRecognitionPrimaryLanguages: [String] {
-    let primaries = Set(
-      speechRecognitionLocaleIdentifiers.compactMap {
-        SystemLanguageSupport.primaryLanguageCode($0)
-      })
-    return Array(primaries).sorted {
-      SystemLanguageSupport.primaryLanguageDisplayName($0)
-        .localizedCaseInsensitiveCompare(SystemLanguageSupport.primaryLanguageDisplayName($1))
-        == .orderedAscending
-    }
-  }
-
-  private func speechRecognitionVariants(forPrimary primary: String) -> [String] {
-    speechRecognitionLocaleIdentifiers
-      .filter { SystemLanguageSupport.primaryLanguageCode($0) == primary }
-      .sorted {
-        SystemLanguageSupport.variantDisplayName($0)
-          .localizedCaseInsensitiveCompare(SystemLanguageSupport.variantDisplayName($1))
-          == .orderedAscending
-      }
-  }
-
-  private var speechRecognitionPrimaryLanguageBinding: Binding<String> {
-    Binding(
-      get: { SystemLanguageSupport.primaryLanguageCode(language) ?? language },
-      set: { newPrimary in
-        let variants = speechRecognitionVariants(forPrimary: newPrimary)
-        if variants.contains(SystemLanguageSupport.canonicalLanguageIdentifier(language)) { return }
-        language = variants.first ?? newPrimary
-      }
-    )
+  func selectTranscriptionProvider(_ id: UUID?) {
+    guard settings.transcriptionEndpointID != id else { return }
+    settings.transcriptionEndpointID = id
+    let endpoint = transcriptionProviders.first { $0.id == id }
+    settings.transcriptionModel = endpoint.flatMap {
+      $0.transcriptionModels(endpointModelDescriptors[$0.id] ?? []).first
+    } ?? ""
+    if id != nil { settings.conversation.backgroundVoiceListeningEnabled = false }
   }
 }
 
@@ -85,11 +136,13 @@ struct SpeechProviderPicker: View {
   let offline: Bool
 
   var body: some View {
-    Picker("Audio Provider", selection: $selection) {
+    Picker("Speech to Text", selection: $selection) {
       Text("Apple Speech").tag(Optional<UUID>.none)
-      ForEach(endpoints.filter { $0.isEnabled && $0.kind == .openAICompatible }) { endpoint in
-        Text(endpoint.displayName).tag(Optional(endpoint.id))
-          .disabled(offline)
+      if let selection, !endpoints.contains(where: { $0.id == selection }) {
+        Text("Unavailable provider").tag(Optional(selection)).disabled(true)
+      }
+      ForEach(endpoints) { endpoint in
+        Text(endpoint.displayName).tag(Optional(endpoint.id)).disabled(offline)
       }
     }
   }
@@ -121,6 +174,11 @@ struct VoiceInputOptions: View {
   @State var backend: LiveSpeechRecognitionBackend
   @State var provider: UUID? = nil
   @State var allowServer: Bool
+  @State var detectLanguage: Bool
+  @State var refine: Bool
+  @State var target: String
+  @State var vocabulary: String
+  @State private var ready = false
 
   private var recording: Bool {
     session.state == .listening || session.state == .requestingPermission
@@ -140,19 +198,21 @@ struct VoiceInputOptions: View {
         if !session.transcript.isEmpty {
           Section("Transcript") {
             Text(session.transcript).textSelection(.enabled)
+            if !session.processedTranscript.isEmpty {
+              Text(session.processedTranscript).textSelection(.enabled).foregroundStyle(.secondary)
+            }
           }
         }
-        Section {
-          SpeechInputPickers(language: $language, backend: $backend, usesProvider: provider != nil)
-        } footer: {
-          if hasChatOverride {
-            Text("This chat has its own language for voice input and spoken replies.")
-          } else if provider == nil && backend == .nativeIOSSpeechTranscriber {
-            Text("If Live is unavailable, transcription starts after you finish speaking.")
-          }
+        SpeechInputPickers(
+          language: $language, backend: $backend, usesProvider: provider != nil,
+          allowServer: allowServer && !store.settings.isOffline, offline: store.settings.isOffline,
+          detectLanguage: $detectLanguage, ready: $ready)
+        if hasChatOverride {
+          Text("This chat has its own language for voice input and spoken replies.")
+            .font(.caption).foregroundStyle(.secondary)
         }
-        Section("Recordings and imported audio") {
-          SpeechProviderPicker(endpoints: store.settings.openAIEndpoints, selection: $provider,
+        Section("Voice and imported audio") {
+          SpeechProviderPicker(endpoints: store.transcriptionProviders, selection: $provider,
             offline: store.settings.isOffline)
           if provider == nil {
             AppleServerOption(allowed: $allowServer, offline: store.settings.isOffline)
@@ -161,12 +221,16 @@ struct VoiceInputOptions: View {
               .font(.caption).foregroundStyle(.secondary)
           }
         }
+        Section("Voice processing") {
+          VoiceProcessingOptions(refine: $refine, target: $target, vocabulary: $vocabulary)
+        }
         Section {
           Button(saveTitle) {
             apply()
             dismiss()
           }
-          .disabled(session.isTranscribing || (store.settings.isOffline && provider != nil))
+          .disabled(!ready || session.isTranscribing || (provider != nil &&
+            (store.settings.isOffline || !store.transcriptionProviders.contains { $0.id == provider })))
         } footer: {
           if recording {
             Text("Restarting discards this recording. Cancel to keep listening.")
@@ -193,9 +257,32 @@ struct VoiceInputOptions: View {
     if backend != .nativeIOSSpeechTranscriber || provider != nil {
       store.settings.conversation.backgroundVoiceListeningEnabled = false
     }
-    store.settings.transcriptionEndpointID = provider
+    store.selectTranscriptionProvider(provider)
+    store.settings.conversation.detectSpeechLanguage = detectLanguage
+    store.settings.conversation.refineSpeech = refine
+    store.settings.conversation.speechTranslationTarget = target
+    store.settings.conversation.speechVocabulary = vocabulary
     store.settings.allowAppleServerTranscription = allowServer
     store.saveSettings()
     if recording || session.state.isError { session.restartRecording() }
+  }
+}
+
+struct VoiceProcessingOptions: View {
+  @Binding var refine: Bool
+  @Binding var target: String
+  @Binding var vocabulary: String
+
+  var body: some View {
+    Toggle("Correct words using chat context", isOn: $refine)
+    Picker("Translate to", selection: $target) {
+      Text("Off").tag("")
+      ForEach(SpeechLanguages.providerLanguages, id: \.self) { code in
+        Text(SystemLanguageSupport.primaryLanguageDisplayName(code)).tag(code)
+      }
+    }
+    TextField("Preferred languages, names and terms", text: $vocabulary, axis: .vertical)
+    Text("Hints go to your transcription provider. Translation and correction send partial transcripts and hints to the Voice agent or current chat model. Correction includes recent messages. If processing fails, the original text is used.")
+      .font(.caption).foregroundStyle(.secondary)
   }
 }
