@@ -232,6 +232,7 @@ struct Editor: View {
           if preview { rendered }
         }
         .textZoom(zoom)
+        if preview { chapterBar }
         if markdown && editing && !preview {
           MarkdownTools(selection: selection, pickPage: { browse(.pages, insert: true) }).disabled(saving)
         }
@@ -337,6 +338,32 @@ struct Editor: View {
           return .handled
         })
     }
+  }
+
+  @ViewBuilder private var chapterBar: some View {
+    let chapters = book.chapters
+    if let index = chapters.firstIndex(where: { $0.target.path == pagePath }) {
+      HStack {
+        chapterButton(chapters, index - 1, previous: true)
+        Button { browse(.pages) } label: {
+          VStack(spacing: 2) {
+            Text(verbatim: chapters[index].title).font(.subheadline.bold()).lineLimit(1)
+            Text("\(index + 1) of \(chapters.count)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+          }.frame(maxWidth: .infinity, minHeight: 44)
+        }
+        chapterButton(chapters, index + 1, previous: false)
+      }.padding(.horizontal, 8).background(.bar).disabled(saving)
+    }
+  }
+
+  private func chapterButton(_ list: [MarkdownPage.Link], _ index: Int, previous: Bool) -> some View {
+    Button {
+      let target = list[index].target
+      follow(BookLocation(path: target.path, anchor: target.anchor))
+    } label: {
+      Label(previous ? "Previous chapter" : "Next chapter", systemImage: previous ? "chevron.left" : "chevron.right")
+        .labelStyle(.iconOnly).frame(width: 44, height: 44).contentShape(Rectangle())
+    }.disabled(!list.indices.contains(index))
   }
 
   private func browse(_ tab: BookBrowser.Tab, insert: Bool = false) {

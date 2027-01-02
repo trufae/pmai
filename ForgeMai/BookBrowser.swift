@@ -174,6 +174,7 @@ struct ProjectDocuments: View {
   @State private var book = BookIndex()
   @State private var connection: WorkspaceConnection?
   @State private var selected: BookLocation?
+  @State private var creating = false
   @State private var failure = ""
 
   var body: some View {
@@ -199,7 +200,17 @@ struct ProjectDocuments: View {
       }
       .toolbar {
         ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
-        ToolbarItem(placement: .topBarTrailing) { TerminalLink(project: project, checkout: project.cwd) }
+        ToolbarItemGroup(placement: .topBarTrailing) {
+          if book.writable {
+            Button("New Markdown page", systemImage: "plus") { creating = true }
+          }
+          TerminalLink(project: project, checkout: project.cwd)
+        }
+      }
+    }
+    .sheet(isPresented: $creating) {
+      if let connection {
+        NewBookPage(project: project, book: book, connection: connection) { selected = BookLocation(path: $0) }
       }
     }
     .task {
@@ -208,5 +219,78 @@ struct ProjectDocuments: View {
       catch { failure = error.localizedDescription }
     }
     .onDisappear { if let connection { Task { await connection.close() } } }
+  }
+}
+
+private struct NewBookPage: View {
+  let project: Project
+  let book: BookIndex
+  let connection: WorkspaceConnection
+  let open: (String) -> Void
+  @Environment(Desk.self) private var desk
+  @Environment(\.dismiss) private var dismiss
+  @State private var path = ""
+  @State private var title = ""
+  @State private var append = false
+  @State private var saving = false
+  @State private var created = false
+  @State private var failure = ""
+
+  var body: some View {
+    NavigationStack {
+      Form {
+        Section("Page") {
+          TextField("Title", text: $title)
+          TextField("Path from project root", text: $path)
+            .autocorrectionDisabled().textInputAutocapitalization(.never)
+          if let summary = book.summary {
+            Toggle("Append chapter to \(summary)", isOn: $append)
+          }
+        }.disabled(created)
+        if !failure.isEmpty {
+          Text(failure).foregroundStyle(.red)
+          if created { Button("Open without adding to book") { finish() } }
+        }
+      }
+      .navigationTitle("New Markdown page").navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+        ToolbarItem(placement: .confirmationAction) {
+          Button(created ? "Retry" : "Create") { Task { await save() } }
+            .disabled(path.isEmpty || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+      }
+      .disabled(saving).interactiveDismissDisabled(saving)
+      .onAppear {
+        if let summary = book.summary, let slash = summary.lastIndex(of: "/") {
+          path = String(summary[...slash])
+        }
+      }
+    }
+  }
+
+  private func finish() {
+    dismiss()
+    open(path)
+  }
+
+  private func save() async {
+    guard !saving else { return }
+    saving = true
+    defer { saving = false }
+    do {
+      if !created {
+        try await book.create(path, title: title, connection: connection, root: project.cwd)
+        created = true
+        desk.recent.invalidate(project)
+      }
+      if append {
+        try await book.appendChapter(path, title: title, connection: connection, root: project.cwd)
+        desk.recent.invalidate(project)
+      }
+      finish()
+    } catch {
+      failure = (created ? "Page created. Couldn’t update the book. " : "") + error.localizedDescription
+    }
   }
 }

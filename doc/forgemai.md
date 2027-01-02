@@ -631,9 +631,32 @@ Tap **…** next to the filename for **Edit**, **AI assistance** and
 **Ask pmai**. File extensions select syntax colors for source, configuration,
 markup and diff files. After editing, open **…** to **Save** to the host
 or **Discard changes**. Discarding requires confirmation.
-Markdown opens rendered. Choose **Source** or **Preview** from the same
-menu to switch views, including unsaved edits. Opening a line from a diff
-takes you to the source.
+### Write Markdown and edit books
+
+Open **Project details → Markdown documents** for the linked checkout. README,
+AGENTS.md and the book summary appear first. Tap **+** to create a page in an
+existing folder. To add a top-level chapter, enable **Append chapter**. To nest
+or reorder chapters, edit the summary directly. Saving changes the working tree.
+Review the diff in **Code → Changes** before committing.
+
+Markdown files also open directly from **Code → Files**. Tap the pencil to
+write and the eye to preview your draft. Select text and use the scrolling
+format bar to style it. Tap the book icon to insert a relative page link.
+Tap the checkmark to save. Opening a line from a diff shows the source.
+
+The list button opens three views.
+
+- **Pages** follows the nested links in mdBook’s `src/SUMMARY.md` or another
+  `SUMMARY.md`. Use the arrows under a chapter to read in order.
+- **Sections** jumps to a heading in your draft or preview.
+- **Links** shows local Markdown links and scans the checkout for pages
+  linking here. Tap a backlink to open its source line. Refresh the index
+  after external edits.
+
+The index skips hidden paths, symbolic links and common build and dependency
+folders. It covers up to 1,500 directories and 2,000 pages. The editor and
+backlink scan use UTF-8 files up to 512 KiB. Large or unreadable files
+can leave backlinks incomplete.
 
 ## Modules
 

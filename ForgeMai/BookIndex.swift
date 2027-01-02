@@ -25,6 +25,36 @@ import Observation
     if !paths.contains(path) { paths.append(path) }
   }
 
+  func create(_ path: String, title: String, connection: WorkspaceConnection, root: String) async throws {
+    guard writable, MarkdownPage.isPage(path), !path.contains("\\"), !path.contains(":"),
+      !path.split(separator: "/", omittingEmptySubsequences: false).contains(where: { $0 == "." || $0 == ".." || $0.isEmpty }),
+      let file = RemoteWorkspacePath.resolve(path, relativeTo: root) else {
+      throw WorkspaceFileError("Choose a Markdown filename relative to the project folder.")
+    }
+    let body = "# \(title)\n\n"
+    try await connection.write(file, data: Data(body.utf8), overwrite: false)
+    saved(path, text: body)
+  }
+
+  func appendChapter(_ path: String, title: String, connection: WorkspaceConnection, root: String) async throws {
+    guard let summary, let file = RemoteWorkspacePath.resolve(summary, relativeTo: root) else {
+      throw WorkspaceFileError("No book summary found.")
+    }
+    let (source, version) = try await CodingWorkspace.open(file, on: connection)
+    if MarkdownPage(path: summary, text: source).links.contains(where: { $0.target.path == path }) {
+      saved(summary, text: source)
+      return
+    }
+    let label = title.replacingOccurrences(of: "\\", with: "\\\\")
+      .replacingOccurrences(of: "[", with: "\\[").replacingOccurrences(of: "]", with: "\\]")
+    let eol = source.contains("\r\n") ? "\r\n" : "\n"
+    let separator = source.isEmpty || source.last?.isNewline == true ? "" : eol
+    let link = MarkdownPage.destination(to: path, from: summary)
+    let updated = source + separator + "* [\(label)](\(link))" + eol
+    try await connection.write(file, data: Data(updated.utf8), expectedVersion: version)
+    saved(summary, text: updated)
+  }
+
   func refresh() {
     paths.removeAll()
     pages.removeAll()
