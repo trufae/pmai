@@ -115,11 +115,20 @@ extension ModelDescriptor {
       let supported = capabilityObject["image_input"]?.objectValue?["supported"]?.boolValue {
       model.inputModalities = supported ? ["text", "image"] : ["text"]
     }
-    if supports(["audio", "audio_input", "transcription", "speech-to-text"])
+    let basename = id.lowercased().split(separator: "/").last ?? ""
+    if supports(["transcription", "speech-to-text", "stt", "asr"])
+      || basename.hasPrefix("whisper-") || basename.hasSuffix("-transcribe") {
+      model.capabilities.insert(.transcription)
+    }
+    if supports(["tts", "speech", "text-to-speech"])
+      || basename.hasPrefix("tts-") || basename.hasSuffix("-tts") {
+      model.capabilities.insert(.speechSynthesis)
+    }
+    if supports(["audio", "audio_input"]) || model.capabilities.contains(.transcription)
       || model.inputModalities?.contains("audio") == true {
       model.capabilities.insert(.audioInput)
     }
-    if supports(["tts", "audio_output", "speech", "text-to-speech"])
+    if supports(["audio_output"]) || model.capabilities.contains(.speechSynthesis)
       || model.outputModalities?.contains("audio") == true {
       model.capabilities.insert(.audioOutput)
     }

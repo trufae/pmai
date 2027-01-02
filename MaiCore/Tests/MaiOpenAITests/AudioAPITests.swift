@@ -71,6 +71,7 @@ func providerAudioTranscription() async throws {
       contentType: #require(request.value(forHTTPHeaderField: "Content-Type")))
     #expect(form.field("model") == "whisper-large-v3-turbo")
     #expect(form.field("language") == "es")
+    #expect(form.field("prompt") == "PocketMai, català")
     #expect(form.parts.first { $0.name == "file" }?.data == audio)
     return try httpResponse(
       request, status: 200, contentType: "application/json", body: #"{"text":"¿Qué es esto?"}"#)
@@ -81,7 +82,8 @@ func providerAudioTranscription() async throws {
     session: stubSession())
   #expect(
     try await provider.transcribeAudio(
-      audio: audio, filename: "note.wav", model: "whisper-large-v3-turbo", language: "es")
+      audio: audio, filename: "note.wav", model: "whisper-large-v3-turbo", language: "es",
+      prompt: "PocketMai, català")
       == "¿Qué es esto?")
 }
 

@@ -179,14 +179,14 @@ public final class OpenAICompatibleProvider: StoredChatCompletionProvider, @unch
       guard let object = value.objectValue, var model = ModelDescriptor.catalogEntry(object) else { return nil }
       model.pricing = configuration.modelPricing[model.id] ?? model.pricing
       if OpenAISpeech.isDirectEndpoint(configuration.baseURL), OpenAISpeech.models.contains(model.id) {
-        model.capabilities.insert(.audioOutput)
+        model.capabilities.formUnion([.audioOutput, .speechSynthesis])
         model.voices = OpenAISpeech.voices(for: model.id)
       } else if GroqSpeech.isDirectEndpoint(configuration.baseURL) {
         if GroqSpeech.speechModels.contains(model.id) {
-          model.capabilities.insert(.audioOutput)
+          model.capabilities.formUnion([.audioOutput, .speechSynthesis])
           model.voices = GroqSpeech.voices(for: model.id)
         } else if GroqSpeech.transcriptionModels.contains(model.id) {
-          model.capabilities.insert(.audioInput)
+          model.capabilities.formUnion([.audioInput, .transcription])
         }
       }
       return model
@@ -353,7 +353,7 @@ public final class OpenAICompatibleProvider: StoredChatCompletionProvider, @unch
 
   /// Shares the configured credentials, custom headers and redirect policy with chat.
   public func transcribeAudio(
-    audio: Data, filename: String, model: String, language: String? = nil,
+    audio: Data, filename: String, model: String, language: String? = nil, prompt: String? = nil,
     contentType: String = "application/octet-stream"
   ) async throws -> String {
     var parts = [
@@ -363,6 +363,9 @@ public final class OpenAICompatibleProvider: StoredChatCompletionProvider, @unch
     ]
     if let language, !language.isEmpty {
       parts.append(.init(name: "language", data: Data(language.utf8)))
+    }
+    if let prompt, !prompt.isEmpty {
+      parts.append(.init(name: "prompt", data: Data(prompt.utf8)))
     }
     let boundary = "pmai-\(UUID().uuidString)"
     let response = try await audioRequest(

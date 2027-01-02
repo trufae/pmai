@@ -40,6 +40,9 @@ public struct ProviderCapabilities: OptionSet, Codable, Hashable, Sendable {
   public static let thinkingBudget = ProviderCapabilities(rawValue: 1 << 12)
   /// Can classify effort by itself or alongside a tool decision.
   package static let effortDecision = ProviderCapabilities(rawValue: 1 << 13)
+  /// Dedicated speech endpoints, independent of chat audio modalities.
+  public static let transcription = ProviderCapabilities(rawValue: 1 << 14)
+  public static let speechSynthesis = ProviderCapabilities(rawValue: 1 << 15)
 }
 
 public struct ProviderDescriptor: Codable, Equatable, Sendable {
