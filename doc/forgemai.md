@@ -298,8 +298,8 @@ The label list is cached for ten minutes. Pull down to refresh sooner.
 Choose **Repository → … → Milestones** and tap a milestone to browse its
 issues and pull requests, including closed and merged items. Tap a result
 to open it. Use the pencil to edit the milestone or **+** in the list to
-create one. The description expands as you type. Tap the eye to preview
-Markdown and the pencil to return to editing.
+create one. Tap the diagonal arrows beside the description for more room,
+Markdown preview and AI assistance.
 
 Open milestones appear newest first by default. Switch to **Closed**
 or **All**, sort by name or due date, or search across pages. Touch and
@@ -355,9 +355,16 @@ On an open GitHub PR, tap **Apply suggestion** under an inline comment in
 ForgeMai only offers suggestions on the current revision and refreshes the
 PR after the commit.
 
-Tap **Edit** beside a description or comment to switch between source and
-preview. Server permissions determine which edits you can save. Read-only
-entries offer **Source**.
+Tap **Edit** beside a description or comment. Switch between **Write**
+and **Preview** by tapping or swiping. Drag down in the text or tap the
+keyboard icon to hide the keyboard. Pinch to change the text size.
+Server permissions determine which edits you can save. Read-only entries
+offer **Source**.
+
+Tap the diagonal arrows beside a comment or review draft to expand it.
+**Done** returns to the same draft. Use the send arrow or **Submit review**
+to publish it. Long chat messages also show the expand button above the
+left-hand control.
 
 Choose **Diff** to see additions in green and removals in red. A stronger tint
 marks the words and characters that changed within a line. Filter files, collapse

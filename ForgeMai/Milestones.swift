@@ -315,7 +315,6 @@ private struct MilestoneEditor: View {
   @Environment(\.dismiss) private var dismiss
   @State private var title: String
   @State private var description: String
-  @State private var preview = false
   @State private var due: Date
   @State private var dated: Bool
   @State private var closed: Bool
@@ -338,21 +337,10 @@ private struct MilestoneEditor: View {
     NavigationStack {
       Form {
         TextField("Title", text: $title)
-        HStack(alignment: .top, spacing: 14) {
-          if preview && !description.isEmpty {
-            MarkdownBody(text: description.visibleMarkdown, size: 16).frame(maxWidth: .infinity, alignment: .leading)
-          } else {
-            TextField("Description", text: $description, axis: .vertical)
-              .lineLimit(1...8)
-          }
-          if !description.isEmpty {
-            Button(preview ? "Edit description" : "Preview description", systemImage: preview ? "pencil" : "eye") {
-              preview.toggle()
-            }.buttonStyle(.borderless)
-          }
-          EditorAI(project: project, field: "Description", text: $description)
+        HStack(alignment: .top) {
+          TextField("Description", text: $description, axis: .vertical).lineLimit(1...8)
+          ExpandDraft(project: project, title: "Description", text: $description)
         }
-        .labelStyle(.iconOnly)
         Toggle("Due date", isOn: $dated)
         if dated {
           DatePicker("Due", selection: $due, displayedComponents: .date)

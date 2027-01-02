@@ -101,8 +101,11 @@ private struct AgentPresetEditor: View {
         Section {
           TextField("Agent name", text: $preset.name)
           if duplicate { Text("Name already in use").foregroundStyle(.red) }
-          TextField("Prompt", text: $preset.prompt, axis: .vertical)
-            .lineLimit(4...12).autocorrectionDisabled()
+          HStack(alignment: .top) {
+            TextField("Prompt", text: $preset.prompt, axis: .vertical)
+              .lineLimit(4...12).autocorrectionDisabled()
+            ExpandDraft(project: project, title: "Prompt", text: $preset.prompt)
+          }
           Menu("Use a prompt", systemImage: "text.badge.plus") {
             ForEach(Shortcut.allCases.filter { $0 != .ask }) { action in
               Button(action.rawValue) { preset.prompt = action.prompt }

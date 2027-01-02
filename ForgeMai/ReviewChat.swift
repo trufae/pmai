@@ -45,29 +45,30 @@ struct ReviewChatBar: View {
 
   var body: some View {
     HStack(alignment: .bottom, spacing: 8) {
-      Menu {
-        if !project.hostName.isEmpty {
-          Section("Start with agent") {
-            ForEach(desk.agentPresets) { preset in
-              Button(preset.name, systemImage: "play") { start(preset) }
+      ComposerField(project: project, title: "Question",
+        placeholder: context.hasPrefix("commit/") ? "Ask about this commit" : "Ask about this PR",
+        text: $prompt.text, focused: $focused) {
+        Menu {
+          if !project.hostName.isEmpty {
+            Section("Start with agent") {
+              ForEach(desk.agentPresets) { preset in
+                Button(preset.name, systemImage: "play") { start(preset) }
+              }
             }
           }
-        }
-        Section("Insert prompt") {
-          ForEach([Shortcut.review, .plan, .discuss, .simplify, .explain]) { action in
-            Button(action.rawValue) { prompt.insert(action.prompt) }
+          Section("Insert prompt") {
+            ForEach([Shortcut.review, .plan, .discuss, .simplify, .explain]) { action in
+              Button(action.rawValue) { prompt.insert(action.prompt) }
+            }
+            ForEach(desk.prompts.keys.sorted(), id: \.self) { key in
+              Button("/" + key) { if let text = desk.prompts[key] { prompt.insert(text) } }
+            }
           }
-          ForEach(desk.prompts.keys.sorted(), id: \.self) { key in
-            Button("/" + key) { if let text = desk.prompts[key] { prompt.insert(text) } }
-          }
+        } label: {
+          Label("Review prompts and agents", systemImage: "sparkles")
+            .labelStyle(.iconOnly).frame(width: 44, height: 44)
         }
-      } label: {
-        Label("Review prompts and agents", systemImage: "sparkles")
-          .labelStyle(.iconOnly).frame(width: 44, height: 44)
       }
-      TextField(context.hasPrefix("commit/") ? "Ask about this commit" : "Ask about this PR",
-        text: $prompt.text, axis: .vertical)
-        .focused($focused).textFieldStyle(.plain).lineLimit(1...8).padding(.vertical, 11)
       Button("Start review chat", systemImage: "arrow.up.circle.fill") { start(nil) }
         .font(.title).labelStyle(.iconOnly).frame(width: 44, height: 44)
         .disabled(prompt.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)

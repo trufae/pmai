@@ -111,6 +111,29 @@ struct ExpandDraft: View {
   }
 }
 
+/// Keep the action on the bottom row and use the space above it for long drafts.
+struct ComposerField<Tools: View>: View {
+  let project: Project
+  let title: String
+  let placeholder: String
+  @Binding var text: String
+  @FocusState.Binding var focused: Bool
+  @ViewBuilder let tools: () -> Tools
+  @State private var tall = false
+
+  var body: some View {
+    HStack(alignment: .bottom, spacing: 8) {
+      VStack(spacing: 0) {
+        ExpandDraft(project: project, title: title, text: $text, visible: tall)
+        tools()
+      }
+      TextField(placeholder, text: $text, axis: .vertical)
+        .focused($focused).textFieldStyle(.plain).lineLimit(1...8).padding(.vertical, 11)
+        .onGeometryChange(for: Bool.self) { $0.size.height >= 88 } action: { tall = $0 }
+    }
+  }
+}
+
 struct CancelEdit: View {
   let changed: Bool
   let close: () -> Void

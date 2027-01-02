@@ -148,20 +148,19 @@ private struct DescriptionEditor: View {
 
   var body: some View {
     NavigationStack {
-      Form {
-        Section {
-          TextField("Description", text: $text, axis: .vertical).lineLimit(3...12)
-          EditorAI(project: project, field: "Project description", text: $text)
-        } footer: {
-          Text(project.repo.isEmpty ? "Saved on this device." : "Updates the repository description on \(project.kind.rawValue).")
-        }
-        if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
+      VStack(spacing: 0) {
+        MarkdownEditor(project: project, title: "Project description", text: $text)
+        Text(project.repo.isEmpty ? "Saved on this device." : "Updates the repository description on \(project.kind.rawValue).")
+          .font(.footnote).foregroundStyle(.secondary).padding(.horizontal)
       }
+      .editorError($failure)
       .navigationTitle("Edit description").navigationBarTitleDisplayMode(.inline).syncing(saving)
       .toolbar {
-        ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+        ToolbarItem(placement: .cancellationAction) {
+          CancelEdit(changed: text != original) { dismiss() }.disabled(saving)
+        }
         ToolbarItem(placement: .confirmationAction) {
-          Button("Save") { Task { await save() } }.disabled(text == original)
+          Button("Save") { Task { await save() } }.disabled(saving || text == original)
         }
       }
       .disabled(saving).interactiveDismissDisabled(saving || text != original)

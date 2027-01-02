@@ -52,10 +52,13 @@ struct PullActions: View {
               Text("Rebase").tag(PullMergeMethod.rebase)
             }.pickerStyle(.segmented).disabled(generating)
             if method == .squash {
-              TextField("Commit message", text: message, axis: .vertical)
-                .lineLimit(2...7).textFieldStyle(.roundedBorder)
-                .focused($editingMergeMessage)
-                .accessibilityLabel("Commit message")
+              HStack(alignment: .top) {
+                TextField("Commit message", text: message, axis: .vertical)
+                  .lineLimit(2...7).textFieldStyle(.roundedBorder)
+                  .focused($editingMergeMessage)
+                  .accessibilityLabel("Commit message")
+                ExpandDraft(project: project, title: "Commit message", text: message).disabled(generating)
+              }
               HStack {
                 CommitMessageAI(project: project, item: item, patch: patch,
                   text: Binding(get: { message.wrappedValue }, set: {

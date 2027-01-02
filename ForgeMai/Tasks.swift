@@ -92,6 +92,7 @@ struct TaskComposer: View {
                   .labelStyle(.titleAndIcon)
               }
               Spacer()
+              ExpandDraft(project: project, title: "Task", text: $prompt)
               EditorAI(project: project, field: "Task", text: $prompt).labelStyle(.iconOnly)
             }.buttonStyle(.borderless)
             TextField("Ask a question or choose a prompt",
@@ -135,7 +136,11 @@ struct TaskComposer: View {
             DisclosureGroup("Custom action") {
               VStack(alignment: .leading) {
                 TextField("Saved prompt", text: $custom, axis: .vertical).lineLimit(2...10)
-                EditorAI(project: project, field: "Saved prompt", text: $custom)
+                HStack {
+                  EditorAI(project: project, field: "Saved prompt", text: $custom)
+                  Spacer()
+                  ExpandDraft(project: project, title: "Saved prompt", text: $custom)
+                }
               }
             }
           }
@@ -989,15 +994,16 @@ private struct ChatInput: View {
           .buttonStyle(.bordered)
       }
       HStack(alignment: .bottom, spacing: 8) {
-        if let settings, !project.hostName.isEmpty {
-          Button("Provider, model and effort", systemImage: "slider.horizontal.3", action: settings)
-            .labelStyle(.iconOnly).frame(width: 44, height: 44)
-        } else {
-          EditorAI(project: project, field: "Chat message", text: $text)
-            .labelStyle(.iconOnly).frame(width: 44, height: 44)
+        ComposerField(project: project, title: "Chat message",
+          placeholder: settings == nil ? "Follow up with pmai" : "New conversation", text: $text, focused: $focused) {
+          if let settings, !project.hostName.isEmpty {
+            Button("Provider, model and effort", systemImage: "slider.horizontal.3", action: settings)
+              .labelStyle(.iconOnly).frame(width: 44, height: 44)
+          } else {
+            EditorAI(project: project, field: "Chat message", text: $text)
+              .labelStyle(.iconOnly).frame(width: 44, height: 44)
+          }
         }
-        TextField(settings == nil ? "Follow up with pmai" : "New conversation", text: $text, axis: .vertical)
-          .focused($focused).textFieldStyle(.plain).lineLimit(1...8).padding(.vertical, 11)
         let typing = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let ready = canSend && typing
         if let activeRun {

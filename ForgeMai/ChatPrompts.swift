@@ -64,31 +64,30 @@ private struct PromptEditor: View {
   @Environment(Desk.self) private var desk
   @Environment(\.dismiss) private var dismiss
 
+  private var changed: Bool { name != original || text != (desk.prompts[original] ?? "") }
+
   private var duplicate: Bool {
     desk.prompts.keys.contains { $0 != original && $0.caseInsensitiveCompare(name) == .orderedSame }
   }
 
   var body: some View {
     NavigationStack {
-      Form {
-        Section {
-          HStack(spacing: 2) {
-            Text("/").foregroundStyle(.secondary)
-            TextField("Prompt name", text: $name)
-              .textInputAutocapitalization(.never).autocorrectionDisabled()
-          }
-        } footer: {
-          Text(duplicate ? "This prompt name is already in use." : "Use letters, numbers, hyphens or underscores.")
-        }
-        Section("Prompt text") {
-          TextField("Instructions to insert", text: $text, axis: .vertical)
-            .lineLimit(5...16).autocorrectionDisabled()
-        }
+      VStack(spacing: 0) {
+        HStack(spacing: 2) {
+          Text("/").foregroundStyle(.secondary)
+          TextField("Prompt name", text: $name)
+            .textInputAutocapitalization(.never).autocorrectionDisabled()
+        }.padding(.horizontal).frame(minHeight: 44)
+        Text(duplicate ? "This prompt name is already in use." : "Use letters, numbers, hyphens or underscores.")
+          .font(.footnote).foregroundStyle(duplicate ? Color.red : Color.secondary)
+          .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal)
+        MarkdownEditor(project: nil, title: "Instructions to insert", text: $text, autofocus: !original.isEmpty)
       }
+      .interactiveDismissDisabled(changed)
       .navigationTitle(original.isEmpty ? "New prompt" : "Edit prompt")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
-        ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+        ToolbarItem(placement: .cancellationAction) { CancelEdit(changed: changed) { dismiss() } }
         ToolbarItem(placement: .confirmationAction) {
           Button("Save") {
             var prompts = desk.prompts
