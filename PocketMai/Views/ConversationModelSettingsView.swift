@@ -94,7 +94,7 @@ struct ConversationModelSettingsView: View {
             .task(id: store.settings.appleServerTranscriptionAllowed) {
               speechLanguages = nil
               _ = await SpeechLanguages.load(allowServer: store.settings.appleServerTranscriptionAllowed) {
-                speechLanguages = $0
+                if !Task.isCancelled { speechLanguages = $0 }
               }
             }
           }

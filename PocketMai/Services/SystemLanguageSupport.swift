@@ -174,9 +174,19 @@ struct SpeechLanguages: Sendable {
   // immediately and stop waiting even if a service ignores cancellation.
   @MainActor
   static func load(
-    allowServer: Bool, update: (Self) -> Void
+    allowServer: Bool, selected: String? = nil, update: @MainActor (Self) -> Void
   ) async -> Bool {
-    var sources: [@Sendable () async -> Self] = [{ await legacyLanguages(allowServer: allowServer) }]
+    let cached = SystemLanguageSupport.speechRecognitionLocaleIdentifiers
+    let preferred = allowServer ? nil : SystemLanguageSupport.normalizedLanguageIdentifier(selected)
+    var sources: [@Sendable () async -> Self] = []
+    if let preferred {
+      // The current offline language should never queue behind unrelated locales.
+      sources.append { await legacyLanguages([preferred], allowServer: false) }
+    }
+    sources.append {
+      let identifiers = cached.isEmpty ? await supportedIdentifiers() : cached
+      return await legacyLanguages(identifiers.filter { $0 != preferred }, allowServer: allowServer)
+    }
     if #available(iOS 26, *) {
       sources.append {
         guard SpeechTranscriber.isAvailable else {
@@ -195,10 +205,9 @@ struct SpeechLanguages: Sendable {
     return await collect(sources, update: update)
   }
 
-  @MainActor
   static func collect(
     _ sources: [@Sendable () async -> Self], timeout: Duration = .seconds(5),
-    update: (Self) -> Void
+    update: @MainActor (Self) -> Void
   ) async -> Bool {
     let (results, continuation) = AsyncStream<Self>.makeStream()
     let workers = sources.map { source in
@@ -222,29 +231,47 @@ struct SpeechLanguages: Sendable {
       guard !Task.isCancelled else { return false }
       catalog = Self(installed: catalog.live + result.live,
         supported: catalog.downloads + result.downloads, legacy: catalog.recorded + result.recorded)
-      update(catalog)
+      await update(catalog)
       remaining -= 1
       if remaining == 0 { return true }
     }
     return false
   }
 
-  private static func legacyLanguages(allowServer: Bool) async -> Self {
-    let legacy: [String] = await withCheckedContinuation { continuation in
+  private static func supportedIdentifiers() async -> [String] {
+    await withCheckedContinuation { continuation in
       DispatchQueue.global(qos: .utility).async {
-        let status = SFSpeechRecognizer.authorizationStatus()
-        guard status == .authorized || status == .notDetermined else {
-          continuation.resume(returning: [])
-          return
-        }
-        continuation.resume(returning: SFSpeechRecognizer.supportedLocales().compactMap { locale in
-          guard let recognizer = SFSpeechRecognizer(locale: locale), recognizer.isAvailable,
-            allowServer || recognizer.supportsOnDeviceRecognition else { return nil }
-          return recognizer.locale.identifier
+        continuation.resume(returning: SFSpeechRecognizer.supportedLocales().map {
+          SystemLanguageSupport.canonicalLanguageIdentifier($0.identifier)
         })
       }
     }
-    return Self(installed: [], supported: [], legacy: legacy)
+  }
+
+  private static func legacyLanguages(_ identifiers: [String], allowServer: Bool) async -> Self {
+    let status = SFSpeechRecognizer.authorizationStatus()
+    guard status == .authorized || status == .notDetermined else {
+      return Self(installed: [], supported: [], legacy: [])
+    }
+    // Server mode only needs Apple's supported list. Recording checks current
+    // service availability for the chosen locale before capturing any audio.
+    if allowServer { return Self(installed: [], supported: [], legacy: identifiers) }
+
+    var offline: [String] = []
+    for id in identifiers {
+      // Dismissing Voice Input or enabling server mode stops further probes.
+      guard !Task.isCancelled else { break }
+      let available: String? = await withCheckedContinuation { continuation in
+        DispatchQueue.global(qos: .utility).async {
+          guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: id)),
+            recognizer.isAvailable, recognizer.supportsOnDeviceRecognition
+          else { return continuation.resume(returning: nil) }
+          continuation.resume(returning: recognizer.locale.identifier)
+        }
+      }
+      if let available { offline.append(available) }
+    }
+    return Self(installed: [], supported: [], legacy: offline)
   }
 
   @available(iOS 26, *)

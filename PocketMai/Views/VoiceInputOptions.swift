@@ -111,7 +111,9 @@ struct SpeechInputPickers: View {
       guard !usesProvider, phase == .active, installing == nil else { return }
       lookup = .checking
       catalog = nil
-      let complete = await SpeechLanguages.load(allowServer: allowServer) { catalog = $0 }
+      let complete = await SpeechLanguages.load(allowServer: allowServer, selected: selected) {
+        if !Task.isCancelled { catalog = $0 }
+      }
       if !Task.isCancelled { lookup = complete ? .complete : .timedOut }
     }
     .onChange(of: canSave, initial: true) { _, value in ready.wrappedValue = value }
