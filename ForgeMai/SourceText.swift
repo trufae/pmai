@@ -9,6 +9,7 @@ struct SourceText: UIViewRepresentable {
   let editing: Bool
   let line: Int?
   let wraps: Bool
+  var selection: MarkdownSelection? = nil
 
   func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -28,11 +29,12 @@ struct SourceText: UIViewRepresentable {
     view.smartQuotesType = .no
     view.smartDashesType = .no
     view.smartInsertDeleteType = .no
-    view.spellCheckingType = .no
+    view.spellCheckingType = selection == nil ? .no : .yes
+    selection?.view = view
     view.isFindInteractionEnabled = true
     view.contentInsetAdjustmentBehavior = .always
     view.keyboardDismissMode = .interactive
-    view.textContainerInset = UIEdgeInsets(top: 12, left: 48, bottom: 20, right: 8)
+    view.textContainerInset = UIEdgeInsets(top: 12, left: selection == nil ? 48 : 10, bottom: 20, right: 8)
     view.text = text
     view.delegate = context.coordinator
     context.coordinator.paint(view)
@@ -108,13 +110,13 @@ struct SourceText: UIViewRepresentable {
       syntax.color(storage)
       storage.endEditing()
       view.typingAttributes = base
-      (view as? NumberedTextView)?.updateLines()
+      if parent.selection == nil { (view as? NumberedTextView)?.updateLines() }
     }
   }
 }
 
 private final class NumberedTextView: UITextView {
-  private var starts = [0]
+  private var starts: [Int] = []
   private var numbers: [UILabel] = []
 
   func updateLines() {
@@ -130,6 +132,7 @@ private final class NumberedTextView: UITextView {
 
   override func layoutSubviews() {
     super.layoutSubviews()
+    guard !starts.isEmpty else { return }
     let inset = textContainerInset
     let visible = bounds.offsetBy(dx: -inset.left, dy: -inset.top)
     let glyphs = layoutManager.glyphRange(forBoundingRect: visible, in: textContainer)

@@ -1,6 +1,7 @@
 import MaiACP
 import MaiCoding
 import MaiForge
+import MaiMarkdown
 import MaiStandardTools
 import MaiUI
 import MaiTerminalUI
@@ -200,9 +201,8 @@ struct Editor: View {
   @State private var version: String?
   @State private var editing = false
   @State private var preview = false
-  private var markdown: Bool {
-    ["md", "mdx", "markdown", "mdown"].contains((path as NSString).pathExtension.lowercased())
-  }
+  @State private var selection = MarkdownSelection()
+  private var markdown: Bool { MarkdownPage.isPage(path) }
   @State private var saving = false
   @State private var failure = ""
   @State private var discard = false
@@ -218,24 +218,38 @@ struct Editor: View {
       if version != nil || dirty {
         ZStack {
           SourceText(text: $text, path: path, size: zoom.size, editing: editing && !saving && !preview,
-            line: line, wraps: wrapFiles)
+            line: line, wraps: markdown || wrapFiles, selection: markdown ? selection : nil)
             .ignoresSafeArea(.container, edges: .vertical)
             .opacity(preview ? 0 : 1).allowsHitTesting(!preview).accessibilityHidden(preview)
           if preview { MarkdownFilePreview(text: text.visibleMarkdown, size: zoom.size) }
         }
         .textZoom(zoom)
+        if markdown && editing && !preview { MarkdownTools(selection: selection).disabled(saving) }
       } else if failure.isEmpty { Color.clear.syncing(!offline) }
     }
     .navigationTitle((path as NSString).lastPathComponent).navigationBarTitleDisplayMode(.inline)
     .toolbarBackground(.ultraThinMaterial, for: .navigationBar, .tabBar)
     .toolbarBackground(.visible, for: .navigationBar, .tabBar)
+    .toolbar(markdown ? .hidden : .automatic, for: .tabBar)
     .workspaceSwipes(.code, enabled: wrapFiles && !editing && !preview)
     .navigationBarBackButtonHidden(dirty || saving)
     .toolbar {
       if version != nil || dirty {
+        if markdown {
+          ToolbarItemGroup(placement: .topBarTrailing) {
+            if dirty {
+              Button("Save", systemImage: "checkmark") { save() }.disabled(saving || version == nil)
+            }
+            Button(preview ? (writable ? "Write" : "Source") : "Preview",
+              systemImage: preview ? (writable ? "pencil" : "chevron.left.forwardslash.chevron.right") : "eye") {
+              preview.toggle()
+              editing = !preview && writable && version != nil
+            }.disabled(saving)
+          }
+        }
         ToolbarItem(placement: .topBarTrailing) {
           Menu {
-            if writable && version != nil {
+            if writable && version != nil && !markdown {
               if dirty { Button("Save", systemImage: "checkmark") { save() } }
               if !dirty || !editing {
                 Button(editing ? "Done" : "Edit", systemImage: editing ? "checkmark" : "pencil") {
@@ -244,10 +258,12 @@ struct Editor: View {
                 }
               }
             }
-            if markdown {
-              Button(preview ? "Source" : "Preview", systemImage: preview ? "chevron.left.forwardslash.chevron.right" : "eye") {
-                preview.toggle()
-                editing = false
+            if markdown && !preview {
+              if writable && !editing && version != nil {
+                Button("Write", systemImage: "pencil") { editing = true }
+              }
+              Button("Find", systemImage: "magnifyingglass") {
+                selection.view?.findInteraction?.presentFindNavigator(showingReplace: editing)
               }
             }
             if case .remote = connection { TerminalLink(project: project, checkout: project.cwd) }
@@ -314,6 +330,7 @@ struct Editor: View {
         original = snapshot
         failure = self.version == nil ? "Saved. Reopen to edit again." : ""
         editing = false
+        if markdown { preview = true }
       } catch {
         // A version conflict must reopen the host copy even inside the file cache window.
         desk.recent.invalidate(project)
