@@ -215,18 +215,19 @@ struct TicketDetail: View {
           if let replying {
             ReplyPreview(author: replying.author, text: replying.body) { self.replying = nil }
           }
-          HStack(spacing: 8) {
+          HStack(alignment: .bottom, spacing: 8) {
             if item.board != .pulls || !comment.isEmpty {
-              EditorAI(project: project, field: "Comment", text: $comment).labelStyle(.iconOnly)
+              EditorAI(project: project, field: "Comment", text: $comment)
+                .labelStyle(.iconOnly).frame(width: 44, height: 44)
             }
             TextField("Write a comment", text: $comment, axis: .vertical)
-              .focused($writing).textFieldStyle(.plain).lineLimit(1...8).padding(.vertical, 10)
+              .focused($writing).textFieldStyle(.plain).lineLimit(1...8).padding(.vertical, 11)
             Button("Post comment", systemImage: "arrow.up.circle.fill") { post() }
-              .font(.title).labelStyle(.iconOnly)
+              .font(.title).labelStyle(.iconOnly).frame(width: 44, height: 44)
               .disabled(comment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
           }
           .disabled(sending)
-          .padding(.leading, 14).padding(.trailing, 8).frame(minHeight: 48)
+          .padding(.horizontal, 4).padding(.vertical, 2)
           .floatingSurface().padding(.horizontal, 12).padding(.vertical, 6)
         }
       }
