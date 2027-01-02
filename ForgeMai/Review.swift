@@ -179,6 +179,8 @@ struct Review<Overview: View, More: View>: View {
           }
         }.pickerStyle(.menu).labelsHidden()
         Spacer()
+        ExpandDraft(project: project, title: "Review", text: $draft.text, discussion: true)
+          .disabled(importing)
         Button("Collapse review", systemImage: "chevron.up") { writing = false }
           .labelStyle(.iconOnly).foregroundStyle(.secondary)
       }
@@ -378,25 +380,46 @@ struct Review<Overview: View, More: View>: View {
 
 private struct EditNote: View {
   let project: Project
-  @State private var initialized = false
+  @State private var removing = false
   let note: Annotation
   let save: (String) -> Void
   @Environment(\.dismiss) private var dismiss
-  @State private var text = ""
+  @State private var text: String
+
+  init(project: Project, note: Annotation, save: @escaping (String) -> Void) {
+    self.project = project
+    self.note = note
+    self.save = save
+    _text = State(initialValue: note.body)
+  }
+
   var body: some View {
     NavigationStack {
-      Form {
-        Text("\(note.path):\(note.newLine ?? note.oldLine ?? 0)").font(.footnote.monospaced())
+      VStack(spacing: 0) {
+        HStack {
+          Text("\(note.path):\(note.newLine ?? note.oldLine ?? 0)")
+            .font(.footnote.monospaced()).lineLimit(1).truncationMode(.middle)
+            .foregroundStyle(.secondary)
+          Spacer()
+          if !note.body.isEmpty {
+            Button("Remove", systemImage: "trash", role: .destructive) { removing = true }
+              .labelStyle(.iconOnly).frame(width: 44, height: 44)
+              .confirmationDialog("Remove inline comment?", isPresented: $removing) {
+                Button("Remove", role: .destructive) { save(""); dismiss() }
+              }
+          }
+        }.padding(.horizontal, 16)
         MarkdownEditor(project: project, title: "Inline comment", text: $text, discussion: true)
-        if !note.body.isEmpty { Button("Remove", role: .destructive) { save(""); dismiss() } }
       }
       .navigationTitle("Inline comment").navigationBarTitleDisplayMode(.inline)
       .interactiveDismissDisabled(text != note.body)
-      .onAppear { if !initialized { text = note.body; initialized = true } }
       .toolbar {
-        ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-        ToolbarItem(placement: .confirmationAction) { Button("Save") { save(text); dismiss() }.disabled(text.isEmpty) }
+        ToolbarItem(placement: .cancellationAction) { CancelEdit(changed: text != note.body) { dismiss() } }
+        ToolbarItem(placement: .confirmationAction) {
+          Button("Save") { save(text); dismiss() }
+            .disabled(text == note.body || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
       }
-    }.presentationDetents([.medium, .large])
+    }
   }
 }

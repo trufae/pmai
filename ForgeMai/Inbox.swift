@@ -533,20 +533,32 @@ struct TicketForm: View {
   let project: Project
   let board: Board
   let item: Ticket?
-  var titleOnly = false
+  let titleOnly: Bool
   let saved: (Ticket) -> Void
   @Environment(Desk.self) private var desk
   @Environment(\.dismiss) private var dismiss
-  @State private var title = ""
-  @State private var initialized = false
-  @State private var bodyText = ""
+  @State private var title: String
+  @FocusState private var titleFocused: Bool
+  @State private var bodyText: String
   @State private var severity = "moderate"
-  @State private var package = ""
+  @State private var package: String
   @State private var ecosystem = "other"
   @State private var affected = ""
   @State private var patched = ""
   @State private var busy = false
   @State private var failure = ""
+
+  init(project: Project, board: Board, item: Ticket?, titleOnly: Bool = false, saved: @escaping (Ticket) -> Void) {
+    self.project = project
+    self.board = board
+    self.item = item
+    self.titleOnly = titleOnly
+    self.saved = saved
+    _title = State(initialValue: item?.title ?? "")
+    _bodyText = State(initialValue: item?.body ?? "")
+    _package = State(initialValue: project.repo)
+  }
+
   private var isDraft: Bool { board == .advisories && project.kind == .github }
   private var button: String {
     if item != nil { return "Save" }
@@ -554,44 +566,67 @@ struct TicketForm: View {
     return board == .advisories ? "Create confidential issue" : "Create issue"
   }
 
+  private var changed: Bool {
+    title != (item?.title ?? "") || bodyText != (item?.body ?? "") ||
+      (isDraft && item == nil && (package != project.repo || ecosystem != "other" ||
+        severity != "moderate" || !affected.isEmpty || !patched.isEmpty))
+  }
+
+  private var titleField: some View {
+    HStack {
+      TextField("Title", text: $title, axis: .vertical).font(.headline).lineLimit(1...3)
+        .focused($titleFocused)
+      EditorAI(project: project, field: "Title", text: $title).labelStyle(.iconOnly)
+    }
+  }
+
   var body: some View {
     NavigationStack {
-      Form {
-        Section(project.repo) {
-          HStack {
-            TextField("Title", text: $title, axis: .vertical)
-            EditorAI(project: project, field: "Title", text: $title)
-          }
-          if !titleOnly {
-            MarkdownEditor(project: project, title: "Description", text: $bodyText, minimum: 180, discussion: true)
-          }
-        }
+      VStack(spacing: 0) {
         if isDraft && item == nil {
-          Section("Affected package") {
-            TextField("Package", text: $package)
-            TextField("Ecosystem", text: $ecosystem).textInputAutocapitalization(.never)
-            Picker("Severity", selection: $severity) {
-              ForEach(["low", "moderate", "high", "critical"], id: \.self) { Text($0) }
+          Form {
+            Section(project.repo) {
+              titleField
+              HStack(alignment: .top) {
+                TextField("Description", text: $bodyText, axis: .vertical).lineLimit(3...8)
+                ExpandDraft(project: project, title: "Description", text: $bodyText, discussion: true)
+              }
             }
-            TextField("Affected versions", text: $affected)
-            TextField("Patched versions", text: $patched)
+            Section("Affected package") {
+              TextField("Package", text: $package)
+              TextField("Ecosystem", text: $ecosystem).textInputAutocapitalization(.never)
+              Picker("Severity", selection: $severity) {
+                ForEach(["low", "moderate", "high", "critical"], id: \.self) { Text($0) }
+              }
+              TextField("Affected versions", text: $affected)
+              TextField("Patched versions", text: $patched)
+            }
+          }.scrollDismissesKeyboard(.interactively)
+        } else {
+          Text(project.repo).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16)
+          titleField.padding(.leading, 16).padding(.trailing, 8)
+          Divider()
+          if titleOnly { Spacer() }
+          else {
+            MarkdownEditor(project: project, title: "Description", text: $bodyText,
+              discussion: true, autofocus: item != nil)
           }
         }
-        if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
-        Button(button) { commit() }.disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
-          (titleOnly && title == item?.title) || (isDraft && bodyText.isEmpty))
-      }.disabled(busy)
+      }
+      .disabled(busy).syncing(busy).editorError($failure)
       .navigationTitle(titleOnly ? "Edit title" : board == .advisories ? "Private report" : board == .pulls ? "Edit pull request" : "Issue")
       .navigationBarTitleDisplayMode(.inline)
-      .toolbar { Button("Cancel") { dismiss() }.disabled(busy) }
-      .interactiveDismissDisabled(busy || title != (item?.title ?? "") || bodyText != (item?.body ?? ""))
-      .onAppear {
-        guard !initialized else { return }
-        initialized = true
-        title = item?.title ?? ""
-        bodyText = item?.body ?? ""
-        package = project.repo
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) { CancelEdit(changed: changed) { dismiss() }.disabled(busy) }
+        ToolbarItem(placement: .confirmationAction) {
+          Button(item == nil ? "Create" : "Save") { commit() }.accessibilityLabel(button)
+            .disabled(busy || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+              (item != nil && !changed) || (isDraft && bodyText.isEmpty))
+        }
       }
+      .interactiveDismissDisabled(busy || changed)
+      .onAppear { if item == nil || titleOnly { titleFocused = true } }
     }
   }
 

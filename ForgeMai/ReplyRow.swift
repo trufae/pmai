@@ -25,44 +25,6 @@ struct DiscussionBody: View {
   }
 }
 
-struct MarkdownEditor: View {
-  let project: Project
-  let title: String
-  @Binding var text: String
-  var minimum: CGFloat = 140
-  var discussion = false
-  @State private var preview = false
-  private var zoom = TextZoom(16)
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 10) {
-      HStack {
-        Picker("Markdown", selection: $preview) {
-          Text("Source").tag(false)
-          Text("Preview").tag(true)
-        }.pickerStyle(.segmented)
-        EditorAI(project: project, field: title, text: $text).labelStyle(.iconOnly)
-      }
-      SlidingPages(pages: [false, true], selection: $preview) { showingPreview in
-        if showingPreview {
-          ScrollView {
-            if text.isEmpty { Text("Nothing to preview").foregroundStyle(.secondary) }
-            else if discussion { DiscussionBody(text: text, size: zoom.size) }
-            else { MarkdownBody(text: text.visibleMarkdown, size: zoom.size) }
-          }
-        } else {
-          TextEditor(text: $text)
-            .font(.system(size: zoom.size, design: .monospaced))
-            .autocorrectionDisabled().textInputAutocapitalization(.never)
-            .accessibilityLabel(title)
-        }
-      }
-      .frame(height: minimum)
-    }
-    .textZoom(zoom)
-  }
-}
-
 struct ReplyRow: View {
   let project: Project
   let ticket: Ticket
@@ -128,20 +90,25 @@ struct ReplyRow: View {
     }
     .sheet(isPresented: $editing) {
       NavigationStack {
-        Form {
+        VStack(spacing: 0) {
           if note.kind == .readOnly {
-            Text(verbatim: note.body).font(.body.monospaced()).textSelection(.enabled)
+            ScrollView {
+              Text(verbatim: note.body).font(.body.monospaced()).textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading).padding()
+            }
           } else {
-            MarkdownEditor(project: project, title: "Comment", text: $text, minimum: 220, discussion: true)
+            MarkdownEditor(project: project, title: "Comment", text: $text, discussion: true)
           }
-          if !errorText.isEmpty { Text(errorText).foregroundStyle(.red) }
         }
-        .disabled(busy)
+        .disabled(busy).syncing(busy).editorError($errorText)
         .navigationTitle(note.kind == .readOnly ? "Comment source" : "Edit comment")
         .navigationBarTitleDisplayMode(.inline)
         .interactiveDismissDisabled(busy || text != note.body)
         .toolbar {
-          ToolbarItem(placement: .cancellationAction) { Button("Cancel") { editing = false }.disabled(busy) }
+          ToolbarItem(placement: .cancellationAction) {
+            if note.kind == .readOnly { Button("Done") { editing = false } }
+            else { CancelEdit(changed: text != note.body) { editing = false }.disabled(busy) }
+          }
           if note.kind != .readOnly {
             ToolbarItem(placement: .confirmationAction) {
               Button("Save") { save() }
@@ -199,6 +166,7 @@ struct ReplyRow: View {
   }
 
   private func save() {
+    errorText = ""
     busy = true
     Task {
       defer { busy = false }

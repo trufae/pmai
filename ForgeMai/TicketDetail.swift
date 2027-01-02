@@ -222,10 +222,7 @@ struct TicketDetail: View {
             ReplyPreview(author: replying.author, text: replying.body) { self.replying = nil }
           }
           HStack(alignment: .bottom, spacing: 8) {
-            if item.board != .pulls || !comment.isEmpty {
-              EditorAI(project: project, field: "Comment", text: $comment)
-                .labelStyle(.iconOnly).frame(width: 44, height: 44)
-            }
+            ExpandDraft(project: project, title: "Comment", text: $comment, discussion: true)
             TextField("Write a comment", text: $comment, axis: .vertical)
               .focused($writing).textFieldStyle(.plain).lineLimit(1...8).padding(.vertical, 11)
             Button("Post comment", systemImage: "arrow.up.circle.fill") { post() }

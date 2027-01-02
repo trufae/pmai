@@ -124,6 +124,7 @@ private struct ReleaseDetail: View {
   @State private var editing = false
   @State private var text = ""
   @State private var previous = ""
+  @State private var changelog = false
   @State private var busy = false
   @State private var failure = ""
   private var zoom = TextZoom(16)
@@ -168,28 +169,30 @@ private struct ReleaseDetail: View {
     }
     .sheet(isPresented: $editing) {
       NavigationStack {
-        Form {
-          Section {
-            MarkdownEditor(project: project, title: "Release notes", text: $text, minimum: 260)
+        MarkdownEditor(project: project, title: "Release notes", text: $text)
+          .editorError($failure)
+          .alert("Append generated notes", isPresented: $changelog) {
+            TextField("Previous tag (optional)", text: $previous)
+              .autocorrectionDisabled().textInputAutocapitalization(.never)
+            Button("Append") { update(generate: true) }
+            Button("Cancel", role: .cancel) {}
           }
-          if release.github != nil {
-            Section("Changelog") {
-              TextField("Previous tag (optional)", text: $previous)
-                .autocorrectionDisabled().textInputAutocapitalization(.never)
-              Button("Append generated notes", systemImage: "text.append") { update(generate: true) }
+          .disabled(busy).syncing(busy)
+          .navigationTitle(release.tag).navigationBarTitleDisplayMode(.inline)
+          .interactiveDismissDisabled(busy || text != (release.body ?? ""))
+          .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+              CancelEdit(changed: text != (release.body ?? "")) { editing = false }.disabled(busy)
+            }
+            if release.github != nil {
+              ToolbarItem(placement: .topBarTrailing) {
+                Button("Append generated notes", systemImage: "text.append") { changelog = true }.disabled(busy)
+              }
+            }
+            ToolbarItem(placement: .confirmationAction) {
+              Button("Save") { update(generate: false) }.disabled(busy || text == (release.body ?? ""))
             }
           }
-          if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
-        }
-        .disabled(busy).syncing(busy)
-        .navigationTitle(release.tag).navigationBarTitleDisplayMode(.inline)
-        .interactiveDismissDisabled(busy || text != (release.body ?? ""))
-        .toolbar {
-          ToolbarItem(placement: .cancellationAction) { Button("Cancel") { editing = false }.disabled(busy) }
-          ToolbarItem(placement: .confirmationAction) {
-            Button("Save") { update(generate: false) }.disabled(busy || text == (release.body ?? ""))
-          }
-        }
       }
     }
   }

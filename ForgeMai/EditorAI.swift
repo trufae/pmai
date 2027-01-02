@@ -9,12 +9,15 @@ struct EditorAI: View {
   @State private var showing = false
 
   var body: some View {
-    Button("AI", systemImage: "sparkles") { showing = true }
-      .buttonStyle(.borderless)
-      .accessibilityLabel("AI assistance for " + field)
-      .sheet(isPresented: $showing) {
-        WritingSheet(project: project, field: field, text: $text, readOnly: readOnly)
-      }
+    Button { showing = true } label: {
+      Label("AI", systemImage: "sparkles")
+        .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+    }
+    .buttonStyle(.borderless)
+    .accessibilityLabel("AI assistance for " + field)
+    .sheet(isPresented: $showing) {
+      WritingSheet(project: project, field: field, text: $text, readOnly: readOnly)
+    }
   }
 }
 
@@ -61,7 +64,10 @@ struct WritingSheet: View {
               Text("Rewrite").tag(false)
             }.pickerStyle(.segmented)
           }
-          TextField("Optional instructions", text: $instructions, axis: .vertical).lineLimit(2...8)
+          HStack(alignment: .top) {
+            TextField("Optional instructions", text: $instructions, axis: .vertical).lineLimit(2...8)
+            ExpandDraft(project: nil, title: "Instructions", text: $instructions)
+          }
           DraftDestination(project: project, provider: $provider)
           if provider.isEmpty && project.hostName.isEmpty {
             Text("Connect a pmai machine in Settings or configure a provider in PocketMai.")

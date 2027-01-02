@@ -477,28 +477,35 @@ private struct ChatInstructions: View {
 
   var body: some View {
     NavigationStack {
-      Form {
+      VStack(spacing: 0) {
         if let agent {
-          Section {
-            if editable {
-              MarkdownEditor(project: project, title: "System prompt", text: $text, minimum: 250)
-            } else {
+          Text(agent.displayName).font(.subheadline.weight(.medium)).lineLimit(1)
+          if editable {
+            MarkdownEditor(project: project, title: "System prompt", text: $text)
+              .editorError($failure)
+          } else {
+            ScrollView {
               Text(verbatim: text).textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading).padding()
             }
-          } header: {
-            Text(agent.displayName)
-          } footer: {
-            Text(editable ? "Only this conversation changes. Switching agents replaces these instructions." :
-              "Update pmai on the host to edit instructions for this chat.")
           }
+          Text(editable ? "Only this conversation changes. Switching agents replaces these instructions." :
+            "Update pmai on the host to edit instructions for this chat.")
+            .font(.footnote).foregroundStyle(.secondary).padding(.horizontal)
+        } else if !failure.isEmpty {
+          Text(failure).foregroundStyle(.red).padding()
+        } else {
+          ProgressView()
         }
-        if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
       }
       .disabled(saving)
-      .navigationTitle("System prompt").syncing(agent == nil && failure.isEmpty).navigationBarTitleDisplayMode(.inline)
+      .navigationTitle("System prompt").syncing(saving).navigationBarTitleDisplayMode(.inline)
       .interactiveDismissDisabled(saving || (agent != nil && text != agent?.instructions))
       .toolbar {
-        ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() }.disabled(saving) }
+        ToolbarItem(placement: .cancellationAction) {
+          if editable { CancelEdit(changed: text != agent?.instructions) { dismiss() }.disabled(saving) }
+          else { Button("Close") { dismiss() } }
+        }
         if editable, let agent {
           ToolbarItem(placement: .confirmationAction) {
             Button("Save") { save(agent) }.disabled(saving || text == agent.instructions)
