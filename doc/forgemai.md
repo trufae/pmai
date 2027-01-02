@@ -240,8 +240,10 @@ before links work.
 
 Touch and hold a PR, issue or commit. Choose **Pin** to keep it at the
 top of its list, **Color** to tint its row or **Private emoji** to give
-it a reaction. Both grids highlight the current choice. Tap the selected
-emoji or color again to clear it without affecting the other marks.
+it a reaction. Each picker keeps your six most recent choices in the top
+row as you scroll. Spare slots show defaults until you’ve used six different
+colors or emoji. Tap the selected choice again or use **Clear** to remove
+it without affecting the other marks.
 Use **Unpin** to remove a pin. Search for the emoji to find marked items.
 ForgeMai stores these choices locally and never posts them to the forge.
 
