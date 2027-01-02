@@ -7,7 +7,7 @@ source sys/release-common.sh
 usage() {
   echo "Usage: bash sys/release-forgemai.sh [--dry-run] small|big|resume|testflight"
   echo "small increments C. big increments B and resets C. Both upload to App Store Connect."
-  echo "testflight uploads the current build to internal testers without changing Git."
+  echo "testflight uploads the current build to App Store Connect without changing Git."
   echo "resume rebuilds and uploads the current ForgeMai tag without a bump."
 }
 
@@ -30,7 +30,7 @@ esac
 if [[ $mode == small || $mode == big ]]; then build=$((build + 1)); fi
 tag=forgemai-$version
 if [[ $mode == testflight ]]; then
-  echo "ForgeMai $version (build $build) → internal TestFlight only"
+  echo "ForgeMai $version (build $build) → App Store Connect"
 else
   echo "$tag (build $build) → App Store Connect"
 fi
@@ -65,9 +65,7 @@ info="$out/ForgeMai.xcarchive/Products/Applications/ForgeMai.app/Info.plist"
    $(plutil -extract CFBundleShortVersionString raw "$info") == "$version" &&
    $(plutil -extract CFBundleVersion raw "$info") == "$build" ]] || die "Unexpected ForgeMai archive identity or version."
 check_checkout
-if [[ $mode == testflight ]]; then
-  plutil -insert testFlightInternalTestingOnly -bool YES "$out/ExportOptions.plist"
-elif [[ $mode != resume ]]; then
+if [[ $mode == small || $mode == big ]]; then
   git tag "$tag" "$head"
   git push --atomic origin "$head:refs/heads/main" "refs/tags/$tag"
 fi

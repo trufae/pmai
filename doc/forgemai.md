@@ -17,16 +17,16 @@ increment only its build number, use `./version.sh --forgemai X.Y.Z`.
 The default `./version.sh` and `./version.sh --pocketmai` operate on PocketMai
 and its companion targets.
 
-### Internal TestFlight
+### TestFlight and App Store
 
 To prepare a build for a separate upload, follow the
 [local release commit steps](releases.md#commit-a-forgemai-version).
 
 Run `bash sys/release-forgemai.sh testflight` from a clean checkout with
-Xcode signing configured. This archives and uploads the configured version
-and build for internal testing only. It skips GitHub CI, commits, tags and
-pushes. If Apple already received this build, increment the build number
-before another upload. You can pass the same version to
+Xcode signing configured. This uploads the configured version and build to
+App Store Connect for TestFlight or App Store review. It skips GitHub CI,
+commits, tags and pushes. If Apple already received this build, increment
+the build number before another upload. You can pass the same version to
 `./version.sh --forgemai X.Y.Z` and commit the updated configuration.
 
 ### Tagged releases

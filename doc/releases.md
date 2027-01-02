@@ -7,7 +7,7 @@ the destination you want.
 | Goal | Workflow |
 | --- | --- |
 | Prepare a ForgeMai commit for someone else to upload | [Commit a ForgeMai version](#commit-a-forgemai-version) |
-| Upload an existing ForgeMai build to internal testers | [Internal TestFlight](#internal-testflight) |
+| Upload the current ForgeMai build without tagging | [TestFlight and App Store](#testflight-and-app-store) |
 | Tag ForgeMai and upload to App Store Connect | [Tagged ForgeMai release](#tagged-forgemai-release) |
 | Publish pmai downloads, optionally uploading PocketMai for iOS | [GitHub and PocketMai](#github-and-pocketmai) |
 
@@ -29,7 +29,7 @@ This leaves the commit local. Each invocation of `./version.sh --forgemai`
 version stays the same. If the commit already exists, go straight to
 the upload step. The default `./version.sh` targets PocketMai.
 
-## Internal TestFlight
+## TestFlight and App Store
 
 Configure signing and App Store Connect access in Xcode. Check that
 `git status --short` is empty, including untracked files. Review the
@@ -41,9 +41,10 @@ bash sys/release-forgemai.sh testflight
 ```
 
 The second command archives the current checkout, verifies the app ID,
-version and build, and uploads for internal testing only. It skips GitHub
-CI and makes no commits, tags or pushes. Check processing in App Store
-Connect. If Apple already received the build and you need a replacement,
+version and build, and uploads to App Store Connect. After processing, you
+can use the build for TestFlight or select it for App Store review. The
+script skips GitHub CI and makes no commits, tags or pushes.
+If Apple already received the build and you need a replacement,
 repeat the commit step with the same version to get a new build number.
 
 ## Before a tagged release
