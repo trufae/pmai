@@ -6,15 +6,44 @@ SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 PBXPROJ="$SCRIPT_DIR/PocketMai.xcodeproj/project.pbxproj"
 MAICORE="$SCRIPT_DIR/MaiCore/Sources/MaiCore/MaiCoreRelease.swift"
 
+usage() {
+  cat <<'USAGE'
+Usage: ./version.sh [TARGET] [X.Y.Z]
+
+Read or bump an app version. With no X.Y.Z, print the current version.
+With X.Y.Z, set the version to X.Y.Z and increment the build number by one.
+
+Targets:
+  --pocketmai  (default) PocketMai and its companion targets.
+               Updates PocketMai.xcodeproj/project.pbxproj and the version
+               string in MaiCore/Sources/MaiCore/MaiCoreRelease.swift.
+  --forgemai   ForgeMai, which keeps its own version in
+               sys/ForgeMai.xcconfig (MARKETING_VERSION and
+               CURRENT_PROJECT_VERSION). MaiCore is left untouched.
+
+Options:
+  -h, --help   Show this message and exit.
+
+Examples:
+  ./version.sh                          Print the PocketMai version
+  ./version.sh --forgemai               Print the ForgeMai version
+  ./version.sh 2.4.1                    Bump PocketMai to 2.4.1
+  ./version.sh --forgemai 0.1.7         Bump ForgeMai to 0.1.7
+USAGE
+}
+
 # PocketMai and its companion targets use project settings. ForgeMai
 # inherits its separate version from the target's base configuration.
 settings=$PBXPROJ
 case ${1:-} in
+  -h|--help) usage; exit 0 ;;
   --forgemai) settings="$SCRIPT_DIR/sys/ForgeMai.xcconfig"; shift ;;
   --pocketmai) shift ;;
+  -*) echo "version.sh: unknown option: $1" >&2; usage >&2; exit 1 ;;
 esac
 if [ "$#" -gt 1 ]; then
-  echo "Usage: ./version.sh [--pocketmai|--forgemai] [X.Y.Z]" >&2
+  echo "version.sh: expected a single argument" >&2
+  usage >&2
   exit 1
 fi
 
