@@ -534,6 +534,32 @@ struct RunDetail: View {
     message.toolID != nil || message.role == "tool" || message.role == "thought"
   }
 
+  private struct TranscriptRows {
+    var visible: [ACPConversationMessage] = []
+    // A nil key belongs to the opening prompt rendered before DayRows.
+    var activity: [UUID?: [ACPConversationMessage]] = [:]
+    var turn: UUID?
+  }
+
+  private func transcriptRows(_ messages: ArraySlice<ACPConversationMessage>) -> TranscriptRows {
+    var rows = TranscriptRows()
+    let compact = quiet
+    for message in messages {
+      if isActivity(message) {
+        if compact {
+          rows.activity[rows.turn, default: []].append(message)
+          continue
+        }
+        if message.role == "thought" && message.text.isEmpty { continue }
+      } else {
+        guard !message.text.isEmpty else { continue }
+        if message.role == "user" { rows.turn = message.id }
+      }
+      rows.visible.append(message)
+    }
+    return rows
+  }
+
   private var transcript: some View {
     ScrollView {
       VStack(spacing: 0) {
@@ -542,11 +568,10 @@ struct RunDetail: View {
           // Keep the opening bubble mounted when ACP acknowledges the local prompt.
           let first = run.transcript.first
           let startsWithPrompt = first?.role == "user" && first?.toolID == nil
-          let messages = run.transcript.dropFirst(startsWithPrompt ? 1 : 0)
+          let rows = transcriptRows(run.transcript.dropFirst(startsWithPrompt ? 1 : 0))
           let active = (run.busy || run.remoteActive) && run.permission == nil
             && !desk.pending(run).waiting && run.record.failure == nil
             && (run.transcript.last?.role != "assistant" || run.transcript.last?.text.isEmpty == true)
-          let activity = quiet ? messages.filter(isActivity) : []
           let firstDate = startsWithPrompt ? first?.createdAt : nil
           if let firstDate { DayDivider(day: firstDate) }
           if startsWithPrompt || (first == nil && run.outbox.isEmpty && !run.record.prompt.isEmpty) {
@@ -556,19 +581,19 @@ struct RunDetail: View {
           if first == nil && !run.busy && !run.remoteActive && !run.record.result.isEmpty {
             messageBubble("result", role: "assistant", body: run.record.result)
           }
-          let visible = messages.filter { message in
-            if !isActivity(message) { return !message.text.isEmpty }
-            if quiet { return message.id == activity.first?.id }
-            return message.role != "thought" || !message.text.isEmpty
+          if let activity = rows.activity[nil] {
+            QuietActivityRow(messages: activity, active: active && rows.turn == nil, log: run.transcript)
           }
-          DayRows(items: visible, after: firstDate, date: { $0.createdAt }) { message in
+          DayRows(items: rows.visible, after: firstDate, date: { $0.createdAt }) { message in
             if isActivity(message) {
-              if quiet { QuietActivityRow(messages: activity, active: active, log: run.transcript) }
-              else if message.role == "thought" { ReasoningRow(text: message.text) }
+              if message.role == "thought" { ReasoningRow(text: message.text) }
               else { ToolRow(message: message).equatable() }
             } else {
               messageBubble(message.remoteID ?? message.id.uuidString, role: message.role, body: message.text,
                 streaming: (run.busy || run.remoteActive) && message.role == "assistant" && message.id == run.transcript.last?.id)
+              if message.role == "user", let activity = rows.activity[message.id] {
+                QuietActivityRow(messages: activity, active: active && rows.turn == message.id, log: run.transcript)
+              }
             }
           }
           ForEach(run.outbox) { message in
@@ -585,7 +610,7 @@ struct RunDetail: View {
               }
             }
           }
-          if quiet && active && activity.isEmpty { WorkingRow() }
+          if quiet && active && rows.activity[rows.turn] == nil { WorkingRow() }
           if let failure = run.record.failure { Text(failure).foregroundStyle(.red).textSelection(.enabled) }
           if let request = run.permission {
             Section("Needs approval") {

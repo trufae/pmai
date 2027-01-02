@@ -454,9 +454,10 @@ By default, tap a tool in the conversation to inspect its input and output.
 Tap **Reasoning** to read the full text when the host provides it.
 Turn on **Compact tool calls and reasoning** in **Settings → App**, the
 conversation’s **…** menu or by tapping the chat title, even during a run
-or while offline. Quiet mode collapses tool calls and reasoning into one
-**Working…** entry that shows the tool and reasoning counts and the latest
-few reasoning lines. Tap the entry to expand the individual tools and
+or while offline. Quiet mode groups tool calls and reasoning under the
+message that started each turn. Each **Activity** entry shows that turn’s
+counts and latest reasoning lines. Only the current turn shows **Working…**.
+Tap an entry to expand its individual tools and
 reasoning, then **Show full log** for the whole conversation in a sheet.
 This applies to all chats on this device. Approval requests stay visible.
 Turn the option off to see the activity inline again.
