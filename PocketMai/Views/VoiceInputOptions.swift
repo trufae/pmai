@@ -9,7 +9,8 @@ struct SpeechInputPickers: View {
   @Binding var detectLanguage: Bool
   var ready: Binding<Bool> = .constant(false)
   @State private var catalog: SpeechLanguages?
-  @State private var timedOut = false
+  private enum Lookup { case checking, complete, timedOut }
+  @State private var lookup = Lookup.checking
   @State private var refresh = false
   @State private var installing: String?
   @State private var installError: String?
@@ -24,19 +25,25 @@ struct SpeechInputPickers: View {
     return catalog?.recorded ?? []
   }
 
+  // Recording validates the selected locale itself. A partial catalog can’t
+  // tell us whether the current language will work.
+  private var canSave: Bool {
+    guard installing == nil else { return false }
+    if usesProvider { return detectLanguage || options.contains(selected) }
+    return options.contains(selected) || (lookup != .complete && !selected.isEmpty)
+  }
+
   var body: some View {
     Section {
       if usesProvider {
         LabeledContent("Transcribe", value: "After Speaking")
         Toggle("Detect language automatically", isOn: $detectLanguage)
       }
-      if !usesProvider && timedOut {
+      if !usesProvider && lookup == .timedOut {
         Text("Some speech languages couldn’t be checked.")
         Button("Retry Language Check") { refresh.toggle() }
       }
-      if !usesProvider && catalog == nil && !timedOut {
-        ProgressView("Checking speech languages…")
-      } else if !usesProvider || !detectLanguage {
+      if !usesProvider || !detectLanguage {
         if !options.isEmpty {
           Picker("Language", selection: Binding(
             get: { options.contains(selected) ? selected : "" },
@@ -50,14 +57,23 @@ struct SpeechInputPickers: View {
             }
           )) {
             if !options.contains(selected) {
-              Text("Choose a language").tag("").disabled(true)
+              Text(usesProvider || lookup == .complete
+                ? "Choose a language" : SystemLanguageSupport.languageDisplayName(selected))
+                .tag("").disabled(true)
             }
             ForEach(options, id: \.self) { id in
               Text(SystemLanguageSupport.languageDisplayName(id)).tag(id)
             }
           }
+        } else if !usesProvider {
+          LabeledContent("Language", value: SystemLanguageSupport.languageDisplayName(selected))
         }
-        if !options.contains(selected) && !timedOut && catalog?.downloads.contains(selected) != true {
+        if !usesProvider && lookup == .checking && !options.contains(selected)
+          && catalog?.downloads.contains(selected) != true {
+          ProgressView("Checking speech languages…").controlSize(.small)
+        }
+        if !options.contains(selected) && (usesProvider || lookup == .complete)
+          && (offline || catalog?.downloads.contains(selected) != true) {
           Text("\(SystemLanguageSupport.languageDisplayName(selected)) is unavailable. Choose another language or provider.")
             .font(.caption).foregroundStyle(.secondary)
         }
@@ -93,13 +109,12 @@ struct SpeechInputPickers: View {
     }
     .task(id: [allowServer, usesProvider, phase == .active, refresh, installing != nil]) {
       guard !usesProvider, phase == .active, installing == nil else { return }
-      timedOut = false
+      lookup = .checking
       catalog = nil
       let complete = await SpeechLanguages.load(allowServer: allowServer) { catalog = $0 }
-      if !Task.isCancelled { timedOut = !complete }
+      if !Task.isCancelled { lookup = complete ? .complete : .timedOut }
     }
-    .onChange(of: (usesProvider && detectLanguage || options.contains(selected)) && installing == nil,
-              initial: true) { _, value in ready.wrappedValue = value }
+    .onChange(of: canSave, initial: true) { _, value in ready.wrappedValue = value }
   }
 
   @available(iOS 26, *)
@@ -184,7 +199,7 @@ struct VoiceInputOptions: View {
   @State var refine: Bool
   @State var target: String
   @State var vocabulary: String
-  @State private var ready = false
+  @State private var ready = true
 
   private var recording: Bool {
     session.state == .listening || session.state == .requestingPermission
