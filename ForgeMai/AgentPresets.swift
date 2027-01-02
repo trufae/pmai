@@ -267,15 +267,19 @@ extension Desk {
   }
 
   func startLinkedChat(in project: Project, title: String, context: String, pullContext: String? = nil,
-    prompt: String, reference: String, preset: AgentPreset? = nil) -> CodingRun {
+    prompt: String, reference: String, preset: AgentPreset? = nil, draft: ChatDraft? = nil) -> CodingRun {
     let input = prompt + referenceSeparator + reference
-    var record = CodingTask(project: project.id, title: title, cwd: project.cwd, prompt: input, context: context)
+    var record = CodingTask(project: project.id, title: title, cwd: project.cwd, prompt: input, context: context,
+      id: draft?.id ?? UUID())
+    record.sessionID = draft?.sessionID
     record.pullContext = pullContext
     let run = makeRun(record)
     runs.insert(run, at: 0)
     let settings = preset?.configurations[project.machineID ?? project.id]?.settings
       ?? newChatDefaults(project)?.settings ?? CodingSettings()
-    run.run(prompt: input, settings: settings) { [self] in try await host(project) }
+    run.run(prompt: input, settings: record.sessionID == nil ? settings : .init(), initialOptions: draft?.options) { [self] in
+      try await host(project)
+    }
     return run
   }
 }

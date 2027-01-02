@@ -46,6 +46,7 @@ struct WritingSheet: View {
   @State private var draft = ChatDraft()
   @State private var review = true
   @State private var instructions = ""
+  @FocusState private var focused: Bool
   @State private var original = ""
   @State private var result = ""
   @State private var failure = ""
@@ -65,7 +66,7 @@ struct WritingSheet: View {
             }.pickerStyle(.segmented)
           }
           HStack(alignment: .top) {
-            TextField("Optional instructions", text: $instructions, axis: .vertical).lineLimit(2...8)
+            TextField("Optional instructions", text: $instructions, axis: .vertical).lineLimit(2...8).focused($focused)
             ExpandDraft(project: nil, title: "Instructions", text: $instructions)
           }
           DraftDestination(project: project, provider: $provider)
@@ -90,6 +91,12 @@ struct WritingSheet: View {
               } else { Text("The draft changed. Generate a new suggestion to replace it.") }
             }
           }
+        }
+      }
+      .safeAreaInset(edge: .bottom, spacing: 0) {
+        if provider.isEmpty && !project.hostName.isEmpty {
+          PromptChoices(project: project, focused: $focused, draft: draft)
+            .padding(.horizontal, 12).background(.bar).disabled(busy)
         }
       }
       .navigationTitle("AI assistance").navigationBarTitleDisplayMode(.inline)

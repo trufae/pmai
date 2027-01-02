@@ -46,6 +46,7 @@ struct TaskComposer: View {
   @Environment(Desk.self) private var desk
   @Environment(\.dismiss) private var dismiss
   private var composerTitle: String { context == nil ? "New chat" : "Ask AI" }
+  @FocusState private var promptFocused: Bool
   @State private var initialized = false
   @State private var prompt = ""
   @State private var isolate = false
@@ -97,6 +98,7 @@ struct TaskComposer: View {
             }.buttonStyle(.borderless)
             TextField("Ask a question or choose a prompt",
               text: $prompt, axis: .vertical)
+              .focused($promptFocused)
               .lineLimit(4...12).frame(maxWidth: .infinity, alignment: .leading)
             if let pull {
               Picker("Context", selection: $includePatch) {
@@ -145,6 +147,12 @@ struct TaskComposer: View {
             }
           }
           if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+          if providerID.isEmpty && !project.hostName.isEmpty {
+            PromptChoices(project: project, focused: $promptFocused, draft: draft)
+              .padding(.horizontal, 12).background(.bar).disabled(busy)
+          }
         }
         .scrollDismissesKeyboard(.interactively)
         .navigationTitle(composerTitle).navigationBarTitleDisplayMode(.inline)
@@ -813,7 +821,7 @@ struct RunDetail: View {
       if let replying = input.replying {
         ReplyPreview(author: "Replying to", text: replying) { input.replying = nil }
       }
-      ChatInput(project: project, text: $input.text, reply: input.replying, activeRun: run.busy ? run : nil,
+      ChatInput(project: project, text: $input.text, reply: input.replying, run: run,
         canSend: canSend) {
         submit(input.replying.map { quoted($0, reply: input.text) } ?? input.text)
       }
@@ -917,7 +925,7 @@ struct NewChatBar: View {
   var body: some View {
     if visible && (!project.hostName.isEmpty || !desk.profiles.isEmpty) {
       @Bindable var draft = self.draft
-      ChatInput(project: project, text: $text, settings: { draft.showingSettings = true }) {
+      ChatInput(project: project, text: $text, draft: draft, settings: { draft.showingSettings = true }) {
         if project.hostName.isEmpty { choosingProvider = true }
         else { send() }
       }
@@ -954,9 +962,10 @@ struct NewChatBar: View {
 private struct ChatInput: View {
   let project: Project
   @Binding var text: String
+  var draft: ChatDraft? = nil
   var settings: (() -> Void)? = nil
   var reply: String? = nil
-  var activeRun: CodingRun? = nil
+  var run: CodingRun? = nil
   var canSend = true
   let send: () -> Void
   @FocusState private var focused: Bool
@@ -996,6 +1005,7 @@ private struct ChatInput: View {
         Button("Set up chat prompts", systemImage: "plus") { managing = true }
           .buttonStyle(.bordered)
       }
+      PromptChoices(project: project, focused: $focused, draft: draft, run: run)
       HStack(alignment: .bottom, spacing: 8) {
         ComposerField(project: project, title: "Chat message",
           placeholder: settings == nil ? "Follow up with pmai" : "New conversation", text: $text, focused: $focused) {
@@ -1009,7 +1019,7 @@ private struct ChatInput: View {
         }
         let typing = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let ready = canSend && typing
-        if let activeRun {
+        if let activeRun = run, activeRun.busy {
           if typing && activeRun.canInject {
             Button("Queue", systemImage: "arrow.up.circle.fill", action: send)
               .labelStyle(.iconOnly).font(.title).frame(width: 44, height: 44)

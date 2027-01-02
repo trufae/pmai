@@ -10,6 +10,89 @@ private extension RemoteSessionOption {
   }
 }
 
+/// Keep the sheet presenter mounted when showing the picker dismisses the keyboard.
+struct PromptChoices: View {
+  let project: Project
+  @FocusState.Binding var focused: Bool
+  var draft: ChatDraft? = nil
+  var run: CodingRun? = nil
+  @Environment(Desk.self) private var desk
+  @State private var picker: Field?
+
+  private enum Field: String, Identifiable {
+    case provider, model, reasoning, variant
+    var id: String { rawValue }
+    var title: String { self == .reasoning ? "Effort" : rawValue.capitalized }
+    var icon: String {
+      switch self {
+      case .provider: "server.rack"
+      case .model: "cpu"
+      case .reasoning, .variant: "gauge.with.dots.needle.67percent"
+      }
+    }
+  }
+
+  private var options: [RemoteSessionOption] { run?.options ?? draft?.options ?? [] }
+  private var running: Bool { run?.busy == true || run?.remoteActive == true }
+
+  var body: some View {
+    HStack(spacing: 6) {
+      if focused && !project.hostName.isEmpty {
+        chip(.provider, color: .indigo)
+        chip(.model, color: .accentColor)
+        if options.contains(where: { $0.id == "reasoning" }) || options.isEmpty {
+          chip(.reasoning, color: .orange)
+        } else if options.contains(where: { $0.id == "variant" }) {
+          chip(.variant, color: .orange)
+        }
+      }
+    }
+    .frame(maxWidth: 640)
+    .disabled(running)
+    .task(id: focused) {
+      if focused, let draft, draft.options.isEmpty, !project.hostName.isEmpty {
+        await draft.preview(project: project, desk: desk)
+      }
+    }
+    .sheet(item: $picker, onDismiss: { focused = true }) { field in
+      if let id = run?.id ?? draft?.id {
+        ChatSettings(project: project, cwd: run?.record.cwd ?? project.cwd, runID: id,
+          sessionID: run?.record.sessionID ?? draft?.sessionID, draft: draft,
+          running: running, quick: field.rawValue, options: options) { sessionID, choices in
+            if let run { run.configured(sessionID: sessionID, options: choices) }
+            else {
+              draft?.sessionID = sessionID
+              draft?.options = choices
+            }
+          }
+          .presentationDetents([.medium, .large])
+          .presentationDragIndicator(.visible)
+      }
+    }
+  }
+
+  private func chip(_ field: Field, color: Color) -> some View {
+    let option = options.first { $0.id == field.rawValue }
+    let value = option?.currentValue.stringValue
+    let choice = option?.choices.first { $0.id == value }
+    let selected = choice.flatMap { option?.label(for: $0) } ?? value
+    let label = selected == "default" ? field.title : selected ?? field.title
+    return Button { picker = field } label: {
+      HStack(spacing: 4) {
+        Image(systemName: field.icon).foregroundStyle(color)
+        Text(verbatim: label).lineLimit(1).truncationMode(.middle).minimumScaleFactor(0.85)
+        Image(systemName: "chevron.down").font(.caption2).foregroundStyle(.secondary)
+      }
+      .font(.caption.weight(.semibold))
+      .padding(.horizontal, 8).frame(minWidth: 68, maxWidth: .infinity, minHeight: 34)
+      .background(color.opacity(0.12), in: Capsule())
+      .frame(minHeight: 44).contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel(field.title).accessibilityValue(label)
+  }
+}
+
 struct ChatSettings: View {
   let project: Project
   let cwd: String
@@ -20,6 +103,7 @@ struct ChatSettings: View {
   var running = false
   var scope: ChatScope? = nil
   var preset: Binding<AgentConfiguration?>? = nil
+  var quick: String? = nil
   @State var options: [RemoteSessionOption]
   let configured: (String, [RemoteSessionOption]) -> Void
   @Environment(Desk.self) private var desk
@@ -67,11 +151,13 @@ struct ChatSettings: View {
               ? "Choose from \(project.hostName) for new chats on this device. Project defaults take priority."
               : "Override global defaults for new chats in \(project.title), including its worktrees.")
           }
-        } else if preset == nil {
+        } else if preset == nil && quick == nil {
           Section { QuietActivityToggle() }
         }
         if running {
           Section { Text("You can change the model and tools when this turn ends.").foregroundStyle(.secondary) }
+        } else if let quick {
+          quickChoices(quick).disabled(saving || (!loading && client == nil))
         } else {
           sessionControls.disabled(saving || ((scope != nil || preset != nil) && loading) || (!loading && client == nil))
           if preset == nil, scope == nil, !loading, client != nil, let selection = ChatDefaults(options) {
@@ -86,8 +172,10 @@ struct ChatSettings: View {
         // Only resume a known session. A lost session/new reply may already have created one.
         if !running && !loading && !saving && (connectedID ?? sessionID) != nil { await connect() }
       }
-      .navigationTitle(scope?.title ?? (preset == nil ? "Chat settings" : "Agent settings")).navigationBarTitleDisplayMode(.inline)
-      .syncing(!running && loading && !offline && !options.contains { !$0.choices.isEmpty })
+      .navigationTitle(quickTitle ?? scope?.title ?? (preset == nil ? "Chat settings" : "Agent settings")).navigationBarTitleDisplayMode(.inline)
+      .syncing(!running && loading && !offline && !options.contains { option in
+        (quick == nil || option.id == quick) && !option.choices.isEmpty
+      })
       .toolbar {
         ToolbarItem(placement: .confirmationAction) {
           if let preset {
@@ -129,6 +217,38 @@ struct ChatSettings: View {
     }
     .onDisappear {
       if let client { Task { await client.disconnect() } }
+    }
+  }
+
+  private var quickTitle: String? {
+    quick == "reasoning" ? "Effort" : quick?.capitalized
+  }
+
+  @ViewBuilder private func quickChoices(_ key: String) -> some View {
+    if let option = options.first(where: { $0.id == key }), !option.choices.isEmpty {
+      let matches = option.choices.filter {
+        query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) || $0.id.localizedCaseInsensitiveContains(query)
+      }
+      if option.choices.count > 8 {
+        TextField("Filter choices", text: $query).autocorrectionDisabled().textInputAutocapitalization(.never)
+      }
+      if matches.isEmpty { Text("No matching choices").foregroundStyle(.secondary) }
+      ForEach(matches) { choice in
+        let selected = option.currentValue.stringValue == choice.id
+        Button {
+          if selected && !loading { dismiss() }
+          else { apply(option, .string(choice.id)) }
+        } label: {
+          HStack {
+            Text(verbatim: option.label(for: choice)).foregroundStyle(.primary)
+            Spacer()
+            if selected { Image(systemName: "checkmark.circle.fill").foregroundStyle(.tint) }
+          }.frame(minHeight: 40).contentShape(Rectangle())
+        }
+      }
+      if saving { ProgressView("Updating…") }
+    } else if !loading {
+      Text("This host has no choices for this setting.").foregroundStyle(.secondary)
     }
   }
 
@@ -266,7 +386,8 @@ struct ChatSettings: View {
           failure = "That choice is no longer available on the host."
           return
         }
-        apply(option, value)
+        if quick != nil && option.currentValue == value { dismiss() }
+        else { apply(option, value) }
       }
     } catch {
       await client?.disconnect()
@@ -280,7 +401,7 @@ struct ChatSettings: View {
   }
 
   private func apply(_ option: RemoteSessionOption, _ value: JSONValue) {
-    guard !saving, option.currentValue != value else { return }
+    guard !saving, option.currentValue != value || (quick != nil && loading) else { return }
     if loading {
       queued = (option.id, value)
       saving = true
@@ -313,6 +434,7 @@ struct ChatSettings: View {
         }
         draft?.settings.record(option.id, value)
         configured(connectedID, options)
+        if quick != nil { dismiss() }
       } catch { failure = error.localizedDescription }
     }
   }

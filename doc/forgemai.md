@@ -462,6 +462,11 @@ or post reviews themselves. Private advisories are excluded.
 
 ## Configure a chat
 
+Focus a prompt in a linked project to see provider, model and effort controls
+above the keyboard. Tap a value to change it, or filter a long list by name
+or ID. Choices come from the host. A running turn locks these controls until
+it finishes. Starting an agent preset uses that preset’s configuration.
+
 By default, tap a tool in the conversation to inspect its input and output.
 Tap **Reasoning** to read the full text when the host provides it.
 Turn on **Compact tool calls and reasoning** in **Settings → App**, the
@@ -551,6 +556,12 @@ If the host cannot confirm the turn, check the chat before sending it again.
 The same applies to interrupted saves.
 
 ## Work on code
+
+For linked projects, **Open terminal** is in the project title menu and
+the **…** menus for the repository, PRs, issues, files and commit diffs.
+CI, job logs, releases and Project details have a terminal button. **Done**
+returns to the screen you left. The terminal uses the selected checkout
+without switching branches to match a PR.
 
 - Tap the branch icon in **Code → Files** or choose **… → Worktrees** in Commits or Changes. Opening this list
   refreshes it. Search by branch, path or commit prefix. A checkmark marks

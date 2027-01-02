@@ -40,10 +40,20 @@ struct ReviewChatBar: View {
   let reference: () -> String
   @Environment(Desk.self) private var desk
   @FocusState private var focused: Bool
+  @State private var draft = ChatDraft()
   @State private var opened: CodingRun?
   @State private var choosingProvider = false
 
   var body: some View {
+    VStack(spacing: 0) {
+      PromptChoices(project: project, focused: $focused, draft: draft).padding(.horizontal, 12)
+      input
+    }
+    .onDisappear { focused = false }
+    .onChange(of: prompt.insertion) { focused = true }
+  }
+
+  private var input: some View {
     HStack(alignment: .bottom, spacing: 8) {
       ComposerField(project: project, title: "Question",
         placeholder: context.hasPrefix("commit/") ? "Ask about this commit" : "Ask about this PR",
@@ -75,8 +85,6 @@ struct ReviewChatBar: View {
     }
     .padding(.horizontal, 4).padding(.vertical, 2).frame(maxWidth: 640)
     .floatingSurface().padding(.horizontal, 12).padding(.vertical, 6)
-    .onDisappear { focused = false }
-    .onChange(of: prompt.insertion) { focused = true }
     .sheet(item: $opened) { run in
       TaskComposer(project: project, title: run.record.title, resumed: run, onResult: onResult)
     }
@@ -92,7 +100,8 @@ struct ReviewChatBar: View {
     guard !project.hostName.isEmpty else { choosingProvider = true; return }
     let message = [preset?.prompt, prompt.text].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n\n")
     opened = desk.startLinkedChat(in: project, title: preset.map { $0.name + " · " + title } ?? title,
-      context: context, pullContext: pullContext, prompt: message, reference: reference(), preset: preset)
+      context: context, pullContext: pullContext, prompt: message, reference: reference(), preset: preset, draft: preset == nil ? draft : nil)
+    draft = ChatDraft()
     prompt.text = ""
   }
 }
