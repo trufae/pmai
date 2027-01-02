@@ -556,3 +556,29 @@ func markdownDetails() {
   #expect(MarkdownDetails.split("````html\n" + source + "\n````") == nil)
   #expect(MarkdownDetails.split("<details><summary>Pending</summary>\n\nbody") == nil)
 }
+
+@Test("Book links preserve chapter order, nesting, fragments and source locations")
+func bookNavigation() {
+  let page = MarkdownPage(path: "src/SUMMARY.md", text: """
+    # **First** steps
+    * [Intro](intro/intro.md)
+      * [More](./intro/../tools/intro.md#first-steps-1)
+    # First steps
+    ```md
+    # Example
+    [Ignore](sample.md)
+    ```
+    ![image](image.md) `[example](example.md)` [external](https://example.org/a.md)
+    [Escape](../../outside.md)
+    """)
+  #expect(page.headings.map(\.anchor) == ["first-steps", "first-steps-1"])
+  #expect(page.links.map(\.target.path) == ["src/intro/intro.md", "src/tools/intro.md"])
+  #expect(page.links.last?.target.anchor == "first-steps-1")
+  #expect(page.links.last?.depth == 1)
+  #expect(page.links.last?.line == 3)
+  let source = "src/tools/intro.md"
+  let target = "src/first steps/(new)#1.md"
+  let link = MarkdownPage.destination(to: target, from: source)
+  #expect(MarkdownPage.Target(link, from: source)?.path == target)
+  #expect(MarkdownPage.Target("#first-steps", from: source)?.path == source)
+}

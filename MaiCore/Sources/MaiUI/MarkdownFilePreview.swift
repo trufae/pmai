@@ -4,8 +4,8 @@ import SwiftUI
 public struct MarkdownFilePreview: View {
   private let content: MarkdownBody
 
-  public init(text: String, size: CGFloat) {
-    content = MarkdownBody(text: text, size: size)
+  public init(text: String, size: CGFloat, navigable: Bool = false) {
+    content = MarkdownBody(text: text, size: size, navigable: navigable)
   }
 
   public var body: some View {
@@ -17,23 +17,32 @@ public struct MarkdownBody: View {
   @AppStorage("markdown.wrapCode") private var wrapCode = false
   @ScaledMetric private var bodySize: CGFloat = 16
   private let blocks: [MarkdownBlock]
+  private let anchors: [Int: String]
   private let design: Font.Design
   private let fixedSize: CGFloat?
   @Environment(\.markdownZoomPoints) private var sharedZoom: CGFloat?
   private var zoom = TextZoom(16)
   private var size: CGFloat { fixedSize ?? (bodySize * (sharedZoom ?? zoom.size) / 16) }
 
-  public init(text: String, size: CGFloat? = nil, design: Font.Design = .default) {
+  public init(text: String, size: CGFloat? = nil, design: Font.Design = .default, navigable: Bool = false) {
     self.design = design
     self.blocks = MarkdownBlockParser.blocks(from: text.replacingOccurrences(of: "\r\n", with: "\n"))
     fixedSize = size
+    var ids: [Int: String] = [:]
+    if navigable {
+      var slugs = MarkdownAnchors()
+      for (index, block) in blocks.enumerated() {
+        if case .heading(_, let title) = block { ids[index] = slugs.next(MarkdownInlineParser.plainText(title)) }
+      }
+    }
+    anchors = ids
   }
 
   public var body: some View {
     Group {
-      if fixedSize != nil {
+      if fixedSize != nil && anchors.isEmpty {
         LazyVStack(alignment: .leading, spacing: 12) { content }
-      } else if sharedZoom != nil {
+      } else if sharedZoom != nil || fixedSize != nil {
         VStack(alignment: .leading, spacing: 12) { content }
       } else {
         VStack(alignment: .leading, spacing: 12) { content }.textZoom(zoom)
@@ -45,7 +54,10 @@ public struct MarkdownBody: View {
   }
 
   private var content: some View {
-    ForEach(blocks.indices, id: \.self) { index in block(blocks[index]) }
+    ForEach(blocks.indices, id: \.self) { index in
+      if let id = anchors[index] { block(blocks[index]).id(id) }
+      else { block(blocks[index]) }
+    }
   }
 
   @ViewBuilder private func block(_ block: MarkdownBlock) -> some View {
