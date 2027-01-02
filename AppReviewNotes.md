@@ -3,20 +3,21 @@
 PocketMai voice capture is user-started only. To review locked-screen voice chat:
 
 1. Open Settings > Look and Feel > Conversation.
-2. Set Speech to Text to Native iOS Live.
+2. Choose an installed speech language and set Transcribe to Live.
 3. Enable Continue Voice Chat When Locked and confirm the disclosure.
 4. Return to a chat and start a voice conversation with the microphone button.
 
-With Speech to Text set to Native iOS Live, PocketMai uses Apple's on-device
-SpeechTranscriber API. Raw microphone audio is not uploaded by PocketMai.
+Live uses Apple's on-device SpeechTranscriber or DictationTranscriber.
+If Live cannot start, the app falls back to After Speaking.
 Audio recordings for spoken turns are saved locally on the device as part of
-the conversation history. After transcription, the resulting text is sent only
-when the user submits a voice turn to their selected chat provider.
+the conversation history. Optional translation or correction sends
+partial transcripts and hints to the selected Voice agent or chat model.
+Correction includes recent chat excerpts. Both options are off by default.
 
-The locked-screen setting is off by default. It is available only for Native iOS
+The locked-screen setting is off by default. It is available only for
 Live and applies only while an active voice conversation is running. Voice
 capture stops when the user ends the voice conversation, disables the setting,
-or switches Speech to Text to Native iOS File.
+or switches Transcribe to After Speaking.
 
 Privacy labels should disclose speech/audio data according to the configured
 providers and whether the user stores voice recordings in conversation history.
@@ -49,10 +50,8 @@ a progress label: every item is copied into the app group container and PocketMa
 is opened, where the items land in the chat composer as pending attachments. The
 user still has to send the message.
 
-Shared audio is transcribed with Apple's speech recogniser on the device, on
-device whenever the language is installed for offline recognition. Voice
-messages recorded by WhatsApp or Telegram are Opus audio in an Ogg container,
-which is repackaged as CAF locally so the system decoder can read it; nothing
-about the audio is uploaded by PocketMai itself. Pictures ask for their size or
-for on-device OCR, exactly as when they are attached inside the app, and
-nothing is sent to a provider until the user submits the message.
+Shared audio is transcribed locally by default. Allow Apple Server Transcription
+permits an Apple server fallback. Choosing a transcription provider sends audio
+and optional hints to that provider. WhatsApp and Telegram Ogg Opus messages
+can be repackaged locally for the Apple decoder. Pictures offer size selection
+or on-device OCR before attachment.

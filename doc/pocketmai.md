@@ -119,21 +119,42 @@ and the dated `gpt-4o-mini-tts` models on January 6, 2027. See
 [OpenAI's deprecation notice](https://developers.openai.com/api/docs/deprecations#2026-10-01-text-to-speech-models).
 Realtime speech is outside this integration.
 
+### Voice input
+
+Open **Voice Input** in the composer tools menu or tap the voice status while
+recording. With Apple Speech, choose a ready language. **Live** shows partial
+results as you speak. **After Speaking** transcribes the finished recording.
+If Live cannot start, PocketMai tries After Speaking for that turn. On iOS 26+
+use **Download a Speech Language** to add an offline model, then save. For
+example, Catalan can use Apple Dictation while Spanish can use SpeechTranscriber.
+The models available depend on the device.
+
+For multilingual recordings, choose a transcription provider such as Groq or
+OpenAI and enable **Detect language automatically**. This leaves the language
+unspecified for each recording. Detection and handling of mixed speech depend
+on the provider. Turn it off to specify one language. The hints field accepts
+preferred languages, names and technical terms. Speech providers are listed
+using built-in catalogs, discovered voices and cached model metadata. A chat
+model accepting audio alone does not establish a transcription endpoint.
+
 ### Voice privacy
 
-Voice recordings and imported audio stay on device for transcription by default.
-Settings > Voices > **Allow Apple Server Transcription** explicitly permits an
-Apple-server fallback if local recognition fails or is unavailable. The app's
-airplane button overrides this permission immediately and cancels active server
-recognition. Returning online restores the saved preference.
+Apple Speech stays on device by default. On iOS 26+ PocketMai tries installed
+SpeechTranscriber and DictationTranscriber models. The older recognizer requires
+Speech Recognition permission and checks offline support before use. Settings >
+Voices > **Allow Apple Server Transcription** permits Apple to receive recordings
+and imported audio if local recognition fails. Airplane Mode cancels Apple server
+and provider transcription requests. Choosing a transcription provider sends
+recorded and imported audio and optional hints to that provider.
 
-On iOS 26+, file transcription first tries `SpeechAnalyzer` / `SpeechTranscriber`
-with an already-installed language model. The fallback on iOS 26+ and the primary
-path on iOS 18–25 use `SFSpeechRecognizer`, checking `supportsOnDeviceRecognition`
-before setting `requiresOnDeviceRecognition = true`. Without the server opt-in,
-missing local support or recognition errors never trigger a server request.
-Native iOS Live always uses the on-device analyzer and requires an installed model.
-PocketMai does not initiate speech-model downloads.
+For local chats, **Translate to** and **Correct words using chat context** are
+off by default. Enabling either sends transcript text (including live partial
+results) and hints to the Voice conversation agent or current chat model.
+Correction also uses excerpts from up to four recent messages. Choose a fast
+model for the Voice conversation task in Agents. Extra requests can incur
+usage charges. The result replaces the dictated text before submission or
+insertion into a draft. If processing fails, PocketMai keeps the original text.
+Imported files and remote agent chats bypass this text processing.
 
 Apple documents the guarantees in
 [Asking Permission to Use Speech Recognition](https://developer.apple.com/documentation/speech/asking-permission-to-use-speech-recognition),
