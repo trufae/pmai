@@ -67,7 +67,7 @@ public struct MarkdownBody: View {
         .font(.system(size: size, design: .monospaced)).padding(12)
       Group {
         if wrapCode { snippet.frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true) }
-        else { ScrollView(.horizontal) { snippet } }
+        else { ScrollView(.horizontal) { snippet.fixedSize() }.fixedSize(horizontal: false, vertical: true) }
       }.background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
     case .bullets(let items):
       ForEach(items.indices, id: \.self) { i in InlineMarkdown("•  " + items[i]) }
