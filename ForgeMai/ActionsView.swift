@@ -76,6 +76,7 @@ struct ActionsView: View {
     }
     .listStyle(.plain)
     .loadAtBottom { if let next, !loading { await load(next) } }
+    .toolbar { TerminalLink(project: project) }
     .navigationTitle(run?.name ?? "CI runs").navigationBarTitleDisplayMode(.inline)
     .syncing(loading).bottomSearch(text: $query, prompt: run == nil ? "Find runs" : "Find jobs")
     .task { if entries.isEmpty { await load(1) } }

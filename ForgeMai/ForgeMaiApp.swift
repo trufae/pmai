@@ -738,6 +738,7 @@ private struct ProjectTools: ViewModifier {
       }
       .navigationDestination(isPresented: $details) { ProjectDetails(project: project) }
       .toolbarTitleMenu {
+        TerminalLink(project: project)
         Button("Project details", systemImage: "info.circle") { details = true }
         Button(project.pinned == true ? "Unpin project" : "Pin project",
           systemImage: project.pinned == true ? "pin.slash" : "pin") { desk.pin(project) }

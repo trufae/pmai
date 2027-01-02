@@ -250,6 +250,7 @@ struct Editor: View {
                 editing = false
               }
             }
+            if case .remote = connection { TerminalLink(project: project, checkout: project.cwd) }
             if let shareURL { ShareLink(item: shareURL) }
             Section {
               Button("AI assistance", systemImage: "sparkles") { writing = true }
@@ -419,7 +420,14 @@ struct Changes: View {
             }
             Button("Review with pmai", systemImage: "sparkles") { task = .review }
               .disabled(changes?.files.isEmpty != false)
-            more
+            if let more { more }
+            else {
+              switch source {
+              case .workspace(.remote, _): TerminalLink(project: project, checkout: project.cwd)
+              case .pullCommit: TerminalLink(project: project)
+              default: EmptyView()
+              }
+            }
           }
         }
       }
@@ -669,6 +677,28 @@ private struct Commits: View {
       guard !Task.isCancelled else { return }
       offline = connectionLost(error)
       errorText = offline ? "" : error.localizedDescription
+    }
+  }
+}
+
+/// A push keeps the presenting screen (including any draft) on its own navigation stack.
+struct TerminalLink: View {
+  let project: Project
+  var checkout: String? = nil
+  @Environment(Desk.self) private var desk
+
+  private var folder: Project {
+    var copy = project
+    let selected = desk.current?.id == project.id ? desk.worktree : nil
+    copy.cwd = checkout ?? selected ?? project.cwd
+    return copy
+  }
+
+  var body: some View {
+    if !project.hostName.isEmpty {
+      NavigationLink {
+        TerminalHost(project: folder).toolbar(.hidden, for: .navigationBar, .tabBar)
+      } label: { Label("Open terminal", systemImage: "terminal") }
     }
   }
 }

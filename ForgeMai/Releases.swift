@@ -51,6 +51,7 @@ struct Releases: View {
     }
     .listStyle(.plain)
     .loadAtBottom { if let next, !loading { await load(next) } }
+    .toolbar { TerminalLink(project: project) }
     .navigationTitle("Releases").navigationBarTitleDisplayMode(.inline).syncing(loading)
     .bottomSearch(text: $query, prompt: "Find releases")
     .task { if items.isEmpty { await load(1) } }
@@ -166,6 +167,7 @@ private struct ReleaseDetail: View {
     .navigationTitle(release.tag).navigationBarTitleDisplayMode(.inline)
     .toolbar {
       ToolbarItemGroup(placement: .topBarTrailing) {
+        TerminalLink(project: project)
         Button("Edit release notes", systemImage: "pencil", action: edit)
         if let url = release.url ?? fallbackURL { ShareLink(item: url) }
       }

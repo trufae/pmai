@@ -159,6 +159,9 @@ struct NotificationsView: View {
           confirming = true
         }
         .disabled(counts[category, default: 0] == 0)
+        if let project = projects.first(where: { $0.id == projectID }) {
+          TerminalLink(project: project)
+        }
         clearButton.disabled(all.isEmpty)
       } label: {
         Label("Alert options", systemImage: unread ? "ellipsis.circle.fill" : "ellipsis.circle")

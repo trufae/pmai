@@ -54,6 +54,7 @@ struct Inbox: View {
           if board != .pulls {
             Button(board == .advisories ? "New confidential issue" : "New issue", systemImage: "plus") { editing = true }
           }
+          TerminalLink(project: project)
           Button("Milestones", systemImage: "flag") { milestones = true }
           if project.kind == .github {
             Button("Advisories", systemImage: "shield") { showingAdvisories = true }

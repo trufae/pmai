@@ -144,6 +144,7 @@ struct TicketDetail: View {
     } else if item.board == .pulls && part == 0 {
       Button("Ask AI about this PR", systemImage: "bubble.left") { action = .ask }
     }
+    TerminalLink(project: project)
     if let url = item.url ?? ticket.url {
       ShareLink(item: url)
       Link("Open in browser", destination: url)

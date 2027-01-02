@@ -44,6 +44,7 @@ struct JobLogView: View {
         }
       }
     }
+    .toolbar { TerminalLink(project: project) }
     .navigationTitle(job.name ?? "Job log").navigationBarTitleDisplayMode(.inline)
     .toolbar(.hidden, for: .tabBar)
     .task(id: attempt) {

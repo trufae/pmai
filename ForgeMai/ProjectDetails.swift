@@ -83,6 +83,7 @@ struct ProjectDetails: View {
       }.padding().frame(maxWidth: 780, alignment: .leading)
     }
     .markdownZoom()
+    .toolbar { TerminalLink(project: project) }
     .navigationTitle("Project details").navigationBarTitleDisplayMode(.inline).syncing(syncing && !offline && info == nil)
     .offlineIndicator(offline) { if !editing { await load() } }
     .task { if info == nil && readme == nil { await load() } }
