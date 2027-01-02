@@ -232,11 +232,21 @@ struct Credentials: Codable {
     save()
   }
 
-  func markRead(_ entries: [Notice], read: Bool = true) {
+  private func setSeen(_ id: UUID, at date: Date?) {
     if snapshot.seenRuns == nil { snapshot.seenRuns = [:] }
+    snapshot.seenRuns?[id] = date
+  }
+
+  func markRunRead(_ id: UUID, at date: Date) {
+    guard seenRuns[id] != date else { return }
+    setSeen(id, at: date)
+    save()
+  }
+
+  func markRead(_ entries: [Notice], read: Bool = true) {
     for entry in entries where entry.read != read {
       if entry.run != nil {
-        snapshot.seenRuns?[entry.id] = read ? entry.date : nil
+        setSeen(entry.id, at: read ? entry.date : nil)
       } else if entry.release != nil {
         if let index = activity[entry.project.id]?.releases?.firstIndex(where: { $0.id == entry.id }) {
           snapshot.activity?[entry.project.id]?.releases?[index].read = read
@@ -662,7 +672,7 @@ struct Home: View {
           }.badge(desk.runs.filter { $0.record.project == project.id && ($0.permission != nil || desk.pending($0).waiting) }.count)
           Tab("Alerts", systemImage: "bell", value: WorkTab.notifications) {
             NavigationStack { NotificationsView().toolbar { settingsButton } }
-          }.badge(desk.notices.filter { !$0.read }.count)
+          }.badge(desk.notices.count { !$0.read })
         }
       } else {
         NavigationStack { SettingsView(initial: .connections) }
@@ -806,14 +816,38 @@ struct PagedLists<Page: Hashable & Sendable, Content: View>: View {
   let pages: [Page]
   @Binding var selection: Page
   let label: (Page) -> String
+  var badges: [Page: Int]? = nil
   @ViewBuilder let content: (Page) -> Content
 
   var body: some View {
     VStack {
       Picker(title, selection: $selection) {
-        ForEach(pages, id: \.self) { page in Text(label(page)).tag(page) }
+        ForEach(pages, id: \.self) { page in
+          let count = badges?[page] ?? 0
+          Text(label(page)).tag(page)
+            .accessibilityValue(count > 0 ? "\(count) unread" : "")
+        }
       }
-      .pickerStyle(.segmented).padding(.horizontal)
+      .pickerStyle(.segmented)
+      .overlay(alignment: .top) {
+        if let badges {
+          HStack(spacing: 0) {
+            ForEach(pages, id: \.self) { page in
+              Color.clear.frame(height: 0).overlay(alignment: .trailing) {
+                if let count = badges[page], count > 0 {
+                  Text("\(count)").font(.caption2.bold().monospacedDigit())
+                    .foregroundStyle(.white).padding(.horizontal, 4)
+                    .frame(minWidth: 17, minHeight: 17)
+                    .background(.red, in: Capsule()).fixedSize()
+                }
+              }
+            }
+          }
+          .dynamicTypeSize(...DynamicTypeSize.large)
+          .allowsHitTesting(false).accessibilityHidden(true)
+        }
+      }
+      .padding(.top, badges == nil ? 0 : 9).padding(.horizontal)
       SlidingPages(pages: pages, selection: $selection, content: content)
     }
   }

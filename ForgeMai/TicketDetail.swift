@@ -70,6 +70,9 @@ struct TicketDetail: View {
     }
     .syncing(loading || sending)
     .navigationTitle(item.id).navigationBarTitleDisplayMode(.inline)
+    .onAppear {
+      desk.markRead(in: project) { $0.ticket?.board == ticket.board && $0.ticket?.id == ticket.id }
+    }
     .onChange(of: part) { if part != 0 { editingMergeMessage = false } }
     .toolbar(part == 0 ? .automatic : .hidden, for: .tabBar)
     .toolbar {

@@ -159,6 +159,9 @@ private struct ReleaseDetail: View {
       }
     }
     .listStyle(.plain)
+    .onAppear {
+      desk.markRead(in: project) { $0.release?.tag == release.tag && $0.date == release.published }
+    }
     .textZoom(zoom)
     .navigationTitle(release.tag).navigationBarTitleDisplayMode(.inline)
     .toolbar {

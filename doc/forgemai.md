@@ -269,7 +269,9 @@ when the host or forge cannot provide them.
 by **Chats**, **Issues**, **PRs** or **Releases**. Chats shows completed
 and stopped ForgeMai tasks. Releases tracks the latest 30 releases from
 each repository, excluding drafts. The first check marks them as read.
-Open an entry to see the run or ticket. Tap the title to filter by project
+Each category badge counts unread alerts matching the current project and search.
+Opening a chat, issue, PR or release anywhere in ForgeMai marks its alerts as read.
+Tap the title to filter by project
 or choose **… → Show unread alerts only**. Tap the floating magnifier
 to search. **… → Mark all matching alerts as read** asks for confirmation
 and respects the project, category and search filters. Touch and hold a row for **Mark as unread**,

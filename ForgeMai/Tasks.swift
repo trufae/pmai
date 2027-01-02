@@ -756,6 +756,9 @@ struct RunDetail: View {
     .sheet(item: $markPicker) { $0 }
     .fullScreenCover(item: $terminal) { TerminalHost(project: $0) }
     .offlineIndicator(run.reconnecting || (retrying && !run.following && !run.busy))
+    .onChange(of: phase == .active ? run.record.noticeDate : nil, initial: true) { _, date in
+      if let date { desk.markRunRead(run.id, at: date) }
+    }
     .task(id: watchedID) {
       guard watchedID != nil else { return }
       var delay = 2

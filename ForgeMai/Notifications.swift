@@ -3,7 +3,18 @@ import MaiForge
 import SwiftUI
 import UIKit
 
+extension CodingTask {
+  var noticeDate: Date? {
+    guard !prompt.isEmpty, [.done, .failed, .stopped, .interrupted].contains(state) else { return nil }
+    return updated
+  }
+}
+
 struct Notice: Identifiable {
+  enum Category: String, CaseIterable {
+    case chats = "Chats", issues = "Issues", pulls = "PRs", releases = "Releases"
+  }
+
   let id: UUID
   let project: Project
   let date: Date
@@ -15,36 +26,51 @@ struct Notice: Identifiable {
 
   var markKey: String { "alert/" + id.uuidString }
 
+  var category: Category {
+    if run != nil { return .chats }
+    if release != nil { return .releases }
+    return ticket?.board == .pulls ? .pulls : .issues
+  }
+
   var usesIcon: Bool { ticket == nil && release?.author == nil }
 
   var icon: String {
-    if release != nil { return "tag" }
-    if run != nil { return "bubble.left.and.bubble.right" }
-    return ticket?.board == .pulls ? "arrow.triangle.pull" : "circle.dotted"
+    switch category {
+    case .chats: "bubble.left.and.bubble.right"
+    case .issues: "circle.dotted"
+    case .pulls: "arrow.triangle.pull"
+    case .releases: "tag"
+    }
   }
 }
 
 extension Desk {
+  private func repositoryNotices(_ project: Project) -> [Notice] {
+    guard let activity = self.activity[project.id] else { return [] }
+    let tickets = activity.notices.map {
+      Notice(id: $0.id, project: project, date: $0.date, message: $0.message, read: $0.read, ticket: $0.ticket)
+    }
+    return tickets + (activity.releases ?? []).map { release in
+      Notice(id: release.id, project: project, date: release.date,
+        message: (release.prerelease ? "Pre-release · " : "Release · ") + release.tag,
+        read: release.read, release: release)
+    }
+  }
+
+  func markRead(in project: Project, matching matches: (Notice) -> Bool) {
+    let entries = repositoryNotices(project).filter { !$0.read && matches($0) }
+    if !entries.isEmpty { markRead(entries) }
+  }
+
   var allNotices: [Notice] {
-    var entries = projects.flatMap { project in
-      (activity[project.id]?.notices ?? []).map {
-        Notice(id: $0.id, project: project, date: $0.date, message: $0.message, read: $0.read, ticket: $0.ticket)
-      }
-    }
-    for project in projects {
-      for release in activity[project.id]?.releases ?? [] {
-        entries.append(Notice(id: release.id, project: project, date: release.date,
-          message: (release.prerelease ? "Pre-release · " : "Release · ") + release.tag,
-          read: release.read, release: release))
-      }
-    }
+    var entries = projects.flatMap { repositoryNotices($0) }
     for run in runs {
       let task = run.record
-      guard !task.prompt.isEmpty, [.done, .failed, .stopped, .interrupted].contains(task.state),
+      guard let date = task.noticeDate,
         let project = projects.first(where: { $0.id == task.project }) else { continue }
       let agent = task.agent ?? (project.hostName.isEmpty ? "Agent" : project.hostName)
-      entries.append(Notice(id: task.id, project: project, date: task.updated,
-        message: "\(agent) · \(task.state.rawValue)", read: seenRuns[task.id] == task.updated, run: run))
+      entries.append(Notice(id: task.id, project: project, date: date,
+        message: "\(agent) · \(task.state.rawValue)", read: seenRuns[task.id] == date, run: run))
     }
     return entries.sorted { $0.date > $1.date }
   }
@@ -66,20 +92,7 @@ private extension View {
 struct NotificationsView: View {
   @State private var markPicker: PrivateMarkPicker?
   @Environment(Desk.self) private var desk
-  private enum Category: String, CaseIterable {
-    case all = "All", chats = "Chats", issues = "Issues", pulls = "PRs", releases = "Releases"
-
-    func includes(_ entry: Notice) -> Bool {
-      switch self {
-      case .all: true
-      case .chats: entry.run != nil
-      case .issues: entry.ticket?.board == .issues
-      case .pulls: entry.ticket?.board == .pulls
-      case .releases: entry.release != nil
-      }
-    }
-  }
-  @State private var category = Category.all
+  @State private var category = Notice.Category.chats
   @State private var releaseFailures: [UUID: String] = [:]
   @State private var unread = false
   @State private var pending: [Notice] = []
@@ -104,24 +117,24 @@ struct NotificationsView: View {
           || title(entry).localizedCaseInsensitiveContains(query)
           || desk.marks(for: entry.project)[entry.markKey]?.emoji == query)
     }
-    let entries = matches.filter(category.includes)
-    PagedLists(title: "Notifications", pages: Category.allCases, selection: $category, label: { $0.rawValue }) { tab in
-      alerts(tab, entries: tab == category ? entries : matches.filter(tab.includes))
+    let groups = Dictionary(grouping: matches, by: \.category)
+    let entries = groups[category] ?? []
+    let counts = groups.mapValues { $0.count { !$0.read } }
+    PagedLists(title: "Notifications", pages: Notice.Category.allCases, selection: $category,
+      label: { $0.rawValue }, badges: counts) { tab in
+      alerts(tab, entries: groups[tab] ?? [])
     }
     .sheet(item: $markPicker) { $0 }
     .confirmClearAlerts($clearing, desk: desk)
     .navigationDestination(for: UUID.self) { id in
-      if let entry = desk.notices.first(where: { $0.id == id }) {
-        Group {
-          if let release = entry.release {
-            ReleaseFromAlert(project: entry.project, tag: release.tag, url: release.url)
-          } else if let run = entry.run {
-            RunDetail(project: entry.project, run: run)
-          } else if let ticket = entry.ticket {
-            TicketDetail(project: entry.project, ticket: ticket) {}
-          }
+      if let entry = all.first(where: { $0.id == id }) {
+        if let release = entry.release {
+          ReleaseFromAlert(project: entry.project, tag: release.tag, url: release.url)
+        } else if let run = entry.run {
+          RunDetail(project: entry.project, run: run)
+        } else if let ticket = entry.ticket {
+          TicketDetail(project: entry.project, ticket: ticket) {}
         }
-        .onAppear { if !entry.read { desk.markRead([entry]) } }
       }
     }
     .navigationTitle(projects.first(where: { $0.id == projectID })?.shortTitle ?? "All projects")
@@ -145,7 +158,7 @@ struct NotificationsView: View {
           pending = entries.filter { !$0.read }
           confirming = true
         }
-        .disabled(!entries.contains(where: { !$0.read }))
+        .disabled(counts[category, default: 0] == 0)
         clearButton.disabled(all.isEmpty)
       } label: {
         Label("Alert options", systemImage: unread ? "ellipsis.circle.fill" : "ellipsis.circle")
@@ -165,7 +178,7 @@ struct NotificationsView: View {
     .task { await refresh() }
   }
 
-  private func alerts(_ category: Category, entries: [Notice]) -> some View {
+  private func alerts(_ category: Notice.Category, entries: [Notice]) -> some View {
     List {
       ForEach(projects) { project in
         if category == .releases, let message = releaseFailures[project.id] {
@@ -190,23 +203,27 @@ struct NotificationsView: View {
       DayRows(items: entries, date: { $0.date }) { entry in
         NavigationLink(value: entry.id) {
           HStack(alignment: .center, spacing: 9) {
-            if entry.usesIcon {
-              Image(systemName: entry.icon)
-                .font(.subheadline).foregroundStyle(.tint)
-                .frame(width: 26, height: 26)
-                .background(.tint.opacity(0.12), in: Circle())
-                .accessibilityLabel(entry.run == nil ? "Release" : "Chat")
-            } else if let ticket = entry.ticket {
-              ContributorAvatar(project: entry.project, name: ticket.author, avatar: ticket.avatar)
-            } else if let author = entry.release?.author {
-              ContributorAvatar(project: entry.project, name: author.name, avatar: author.avatar_url)
+            Group {
+              if entry.usesIcon {
+                Image(systemName: entry.icon)
+                  .font(.subheadline).foregroundStyle(.tint)
+                  .frame(width: 26, height: 26)
+                  .background(.tint.opacity(0.12), in: Circle())
+                  .accessibilityLabel(entry.run == nil ? "Release" : "Chat")
+              } else if let ticket = entry.ticket {
+                ContributorAvatar(project: entry.project, name: ticket.author, avatar: ticket.avatar)
+              } else if let author = entry.release?.author {
+                ContributorAvatar(project: entry.project, name: author.name, avatar: author.avatar_url)
+              }
+            }
+            .overlay(alignment: .bottom) {
+              if !entry.read {
+                Circle().fill(.tint).frame(width: 7, height: 7).offset(y: 12).accessibilityLabel("Unread")
+              }
             }
             VStack(alignment: .leading, spacing: 5) {
               HStack {
                 desk.marks(for: entry.project)[entry.markKey]?.badge
-                if !entry.read {
-                  Circle().fill(.tint).frame(width: 7, height: 7).accessibilityLabel("Unread")
-                }
                 if projectID == nil {
                   Image(systemName: entry.project.systemImage).accessibilityHidden(true)
                   Text(entry.project.title).lineLimit(1)
