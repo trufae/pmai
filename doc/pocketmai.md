@@ -122,9 +122,10 @@ Realtime speech is outside this integration.
 ### Voice input
 
 Open **Voice Input** in the composer tools menu or tap the voice status while
-recording. With Apple Speech, choose a ready language. **Live** shows partial
-results as you speak. **After Speaking** transcribes the finished recording.
-If Live cannot start, PocketMai tries After Speaking for that turn. On iOS 26+
+recording. You can save and retry while the language list loads. **Live** shows
+partial results as you speak with an installed Apple speech model on iOS 26+.
+**File** transcribes the finished recording. If Live cannot start, PocketMai
+tries File for that turn without changing your preference. On iOS 26+
 use **Download a Speech Language** to add an offline model, then save. For
 example, Catalan can use Apple Dictation while Spanish can use SpeechTranscriber.
 The models available depend on the device.

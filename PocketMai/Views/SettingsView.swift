@@ -188,7 +188,7 @@ struct SettingsView: View {
         }
       } message: {
         Text(
-          "Voice capture can continue after the screen locks while an active voice conversation is running. Live transcribes on device. After Speaking uses your selected speech settings."
+          "Voice capture can continue after the screen locks while an active voice conversation is running. Live transcribes on device. File transcribes the recording after you stop speaking."
         )
       }
       .navigationTitle("Settings")

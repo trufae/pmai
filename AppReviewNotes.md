@@ -8,7 +8,7 @@ PocketMai voice capture is user-started only. To review locked-screen voice chat
 4. Return to a chat and start a voice conversation with the microphone button.
 
 Live uses Apple's on-device SpeechTranscriber or DictationTranscriber.
-If Live cannot start, the app falls back to After Speaking.
+If Live cannot start, the app falls back to File to transcribe the finished recording.
 Audio recordings for spoken turns are saved locally on the device as part of
 the conversation history. Optional translation or correction sends
 partial transcripts and hints to the selected Voice agent or chat model.
@@ -17,7 +17,7 @@ Correction includes recent chat excerpts. Both options are off by default.
 The locked-screen setting is off by default. It is available only for
 Live and applies only while an active voice conversation is running. Voice
 capture stops when the user ends the voice conversation, disables the setting,
-or switches Transcribe to After Speaking.
+or switches Transcribe to File.
 
 Privacy labels should disclose speech/audio data according to the configured
 providers and whether the user stores voice recordings in conversation history.

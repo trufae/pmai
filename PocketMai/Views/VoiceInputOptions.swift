@@ -33,10 +33,40 @@ struct SpeechInputPickers: View {
     return options.contains(selected) || (lookup != .complete && !selected.isEmpty)
   }
 
+  private var modeDescription: String {
+    if usesProvider {
+      return "This provider transcribes the audio file after you stop speaking. Choose Apple Speech for Live."
+    }
+    if !LiveSpeechRecognitionBackend.nativeIOSSpeechTranscriber.isRuntimeAvailable {
+      return "File transcribes after you stop speaking. Live requires iOS 26 or later."
+    }
+    if backend == .nativeIOS {
+      return "File transcribes the recording after you stop speaking."
+    }
+    if catalog?.live.contains(selected) == true {
+      return "Live transcribes on this device as you speak."
+    }
+    return "Live needs an installed speech model. If it’s unavailable, PocketMai tries File after you stop speaking."
+  }
+
+  private var transcriptionMode: some View {
+    let fileOnly = usesProvider || !LiveSpeechRecognitionBackend.nativeIOSSpeechTranscriber.isRuntimeAvailable
+    return VStack(alignment: .leading, spacing: 8) {
+      Picker("Transcribe", selection: fileOnly ? .constant(.nativeIOS) : $backend) {
+        ForEach(LiveSpeechRecognitionBackend.allCases) { mode in
+          Text(mode.displayName).tag(mode)
+        }
+      }
+      .pickerStyle(.segmented)
+      .disabled(fileOnly)
+      Text(modeDescription).font(.caption).foregroundStyle(.secondary)
+    }
+  }
+
   var body: some View {
     Section {
+      transcriptionMode
       if usesProvider {
-        LabeledContent("Transcribe", value: "After Speaking")
         Toggle("Detect language automatically", isOn: $detectLanguage)
       }
       if !usesProvider && lookup == .timedOut {
@@ -79,15 +109,6 @@ struct SpeechInputPickers: View {
         }
       }
       if !usesProvider, let catalog {
-        if catalog.live.contains(selected) {
-          Picker("Transcribe", selection: $backend) {
-            ForEach(LiveSpeechRecognitionBackend.allCases) { mode in
-              Label(mode.displayName, systemImage: mode.systemImage).tag(mode)
-            }
-          }
-        } else if options.contains(selected) {
-          LabeledContent("Transcribe", value: "After Speaking")
-        }
         if #available(iOS 26, *), !offline, !catalog.downloads.isEmpty {
           if let installing {
             ProgressView("Downloading \(installing)…")

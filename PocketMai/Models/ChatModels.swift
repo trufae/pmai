@@ -459,7 +459,7 @@ enum LiveSpeechRecognitionBackend: String, Codable, CaseIterable, Identifiable, 
   var displayName: String {
     switch self {
     case .nativeIOSSpeechTranscriber: "Live"
-    case .nativeIOS: "After Speaking"
+    case .nativeIOS: "File"
     }
   }
 
