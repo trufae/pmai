@@ -28,6 +28,48 @@ struct REPLSettingPicker {
     }
   }
 
+  static func canonicalKey(_ name: String) -> String {
+    switch name.lowercased() {
+    case "ui.toolresultlines": "ui.tools"
+    case "usage.warn": "ui.usagewarn"
+    case "effort-model": "effort_model"
+    case "thinking-budget", "thinkingbudget": "thinking_budget"
+    case "tool.aproval": "tool.approval"
+    default: name.lowercased()
+    }
+  }
+
+  func read(editor: TerminalLineEditor, screen: TerminalScreen, config: MaiConfiguration,
+    voiceBackends: [String], cancelled: @escaping () -> Bool) -> TerminalDialogResult<String>? {
+    let title = "Set \(key)"
+    let options = choices(voiceBackends: voiceBackends, providerIDs: config.providers.map(\.id))
+    func input(_ initial: String) -> TerminalDialogResult<String>? {
+      editor.readDialogValue(title: title, initial: initial, detail: detail(voice: config.voice),
+        adjust: adjustment, range: config.ui.meters == .off ? nil : sliderRange, on: screen,
+        cancelled: cancelled)
+    }
+    let edited: TerminalDialogResult<String>?
+    if options.isEmpty {
+      edited = input(current)
+    } else {
+      let level = String(current.prefix { !$0.isWhitespace })
+      let selected = key == "effort" && level != "default"
+        ? ReasoningEffort(name: level)?.rawValue ?? level : current
+      let picker = TerminalListPicker(title: title, labels: options.map(choiceLabel),
+        selected: options.firstIndex(of: selected) ?? 0, returnsOnEscape: true,
+        spaceToggles: spaceToggles, editable: key == "effort" ? Set(options.indices.dropFirst()) : [])
+      edited = editor.readListDialog(picker, on: screen, cancelled: cancelled) { choice in
+        let value = options[choice.index]
+        let initial = value == selected ? current : value
+        return choice.action == .edit ? input(initial) : .submit(initial)
+      }
+    }
+    guard let edited else { return nil }
+    guard let value = edited.value?.trimmingCharacters(in: .whitespacesAndNewlines),
+      !value.isEmpty, value != current else { return .back }
+    return .submit("\(key) = \(value)")
+  }
+
   var spaceToggles: Bool {
     switch key {
     case "voice.bargeIn", "voice.liveTranscription", "airplane", "awake", "export.thinking", "export.tools", "ui.broadcast", "ui.markdown",
@@ -41,6 +83,7 @@ struct REPLSettingPicker {
   func choices(voiceBackends: [String], providerIDs: [String]) -> [String] {
     if spaceToggles { return current == "true" || current == "false" ? ["false", "true"] : ["off", "on"] }
     return switch key {
+    case "effort": ["default"] + ReasoningEffort.names
     case "acp.context", "acp.prompt": ["agent", "replace"]
     case "ctx.sources": ["off", "indexed"]
     case "subagents.strategy": SubagentStrategy.allCases.map(\.rawValue)
@@ -79,6 +122,10 @@ struct REPLSettingPicker {
   }
 
   func choiceLabel(_ value: String) -> String {
+    if key == "effort" {
+      if value == ReasoningEffort.automatic.rawValue { return "auto" }
+      if value == ReasoningEffort.disabled.rawValue { return "off" }
+    }
     if key == "ui.meterstyle", let style = MeterStyle(rawValue: value) {
       return value + "  " + style.bar(0.625, width: 12)
     }

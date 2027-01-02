@@ -165,8 +165,7 @@ extension MaiCLI {
         return
       }
     }
-    let requestedKey = parts[0].lowercased()
-    let key = ["ui.toolresultlines": "ui.tools", "usage.warn": "ui.usagewarn"][requestedKey] ?? requestedKey
+    let key = REPLSettingPicker.canonicalKey(parts[0])
     let displayedKey = key
     if key == "http.transport" {
       guard var draft = configuration,
@@ -500,7 +499,7 @@ extension MaiCLI {
       }
       return
     }
-    if ["thinking_budget", "thinking-budget", "thinkingbudget"].contains(key) {
+    if key == "thinking_budget" {
       if parts.count > 1 {
         guard parts.count == 2, let tokens = ThinkingBudgetSupport.parse(parts[1]) else {
           await terminal.line("Use /set thinking_budget default, 0, or a positive token count.", to: .standardError)
@@ -533,7 +532,7 @@ extension MaiCLI {
       } else { await terminal.line(support.hint) }
       return
     }
-    if key == "effort_model" || key == "effort-model" {
+    if key == "effort_model" {
       if parts.count > 1 {
         let value = parts[1]
         guard parts.count == 2, value == "local" || value == "default" ||
@@ -698,7 +697,7 @@ extension MaiCLI {
         terminal: terminal)
       return
     }
-    if key == "tool.approval" || key == "tool.aproval" {
+    if key == "tool.approval" {
       await setToolApproval(
         parts: parts,
         approvalHandler: approvalHandler,

@@ -300,9 +300,9 @@ def main(binary):
                 send('/set ui.mode buffer\r')
                 wait_for('\x1b[?1006h')
                 assert json.loads(config.read_text())['ui']['mode'] == 'buffer'
-                send('/set ui.scroll\r')
+                send('/set ui.scroll | cat\r')
                 wait_for('ui.scroll = 1')
-                send('/set ui.scrollbar\r')
+                send('/set ui.scrollbar | cat\r')
                 wait_for('ui.scrollbar = 0')
                 # The live indicator and preview share the status row. Thinking
                 # deltas never move conversation rows, even in full mode.
@@ -358,7 +358,7 @@ def main(binary):
                     assert 'MARKDOWN_BOLD' in visible and 'MARKDOWN_CODE' in visible, screen
                     assert ('**MARKDOWN_BOLD**' in visible) == (enabled == 'off'), screen
                     assert ('`MARKDOWN_CODE`' in visible) == (enabled == 'off'), screen
-                send('/set ui.tools\r')
+                send('/set ui.tools | cat\r')
                 wait_for('ui.tools = 0')
                 send('tool-test\r')
                 chunks.put({'tool_calls': [{'index': 0, 'id': 'read-output', 'type': 'function',

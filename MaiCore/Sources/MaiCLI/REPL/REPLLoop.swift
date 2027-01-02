@@ -1117,34 +1117,17 @@ extension MaiCLI {
       list.editable = Set(labels.indices)
       let picker = list
       let voiceBackends = await plugins.voiceProviderKinds()
-      let providerIDs = config.providers.map(\.id)
       return await presentDialog { editor, screen, cancelled in
         let result: TerminalDialogResult<String>? = editor.readListDialog(
           picker, on: screen, keepsOpen: true, cancelled: cancelled
         ) { choice in
           guard let parent = screen.activePicker else { return nil }
-          let setting = settings[choice.index]
-          let title = "Set \(setting.key)"
-          let choices = setting.choices(voiceBackends: voiceBackends, providerIDs: providerIDs)
-          let edited: TerminalDialogResult<String>?
-          if choices.isEmpty {
-            edited = editor.readDialogValue(title: title, initial: setting.current,
-              detail: setting.detail(voice: config.voice), adjust: setting.adjustment,
-              range: config.ui.meters == .off ? nil : setting.sliderRange, on: screen,
-              cancelled: cancelled)
-          } else {
-            let values = TerminalListPicker(title: title, labels: choices.map(setting.choiceLabel),
-              selected: choices.firstIndex(of: setting.current) ?? 0, returnsOnEscape: true,
-              spaceToggles: setting.spaceToggles)
-            edited = editor.readListDialog(values, on: screen, cancelled: cancelled) {
-              .submit(choices[$0.index])
-            }
+          let result = settings[choice.index].read(editor: editor, screen: screen, config: config,
+            voiceBackends: voiceBackends, cancelled: cancelled)
+          if case .submit = result {
+            guard !cancelled(), screen.showDialog(.list(parent)) else { return nil }
           }
-          guard let edited else { return nil }
-          guard let value = edited.value?.trimmingCharacters(in: .whitespacesAndNewlines),
-            !value.isEmpty, value != setting.current else { return .back }
-          guard !cancelled(), screen.showDialog(.list(parent)) else { return nil }
-          return .submit("\(setting.key) = \(value)")
+          return result
         }
         return result?.value
       }
@@ -5239,7 +5222,24 @@ extension MaiCLI {
       _ name: String, submittedArgument: String, promptShortcut: Bool
     ) async -> String? {
       var argument = submittedArgument
-      if canShowPicker, name == "/theme", ["", "use"].contains(argument.lowercased()), let screen {
+      if canShowPicker, name == "/set", !argument.isEmpty, !argument.hasSuffix("."),
+        !argument.contains(where: { $0.isWhitespace || $0 == "=" }), argument.lowercased() != "list" {
+        let key = REPLSettingPicker.canonicalKey(argument)
+        let config = configuration ?? .init()
+        guard let lines = await settingsForDisplay(profile: session.profile, configuration: configuration,
+          runtime: runtime, approvalHandler: services.approvalHandler, terminal: terminal),
+          let setting = lines.lazy.compactMap({ REPLSettingPicker(line: $0, ui: config.ui) })
+            .first(where: { $0.key.lowercased() == key }) else { return argument }
+        let backends = await plugins.voiceProviderKinds()
+        guard let edit = await presentDialog({ editor, screen, cancelled in
+          setting.read(editor: editor, screen: screen, config: config,
+            voiceBackends: backends, cancelled: cancelled)?.value
+        }) else {
+          await releaseIfIdle(workspace: workspace)
+          return nil
+        }
+        argument = edit
+      } else if canShowPicker, name == "/theme", ["", "use"].contains(argument.lowercased()), let screen {
         guard let selected = await pickTheme(on: screen) else {
           await releaseIfIdle(workspace: workspace)
           return nil

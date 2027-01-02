@@ -104,14 +104,18 @@ else:
             def output():
                 return '\n'.join(screen.get(row, '') for row in range(1, rows - 1))
 
+            def query_setting(key, value):
+                start = len(captured)
+                send(f'/set {key} | cat\r')
+                wait(f'{key} = {value}', start)
+
             def barrier(label):
                 send(f'/help buffer-barrier-{label}\r')
                 wait(f"Unknown help topic 'buffer-barrier-{label}'")
 
             try:
                 wait('> ')
-                send('/set effort\r')
-                barrier('effort')
+                query_setting('effort', 'low')
                 assert 'effort = low' in output(), (count, output())
                 assert '/set effort' not in output(), (count, output())
                 if count == 8:
@@ -127,16 +131,29 @@ else:
                     send('/scroll')
                     wait('Help / scroll')
                     send('\t\r')
-                    wait('ui.scroll = 1')
+                    wait('Set ui.scroll')
+                    start = len(captured)
+                    send('\x1b')
+                    wait('> ', start)
+                    send('/set effort\r')
+                    wait('› low')
+                    send('\x1b[B')
+                    wait('› medium')
+                    start = len(captured)
+                    send('\x1b')
+                    wait('> ', start)
                     send('/set ui.tools?\r')
                     wait('Hide result previews')
                     send('q')
                     barrier('help-settings')
                     # A confirmation is visible temporarily, but isn't part of
                     # the chat when the command's current value is queried.
-                    send('/set ui.scroll 3\r')
-                    wait('Set ui.scroll = 3.')
+                    start = len(captured)
                     send('/set ui.scroll\r')
+                    wait('Set ui.scroll', start)
+                    send('\x153\r')
+                    wait('Set ui.scroll = 3.')
+                    query_setting('ui.scroll', '3')
                     barrier('scroll-query')
                     assert 'ui.scroll = 3' in output(), output()
                     assert '/set ui.scroll' not in output() and 'Set ui.scroll' not in output(), output()
@@ -172,8 +189,7 @@ else:
                         if 'HISTORY_000' in output():
                             break
                     assert 'HISTORY_000' in output(), (count, output())
-                    send('/set effort\r')
-                    barrier('earlier-effort')
+                    query_setting('effort', 'low')
                     assert 'effort = low' in output(), (count, output())
                     for _ in range(20):
                         send('\x1b[5~')
@@ -194,8 +210,7 @@ else:
                 if count == 130:
                     send('/fork --empty Buffer child\r')
                     wait('and switched to it.')
-                    send('/set effort\r')
-                    barrier('child-effort')
+                    query_setting('effort', 'low')
                     assert 'effort = low' in output(), output()
                     assert 'HISTORY_' not in output(), output()
                     send('/msg log\r')

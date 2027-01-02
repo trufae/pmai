@@ -409,7 +409,7 @@ extension MaiCLI {
       ("/reset [SETTING]", "Restore one default, or all defaults after confirmation"),
       ("/scan [RANGE]", "Discover local inference servers"),
       ("/sessions [ACTION]", "Show the clickable session tree; /sessions pick opens the picker"),
-      ("/set [SETTING VALUE]", "Show or change settings"),
+      ("/set [SETTING [VALUE]]", "Show or change settings"),
       ("/shell [local|auto|live|cmd]", "Open a local or remote shell"),
       ("/skills", "Manage or send skills"),
       ("/stats", "Show model usage and performance"),
@@ -902,6 +902,7 @@ extension MaiCLI {
       /set                         Choose a setting to change in buffer mode, or list settings in classic mode
                                    Enter saves and returns to the list. Esc goes back or closes the list.
                                    Space toggles a switch. + and - adjust numeric values.
+      /set SETTING                 Edit the current value in buffer mode, or show it in classic mode
       /set list                    List current settings and their values
       /reset [SETTING]             Restore one default, or all after reset/cancel confirmation
       /set thinking_budget [N]   Show or set a token limit, 0 for off, default to clear
