@@ -778,11 +778,10 @@ struct SlidingPages<Page: Hashable & Sendable, Content: View>: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var position: Page?
 
-  init(pages: [Page], selection: Binding<Page>, @ViewBuilder content: @escaping (Page) -> Content) {
-    self.pages = pages
-    _selection = selection
-    _position = State(initialValue: selection.wrappedValue)
-    self.content = content
+  // Start on the selected page even before SwiftUI resolves the scroll target IDs.
+  private var initialAnchor: UnitPoint {
+    let index = pages.firstIndex(of: selection) ?? 0
+    return UnitPoint(x: CGFloat(index) / CGFloat(max(1, pages.count - 1)), y: 0)
   }
 
   var body: some View {
@@ -799,6 +798,7 @@ struct SlidingPages<Page: Hashable & Sendable, Content: View>: View {
     }
     .scrollIndicators(.hidden, axes: .horizontal)
     .scrollTargetBehavior(.paging)
+    .defaultScrollAnchor(initialAnchor, for: .initialOffset)
     .scrollPosition(id: $position, anchor: .center)
     .onScrollPhaseChange { _, phase in
       if phase == .idle, let position, position != selection { selection = position }
