@@ -92,8 +92,10 @@ struct ConversationModelSettingsView: View {
             }
             .pickerStyle(.menu)
             .task(id: store.settings.appleServerTranscriptionAllowed) {
-              let loaded = await SpeechLanguages.load(allowServer: store.settings.appleServerTranscriptionAllowed)
-              if !Task.isCancelled { speechLanguages = loaded }
+              speechLanguages = nil
+              _ = await SpeechLanguages.load(allowServer: store.settings.appleServerTranscriptionAllowed) {
+                speechLanguages = $0
+              }
             }
           }
 

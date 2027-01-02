@@ -9,6 +9,8 @@ struct SpeechInputPickers: View {
   @Binding var detectLanguage: Bool
   var ready: Binding<Bool> = .constant(false)
   @State private var catalog: SpeechLanguages?
+  @State private var timedOut = false
+  @State private var refresh = false
   @State private var installing: String?
   @State private var installError: String?
   @Environment(\.scenePhase) private var phase
@@ -28,7 +30,11 @@ struct SpeechInputPickers: View {
         LabeledContent("Transcribe", value: "After Speaking")
         Toggle("Detect language automatically", isOn: $detectLanguage)
       }
-      if !usesProvider && catalog == nil {
+      if !usesProvider && timedOut {
+        Text("Some speech languages couldn’t be checked.")
+        Button("Retry Language Check") { refresh.toggle() }
+      }
+      if !usesProvider && catalog == nil && !timedOut {
         ProgressView("Checking speech languages…")
       } else if !usesProvider || !detectLanguage {
         if !options.isEmpty {
@@ -51,7 +57,7 @@ struct SpeechInputPickers: View {
             }
           }
         }
-        if !options.contains(selected) {
+        if !options.contains(selected) && !timedOut && catalog?.downloads.contains(selected) != true {
           Text("\(SystemLanguageSupport.languageDisplayName(selected)) is unavailable. Choose another language or provider.")
             .font(.caption).foregroundStyle(.secondary)
         }
@@ -85,11 +91,12 @@ struct SpeechInputPickers: View {
         }
       }
     }
-    .task(id: [allowServer, usesProvider, phase == .active]) {
-      guard !usesProvider, phase == .active else { return }
+    .task(id: [allowServer, usesProvider, phase == .active, refresh, installing != nil]) {
+      guard !usesProvider, phase == .active, installing == nil else { return }
+      timedOut = false
       catalog = nil
-      let loaded = await SpeechLanguages.load(allowServer: allowServer)
-      if !Task.isCancelled { catalog = loaded }
+      let complete = await SpeechLanguages.load(allowServer: allowServer) { catalog = $0 }
+      if !Task.isCancelled { timedOut = !complete }
     }
     .onChange(of: (usesProvider && detectLanguage || options.contains(selected)) && installing == nil,
               initial: true) { _, value in ready.wrappedValue = value }
@@ -103,7 +110,6 @@ struct SpeechInputPickers: View {
       defer { installing = nil }
       do {
         try await SpeechLanguages.install(id)
-        catalog = await SpeechLanguages.load(allowServer: allowServer)
         if !usesProvider { language = id }
       } catch {
         installError = error.localizedDescription

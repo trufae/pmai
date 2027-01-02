@@ -170,17 +170,66 @@ struct SpeechLanguages: Sendable {
     }
   }
 
-  static func load(allowServer: Bool) async -> Self {
-    var installed: [String] = []
-    var supported: [String] = []
-    if #available(iOS 26, *), SpeechTranscriber.isAvailable {
-      installed = await SpeechTranscriber.installedLocales.map(\.identifier)
-      supported = await SpeechTranscriber.supportedLocales.map(\.identifier)
-    }
+  // Each inventory can wait on a different system service. Publish usable models
+  // immediately and stop waiting even if a service ignores cancellation.
+  @MainActor
+  static func load(
+    allowServer: Bool, update: (Self) -> Void
+  ) async -> Bool {
+    var sources: [@Sendable () async -> Self] = [{ await legacyLanguages(allowServer: allowServer) }]
     if #available(iOS 26, *) {
-      installed += await DictationTranscriber.installedLocales.map(\.identifier)
-      supported += await DictationTranscriber.supportedLocales.map(\.identifier)
+      sources.append {
+        guard SpeechTranscriber.isAvailable else {
+          return Self(installed: [], supported: [], legacy: [])
+        }
+        let installed = await SpeechTranscriber.installedLocales.map(\.identifier)
+        let supported = await SpeechTranscriber.supportedLocales.map(\.identifier)
+        return Self(installed: installed, supported: supported, legacy: [])
+      }
+      sources.append {
+        let installed = await DictationTranscriber.installedLocales.map(\.identifier)
+        let supported = await DictationTranscriber.supportedLocales.map(\.identifier)
+        return Self(installed: installed, supported: supported, legacy: [])
+      }
     }
+    return await collect(sources, update: update)
+  }
+
+  @MainActor
+  static func collect(
+    _ sources: [@Sendable () async -> Self], timeout: Duration = .seconds(5),
+    update: (Self) -> Void
+  ) async -> Bool {
+    let (results, continuation) = AsyncStream<Self>.makeStream()
+    let workers = sources.map { source in
+      Task.detached(priority: .userInitiated) {
+        continuation.yield(await source())
+        return
+      }
+    }
+    let deadline = Task {
+      try await Task.sleep(for: timeout)
+      continuation.finish()
+    }
+    defer {
+      deadline.cancel()
+      continuation.finish()
+      for worker in workers { worker.cancel() }
+    }
+    var catalog = Self(installed: [], supported: [], legacy: [])
+    var remaining = sources.count
+    for await result in results {
+      guard !Task.isCancelled else { return false }
+      catalog = Self(installed: catalog.live + result.live,
+        supported: catalog.downloads + result.downloads, legacy: catalog.recorded + result.recorded)
+      update(catalog)
+      remaining -= 1
+      if remaining == 0 { return true }
+    }
+    return false
+  }
+
+  private static func legacyLanguages(allowServer: Bool) async -> Self {
     let legacy: [String] = await withCheckedContinuation { continuation in
       DispatchQueue.global(qos: .utility).async {
         let status = SFSpeechRecognizer.authorizationStatus()
@@ -195,7 +244,7 @@ struct SpeechLanguages: Sendable {
         })
       }
     }
-    return Self(installed: installed, supported: supported, legacy: legacy)
+    return Self(installed: [], supported: [], legacy: legacy)
   }
 
   @available(iOS 26, *)

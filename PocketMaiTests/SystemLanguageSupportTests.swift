@@ -15,6 +15,26 @@ final class SystemLanguageSupportTests: XCTestCase {
     XCTAssertEqual(languages.downloads, ["es-ES"])
   }
 
+  func testSpanishDownloadAppearsBeforeLegacyCheckFinishes() async {
+    let (release, gate) = AsyncStream<Void>.makeStream()
+    defer { gate.finish() }
+    var updates: [SpeechLanguages] = []
+    let complete = await SpeechLanguages.collect([
+      { SpeechLanguages(installed: [], supported: ["es_ES"], legacy: []) },
+      {
+        for await _ in release { break }
+        return SpeechLanguages(installed: [], supported: [], legacy: ["en_US"])
+      },
+    ]) { languages in
+      updates.append(languages)
+      gate.finish()
+    }
+    XCTAssertTrue(complete)
+    XCTAssertEqual(updates.first?.downloads, ["es-ES"])
+    XCTAssertEqual(updates.last?.downloads, ["es-ES"])
+    XCTAssertEqual(updates.last?.recorded, ["en-US"])
+  }
+
   func testSlowCatalogLoadDoesNotBlockReadersAndPublishesOnce() async throws {
     let loader = SystemLanguageSupport.CatalogLoader()
     let started = expectation(description: "Background load started")
